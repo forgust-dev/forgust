@@ -301,11 +301,14 @@ a:hover {
   text-decoration: underline;
 }
 
+/* code shows its characters as written: "->" stays two (the code font may draw it as one) */
 code,
 pre,
-.mono {
+.mono,
+[style*="--mono"] {
   font-family: var(--mono);
   font-size: 13px;
+  font-variant-ligatures: none;
 }
 
 h1,
@@ -486,6 +489,7 @@ textarea {
   padding: 6px 10px;
   font-family: var(--mono);
   font-size: 12px;
+  font-variant-ligatures: none;
 }
 input:focus,
 select:focus,
@@ -963,6 +967,7 @@ a.pill:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-ligatures: none;
 }
 .ref-chip svg,
 .milestone-chip svg {
@@ -1257,6 +1262,7 @@ ul.mcp-calls {
 .clone input {
   font-family: var(--mono);
   font-size: 12px;
+  font-variant-ligatures: none;
 }
 /* something copied (ui.tsx CopyIcon, CopyLabel; Markdown's code blocks below): what the button
    shows fades into a green check (the copy went well: green is what is fine) for a moment, and
@@ -1333,6 +1339,7 @@ ul.mcp-calls {
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 20px;
+  font-variant-ligatures: none;
 }
 .code-line {
   display: flex;
@@ -1667,6 +1674,7 @@ ul.mcp-calls {
   background: var(--bg-subtle);
   font-family: var(--mono);
   font-size: 12.5px;
+  font-variant-ligatures: none;
 }
 .diff-line {
   display: flex;
@@ -1674,6 +1682,7 @@ ul.mcp-calls {
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 20px;
+  font-variant-ligatures: none;
 }
 .diff-line .n {
   position: relative;
@@ -2145,6 +2154,7 @@ kbd {
   color: var(--text-muted);
   font: 11px/16px var(--mono);
   text-align: center;
+  font-variant-ligatures: none;
 }
 .icon-btn {
   display: inline-flex;
@@ -4180,6 +4190,7 @@ kbd {
   overflow-wrap: anywhere;
   font-family: var(--mono);
   font-size: 12.5px;
+  font-variant-ligatures: none;
 }
 .install-source {
   display: flex;
@@ -4989,6 +5000,18 @@ kbd {
   background: var(--emph-row);
   color: var(--emph-bad);
 }
+/* who may merge, for one who may not: a rule, not an error */
+.ready-card .merge-rule {
+  margin: 12px 0 0;
+  padding: 0 10px;
+  color: var(--emph-muted);
+  font-size: 13px;
+}
+.check-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
 .table-scroll {
   overflow-x: auto;
 }
@@ -5247,6 +5270,7 @@ kbd {
   color: var(--text-faint);
   font: 12px var(--mono);
   text-align: right;
+  font-variant-ligatures: none;
 }
 .tl-row.boxed time {
   padding-top: 9px;
@@ -5557,6 +5581,7 @@ kbd {
   padding: 0;
   background: none;
   font: 600 13px/1 var(--mono);
+  font-variant-ligatures: none;
 }
 .map-tile-sub {
   overflow: hidden;
@@ -5587,6 +5612,7 @@ kbd {
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-ligatures: none;
 }
 .map-part-path {
   padding: 4px 12px;
@@ -5661,6 +5687,7 @@ kbd {
   padding: 0;
   list-style: none;
   font: 12px/18px var(--mono);
+  font-variant-ligatures: none;
 }
 .map-diff li {
   display: flex;
@@ -5732,6 +5759,7 @@ kbd {
   padding: 5px 0 5px 6px;
   color: var(--text-muted);
   font: 600 12px/1 var(--mono);
+  font-variant-ligatures: none;
 }
 .map-more > svg,
 .map-counts > svg,
@@ -6566,6 +6594,7 @@ button.time-part:hover {
   flex: none;
   color: var(--emph-muted);
   font: 12px var(--mono);
+  font-variant-ligatures: none;
 }
 .decide-card .check-icon,
 .decide-card .row-ic {
@@ -6870,6 +6899,7 @@ button.time-part:hover {
   gap: 12px;
   color: var(--text-muted);
   font: 12.5px var(--mono);
+  font-variant-ligatures: none;
 }
 .project-state a {
   display: inline-flex;
@@ -7260,11 +7290,14 @@ button.time-part:hover {
   box-shadow: inset 3px 0 0 var(--text-muted);
 }
 .needs-mark {
+  max-width: 100%;
   padding: 0 6px;
+  overflow: hidden;
   border-radius: var(--radius-sm);
   background: var(--bg-hover);
   color: var(--text-muted);
   font-size: 11px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .graph-legend {
@@ -7592,6 +7625,7 @@ button.time-part:hover {
   padding: 6px 0 10px;
   overflow-x: auto;
   font: 12.5px/20px var(--mono);
+  font-variant-ligatures: none;
 }
 .log-line {
   display: flex;
@@ -7667,6 +7701,7 @@ button.time-part:hover {
 }
 .mono {
   font-family: var(--mono);
+  font-variant-ligatures: none;
 }
 
 /* ---- file view */
@@ -8712,6 +8747,12 @@ a.row-title:hover,
 .row-meta .ref-chip.small {
   height: 20px;
 }
+/* a runner's jobs: the status in a column of one width, the names lined up whatever it says */
+.runner-job-status {
+  display: inline-flex;
+  flex: none;
+  width: 96px;
+}
 .pipeline-row-status {
   display: flex;
   flex-direction: column;
@@ -8798,6 +8839,7 @@ a.row-title:hover,
   font: 13px/1.55 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-variant-ligatures: none;
 }
 .commit-body .link-btn {
   display: inline-flex;
@@ -8832,6 +8874,7 @@ a.row-title:hover,
 .ref-name {
   font-family: var(--mono);
   font-size: 13.5px;
+  font-variant-ligatures: none;
 }
 /* a branch or a tag on one line: its name and marks, when it last changed and by whom, its sha;
    a branch also its distance from the default branch, its pipeline and its merge request */
@@ -8846,7 +8889,8 @@ a.row-title:hover,
   min-width: 0;
 }
 .ref-updated {
-  flex: 0 1 17em;
+  /* room for the author's whole name: the name column grows into the rest */
+  flex: 0 1 22em;
   min-width: 0;
   color: var(--text-muted);
   font-size: 12.5px;
@@ -8976,6 +9020,7 @@ a.row-title:hover,
 .compare-ref input {
   font-family: var(--mono);
   font-size: 13px;
+  font-variant-ligatures: none;
 }
 .compare-summary {
   display: flex;
@@ -9124,6 +9169,7 @@ a.row-title:hover,
 .chip-count {
   font: 12px var(--mono);
   opacity: 0.75;
+  font-variant-ligatures: none;
 }
 .dash-controls {
   display: flex;
@@ -9187,6 +9233,7 @@ a.row-title:hover,
   font: 12px var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-ligatures: none;
 }
 .project-row .tile,
 .group-row .tile {
@@ -9353,6 +9400,7 @@ a.item.group-row:hover .row-title {
   font-family: var(--mono);
   font-size: 13px;
   font-weight: 500;
+  font-variant-ligatures: none;
 }
 /* an address: whose it is, then its path */
 .create-address {
@@ -9455,6 +9503,7 @@ a.item.group-row:hover .row-title {
 .stat-value.mono {
   font-family: var(--mono);
   font-size: 18px;
+  font-variant-ligatures: none;
 }
 .section-title {
   margin: 0;
@@ -9629,6 +9678,7 @@ a.item.group-row:hover .row-title {
   color: var(--text-faint);
   font-family: var(--mono);
   font-size: 12px;
+  font-variant-ligatures: none;
 }
 .auth-card input:not([type="checkbox"]):not([type="radio"]) {
   height: 42px;
@@ -9656,6 +9706,7 @@ a.item.group-row:hover .row-title {
   font-family: var(--mono);
   font-size: 18px;
   letter-spacing: 0.3em;
+  font-variant-ligatures: none;
 }
 .auth-back {
   align-self: center;
@@ -9903,6 +9954,7 @@ a.label-chip:hover {
   height: 28px;
   font-family: var(--mono);
   font-size: 12px;
+  font-variant-ligatures: none;
 }
 @media (max-width: 900px) {
   .label-row-name {
@@ -10147,6 +10199,7 @@ input.import-path {
   border-radius: var(--radius-lg);
   color: var(--text-muted);
   font: 12px var(--mono);
+  font-variant-ligatures: none;
 }
 .import-user.matched {
   border-style: solid;
@@ -11049,6 +11102,7 @@ a.item.import-row:hover {
   font-size: 11px;
   font-weight: 700;
   text-align: center;
+  font-variant-ligatures: none;
 }
 .ide-added {
   color: var(--ok);
@@ -11567,6 +11621,7 @@ span.ide-deleted {
   font-family: var(--mono);
   font-size: 0.8rem;
   white-space: pre-wrap;
+  font-variant-ligatures: none;
 }
 /* a project's storage, the largest kind first: its name, a bar of the whole, its size and share */
 .storage-kinds {
@@ -11628,10 +11683,6 @@ span.ide-deleted {
 }
 .registry-repo > .row > .link-btn {
   text-align: left;
-}
-.registry-howto pre {
-  overflow-x: auto;
-  white-space: pre;
 }
 .registry-repo .list {
   margin-top: 8px;
@@ -12159,7 +12210,8 @@ a.chart-timeline-mark:focus-visible {
   border-radius: var(--radius-sm);
 }
 .code-search-filters .btn[aria-pressed="true"],
-.graph-legend .btn[aria-pressed="true"] {
+.graph-legend .btn[aria-pressed="true"],
+.smart-tools .btn[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
@@ -12386,6 +12438,7 @@ a.chart-timeline-mark:focus-visible {
   font-family: var(--mono);
   font-size: 18px;
   letter-spacing: 0.24em;
+  font-variant-ligatures: none;
 }
 /* the app may be on this very device: opened there; on a phone, nothing to scan */
 @media (max-width: 600px), (pointer: coarse) {
@@ -12636,9 +12689,12 @@ a.chart-timeline-mark:focus-visible {
   box-shadow: var(--shadow);
 }
 .smart-frame .react-flow__attribution {
-  padding: 2px 6px;
-  border-top-left-radius: 6px;
+  /* under the zoom buttons, in their 15px margin (SmartView.tsx CORNER) */
+  margin: 0;
+  padding: 1px 6px;
+  border-top-right-radius: 6px;
   font-size: 10px;
+  line-height: 12px;
 }
 .smart-frame .react-flow__attribution a {
   color: var(--text-faint);
@@ -12762,6 +12818,7 @@ a.chart-timeline-mark:focus-visible {
   color: var(--text-muted);
   white-space: nowrap;
   text-overflow: ellipsis;
+  font-variant-ligatures: none;
 }
 .smart-foot {
   display: flex;
@@ -13157,6 +13214,7 @@ a.chart-timeline-mark:focus-visible {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--text-muted);
+  font-variant-ligatures: none;
 }
 .smart-where > * {
   overflow-wrap: anywhere;
@@ -14108,15 +14166,69 @@ button.block-chip {
     -webkit-line-clamp: 2;
   }
 }
-/* a count in the bar that opens a view of it: the blocks one person knows, the history */
-.smart-bar-toggle {
-  font: inherit;
-  color: inherit;
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
+/* the Smart View's bar (SmartView.tsx): what to show, then History and the blocks one person knows,
+   each a button pressed while its view shows; finding one; full screen */
+.smart-tools .btn .tab-count {
+  margin-left: 2px;
 }
-.smart-bar-toggle.on {
-  color: var(--accent);
+/* what the map holds, under the bar: facts, not buttons */
+.smart-bar .smart-facts {
+  margin-top: 0;
+  font-size: 13px;
+}
+.smart-view > .parts-key {
+  align-self: flex-start;
+}
+/* full screen: the page in a window over the site, the site dimmed around it, the same margin on
+   every side, as under any window (`.modal-backdrop`, `.modal`): you are still on the site, in a
+   view of it. Above
+   the menu and the bars, under what opens over it (menus, windows, tips); in by a fade alone, since
+   its map is measured as it opens */
+.smart-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  background: rgba(10, 12, 16, 0.45);
+}
+.smart-view.full {
+  position: fixed;
+  inset: 24px;
+  z-index: 40;
+  max-width: none;
+  margin: 0;
+  padding: 16px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+}
+@media (max-width: 600px) {
+  .smart-view.full {
+    inset: 12px;
+    padding: 12px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .smart-shade,
+  .smart-view.full {
+    animation: window-in 150ms var(--ease-out);
+  }
+}
+@keyframes window-in {
+  from {
+    opacity: 0;
+  }
+}
+/* its title out of sight, still the page's heading */
+.smart-view.full > .list-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 /* the blocks only one person knows, to share */
 .smart-share {

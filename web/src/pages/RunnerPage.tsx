@@ -5,7 +5,7 @@ import { ArrowLeft, KeyRound, Pencil, Trash2 } from "lucide-react";
 import { api, qs, timeAgo, type S } from "../api/client";
 import { Empty, ListHead, Q, Section } from "../components/ui";
 import { span } from "../components/numbers";
-import { AddRunner, EditRunnerDialog, MachineLine, RUNNER_REFRESH, RunnerStatus, runnerName, slotsOf, useRunnerActions } from "./project/ci/Runners";
+import { AddRunner, EditRunnerDialog, MachineLine, RUNNER_REFRESH, RunnerStatus, runnerName, useRunnerActions } from "./project/ci/Runners";
 import { Lasted, StatusBadge, isActive } from "./project/ci/Status";
 
 // One runner (who may manage it): its settings, its machines, the jobs it ran.
@@ -162,7 +162,9 @@ function RunnerJobs({ id }: { id: number }) {
                 const ran = j.started_at && j.finished_at ? (Date.parse(j.finished_at) - Date.parse(j.started_at)) / 1000 : null;
                 return (
                   <div className="item" key={j.id}>
-                    <StatusBadge status={j.status} to={`${web}/jobs/${j.id}`} />
+                    <span className="runner-job-status">
+                      <StatusBadge status={j.status} to={`${web}/jobs/${j.id}`} />
+                    </span>
                     <div className="grow stack" style={{ gap: 2, minWidth: 0 }}>
                       <span>
                         <Link to={`${web}/jobs/${j.id}`}>{j.name}</Link> <span className="faint">#{j.id}</span>
@@ -193,8 +195,8 @@ function RunnerJobs({ id }: { id: number }) {
   );
 }
 
+/** Its machine: the line says how many of its slots are busy, once. */
 function MachineRow({ m }: { m: S["MachineDto"] }) {
-  const slots = m.connected ? slotsOf(m) : null;
   return (
     <div className="list">
       <div className="item">
@@ -202,11 +204,6 @@ function MachineRow({ m }: { m: S["MachineDto"] }) {
           <MachineLine m={m} />
           {m.ip_address && <span className="faint"> · {m.ip_address}</span>}
         </div>
-        {slots && (
-          <span className="badge" title={`${slots.kinds}: ${slots.used} of ${slots.total} slots busy`}>
-            {slots.used}/{slots.total}
-          </span>
-        )}
       </div>
     </div>
   );

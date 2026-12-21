@@ -97,7 +97,8 @@ async fn review_approve_and_merge(pool: sqlx::PgPool) {
     let st = dev.ok_get(&format!("{path}/merge_status")).await;
     assert_eq!(st["can_merge"], false);
     let blockers = st["blockers"].to_string();
-    assert!(blockers.contains("approval rule") && blockers.contains("not allowed to merge"), "{blockers}");
+    // who may merge, in words: the rule, not a refusal
+    assert!(blockers.contains("approval rule") && blockers.contains("Maintainers can merge into `main`"), "{blockers}");
     assert_eq!(dev.post(&format!("{path}/merge"), json!({})).await.0, 409);
     // authors cannot approve their own MR
     assert_eq!(dev.post(&format!("{path}/approve"), json!({})).await.0, 403);

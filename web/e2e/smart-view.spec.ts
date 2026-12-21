@@ -181,7 +181,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await page.getByRole("radio", { name: /^All/ }).click();
     await expect(page).toHaveURL(/[?&]view=all\b/);
     // compose.yml declares the services but holds no block's files, nor does assay.toml
-    await expect(page.getByText("5 blocks · 4 links · 4 files in no block")).toBeVisible();
+    await expect(page.locator(".smart-facts > span")).toHaveText(["5 blocks", "4 links", "4 files in no block"]);
     const card = (id: string) => page.locator(`.smart-card[data-id="${id}"]`);
     for (const id of ["app", "db", "image", "api", "core"]) await expect(card(id)).toBeVisible();
     await expect(card("api")).toContainText("Rust crate · API");
@@ -192,9 +192,12 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(card("db").locator(".smart-mark title")).toHaveText("PostgreSQL");
     if (!isMobile(page)) await expect(page.getByRole("link", { name: "Smart View" }).first()).toBeVisible();
 
-    // the map's history is for who asks, and plays: the next commit comes by itself
-    await page.getByRole("button", { name: /^2 changes since / }).click();
+    // the map's history is for who asks, a button of the bar pressed while it shows, and plays: the
+    // next commit comes by itself
+    const tools = page.locator(".smart-tools");
+    await tools.getByRole("button", { name: /^History: 2 changes/ }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
+    await expect(tools.getByRole("button", { name: /^History/ })).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".smart-history-story")).toContainText("From 3 blocks in");
     await expect(page.locator(".smart-history-story")).toContainText("to 5 blocks now: 2 changes by 2 people.");
     await page.getByRole("button", { name: "Play the history" }).click();
@@ -221,7 +224,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await mapped(copy);
     await expect(card("image").locator(".smart-people > *")).toHaveCount(2);
     await expect(page.getByText(/is being mapped/)).toBeHidden();
-    await expect(page.getByText("5 blocks · 4 links · 4 files in no block")).toBeVisible();
+    await expect(page.locator(".smart-facts > span")).toHaveText(["5 blocks", "4 links", "4 files in no block"]);
     expect(await page.evaluate(() => (window as any).notReloaded)).toBe(true);
 
     // a block chosen: what it needs and what needs it, each with the link and the file that says so
@@ -330,7 +333,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await page.goto(`${web}/-/smart_view?view=all`);
     await expect(card("api").locator(".smart-solo")).toHaveText("1 person");
     await expect(card("core").locator(".smart-solo")).toHaveCount(0);
-    await page.getByRole("button", { name: "1 block known by one person" }).click();
+    await tools.getByRole("button", { name: /^Known by one person: 1 block/ }).click();
     await expect(page).toHaveURL(/[?&]share=1\b/);
     const share = page.getByRole("region", { name: "To share" });
     await expect(share.getByRole("button", { name: "api", exact: true })).toBeVisible();
@@ -338,7 +341,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
 
     // the map through its history, a commit at a time, then back to now
     await page.goto(`${web}/-/smart_view?view=all`);
-    await page.getByRole("button", { name: /^2 changes since / }).click();
+    await tools.getByRole("button", { name: /^History/ }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`));
     const chapterNow = page.locator(".smart-history-chapter");
     await expect(chapterNow).toContainText("Add the crates");
@@ -356,6 +359,68 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     }
     await page.getByRole("button", { name: "Back to now" }).click();
     await expect(page).not.toHaveURL(/history=/);
+
+    // full screen: the page in a window over the site, under its top bar, the site dimmed around it
+    // and out of reach; its map as tall as the room left, and whole when a view's card opens above
+    // it; left by the same button, Esc (a block chosen closes first) or a click around it
+    const full = page.locator(".smart-view.full");
+    const frame = page.locator(".smart-frame");
+    const away = () => page.locator(".top-context").evaluate((n) => !!n.closest("[inert]"));
+    const within = async () => {
+      const w = await full.boundingBox();
+      const f = await frame.boundingBox();
+      return !!w && !!f && f.y + f.height <= w.y + w.height;
+    };
+    const tall = isMobile(page) ? 0 : (await frame.boundingBox())!.height;
+    await tools.getByRole("button", { name: "Full screen" }).click();
+    await expect(page.getByRole("dialog", { name: "Smart View" })).toBeVisible();
+    expect((await full.boundingBox())!.y).toBeGreaterThan(0);
+    await expect.poll(away).toBe(true);
+    if (!isMobile(page)) {
+      await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThan(tall);
+      await tools.getByRole("button", { name: /^Known by one person/ }).click();
+      await expect(page.getByRole("region", { name: "To share" })).toBeVisible();
+      await expect.poll(within).toBe(true);
+      await tools.getByRole("button", { name: /^Known by one person/ }).click();
+      await expect(page.getByRole("region", { name: "To share" })).toHaveCount(0);
+    }
+    // the keys stay in it
+    for (let i = 0; i < 12; i++) await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !document.activeElement || document.activeElement === document.body || !!document.activeElement.closest(".smart-view"))).toBe(true);
+    await tools.getByRole("button", { name: "Exit full screen" }).click();
+    await expect(full).toHaveCount(0);
+    await expect.poll(away).toBe(false);
+    await tools.getByRole("button", { name: "Full screen" }).click();
+    if (!isMobile(page)) {
+      await card("api").click();
+      await expect(page.locator(".smart-panel")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".smart-panel")).toHaveCount(0);
+      await expect(full).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(full).toHaveCount(0);
+    await expect(tools.getByRole("button", { name: "Full screen" })).toBeFocused();
+    await tools.getByRole("button", { name: "Full screen" }).click();
+    await page.mouse.click(4, 4);
+    await expect(full).toHaveCount(0);
+    // Ctrl+K over it keeps its own Esc; going away from there gives the site back
+    await tools.getByRole("button", { name: "Full screen" }).click();
+    const search = page.getByRole("dialog", { name: "Search" });
+    await page.keyboard.press("Control+k");
+    await search.locator("input").fill(project.full_path);
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveCount(0);
+    await expect(full).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await search.locator("input").fill(project.full_path);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".smart-view")).toHaveCount(0);
+    expect(await away()).toBe(false);
+    await page.locator(".top-context").click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.goto(`${web}/-/smart_view?view=all`);
 
     // a visit after a commit not seen yet: said, and what it brought marked on the map
     const seen = { head: first, last: first, at: "2026-01-01T00:00:00Z" };
@@ -598,7 +663,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       // and back to the whole map
       await says.getByRole("button", { name: "Show the whole map" }).click();
       await expect(page).not.toHaveURL(/mr=/);
-      await expect(page.getByText("6 blocks · 4 links · 8 files in no block")).toBeVisible();
+      await expect(page.locator(".smart-facts > span")).toHaveText(["6 blocks", "4 links", "8 files in no block"]);
       await expect(says).toHaveCount(0);
       // where what it may break stays amber, by whose change, until somebody who knows it approves
       await expect(card("image").locator(".smart-mark-tag")).toHaveText("May break");
@@ -698,7 +763,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       await expect(says).toContainText("Breaks the Smart View");
       await expect(page.getByRole("alert")).toContainText(why);
       await says.getByRole("button", { name: "Show the whole map" }).click();
-      await expect(page.getByText("6 blocks · 4 links · 8 files in no block")).toBeVisible();
+      await expect(page.locator(".smart-facts > span")).toHaveText(["6 blocks", "4 links", "8 files in no block"]);
       // gone once it reads again
       await page.goto(`${web}/-/merge_requests/${mr.iid}`);
       await expect(box.getByRole("heading")).toHaveText("Breaks the Smart View");

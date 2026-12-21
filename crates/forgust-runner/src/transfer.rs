@@ -164,7 +164,14 @@ impl Transfers {
         }
         let (size, sha256) = (out.size, out.sha256);
         let kept = self.cache.put(job.project_id, &c.key, out.path)?;
-        log.line(&format!("Saved cache {}: {files} files, {} → {} ({})", c.key, human(bytes), human(size), secs(out.started.elapsed())));
+        log.line(&format!(
+            "Saved cache {}: {}, {} → {} ({})",
+            c.key,
+            count_files(files),
+            human(bytes),
+            human(size),
+            secs(out.started.elapsed())
+        ));
         self.evict(Some(kept.clone())).await;
         if self.shared {
             let req = UploadRequest::Cache { key: c.key.clone(), size, sha256 };
@@ -240,7 +247,7 @@ impl Transfers {
             .with_context(|| format!("the {}", if o.file_type == "archive" { "archive" } else { &o.file_type }))?;
             let what =
                 if o.file_type == "archive" { "Uploaded artifacts".to_string() } else { format!("Uploaded the {} report", o.file_type) };
-            log.line(&format!("{what}: {} files, {}", o.files, human(size)));
+            log.line(&format!("{what}: {}, {}", count_files(o.files), human(size)));
         }
         log.line(&format!("Artifacts done in {}", secs(started.elapsed())));
         Ok(moved)
@@ -352,7 +359,7 @@ impl Transfers {
         let names: Vec<String> = zips.iter().map(|(n, _)| n.clone()).collect();
         let files = tokio::task::spawn_blocking(move || zips_to_tar(&zips, tx)).await??;
         if !names.is_empty() {
-            log.line(&format!("Downloaded the artifacts of {}: {files} files ({})", names.join(", "), secs(started.elapsed())));
+            log.line(&format!("Downloaded the artifacts of {}: {} ({})", names.join(", "), count_files(files), secs(started.elapsed())));
         }
         let outcome = if names.is_empty() { TransferOutcome::Empty } else { TransferOutcome::Done };
         Ok(Moved { outcome, bytes, files })
@@ -926,6 +933,11 @@ impl LocalCache {
         }
         *self.usage.lock().unwrap_or_else(|e| e.into_inner()) = left;
     }
+}
+
+/// "1 file", "3 files".
+fn count_files(n: u64) -> String {
+    format!("{n} file{}", if n == 1 { "" } else { "s" })
 }
 
 fn human(bytes: u64) -> String {

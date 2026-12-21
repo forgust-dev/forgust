@@ -39,7 +39,8 @@ export const isSystemPipeline = (p: { source: string }) => SYSTEM_SOURCES.has(p.
 
 
 /** A pipeline in the list. */
-export function PipelineRow({ ctx, p }: { ctx: Ctx; p: S["PipelineSummary"] }) {
+/** A pipeline in the list; `workflow`: its workflow's name too, where the list holds several. */
+export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSummary"]; workflow?: boolean }) {
   const to = `${ctx.web}/-/pipelines/${p.iid}`;
   return (
     <div className="item pipeline-row">
@@ -64,6 +65,8 @@ export function PipelineRow({ ctx, p }: { ctx: Ctx; p: S["PipelineSummary"] }) {
           <Link to={`${ctx.web}/-/commit/${p.sha}`} className="sha">
             {p.sha.slice(0, 8)}
           </Link>
+          {/* two pipelines of one push differ by it */}
+          {workflow && p.workflow && <span title={p.workflow_file || undefined}>{p.workflow}</span>}
           <span>{SOURCE[p.source] ?? p.source}</span>
           {p.username && <span>by {p.username}</span>}
           <span>{timeAgo(p.created_at)}</span>
@@ -209,7 +212,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
               <NoRunner ctx={ctx} list={list} />
               <div className="list rows">
                 {list.map((p) => (
-                  <PipelineRow key={p.id} ctx={ctx} p={p} />
+                  <PipelineRow key={p.id} ctx={ctx} p={p} workflow={new Set(list.map((x) => x.workflow)).size > 1} />
                 ))}
               </div>
             </>
@@ -235,7 +238,7 @@ export function VariableRows({ rows, setRows }: { rows: { key: string; value: st
       ))}
       <div>
         <button type="button" className="btn small" onClick={() => setRows([...rows, { key: "", value: "" }])}>
-          <Plus size={14} /> Add variable
+          <Plus size={14} /> Add a variable
         </button>
       </div>
     </div>
@@ -410,7 +413,10 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
   });
   const act = (what: "cancel" | "retry") => run(() => api.post(`/projects/${ctx.p.id}/pipelines/${p.iid}/${what}`), what === "cancel" ? "Pipeline canceled" : "Retrying failed jobs");
   const live = p.jobs.filter((j) => !j.retried);
-  const failedJobs = live.filter((j) => j.status === "failed" || j.status === "canceled").length;
+  // what Retry runs again, named as it is
+  const failedJobs = live.filter((j) => j.status === "failed").length;
+  const canceledJobs = live.filter((j) => j.status === "canceled").length;
+  const retryWhat = failedJobs && canceledJobs ? "failed and canceled jobs" : failedJobs ? "failed jobs" : "canceled jobs";
   const first = pickJob(p.jobs);
   return (
     <div className="stack" style={{ gap: 14 }}>
@@ -434,9 +440,9 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
             <Square size={14} /> Cancel
           </button>
         )}
-        {p.can_run && failedJobs > 0 && !isActive(p.status) && (
+        {p.can_run && failedJobs + canceledJobs > 0 && !isActive(p.status) && (
           <button className="btn" onClick={() => act("retry")}>
-            <RotateCcw size={14} /> Retry failed jobs
+            <RotateCcw size={14} /> Retry {retryWhat}
           </button>
         )}
       </div>
@@ -628,7 +634,13 @@ export function JobCard({ ctx, j, canRun, rel, onHover }: { ctx: Ctx; j: S["JobD
           {j.name}
         </Link>
         <div className="job-meta">
-            <span className="needs-mark" title={`needs: ${j.needs.join(", ") || "nothing"}`}>needs {j.needs.length}</span>
+            {/* the job it waits for, by name (and how many more): a count said nothing */}
+            {j.needs.length > 0 && (
+              <span className="needs-mark" title={`Runs after ${j.needs.join(", ")}`}>
+                after {j.needs[0]}
+                {j.needs.length > 1 && ` +${j.needs.length - 1}`}
+              </span>
+            )}
             {j.environment && j.environment.action === "start" && (
               <span className="needs-mark env" title={`Deploys to ${j.environment.name}`}>
                 {j.environment.name}
@@ -655,12 +667,16 @@ function columnSummary(jobs: S["JobDto"][]) {
   const manual = n((j) => j.status === "manual");
   const running = n((j) => j.status === "running" || j.status === "canceling");
   const waiting = n((j) => isActive(j.status) && j.status !== "running" && j.status !== "canceling");
+  const canceled = n((j) => j.status === "canceled");
+  const skipped = n((j) => j.status === "skipped");
   if (ok) parts.push(`${ok} passed`);
   if (failed) parts.push(`${failed} failed`);
   if (allowed) parts.push(`${allowed} allowed to fail`);
   if (running) parts.push(`${running} running`);
   if (waiting) parts.push(`${waiting} waiting`);
   if (manual) parts.push(`${manual} manual`);
+  if (canceled) parts.push(`${canceled} canceled`);
+  if (skipped) parts.push(`${skipped} skipped`);
   return parts.join(" · ");
 }
 

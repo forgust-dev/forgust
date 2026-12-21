@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Container } from "lucide-react";
 import { api, bytes, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, Badge, CopyLabel, Empty, ErrorBox, Field, ListHead, Q, Section, useCopy } from "../../components/ui";
+import { AS_TYPED, Badge, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
 import type { Ctx } from "./Project";
 import { useConfirm } from "../../shell/dialog";
 
@@ -40,20 +40,17 @@ export function Registry({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** How to push an image: open while there is none, which the page then says to push. */
 function HowTo({ info }: { info: S["RegistryInfo"] }) {
   const lines = [`docker login ${info.host}`, `docker build -t ${info.image} .`, `docker push ${info.image}`];
-  const [copied, copy, shown] = useCopy<HTMLPreElement>();
   return (
-    <details className="card registry-howto">
+    <details className="card registry-howto" open={info.repositories.length === 0}>
       <summary>Push an image</summary>
       <p className="small muted">
         Sign in with your username and a personal access token (or your password without two-factor authentication). CI jobs use
         $CI_REGISTRY_USER and $CI_REGISTRY_PASSWORD.
       </p>
-      <pre ref={shown} className="mono small">{lines.join("\n")}</pre>
-      <button className="btn small" onClick={() => copy(lines.join("\n"))}>
-        <CopyLabel copied={copied} />
-      </button>
+      <Commands text={lines.join("\n")} />
     </details>
   );
 }
@@ -183,25 +180,30 @@ function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupP
         <input type="checkbox" checked={p.enabled} onChange={(e) => setP({ ...p, enabled: e.target.checked })} />
         Clean up tags every day
       </label>
-      <div className="grid2">
-        <Field label="Keep the newest" hint="tags of each image (empty: no minimum)">
-          <input type="number" min={0} value={p.keep_n ?? ""} onChange={(e) => setP({ ...p, keep_n: num(e.target.value) })} />
-        </Field>
-        <Field label="Remove tags older than, in days" hint="empty: any age">
-          <input type="number" min={0} value={p.older_than_days ?? ""} onChange={(e) => setP({ ...p, older_than_days: num(e.target.value) })} />
-        </Field>
-        <Field label="Tags that may be removed" hint="a regular expression over the whole name, e.g. .* or v.+">
-          <input className="mono" value={p.name_regex} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex: e.target.value })} />
-        </Field>
-        <Field label="Tags always kept" hint="e.g. main|stable|v\d+\.\d+\.\d+">
-          <input className="mono" value={p.name_regex_keep} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex_keep: e.target.value })} />
-        </Field>
-      </div>
+      {/* its options once it is on */}
+      {p.enabled && (
+        <div className="grid2">
+          <Field label="Keep the newest" hint="tags of each image (empty: no minimum)">
+            <input type="number" min={0} value={p.keep_n ?? ""} onChange={(e) => setP({ ...p, keep_n: num(e.target.value) })} />
+          </Field>
+          <Field label="Remove tags older than, in days" hint="empty: any age">
+            <input type="number" min={0} value={p.older_than_days ?? ""} onChange={(e) => setP({ ...p, older_than_days: num(e.target.value) })} />
+          </Field>
+          <Field label="Tags that may be removed" hint="a regular expression over the whole name, e.g. .* or v.+">
+            <input className="mono" value={p.name_regex} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex: e.target.value })} />
+          </Field>
+          <Field label="Tags always kept" hint="e.g. main|stable|v\d+\.\d+\.\d+">
+            <input className="mono" value={p.name_regex_keep} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex_keep: e.target.value })} />
+          </Field>
+        </div>
+      )}
       <div className="row wrap">
         <button className="btn primary">Save policy</button>
-        <button type="button" className="btn" onClick={() => run.mutate()} disabled={run.isPending}>
-          Run now
-        </button>
+        {p.enabled && (
+          <button type="button" className="btn" onClick={() => run.mutate()} disabled={run.isPending}>
+            Run now
+          </button>
+        )}
         {note && <span className="small muted">{note}</span>}
       </div>
     </form>

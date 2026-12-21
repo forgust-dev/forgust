@@ -45,6 +45,9 @@ export function slotsOf(m: S["MachineDto"]) {
 }
 
 /** A runner's machine, on a line. */
+/** A runner's page: in the admin area's frame from its list, else on its own. */
+const runnerPath = (from: string, id: number) => (/^\/admin(\/|$)/.test(from) ? `/admin/runners/${id}` : `/-/runners/${id}`);
+
 export function MachineLine({ m }: { m: S["MachineDto"] }) {
   const slots = slotsOf(m);
   return (
@@ -446,7 +449,7 @@ export function AddRunner({
               </>
             ) : (
               <>
-                <Link className="btn" to={`/-/runners/${made!.id}`} state={{ from: loc.pathname }}>
+                <Link className="btn" to={runnerPath(loc.pathname, made!.id)} state={{ from: loc.pathname }}>
                   Open the runner
                 </Link>
                 <button type="button" className="btn primary" onClick={() => onClose(made!.id)}>
@@ -551,7 +554,7 @@ export function RunnersPanel({
                     <div className="grow stack" style={{ gap: 3 }}>
                       <span>
                         {r.can_manage ? (
-                          <Link to={`/-/runners/${r.id}`} state={{ from: loc.pathname }}>
+                          <Link to={runnerPath(loc.pathname, r.id)} state={{ from: loc.pathname }}>
                             <strong>#{r.id}</strong> {runnerName(r) || <span className="faint">no name yet</span>}
                           </Link>
                         ) : (

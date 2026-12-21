@@ -37,8 +37,8 @@ const described = (mb: S["MrBlocks"]): Block[] => [
   ...mb.blocks.map((x) => x.block),
 ];
 
-/** What is to be known of the merge request itself: who approved it, who is asked to review it. */
-type Asked = Pick<S["MrDetail"], "state"> & Record<"approvals" | "reviewers", { username: string }[]>;
+/** What is to be known of the merge request itself: who wrote it, who approved it, who is asked to review it. */
+type Asked = Pick<S["MrDetail"], "state" | "author_username"> & Record<"approvals" | "reviewers", { username: string }[]>;
 
 /** Reads a merge request's blocks. */
 export function readSmart(m: Asked, mb: S["MrBlocks"]): MrSmart {
@@ -51,7 +51,8 @@ export function readSmart(m: Asked, mb: S["MrBlocks"]): MrSmart {
     error: mb.config_error ?? undefined,
     asks: new Map(mb.readers.map((r) => [r.block.id, r.suggested_reviewers])),
     approved: new Set(m.approvals.map((a) => a.username.toLowerCase())),
-    asked: new Set(m.reviewers.map((r) => r.username.toLowerCase())),
+    // its author never approves it: asked before that rule, they are not waited for
+    asked: new Set(m.reviewers.map((r) => r.username.toLowerCase()).filter((u) => u !== m.author_username?.toLowerCase())),
   };
   return { ...s, ...drawing(s) };
 }

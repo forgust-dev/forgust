@@ -5,6 +5,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, CircleSlash, FlaskConical, Gau
 import { api, type S } from "../../../api/client";
 import type { Ctx } from "../Project";
 import { Segmented } from "../../../components/controls";
+import { took } from "../../../components/numbers";
 
 type Case = { suite?: string; classname?: string; name?: string; status?: string; message?: string; output?: string; time?: number };
 
@@ -128,7 +129,7 @@ function CaseRowView({ c, failure }: { c: S["TestCaseBrief"]; failure?: Case }) 
         {c.classname ? <span className="faint">{c.classname} › </span> : null}
         {c.name}
       </span>
-      <span className="mono small faint nowrap">{c.time < 1 ? `${Math.round(c.time * 1000)} ms` : `${c.time.toFixed(2)} s`}</span>
+      <span className="mono small faint nowrap">{took(c.time)}</span>
     </>
   );
   return (
@@ -173,7 +174,7 @@ export function PipelineTests({ ctx, iid }: { ctx: Ctx; iid: number }) {
               {j.failed + j.errored > 0 ? <XCircle size={14} className="ic-danger" /> : <CheckCircle2 size={14} className="ic-ok" />}
               <Link to={`${ctx.web}/-/jobs/${j.build_id}`}>{j.job_name}</Link>
               <span className="muted">
-                {j.total} tests · {j.failed + j.errored} failed · {j.duration.toFixed(1)} s
+                {j.total} tests · {j.failed + j.errored} failed · {took(j.duration)}
               </span>
               {j.error && <span className="error-text">Report not readable: {j.error}</span>}
             </div>

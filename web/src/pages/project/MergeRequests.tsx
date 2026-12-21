@@ -7,7 +7,7 @@ import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
-import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
+import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, Ticked, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
 import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, Plus, XCircle } from "lucide-react";
@@ -162,18 +162,47 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const [params] = useSearchParams();
+  const { user } = useSession();
   const branches = useBranches(ctx);
+  const openMrs = useOpenMrs(ctx);
+  // the branches you pushed last (the server's rule, as the line over the lists)
+  const attention = useQuery(attentionQuery(ctx.p.id));
   const names = (branches.data ?? []).map((b) => b.name);
   const options = names.map((n) => ({ value: n, label: n }));
   const [from, setFrom] = useState(params.get("source") ?? "");
   const [into, setInto] = useState(params.get("target") ?? ctx.p.default_branch ?? "");
   const [stackOn, setStackOn] = useState(params.get("stack_on") ?? "");
-  // until one is chosen, the first there is to merge
-  const source = from || (names.find((n) => n !== into) ?? "");
+  // until one is chosen, the branch you pushed last that no open merge request takes into this one
+  // yet, else the one with the latest commit that has something to merge
+  const taken = new Set((openMrs.data ?? []).filter((m) => m.target_branch === into).map((m) => m.source_branch));
+  const free = (n: string) => n !== into && !taken.has(n) && names.includes(n);
+  const yours = (attention.data?.pushed_branches ?? []).map((b) => b.name).find(free);
+  // what each branch has that the default one has not (the Branches page's counts), asked only
+  // then: one already in it is passed over (yours, the server passes over)
+  const counted = !from && !yours && !!into && into === ctx.p.default_branch;
+  const details = useQuery({
+    queryKey: ["branches", ctx.p.id, "", "details"],
+    queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ search: "", per_page: 100, details: true })}`),
+    enabled: counted && !!attention.data && !!branches.data,
+  });
+  const merged = new Set(counted ? (details.data ?? []).filter((b) => b.ahead === 0).map((b) => b.name) : []);
+  const latest = (branches.data ?? [])
+    .filter((b) => free(b.name) && !merged.has(b.name))
+    .sort((a, b) => (b.commit?.committed_at ?? 0) - (a.commit?.committed_at ?? 0));
+  const source = from || (yours ?? latest[0]?.name ?? "");
   const stackable = useStackTargets(ctx).filter((t) => t.branch !== source);
   const below = stackable.find((t) => String(t.iid) === stackOn);
   // stacked, it goes into the branch of the one under it
   const target = below?.branch ?? into;
+  // one already open for these branches: the server would refuse a second
+  const already = (openMrs.data ?? []).find((m) => m.source_branch === source && m.target_branch === target);
+  // what it would bring: nothing, and there is no merge request to open (the preview below asks the same)
+  const changes = useQuery({
+    queryKey: ["compare", ctx.p.id, target, source],
+    queryFn: () => api.get<S["CompareResponse"]>(`${ctx.base}/compare${qs({ from: target, to: source, limit: 1 })}`),
+    enabled: !!source && !!target && source !== target,
+  });
+  const nothing = changes.data?.commits.length === 0;
   // the branch's name, until something else is written
   const [written, setTitle] = useState<string>();
   const title = written ?? titleOf(source);
@@ -204,14 +233,14 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
     nav(`${ctx.web}/-/merge_requests/${m.iid}`);
   };
   // it comes with what its choices are made from: none slips in later among the others
-  if ([useWaiting(branches), useWaiting(useOpenMrs(ctx))].some(Boolean)) return <Spinner page />;
+  if ([useWaiting(branches), useWaiting(openMrs), useWaiting(attention), useWaiting(details)].some(Boolean)) return <Spinner page />;
   const same = !!source && source === target;
   return (
     <CreatePage
       title="New merge request"
       sub="Propose merging the changes of one branch into another."
       action="Create merge request"
-      ready={!!source && !!target && !same && !!title.trim()}
+      ready={!!source && !!target && !same && !already && !nothing && !!title.trim()}
       submit={create}
       back={`${ctx.web}/-/merge_requests`}
       lead={
@@ -226,12 +255,33 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
             <Select label="Target branch" value={target} onChange={setInto} disabled={!!below} options={options} />
           </span>
           {same && <span className="error-text small">A branch does not merge into itself: choose another one.</span>}
-          {!source && <span className="small">Nothing to merge yet: push another branch first.</span>}
+          {already && (
+            <span className="small">
+              <Link to={`${ctx.web}/-/merge_requests/${already.iid}`}>!{already.iid}</Link> already merges <code>{source}</code> into <code>{target}</code>.
+            </span>
+          )}
+          {!already && nothing && (
+            <span className="small">
+              Nothing to merge: <code>{source}</code> is already in <code>{target}</code>.
+            </span>
+          )}
+          {!source && (
+            <span className="small">
+              {names.some((n) => n !== into) ? (
+                // there are some, but none to propose: say why
+                <>
+                  Every branch is already in <code>{into}</code> or has its merge request: push a new one first.
+                </>
+              ) : (
+                "Nothing to merge yet: push another branch first."
+              )}
+            </span>
+          )}
         </>
       }
       side={
         <>
-          <PeopleChoice projectId={ctx.p.id} label="Reviewers" people={reviewers} onChange={setReviewers} />
+          <PeopleChoice projectId={ctx.p.id} label="Reviewers" people={reviewers} onChange={setReviewers} leaveOut={user ? [user.id] : []} />
           <PeopleChoice projectId={ctx.p.id} label="Assignees" people={assignees} onChange={setAssignees} />
           <MilestoneFact ctx={ctx} current={milestone} canEdit onChange={setMilestone} />
           {stackable.length > 0 && (
@@ -533,7 +583,8 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
           <span className="fact-label">Approvals</span>
           <div className="fact-value">
             {m.approvals.length === 0 ? (
-              <span className="muted">None yet</span>
+              // merged or closed, none will come
+              <span className="muted">{m.state === "opened" ? "None yet" : "No approval"}</span>
             ) : (
               <span className="avatars">
                 {m.approvals.map((a) => (
@@ -581,6 +632,7 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
                 projectId={ctx.p.id}
                 label="Reviewers"
                 selected={m.reviewers}
+                leaveOut={m.author_id ? [m.author_id] : []}
                 onChange={(ids) => act(() => api.put(path, { reviewer_ids: ids }), "Reviewers updated")}
                 trigger={<EditPeopleButton />}
               />
@@ -792,7 +844,7 @@ const METHODS: { value: S["MergeMethod"]; label: string }[] = [
   { value: "merge", label: "Merge" },
   { value: "squash", label: "Squash" },
   { value: "rebase", label: "Rebase" },
-  { value: "fast_forward", label: "FF" },
+  { value: "fast_forward", label: "Fast-forward" },
 ];
 
 /** What stands between this MR and a merge, and the merge itself; `card`, between the two. */
@@ -802,6 +854,17 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const st = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`) });
   const pipelines = useMrPipelines(ctx, m);
+  // a pipeline must pass and none ran: has the branch a workflow to run one at all?
+  const head = st.data?.pipeline_required && !st.data.pipeline_status && pipelines.data?.length === 0 ? st.data.head_sha : undefined;
+  const workflows = useQuery({
+    queryKey: ["tree", ctx.p.id, head, ".forgust/workflows"],
+    queryFn: () =>
+      api.get<S["TreeResponse"]>(`${ctx.base}/tree${qs({ ref: head, path: ".forgust/workflows" })}`).then(
+        (t) => t.entries.length > 0,
+        (e) => (e instanceof ApiError && e.status === 404 ? false : Promise.reject(e)),
+      ),
+    enabled: !!head,
+  });
   const alerts = useMrSmart(ctx, m)?.alerts ?? [];
   const [method, setMethod] = useState<S["MergeMethod"]>(m.squash ? "squash" : "merge");
   const [removeSource, setRemoveSource] = useState(m.remove_source_branch);
@@ -829,17 +892,35 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
           const canRebase = s.user_can_merge && !s.fast_forward && s.conflicts.length === 0;
           // which checks there are and how they stand: shared with the rings of "Your work"
           const checks: Check[] = readinessChecks(s, p?.status, m.approvals.length).map((c): Check => {
-            if (c.kind === "pipeline")
+            if (c.kind === "pipeline") {
+              // required, and nothing to run one: what to do about it, for whoever can
+              const none = !pstatus && workflows.data === false;
               return {
                 key: c.key,
                 tone: c.tone,
-                text: pstatus ? `Pipeline${p ? ` #${p.iid}` : ""} ${statusLabel(pstatus)}` : "No pipeline for the latest commit",
-                action: p && (
+                text: pstatus ? `Pipeline${p ? ` #${p.iid}` : ""} ${statusLabel(pstatus)}` : none ? "A pipeline must pass, and this branch has no workflow" : "No pipeline for the latest commit",
+                action: p ? (
                   <Link className="small" to={`${ctx.web}/-/pipelines/${p.iid}`}>
                     Checks
                   </Link>
+                ) : (
+                  none && (
+                    <span className="check-actions">
+                      {ctx.p.can_push && (
+                        <Link className="small" to={refLink(ctx.web, "new", m.source_branch, ".forgust/workflows")}>
+                          Add a workflow
+                        </Link>
+                      )}
+                      {ctx.p.can_admin && (
+                        <Link className="small" to={`${ctx.web}/-/settings/merge_requests#merge-checks`}>
+                          Merge checks
+                        </Link>
+                      )}
+                    </span>
+                  )
                 ),
               };
+            }
             if (c.kind === "approvals")
               return { key: c.key, tone: c.tone, text: `Approved by ${m.approvals.map((a) => a.username).join(", ")}` };
             if (c.kind === "rule" && c.rule) {
@@ -879,12 +960,16 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                 </button>
               ),
             });
+          // who may merge, for one who may not: the rule, in grey under the rest, not an error
+          const rule = s.user_can_merge ? undefined : s.blockers.find((b) => / merge into `[^`]+`$/.test(b));
+          // nothing else stands in the way: ready, for whoever may merge it
+          const ready = s.can_merge || (!!rule && s.blockers.length === 1);
           // blockers the checklist does not already show
-          const other = s.blockers.filter((b) => !/^(there are merge conflicts|approval rule|the pipeline must succeed)/.test(b));
+          const other = s.blockers.filter((b) => b !== rule && !/^(there are merge conflicts|approval rule|the pipeline must succeed)/.test(b));
           const { passed, total } = readinessScore(checks);
           const left = total - passed;
           // what no check sees: it holds nothing back, but "Ready to merge" would hide it
-          const care = s.can_merge ? alerts : [];
+          const care = ready ? alerts : [];
           return (
             <>
               <section className="mr-card ready-card" aria-label="Merge readiness">
@@ -892,10 +977,10 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                   <Ring done={passed} total={total} care={care.length > 0} title={`${passed} of ${total} checks pass`} />
                   <div className="grow">
                     <h2 className={`mr-card-title${care.length ? " care" : ""}`}>
-                      {care.length === 1 ? <FactWords f={care[0]} max={1} /> : care.length ? `${care.length} things to check` : s.can_merge ? "Ready to merge" : "Not ready yet"}
+                      {care.length === 1 ? <FactWords f={care[0]} max={1} /> : care.length ? `${care.length} things to check` : ready ? "Ready to merge" : "Not ready yet"}
                     </h2>
                     {care.length > 0 && <p className="readiness-sub">{care.length === 1 ? "Does not block the merge" : "Nothing blocks the merge"}</p>}
-                    {!s.can_merge && left > 0 && (
+                    {!ready && left > 0 && (
                       <p className="readiness-sub">
                         {left} check{left === 1 ? "" : "s"} left before merging
                       </p>
@@ -925,9 +1010,16 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                 {other.length > 0 && (
                   <ul className="blockers">
                     {other.map((b) => (
-                      <li key={b}>{b[0].toUpperCase() + b.slice(1)}</li>
+                      <li key={b}>
+                        <Ticked text={b[0].toUpperCase() + b.slice(1)} />
+                      </li>
                     ))}
                   </ul>
+                )}
+                {rule && (
+                  <p className="merge-rule">
+                    <Ticked text={rule[0].toUpperCase() + rule.slice(1)} />.
+                  </p>
                 )}
               </section>
               {card}
@@ -1126,6 +1218,9 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // the comment of the thread being edited, and what it says meanwhile
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
@@ -1195,9 +1290,16 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                 {/* a code thread shows its own in its head; replies to an internal thread are internal too */}
                 {n.internal && (n.id === root.id ? !boxed : !root.internal) && <InternalMark />}
                 <ImportedMark x={n} />
-                {user?.id === n.author_id && (
+                {/* as on an issue: its author edits it; they, or a Maintainer, delete it */}
+                {user?.id === n.author_id && editing !== n.id && (
+                  <button className="link-btn small" onClick={() => (setDraft(n.body), setEditing(n.id))}>
+                    Edit
+                  </button>
+                )}
+                {(user?.id === n.author_id || ctx.p.can_admin) && (
                   <button
                     className="link-btn small danger"
+                    aria-label="Delete comment"
                     onClick={async () => {
                       if (!(await confirm({ title: "Delete this comment?", action: "Delete comment", danger: true }))) return;
                       await api.del(`${path}/notes/${n.id}`).catch(setError);
@@ -1208,7 +1310,34 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                   </button>
                 )}
               </div>
-              <Markdown className="markdown" html={n.body_html} />
+              {editing === n.id ? (
+                <form
+                  className="stack"
+                  style={{ gap: 6 }}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    try {
+                      await api.put(`${path}/notes/${n.id}`, { body: draft });
+                      setEditing(null);
+                      refresh();
+                    } catch (err) {
+                      toast.error(err);
+                    }
+                  }}
+                >
+                  <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={draft} onChange={setDraft} label="Edit comment" />
+                  <div className="row">
+                    <button className="btn primary small" disabled={!draft.trim()}>
+                      Save
+                    </button>
+                    <button type="button" className="btn small" onClick={() => setEditing(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <Markdown className="markdown" html={n.body_html} />
+              )}
               <ReactionBar base={path} noteId={n.id} />
               {n.author_bot && <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />}
               {hasSuggestion(n.body) &&

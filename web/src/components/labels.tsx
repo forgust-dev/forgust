@@ -122,13 +122,31 @@ export const EditLabelsButton = forwardRef<HTMLButtonElement, ComponentPropsWith
   );
 });
 
+/** A sentence of the server's, what it quotes (`main`) in a grey chip. */
+export function Ticked({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(`[^`]+`)/g).map((part, i) =>
+        /^`[^`]+`$/.test(part) ? (
+          <code key={i} className="ref-chip">
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          <Fragment key={i}>{part}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
 /**
  * A system note's text: `~"label"` and `%"milestone"` references as chips
  * (colors and links from the project's when known), `!12`, `#3` and `@user`
- * as links.
+ * as links, what it quotes in a grey chip and the commit it made a link.
  */
 export function SystemText({ body, web, labels, milestones }: { body: string; web: string; labels?: S["LabelWithCounts"][]; milestones?: S["Milestone"][] }) {
-  const parts = body.split(/(~"[^"]+"|%"[^"]*"|(?<![\w&/])[!#]\d+\b|(?<![\w/])@[\w.-]*\w)/g);
+  // and what Forgust quotes (`main`), and the commit it made ("merged into `main` (d59fbc62)")
+  const parts = body.split(/(~"[^"]+"|%"[^"]*"|(?<![\w&/])[!#]\d+\b|(?<![\w/])@[\w.-]*\w|`[^`]+`|(?<=\()[0-9a-f]{8}(?=\)))/g);
   return (
     <span className="system-text">
       {parts.map((part, i) => {
@@ -151,6 +169,20 @@ export function SystemText({ body, web, labels, milestones }: { body: string; we
         if (part.startsWith("@") && part.length > 1) {
           return (
             <Link key={i} to={`/${part.slice(1)}`} className="user-link">
+              {part}
+            </Link>
+          );
+        }
+        if ((m = part.match(/^`([^`]+)`$/))) {
+          return (
+            <code key={i} className="ref-chip">
+              {m[1]}
+            </code>
+          );
+        }
+        if (/^[0-9a-f]{8}$/.test(part)) {
+          return (
+            <Link key={i} to={`${web}/-/commit/${part}`} className="sha">
               {part}
             </Link>
           );

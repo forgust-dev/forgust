@@ -1,23 +1,58 @@
-import { test, expect, P, ADMIN, apiCall, at, csrfHeaders, freshProject, isMobile } from "./fixtures";
+import { request as http, type Page } from "@playwright/test";
+import { test, expect, P, ADMIN, at, csrfHeaders, freshProject, isMobile } from "./fixtures";
+import { E2E_URL } from "./forgust-runner";
 
 const MR = `${P}/-/merge_requests`;
 
-async function details(page: import("@playwright/test").Page) {
+async function details(page: Page) {
   const aside = page.getByRole("complementary", { name: "Merge request details" });
   await expect(aside).toBeVisible();
   return aside;
 }
 
 /** PUT on the API as the signed-in admin (CSRF token from the session). */
-async function apiPut(page: import("@playwright/test").Page, path: string, data: unknown) {
+async function apiPut(page: Page, path: string, data: unknown) {
   const r = await page.request.put(`/api/v1${path}`, { data, headers: await csrfHeaders(page) });
   expect(r.ok(), await r.text()).toBe(true);
 }
 
-test("assign and request a review from the sidebar", async ({ page }) => {
-  // other tests comment on !1 (a comment marks a reviewer "reviewed"): start clean
+/** A merge request somebody else opened, in a project of its own: the signed-in admin may be
+ *  asked to review it (nobody reviews their own). `remove` takes the project and its author away. */
+async function othersMergeRequest(page: Page, prefix: string) {
+  const fresh = await freshProject(page, prefix, { "README.md": "# Review\n" });
+  const { project, api } = fresh;
+  const author = `ann-${Date.now() % 100000}`;
+  const password = `${author}-Pass-2026!`;
+  const ann = await api("post", "/admin/users", { username: author, email: `${author}@example.com`, password });
+  const remove = async () => {
+    await fresh.remove();
+    await api("delete", `/admin/users/${ann.id}`);
+  };
+  const as = await http.newContext({ baseURL: E2E_URL });
+  try {
+    await api("post", `/projects/${project.id}/members`, { username: author, access_level: "developer" });
+    const login = await as.post("/api/v1/auth/login", { data: { login: author, password } });
+    expect(login.ok(), await login.text()).toBeTruthy();
+    const headers = { "x-csrf-token": (await login.json()).session.csrf_token as string };
+    const post = async (url: string, data: object) => {
+      const r = await as.post(`/api/v1/projects/${project.id}${url}`, { headers, data });
+      expect(r.ok(), await r.text()).toBeTruthy();
+      return r.json();
+    };
+    await post("/repository/commits", { branch: "fix-total", start_branch: "main", commit_message: "Fix the total", actions: [{ action: "create", file_path: "total.txt", content: "x\n" }] });
+    const mr = await post("/merge_requests", { source_branch: "fix-total", title: "Fix the total" });
+    return { ...fresh, mr, author, remove };
+  } catch (e) {
+    await remove();
+    throw e;
+  } finally {
+    await as.dispose();
+  }
+}
+
+test("assign from the sidebar", async ({ page }) => {
   const project = await (await page.request.get(`/api/v1/resolve?path=${P.slice(1)}`)).json();
-  await apiPut(page, `/projects/${project.id}/merge_requests/1`, { assignee_ids: [], reviewer_ids: [] });
+  await apiPut(page, `/projects/${project.id}/merge_requests/1`, { assignee_ids: [] });
   await page.goto(`${MR}/1`);
   const aside = await details(page);
   const assignees = aside.locator(".fact", { hasText: "Assignees" });
@@ -30,16 +65,28 @@ test("assign and request a review from the sidebar", async ({ page }) => {
   await page.getByRole("option", { name: /root/ }).click();
   await expect(assignees).toContainText("None");
   await page.keyboard.press("Escape");
-  // the author cannot be a reviewer that approves, but can be asked to review
-  const reviewers = aside.locator(".fact", { hasText: "Reviewers" });
-  await reviewers.getByRole("button", { name: "Edit" }).click();
-  await page.getByRole("option", { name: /root/ }).click();
-  await expect(reviewers.locator(".person")).toContainText("root");
-  await expect(reviewers.getByLabel("Review requested")).toBeVisible();
+});
+
+test("request a review from the sidebar, of anybody but the author", async ({ page }) => {
+  const { web, mr, author, remove } = await othersMergeRequest(page, "ask-review");
+  try {
+    await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+    const aside = await details(page);
+    const reviewers = aside.locator(".fact", { hasText: "Reviewers" });
+    await reviewers.getByRole("button", { name: "Edit" }).click();
+    // who opened it never approves it: not offered
+    await expect(page.getByRole("option", { name: new RegExp(ADMIN) })).toBeVisible();
+    await expect(page.getByRole("option", { name: new RegExp(author) })).toHaveCount(0);
+    await page.getByRole("option", { name: new RegExp(ADMIN) }).click();
+    await expect(reviewers.locator(".person")).toContainText(ADMIN);
+    await expect(reviewers.getByLabel("Review requested")).toBeVisible();
+  } finally {
+    await remove();
+  }
 });
 
 /** !2 on !1 (the review tests close and reopen !1, which takes the stack apart). */
-async function restack(page: import("@playwright/test").Page) {
+async function restack(page: Page) {
   const csrf = await csrfHeaders(page);
   const project = await (await page.request.get(`/api/v1/resolve?path=${P.slice(1)}`)).json();
   const path = `/api/v1/projects/${project.id}/merge_requests`;
@@ -85,56 +132,42 @@ test("your work lists your merge requests; projects moved to their own page", as
 });
 
 test("your work keeps review requests you already reviewed apart from those waiting", async ({ page }) => {
-  const call = await apiCall(page);
-  const project = await call("get", `/resolve?path=${P.slice(1)}`);
-  const me = await call("get", `/users/${ADMIN}`);
-  const mr2 = `/projects/${project.id}/merge_requests/2`;
+  const { project, api, mr, remove } = await othersMergeRequest(page, "reviewed");
+  const path = `/projects/${project.id}/merge_requests/${mr.iid}`;
   const section = (name: string) => page.locator("section", { has: page.getByRole("heading", { name }) });
-  const reviewRequests = () => page.goto("/");
-  // !2 is shared: whatever happens, leave no reviewer and no open thread behind
-  let note: { id: number } | null = null;
   try {
-    // asked afresh: the request waits for the admin
-    await call("put", mr2, { reviewer_ids: [] });
-    await call("put", mr2, { reviewer_ids: [me.id] });
-    await reviewRequests();
-    await expect(section("Waiting for your review").getByRole("link", { name: "Checkout page" })).toBeVisible();
+    // asked: the request waits for the admin
+    const me = await api("get", `/users/${ADMIN}`);
+    await api("put", path, { reviewer_ids: [me.id] });
+    await page.goto("/");
+    await expect(section("Waiting for your review").getByRole("link", { name: "Fix the total" })).toBeVisible();
     // a comment marks it reviewed: it moves to its own section, out of the count
-    note = await call("post", `${mr2}/notes`, { body: "Looked at it." });
-    await reviewRequests();
-    await expect(section("Reviewed by you").getByRole("link", { name: "Checkout page" })).toBeVisible();
-    await expect(section("Waiting for your review").getByRole("link", { name: "Checkout page" })).toHaveCount(0);
+    await api("post", `${path}/notes`, { body: "Looked at it." });
+    await page.goto("/");
+    await expect(section("Reviewed by you").getByRole("link", { name: "Fix the total" })).toBeVisible();
+    await expect(section("Waiting for your review").getByRole("link", { name: "Fix the total" })).toHaveCount(0);
   } finally {
-    if (note) await call("delete", `${mr2}/notes/${note.id}`);
-    await call("put", mr2, { reviewer_ids: [] });
+    await remove();
   }
 });
 
 test("a comment given as a reviewer takes the menu's \"to review\" note down at once", async ({ page }) => {
   test.skip(isMobile(page), "the menu's notes are in the drawer there; the desktop run covers it");
-  const call = await apiCall(page);
-  const project = await call("get", `/resolve?path=${P.slice(1)}`);
-  const me = await call("get", `/users/${ADMIN}`);
-  const mr2 = `/projects/${project.id}/merge_requests/2`;
+  const { project, web, api, mr, remove } = await othersMergeRequest(page, "to-review");
   const entry = page.locator(".sidebar .side-link", { hasText: "Merge requests" });
-  const waiting = async () => Number(/(\d+) to review/.exec(await entry.innerText())?.[1] ?? 0);
-  // !2 is shared: whatever happens, leave no reviewer and no comment behind
-  let note: { id: number } | null = null;
   try {
-    await call("put", mr2, { reviewer_ids: [] });
-    await call("put", mr2, { reviewer_ids: [me.id] });
-    await page.goto(`${MR}/2`);
-    await expect(entry).toContainText(/\d+ to review/);
-    const before = await waiting();
-    const posted = page.waitForResponse((r) => r.request().method() === "POST" && /\/merge_requests\/2\/notes$/.test(r.url()));
+    const me = await api("get", `/users/${ADMIN}`);
+    await api("put", `/projects/${project.id}/merge_requests/${mr.iid}`, { reviewer_ids: [me.id] });
+    await page.goto(`${web}/-/merge_requests/${mr.iid}`);
+    await expect(entry).toContainText("1 to review");
+    const posted = page.waitForResponse((r) => r.request().method() === "POST" && new RegExp(`/merge_requests/${mr.iid}/notes$`).test(r.url()));
     await page.getByRole("textbox", { name: /comment/i }).last().fill("Looked at it.");
     await page.getByRole("button", { name: "Comment", exact: true }).click();
-    note = await (await posted).json();
-    // the comment is the admin's review: one less waits, without leaving the page
-    await expect.poll(waiting).toBe(before - 1);
+    await posted;
+    // the comment is the admin's review: nothing waits any more, without leaving the page
+    await expect(entry).not.toContainText("to review");
   } finally {
-    if (note) await call("delete", `${mr2}/notes/${note.id}`);
-    await call("put", mr2, { reviewer_ids: [] });
+    await remove();
   }
 });
 

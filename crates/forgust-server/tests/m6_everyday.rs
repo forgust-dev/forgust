@@ -121,6 +121,23 @@ async fn assignees_and_reviewers(pool: sqlx::PgPool) {
     let none = dev.ok_get(&format!("/api/v1/projects/{proj}/merge_requests?assignee_id={olivia}")).await;
     assert_eq!(none.as_array().unwrap().len(), 0);
 
+    // the author is never asked to review their own merge request: left out, not refused (GitLab's clients may name them)
+    let (code, _) = dev.put(&path, json!({ "reviewer_ids": [olivia, rita, dave] })).await;
+    assert_eq!(code, 200);
+    let mut asked = names(&dev.ok_get(&path).await["reviewers"]);
+    asked.sort();
+    assert_eq!(asked, vec!["olivia", "rita"]);
+    // one asked before that rule finds nothing to review in it
+    sqlx::query("INSERT INTO merge_request_reviewers (merge_request_id, user_id) VALUES ($1, $2)")
+        .bind(mr["id"].as_i64().unwrap())
+        .bind(dave)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let work = dev.ok_get("/api/v1/user/work").await;
+    assert_eq!(work["review_requests"].as_array().unwrap().len(), 0, "{work}");
+    assert_eq!(dev.ok_get(&format!("/api/v1/projects/{proj}/attention")).await["review_requests"], 0);
+
     // issues: a Reporter may assign
     let issue = rep.ok_post(&format!("/api/v1/projects/{proj}/issues"), json!({ "title": "Bug", "assignee_ids": [dave] })).await;
     assert_eq!(names(&issue["assignees"]), vec!["dave"]);

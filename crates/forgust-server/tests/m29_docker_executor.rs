@@ -274,7 +274,7 @@ jobs:
     let log = plain_log(&trace(produce.id).await);
     assert_eq!(produce.status, "success", "{log}");
     assert!(log.contains("Saved cache deps-") && log.contains("Sharing cache deps-"), "{log}");
-    assert!(log.contains("Uploaded artifacts: 1 files") && log.contains("Uploaded the junit report: 1 files"), "{log}");
+    assert!(log.contains("Uploaded artifacts: 1 file,") && log.contains("Uploaded the junit report: 1 file,"), "{log}");
     let mut kept: Vec<(String, String)> =
         sqlx::query_as("SELECT file_type, file_format FROM ci_job_artifacts WHERE build_id = $1 ORDER BY 1")
             .bind(produce.id)
@@ -295,7 +295,7 @@ jobs:
     let log = plain_log(&trace(consume.id).await);
     assert_eq!(consume.status, "success", "{log}");
     assert!(log.contains("Restored cache deps-") && log.contains("from this host"), "{log}");
-    assert!(log.contains("Downloaded the artifacts of produce: 1 files"), "{log}");
+    assert!(log.contains("Downloaded the artifacts of produce: 1 file ("), "{log}");
     assert!(log.contains("built\ncached\nowned by valkey\n"), "{log}");
 
     // what the transfers moved, each timed as its own phase, and counted in CI analytics

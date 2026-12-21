@@ -95,7 +95,8 @@ flate2 = "1"
 tar = "0.4"
 tempfile = "3"
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
-syntect = { version = "5", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "html", "dump-load", "regex-fancy"] }
+# yaml-load: the grammars it does not bring (src/syntaxes)
+syntect = { version = "5", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "html", "dump-load", "regex-fancy", "yaml-load"] }
 # shortcodes: `:tada:` as emoji (also in the default features, named so it stays)
 comrak = { version = "1.2", features = ["shortcodes"] }
 ammonia = "4.2.6"
