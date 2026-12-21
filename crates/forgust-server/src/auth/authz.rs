@@ -283,8 +283,37 @@ pub async fn require_group(state: &AppState, principal: &Principal, action: Grou
     Err(ApiError::NotFound)
 }
 
-/// As principal `admin`: what their own role would not have allowed.
+tokio::task_local! {
+    /// The request being served only reads ([`is_read`]): set by [`read_or_write`].
+    static READ_ONLY_REQUEST: bool;
+}
+
+/// A request that only reads, by its method (GET, HEAD, OPTIONS).
+pub fn is_read(method: &axum::http::Method) -> bool {
+    use axum::http::Method;
+    matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+/// Middleware: serve a request knowing whether it only reads. What an administrator only looks
+/// at with rights their role lacks is audited once an hour, not on each page load (a page asks
+/// again on each event: a mirror's, at each update); what they change, every time.
+pub async fn read_or_write(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    READ_ONLY_REQUEST.scope(is_read(req.method()), next.run(req)).await
+}
+
+/// How long a read with an administrator's rights stands for the same reads after it.
+const READ_BYPASS_SECONDS: i64 = 3600;
+
+/// As principal `admin`: what their own role would not have allowed. A read the same
+/// administrator made of the same target within the hour is already there; outside a request
+/// (a job) it is written every time.
 async fn audit_bypass(state: &AppState, principal: &Principal, target_type: &str, target_id: i64, action: &str) {
+    if READ_ONLY_REQUEST.try_with(|r| *r).unwrap_or(false)
+        && let Some(id) = principal.id()
+        && forgust_db::audit::bypassed_lately(&state.db, id, target_type, target_id, action, READ_BYPASS_SECONDS).await.unwrap_or(false)
+    {
+        return;
+    }
     let details = json!({ "action": action });
     crate::services::write_audit(state, "admin", principal.id(), "admin_bypass", Some((target_type, target_id)), details, None).await;
 }

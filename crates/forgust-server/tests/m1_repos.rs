@@ -465,8 +465,24 @@ async fn setup_and_admin(pool: sqlx::PgPool) {
     bob.login("bob", "bobpassword").await;
     let g = bob.ok_post("/api/v1/groups", json!({ "name": "Bob's", "path": "bobs" })).await;
     c.ok_post(&format!("/api/v1/groups/{}/members", g["id"]), json!({ "username": "root", "access_level": "guest" })).await;
-    let audit = c.ok_get("/api/v1/admin/audit").await;
-    assert!(audit.as_array().unwrap().iter().any(|e| e["action"] == "admin_bypass"));
+    let bypasses =
+        || async { c.ok_get("/api/v1/admin/audit").await.as_array().unwrap().iter().filter(|e| e["action"] == "admin_bypass").count() };
+    let before = bypasses().await;
+    assert!(before > 0);
+    // what they only look at (a project's mirrors, for Maintainers) is audited once an hour, not on
+    // each load: a mirror's page asks again on each update
+    let bp = bob.ok_post("/api/v1/projects", json!({ "name": "App", "namespace_id": g["id"] })).await;
+    let before = bypasses().await;
+    c.ok_get(&format!("/api/v1/projects/{}/mirrors", bp["id"])).await;
+    assert_eq!(bypasses().await, before + 1);
+    c.ok_get(&format!("/api/v1/projects/{}/mirrors", bp["id"])).await;
+    c.ok_get(&format!("/api/v1/projects/{}/mirrors", bp["id"])).await;
+    assert_eq!(bypasses().await, before + 1);
+    // what they change, every time
+    let settings = json!({ "name": "App", "description": "theirs", "visibility": "private" });
+    c.ok_put(&format!("/api/v1/projects/{}", bp["id"]), settings.clone()).await;
+    c.ok_put(&format!("/api/v1/projects/{}", bp["id"]), settings).await;
+    assert_eq!(bypasses().await, before + 3);
 
     // user search does not reveal emails to non-admins
     let found = bob.ok_get("/api/v1/users?search=bob@example").await;

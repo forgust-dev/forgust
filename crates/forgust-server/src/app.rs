@@ -292,6 +292,7 @@ pub fn router(state: AppState) -> Router {
         // Pages sites (their own hosts, their own headers): before anything else
         .layer(middleware::from_fn_with_state(state.clone(), crate::pages::by_host))
         .layer(middleware::from_fn(track))
+        .layer(middleware::from_fn(crate::auth::authz::read_or_write))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(tower_http::trace::DefaultMakeSpan::new().level(tracing::Level::INFO))
