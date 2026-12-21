@@ -1192,7 +1192,7 @@ function NewMenu() {
 
 /** The app frame: sidebar, slim top bar with breadcrumbs, and the page. */
 /** Pages a signed-out visitor reaches to get in: they replace the top bar with their own frame. */
-const AUTH_PATHS = ["/login", "/setup", "/forgot-password", "/reset-password", "/verify-email"];
+const AUTH_PATHS = ["/login", "/users/sign_up", "/setup", "/forgot-password", "/reset-password", "/verify-email"];
 
 /** The id of the page's slide as the sidebar folds or unfolds, among its other animations. */
 const SLIDE = "sidebar-slide";

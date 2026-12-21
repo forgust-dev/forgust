@@ -9497,6 +9497,13 @@ a.item.group-row:hover .row-title {
 .auth-back:hover {
   color: var(--text);
 }
+/* the way to the other page: create an account, or sign in */
+.auth-switch {
+  margin: 20px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
 .auth-or {
   display: flex;
   align-items: center;

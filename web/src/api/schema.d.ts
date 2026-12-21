@@ -11714,6 +11714,11 @@ export interface components {
              */
             local_sign_in: boolean;
             needs_setup: boolean;
+            /**
+             * @description Anyone may create an account here, with a password (sign-up open, password
+             *     sign-in on): the sign-in page offers it.
+             */
+            signup: boolean;
             version?: string | null;
             /**
              * @description Security keys and passkeys work here (served over https): the sign-in

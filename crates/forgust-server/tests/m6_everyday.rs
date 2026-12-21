@@ -758,9 +758,12 @@ async fn password_reset_by_email(pool: sqlx::PgPool) {
 async fn email_confirmation(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let admin = srv.user("root", true).await;
-    sqlx::query("UPDATE instance_settings SET signup_enabled = true").execute(&srv.state.db).await.unwrap();
-    // sign-up: the account starts unconfirmed and gets a link
     let anon = Client::new(&srv.base);
+    // the sign-in page offers an account only where anyone may make one
+    assert_eq!(anon.ok_get("/api/v1/setup").await["signup"], false);
+    sqlx::query("UPDATE instance_settings SET signup_enabled = true").execute(&srv.state.db).await.unwrap();
+    assert_eq!(anon.ok_get("/api/v1/setup").await["signup"], true);
+    // sign-up: the account starts unconfirmed and gets a link
     let (code, body) = anon
         .post("/api/v1/auth/register", json!({ "username": "newbie", "email": "newbie@example.com", "password": "newbie-password-1" }))
         .await;

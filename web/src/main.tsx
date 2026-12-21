@@ -14,7 +14,7 @@ import { refreshMine } from "./prefetch";
 import { SessionProvider, useSession, wasSignedIn } from "./session";
 import { PageErrorBoundary, Spinner } from "./components/ui";
 import { RequireUser } from "./components/RequireUser";
-import { ForgotPassword, Login, ResetPassword, Setup, VerifyEmail } from "./pages/Auth";
+import { ForgotPassword, Login, ResetPassword, Setup, SignUp, VerifyEmail } from "./pages/Auth";
 import { Dashboard, ExploreRoute } from "./pages/Dashboard";
 import { SearchPage } from "./pages/Search";
 import { UnsubscribePage } from "./pages/Unsubscribe";
@@ -80,6 +80,8 @@ const routes = createRoutesFromElements(
   <>
     <Route path="/login" element={<Login />} />
     <Route path="/setup" element={<Setup />} />
+    {/* GitLab's address: "users" is a reserved name, so no account or group hides behind it */}
+    <Route path="/users/sign_up" element={<SignUp />} />
     <Route path="/forgot-password" element={<ForgotPassword />} />
     <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/verify-email" element={<VerifyEmail />} />

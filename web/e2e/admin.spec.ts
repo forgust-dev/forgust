@@ -177,6 +177,37 @@ test("admin: the version shows signed out once turned on", async ({ page, browse
   await expect(foot).toHaveText(/· Forgust$/);
 });
 
+// Sign-up, once open: the sign-in page offers an account, made on a page of its own and signed in at
+// once; closed, that page says whom to ask.
+test("admin: open sign-up makes an account from the sign-in page", async ({ page, browser }) => {
+  const admin = await apiCall(page);
+  const guest = await (await browser.newContext({ storageState: { cookies: [], origins: [] } })).newPage();
+  await guest.goto("/login");
+  await expect(guest.getByLabel("Username or email")).toBeVisible();
+  await expect(guest.getByRole("link", { name: "Create an account" })).toHaveCount(0);
+  await guest.goto("/users/sign_up");
+  await expect(guest.getByText("Accounts here are made by an administrator: ask one for yours.")).toBeVisible();
+  const username = `newcomer${Date.now() % 1_000_000}`;
+  await admin("put", "/admin/settings", { ...(await admin("get", "/admin/settings")), signup_enabled: true });
+  try {
+    await guest.goto("/login");
+    await guest.getByRole("link", { name: "Create an account" }).click();
+    await expect(guest.getByRole("heading", { name: "Create your account" })).toBeVisible();
+    await guest.getByLabel("Username").fill(username);
+    await guest.getByLabel("Name", { exact: true }).fill("New Comer");
+    await guest.getByLabel("Email").fill(`${username}@example.com`);
+    await guest.getByLabel("Password").fill("a long enough password");
+    await guest.getByRole("button", { name: "Create account" }).click();
+    // signed in, at home
+    await expect.poll(async () => (await (await guest.request.get("/api/v1/session")).json()).user?.username).toBe(username);
+    await expect(guest).not.toHaveURL(/sign_up|login/);
+  } finally {
+    await admin("put", "/admin/settings", { ...(await admin("get", "/admin/settings")), signup_enabled: false });
+    const made = ((await admin("get", `/admin/users?search=${username}`)) as { id: number; username: string }[]).find((u) => u.username === username);
+    if (made) await admin("delete", `/admin/users/${made.id}`);
+  }
+});
+
 // The admin area's settings pages are sections, as a project's: each form has its Save, grey
 // until something changes in it; an address names a section (the palette leads there).
 test("admin: a settings page's sections", async ({ page }) => {

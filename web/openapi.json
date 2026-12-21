@@ -26134,7 +26134,8 @@
           "email_enabled",
           "webauthn",
           "first_admin_providers",
-          "local_sign_in"
+          "local_sign_in",
+          "signup"
         ],
         "properties": {
           "email_enabled": {
@@ -26154,6 +26155,10 @@
           },
           "needs_setup": {
             "type": "boolean"
+          },
+          "signup": {
+            "type": "boolean",
+            "description": "Anyone may create an account here, with a password (sign-up open, password\nsign-in on): the sign-in page offers it."
           },
           "version": {
             "type": [
