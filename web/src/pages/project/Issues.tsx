@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { api, qs, timeAgo, type S } from "../../api/client";
+import { api, plural, qs, timeAgo, type S } from "../../api/client";
 import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed } from "../../components/ui";
 import { Select, Switch } from "../../components/controls";
 import { TemplatePicker } from "../../components/templates";
@@ -58,7 +58,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
   const named = useNamed("Issues");
   const newIssue = user && (
     <Link className="btn primary" to={`${ctx.web}/-/issues/new`}>
-      New issue
+      <Plus size={14} /> New issue
     </Link>
   );
   return (
@@ -72,7 +72,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
           options={[
             { value: "opened", label: "Open", count: q.data?.opened },
             { value: "closed", label: "Closed", count: q.data?.closed },
-            { value: "all", label: "All" },
+            { value: "all", label: "All", count: q.data && q.data.opened + q.data.closed },
           ]}
         />
         <div className="toolbar-end">
@@ -603,14 +603,17 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
   };
   const target = typeof editing === "number" ? labels.data?.find((l) => l.id === editing) : undefined;
   const close = () => setEditing(null);
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed("Labels");
+  const addLabel = ctx.p.can_push && (
+    <button className="btn primary" onClick={() => setEditing("new")}>
+      <Plus size={14} /> Add a label
+    </button>
+  );
   return (
     <div className="stack list-page">
       <ListHead title="Labels" sub="Sort issues and merge requests by topic, priority or team.">
-        {ctx.p.can_push && (
-          <button className="btn primary" onClick={() => setEditing("new")}>
-            <Plus size={14} /> Add a label
-          </button>
-        )}
+        {!named && addLabel}
       </ListHead>
       <FormDialog open={editing != null} onClose={close} title={editing === "new" ? "Add a label" : "Edit the label"}>
         {(editing === "new" || target) && (
@@ -629,6 +632,7 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
       </FormDialog>
       <div className="list-toolbar plain">
         <SearchField value={search} onChange={setSearch} placeholder="Filter labels" />
+        {named && addLabel && <div className="toolbar-end">{addLabel}</div>}
       </div>
       <Q q={labels}>
         {(all) => {
@@ -642,14 +646,11 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
                       <LabelChip label={l} />
                     </div>
                     <span className="grow muted small ellipsis">{l.description}</span>
-                    <span className="label-row-counts">
-                      <Link to={`${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`}>
-                        {l.open_issues} open issue{l.open_issues === 1 ? "" : "s"}
-                      </Link>
+                    {/* what it is on, in words; the issues it is on are a click away */}
+                    <span className="label-row-counts muted">
+                      {l.open_issues > 0 ? <Link to={`${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`}>{plural(l.open_issues, "open issue")}</Link> : <span>{plural(0, "open issue")}</span>}
                       <span className="faint">·</span>
-                      <span className="muted">
-                        {l.open_merge_requests} open MR{l.open_merge_requests === 1 ? "" : "s"}
-                      </span>
+                      <span>{plural(l.open_merge_requests, "open merge request")}</span>
                     </span>
                     {ctx.p.can_push && (
                       <>

@@ -10,7 +10,7 @@ import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, Plus, XCircle } from "lucide-react";
 import { attentionQuery, fetchers, keys, usePrefetch } from "../../prefetch";
 import { Lasted, StatusIcon, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
@@ -62,7 +62,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const named = useNamed("Merge requests");
   const newMr = ctx.p.can_push && (
     <Link className="btn primary" to={`${ctx.web}/-/merge_requests/new`}>
-      New merge request
+      <Plus size={14} /> New merge request
     </Link>
   );
   return (
