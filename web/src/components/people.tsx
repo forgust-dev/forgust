@@ -107,14 +107,29 @@ export function ReviewerList({ reviewers, onRerequest }: { reviewers: Reviewer[]
 /**
  * Pick people of a project; changes apply as they are clicked, like the label
  * picker. `selected` are shown first so they can be removed without searching.
- * `onChange` gets their ids, and who they are.
+ * `onChange` gets their ids, and who they are. `leaveOut` are never offered (the
+ * author of a merge request, as its reviewer: they never approve it).
  */
-export function PeoplePicker({ projectId, label, selected, onChange, trigger }: { projectId: number; label: string; selected: Person[]; onChange: (ids: number[], people: Person[]) => void; trigger: ReactElement }) {
+export function PeoplePicker({
+  projectId,
+  label,
+  selected,
+  onChange,
+  trigger,
+  leaveOut = [],
+}: {
+  projectId: number;
+  label: string;
+  selected: Person[];
+  onChange: (ids: number[], people: Person[]) => void;
+  trigger: ReactElement;
+  leaveOut?: number[];
+}) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const users = useProjectUsers(projectId, search.trim(), open);
   const ids = selected.map((p) => p.id);
-  const rest = (users.data ?? []).filter((u) => !ids.includes(u.id));
+  const rest = (users.data ?? []).filter((u) => !ids.includes(u.id) && !leaveOut.includes(u.id));
   const q = search.trim().toLowerCase();
   const shown = [...selected.filter((p) => !q || p.username.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)), ...rest];
   const toggle = (u: Person) => {

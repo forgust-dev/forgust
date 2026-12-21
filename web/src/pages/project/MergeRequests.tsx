@@ -162,6 +162,7 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const [params] = useSearchParams();
+  const { user } = useSession();
   const branches = useBranches(ctx);
   const names = (branches.data ?? []).map((b) => b.name);
   const options = names.map((n) => ({ value: n, label: n }));
@@ -231,7 +232,7 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
       }
       side={
         <>
-          <PeopleChoice projectId={ctx.p.id} label="Reviewers" people={reviewers} onChange={setReviewers} />
+          <PeopleChoice projectId={ctx.p.id} label="Reviewers" people={reviewers} onChange={setReviewers} leaveOut={user ? [user.id] : []} />
           <PeopleChoice projectId={ctx.p.id} label="Assignees" people={assignees} onChange={setAssignees} />
           <MilestoneFact ctx={ctx} current={milestone} canEdit onChange={setMilestone} />
           {stackable.length > 0 && (
@@ -579,6 +580,7 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
                 projectId={ctx.p.id}
                 label="Reviewers"
                 selected={m.reviewers}
+                leaveOut={m.author_id ? [m.author_id] : []}
                 onChange={(ids) => act(() => api.put(path, { reviewer_ids: ids }), "Reviewers updated")}
                 trigger={<EditPeopleButton />}
               />

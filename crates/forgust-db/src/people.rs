@@ -213,8 +213,8 @@ pub struct WorkMr {
     pub review_state: Option<String>,
 }
 
-/// Open MRs where `user_id` is a reviewer (`review`), an assignee (`assigned`)
-/// or the author (`authored`), in projects they can still see; newest activity first.
+/// Open MRs where `user_id` is a reviewer (`review`: not of their own, which they never approve), an
+/// assignee (`assigned`) or the author (`authored`), in projects they can still see; newest activity first.
 pub async fn work_mrs(e: impl PgExecutor<'_>, user_id: i64, kind: &str, limit: i64) -> Result<Vec<WorkMr>> {
     sqlx::query_as!(
         WorkMr,
@@ -227,7 +227,7 @@ pub async fn work_mrs(e: impl PgExecutor<'_>, user_id: i64, kind: &str, limit: i
            JOIN listed_project_authorizations a ON a.project_id = p.id AND a.user_id = $1 AND a.access_level >= 20
            LEFT JOIN users u ON u.id = m.author_id
            WHERE m.state = 'opened' AND CASE $2
-                 WHEN 'review' THEN EXISTS (SELECT 1 FROM merge_request_reviewers rv WHERE rv.merge_request_id = m.id AND rv.user_id = $1)
+                 WHEN 'review' THEN m.author_id IS DISTINCT FROM $1 AND EXISTS (SELECT 1 FROM merge_request_reviewers rv WHERE rv.merge_request_id = m.id AND rv.user_id = $1)
                  WHEN 'assigned' THEN EXISTS (SELECT 1 FROM merge_request_assignees x WHERE x.merge_request_id = m.id AND x.user_id = $1)
                  ELSE m.author_id = $1 END
            ORDER BY m.updated_at DESC LIMIT $3"#,
@@ -240,13 +240,13 @@ pub async fn work_mrs(e: impl PgExecutor<'_>, user_id: i64, kind: &str, limit: i
 }
 
 /// How many open MRs of one project ask `user_id` for a review they haven't given yet
-/// (still `unreviewed`, or asked again).
+/// (still `unreviewed`, or asked again), their own left out.
 pub async fn pending_reviews(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<i64> {
     sqlx::query_scalar!(
         r#"SELECT count(*) AS "n!"
            FROM merge_requests m
            JOIN merge_request_reviewers rv ON rv.merge_request_id = m.id AND rv.user_id = $1
-           WHERE m.project_id = $2 AND m.state = 'opened' AND rv.state = 'unreviewed'"#,
+           WHERE m.project_id = $2 AND m.state = 'opened' AND rv.state = 'unreviewed' AND m.author_id IS DISTINCT FROM $1"#,
         user_id,
         project_id
     )

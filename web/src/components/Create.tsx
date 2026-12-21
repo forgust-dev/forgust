@@ -111,12 +111,19 @@ export function Choice({ label, hint, children }: { label: string; hint?: ReactN
   );
 }
 
-/** People of the project to choose (assignees, reviewers). */
-export function PeopleChoice({ projectId, label, people, onChange }: { projectId: number; label: string; people: S["UserBrief"][]; onChange: (people: S["UserBrief"][]) => void }) {
+/** People of the project to choose (assignees, reviewers); `leaveOut` are not offered. */
+export function PeopleChoice({ projectId, label, people, onChange, leaveOut }: { projectId: number; label: string; people: S["UserBrief"][]; onChange: (people: S["UserBrief"][]) => void; leaveOut?: number[] }) {
   return (
     <Choice label={label}>
       {people.length > 0 && <PeopleList people={people} links={false} />}
-      <PeoplePicker projectId={projectId} label={label} selected={people} onChange={(_, chosen) => onChange(chosen)} trigger={<EditPeopleButton>{people.length > 0 ? "Edit" : "Choose"}</EditPeopleButton>} />
+      <PeoplePicker
+        projectId={projectId}
+        label={label}
+        selected={people}
+        leaveOut={leaveOut}
+        onChange={(_, chosen) => onChange(chosen)}
+        trigger={<EditPeopleButton>{people.length > 0 ? "Edit" : "Choose"}</EditPeopleButton>}
+      />
     </Choice>
   );
 }

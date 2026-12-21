@@ -1,7 +1,8 @@
 //! Assignees and reviewers (M6).
 //!
 //! Anyone with at least the Reporter role on the project can be assigned or asked
-//! to review. On a merge request the author or a Developer+ sets them; on an issue
+//! to review, but for the author of a merge request, who never approves it.
+//! On a merge request the author or a Developer+ sets them; on an issue
 //! any Reporter+ (triage) or the author. A reviewer's state follows what they do:
 //! a comment marks them `reviewed`, an approval `approved`.
 
@@ -104,7 +105,9 @@ pub async fn set_mr(
         None => None,
     };
     let new_reviewers = match reviewers {
-        Some(ids) => Some(check(state, p, ids).await?),
+        // the author never approves their own merge request: asked to review it, they would keep it
+        // waiting forever. GitLab's clients may still name them, so they are left out, not refused
+        Some(ids) => Some(check(state, p, &ids.iter().copied().filter(|id| Some(*id) != m.author_id).collect::<Vec<_>>()).await?),
         None => None,
     };
     let mut tx = state.db.begin().await?;

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.project_id, r.path AS project_path, p.name AS project_name, m.iid, m.title, m.draft, m.source_branch,\n                  m.target_branch, u.username AS \"author_username?\", m.updated_at,\n                  (SELECT rv.state FROM merge_request_reviewers rv WHERE rv.merge_request_id = m.id AND rv.user_id = $1) AS review_state\n           FROM merge_requests m\n           JOIN projects p ON p.id = m.project_id\n           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n           JOIN listed_project_authorizations a ON a.project_id = p.id AND a.user_id = $1 AND a.access_level >= 20\n           LEFT JOIN users u ON u.id = m.author_id\n           WHERE m.state = 'opened' AND CASE $2\n                 WHEN 'review' THEN EXISTS (SELECT 1 FROM merge_request_reviewers rv WHERE rv.merge_request_id = m.id AND rv.user_id = $1)\n                 WHEN 'assigned' THEN EXISTS (SELECT 1 FROM merge_request_assignees x WHERE x.merge_request_id = m.id AND x.user_id = $1)\n                 ELSE m.author_id = $1 END\n           ORDER BY m.updated_at DESC LIMIT $3",
+  "query": "SELECT m.project_id, r.path AS project_path, p.name AS project_name, m.iid, m.title, m.draft, m.source_branch,\n                  m.target_branch, u.username AS \"author_username?\", m.updated_at,\n                  (SELECT rv.state FROM merge_request_reviewers rv WHERE rv.merge_request_id = m.id AND rv.user_id = $1) AS review_state\n           FROM merge_requests m\n           JOIN projects p ON p.id = m.project_id\n           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n           JOIN listed_project_authorizations a ON a.project_id = p.id AND a.user_id = $1 AND a.access_level >= 20\n           LEFT JOIN users u ON u.id = m.author_id\n           WHERE m.state = 'opened' AND CASE $2\n                 WHEN 'review' THEN m.author_id IS DISTINCT FROM $1 AND EXISTS (SELECT 1 FROM merge_request_reviewers rv WHERE rv.merge_request_id = m.id AND rv.user_id = $1)\n                 WHEN 'assigned' THEN EXISTS (SELECT 1 FROM merge_request_assignees x WHERE x.merge_request_id = m.id AND x.user_id = $1)\n                 ELSE m.author_id = $1 END\n           ORDER BY m.updated_at DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -141,5 +141,5 @@
       null
     ]
   },
-  "hash": "2dadcf327cf473e42a710ddaf37bd4f2812046420ae29d52bc90c4297ba89a2d"
+  "hash": "0293d3d6769bda3c9ced04b47f34c431d600d40c95f487ea5fc79341c4eae8b3"
 }

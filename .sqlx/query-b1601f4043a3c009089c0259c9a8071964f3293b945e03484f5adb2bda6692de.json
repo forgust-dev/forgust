@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\"\n           FROM merge_requests m\n           JOIN merge_request_reviewers rv ON rv.merge_request_id = m.id AND rv.user_id = $1\n           WHERE m.project_id = $2 AND m.state = 'opened' AND rv.state = 'unreviewed' AND m.author_id IS DISTINCT FROM $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b1601f4043a3c009089c0259c9a8071964f3293b945e03484f5adb2bda6692de"
+}
