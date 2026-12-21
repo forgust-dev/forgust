@@ -6,7 +6,6 @@ pub mod session;
 pub mod webauthn;
 
 use axum::extract::FromRequestParts;
-use axum::http::Method;
 use axum::http::request::Parts;
 use axum_extra::extract::CookieJar;
 use forgust_db::tokens::DeployToken;
@@ -311,7 +310,7 @@ impl FromRequestParts<AppState> for Viewer {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let read_only = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
+        let read_only = authz::is_read(&parts.method);
         match identify(parts, state).await? {
             None => Ok(Viewer(Principal::Anonymous)),
             Some(Credential::Token(p)) => {

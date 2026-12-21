@@ -35,6 +35,32 @@ pub struct NewEvent<'a> {
     pub ip: Option<&'a str>,
 }
 
+/// Whether this administrator's rights were used for `action` on that target within the last
+/// `seconds` (an `admin_bypass` row).
+pub async fn bypassed_lately(
+    e: impl PgExecutor<'_>,
+    admin_id: i64,
+    target_type: &str,
+    target_id: i64,
+    action: &str,
+    seconds: i64,
+) -> Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM audit_events
+             WHERE target_type = $2 AND target_id = $3 AND created_at > now() - make_interval(secs => $5::bigint::float8)
+               AND action = 'admin_bypass' AND principal_id = $1 AND details ->> 'action' = $4
+           ) AS "found!""#,
+        admin_id,
+        target_type,
+        target_id,
+        action,
+        seconds
+    )
+    .fetch_one(e)
+    .await
+}
+
 pub async fn insert(e: impl PgExecutor<'_>, ev: NewEvent<'_>) -> Result<()> {
     sqlx::query!(
         "INSERT INTO audit_events (principal_kind, principal_id, action, target_type, target_id, details, ip)
