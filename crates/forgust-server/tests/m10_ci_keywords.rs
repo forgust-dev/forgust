@@ -148,6 +148,8 @@ async fn environments_deployments_and_stopping(pool: sqlx::PgPool) {
         (Some(1), &Value::Null),
         "{detail}"
     );
+    // how long it took is its job's run
+    assert!(detail["deployments"][0]["job_duration"].as_f64().is_some_and(|s| s >= 0.0), "{detail}");
     // stopping it runs the stop job
     fx.owner.ok_post(&format!("{envs_path}/{eid}/stop"), json!({})).await;
     let detail = fx.owner.ok_get(&format!("{envs_path}/{eid}")).await;
@@ -197,7 +199,13 @@ async fn protected_environments_and_resource_groups(pool: sqlx::PgPool) {
     let envs = dave.ok_get(&path).await;
     let eid = envs[0]["id"].as_i64().unwrap();
     assert_eq!(envs[0]["can_stop"], false, "{envs}");
-    assert_eq!(dave.ok_get(&format!("{path}/{eid}")).await["can_stop"], false);
+    let detail = dave.ok_get(&format!("{path}/{eid}")).await;
+    // and which role it asks for
+    assert_eq!(
+        (&detail["can_stop"], &detail["protected"], &detail["deploy_role"]),
+        (&json!(false), &json!(true), &json!("maintainer")),
+        "{detail}"
+    );
     assert_eq!(dave.post(&format!("{path}/{eid}/stop"), json!({})).await.0, 403);
     assert_eq!(fx.owner.ok_get(&path).await[0]["can_stop"], true);
 }

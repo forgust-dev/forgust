@@ -1029,7 +1029,8 @@ a.milestone-chip:hover {
 
 .tabs {
   display: flex;
-  gap: 2px;
+  /* the tabs' words start at the page's edge, as a filter's (FilterTabs) */
+  gap: 20px;
   /* the rule is a shadow, not a border: tabs draw their underline over it
      without overflowing (which would show a scrollbar) */
   box-shadow: inset 0 -1px 0 var(--border);
@@ -1042,8 +1043,8 @@ a.milestone-chip:hover {
   display: none;
 }
 .tabs a {
-  padding: 8px 12px;
-  border-bottom: 3px solid transparent;
+  padding: 10px 0;
+  border-bottom: 2px solid transparent;
   color: var(--text-muted);
   font-weight: 500;
   white-space: nowrap;
@@ -7003,19 +7004,6 @@ button.time-part:hover {
 }
 .list.rows > .list-group > .env-row.in-folder {
   padding-left: 44px;
-}
-.deploy-ref {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-muted);
-  font: 500 13px var(--mono);
-}
-.deploy-ref a {
-  color: inherit;
-}
-.deploy-ref a:hover {
-  color: var(--accent);
 }
 .list > .item.deploy-row.live {
   background: color-mix(in srgb, var(--ok-soft) 55%, var(--bg));

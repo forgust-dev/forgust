@@ -15396,6 +15396,14 @@
           {
             "type": "object",
             "properties": {
+              "job_duration": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "How long its job ran, in seconds, the wait to start it apart (once it finished)."
+              },
               "merge_request": {
                 "oneOf": [
                   {
@@ -15772,6 +15780,13 @@
             "properties": {
               "can_stop": {
                 "type": "boolean"
+              },
+              "deploy_role": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Protected: the role it asks for at least to deploy to it or stop it (developer, maintainer or owner)."
               },
               "deployments": {
                 "type": "array",
