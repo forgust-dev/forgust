@@ -33,9 +33,10 @@ export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: st
       <Tile name={p.name} src={p.avatar_url} />
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="row-title">
-          <Link to={`/${p.full_path}`} className="ellipsis" {...pf}>
+          {/* its two parts are flex boxes (the path gives way first), which a screen reader reads apart: it is named whole */}
+          <Link to={`/${p.full_path}`} className="ellipsis" aria-label={p.full_path} {...pf}>
             <span className="ns">{p.full_path.slice(0, slash + 1)}</span>
-            {p.full_path.slice(slash + 1)}
+            <span className="name">{p.full_path.slice(slash + 1)}</span>
           </Link>
           <Visibility v={p.visibility} />
           {level && <span className="pill">{level}</span>}

@@ -81,6 +81,11 @@ test("details panel collapses; actions confirm with a toast", async ({ page }) =
   await expect(page.locator(".toast.ok")).toContainText("closed");
   await panel.getByRole("button", { name: "Reopen" }).click();
   await expect(page.locator(".toast.ok").last()).toContainText("reopened");
+  // on a phone they are under the rest, always: no button folds them
+  if (isMobile(page)) {
+    await expect(page.getByRole("button", { name: "Toggle details panel" })).toHaveCount(0);
+    return;
+  }
   await page.getByRole("button", { name: "Toggle details panel" }).click();
   await expect(panel).toHaveCount(0);
   await page.reload();

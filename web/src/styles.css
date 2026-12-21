@@ -605,6 +605,15 @@ a.dropdown-item:focus-visible {
 .dropdown-item[data-highlighted] {
   background: var(--bg-hover);
 }
+/* on a phone, the theme in the avatar's menu (Shell's ThemeChoice): its name, then its three
+   choices, a segmented control */
+.menu-theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 4px 4px 10px;
+}
 /* Windows' high contrast (forced colors) paints over backgrounds: the entry the keyboard is on,
    in a menu, a select, the palette or the suggestions, is outlined in the system's highlight */
 @media (forced-colors: active) {
@@ -1047,6 +1056,41 @@ a.milestone-chip:hover {
 .tabs a.active {
   color: var(--text);
   border-bottom-color: var(--tab-mark);
+}
+/* tabs wider than their box scroll sideways: they fade at the edge where more wait, by their own
+   scroll (a browser without scroll timelines shows them as before) */
+@property --tabs-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tabs-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes tabs-fade {
+  0% {
+    --tabs-fade-start: 0px;
+    --tabs-fade-end: 40px;
+  }
+  10% {
+    --tabs-fade-start: 40px;
+  }
+  90% {
+    --tabs-fade-end: 40px;
+  }
+  100% {
+    --tabs-fade-start: 40px;
+    --tabs-fade-end: 0px;
+  }
+}
+@supports (animation-timeline: scroll()) {
+  .tabs {
+    mask-image: linear-gradient(to right, transparent, #000 var(--tabs-fade-start), #000 calc(100% - var(--tabs-fade-end)), transparent);
+    animation: tabs-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
 }
 
 .crumbs {
@@ -1578,6 +1622,11 @@ ul.mcp-calls {
   }
   .markdown .code-copy {
     opacity: 1;
+  }
+  /* always there, in a band of its own at the block's right: the code scrolls left of it (a
+     border, out of the box that scrolls), never under it */
+  .markdown .code-block > pre {
+    border-right: 38px solid var(--bg-subtle);
   }
 }
 /* an image made for one theme (GitHub's `#gh-dark-mode-only`): only in that theme, the one
@@ -4501,6 +4550,21 @@ kbd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* a wrapped line breaks where its row is full, in the code, never right after its indentation
+   (a break at a space could leave it alone), and goes on under its own code, two columns in
+   (its indentation is --indent columns), never at column 0: Python reads as it is. A diff's
+   lines and a file's (.code-wrap) the same */
+.diff-wrap .diff-line .code-text,
+.code-wrap .code-line .hs-x {
+  display: block;
+  padding-left: calc((var(--indent, 0) + 2) * 1ch);
+  text-indent: calc((var(--indent, 0) + 2) * -1ch);
+  word-break: break-all;
+}
+.diff-wrap .diff-line .code-text *,
+.code-wrap .code-line .hs-x * {
+  text-indent: 0;
+}
 /* no wrap: the code column moves sideways under fixed gutters (see hscroll.tsx) */
 .hs-x {
   display: inline-block;
@@ -5840,16 +5904,10 @@ kbd {
   gap: 4px 12px;
   min-width: 0;
 }
-/* as far from its dot as the others; on a phone, a line of its own */
-.row-meta > * + .mr-line:not(.sha):not(.ref-chip)::before {
-  margin-right: -4px;
-}
+/* on a phone, a line of its own (its dot cut away, at the line's start, as wide as the line) */
 @media (max-width: 760px) {
   .row-meta > .mr-line {
-    flex-basis: 100%;
-  }
-  .row-meta > * + .mr-line:not(.sha):not(.ref-chip)::before {
-    content: none;
+    flex-basis: calc(100% + var(--sep));
   }
 }
 .mr-line-part {
@@ -6620,6 +6678,10 @@ button.time-part:hover {
   .all-clear {
     flex-wrap: wrap;
   }
+  /* the words take the line beside the check, the link goes under them */
+  .all-clear > .grow {
+    flex-basis: calc(100% - 42px);
+  }
   .all-clear > .link-btn {
     margin-left: 42px;
   }
@@ -6710,6 +6772,15 @@ button.time-part:hover {
     width: 28px;
     height: 28px;
     font-size: 13px;
+  }
+  /* its facts on two lines, its age whole at the right, rather than on three lines */
+  .project-card-foot {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .project-card-foot > :last-child {
+    margin-left: auto;
+    white-space: nowrap;
   }
 }
 /* the admin overview: CI in the middle, the instance's numbers beside it, as the
@@ -7956,6 +8027,13 @@ button.ft-toggle {
 .tree-chev:hover {
   color: var(--text);
 }
+/* in a folder's page, its arrow takes a finger: 32 px wide, over the padding and the gap around it,
+   its look as small */
+.files-tree button.tree-chev::before {
+  content: "";
+  position: absolute;
+  inset: 0 -9px;
+}
 .files-tree .tree-name {
   flex: 0 0 calc(34% - var(--depth, 0) * 20px);
   min-width: 0;
@@ -8225,6 +8303,49 @@ button.ft-toggle {
     order: 9;
     margin-left: auto;
   }
+  /* its first line stays one: a fact with no room is left out whole, then the name ends in "…"
+     (no tree beside it says it); the block's chip without its faces, as on a wider one */
+  .blob-head > .blob-meta {
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    max-width: max-content;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .blob-meta > .blob-name {
+    flex-shrink: 0;
+    max-width: calc(100% - 28px);
+  }
+  .blob-meta > .blob-facts {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    height: 1lh;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .blob-facts::before,
+  .blob-facts::after {
+    width: 1px;
+    height: 1lh;
+    content: "";
+  }
+  .blob-head > .block-chip > .faces {
+    display: none;
+  }
+  .blob-head > .spacer {
+    display: none;
+  }
+  .blob-head > .blob-view-tools {
+    margin-left: auto;
+  }
+}
+/* a phone's head with three views (Preview | Code | Blame): Raw and History under ⋯ (BlobMore) */
+@media (max-width: 600px) {
+  .blob-head[data-views="3"] > .btn-group {
+    display: none;
+  }
 }
 /* its last commit, inside its card: who, what, its signature, its sha, when; on a phone who and
    when, then what */
@@ -8479,24 +8600,55 @@ a.row-title:hover,
 .row-title > a {
   color: inherit;
 }
+/* a list row's facts, a dot between two: each part's dot stands in the gap before it, and the
+   dot of the part a line starts with falls left of the box, where it is cut away: a line never
+   starts with "·", wherever the facts wrap. A part is one fact (its words in one element); a
+   chip (.sha, .ref-chip, .pill) has no dot, 8 px after what it follows */
 .row-meta {
+  --sep: 20px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 8px;
+  gap: 2px var(--sep);
   min-width: 0;
   margin-top: 3px;
   color: var(--text-muted);
   font: 12.5px/1.5 var(--sans);
+  clip-path: inset(-8px -8px -8px -3px);
 }
-.row-meta > * + *:not(.sha):not(.ref-chip)::before {
+/* the dot in the part's padding, out of its flow: a part on two lines has both under its first
+   word, and a link's underline leaves the dot out */
+.row-meta > :not(svg, .sha, .ref-chip, .pill) {
+  position: relative;
+  min-width: 0;
+  margin-left: calc(-1 * var(--sep));
+  padding-left: var(--sep);
+  overflow-wrap: anywhere;
+}
+.row-meta > :not(svg, .sha, .ref-chip, .pill)::before {
   content: "·";
-  margin-right: 8px;
+  position: absolute;
+  left: 0;
+  width: var(--sep);
   color: var(--text-faint);
+  font-weight: 400;
+  text-align: center;
 }
-/* a link's dot is in the link: floated, it is out of the underline, and the line stays as it was */
-.row-meta > * + a:not(.sha):not(.ref-chip)::before {
-  float: left;
+.row-meta > :has(+ :is(.sha, .ref-chip, .pill)) {
+  margin-right: calc(8px - var(--sep));
+}
+/* what only a phone shows: on a wider screen it stands elsewhere in the row; a badge among the
+   facts has its dot halfway up */
+@media (min-width: 601px) {
+  .narrow-only {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .row-meta > .narrow-only {
+    display: inline-flex;
+    align-items: center;
+  }
 }
 .row-meta a {
   color: inherit;
@@ -9048,6 +9200,22 @@ a.row-title:hover,
 .project-row .ns {
   color: var(--text-muted);
   font-weight: 400;
+}
+/* where its address has no room, its path ends in "…", not its name: the name does not shrink
+   (by a fraction of a pixel it would end in "…" too), only a name longer than the row does */
+.project-row .row-title > a:has(> .name) {
+  display: inline-flex;
+}
+.project-row .row-title > a > .ns {
+  min-width: 1.2em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-row .row-title > a > .name {
+  flex-shrink: 0;
+  max-width: calc(100% - 1.2em);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .row-desc {
   margin-top: 2px;
@@ -9627,6 +9795,14 @@ a.label-chip:hover {
   color: var(--text-muted);
   font-size: 12.5px;
 }
+/* on a phone an issue's or a merge request's title says all of itself, on more lines: the faces
+   and comments beside it leave it too little room for one */
+@media (max-width: 600px) {
+  .item:is(.issue-row, .mr-row) .row-title .ellipsis {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .toolbar-end {
   display: flex;
   align-items: center;
@@ -9728,6 +9904,24 @@ a.label-chip:hover {
     width: auto;
   }
   .label-row-counts {
+    display: none;
+  }
+}
+/* on a phone a label's description goes under it, the whole width; its buttons stay beside it */
+@media (max-width: 600px) {
+  .label-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .label-row > .label-row-name {
+    margin-right: auto;
+  }
+  .label-row > .grow {
+    order: 1;
+    flex-basis: 100%;
+    white-space: normal;
+  }
+  .label-row > .grow:empty {
     display: none;
   }
 }
@@ -10991,9 +11185,15 @@ span.ide-deleted {
   .ide-row {
     height: 34px;
   }
-  /* no hover on a touch screen: the actions are always there */
+  /* no hover on a touch screen: the actions are always there, each a finger's size, apart (not
+     Delete for Rename) */
   .ide-row-actions {
     display: inline-flex;
+    gap: 10px;
+  }
+  .ide-row-actions .icon-btn {
+    width: 32px;
+    height: 32px;
   }
   .ide-status-bar {
     flex-wrap: wrap;
@@ -11888,12 +12088,14 @@ a.chart-timeline-mark:focus-visible {
   flex: none;
   margin-top: 1px;
 }
+/* under the title, past the chevron and the severity: a margin, the facts' dots cut at their
+   box (.row-meta) */
 .finding-meta {
-  padding-left: 94px;
+  margin-left: 94px;
 }
 @media (max-width: 640px) {
   .finding-meta {
-    padding-left: 22px;
+    margin-left: 22px;
   }
   .finding-block {
     grid-area: 3 / 1 / auto / -1;
@@ -13059,7 +13261,14 @@ a.chart-timeline-mark:focus-visible {
 /* a block held up by a broken one it needs */
 .smart-wait {
   display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn-soft);
   color: var(--warn);
+  font-size: 11px;
 }
 .smart-panel .smart-impact > .smart-lead {
   margin: 0 0 4px;
@@ -14214,6 +14423,22 @@ button.block-chip {
 @container (max-width: 560px) {
   .smart-timeline-names {
     display: none;
+  }
+}
+/* a finger takes the line 44 px high, over the dates, and drags it from day to day; its thumb a
+   size to see under it */
+@media (pointer: coarse) {
+  .smart-timeline-track {
+    z-index: 1;
+  }
+  .smart-timeline-track::before {
+    content: "";
+    position: absolute;
+    inset: -12px 0;
+  }
+  .smart-timeline-thumb {
+    width: 20px;
+    height: 20px;
   }
 }
 @media (max-width: 700px) {

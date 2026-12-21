@@ -61,6 +61,27 @@ test("theme switch cycles and persists", async ({ page }) => {
   await page.goto("/");
   const btn = page.getByRole("button", { name: /^Theme:/ });
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? "system");
+  if (isMobile(page)) {
+    // on a phone the top bar leaves its room to the project's name: the theme is a line of the
+    // avatar's menu, its three choices side by side
+    await expect(btn).toBeHidden();
+    const choose = async (name: string) => {
+      await page.locator(".avatar-btn").click();
+      const menu = page.getByRole("menu");
+      await menu.getByRole("menuitemradio", { name, exact: true }).click();
+      await expect(menu.getByRole("menuitemradio", { name, exact: true })).toHaveAttribute("aria-checked", "true");
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+    };
+    await choose("Dark");
+    await expect.poll(theme).toBe("dark");
+    await page.reload();
+    expect(await theme()).toBe("dark");
+    // back to system so other tests see the default
+    await choose("System");
+    await expect.poll(theme).toBe("system");
+    return;
+  }
   const start = await theme();
   await btn.click();
   // the new theme lands with the page's crossfade, a frame after the click

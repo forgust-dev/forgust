@@ -260,7 +260,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(card("api")).toContainText("2 tests fail");
     await expect(panel.locator(".broken-band")).toContainText("2 tests fail orders::create and 1 more");
     await expect(panel.getByRole("link", { name: "See the job" })).toHaveAttribute("href", `${web}/-/jobs/72`);
-    await expect(card("image").getByLabel("Waits on api")).toBeAttached();
+    await expect(card("image").locator(".smart-wait")).toHaveText("Waits on api");
     // the open findings in its files, the most severe first, each opening on the Security page
     const findings = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^Findings/ }) });
     await expect(findings.locator(".smart-count")).toHaveText("4");

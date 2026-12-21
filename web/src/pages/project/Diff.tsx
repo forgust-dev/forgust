@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
@@ -163,10 +163,19 @@ function covered(coverage: Coverage | undefined, f: F, l: L): { className: strin
   return hits > 0 ? { className: "n cov-hit", title: `Covered: ran ${plural(hits, "time")}` } : { className: "n cov-miss", title: "Not covered by tests" };
 }
 
-/** A line's code, marked for `CodeNav` with its side's commit (`from`, `to`). */
+/** A line's code, marked for `CodeNav` with its side's commit (`from`, `to`). How far it is
+ *  indented, in columns (`--indent`): wrapped, it goes on under its own code (styles.css). */
 function Code({ l, f, side, d }: { l: L; f: F; side: "old" | "new"; d: S["Diff"] }) {
   const attrs = side === "old" ? navAttrs(d.from, f.old_path, l.old) : navAttrs(d.to, f.new_path, l.new);
-  return l.html != null ? <span className="code-text hs-x" {...attrs} dangerouslySetInnerHTML={{ __html: l.html || " " }} /> : <span className="code-text hs-x" {...attrs}>{l.text}</span>;
+  const indent = columns(/^[\t ]*/.exec(l.text)![0]);
+  const style = indent ? ({ "--indent": indent } as CSSProperties) : undefined;
+  return l.html != null ? (
+    <span className="code-text hs-x" style={style} {...attrs} dangerouslySetInnerHTML={{ __html: l.html || " " }} />
+  ) : (
+    <span className="code-text hs-x" style={style} {...attrs}>
+      {l.text}
+    </span>
+  );
 }
 
 const sign = (l: L) => (l.kind === "add" ? "+" : l.kind === "del" ? "−" : "");

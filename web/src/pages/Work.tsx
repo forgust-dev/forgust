@@ -241,7 +241,9 @@ function Todos({ pending, onDone, quiet, clear }: { pending: S["Todo"][]; onDone
                     {t.target_iid}
                   </span>
                   <span>
-                    {t.author_username ? <UserLink username={t.author_username}>{t.author_name || t.author_username}</UserLink> : "someone"} {a.text} · {timeAgo(t.created_at)}
+                    {t.author_username ? <UserLink username={t.author_username}>{t.author_name || t.author_username}</UserLink> : "someone"} {a.text}
+                    {"\u00a0· "}
+                    {timeAgo(t.created_at)}
                   </span>
                 </div>
                 {t.body && <div className="row-desc ellipsis">{t.body}</div>}
@@ -313,10 +315,20 @@ function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: bo
                 {me && m.author_username !== me && <span>assigned to you</span>}
                 {review && m.review_state && <span className={isWaiting(m) ? "warn-text" : ""}>{REVIEW_TEXT[m.review_state] ?? m.review_state}</span>}
                 {status && <span title={new Date(m.updated_at).toLocaleString()}>updated {timeAgo(m.updated_at)}</span>}
+                {/* on a phone, with the facts: the title keeps the row's width */}
+                {status && s && (
+                  <span className="narrow-only">
+                    <MrReady s={s} draft={m.draft} />
+                  </span>
+                )}
               </div>
             </div>
             {status ? (
-              s && <MrReady s={s} draft={m.draft} />
+              s && (
+                <span className="hide-narrow">
+                  <MrReady s={s} draft={m.draft} />
+                </span>
+              )
             ) : (
               <span className="row-time" title={new Date(m.updated_at).toLocaleString()}>
                 {timeAgo(m.updated_at)}

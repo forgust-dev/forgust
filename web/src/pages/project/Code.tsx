@@ -9,11 +9,12 @@ import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
 import { navAttrs } from "./CodeNav";
-import { BookOpen, ChevronDown, ChevronRight, Code2, Download, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, Code2, Download, FileText, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
 import { fetchers, keys, prefetch, rawQuery, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
+import { useMedia } from "../../shell/media";
 import { columns, HBar, hsVar, htmlText, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
 import { Markdown, Outline } from "../../components/Markdown";
 import { SignatureBadge, useSignatures } from "./Signatures";
@@ -238,7 +239,8 @@ function LastCommitBar({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
   return (
     <div className="item last-commit">
       <Avatar name={c.author.name} username={c.author.username} />
-      <strong className="nowrap">
+      {/* on a phone the face says who (the commit, the rest): the message has the room */}
+      <strong className="nowrap hide-narrow">
         <GitPerson p={c.author} />
       </strong>
       <Link to={`${ctx.web}/-/commit/${c.id}`} className="muted grow ellipsis" title={c.subject}>
@@ -675,6 +677,8 @@ export function CodeLines({
   const enter = (n: number) => anchor.current != null && select(anchor.current, n);
   const line = (i: number, style?: React.CSSProperties, measure?: (el: Element | null) => void) => {
     const inRange = range && i + 1 >= range[0] && i + 1 <= range[1];
+    // how far it is indented: wrapped, it goes on under its own code (styles.css)
+    const indent = wrap ? columns(/^[\t ]*/.exec(htmlText(lines[i]))![0]) : 0;
     return (
       <div key={i} id={`L${i + 1}`} data-index={i} ref={measure} className={`code-line ${inRange ? "target" : ""}`} style={style} onMouseEnter={() => enter(i + 1)}>
         {gutter?.(i)}
@@ -684,7 +688,12 @@ export function CodeLines({
           </a>
         </span>
         <span className="src">
-          <span className="hs-x" {...(nav ? navAttrs(nav.commit, nav.path, i + 1, nav.ref) : {})} dangerouslySetInnerHTML={{ __html: lines[i] || " " }} />
+          <span
+            className="hs-x"
+            style={indent ? ({ "--indent": indent } as CSSProperties) : undefined}
+            {...(nav ? navAttrs(nav.commit, nav.path, i + 1, nav.ref) : {})}
+            dangerouslySetInnerHTML={{ __html: lines[i] || " " }}
+          />
         </span>
       </div>
     );
@@ -784,8 +793,9 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
 }
 
 /** A phone's ⋯ in a file's head: what its icons do on a wider screen. A copy says so in its
- *  entry, the green check, then the menu closes. */
-function BlobMore({ ctx, res, name, text, raw, onCopy, onOpen, copied, onCopyLink, linkCopied }: { ctx: Ctx; res: S["RefResolved"]; name: string; text: boolean; raw: string; onCopy: () => Promise<boolean>; onOpen: () => void; copied: Copied; onCopyLink: () => Promise<boolean>; linkCopied: Copied }) {
+ *  entry, the green check, then the menu closes. `history`: Raw and History are in it too (a
+ *  phone's head with three views has no room for their buttons). */
+function BlobMore({ ctx, res, name, text, raw, history, onCopy, onOpen, copied, onCopyLink, linkCopied }: { ctx: Ctx; res: S["RefResolved"]; name: string; text: boolean; raw: string; history?: string; onCopy: () => Promise<boolean>; onOpen: () => void; copied: Copied; onCopyLink: () => Promise<boolean>; linkCopied: Copied }) {
   const [open, setOpen] = useState(false);
   // a refused copy's cross stays longer
   const thenClose = (p: Promise<boolean>) => p.then((ok) => window.setTimeout(() => setOpen(false), ok ? 900 : COPY_FAILED_MS));
@@ -805,6 +815,17 @@ function BlobMore({ ctx, res, name, text, raw, onCopy, onOpen, copied, onCopyLin
       <BMenu.Portal>
         <BMenu.Positioner className="positioner" align="end" sideOffset={6}>
           <BMenu.Popup className="dropdown">
+            {history && (
+              <>
+                <BMenu.LinkItem className="dropdown-item" closeOnClick render={<a href={raw} />}>
+                  <FileText size={14} aria-hidden /> Raw
+                </BMenu.LinkItem>
+                <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={history} />}>
+                  <History size={14} aria-hidden /> History
+                </BMenu.LinkItem>
+                <BMenu.Separator className="dropdown-sep" />
+              </>
+            )}
             {ctx.p.can_write_repository && text && (
               <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={refLink(ctx.web, "ide", res.ref, res.path)} />}>
                 <Pencil size={14} aria-hidden /> Edit in the web IDE
@@ -854,6 +875,8 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
   });
   const [view, setView] = useState<"preview" | "code">("preview");
   const [wrap, setWrap] = usePref("code.wrap", false);
+  // a phone: a head with three views has Raw and History under ⋯ (styles.css, at 600 px)
+  const phone = useMedia("(max-width: 600px)");
   const [copied, copyFile] = useCopy(1500);
   const [pathCopied, copyPath] = useCopy(1500);
   const [linkCopied, copyLink] = useCopy(1500);
@@ -964,7 +987,19 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                     <Download size={16} />
                   </a>
                 </span>
-                <BlobMore ctx={ctx} res={res} name={blob.name} text={text} raw={raw} onCopy={copy} onOpen={prefetchRaw} copied={copied} onCopyLink={() => copyLink(permalink())} linkCopied={linkCopied} />
+                <BlobMore
+                  ctx={ctx}
+                  res={res}
+                  name={blob.name}
+                  text={text}
+                  raw={raw}
+                  history={phone && views.length === 3 ? refLink(ctx.web, "commits", res.ref, res.path) : undefined}
+                  onCopy={copy}
+                  onOpen={prefetchRaw}
+                  copied={copied}
+                  onCopyLink={() => copyLink(permalink())}
+                  linkCopied={linkCopied}
+                />
               </div>
               {lastCommit && <FileCommit ctx={ctx} c={lastCommit} />}
               {preview && blob.markdown_html ? (
