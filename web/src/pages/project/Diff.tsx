@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
-import { FileIcon } from "../../components/FileIcon";
-import { api, ApiError, plural, type S } from "../../api/client";
+import { FileIcon, isImageName } from "../../components/FileIcon";
+import { api, ApiError, plural, refLink, type S } from "../../api/client";
 import { ErrorBox, Spinner } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
 import { useMedia } from "../../shell/media";
@@ -50,6 +50,7 @@ type Side = { line: L; key: LineKey | null };
 type Row = { id: string; fi: number } & (
   | { kind: "file"; file: F }
   | { kind: "note"; text: string }
+  | { kind: "image"; file: F }
   | { kind: "hunk"; text: string }
   | { kind: "line"; line: L; file: F; key: LineKey | null }
   | { kind: "pair"; left: Side | null; right: Side | null; file: F }
@@ -63,7 +64,7 @@ type Row = { id: string; fi: number } & (
 const TOPBAR = 56;
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
-const HEIGHT: Record<Row["kind"], number> = { file: 40, note: 40, hunk: 20, line: 20, pair: 20, said: 41, thread: 120, composer: 140, bar: 14, gap: 20 };
+const HEIGHT: Record<Row["kind"], number> = { file: 40, note: 40, image: 240, hunk: 20, line: 20, pair: 20, said: 41, thread: 120, composer: 140, bar: 14, gap: 20 };
 /** Gutter widths, in px (see .diff-line .n / .s). */
 const NUM = 48;
 const SIGN = 20;
@@ -104,7 +105,9 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
     };
     say();
     const note = (text: string) => out.push({ kind: "note", id: `n${fi}`, text, fi });
-    if (f.binary) note("Binary file");
+    // a picture: shown before and after, not "Binary file"
+    if (f.binary && isImageName(f.new_path || f.old_path)) out.push({ kind: "image", id: `i${fi}`, file: f, fi });
+    else if (f.binary) note("Binary file");
     else if (f.collapsed) note("Large diff: not shown. Use git locally or the raw view.");
     else if (f.hunks.length === 0) note(f.status === "renamed" ? "File renamed without changes" : "No content changes");
     f.hunks.forEach((h, hi) => {
@@ -220,8 +223,11 @@ export function DiffView({
   coverage,
   says,
   empty,
+  web,
 }: {
   diff: S["Diff"];
+  /** The project's address: images in the diff are drawn from its raw files. */
+  web: string;
   onMore?: () => void;
   review?: Review;
   loadUntil?: (fileIndex: number) => void;
@@ -550,7 +556,7 @@ export function DiffView({
               const r = all[vi.index];
               // wrapped lines, threads and composers vary in height, and what is said on a phone:
               // measure them
-              const measured = r.kind === "thread" || r.kind === "composer" || r.kind === "said" || (wrap && (r.kind === "line" || r.kind === "pair"));
+              const measured = r.kind === "thread" || r.kind === "composer" || r.kind === "said" || r.kind === "image" || (wrap && (r.kind === "line" || r.kind === "pair"));
               const style: React.CSSProperties = {
                 position: "absolute",
                 top: 0,
@@ -583,6 +589,12 @@ export function DiffView({
                 return (
                   <div key={vi.key} {...common} className="diff-note muted small">
                     {r.text}
+                  </div>
+                );
+              if (r.kind === "image")
+                return (
+                  <div key={vi.key} {...common} className="diff-paper">
+                    <DiffImages f={r.file} raw={(at, path) => refLink(web, "raw", at, path)} from={diff.from} to={diff.to} />
                   </div>
                 );
               if (r.kind === "bar")
@@ -687,8 +699,11 @@ export function PagedDiff({
   says,
   hold,
   empty,
+  web,
 }: {
   url: (offset: number) => string;
+  /** The project's address, to draw the images it changes. */
+  web: string;
   pick?: (v: any) => S["Diff"];
   review?: Review;
   coverage?: Coverage;
@@ -745,6 +760,30 @@ export function PagedDiff({
       coverage={coverage}
       says={says}
       empty={empty}
+      web={web}
     />
+  );
+}
+
+/** An image the diff changes: before and after, side by side (one under the other on a phone),
+ *  or the one there is when it was added or deleted. */
+function DiffImages({ f, raw, from, to }: { f: F; raw: (at: string, path: string) => string; from: string; to: string }) {
+  const before = f.status !== "added" ? raw(from, f.old_path) : null;
+  const after = f.status !== "deleted" ? raw(to, f.new_path) : null;
+  return (
+    <div className="diff-images">
+      {before && (
+        <figure className={after ? "del" : undefined}>
+          <img src={before} alt={`${f.old_path}, before`} loading="lazy" />
+          {after && <figcaption>Before</figcaption>}
+        </figure>
+      )}
+      {after && (
+        <figure className={before ? "add" : undefined}>
+          <img src={after} alt={`${f.new_path}, after`} loading="lazy" />
+          {before && <figcaption>After</figcaption>}
+        </figure>
+      )}
+    </div>
   );
 }
