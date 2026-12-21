@@ -154,6 +154,11 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   // a job's page reads it; its crumbs follow (nothing fetched here)
   const jobId = section === "jobs" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
   const job = useQuery({ queryKey: ["job", p.id, jobId], queryFn: () => api.get<S["JobDetail"]>(`/projects/${p.id}/jobs/${jobId}`), enabled: false });
+  // an environment's and a milestone's pages read theirs: their crumb is their name
+  const envId = section === "environments" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
+  const env = useQuery({ queryKey: ["environment", p.id, envId], queryFn: () => api.get<S["EnvironmentDetail"]>(`/projects/${p.id}/environments/${envId}`), enabled: false });
+  const msId = section === "milestones" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
+  const ms = useQuery({ queryKey: ["milestone", p.id, msId], queryFn: () => api.get<S["MilestoneDetail"]>(`/projects/${p.id}/milestones/${msId}`), enabled: false });
   const web = `/${p.full_path}`;
   // the audit log is shown under Security
   if (section === "audit") crumbs.push({ label: "Security", to: `${web}/-/security` });
@@ -168,17 +173,21 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
     crumbs.push({ label: job.data?.name ?? `Job #${more[0]}`, to: more[1] ? `${web}/-/jobs/${more[0]}` : undefined });
     if (more[1] === "artifacts") crumbs.push({ label: "Artifacts" });
   }
-  if (section === "environments" && /^\d+$/.test(more[0] ?? "")) crumbs.push({ label: "Environment" });
+  if (envId) crumbs.push({ label: env.data?.name ?? "Environment" });
   if (section === "settings" && more.length === 1) {
     const page = settingsPage(more[0]);
     if (page) crumbs.push({ label: page.label });
   }
-  if (section === "milestones" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : more[1] === "edit" ? "Edit" : `Milestone` });
+  if (section === "milestones" && more[0] === "new") crumbs.push({ label: "New" });
+  if (msId) {
+    crumbs.push({ label: ms.data?.title ?? "Milestone", to: more[1] ? `${web}/-/milestones/${msId}` : undefined });
+    if (more[1] === "edit") crumbs.push({ label: "Edit" });
+  }
   if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? "New" : more.at(-1) === "edit" ? `Edit ${more.slice(0, -1).join("/")}` : more.join("/") });
   // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
   const tail = more.join("/");
   const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
-  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name]);
+  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name, env.data?.name, ms.data?.title]);
   return null;
 }
 

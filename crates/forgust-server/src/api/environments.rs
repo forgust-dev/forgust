@@ -73,6 +73,8 @@ pub struct DeploymentRow {
     pub pipeline_iid: Option<i64>,
     /// That pipeline's merge request, or the one whose merge made its commit.
     pub merge_request: Option<forgust_db::merge_requests::MrRef>,
+    /// How long its job ran, in seconds, the wait to start it apart (once it finished).
+    pub job_duration: Option<f64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -81,6 +83,8 @@ pub struct EnvironmentDetail {
     pub environment: Environment,
     pub deployments: Vec<DeploymentRow>,
     pub protected: bool,
+    /// Protected: the role it asks for at least to deploy to it or stop it (developer, maintainer or owner).
+    pub deploy_role: Option<String>,
     pub can_stop: bool,
 }
 
@@ -103,14 +107,22 @@ pub async fn show(
             let o = origins.remove(&d.id);
             DeploymentRow {
                 pipeline_iid: o.as_ref().and_then(|o| o.pipeline_iid),
+                job_duration: o.as_ref().and_then(|o| o.job_duration),
                 merge_request: o.and_then(|o| o.merge_request),
                 deployment: d,
             }
         })
         .collect();
-    let protected = edb::protected(&state.db, p.id).await?.iter().any(|r| r.matches(&e.name));
+    // the strictest rule that matches it is the one that holds
+    let level = edb::protected(&state.db, p.id).await?.iter().filter(|r| r.matches(&e.name)).map(|r| r.deploy_access_level).max();
     let can_stop = stop_rule(&state, &v, &p).await?(&e.name);
-    Ok(Json(EnvironmentDetail { environment: e, deployments, protected, can_stop }))
+    Ok(Json(EnvironmentDetail {
+        environment: e,
+        deployments,
+        protected: level.is_some(),
+        deploy_role: level.map(|l| forgust_db::access::name(l).to_owned()),
+        can_stop,
+    }))
 }
 
 /// Stop an environment: its `on_stop` job runs (as you), or it is marked stopped.

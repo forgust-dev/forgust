@@ -28,6 +28,13 @@ const STATE: Record<string, { label: string; tone: Tone; icon: LucideIcon }> = {
   stopped: { label: "Stopped", tone: "neutral", icon: Square },
 };
 
+/** Who may deploy to a protected environment, by the role it asks for at least. */
+const DEPLOYERS: Record<string, string> = {
+  developer: "only Developers and above",
+  maintainer: "only Maintainers and Owners",
+  owner: "only Owners",
+};
+
 /** A link to an environment's site, when it is a web address. */
 const siteOf = (e: Env) => (e.external_url && /^https?:\/\//i.test(e.external_url) ? e.external_url : null);
 
@@ -146,7 +153,8 @@ function EnvRow({ ctx, e, short, onStop }: { ctx: Ctx; e: S["EnvironmentRow"]; s
           <Link to={`${ctx.web}/-/environments/${e.id}`} className="ellipsis">
             {short ?? e.name}
           </Link>
-          <span className="pill">{e.tier}</span>
+          {/* production's tier is production: said once */}
+          {e.tier !== (short ?? e.name) && <span className="pill">{e.tier}</span>}
           {e.state !== "available" && (
             <StateBadge tone="neutral" icon={STATE[e.state]?.icon ?? Square}>
               {STATE[e.state]?.label ?? e.state}
@@ -163,7 +171,8 @@ function EnvRow({ ctx, e, short, onStop }: { ctx: Ctx; e: S["EnvironmentRow"]; s
                 {d.ref} @{d.sha.slice(0, 8)}
               </span>
               {d.username && <span>by {d.username}</span>}
-              <span title={new Date(d.created_at).toLocaleString()}>{timeAgo(d.created_at)}</span>
+              {/* when it went live, as its page and the Overview say */}
+              <span title={new Date(d.finished_at ?? d.created_at).toLocaleString()}>{timeAgo(d.finished_at ?? d.created_at)}</span>
             </>
           ) : (
             <span>never deployed</span>
@@ -228,8 +237,12 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
           <StateBadge tone={state.tone} icon={state.icon} className="mr-state">
             {state.label}
           </StateBadge>
-          <span>{e.tier}</span>
-          <span aria-hidden="true">·</span>
+          {e.tier !== e.name && (
+            <>
+              <span>{e.tier}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
           <span>created {timeAgo(e.created_at)}</span>
         </div>
         <div className="row wrap" style={{ alignItems: "flex-start", gap: 8 }}>
@@ -272,12 +285,19 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
           {live && (
             <section className="side-card ci-card" aria-label="Deployed now">
               <h2>Deployed now</h2>
-              <p>
-                #{live.iid} · {live.tag ? <Tag size={12} /> : <GitBranch size={12} />} <Link to={refLink(ctx.web, "tree", live.ref)}>{live.ref}</Link> @
-                <Link className="mono" to={`${ctx.web}/-/commit/${live.sha}`}>
+              <p className="row wrap" style={{ gap: 6 }}>
+                <span>#{live.iid}</span>
+                <Link className="ref-chip" to={refLink(ctx.web, "tree", live.ref)}>
+                  {live.tag ? <Tag size={12} /> : <GitBranch size={12} />}
+                  {live.ref}
+                </Link>
+                <Link className="sha" to={`${ctx.web}/-/commit/${live.sha}`}>
                   {live.sha.slice(0, 8)}
                 </Link>
-                {live.username && <> · by {live.username}</>} · {timeAgo(live.finished_at ?? live.created_at)}
+                <span>
+                  {live.username && <>by {live.username} · </>}
+                  {timeAgo(live.finished_at ?? live.created_at)}
+                </span>
               </p>
               {(live.pipeline_iid != null || live.merge_request) && (
                 <p className="row wrap small" style={{ gap: 8, margin: 0 }}>
@@ -309,7 +329,7 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
               {e.protected && (
                 <li>
                   <ShieldCheck size={15} />
-                  <span>Protected: only allowed roles deploy or stop it</span>
+                  <span>Protected: {DEPLOYERS[e.deploy_role ?? ""] ?? "only some roles"} deploy or stop it</span>
                 </li>
               )}
               <li>
@@ -364,7 +384,10 @@ function DeploymentOrigin({ ctx, d }: { ctx: Ctx; d: Deployed }) {
 }
 
 function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployed; live: boolean }) {
-  const took = d.finished_at ? (new Date(d.finished_at).getTime() - new Date(d.created_at).getTime()) / 1000 : null;
+  // how long its job ran: the wait for someone to start it apart
+  const took = d.job_duration ?? null;
+  // when it went live (or stopped trying), as the card beside says
+  const at = d.finished_at ?? d.created_at;
   return (
     <div className={`item deploy-row${live ? " live" : ""}`}>
       <span className={`row-icon st-${d.status}`}>
@@ -373,10 +396,10 @@ function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployed; live: boolean 
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="row-title">
           <span>#{d.iid}</span>
-          <span className="deploy-ref">
-            {d.tag ? <Tag size={13} /> : <GitBranch size={13} />}
-            <Link to={refLink(ctx.web, "tree", d.ref)}>{d.ref}</Link>
-          </span>
+          <Link className="ref-chip" to={refLink(ctx.web, "tree", d.ref)}>
+            {d.tag ? <Tag size={12} /> : <GitBranch size={12} />}
+            {d.ref}
+          </Link>
           {live && (
             <StateBadge tone="ok" icon={Radio}>
               Live
@@ -385,7 +408,9 @@ function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployed; live: boolean 
         </div>
         <div className="row-meta">
           <span>{statusLabel(d.status).toLowerCase()}</span>
-          <Link to={`${ctx.web}/-/commit/${d.sha}`}>{d.sha.slice(0, 8)}</Link>
+          <Link className="sha" to={`${ctx.web}/-/commit/${d.sha}`}>
+            {d.sha.slice(0, 8)}
+          </Link>
           <DeploymentOrigin ctx={ctx} d={d} />
           {d.username && <span>by {d.username}</span>}
           {took != null && took > 0 && <span>took {duration(took)}</span>}
@@ -396,8 +421,8 @@ function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployed; live: boolean 
           Job
         </Link>
       )}
-      <span className="row-time" title={new Date(d.created_at).toLocaleString()}>
-        {timeAgo(d.created_at)}
+      <span className="row-time" title={new Date(at).toLocaleString()}>
+        {timeAgo(at)}
       </span>
     </div>
   );

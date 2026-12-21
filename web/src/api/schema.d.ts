@@ -7975,6 +7975,11 @@ export interface components {
         };
         /** @description A deployment, with the pipeline and the merge request it came from. */
         DeploymentRow: components["schemas"]["Deployment"] & {
+            /**
+             * Format: double
+             * @description How long its job ran, in seconds, the wait to start it apart (once it finished).
+             */
+            job_duration?: number | null;
             merge_request?: components["schemas"]["MrRef"] | null;
             /**
              * Format: int64
@@ -8076,6 +8081,8 @@ export interface components {
         };
         EnvironmentDetail: components["schemas"]["Environment"] & {
             can_stop: boolean;
+            /** @description Protected: the role it asks for at least to deploy to it or stop it (developer, maintainer or owner). */
+            deploy_role?: string | null;
             deployments: components["schemas"]["DeploymentRow"][];
             protected: boolean;
         };

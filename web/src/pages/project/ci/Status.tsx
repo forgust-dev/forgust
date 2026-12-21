@@ -92,7 +92,10 @@ export function duration(secs?: number | null): string {
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  // past a day, in days: "14d 2h", not "338h 25m"
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
 /** Finished jobs that can run again. */

@@ -288,11 +288,14 @@ pub struct DeploymentOrigin {
     pub deployment_id: i64,
     pub pipeline_iid: Option<i64>,
     pub merge_request: Option<crate::merge_requests::MrRef>,
+    /// How long its job ran, in seconds: the wait for someone to start it or for a runner apart.
+    pub job_duration: Option<f64>,
 }
 
 pub async fn origins(e: impl PgExecutor<'_>, deployment_ids: &[i64]) -> Result<Vec<DeploymentOrigin>> {
     let rows = sqlx::query!(
-        r#"SELECT d.id AS "id!", p.iid AS "pipeline_iid?", m.iid AS "mr_iid?", m.title AS "mr_title?", m.state AS "mr_state?"
+        r#"SELECT d.id AS "id!", p.iid AS "pipeline_iid?", m.iid AS "mr_iid?", m.title AS "mr_title?", m.state AS "mr_state?",
+                  b.started_at AS "job_started_at?", b.finished_at AS "job_finished_at?"
              FROM deployments d
              LEFT JOIN ci_builds b ON b.id = d.build_id
              LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id
@@ -316,6 +319,10 @@ pub async fn origins(e: impl PgExecutor<'_>, deployment_ids: &[i64]) -> Result<V
             pipeline_iid: r.pipeline_iid,
             merge_request: match (r.mr_iid, r.mr_title, r.mr_state) {
                 (Some(iid), Some(title), Some(state)) => Some(crate::merge_requests::MrRef { iid, title, state }),
+                _ => None,
+            },
+            job_duration: match (r.job_started_at, r.job_finished_at) {
+                (Some(start), Some(end)) => Some((end - start).num_milliseconds().max(0) as f64 / 1000.0),
                 _ => None,
             },
         })
