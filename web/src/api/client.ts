@@ -134,7 +134,8 @@ export function qs(params: Record<string, string | number | boolean | undefined 
 }
 
 /** "1 issue", "3 issues", "1,204 commits": a count and its noun. */
-export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+/** "1 issue", "3 issues": the number and its word on one line (a no-break space). */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()}\u00a0${n === 1 ? one : many}`;
 
 /** "a", "a and b", "a, b and c". */
 export const listAnd = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : (l[0] ?? ""));
@@ -157,7 +158,8 @@ export function timeAgo(ts: number | string): string {
   let unit = units[0];
   for (const u of units) if (s >= u[0]) unit = u;
   const n = Math.floor(s / unit[0]);
-  return `${n} ${unit[1]}${n === 1 ? "" : "s"} ago`;
+  // the number and its unit on one line: "19 days" never breaks after 19
+  return `${n}\u00a0${unit[1]}${n === 1 ? "" : "s"} ago`;
 }
 
 /** `timeAgo` in a few letters, where room is short (a phone's file tree, a blame's margin):
@@ -166,11 +168,11 @@ export function shortAgo(ts: number | string): string {
   const t = typeof ts === "number" ? ts * 1000 : Date.parse(ts);
   const s = Math.max(0, (Date.now() - t) / 1000);
   if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)} min`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)} d`;
-  if (s < 86400 * 365) return `${Math.floor(s / (86400 * 30))} mo`;
-  return `${Math.floor(s / (86400 * 365))} y`;
+  if (s < 3600) return `${Math.floor(s / 60)}\u00a0min`;
+  if (s < 86400) return `${Math.floor(s / 3600)}\u00a0h`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}\u00a0d`;
+  if (s < 86400 * 365) return `${Math.floor(s / (86400 * 30))}\u00a0mo`;
+  return `${Math.floor(s / (86400 * 365))}\u00a0y`;
 }
 
 /**
@@ -193,7 +195,7 @@ export function timeUntil(ts: number | string): string {
   for (const [size, name, next] of units) {
     const n = Math.round(s / size);
     // 59.5 minutes is "in 1 hour", not "in 60 minutes"
-    if (n < next) return `in ${n} ${name}${n === 1 ? "" : "s"}`;
+    if (n < next) return `in ${n}\u00a0${name}${n === 1 ? "" : "s"}`;
   }
   return "";
 }

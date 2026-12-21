@@ -544,6 +544,9 @@ export function ActivityCard({
   // a project that began after the first week shown says since when
   const began = c.first_day && first && Date.parse(c.first_day) >= Date.parse(first) + 7 * 86_400_000 ? c.first_day : null;
   const period = began ? `since ${day(began)}` : `last ${ACTIVITY_WEEKS} weeks`;
+  // its weeks start with it: none before it existed; under four, the figures say enough
+  const weeks = began ? c.weeks.filter((w) => Date.parse(w.week) + 7 * 86_400_000 > Date.parse(began)) : c.weeks;
+  const chart = weeks.length >= 4 ? weeks[0].week : null;
   const figures = `${plural(c.commits, "commit")} · ${plural(c.authors, "person", "people")}`;
   const bots = listAnd(c.bots.map((b) => botName(b.name)));
   return (
@@ -575,19 +578,19 @@ export function ActivityCard({
         </p>
       ) : (
         <>
-          {charts && first ? (
+          {charts && chart ? (
             <charts.ColumnChart
               title={figures}
               sub={period}
               series={[{ label: "Commits", tone: "neutral" }]}
-              points={c.weeks.map((w) => ({ label: day(w.week), values: [w.commits], note: w.active > 0 ? plural(w.active, "person", "people") : undefined }))}
+              points={weeks.map((w) => ({ label: day(w.week), values: [w.commits], note: w.active > 0 ? plural(w.active, "person", "people") : undefined }))}
               height={48}
               per="week"
               axes={false}
-              ends={[day(first), "This week"]}
+              ends={[day(chart), "This week"]}
             />
           ) : (
-            // without its code (it could not be loaded), the figures alone
+            // without its code (it could not be loaded), or a few weeks old: the figures alone
             <p className="activity-figures">
               <strong>{figures}</strong> <span className="muted">{period}</span>
             </p>

@@ -154,7 +154,7 @@ test("line coverage from a job's Cobertura report, on the merge request's diff",
     }).toPass({ timeout: 20_000 });
     const file = page.locator(".diff-line", { hasText: "raise ValueError()" });
     await expect(file.locator(".n.cov-miss")).toHaveAttribute("title", "Not covered by tests");
-    await expect(page.locator(".diff-line", { hasText: "return sum(cart)" }).locator(".n.cov-hit")).toHaveAttribute("title", "Covered: ran 3 times");
+    await expect(page.locator(".diff-line", { hasText: "return sum(cart)" }).locator(".n.cov-hit")).toHaveAttribute("title", /^Covered: ran 3\stimes$/);
     await expect(page.locator(".diff-line.del .cov-hit, .diff-line.del .cov-miss")).toHaveCount(0);
 
     // the overview's coverage, from the job's log: nothing on main to compare with

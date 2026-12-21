@@ -5074,6 +5074,16 @@ kbd {
 .fact .fact-label {
   flex: 0 0 84px;
 }
+/* a fact whose words don't fit the label's column, or whose rows need the card's width (an issue's
+   merge requests): its label above them */
+.fact.stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.fact.stacked .fact-label {
+  flex: none;
+}
 /* the value takes the rest of the row and never more: what is too long shortens or wraps */
 .fact-value {
   display: flex;

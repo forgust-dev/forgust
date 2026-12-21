@@ -3,10 +3,10 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, ExternalLink, FileArchive, Image, Link2, Package, Paperclip, Pencil, Plus, Tag, Trash2, Clock } from "lucide-react";
 import { api, bytes, enc, plural, refLink, timeAgo, type S } from "../../api/client";
-import { AS_TYPED, AuthorLink, Empty, ErrorBox, Field, FieldGroup, ListHead, Q, StateBadge } from "../../components/ui";
+import { AS_TYPED, AuthorLink, Badge, Empty, ErrorBox, Field, FieldGroup, ListHead, Q, StateBadge } from "../../components/ui";
 import { DateTimeField } from "../../components/DateField";
 import { DecisionCard, useUnreleasedDecision } from "./decisions";
-import { Select } from "../../components/controls";
+import { Select, Suggest } from "../../components/controls";
 import { Choice, CreatePage, MarkdownField } from "../../components/Create";
 import { composing } from "../../shell/platform";
 import { useToast } from "../../shell/toast";
@@ -14,6 +14,7 @@ import { useConfirm } from "../../shell/dialog";
 import type { Ctx } from "./Project";
 import { useTags } from "./Code";
 import { Markdown } from "../../components/Markdown";
+import { usePageTitle } from "../../shell/title";
 
 /** What a release's link leads to: its icon there (LinkIcon). */
 const LINK_TYPES = [
@@ -48,50 +49,52 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
     }
   };
   const date = new Date(r.released_at);
-  return (
-    <article className="card release" aria-label={`Release ${r.name}`}>
-      <header className="release-head">
-        <div className="grow" style={{ minWidth: 0 }}>
-          <h2 className="release-title">{single ? r.name : <Link to={page}>{r.name}</Link>}</h2>
-          <div className="row wrap small muted" style={{ gap: 10 }}>
-            <Link className="ref-chip small" to={refLink(ctx.web, "tree", r.tag_name)} title="The tag">
-              <Tag size={11} /> {r.tag_name}
-            </Link>
-            {r.commit && (
-              <Link className="sha" to={`${ctx.web}/-/commit/${r.commit.id}`} title={r.commit.title}>
-                {r.commit.short_id}
-              </Link>
-            )}
-            {r.upcoming_release ? (
-              <StateBadge tone="warn" icon={Clock}>
-                Upcoming
-              </StateBadge>
-            ) : null}
-            <span title={date.toLocaleString()}>
-              {r.upcoming_release ? "Releases" : "Released"} {timeAgo(r.released_at)}
-              {r.author_username && (
-                <>
-                  {" "}
-                  by <AuthorLink x={{ author_username: r.author_username, author_name: r.author_name }} name />
-                </>
-              )}
-            </span>
-          </div>
-        </div>
-        {ctx.p.can_push && (
-          <div className="row" style={{ gap: 4 }}>
-            <Link className="icon-btn" to={`${page}/edit`} title="Edit this release" aria-label={`Edit release ${r.name}`}>
-              <Pencil size={15} />
-            </Link>
-            <button className="icon-btn" title="Delete this release" aria-label={`Delete release ${r.name}`} onClick={remove}>
-              <Trash2 size={15} />
-            </button>
-          </div>
+  // its notes, without a first heading that only says its name again
+  const notes = useMemo(() => withoutHeading(r.description_html ?? "", r.name), [r.description_html, r.name]);
+  const facts = (
+    <div className="row wrap small muted" style={{ gap: 10 }}>
+      <Link className="ref-chip small" to={refLink(ctx.web, "tree", r.tag_name)} title="The tag">
+        <Tag size={11} /> {r.tag_name}
+      </Link>
+      {r.commit && (
+        <Link className="sha" to={`${ctx.web}/-/commit/${r.commit.id}`} title={r.commit.title}>
+          {r.commit.short_id}
+        </Link>
+      )}
+      {r.upcoming_release ? (
+        <StateBadge tone="warn" icon={Clock}>
+          Upcoming
+        </StateBadge>
+      ) : null}
+      <span title={date.toLocaleString()}>
+        {r.upcoming_release ? "Releases" : "Released"} {timeAgo(r.released_at)}
+        {r.author_username && (
+          <>
+            {" "}
+            by <AuthorLink x={{ author_username: r.author_username, author_name: r.author_name }} name />
+          </>
         )}
-      </header>
-      {r.description ? <Markdown className="markdown" html={r.description_html} /> : null}
+      </span>
+    </div>
+  );
+  const iconBtn = single ? "icon-btn bordered" : "icon-btn";
+  const actions = ctx.p.can_push && (
+    <div className="row" style={{ gap: 4 }}>
+      <Link className={iconBtn} to={`${page}/edit`} title="Edit this release" aria-label={`Edit release ${r.name}`}>
+        <Pencil size={15} />
+      </Link>
+      <button className={iconBtn} title="Delete this release" aria-label={`Delete release ${r.name}`} onClick={remove}>
+        <Trash2 size={15} />
+      </button>
+    </div>
+  );
+  const body = (
+    <>
+      {r.description ? <Markdown className="markdown" html={notes} /> : null}
       <section className="release-assets" aria-label="Assets">
-        <h3 className="small muted">Assets · {r.links.length + r.sources.length}</h3>
+        <h3 className="small muted">
+          Assets <span className="section-count">{r.links.length + r.sources.length}</span>
+        </h3>
         <ul>
           {r.links.map((l) => (
             <li key={l.id}>
@@ -99,7 +102,7 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
               <a href={l.direct_asset_url ?? l.href} rel="noopener noreferrer">
                 {l.name}
               </a>
-              {l.link_type !== "other" && <span className="faint small">{l.link_type}</span>}
+              {l.link_type !== "other" && <Badge>{l.link_type}</Badge>}
             </li>
           ))}
           {r.sources.map((s) => (
@@ -110,8 +113,50 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
           ))}
         </ul>
       </section>
+    </>
+  );
+  // its own page: its name heads the page, the card holds its notes and assets
+  if (single)
+    return (
+      <>
+        <ListHead
+          title={
+            <span className="row" style={{ gap: 8 }}>
+              <Package size={18} /> {r.name}
+            </span>
+          }
+          sub={facts}
+        >
+          {actions}
+        </ListHead>
+        <article className="card release" aria-label={`Release ${r.name}`}>
+          {body}
+        </article>
+      </>
+    );
+  return (
+    <article className="card release" aria-label={`Release ${r.name}`}>
+      <header className="release-head">
+        <div className="grow" style={{ minWidth: 0 }}>
+          <h2 className="release-title">
+            <Link to={page}>{r.name}</Link>
+          </h2>
+          {facts}
+        </div>
+        {actions}
+      </header>
+      {body}
     </article>
   );
+}
+
+/** Rendered notes without their first heading when it says `name` again (the page or card heads them). */
+function withoutHeading(html: string, name: string) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const first = doc.body.firstElementChild;
+  if (!first || !/^H[1-3]$/.test(first.tagName) || first.textContent?.trim() !== name.trim()) return html;
+  first.remove();
+  return doc.body.innerHTML;
 }
 
 /** The page's emphasized card, for those who release: what is not released yet (useUnreleasedDecision). */
@@ -203,6 +248,7 @@ export function Releases({ ctx }: { ctx: Ctx }) {
 
 export function ReleasePage({ ctx, tag }: { ctx: Ctx; tag: string }) {
   const q = useQuery({ queryKey: ["releases", ctx.p.id, tag], queryFn: () => api.get<S["ReleaseDto"]>(`/projects/${ctx.p.id}/releases/${enc(tag)}`) });
+  usePageTitle(q.data && `${q.data.name} · Release`);
   return (
     <div className="stack list-page">
       <Q q={q}>{(r) => <ReleaseCard ctx={ctx} r={r} single />}</Q>
@@ -348,13 +394,20 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
           <>
             <span className="create-lead-part">
               <span>Tag</span>
-              <input aria-label="Tag" value={tag} onChange={(e) => setTag(e.target.value)} list="release-tags" placeholder="v1.0.0" {...AS_TYPED} autoFocus />
+              {/* one of the project's tags without a release, or a new one: the site's menu, not the browser's */}
+              <Suggest
+                label="Tag"
+                autoFocus
+                value={tag}
+                onChange={setTag}
+                items={known.filter((x) => !x.release && x.name.toLowerCase().includes(t.toLowerCase()))}
+                itemValue={(x) => x.name}
+                render={(x) => x.name}
+                placeholder="v1.0.0"
+                empty={known.length ? "No tag without a release has it: a new one is made" : "A new tag is made"}
+                loading={tags.isLoading}
+              />
             </span>
-            <datalist id="release-tags">
-              {known.filter((x) => !x.release).map((x) => (
-                <option key={x.name} value={x.name} />
-              ))}
-            </datalist>
             {isNew ? (
               <span className="create-lead-part">
                 <span>new, made from</span>
