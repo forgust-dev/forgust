@@ -1,7 +1,7 @@
 import { Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Users } from "lucide-react";
+import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Plus, Users } from "lucide-react";
 import { fetchers, keys } from "../prefetch";
 import { api, bytes, plural, timeAgo, type S } from "../api/client";
 import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun } from "../components/ui";
@@ -200,19 +200,21 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
   const stateOf = useProjectStates(group);
   const match = (s: string) => s.toLowerCase().includes(search.toLowerCase());
   const subs = (subgroups.data ?? []).filter((g) => match(g.name) || match(g.full_path));
+  // nothing in it: nothing to filter
+  const empty = projects.data?.length === 0 && (subgroups.data?.length ?? 0) === 0;
   return (
     <div className="stack list-page">
       <div className="list-toolbar plain">
-        <SearchField value={search} onChange={setSearch} placeholder="Filter subgroups and projects" />
+        {!empty && <SearchField value={search} onChange={setSearch} placeholder="Filter subgroups and projects" />}
         <div className="spacer" />
         {group.can_create_subgroup && (
           <Link className="btn" to={`/new/group?parent=${group.id}`}>
-            New subgroup
+            <Plus size={14} /> New subgroup
           </Link>
         )}
         {group.can_create_project && (
           <Link className="btn primary" to={`/new/project?namespace=${encodeURIComponent(group.full_path)}`}>
-            New project
+            <Plus size={14} /> New project
           </Link>
         )}
       </div>

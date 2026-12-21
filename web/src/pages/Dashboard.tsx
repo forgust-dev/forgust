@@ -1,9 +1,9 @@
 import { useState, type ReactElement, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { GitMerge, Globe, Lock, Shield } from "lucide-react";
+import { Archive, GitMerge, Globe, Lock, Plus, Shield } from "lucide-react";
 import { api, qs, timeAgo, type S } from "../api/client";
-import { Empty, ListHead, Q, SearchField, Tile, useDebounced } from "../components/ui";
+import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
 import { useSession } from "../session";
@@ -38,6 +38,12 @@ export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: st
             {p.full_path.slice(slash + 1)}
           </Link>
           <Visibility v={p.visibility} />
+          {/* read-only now: said in every list, as its page does */}
+          {p.archived && (
+            <StateBadge tone="neutral" icon={Archive}>
+              Archived
+            </StateBadge>
+          )}
           {level && <span className="pill">{level}</span>}
         </div>
         {p.description && <div className="row-desc ellipsis">{p.description}</div>}
@@ -55,14 +61,15 @@ export function GroupRow({ g }: { g: S["GroupDto"] }) {
     <Link to={`/${g.full_path}`} className="item group-row">
       <Tile name={g.name} src={g.avatar_url} group />
       <span className="grow" style={{ minWidth: 0 }}>
+        {/* its visibility after its name, as a project's */}
         <span className="row-title">
           <span className="ellipsis">{g.name}</span>
+          <Visibility v={g.visibility} />
         </span>
         <span className="row-meta">
           <span>{g.full_path}</span>
         </span>
       </span>
-      <Visibility v={g.visibility} />
     </Link>
   );
 }
@@ -378,12 +385,12 @@ export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
               Import
             </Link>
             <Link to="/new/project" className="btn primary">
-              New project
+              <Plus size={14} /> New project
             </Link>
           </>
         ) : (
           <Link to="/new/group" className="btn primary">
-            New organization
+            <Plus size={14} /> New organization
           </Link>
         )}
       </ListHead>
@@ -434,7 +441,8 @@ function ExploreList() {
 function Explore() {
   return (
     <div className="page stack list-page">
-      <ListHead title="Explore" sub="Internal and public projects." />
+      {/* signed out, only the public ones show: internal ones are for those signed in */}
+      <ListHead title="Explore" sub="Public projects. Sign in to see the instance's internal ones too." />
       <ExploreList />
     </div>
   );
