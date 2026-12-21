@@ -327,7 +327,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Is every part of the instance working: database, blob store, email, git, workers, runners.",
+        "summary": "Is every part of the instance working: database, blob store, email, git, workers, runners,\nbackups.",
         "operationId": "health",
         "responses": {
           "200": {

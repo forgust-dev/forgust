@@ -934,3 +934,42 @@ async fn unused_lfs_objects_are_deleted_after_a_day(pool: sqlx::PgPool) {
     assert_eq!(sweep_unused(&srv.state, std::time::Duration::ZERO).await.unwrap(), 1);
     assert!(!file.exists() && record().await == 0);
 }
+
+/// Health's Backups: none yet, then the newest (a warning once over a week old), and a failure
+/// said with its error until a backup works again.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn health_says_how_backups_go(pool: sqlx::PgPool) {
+    // a pg_dump that fails at once
+    let srv = TestServer::start_with(pool, |c| c.backup.pg_dump = "false".into()).await;
+    let admin = srv.user("root", true).await;
+    let backups = || async {
+        let h = admin.ok_get("/api/v1/admin/health").await;
+        let c = h["checks"].as_array().unwrap().iter().find(|c| c["name"] == "Backups").unwrap_or_else(|| panic!("{h}")).clone();
+        (c["status"].as_str().unwrap().to_string(), c["detail"].as_str().unwrap().to_string())
+    };
+    assert_eq!(backups().await, ("warn".into(), "none yet: start one in Admin > Backups, or run `forgust backup`".into()));
+
+    // one made (its manifest is its last step), then left too long
+    let made = |name: &str, at: chrono::DateTime<chrono::Utc>| {
+        let dir = srv.state.cfg.backups_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({ "version": 1, "forgust_version": "0", "created_at": at, "projects": [] });
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    };
+    let old = chrono::Utc::now() - chrono::Duration::days(10);
+    made("forgust-20200101T000000Z", old);
+    assert_eq!(backups().await, ("warn".into(), format!("the newest is 10 days old ({})", old.format("%Y-%m-%d %H:%M UTC"))));
+    let recent = chrono::Utc::now() - chrono::Duration::hours(2);
+    made("forgust-20200102T000000Z", recent);
+    let (status, detail) = backups().await;
+    assert_eq!(status, "ok");
+    assert!(detail.starts_with(&format!("the newest is from {}, ", recent.format("%Y-%m-%d %H:%M UTC"))), "{detail}");
+
+    // a backup that fails: said with why, and the newest that worked
+    admin.ok_post("/api/v1/admin/backups", json!({})).await;
+    wait_jobs(&srv.state).await;
+    let (status, detail) = backups().await;
+    assert_eq!(status, "fail");
+    assert!(detail.starts_with("the last one failed, ") && detail.contains("pg_dump failed"), "{detail}");
+    assert!(detail.ends_with(&format!(" · the newest that worked is from {}", recent.format("%Y-%m-%d %H:%M UTC"))), "{detail}");
+}
