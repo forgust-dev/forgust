@@ -289,8 +289,8 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
       },
       { replace: true },
     );
-  // full screen: the page in a window over the site, under its top bar, the site dimmed around it
-  // (you are still on the site, in a view of it) and out of reach of the keys and screen readers,
+  // full screen: the page in a window over the site, the site dimmed around it (you are still on
+  // the site, in a view of it) and out of reach of the keys and screen readers,
   // still under it; left by the same button, Esc (a block chosen closes first, MapView) or a click
   // around it, the keys back on the button when they were left nowhere
   const [full, setFull] = useState(false);

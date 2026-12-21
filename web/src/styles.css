@@ -13958,8 +13958,9 @@ button.block-chip {
 .smart-view > .parts-key {
   align-self: flex-start;
 }
-/* full screen: the page in a window over the site, under its top bar, the site dimmed around it as
-   under any window (`.modal-backdrop`, `.modal`): you are still on the site, in a view of it. Above
+/* full screen: the page in a window over the site, the site dimmed around it, the same margin on
+   every side, as under any window (`.modal-backdrop`, `.modal`): you are still on the site, in a
+   view of it. Above
    the menu and the bars, under what opens over it (menus, windows, tips); in by a fade alone, since
    its map is measured as it opens */
 .smart-shade {
@@ -13970,7 +13971,7 @@ button.block-chip {
 }
 .smart-view.full {
   position: fixed;
-  inset: calc(var(--topbar-h) + 8px) 16px 16px;
+  inset: 24px;
   z-index: 40;
   max-width: none;
   margin: 0;
@@ -13984,7 +13985,7 @@ button.block-chip {
 }
 @media (max-width: 600px) {
   .smart-view.full {
-    inset: calc(var(--topbar-h) + 6px) 8px 8px;
+    inset: 12px;
     padding: 12px;
   }
 }
