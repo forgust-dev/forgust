@@ -1216,6 +1216,9 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // the comment of the thread being edited, and what it says meanwhile
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
@@ -1285,9 +1288,16 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                 {/* a code thread shows its own in its head; replies to an internal thread are internal too */}
                 {n.internal && (n.id === root.id ? !boxed : !root.internal) && <InternalMark />}
                 <ImportedMark x={n} />
-                {user?.id === n.author_id && (
+                {/* as on an issue: its author edits it; they, or a Maintainer, delete it */}
+                {user?.id === n.author_id && editing !== n.id && (
+                  <button className="link-btn small" onClick={() => (setDraft(n.body), setEditing(n.id))}>
+                    Edit
+                  </button>
+                )}
+                {(user?.id === n.author_id || ctx.p.can_admin) && (
                   <button
                     className="link-btn small danger"
+                    aria-label="Delete comment"
                     onClick={async () => {
                       if (!(await confirm({ title: "Delete this comment?", action: "Delete comment", danger: true }))) return;
                       await api.del(`${path}/notes/${n.id}`).catch(setError);
@@ -1298,7 +1308,34 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                   </button>
                 )}
               </div>
-              <Markdown className="markdown" html={n.body_html} />
+              {editing === n.id ? (
+                <form
+                  className="stack"
+                  style={{ gap: 6 }}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    try {
+                      await api.put(`${path}/notes/${n.id}`, { body: draft });
+                      setEditing(null);
+                      refresh();
+                    } catch (err) {
+                      toast.error(err);
+                    }
+                  }}
+                >
+                  <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={draft} onChange={setDraft} label="Edit comment" />
+                  <div className="row">
+                    <button className="btn primary small" disabled={!draft.trim()}>
+                      Save
+                    </button>
+                    <button type="button" className="btn small" onClick={() => setEditing(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <Markdown className="markdown" html={n.body_html} />
+              )}
               <ReactionBar base={path} noteId={n.id} />
               {n.author_bot && <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />}
               {hasSuggestion(n.body) &&
