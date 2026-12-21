@@ -250,7 +250,7 @@ command to paste, on a Linux machine with systemd, `curl` and `git`, is:
 
 ```sh
 d=$(mktemp -d) && curl -fsSL \
-  https://github.com/forgust-dev/forgust/releases/download/v0.14.0/forgust-runner-0.14.0-linux-$(uname -m).tar.gz \
+  https://github.com/forgust-dev/forgust/releases/download/v0.14.1/forgust-runner-0.14.1-linux-$(uname -m).tar.gz \
   | tar -xz -C "$d" &&
 sudo "$d/bin/forgust-runner" install \
   --url https://git.example.com \
@@ -283,7 +283,7 @@ and a signed build provenance, as the images have. To check the archive
 before it is unpacked, put this in place of the command's first three lines:
 
 ```sh
-v=0.14.0; archive=forgust-runner-$v-linux-$(uname -m).tar.gz
+v=0.14.1; archive=forgust-runner-$v-linux-$(uname -m).tar.gz
 base=https://github.com/forgust-dev/forgust/releases/download/v$v
 curl -fsSLO $base/$archive
 curl -fsSL $base/forgust-runner-$v.sha256 | sha256sum -c --ignore-missing
