@@ -7687,6 +7687,16 @@ button.time-part:hover {
 .ft-name:hover {
   text-decoration: none;
 }
+/* the whole row opens what it names, but for a folder's arrow, which opens it in place */
+.ft-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+button.ft-toggle {
+  position: relative;
+  z-index: 1;
+}
 .ft-name svg {
   flex: none;
 }
@@ -7930,6 +7940,20 @@ button.time-part:hover {
 .files-tree .tree-name {
   flex: 0 0 calc(34% - var(--depth, 0) * 20px);
   min-width: 0;
+}
+/* the whole row opens what it names, but for a folder's arrow (in place), the last commit's
+   message (that commit) and its author's face (their name, on hover) */
+.files-tree .tree-row {
+  position: relative;
+}
+.files-tree a.tree-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.files-tree .tree-row :is(button.tree-chev, a.tree-msg, .tree-who .avatar) {
+  position: relative;
+  z-index: 1;
 }
 .tree-who {
   display: inline-flex;
