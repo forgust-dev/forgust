@@ -7822,6 +7822,26 @@
         }
       }
     },
+    "/api/v1/projects/{id}/repository/lines": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "Lines of code on the default branch, in all and per language: the files the language bar\ncounts, documentation and vendored paths left out. Counted once per commit, on that branch\nonly: any commit would read a whole tree each time.",
+        "operationId": "lines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoLines"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/repository/map": {
       "get": {
         "tags": [
@@ -18866,6 +18886,24 @@
           }
         }
       },
+      "LanguageLines": {
+        "type": "object",
+        "description": "Lines of a language.",
+        "required": [
+          "name",
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "LanguageShare": {
         "type": "object",
         "required": [
@@ -24756,6 +24794,38 @@
           "onboarding": {
             "type": "boolean",
             "description": "Renovate opens an onboarding merge request first; false: it runs with\nits defaults, no config file needed."
+          }
+        }
+      },
+      "RepoLines": {
+        "type": "object",
+        "description": "Lines of code at a commit: the files the language bar counts.",
+        "required": [
+          "commit",
+          "lines",
+          "languages",
+          "too_large"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LanguageLines"
+            },
+            "description": "Most first."
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every language's lines together.",
+            "minimum": 0
+          },
+          "too_large": {
+            "type": "boolean",
+            "description": "The tree is too large to read whole: no line is counted."
           }
         }
       },

@@ -354,6 +354,13 @@ async fn tree_last_commits_and_repo_stats(pool: sqlx::PgPool) {
     assert_eq!(st["languages_truncated"], false);
     assert_eq!(st["commit_count"], 2);
     assert_eq!(c.ok_get(&format!("{base}/stats?ref=feature/x")).await["commit_count"], 3);
+
+    // lines of code: the files the bar counts (the README is prose), and the cached answer the same
+    let lines = c.ok_get(&format!("{base}/lines")).await;
+    assert_eq!(lines["lines"], 3, "{lines}");
+    assert_eq!(lines["languages"], json!([{ "name": "Rust", "lines": 3 }]));
+    assert_eq!(lines["too_large"], false);
+    assert_eq!(c.ok_get(&format!("{base}/lines")).await, lines);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

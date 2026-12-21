@@ -13,6 +13,13 @@ pub struct LanguageShare {
     pub bytes: u64,
 }
 
+/// Lines of a language.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LanguageLines {
+    pub name: String,
+    pub lines: u64,
+}
+
 /// (extensions or exact file names, language, colour)
 const TABLE: &[(&[&str], &str, &str)] = &[
     (&["c", "h"], "C", "#555555"),
@@ -174,9 +181,23 @@ pub fn breakdown<'a>(files: impl IntoIterator<Item = (&'a str, u64)>) -> Vec<Lan
     out
 }
 
+/// Lines per language, most first: the files the bar counts (documentation and vendored paths
+/// left out), each with its lines.
+pub fn line_breakdown<'a>(files: impl IntoIterator<Item = (&'a str, u64)>) -> Vec<LanguageLines> {
+    breakdown(files).into_iter().map(|l| LanguageLines { name: l.name, lines: l.bytes }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_by_language_skipping_docs() {
+        let files = [("src/main.rs", 30), ("src/lib.rs", 12), ("app.py", 50), ("docs/conf.py", 400), ("README.md", 90)];
+        let b = line_breakdown(files.iter().map(|(p, n)| (*p, *n as u64)));
+        let got: Vec<_> = b.iter().map(|l| (l.name.as_str(), l.lines)).collect();
+        assert_eq!(got, vec![("Python", 50), ("Rust", 42)]);
+    }
 
     #[test]
     fn by_extension_and_name_skipping_docs() {

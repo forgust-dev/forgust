@@ -4516,6 +4516,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repository/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lines of code on the default branch, in all and per language: the files the language bar
+         *     counts, documentation and vendored paths left out. Counted once per commit, on that branch
+         *     only: any commit would read a whole tree each time.
+         */
+        get: operations["lines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repository/map": {
         parameters: {
             query?: never;
@@ -9163,6 +9184,12 @@ export interface components {
             /** @description Label names; replaces the current labels. */
             labels: string[];
         };
+        /** @description Lines of a language. */
+        LanguageLines: {
+            /** Format: int64 */
+            lines: number;
+            name: string;
+        };
         LanguageShare: {
             /** Format: int64 */
             bytes: number;
@@ -11243,6 +11270,19 @@ export interface components {
              *     its defaults, no config file needed.
              */
             onboarding: boolean;
+        };
+        /** @description Lines of code at a commit: the files the language bar counts. */
+        RepoLines: {
+            commit: string;
+            /** @description Most first. */
+            languages: components["schemas"]["LanguageLines"][];
+            /**
+             * Format: int64
+             * @description Every language's lines together.
+             */
+            lines: number;
+            /** @description The tree is too large to read whole: no line is counted. */
+            too_large: boolean;
         };
         /** @description The map of a commit: its blocks, the links between them, and who knows each. */
         RepoMap: {
@@ -19420,6 +19460,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LastCommits"];
+                };
+            };
+        };
+    };
+    lines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoLines"];
                 };
             };
         };

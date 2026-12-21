@@ -288,6 +288,45 @@ pub async fn stats(
     Ok(Json(RepoStats { commit, repository_bytes, lfs_bytes, lfs_objects, languages, languages_truncated, commit_count }))
 }
 
+/// Lines of code at a commit: the files the language bar counts.
+#[derive(Serialize, ToSchema)]
+pub struct RepoLines {
+    pub commit: String,
+    /// Every language's lines together.
+    pub lines: u64,
+    /// Most first.
+    pub languages: Vec<crate::languages::LanguageLines>,
+    /// The tree is too large to read whole: no line is counted.
+    pub too_large: bool,
+}
+
+/// Past this many bytes or files, a tree's lines are not counted: each file would be read (and
+/// git's list of them stays well under what a command may print).
+const LINES_MAX_BYTES: u64 = 512 << 20;
+const LINES_MAX_FILES: usize = 100_000;
+
+/// Lines of code on the default branch, in all and per language: the files the language bar
+/// counts, documentation and vendored paths left out. Counted once per commit, on that branch
+/// only: any commit would read a whole tree each time.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/lines", responses((status = 200, body = RepoLines)), tag = "repository")]
+pub async fn lines(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Response> {
+    let p = readable(&state, &v, &id).await?;
+    let (_, commit) = commit_of(&state, &p, None).await?;
+    cached(&state, ResponseCache::key(p.id, "lines", &[&commit]), || async {
+        let (files, truncated) = state.storage.tree_sizes(p.id, &commit, LINES_MAX_FILES).await?;
+        if truncated || files.iter().map(|(_, s)| *s).sum::<u64>() > LINES_MAX_BYTES {
+            return Ok(RepoLines { commit, lines: 0, languages: Vec::new(), too_large: true });
+        }
+        // each file's lines, as git counts them: what it adds to an empty tree (none for a binary
+        // file); the summary alone, no page of patches (`offset` past the last file)
+        let opts = DiffOptions { offset: usize::MAX, limit: 0, max_lines_per_file: 0, paths: None };
+        let d = state.storage.diff(p.id, None, &commit, opts).await?;
+        let languages = crate::languages::line_breakdown(d.summary.iter().filter_map(|f| Some((f.new_path.as_str(), f.additions?))));
+        Ok(RepoLines { lines: languages.iter().map(|l| l.lines).sum(), languages, commit, too_large: false })
+    })
+    .await
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct LfsInfo {
     pub oid: String,

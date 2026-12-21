@@ -90,6 +90,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - A push links to its branch's merge request, or to the page that opens one; a moved project's old address keeps working and gives the `git remote set-url` to run
 - SHA-256 repositories
 - Fast browsing: tree, blame, history, compare
+- A project's languages and its lines of code, in all and per language, on its Overview
 - Code search across projects
 - Go to definition and find references (exact with SCIP, else tree-sitter)
 - Previews of 3D models and CSV files

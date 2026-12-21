@@ -214,6 +214,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/repository/readme", get(repo::readme))
         .route("/projects/{id}/repository/last_commits", get(repo::last_commits))
         .route("/projects/{id}/repository/stats", get(repo::stats))
+        .route("/projects/{id}/repository/lines", get(repo::lines))
         .route("/projects/{id}/repository/archive", get(repo::archive))
         .route("/projects/{id}/repository/commits", get(repo::commits).post(repo::create_commit))
         .route("/projects/{id}/repository/commits/{sha}", get(repo::commit))
