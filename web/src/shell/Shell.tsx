@@ -1,4 +1,4 @@
-import { Fragment, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Link, NavLink, matchPath, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -41,7 +41,7 @@ import { Logo } from "../components/Logo";
 import { attentionQuery, fetchers, keys, useMyGroups, useMyProjects, usePrefetch, useStarred, useWork, type PrefetchTarget } from "../prefetch";
 import { useRecentProjects, useRememberProject, type RecentProject } from "./recent";
 import { ADMIN_ICONS, PROFILE_ICONS, areaItems, groupItems, hasSubMenu, newItems, projectItems, type Item } from "./navItems";
-import { useNarrow } from "./media";
+import { useMedia, useNarrow } from "./media";
 import { useUserEvents } from "./live";
 import { IS_MAC, MOD } from "./platform";
 import { ADMIN_PAGES } from "../pages/adminPages";
@@ -977,8 +977,42 @@ function MenuLink({ to, children }: { to: string; children: ReactNode }) {
   );
 }
 
+/** The theme in the avatar's menu, on a phone (the top bar's button is not there: the project's
+ *  name keeps its room): a line, its three choices side by side, as Segmented draws them. */
+function ThemeChoice() {
+  const { theme, setTheme } = useTheme();
+  const options = [
+    { value: "system", label: "System" },
+    { value: "light", label: "Light" },
+    { value: "dark", label: "Dark" },
+  ] as const;
+  return (
+    <div className="menu-theme">
+      <span className="muted">Theme</span>
+      <BMenu.RadioGroup
+        className="segmented"
+        aria-label="Theme"
+        value={theme}
+        onValueChange={(v) => setTheme(v as typeof theme)}
+        style={{ "--n": options.length, "--at": Math.max(0, options.findIndex((o) => o.value === theme)) } as CSSProperties}
+      >
+        {options.map((o) => (
+          <BMenu.RadioItem key={o.value} value={o.value} className="segment" closeOnClick={false}>
+            <span className="segment-width" aria-hidden="true">
+              {o.label}
+            </span>
+            <span>{o.label}</span>
+          </BMenu.RadioItem>
+        ))}
+      </BMenu.RadioGroup>
+    </div>
+  );
+}
+
 function UserMenu() {
   const { user, logout } = useSession();
+  // a phone: the theme is in this menu (styles.css: the top bar's button goes at 600 px)
+  const phone = useMedia("(max-width: 600px)");
   if (!user) return null;
   return (
     <TopbarMenu
@@ -1002,6 +1036,12 @@ function UserMenu() {
       <MenuLink to="/profile/keys">
         <KeyRound size={15} /> SSH keys
       </MenuLink>
+      {phone && (
+        <>
+          <BMenu.Separator className="dropdown-sep" />
+          <ThemeChoice />
+        </>
+      )}
       <BMenu.Separator className="dropdown-sep" />
       <BMenu.Item className="dropdown-item" onClick={() => logout()}>
         <LogOut size={15} /> Sign out
@@ -1290,7 +1330,10 @@ export function Shell({ children }: { children: ReactNode }) {
             </button>
             <NewMenu />
             <InboxBell />
-            <ThemeButton />
+            {/* on a phone, in the avatar's menu */}
+            <span className="hide-narrow">
+              <ThemeButton />
+            </span>
             <UserMenu />
           </>
         ) : (

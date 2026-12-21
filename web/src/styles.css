@@ -605,6 +605,15 @@ a.dropdown-item:focus-visible {
 .dropdown-item[data-highlighted] {
   background: var(--bg-hover);
 }
+/* on a phone, the theme in the avatar's menu (Shell's ThemeChoice): its name, then its three
+   choices, a segmented control */
+.menu-theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 4px 4px 10px;
+}
 /* Windows' high contrast (forced colors) paints over backgrounds: the entry the keyboard is on,
    in a menu, a select, the palette or the suggestions, is outlined in the system's highlight */
 @media (forced-colors: active) {
