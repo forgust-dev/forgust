@@ -4029,6 +4029,15 @@ kbd {
   background: var(--bg-subtle);
   font-size: 13px;
 }
+.code-glance-commit .code-glance-commits {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-weight: 500;
+}
 .code-glance-commit .avatar {
   width: 20px;
   height: 20px;
