@@ -3916,9 +3916,18 @@ kbd {
   font-size: 12.5px;
 }
 .languages li {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
+}
+/* lines of code: in all after the card's title, each language's at the end of its row */
+.languages h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.languages .lang-lines {
+  margin-left: auto;
 }
 .lang-dot {
   width: 8px;
@@ -4841,7 +4850,8 @@ kbd {
 .section-count,
 .side-link .count,
 .star-count,
-.project-stars {
+.project-stars,
+.lang-lines {
   color: var(--text-faint);
   font: 500 12px/1 var(--sans);
   font-variant-numeric: tabular-nums;

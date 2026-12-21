@@ -1160,19 +1160,33 @@ function BrokenRow({ web, b }: { web: string; b: Broken }) {
   );
 }
 
-/** Share of each language, as a bar and a legend (small ones grouped as "Other"). */
-function Languages({ langs }: { langs: S["LanguageShare"][] }) {
+/** Share of each language, as a bar and a legend (small ones grouped as "Other"); with their lines
+ *  of code once counted, in all in its head (`lines`: null while they are, nothing when the tree is
+ *  too large to read). */
+function Languages({ langs, lines }: { langs: S["LanguageShare"][]; lines?: S["RepoLines"] | null }) {
   const total = langs.reduce((t, l) => t + l.bytes, 0) || 1;
   const shown = langs.filter((l) => l.bytes / total >= 0.005).slice(0, 8);
   const rest = total - shown.reduce((t, l) => t + l.bytes, 0);
-  const rows = [...shown.map((l) => ({ name: l.name, color: l.color, bytes: l.bytes })), ...(rest > 0 ? [{ name: "Other", color: "var(--text-faint)", bytes: rest }] : [])];
+  const counted = lines && !lines.too_large ? lines : undefined;
+  // each language's lines (0 until counted); Other's, what the shown ones leave
+  const byName = new Map(counted?.languages.map((l) => [l.name, l.lines]));
+  const lined = shown.map((l) => ({ name: l.name, color: l.color, bytes: l.bytes, lines: byName.get(l.name) ?? 0 }));
+  const otherLines = (counted?.lines ?? 0) - lined.reduce((t, l) => t + l.lines, 0);
+  const rows = [...lined, ...(rest > 0 ? [{ name: "Other", color: "var(--text-faint)", bytes: rest, lines: otherLines }] : [])];
   const pct = (b: number) => {
     const v = (100 * b) / total;
     return v >= 10 ? v.toFixed(0) : v.toFixed(1);
   };
   return (
     <section className="side-card languages">
-      <h2>Languages</h2>
+      <h2>
+        Languages
+        {lines === null ? (
+          <span className="skeleton" style={{ width: 80 }} />
+        ) : (
+          counted && <span className="lang-lines">{plural(counted.lines, "line")}</span>
+        )}
+      </h2>
       <div className="lang-bar" role="img" aria-label={rows.map((r) => `${r.name} ${pct(r.bytes)}%`).join(", ")}>
         {rows.map((r) => (
           <span key={r.name} style={{ flexGrow: r.bytes, background: r.color }} title={`${r.name} ${pct(r.bytes)}%`} />
@@ -1183,6 +1197,7 @@ function Languages({ langs }: { langs: S["LanguageShare"][] }) {
           <li key={r.name}>
             <span className="lang-dot" style={{ background: r.color }} />
             <strong>{r.name}</strong> <span className="muted">{pct(r.bytes)}%</span>
+            {r.lines > 0 && <span className="lang-lines">{plural(r.lines, "line")}</span>}
           </li>
         ))}
       </ul>
@@ -1193,7 +1208,16 @@ function Languages({ langs }: { langs: S["LanguageShare"][] }) {
 /** A ref's languages: under About, and on a phone after the README (they come late). */
 function RepoLanguages({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const stats = useRepoStats(ctx.p.id, gitRef);
-  return stats.data && stats.data.languages.length > 0 ? <Languages langs={stats.data.languages} /> : null;
+  const has = !!stats.data && stats.data.languages.length > 0;
+  // the default branch's (the server counts no other), once per commit, each file read: asked
+  // after the languages, never waited for
+  const lines = useQuery({
+    queryKey: ["repo-lines", ctx.p.id, stats.data?.commit],
+    queryFn: () => api.get<S["RepoLines"]>(`/projects/${ctx.p.id}/repository/lines`),
+    staleTime: 60_000,
+    enabled: has && gitRef === ctx.p.default_branch,
+  });
+  return has ? <Languages langs={stats.data!.languages} lines={lines.isLoading ? null : lines.data} /> : null;
 }
 
 /** How the default branch is doing, as the lists of projects say: failing while one of its jobs
