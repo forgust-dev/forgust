@@ -23391,7 +23391,6 @@
               "can_own",
               "empty_repo",
               "redirects",
-              "star_count",
               "starred"
             ],
             "properties": {
@@ -23437,11 +23436,6 @@
                 },
                 "description": "Older paths that still redirect here."
               },
-              "star_count": {
-                "type": "integer",
-                "format": "int64",
-                "description": "How many people starred it."
-              },
               "starred": {
                 "type": "boolean",
                 "description": "The viewer starred it (never for someone signed out or a token)."
@@ -23478,7 +23472,8 @@
           "web_url",
           "created_at",
           "last_activity_at",
-          "archived"
+          "archived",
+          "star_count"
         ],
         "properties": {
           "archived": {
@@ -23545,6 +23540,11 @@
           },
           "ssh_url": {
             "type": "string"
+          },
+          "star_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people starred it."
           },
           "visibility": {
             "type": "string"

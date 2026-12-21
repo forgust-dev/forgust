@@ -149,6 +149,8 @@ function StarButton({ p }: { p: S["ProjectDetail"] }) {
       const r = p.starred ? await api.del<S["StarDto"]>(`/projects/${p.id}/star`) : await api.put<S["StarDto"]>(`/projects/${p.id}/star`, {});
       qc.setQueryData(keys.project(p.id), (old: S["ProjectDetail"] | undefined) => old && { ...old, starred: r.starred, star_count: r.star_count });
       qc.invalidateQueries({ queryKey: ["starred"] });
+      // the lists' counters too
+      qc.invalidateQueries({ queryKey: ["my-projects"] });
     } catch (e) {
       toast.error(e);
     } finally {

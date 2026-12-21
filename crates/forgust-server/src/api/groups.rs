@@ -231,7 +231,7 @@ pub async fn projects(State(state): State<AppState>, Viewer(p): Viewer, Path(id)
     let ns = group_for(&state, &p, &id, GroupAction::Read).await?;
     let signed_in = p.sees_internal();
     let list = forgust_db::projects::in_namespace_visible(&state.db, ns.id, p.direct_user().map(|u| u.id), p.is_admin(), signed_in).await?;
-    Ok(Json(list.iter().map(|x| ProjectDto::from(x, &state.cfg)).collect()))
+    Ok(Json(ProjectDto::list(&state.db, &list, &state.cfg).await?))
 }
 
 /// How many of a group's projects [`project_states`] reports on: the first, most

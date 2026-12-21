@@ -157,10 +157,14 @@ pub struct ProjectDto {
     /// Read-only since then (its Owner can unarchive it).
     pub archived: bool,
     pub archived_at: Option<DateTime<Utc>>,
+    /// How many people starred it.
+    pub star_count: i64,
 }
 
 impl ProjectDto {
-    pub fn from(p: &Project, cfg: &Config) -> Self {
+    /// The project, with how many people starred it ([`ProjectDto::with_stars`] and
+    /// [`ProjectDto::list`] count them).
+    pub fn from(p: &Project, cfg: &Config, star_count: i64) -> Self {
         ProjectDto {
             id: p.id,
             name: p.name.clone(),
@@ -180,7 +184,25 @@ impl ProjectDto {
             avatar_url: p.avatar_at.map(|at| format!("/api/v1/projects/{}/avatar?v={}", p.id, at.timestamp())),
             archived: p.archived(),
             archived_at: p.archived_at,
+            star_count,
         }
+    }
+
+    /// The project with its stars counted.
+    pub async fn with_stars(db: &sqlx::PgPool, p: &Project, cfg: &Config) -> forgust_db::Result<Self> {
+        Ok(ProjectDto::from(p, cfg, forgust_db::stars::count(db, p.id).await?))
+    }
+
+    /// Projects of a list, their stars counted in one query.
+    pub async fn list<'a>(
+        db: &sqlx::PgPool,
+        projects: impl IntoIterator<Item = &'a Project>,
+        cfg: &Config,
+    ) -> forgust_db::Result<Vec<Self>> {
+        let projects: Vec<&Project> = projects.into_iter().collect();
+        let ids: Vec<i64> = projects.iter().map(|p| p.id).collect();
+        let stars = forgust_db::stars::counts(db, &ids).await?;
+        Ok(projects.into_iter().map(|p| ProjectDto::from(p, cfg, stars.get(&p.id).copied().unwrap_or(0))).collect())
     }
 }
 
@@ -206,8 +228,6 @@ pub struct ProjectDetail {
     /// The repository is a pull mirror of this address: its branches and tags
     /// come from there, and are read-only here.
     pub pull_mirror: Option<String>,
-    /// How many people starred it.
-    pub star_count: i64,
     /// The viewer starred it (never for someone signed out or a token).
     pub starred: bool,
 }

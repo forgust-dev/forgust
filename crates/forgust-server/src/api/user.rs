@@ -1102,9 +1102,12 @@ pub async fn my_projects(
     Query(pg): Query<Paging>,
 ) -> ApiResult<Json<Vec<MyProject>>> {
     let rows = forgust_db::projects::for_user(&state.db, u.id, &pg.search, pg.limit(), pg.offset()).await?;
+    let projects = ProjectDto::list(&state.db, rows.iter().map(|(p, _)| p), &state.cfg).await?;
     Ok(Json(
-        rows.iter()
-            .map(|(p, l)| MyProject { project: ProjectDto::from(p, &state.cfg), access_level: forgust_db::access::name(*l).into() })
+        projects
+            .into_iter()
+            .zip(&rows)
+            .map(|(project, (_, l))| MyProject { project, access_level: forgust_db::access::name(*l).into() })
             .collect(),
     ))
 }
@@ -1115,7 +1118,7 @@ pub async fn starred(State(state): State<AppState>, SignedIn(u, p): SignedIn) ->
     let starred = forgust_db::projects::starred_by(&state.db, u.id, 100).await?;
     // one they may no longer open (made private, left, 2FA now required) is left out, as if never starred
     let read = crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::Read, &starred).await?;
-    Ok(Json(read.into_iter().map(|x| ProjectDto::from(x, &state.cfg)).collect()))
+    Ok(Json(ProjectDto::list(&state.db, read, &state.cfg).await?))
 }
 
 /// How many of your projects [`my_project_states`] reports on: the first, most
@@ -1300,11 +1303,9 @@ pub async fn profile(State(state): State<AppState>, SignedIn(_, v): SignedIn, Pa
     let projects = match u.namespace_id {
         Some(ns) => {
             let signed_in = v.sees_internal();
-            forgust_db::projects::in_namespace_visible(&state.db, ns, v.direct_user().map(|x| x.id), v.is_admin(), signed_in)
-                .await?
-                .iter()
-                .map(|x| ProjectDto::from(x, &state.cfg))
-                .collect()
+            let list =
+                forgust_db::projects::in_namespace_visible(&state.db, ns, v.direct_user().map(|x| x.id), v.is_admin(), signed_in).await?;
+            ProjectDto::list(&state.db, &list, &state.cfg).await?
         }
         None => Vec::new(),
     };

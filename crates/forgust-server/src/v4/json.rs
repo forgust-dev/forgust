@@ -58,7 +58,8 @@ pub fn person(cfg: &Config, id: Option<i64>, username: Option<&str>, name: Optio
 }
 
 pub fn project(cfg: &Config, p: &Project, empty: bool) -> Value {
-    let dto = ProjectDto::from(p, cfg);
+    // for its addresses only
+    let dto = ProjectDto::from(p, cfg, 0);
     let (ns_path, _) = p.full_path.rsplit_once('/').unwrap_or(("", &p.path));
     let ns_name = ns_path.rsplit('/').next().unwrap_or(ns_path);
     let mut out = json!({

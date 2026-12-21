@@ -4797,7 +4797,8 @@ kbd {
 .tab-count,
 .section-count,
 .side-link .count,
-.star-count {
+.star-count,
+.project-stars {
   color: var(--text-faint);
   font: 500 12px/1 var(--sans);
   font-variant-numeric: tabular-nums;
@@ -6925,6 +6926,13 @@ button.time-part:hover {
   }
 }
 /* a project's state in a list (a group's page): open merge requests, latest pipeline */
+/* a project's stars in a list or a card: a counter after its star (the counters' look) */
+.project-stars {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
 .project-state {
   display: inline-flex;
   flex: none;

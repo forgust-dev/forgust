@@ -5,7 +5,7 @@ import { ArrowRight, AtSign, Check, CircleDot, CircleX, Eye, UserCheck, CircleCh
 import type { UseQueryResult } from "@tanstack/react-query";
 import { api, timeAgo, type S } from "../api/client";
 import { Empty, Q, ListHead, Tile, UserLink, StateBadge, useWaiting } from "../components/ui";
-import { ProjectStateBadges, Visibility } from "./Dashboard";
+import { ProjectStateBadges, Stars, Visibility } from "./Dashboard";
 import { InstanceCard } from "./InstanceCard";
 import { DecideCard } from "../components/decide";
 import { readinessChecks, readinessScore } from "../components/readiness";
@@ -362,6 +362,7 @@ function ProjectCard({ p, st }: { p: S["MyProject"]; st?: S["ProjectState"] }) {
       <span className="project-card-foot">
         <Visibility v={p.visibility} />
         <span className="grow" />
+        <Stars p={p} />
         <ProjectStateBadges p={p} st={st} plain />
         <span title={new Date(p.last_activity_at).toLocaleString()}>{timeAgo(p.last_activity_at)}</span>
       </span>
