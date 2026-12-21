@@ -33,7 +33,8 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   await expect(menu.locator(".side-link.back")).toHaveText("Overview");
   // its pages under its name
   await expect(menu.getByRole("group", { name: "Code" })).toBeVisible();
-  await expect(menu.locator(".side-bottom")).toHaveCount(0);
+  // the bottom stays: a click away from any page of the project
+  await expect(menu.locator(".side-bottom .side-link")).toHaveText(["Analytics", "Members", "Settings"]);
   await expect(menu.getByRole("link", { name: "Merge requests" })).toHaveCount(0);
   await menu.getByRole("link", { name: "Branches" }).click();
   await at(page, `${P}/-/branches`);
@@ -53,6 +54,8 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   await menu.locator(".side-bottom").getByRole("link", { name: "Settings" }).click();
   await at(page, `${P}/-/settings`);
   await expect(menu.getByRole("group", { name: "Settings" })).toBeVisible();
+  // its own pages are the menu: the bottom keeps the others
+  await expect(menu.locator(".side-bottom .side-link")).toHaveText(["Analytics", "Members"]);
   await menu.locator(".side-link.back").click();
   await at(page, P);
 });
