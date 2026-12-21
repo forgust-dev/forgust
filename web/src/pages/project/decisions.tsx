@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock3, GitCommitHorizontal, Package, Play, RotateCcw, ShieldAlert, Tag, XCircle, type LucideIcon } from "lucide-react";
+import { Clock3, GitCommitHorizontal, Package, Play, RotateCcw, ShieldAlert, XCircle, type LucideIcon } from "lucide-react";
 import { api, enc, qs, timeAgo, type S } from "../../api/client";
 import { DecideCard, type DecideRow } from "../../components/decide";
 import { awaiting } from "../../components/ui";
@@ -257,50 +257,43 @@ export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefi
 }
 
 /**
- * For those who release: what is not released yet. Tags newer than the latest release that have
- * none, and what the default branch gained since it. None when everything is released, or when
- * nothing ever was.
+ * For those who release: what is not released yet. The newest tag newer than the latest release
+ * that has none, with its own commits since that release; else what the default branch gained
+ * since it. None when everything is released, or when nothing ever was.
  */
 export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefined): Asked {
   const tags = useTags(ctx, ctx.p.can_push);
   const ref = ctx.p.default_branch ?? "main";
+  const released = latest ? (tags.data?.find((t) => t.name === latest.tag_name)?.commit?.committed_at ?? 0) : 0;
+  // the tags made since the latest release that have none, the newest first
+  const fresh = (tags.data ?? [])
+    .filter((t) => !t.release && (!latest || (t.commit?.committed_at ?? 0) > released))
+    .sort((a, b) => (b.commit?.committed_at ?? 0) - (a.commit?.committed_at ?? 0));
+  const first = fresh[0];
+  // what the card is about: that tag, else the default branch
+  const to = first?.name ?? ref;
   const since = useQuery({
-    queryKey: ["compare", ctx.p.id, latest?.tag_name, ref, "commits"],
+    queryKey: ["compare", ctx.p.id, latest?.tag_name, to, "commits"],
     // the commits only: the diff stops at one file
-    queryFn: () => api.get<S["CompareResponse"]>(`${ctx.base}/compare${qs({ from: latest!.tag_name, to: ref, limit: 1 })}`),
-    enabled: ctx.p.can_push && !!latest,
+    queryFn: () => api.get<S["CompareResponse"]>(`${ctx.base}/compare${qs({ from: latest!.tag_name, to, limit: 1 })}`),
+    enabled: ctx.p.can_push && !!latest && !!tags.data,
     staleTime: 60_000,
   });
   const pending = ctx.p.can_push && (awaiting(tags) || (!!latest && awaiting(since)));
   if (!ctx.p.can_push || !tags.data || (latest && !since.data)) return { decision: null, pending };
-  const released = latest ? (tags.data.find((t) => t.name === latest.tag_name)?.commit?.committed_at ?? 0) : 0;
-  const fresh = tags.data.filter((t) => !t.release && (!latest || (t.commit?.committed_at ?? 0) > released));
   const commits = since.data?.commits ?? [];
   if (fresh.length === 0 && commits.length === 0) return { decision: null, pending };
   // the commit list stops at 250
   const count = commits.length >= 250 ? "250+" : String(commits.length);
-  const tagRows = fresh.slice(0, 2);
-  const commitRows = commits.slice(0, 4 - tagRows.length);
+  const commitRows = commits.slice(0, 4);
   const hidden = commits.length - commitRows.length;
-  const rows: DecideRow[] = [
-    ...tagRows.map((t) => ({
-      key: `tag:${t.name}`,
-      icon: <Tag size={15} className="row-ic" />,
-      text: (
-        <>
-          <code>{t.name}</code> {t.commit?.subject}
-        </>
-      ),
-      aside: <Link to={`${ctx.web}/-/releases/new?tag=${enc(t.name)}`}>Release it</Link>,
-    })),
-    ...commitRows.map((c) => ({
-      key: c.id,
-      icon: <GitCommitHorizontal size={15} className="row-ic" />,
-      text: <Link to={`${ctx.web}/-/commit/${c.id}`}>{c.subject}</Link>,
-      aside: c.id.slice(0, 8),
-    })),
-  ];
-  const first = fresh[0];
+  const rows: DecideRow[] = commitRows.map((c) => ({
+    key: c.id,
+    icon: <GitCommitHorizontal size={15} className="row-ic" />,
+    text: <Link to={`${ctx.web}/-/commit/${c.id}`}>{c.subject}</Link>,
+    aside: c.id.slice(0, 8),
+  }));
+  const commitsSince = `${count} commit${commits.length === 1 ? "" : "s"}`;
   return {
     pending,
     decision: {
@@ -309,19 +302,19 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
       icon: Package,
       eyebrow: "Not released yet",
       // the title says what the button does: release the tag, else what the branch gained
-      title: first ? (fresh.length === 1 ? `${first.name} has no release` : `${fresh.length} tags have no release`) : `${count} commit${commits.length === 1 ? "" : "s"} on ${ref} since ${latest!.tag_name}`,
+      title: first ? (fresh.length === 1 ? `${first.name} has no release` : `${fresh.length} tags have no release`) : `${commitsSince} on ${ref} since ${latest!.tag_name}`,
       sub: latest
         ? first && commits.length > 0
-          ? `${count} commit${commits.length === 1 ? "" : "s"} on ${ref} since ${latest.tag_name}, released ${timeAgo(latest.released_at)}.`
+          ? `${commitsSince} in ${first.name} since ${latest.tag_name}, released ${timeAgo(latest.released_at)}.`
           : `${latest.name} was released ${timeAgo(latest.released_at)}.`
         : "Give a tag its notes and files.",
       act: { label: first ? `Release ${first.name}` : "Create release", to: `${ctx.web}/-/releases/new${first ? `?tag=${enc(first.name)}` : ""}` },
       more: latest && commits.length > 0 && (
-        <Link to={`${ctx.web}/-/compare/${latest.tag_name}...${ref}`}>
-          Compare {latest.tag_name}…{ref}
+        <Link to={`${ctx.web}/-/compare/${latest.tag_name}...${to}`}>
+          Compare {latest.tag_name}…{to}
         </Link>
       ),
-      rowsTitle: tagRows.length === 0 && commitRows.length > 0 ? `Latest on ${ref}` : undefined,
+      rowsTitle: commitRows.length > 0 ? (first ? `In ${first.name}` : `Latest on ${ref}`) : undefined,
       rows,
       foot: hidden > 0 ? `And ${hidden} more commit${hidden === 1 ? "" : "s"}.` : undefined,
     },
