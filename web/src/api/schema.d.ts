@@ -10771,11 +10771,6 @@ export interface components {
             pull_mirror?: string | null;
             /** @description Older paths that still redirect here. */
             redirects: string[];
-            /**
-             * Format: int64
-             * @description How many people starred it.
-             */
-            star_count: number;
             /** @description The viewer starred it (never for someone signed out or a token). */
             starred: boolean;
             storage_warning?: components["schemas"]["Warning"] | null;
@@ -10805,6 +10800,11 @@ export interface components {
             path: string;
             ref_format: string;
             ssh_url: string;
+            /**
+             * Format: int64
+             * @description How many people starred it.
+             */
+            star_count: number;
             visibility: string;
             web_url: string;
         };

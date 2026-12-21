@@ -1023,6 +1023,13 @@ async fn project_stars(pool: sqlx::PgPool) {
     dev.ok_put(&format!("/api/v1/projects/{open}/star"), json!({})).await;
     let d = anon.ok_get(&format!("/api/v1/projects/{open}")).await;
     assert_eq!((&d["star_count"], &d["starred"]), (&json!(2), &json!(false)));
+    // and every list of projects says it, each its own
+    let count_in = |v: serde_json::Value, id: i64| v.as_array().unwrap().iter().find(|p| p["id"] == id).map(|p| p["star_count"].clone());
+    assert_eq!(count_in(anon.ok_get("/api/v1/projects").await, open), Some(json!(2)));
+    assert_eq!(count_in(anon.ok_get(&format!("/api/v1/groups/{pubg}/projects")).await, open), Some(json!(2)));
+    assert_eq!(count_in(owner.ok_get("/api/v1/user/projects").await, proj), Some(json!(1)));
+    assert_eq!(count_in(owner.ok_get("/api/v1/user/projects").await, open), Some(json!(2)));
+    assert_eq!(count_in(dev.ok_get("/api/v1/user/starred").await, open), Some(json!(2)));
 
     // one's starred projects, the latest first
     assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), vec![open, proj]);

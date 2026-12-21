@@ -27,7 +27,7 @@ use crate::state::AppState;
 pub async fn explore(State(state): State<AppState>, Viewer(p): Viewer, Query(pg): Query<Paging>) -> ApiResult<Json<Vec<ProjectDto>>> {
     let signed_in = p.sees_internal();
     let list = forgust_db::projects::explore(&state.db, signed_in, &pg.search, pg.limit(), pg.offset()).await?;
-    Ok(Json(list.iter().map(|x| ProjectDto::from(x, &state.cfg)).collect()))
+    Ok(Json(ProjectDto::list(&state.db, &list, &state.cfg).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -87,7 +87,8 @@ pub async fn create(
         },
     )
     .await?;
-    Ok(Json(ProjectDto::from(&proj, &state.cfg)))
+    // just created: nobody starred it yet
+    Ok(Json(ProjectDto::from(&proj, &state.cfg, 0)))
 }
 
 /// Archive the project: read-only for everyone until its Owner unarchives it.
@@ -157,12 +158,11 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         },
         storage_warning: if role.can_push { forgust_db::quotas::warning(&state.db, proj.id).await? } else { None },
         pull_mirror,
-        star_count: forgust_db::stars::count(&state.db, proj.id).await?,
         starred: match p.direct_user() {
             Some(u) => forgust_db::stars::starred(&state.db, u.id, proj.id).await?,
             None => false,
         },
-        project: ProjectDto::from(&proj, &state.cfg),
+        project: ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?,
     }))
 }
 
@@ -223,7 +223,7 @@ pub async fn update(
     let vis = forgust_db::visibility::parse(&req.visibility).ok_or_else(|| ApiError::bad("bad visibility"))?;
     projects::update(&state, &p, &proj, &req.name, &req.description, vis, req.default_branch.as_deref()).await?;
     let proj = load_project(&state, &proj.id.to_string()).await?;
-    Ok(Json(ProjectDto::from(&proj, &state.cfg)))
+    Ok(Json(ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -241,7 +241,7 @@ pub async fn rename(
 ) -> ApiResult<Json<ProjectDto>> {
     let proj = load_project(&state, &id).await?;
     let proj = projects::rename_path(&state, &p, &proj, &req.path).await?;
-    Ok(Json(ProjectDto::from(&proj, &state.cfg)))
+    Ok(Json(ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -260,7 +260,7 @@ pub async fn transfer(
     let proj = load_project(&state, &id).await?;
     let target = load_namespace(&state, &req.namespace_id.to_string()).await?;
     let proj = projects::transfer(&state, &p, &proj, &target).await?;
-    Ok(Json(ProjectDto::from(&proj, &state.cfg)))
+    Ok(Json(ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?))
 }
 
 /// Delete the project (Owners only).

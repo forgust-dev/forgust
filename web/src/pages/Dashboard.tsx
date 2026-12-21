@@ -1,8 +1,8 @@
 import { useState, type ReactElement, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, GitMerge, Globe, Lock, Plus, Shield } from "lucide-react";
-import { api, qs, timeAgo, type S } from "../api/client";
+import { Archive, GitMerge, Globe, Lock, Plus, Shield, Star } from "lucide-react";
+import { api, plural, qs, timeAgo, type S } from "../api/client";
 import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
@@ -49,11 +49,22 @@ export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: st
         </div>
         {p.description && <div className="row-desc ellipsis">{p.description}</div>}
       </div>
+      <Stars p={p} />
       {aside}
       <span className="row-time" title={new Date(p.last_activity_at).toLocaleString()}>
         {timeAgo(p.last_activity_at)}
       </span>
     </div>
+  );
+}
+
+/** How many people starred a project, a counter after a star (none yet: nothing). */
+export function Stars({ p }: { p: { star_count: number } }) {
+  if (p.star_count <= 0) return null;
+  return (
+    <span className="project-stars" title={plural(p.star_count, "star")}>
+      <Star size={13} aria-hidden /> {p.star_count.toLocaleString()}
+    </span>
   );
 }
 
