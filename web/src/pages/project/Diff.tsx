@@ -210,6 +210,7 @@ export function DiffView({
   loadUntil,
   coverage,
   says,
+  empty,
 }: {
   diff: S["Diff"];
   onMore?: () => void;
@@ -217,6 +218,8 @@ export function DiffView({
   loadUntil?: (fileIndex: number) => void;
   coverage?: Coverage;
   says?: Says;
+  /** What a diff without a file says, in place of the toolbar and an empty box. */
+  empty?: ReactNode;
 }) {
   const [composing, setComposing] = useState<Composing>(null);
   const [split, setSplit] = usePref("diff.split", false);
@@ -474,6 +477,8 @@ export function DiffView({
   });
 
   const cur = diff.files[current];
+  // nothing changed: a sentence, not the tools of a diff around an empty box
+  if (diff.total_files === 0) return <p className="muted diff-empty">{empty ?? "No file changed."}</p>;
   return (
     <div className="stack">
       <div className="row wrap small diff-toolbar">
@@ -672,6 +677,7 @@ export function PagedDiff({
   coverage,
   says,
   hold,
+  empty,
 }: {
   url: (offset: number) => string;
   pick?: (v: any) => S["Diff"];
@@ -679,6 +685,7 @@ export function PagedDiff({
   coverage?: Coverage;
   says?: Says;
   hold?: boolean;
+  empty?: ReactNode;
 }) {
   const [diff, setDiff] = useState<S["Diff"] | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -728,6 +735,7 @@ export function PagedDiff({
       review={review}
       coverage={coverage}
       says={says}
+      empty={empty}
     />
   );
 }

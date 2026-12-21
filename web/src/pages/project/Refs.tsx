@@ -169,7 +169,9 @@ export function Branches({ ctx }: { ctx: Ctx }) {
                         <GitMerge size={13} aria-hidden /> !{b.merge_request.iid}
                       </Link>
                     ) : (
+                      // nothing ahead of the default branch: nothing to merge
                       !b.default &&
+                      b.ahead !== 0 &&
                       ctx.p.can_push && (
                         <Link className="btn small" to={`${ctx.web}/-/merge_requests/new?source=${encodeURIComponent(b.name)}`}>
                           <GitMerge size={13} /> Merge request
@@ -396,12 +398,12 @@ export function Compare({ ctx, spec }: { ctx: Ctx; spec: string }) {
       <form className="compare-form" onSubmit={submit}>
         <RefOptions ctx={ctx} id="compare-refs" />
         <label className="compare-ref">
-          <span>base</span>
+          <span>Base</span>
           <input list="compare-refs" placeholder="main" value={from} onChange={(e) => setFrom(e.target.value)} />
         </label>
         <ArrowRight size={16} className="faint" aria-hidden />
         <label className="compare-ref">
-          <span>compare</span>
+          <span>Compare</span>
           <input list="compare-refs" placeholder="branch, tag or commit" value={to} onChange={(e) => setTo(e.target.value)} />
         </label>
         <button className="btn primary" disabled={!from || !to}>
@@ -413,24 +415,33 @@ export function Compare({ ctx, spec }: { ctx: Ctx; spec: string }) {
       </form>
       {ready && (
         <Q q={q}>
-          {(c) => (
-            <div className="stack">
-              <div className="compare-summary">
+          {(c) =>
+            c.commits.length === 0 ? (
+              // nothing in it the base lacks: no diff to show, no merge request to open
+              <p className="compare-summary">
                 <span>
-                  <strong>{c.commits.length}</strong> commit{c.commits.length === 1 ? "" : "s"} in <code>{to0}</code> not in <code>{from0}</code>
-                  {c.merge_base ? ", diffed from their merge base." : "."}
+                  <code>{to0}</code> has nothing that is not already in <code>{from0}</code>.
                 </span>
-                <span className="grow" />
-                {toIsBranch && to0 !== from0 && ctx.p.can_push && (
-                  <Link className="btn" to={`${ctx.web}/-/merge_requests/new?source=${encodeURIComponent(to0)}&target=${encodeURIComponent(from0)}`}>
-                    <GitMerge size={15} /> Open a merge request
-                  </Link>
-                )}
+              </p>
+            ) : (
+              <div className="stack">
+                <div className="compare-summary">
+                  <span>
+                    <strong>{c.commits.length}</strong> commit{c.commits.length === 1 ? "" : "s"} in <code>{to0}</code> not in <code>{from0}</code>
+                    {c.merge_base ? ", diffed from their merge base." : "."}
+                  </span>
+                  <span className="grow" />
+                  {toIsBranch && to0 !== from0 && ctx.p.can_push && (
+                    <Link className="btn" to={`${ctx.web}/-/merge_requests/new?source=${encodeURIComponent(to0)}&target=${encodeURIComponent(from0)}`}>
+                      <GitMerge size={15} /> Open a merge request
+                    </Link>
+                  )}
+                </div>
+                <CommitList ctx={ctx} list={c.commits} />
+                <PagedDiff url={(offset) => `${ctx.base}/compare${qs({ from: from0, to: to0, offset })}`} pick={(v) => (v as S["CompareResponse"]).diff} />
               </div>
-              {c.commits.length > 0 && <CommitList ctx={ctx} list={c.commits} />}
-              <PagedDiff url={(offset) => `${ctx.base}/compare${qs({ from: from0, to: to0, offset })}`} pick={(v) => (v as S["CompareResponse"]).diff} />
-            </div>
-          )}
+            )
+          }
         </Q>
       )}
     </div>

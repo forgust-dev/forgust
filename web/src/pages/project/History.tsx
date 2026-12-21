@@ -228,7 +228,10 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
                 </Link>
               </div>
             </header>
-            <PagedDiff url={(offset) => `${ctx.base}/commits/${commit.id}/diff${qs({ offset })}`} />
+            <PagedDiff
+              url={(offset) => `${ctx.base}/commits/${commit.id}/diff${qs({ offset })}`}
+              empty={commit.parents.length > 1 ? "This merge brought nothing new: what it merged was already there." : "This commit changes no file."}
+            />
           </div>
         );
       }}

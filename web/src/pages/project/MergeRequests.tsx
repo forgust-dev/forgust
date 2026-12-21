@@ -164,17 +164,45 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
   const [params] = useSearchParams();
   const { user } = useSession();
   const branches = useBranches(ctx);
+  const openMrs = useOpenMrs(ctx);
+  // the branches you pushed last (the server's rule, as the line over the lists)
+  const attention = useQuery(attentionQuery(ctx.p.id));
   const names = (branches.data ?? []).map((b) => b.name);
   const options = names.map((n) => ({ value: n, label: n }));
   const [from, setFrom] = useState(params.get("source") ?? "");
   const [into, setInto] = useState(params.get("target") ?? ctx.p.default_branch ?? "");
   const [stackOn, setStackOn] = useState(params.get("stack_on") ?? "");
-  // until one is chosen, the first there is to merge
-  const source = from || (names.find((n) => n !== into) ?? "");
+  // until one is chosen, the branch you pushed last that no open merge request takes into this one
+  // yet, else the one with the latest commit that has something to merge
+  const taken = new Set((openMrs.data ?? []).filter((m) => m.target_branch === into).map((m) => m.source_branch));
+  const free = (n: string) => n !== into && !taken.has(n) && names.includes(n);
+  const yours = (attention.data?.pushed_branches ?? []).map((b) => b.name).find(free);
+  // what each branch has that the default one has not (the Branches page's counts), asked only
+  // then: one already in it is passed over (yours, the server passes over)
+  const counted = !from && !yours && !!into && into === ctx.p.default_branch;
+  const details = useQuery({
+    queryKey: ["branches", ctx.p.id, "", "details"],
+    queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ search: "", per_page: 100, details: true })}`),
+    enabled: counted && !!attention.data && !!branches.data,
+  });
+  const merged = new Set(counted ? (details.data ?? []).filter((b) => b.ahead === 0).map((b) => b.name) : []);
+  const latest = (branches.data ?? [])
+    .filter((b) => free(b.name) && !merged.has(b.name))
+    .sort((a, b) => (b.commit?.committed_at ?? 0) - (a.commit?.committed_at ?? 0));
+  const source = from || (yours ?? latest[0]?.name ?? "");
   const stackable = useStackTargets(ctx).filter((t) => t.branch !== source);
   const below = stackable.find((t) => String(t.iid) === stackOn);
   // stacked, it goes into the branch of the one under it
   const target = below?.branch ?? into;
+  // one already open for these branches: the server would refuse a second
+  const already = (openMrs.data ?? []).find((m) => m.source_branch === source && m.target_branch === target);
+  // what it would bring: nothing, and there is no merge request to open (the preview below asks the same)
+  const changes = useQuery({
+    queryKey: ["compare", ctx.p.id, target, source],
+    queryFn: () => api.get<S["CompareResponse"]>(`${ctx.base}/compare${qs({ from: target, to: source, limit: 1 })}`),
+    enabled: !!source && !!target && source !== target,
+  });
+  const nothing = changes.data?.commits.length === 0;
   // the branch's name, until something else is written
   const [written, setTitle] = useState<string>();
   const title = written ?? titleOf(source);
@@ -205,14 +233,14 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
     nav(`${ctx.web}/-/merge_requests/${m.iid}`);
   };
   // it comes with what its choices are made from: none slips in later among the others
-  if ([useWaiting(branches), useWaiting(useOpenMrs(ctx))].some(Boolean)) return <Spinner page />;
+  if ([useWaiting(branches), useWaiting(openMrs), useWaiting(attention), useWaiting(details)].some(Boolean)) return <Spinner page />;
   const same = !!source && source === target;
   return (
     <CreatePage
       title="New merge request"
       sub="Propose merging the changes of one branch into another."
       action="Create merge request"
-      ready={!!source && !!target && !same && !!title.trim()}
+      ready={!!source && !!target && !same && !already && !nothing && !!title.trim()}
       submit={create}
       back={`${ctx.web}/-/merge_requests`}
       lead={
@@ -227,7 +255,28 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
             <Select label="Target branch" value={target} onChange={setInto} disabled={!!below} options={options} />
           </span>
           {same && <span className="error-text small">A branch does not merge into itself: choose another one.</span>}
-          {!source && <span className="small">Nothing to merge yet: push another branch first.</span>}
+          {already && (
+            <span className="small">
+              <Link to={`${ctx.web}/-/merge_requests/${already.iid}`}>!{already.iid}</Link> already merges <code>{source}</code> into <code>{target}</code>.
+            </span>
+          )}
+          {!already && nothing && (
+            <span className="small">
+              Nothing to merge: <code>{source}</code> is already in <code>{target}</code>.
+            </span>
+          )}
+          {!source && (
+            <span className="small">
+              {names.some((n) => n !== into) ? (
+                // there are some, but none to propose: say why
+                <>
+                  Every branch is already in <code>{into}</code> or has its merge request: push a new one first.
+                </>
+              ) : (
+                "Nothing to merge yet: push another branch first."
+              )}
+            </span>
+          )}
         </>
       }
       side={
