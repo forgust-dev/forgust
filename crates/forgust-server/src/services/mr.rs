@@ -4,7 +4,7 @@
 //! protected-branch merge rules itself, holds the repo lock like a push, updates the
 //! target with compare-and-swap, and enqueues the same post-receive job a push does.
 
-use forgust_db::access::DEVELOPER;
+use forgust_db::access::{DEVELOPER, MAINTAINER};
 use forgust_db::merge_requests::{self as mrdb, MergeRequest, MrDiff, NewDiff, NewMergeRequest, Note, Position};
 use forgust_db::projects::Project;
 use forgust_db::users::User;
@@ -414,6 +414,27 @@ pub async fn branch_rights(state: &AppState, principal: &Principal, p: &Project,
     Ok(matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))
 }
 
+/// For one who may not merge into `branch`: who may, in the words of the protected branches'
+/// settings ("Maintainers can merge into `main`"), the rule rather than a refusal.
+async fn merge_rule(state: &AppState, principal: &Principal, p: &Project, branch: &str) -> ApiResult<String> {
+    let rules = forgust_db::protected_branches::list(&state.db, p.id).await?;
+    let matching = forgust_db::protected_branches::matching(&rules, branch);
+    // the lowest role a rule lets merge (as `branch_rights`: never below Developer), none for nobody
+    let needed = match matching.is_empty() {
+        true => Some(DEVELOPER),
+        false => matching.iter().filter(|r| r.merge_access_level > 0).map(|r| r.merge_access_level.max(DEVELOPER)).min(),
+    };
+    let role = project_role(state, principal, p).await?;
+    Ok(match needed {
+        None => format!("Nobody can merge into `{branch}`"),
+        // the role is enough, not the way in (a token that is no person)
+        Some(l) if role.level >= l => format!("you are not allowed to merge into `{branch}`"),
+        Some(l) if l <= DEVELOPER => format!("Developers and Maintainers can merge into `{branch}`"),
+        Some(l) if l <= MAINTAINER => format!("Maintainers can merge into `{branch}`"),
+        Some(_) => format!("Owners can merge into `{branch}`"),
+    })
+}
+
 pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, mr: &MergeRequest) -> ApiResult<MergeStatus> {
     let mut blockers = Vec::new();
     let mut conflicts = Vec::new();
@@ -543,8 +564,9 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
         ));
     }
     let user_can_merge = may_merge_into(state, principal, p, &mr.target_branch).await?;
-    if !user_can_merge {
-        blockers.push(format!("you are not allowed to merge into `{}`", mr.target_branch));
+    // an archived project already says it is read-only
+    if !user_can_merge && !p.archived() {
+        blockers.push(merge_rule(state, principal, p, &mr.target_branch).await?);
     }
     let train_position = match forgust_db::merge_trains::of_mr(&state.db, mr.id).await? {
         Some(car) => forgust_db::merge_trains::cars(&state.db, p.id, Some(&car.target_branch))

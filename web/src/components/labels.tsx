@@ -122,6 +122,23 @@ export const EditLabelsButton = forwardRef<HTMLButtonElement, ComponentPropsWith
   );
 });
 
+/** A sentence of the server's, what it quotes (`main`) in a grey chip. */
+export function Ticked({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(`[^`]+`)/g).map((part, i) =>
+        /^`[^`]+`$/.test(part) ? (
+          <code key={i} className="ref-chip">
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          <Fragment key={i}>{part}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
 /**
  * A system note's text: `~"label"` and `%"milestone"` references as chips
  * (colors and links from the project's when known), `!12`, `#3` and `@user`

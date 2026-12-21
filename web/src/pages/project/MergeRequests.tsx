@@ -7,7 +7,7 @@ import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
-import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
+import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, Ticked, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
 import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, XCircle } from "lucide-react";
@@ -532,7 +532,8 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
           <span className="fact-label">Approvals</span>
           <div className="fact-value">
             {m.approvals.length === 0 ? (
-              <span className="muted">None yet</span>
+              // merged or closed, none will come
+              <span className="muted">{m.state === "opened" ? "None yet" : "No approval"}</span>
             ) : (
               <span className="avatars">
                 {m.approvals.map((a) => (
@@ -792,7 +793,7 @@ const METHODS: { value: S["MergeMethod"]; label: string }[] = [
   { value: "merge", label: "Merge" },
   { value: "squash", label: "Squash" },
   { value: "rebase", label: "Rebase" },
-  { value: "fast_forward", label: "FF" },
+  { value: "fast_forward", label: "Fast-forward" },
 ];
 
 /** What stands between this MR and a merge, and the merge itself; `card`, between the two. */
@@ -802,6 +803,17 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const st = useQuery({ queryKey: ["mr", ctx.p.id, m.iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`) });
   const pipelines = useMrPipelines(ctx, m);
+  // a pipeline must pass and none ran: has the branch a workflow to run one at all?
+  const head = st.data?.pipeline_required && !st.data.pipeline_status && pipelines.data?.length === 0 ? st.data.head_sha : undefined;
+  const workflows = useQuery({
+    queryKey: ["tree", ctx.p.id, head, ".forgust/workflows"],
+    queryFn: () =>
+      api.get<S["TreeResponse"]>(`${ctx.base}/tree${qs({ ref: head, path: ".forgust/workflows" })}`).then(
+        (t) => t.entries.length > 0,
+        (e) => (e instanceof ApiError && e.status === 404 ? false : Promise.reject(e)),
+      ),
+    enabled: !!head,
+  });
   const alerts = useMrSmart(ctx, m)?.alerts ?? [];
   const [method, setMethod] = useState<S["MergeMethod"]>(m.squash ? "squash" : "merge");
   const [removeSource, setRemoveSource] = useState(m.remove_source_branch);
@@ -829,17 +841,35 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
           const canRebase = s.user_can_merge && !s.fast_forward && s.conflicts.length === 0;
           // which checks there are and how they stand: shared with the rings of "Your work"
           const checks: Check[] = readinessChecks(s, p?.status, m.approvals.length).map((c): Check => {
-            if (c.kind === "pipeline")
+            if (c.kind === "pipeline") {
+              // required, and nothing to run one: what to do about it, for whoever can
+              const none = !pstatus && workflows.data === false;
               return {
                 key: c.key,
                 tone: c.tone,
-                text: pstatus ? `Pipeline${p ? ` #${p.iid}` : ""} ${statusLabel(pstatus)}` : "No pipeline for the latest commit",
-                action: p && (
+                text: pstatus ? `Pipeline${p ? ` #${p.iid}` : ""} ${statusLabel(pstatus)}` : none ? "A pipeline must pass, and this branch has no workflow" : "No pipeline for the latest commit",
+                action: p ? (
                   <Link className="small" to={`${ctx.web}/-/pipelines/${p.iid}`}>
                     Checks
                   </Link>
+                ) : (
+                  none && (
+                    <span className="check-actions">
+                      {ctx.p.can_push && (
+                        <Link className="small" to={refLink(ctx.web, "new", m.source_branch, ".forgust/workflows")}>
+                          Add a workflow
+                        </Link>
+                      )}
+                      {ctx.p.can_admin && (
+                        <Link className="small" to={`${ctx.web}/-/settings/merge_requests#merge-checks`}>
+                          Merge checks
+                        </Link>
+                      )}
+                    </span>
+                  )
                 ),
               };
+            }
             if (c.kind === "approvals")
               return { key: c.key, tone: c.tone, text: `Approved by ${m.approvals.map((a) => a.username).join(", ")}` };
             if (c.kind === "rule" && c.rule) {
@@ -879,12 +909,16 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                 </button>
               ),
             });
+          // who may merge, for one who may not: the rule, in grey under the rest, not an error
+          const rule = s.user_can_merge ? undefined : s.blockers.find((b) => / merge into `[^`]+`$/.test(b));
+          // nothing else stands in the way: ready, for whoever may merge it
+          const ready = s.can_merge || (!!rule && s.blockers.length === 1);
           // blockers the checklist does not already show
-          const other = s.blockers.filter((b) => !/^(there are merge conflicts|approval rule|the pipeline must succeed)/.test(b));
+          const other = s.blockers.filter((b) => b !== rule && !/^(there are merge conflicts|approval rule|the pipeline must succeed)/.test(b));
           const { passed, total } = readinessScore(checks);
           const left = total - passed;
           // what no check sees: it holds nothing back, but "Ready to merge" would hide it
-          const care = s.can_merge ? alerts : [];
+          const care = ready ? alerts : [];
           return (
             <>
               <section className="mr-card ready-card" aria-label="Merge readiness">
@@ -892,10 +926,10 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                   <Ring done={passed} total={total} care={care.length > 0} title={`${passed} of ${total} checks pass`} />
                   <div className="grow">
                     <h2 className={`mr-card-title${care.length ? " care" : ""}`}>
-                      {care.length === 1 ? <FactWords f={care[0]} max={1} /> : care.length ? `${care.length} things to check` : s.can_merge ? "Ready to merge" : "Not ready yet"}
+                      {care.length === 1 ? <FactWords f={care[0]} max={1} /> : care.length ? `${care.length} things to check` : ready ? "Ready to merge" : "Not ready yet"}
                     </h2>
                     {care.length > 0 && <p className="readiness-sub">{care.length === 1 ? "Does not block the merge" : "Nothing blocks the merge"}</p>}
-                    {!s.can_merge && left > 0 && (
+                    {!ready && left > 0 && (
                       <p className="readiness-sub">
                         {left} check{left === 1 ? "" : "s"} left before merging
                       </p>
@@ -925,9 +959,16 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                 {other.length > 0 && (
                   <ul className="blockers">
                     {other.map((b) => (
-                      <li key={b}>{b[0].toUpperCase() + b.slice(1)}</li>
+                      <li key={b}>
+                        <Ticked text={b[0].toUpperCase() + b.slice(1)} />
+                      </li>
                     ))}
                   </ul>
+                )}
+                {rule && (
+                  <p className="merge-rule">
+                    <Ticked text={rule[0].toUpperCase() + rule.slice(1)} />.
+                  </p>
                 )}
               </section>
               {card}

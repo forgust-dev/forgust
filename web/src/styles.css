@@ -4924,6 +4924,18 @@ kbd {
   background: var(--emph-row);
   color: var(--emph-bad);
 }
+/* who may merge, for one who may not: a rule, not an error */
+.ready-card .merge-rule {
+  margin: 12px 0 0;
+  padding: 0 10px;
+  color: var(--emph-muted);
+  font-size: 13px;
+}
+.check-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
 .table-scroll {
   overflow-x: auto;
 }
