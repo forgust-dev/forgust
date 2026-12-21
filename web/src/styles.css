@@ -7221,11 +7221,14 @@ button.time-part:hover {
   box-shadow: inset 3px 0 0 var(--text-muted);
 }
 .needs-mark {
+  max-width: 100%;
   padding: 0 6px;
+  overflow: hidden;
   border-radius: var(--radius-sm);
   background: var(--bg-hover);
   color: var(--text-muted);
   font-size: 11px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .graph-legend {
@@ -8589,6 +8592,12 @@ a.row-title:hover,
 }
 .row-meta .ref-chip.small {
   height: 20px;
+}
+/* a runner's jobs: the status in a column of one width, the names lined up whatever it says */
+.runner-job-status {
+  display: inline-flex;
+  flex: none;
+  width: 96px;
 }
 .pipeline-row-status {
   display: flex;
@@ -11462,10 +11471,6 @@ span.ide-deleted {
 }
 .registry-repo > .row > .link-btn {
   text-align: left;
-}
-.registry-howto pre {
-  overflow-x: auto;
-  white-space: pre;
 }
 .registry-repo .list {
   margin-top: 8px;

@@ -8,9 +8,9 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await row.locator(".status-badge").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const graph = page.getByRole("list", { name: "Pipeline graph" });
-  await expect(graph.locator(".job-card", { hasText: "build" })).toBeVisible();
-  await expect(graph.locator(".job-card", { hasText: "build" }).getByRole("img", { name: "passed" })).toBeVisible();
-  await expect(graph.locator(".job-card", { hasText: "test" }).getByRole("img", { name: "pending" })).toBeVisible();
+  await expect(graph.locator(`.job-card[data-job="build"]`)).toBeVisible();
+  await expect(graph.locator(`.job-card[data-job="build"]`).getByRole("img", { name: "passed" })).toBeVisible();
+  await expect(graph.locator(`.job-card[data-job="test"]`).getByRole("img", { name: "pending" })).toBeVisible();
 
   await graph.getByRole("link", { name: "build" }).click();
   await at(page, new RegExp(`^${P}/-/jobs/\\d+$`));
@@ -41,7 +41,7 @@ test("what runs counts its time by itself", async ({ page }) => {
   await expect(took).toHaveText(/1m (2[3-9]|[3-5]\d)s$/);
   const first = await took.innerText();
   await expect(took).not.toHaveText(first);
-  await expect(page.locator(".job-card", { hasText: "build" })).toContainText(/1m \d+s/);
+  await expect(page.locator(`.job-card[data-job="build"]`)).toContainText(/1m \d+s/);
 });
 
 test("a pipeline leads to its merge request, a job sits under its pipeline", async ({ page }) => {
@@ -85,7 +85,7 @@ test("run a pipeline, in a window over the list", async ({ page }) => {
   await at(page, new RegExp(`^${P}/-/pipelines$`));
 
   await page.getByRole("link", { name: "Run pipeline" }).first().click();
-  await run.getByRole("button", { name: "Add variable" }).click();
+  await run.getByRole("button", { name: "Add a variable" }).click();
   await run.getByLabel("Variable name").fill("E2E");
   await run.getByLabel("Variable value").fill("1");
   await run.getByRole("button", { name: "Run pipeline" }).click();

@@ -136,7 +136,8 @@ const SECTIONS: Record<string, string> = {
   milestones: "Milestones",
   settings: "Settings",
   pipelines: "Pipelines",
-  jobs: "Jobs",
+  // a job is in its pipeline, under Pipelines: the menu has no page of jobs
+  jobs: "Pipelines",
   pipeline_schedules: "Schedules",
   environments: "Environments",
   ide: "Web IDE",

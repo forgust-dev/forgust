@@ -18,6 +18,7 @@ import { AdminUserEmails } from "../components/UserEmails";
 import { AdminUserSessions } from "../components/Sessions";
 import { AdminBackups, AdminHealth, AdminJobs, AdminOverview, AdminProjects, AdminStorage } from "./AdminTools";
 import { ADMIN_SETTINGS_PAGES, AiReviewAdmin, DependencyUpdatesAdmin, InstanceSettings, RunnersAdmin, SecurityScanningAdmin, SmartViewAdmin } from "./AdminSettings";
+import { RunnerPage } from "./RunnerPage";
 
 export function Admin() {
   const { user } = useSession();
@@ -26,6 +27,13 @@ export function Admin() {
   const label = adminPage(loc.pathname)?.label;
   usePageTitle(!user?.is_admin ? null : label ? `${label} · Admin area` : "Admin area");
   if (!user?.is_admin) return <NotFound />;
+  // a runner opened from the list: its own page, with its own head, in the area's frame
+  if (/^\/admin\/runners\/\d+$/.test(loc.pathname))
+    return (
+      <Routes>
+        <Route path="runners/:id" element={<RunnerPage />} />
+      </Routes>
+    );
   // the area's pages are in the sidebar (shell/Shell.tsx): here, which one this is
   return (
     <div className="page">

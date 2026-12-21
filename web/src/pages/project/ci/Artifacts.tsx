@@ -1,7 +1,7 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, Download, File, Folder } from "lucide-react";
-import { api, bytes, qs, type S } from "../../../api/client";
+import { api, ApiError, bytes, qs, type S } from "../../../api/client";
 import { Empty, ListHead, Q } from "../../../components/ui";
 import type { Ctx } from "../Project";
 
@@ -14,6 +14,15 @@ export function ArtifactBrowser({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   const here = `${ctx.web}/-/jobs/${jobId}/artifacts`;
   const parts = path.split("/").filter(Boolean);
   const up = parts.length > 0 ? parts.slice(0, -1).join("/") : null;
+  // no archive: the job kept no files, and there is nothing to browse or download
+  const none = q.error instanceof ApiError && q.error.status === 404 && !path;
+  if (none)
+    return (
+      <div className="stack list-page">
+        <ListHead title="Artifacts" sub={<Link to={`${ctx.web}/-/jobs/${jobId}`}>job #{jobId}</Link>} />
+        <Empty>This job kept no files.</Empty>
+      </div>
+    );
   return (
     <div className="stack list-page">
       <ListHead

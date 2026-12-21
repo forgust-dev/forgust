@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, listAnd, plural, qs, refLink, timeAgo, timeUntil, type S } from "../../api/client";
-import { Empty, FilterTabs, ListHead, Q, SearchField, useDebounced } from "../../components/ui";
+import { Empty, FilterTabs, ListHead, PathCode, Q, SearchField, useDebounced } from "../../components/ui";
 import { DecisionCard, useTriageDecision } from "./decisions";
 import { Select } from "../../components/controls";
 import { useAct } from "../../shell/toast";
@@ -144,10 +144,10 @@ function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
   }
   if (!f.file) return null;
   const lines = f.start_line ? `#L${f.start_line}${f.end_line && f.end_line !== f.start_line ? `-${f.end_line}` : ""}` : "";
+  // a narrow row breaks the path after a slash, not inside a name
   return (
-    <Link className="mono" to={`${refLink(ctx.web, "blob", ref, f.file)}${lines}`}>
-      {f.file}
-      {f.start_line ? `:${f.start_line}` : ""}
+    <Link to={`${refLink(ctx.web, "blob", ref, f.file)}${lines}`}>
+      <PathCode text={`${f.file}${f.start_line ? `:${f.start_line}` : ""}`} />
     </Link>
   );
 }
@@ -227,7 +227,8 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
                   value={state}
                   onChange={setState}
                   options={[
-                    { value: "detected", label: "Open" },
+                    // open: every severity's, as the other tabs count theirs
+                    { value: "detected", label: "Open", count: s.counts.critical + s.counts.high + s.counts.medium + s.counts.low + s.counts.info + s.counts.unknown },
                     { value: "dismissed", label: "Dismissed", count: s.counts.dismissed },
                     { value: "resolved", label: "Fixed", count: s.counts.resolved },
                     { value: "all", label: "All" },
