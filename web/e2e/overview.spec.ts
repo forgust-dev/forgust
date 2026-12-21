@@ -13,7 +13,8 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
   // whether it lives: the default branch's commits of the last 20 weeks and who wrote them, as
   // Analytics counts them (in the background, after a push)
   const activity = page.getByRole("region", { name: "Activity" });
-  await expect(activity).toContainText(/\d+ commits? · \d+ (person|people)/, { timeout: 20_000 });
+  // a number and its word never part (a no-break space between them)
+  await expect(activity).toContainText(/\d+\scommits? · \d+\s(person|people)/, { timeout: 20_000 });
   await expect(activity.getByRole("group", { name: /^Most commits: / })).toBeVisible();
   await expect(activity.getByRole("link", { name: "Analytics" })).toHaveAttribute("href", `${P}/-/analytics`);
   // what it looks like, at a glance: the root's folders and files, each into Files (read there)

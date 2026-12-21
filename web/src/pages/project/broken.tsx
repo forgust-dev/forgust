@@ -57,9 +57,11 @@ function askTo(web: string, b: Broken, who: S["UserBrief"]) {
   const job = `[${b.job}](${window.location.origin}${web}/-/jobs/${b.job_id})`;
   const more = b.tests - b.first.length;
   const tests = [...b.first.map((t) => `- \`${t.replace(/`/g, "'")}\``), ...(b.first.length && more > 0 ? [`- and ${more} more`] : [])];
+  const description = `@${who.username}, can you have a look? ${b.tests ? `${plural(b.tests, "test")} of **${name}** ${b.tests === 1 ? "fails" : "fail"} in ${job}` : `The job ${job} of **${name}** failed`}${tests.length ? `:\n\n${tests.join("\n")}` : "."}`;
   return `${web}/-/issues/new${qs({
     title: `${name} is broken`,
-    description: `@${who.username}, can you have a look? ${b.tests ? `${plural(b.tests, "test")} of **${name}** ${b.tests === 1 ? "fails" : "fail"} in ${job}` : `The job ${job} of **${name}** failed`}${tests.length ? `:\n\n${tests.join("\n")}` : "."}`,
+    // text written into a field: plain spaces (plural joins a number and its word with a no-break one, for the page)
+    description: description.replace(/\u00a0/g, " "),
   })}`;
 }
 

@@ -195,6 +195,8 @@ export function Suggest<T>({
   placeholder,
   empty,
   loading,
+  label,
+  autoFocus,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -207,6 +209,9 @@ export function Suggest<T>({
   empty: string;
   /** the first answer is on its way */
   loading?: boolean;
+  /** its name, when no label holds it */
+  label?: string;
+  autoFocus?: boolean;
 }) {
   const layer = usePositioner();
   const font = useBoxFont<HTMLInputElement>();
@@ -222,7 +227,7 @@ export function Suggest<T>({
       openOnInputClick
       onOpenChange={font.onOpenChange}
     >
-      <BAutocomplete.Input ref={font.ref} placeholder={placeholder} autoComplete="off" {...AS_TYPED} />
+      <BAutocomplete.Input ref={font.ref} placeholder={placeholder} autoComplete="off" aria-label={label} autoFocus={autoFocus} {...AS_TYPED} />
       <BAutocomplete.Portal>
         <BAutocomplete.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
           <BAutocomplete.Popup className="select-menu suggest" style={font.style}>

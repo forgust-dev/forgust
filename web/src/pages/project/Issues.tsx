@@ -335,7 +335,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 </div>
                 <MilestoneFact ctx={ctx} current={i.milestone_id} title={i.milestone_title} canEdit={i.can_label} onChange={(id) => update({ milestone_id: id })} />
                 {i.merge_requests.length > 0 && (
-                  <div className="fact">
+                  <div className="fact stacked">
                     <span className="fact-label">Merge requests</span>
                     <div className="fact-value column related-mrs">
                       {i.merge_requests.map((m) => (
