@@ -5,7 +5,7 @@ import { CheckCircle2, CircleX, Loader2 } from "lucide-react";
 import { api, plural, timeAgo, type S, bytes } from "../../api/client";
 import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
-import { Segmented, Select, Switch } from "../../components/controls";
+import { Segmented, Select } from "../../components/controls";
 import { AccessTokens, DeployTokens } from "../../components/Tokens";
 import { ApprovalRules, Webhooks } from "../../components/Webhooks";
 import type { Ctx } from "./Project";
@@ -460,7 +460,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
                 <input value={g.name} onChange={(e) => general.set({ ...g, name: e.target.value })} />
               </Field>
               <Field label="Description">
-                <input value={g.description} onChange={(e) => general.set({ ...g, description: e.target.value })} />
+                <textarea rows={3} value={g.description} onChange={(e) => general.set({ ...g, description: e.target.value })} />
               </Field>
               <Field label="Visibility">
                 <VisibilitySelect value={g.visibility} onChange={(v) => general.set({ ...g, visibility: v })} />
@@ -494,18 +494,18 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
               }, "Path changed. Old URLs and remotes keep working.")}
             >
               <Field
-                label="Change path"
+                label="Path"
                 hint={
                   p.redirects.length > 0
                     ? `Old addresses and clone remotes keep working: they lead here. Leading here already: ${p.redirects.join(", ")}`
                     : "Old addresses and clone remotes keep working: they lead here."
                 }
               >
-                <input value={path} onChange={(e) => setPath(e.target.value)} />
+                <input value={path} {...AS_TYPED} onChange={(e) => setPath(e.target.value)} />
               </Field>
               <div>
                 <button className="btn" disabled={!path.trim() || path === p.path}>
-                  Rename
+                  Change path
                 </button>
               </div>
             </form>
@@ -804,23 +804,30 @@ function DependencyUpdates({ ctx }: { ctx: Ctx }) {
 }
 
 function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["RenovateStatus"]; onSaved: () => void }) {
-  const form = useSaved({ enabled: initial.enabled, interval_hours: initial.interval_hours, onboarding: initial.onboarding });
-  const { enabled, interval_hours: hours, onboarding } = form.value;
-  const setEnabled = (v: boolean) => form.set({ ...form.value, enabled: v });
+  // the switch saves as it flips; its options, shown once it is on, have their own Save
+  const form = useSaved({ interval_hours: initial.interval_hours, onboarding: initial.onboarding });
+  const { interval_hours: hours, onboarding } = form.value;
+  const enabled = initial.enabled;
   const setHours = (v: number) => form.set({ ...form.value, interval_hours: v });
   const setOnboarding = (v: boolean) => form.set({ ...form.value, onboarding: v });
   const [error, setError] = useState<unknown>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const done = (m: string) => {
+  const done = (m: string | null) => {
     setError(null);
     setMsg(m);
     onSaved();
   };
+  const url = `/projects/${ctx.p.id}/renovate`;
+  // on or off, with the options as saved
+  const turn = async (on: boolean) => {
+    await api.put(url, { enabled: on, interval_hours: initial.interval_hours, onboarding: initial.onboarding });
+    done(on ? "Dependency updates are on: the first run starts within a minute." : "Dependency updates are off.");
+  };
   const save = useMutation({
-    mutationFn: () => api.put(`/projects/${ctx.p.id}/renovate`, { enabled, interval_hours: hours, onboarding }),
+    mutationFn: () => api.put(url, { enabled: true, interval_hours: hours, onboarding }),
     onSuccess: () => {
       form.done();
-      done(enabled ? "Dependency updates are on: the first run starts within a minute." : "Dependency updates are off.");
+      done(null);
     },
     onError: setError,
   });
@@ -833,20 +840,21 @@ function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S
   const last = initial.last_run;
   return (
     <>
-    <form
-      className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate();
-      }}
-    >
+    <div className="stack">
       <ErrorBox error={error} />
       {msg && <div className="alert ok">{msg}</div>}
-      <Switch checked={enabled} onChange={setEnabled}>
+      <SettingSwitch checked={enabled} onSave={turn}>
         Open merge requests that update dependencies
-      </Switch>
-      {/* its options, once it is on (kept and sent as they are while it is off) */}
+      </SettingSwitch>
+      {/* its options, once it is on (kept as they are while it is off) */}
       {enabled && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
         <div className="grid2">
           <Field label="Runs">
             <Select value={String(hours)} onChange={(v) => setHours(Number(v))} options={intervals(hours)} />
@@ -862,6 +870,8 @@ function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S
             />
           </Field>
         </div>
+          <SaveRow dirty={form.dirty} busy={save.isPending} saved={form.saved} />
+        </form>
       )}
       {initial.enabled && (
         <div className="list" aria-label="Dependency updates status">
@@ -888,8 +898,7 @@ function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S
           </div>
         </div>
       )}
-      <SaveRow dirty={form.dirty} busy={save.isPending} saved={form.saved} />
-    </form>
+    </div>
     {enabled && <HostRules base={`/projects/${ctx.p.id}/renovate/host_rules`} empty="None. This instance's container registry needs none." />}
     </>
   );
@@ -912,24 +921,31 @@ function SecurityScanning({ ctx }: { ctx: Ctx }) {
 
 function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["ScanningStatus"]; onSaved: () => void }) {
   // sorted, here and as they are ticked, so ticking one off and on again changes nothing
-  const form = useSaved({ enabled: initial.enabled, scanners: [...initial.scanners].sort(), interval_hours: initial.interval_hours, sbom_on_tags: initial.sbom_on_tags });
-  const { enabled, scanners, interval_hours: hours, sbom_on_tags: sbom } = form.value;
-  const setEnabled = (v: boolean) => form.set({ ...form.value, enabled: v });
+  // the switch saves as it flips; its options, shown once it is on, have their own Save
+  const form = useSaved({ scanners: [...initial.scanners].sort(), interval_hours: initial.interval_hours, sbom_on_tags: initial.sbom_on_tags });
+  const { scanners, interval_hours: hours, sbom_on_tags: sbom } = form.value;
+  const enabled = initial.enabled;
   const setScanners = (v: string[]) => form.set({ ...form.value, scanners: [...v].sort() });
   const setHours = (v: number) => form.set({ ...form.value, interval_hours: v });
   const setSbom = (v: boolean) => form.set({ ...form.value, sbom_on_tags: v });
   const [error, setError] = useState<unknown>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const done = (m: string) => {
+  const done = (m: string | null) => {
     setError(null);
     setMsg(m);
     onSaved();
   };
+  const url = `/projects/${ctx.p.id}/security/scanning`;
+  // on or off, with the options as saved
+  const turn = async (on: boolean) => {
+    await api.put(url, { enabled: on, scanners: initial.scanners, interval_hours: initial.interval_hours, sbom_on_tags: initial.sbom_on_tags });
+    done(on ? "Security scanning is on: the first scan starts within a minute, as you." : "Security scanning is off; findings stay.");
+  };
   const save = useMutation({
-    mutationFn: () => api.put(`/projects/${ctx.p.id}/security/scanning`, { enabled, scanners, interval_hours: hours, sbom_on_tags: sbom }),
+    mutationFn: () => api.put(url, { enabled: true, scanners, interval_hours: hours, sbom_on_tags: sbom }),
     onSuccess: () => {
       form.done();
-      done(enabled ? "Security scanning is on: the first scan starts within a minute, as you." : "Security scanning is off; findings stay.");
+      done(null);
     },
     onError: setError,
   });
@@ -940,21 +956,21 @@ function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
   });
   if (!initial.instance_enabled) return <div className="muted small">This instance does not run security scanners.</div>;
   return (
-    <form
-      className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate();
-      }}
-    >
+    <div className="stack">
       <ErrorBox error={error} />
       {msg && <div className="alert ok">{msg}</div>}
-      <Switch checked={enabled} onChange={setEnabled}>
+      <SettingSwitch checked={enabled} onSave={turn}>
         Scan the default branch and merge requests
-      </Switch>
-      {/* its scanners and schedule, once it is on (kept and sent as they are while it is off) */}
+      </SettingSwitch>
+      {/* its scanners and schedule, once it is on (kept as they are while it is off) */}
       {enabled && (
-        <>
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
           <FieldGroup label="Scanners" hint="The ones this instance runs.">
             <div className="stack" style={{ gap: 6 }}>
               {initial.available.map((sc) => (
@@ -972,7 +988,8 @@ function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
             <input type="checkbox" checked={sbom} onChange={(e) => setSbom(e.target.checked)} /> Make an SBOM (CycloneDX and SPDX) of each new tag, attached to its release
             (for those who can read the code)
           </label>
-        </>
+          <SaveRow dirty={form.dirty} busy={save.isPending} saved={form.saved} />
+        </form>
       )}
       {initial.enabled && (
         <div className="list" aria-label="Security scanning status">
@@ -998,8 +1015,7 @@ function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
           </div>
         </div>
       )}
-      <SaveRow dirty={form.dirty} busy={save.isPending} saved={form.saved} />
-    </form>
+    </div>
   );
 }
 

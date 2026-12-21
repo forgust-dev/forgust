@@ -719,6 +719,15 @@ a.dropdown-item:focus-visible {
 .switch[data-checked] .switch-thumb {
   transform: translateX(16px);
 }
+/* a switch that cannot be flipped now: greyed, its words too */
+.switch[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.switch-row:has(.switch[data-disabled]) {
+  color: var(--text-muted);
+  cursor: default;
+}
 
 /* segmented control */
 .segmented {
@@ -850,6 +859,10 @@ label.check {
   align-items: center;
   gap: 8px;
   font-size: 13px;
+}
+/* a choice that cannot be made now: its words grey with its box */
+label.check:has(> input:disabled) {
+  color: var(--text-muted);
 }
 /* a choice whose text may wrap: the box stays on the first line */
 label.check.top {

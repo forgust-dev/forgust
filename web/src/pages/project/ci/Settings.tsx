@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { api, timeAgo, type S } from "../../../api/client";
 import { AS_TYPED, CopyField, Section, ErrorBox, Field, Q, ListHead } from "../../../components/ui";
 import { RunnersPanel } from "./Runners";
-import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../../../components/settings";
+import { EmptyRow, ListSection, SettingSwitch } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "../ciSettings";
 import { Select } from "../../../components/controls";
@@ -177,38 +177,13 @@ function Pipelines({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** One switch, saved as it flips. */
 function PipelinesForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSettings"] }) {
   const qc = useQueryClient();
-  const form = useSaved({
-    auto_cancel_redundant: initial.auto_cancel_redundant,
-  });
-  const s = form.value;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await saveCiSettings(qc, ctx.p.id, s);
-      form.done();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
-    <form className="stack" onSubmit={save}>
-      <ErrorBox error={error} />
-      <label className="check">
-        <input type="checkbox" checked={s.auto_cancel_redundant} onChange={(e) => form.set({ ...s, auto_cancel_redundant: e.target.checked })} />
-        <span>
-          Cancel older pipelines of a branch when a pipeline for a newer commit starts, unless one of their jobs has started
-        </span>
-      </label>
-      <SaveRow dirty={form.dirty} busy={busy} saved={form.saved} />
-    </form>
+    <SettingSwitch checked={initial.auto_cancel_redundant} onSave={(on) => saveCiSettings(qc, ctx.p.id, { auto_cancel_redundant: on })}>
+      Cancel older pipelines of a branch when a pipeline for a newer commit starts, unless one of their jobs has started
+    </SettingSwitch>
   );
 }
 

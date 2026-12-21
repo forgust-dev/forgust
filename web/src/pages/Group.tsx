@@ -1,11 +1,13 @@
-import { Suspense, useState } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Users } from "lucide-react";
 import { fetchers, keys } from "../prefetch";
 import { api, bytes, plural, timeAgo, type S } from "../api/client";
 import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun } from "../components/ui";
-import { Select } from "../components/controls";
+import { AS_TYPED, Select } from "../components/controls";
+import { SaveRow, SettingSwitch, useSaved } from "../components/settings";
+import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
 import { VariablesPanel } from "./project/ci/Settings";
 import { RunnersPanel } from "./project/ci/Runners";
@@ -233,23 +235,56 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
 function GroupSettings({ group }: { group: S["GroupDetail"] }) {
   const qc = useQueryClient();
   const nav = useNavigate();
-  const [name, setName] = useState(group.name);
-  const [description, setDescription] = useState(group.description);
-  const [visibility, setVisibility] = useState(group.visibility);
-  const [path, setPath] = useState(group.path);
-  const [parent, setParent] = useState("");
-  const [policy, setPolicy] = useState({
+  const prompt = usePrompt();
+  // each form's Save stays grey until something in it changes
+  const general = useSaved({ name: group.name, description: group.description, visibility: group.visibility });
+  const policy = useSaved({
     max_visibility: group.policy?.max_visibility ?? "",
     require_two_factor: group.policy?.require_two_factor ?? false,
     project_creation_level: group.policy?.project_creation_level ?? "maintainer",
     subgroup_creation_level: group.policy?.subgroup_creation_level ?? "owner",
   });
+  const g = general.value;
+  const pol = policy.value;
+  const [path, setPath] = useState(group.path);
+  const [parent, setParent] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<unknown>(null);
   const { run, msg, error } = useFormRun(() => qc.invalidateQueries());
+  // a form's Save: "Saved" beside it, its button grey again
+  const save = (which: string, send: () => Promise<unknown>, done: () => void) => async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(which);
+    setSaveError(null);
+    try {
+      await send();
+      done();
+      void qc.invalidateQueries();
+    } catch (err) {
+      setSaveError(err);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async () => {
+    const typed = await prompt({
+      title: `Delete ${group.full_path}?`,
+      body: "Only an empty group can go: move or delete its projects and subgroups first. This cannot be undone.",
+      action: "Delete group",
+      danger: true,
+      input: { label: `Type ${group.full_path} to confirm`, match: group.full_path, mono: true },
+    });
+    if (typed === null) return;
+    await run(async () => {
+      await api.del(`/groups/${group.id}`);
+      nav("/");
+    }, "Deleted.")();
+  };
 
   return (
     <div className="stack settings-page">
       <ListHead title="Settings" sub={`Settings of the ${group.name} group and what it applies to its projects.`} />
-      <ErrorBox error={error} />
+      <ErrorBox error={error ?? saveError} />
       {msg && <div className="alert ok">{msg}</div>}
       <Section title="Picture" description="The group's picture in lists and on its page.">
         <AvatarUpload
@@ -261,46 +296,42 @@ function GroupSettings({ group }: { group: S["GroupDetail"] }) {
         />
       </Section>
       <Section title="General" description="Name, description and who can see the group.">
-        <form className="stack" onSubmit={run(() => api.put(`/groups/${group.id}`, { name, description, visibility }), "Saved.")}>
+        <form className="stack" onSubmit={save("general", () => api.put(`/groups/${group.id}`, g), () => general.done())}>
           <Field label="Name">
-            <input value={name} onChange={(e) => setName(e.target.value)} />
+            <input value={g.name} onChange={(e) => general.set({ ...g, name: e.target.value })} />
           </Field>
           <Field label="Description">
-            <input value={description} onChange={(e) => setDescription(e.target.value)} />
+            <textarea rows={3} value={g.description} onChange={(e) => general.set({ ...g, description: e.target.value })} />
           </Field>
           <Field label="Visibility" hint="Cannot be wider than the parent group, nor narrower than what is inside.">
-            <VisibilitySelect value={visibility} onChange={setVisibility} />
+            <VisibilitySelect value={g.visibility} onChange={(v) => general.set({ ...g, visibility: v })} />
           </Field>
-          <div>
-            <button className="btn primary">Save</button>
-          </div>
+          <SaveRow dirty={general.dirty} busy={busy === "general"} saved={general.saved} />
         </form>
       </Section>
       {group.is_org && (
         <Section title="Organization policy" description="Rules for every subgroup and project of the organization.">
-          <form className="stack" onSubmit={run(() => api.put(`/groups/${group.id}/policy`, { ...policy, max_visibility: policy.max_visibility || null }), "Policy saved.")}>
+          <form className="stack" onSubmit={save("policy", () => api.put(`/groups/${group.id}/policy`, { ...pol, max_visibility: pol.max_visibility || null }), () => policy.done())}>
             <Field label="Maximum visibility" hint="Applies to every subgroup and project in the organization.">
               <Select
-                value={policy.max_visibility}
-                onChange={(v) => setPolicy({ ...policy, max_visibility: v })}
+                value={pol.max_visibility}
+                onChange={(v) => policy.set({ ...pol, max_visibility: v })}
                 options={[{ value: "", label: "No limit" }, ...VISIBILITY_OPTIONS.map(({ value, label }) => ({ value, label }))]}
               />
             </Field>
             <label className="check">
-              <input type="checkbox" checked={policy.require_two_factor} onChange={(e) => setPolicy({ ...policy, require_two_factor: e.target.checked })} />
+              <input type="checkbox" checked={pol.require_two_factor} onChange={(e) => policy.set({ ...pol, require_two_factor: e.target.checked })} />
               Require two-factor authentication for all members
             </label>
             <div className="grid2">
               <Field label="Who can create projects">
-                <LevelSelect value={policy.project_creation_level} onChange={(v) => setPolicy({ ...policy, project_creation_level: v })} levels={["developer", "maintainer", "owner"]} />
+                <LevelSelect value={pol.project_creation_level} onChange={(v) => policy.set({ ...pol, project_creation_level: v })} levels={["developer", "maintainer", "owner"]} />
               </Field>
               <Field label="Who can create subgroups">
-                <LevelSelect value={policy.subgroup_creation_level} onChange={(v) => setPolicy({ ...policy, subgroup_creation_level: v })} levels={["maintainer", "owner"]} />
+                <LevelSelect value={pol.subgroup_creation_level} onChange={(v) => policy.set({ ...pol, subgroup_creation_level: v })} levels={["maintainer", "owner"]} />
               </Field>
             </div>
-            <div>
-              <button className="btn primary">Save policy</button>
-            </div>
+            <SaveRow dirty={policy.dirty} busy={busy === "policy"} saved={policy.saved} label="Save policy" />
           </form>
         </Section>
       )}
@@ -324,55 +355,50 @@ function GroupSettings({ group }: { group: S["GroupDetail"] }) {
       <Webhooks base={`/groups/${group.id}`} title="Webhooks" description="Call a URL when something happens in any project of the group." />
       <AccessTokens base={`/groups/${group.id}`} title="Access tokens" description="Tokens for scripts and integrations, acting as a bot member of this group." />
       <DeployTokens base={`/groups/${group.id}`} title="Deploy tokens" description="Credentials to clone the group's repositories without a user account." />
-      <Section title="Advanced" description="Change the path, move the group, or delete it." danger>
+      <Section title="Path and place" description="Where the group lives: its address, and the group it sits in.">
         <div className="stack">
           <form
-            className="row wrap"
+            className="stack"
             onSubmit={run(async () => {
-              const g = await api.post<S["GroupDto"]>(`/groups/${group.id}/path`, { path });
-              nav(`/${g.full_path}/-/settings`, { replace: true });
+              const moved = await api.post<S["GroupDto"]>(`/groups/${group.id}/path`, { path });
+              nav(`/${moved.full_path}/-/settings`, { replace: true });
             }, "Path changed. Old URLs keep redirecting.")}
           >
-            <Field label="Change path">
-              <input value={path} onChange={(e) => setPath(e.target.value)} />
+            <Field label="Path" hint="Old addresses and clone remotes keep working: they lead here.">
+              <input value={path} {...AS_TYPED} onChange={(e) => setPath(e.target.value)} />
             </Field>
-            <button className="btn" style={{ alignSelf: "flex-end" }}>
-              Rename
-            </button>
+            <div>
+              <button className="btn" disabled={!path.trim() || path === group.path}>
+                Change path
+              </button>
+            </div>
           </form>
           <form
-            className="row wrap"
+            className="stack"
             onSubmit={run(async () => {
               let parentId: number | null = null;
               if (parent) parentId = (await fetchers.pathResolve(parent)).id;
-              const g = await api.post<S["GroupDto"]>(`/groups/${group.id}/transfer`, { parent_id: parentId });
-              nav(`/${g.full_path}/-/settings`, { replace: true });
+              const moved = await api.post<S["GroupDto"]>(`/groups/${group.id}/transfer`, { parent_id: parentId });
+              nav(`/${moved.full_path}/-/settings`, { replace: true });
             }, "Group moved.")}
           >
-            <Field label="Move to another group" hint="Leave empty to make it a top-level organization.">
-              <input placeholder="parent group path" value={parent} onChange={(e) => setParent(e.target.value)} />
+            <Field label="Move to another group" hint="Its path, as in its address: acme/platform. Empty, the group becomes a top-level organization.">
+              <input className="mono" placeholder="acme/platform" value={parent} {...AS_TYPED} onChange={(e) => setParent(e.target.value)} />
             </Field>
-            <button className="btn" style={{ alignSelf: "flex-end" }}>
-              Move
-            </button>
+            <div>
+              <button className="btn">{parent.trim() ? "Move" : "Make it an organization"}</button>
+            </div>
           </form>
-          <div>
-            <button
-              className="btn danger"
-              onClick={run(
-                async () => {
-                  await api.del(`/groups/${group.id}`);
-                  nav("/");
-                },
-                "Deleted.",
-                {
-                  title: `Delete ${group.full_path}?`,
-                  body: "Only an empty group can go: move or delete its projects and subgroups first.",
-                  action: "Delete group",
-                  danger: true,
-                },
-              )}
-            >
+        </div>
+      </Section>
+      <Section id="danger-zone" title="Danger zone" description="What touches the whole group at once." danger>
+        <div className="danger-rows">
+          <div className="danger-row">
+            <div className="grow">
+              <strong>Delete this group</strong>
+              <p className="small muted">Only an empty group can go: move or delete its projects and subgroups first.</p>
+            </div>
+            <button className="btn danger" onClick={remove}>
               Delete group
             </button>
           </div>
@@ -410,16 +436,12 @@ function GroupToggle<R>({
 }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey, queryFn: () => api.get<{ enabled: boolean; available?: boolean }>(url) });
-  const [error, setError] = useState<unknown>(null);
+  // what the flip did to the projects, under the switch
   const [msg, setMsg] = useState<string | null>(null);
   const set = async (enabled: boolean) => {
-    setError(null);
-    try {
-      setMsg(said(enabled, await api.put<R>(url, { enabled })));
-      qc.invalidateQueries({ queryKey });
-    } catch (e) {
-      setError(e);
-    }
+    setMsg(null);
+    setMsg(said(enabled, await api.put<R>(url, { enabled })));
+    void qc.invalidateQueries({ queryKey });
   };
   return (
     <Q q={q}>
@@ -427,12 +449,12 @@ function GroupToggle<R>({
         s.available === false ? (
           <div className="muted small">{unavailable}</div>
         ) : (
-          <div className="stack">
-            <ErrorBox error={error} />
-            {msg && <div className="alert ok">{msg}</div>}
-            <label className="check">
-              <input type="checkbox" checked={s.enabled} onChange={(e) => set(e.target.checked)} /> {label}
-            </label>
+          <div className="stack" style={{ gap: 6 }}>
+            {/* one switch: saved as it flips */}
+            <SettingSwitch checked={s.enabled} onSave={set}>
+              {label}
+            </SettingSwitch>
+            {msg && <p className="small muted" style={{ margin: 0 }}>{msg}</p>}
           </div>
         )
       }
