@@ -11,7 +11,7 @@ projects and keep your team's whole workflow on your own servers.
 
 [![CI](https://github.com/forgust-dev/forgust/actions/workflows/ci.yml/badge.svg)](https://github.com/forgust-dev/forgust/actions/workflows/ci.yml)
 [![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org/)
-[![PostgreSQL 17+](https://img.shields.io/badge/postgres-17%2B-336791.svg)](https://www.postgresql.org/)
+[![PostgreSQL 17 to 19](https://img.shields.io/badge/postgres-17--19-336791.svg)](https://www.postgresql.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-forgust.dev-blue.svg)](https://forgust.dev/docs)
 
@@ -191,7 +191,7 @@ hooks, and SAML or LDAP sign-in. Code search covers each project's default branc
 | Backend | Rust + axum + tokio + sqlx |
 | Git | git (writes and transfer) + gitoxide (hot reads), russh for SSH |
 | Frontend | React 19 + TypeScript + Vite + TanStack Query |
-| Database | PostgreSQL 17+ |
+| Database | PostgreSQL 17 to 19 |
 | Job queue | graphile_worker (on PostgreSQL) |
 | Storage | Local disk or S3-compatible object storage |
 
