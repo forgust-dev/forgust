@@ -607,6 +607,8 @@ test("an unsubscribe link cannot point the page at another API route", async ({ 
 
 test("the bell: a failed pipeline arrives live, and each kind has its switches", async ({ page }) => {
   const csrf = await csrfHeaders(page);
+  // whether this instance sends email: its switches show only then
+  const emailEnabled: boolean = (await (await page.request.get("/api/v1/setup")).json()).email_enabled;
   await page.request.post("/api/v1/user/notifications/read", { headers: csrf });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
@@ -627,16 +629,21 @@ test("the bell: a failed pipeline arrives live, and each kind has its switches",
     await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
 
     await page.goto("/profile/notifications");
-    const email = page.getByRole("checkbox", { name: "Failed pipelines: email" });
-    await expect(email).toBeChecked();
-    await expect(page.getByRole("checkbox", { name: "Fixed pipelines: email" })).not.toBeChecked();
-    await email.uncheck();
-    await expect(email).not.toBeChecked();
+    // an instance that sends no email has no Email column, and says why
+    if (!emailEnabled) {
+      await expect(page.getByText("This instance sends no email")).toBeVisible();
+      await expect(page.getByRole("checkbox", { name: "Failed pipelines: email" })).toHaveCount(0);
+    } else await expect(page.getByRole("checkbox", { name: "Fixed pipelines: email" })).not.toBeChecked();
+    const box = page.getByRole("checkbox", { name: `Failed pipelines: ${emailEnabled ? "email" : "on screen"}` });
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    await expect(box).not.toBeChecked();
     await page.reload();
-    await expect(email).not.toBeChecked();
+    await expect(box).not.toBeChecked();
     await expect(page.getByRole("checkbox", { name: "Failed pipelines: in app" })).toBeChecked();
   } finally {
-    await page.request.put("/api/v1/user/notification_channels", { data: { kind: "pipeline_failed", channel: "email", enabled: true }, headers: csrf });
+    const channel = emailEnabled ? "email" : "screen";
+    await page.request.put("/api/v1/user/notification_channels", { data: { kind: "pipeline_failed", channel, enabled: true }, headers: csrf });
     await fresh.remove();
   }
 });

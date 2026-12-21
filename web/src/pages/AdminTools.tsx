@@ -9,6 +9,7 @@ import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
 import { Segmented } from "../components/controls";
+import { useSession } from "../session";
 import { useAct, useToast } from "../shell/toast";
 
 // Admin > Overview, Storage, Jobs and Health: read-only views.
@@ -506,7 +507,8 @@ export function AdminHealth() {
                 {c.status === "ok" ? <CheckCircle2 size={16} className="ic-ok" aria-label="OK" /> : c.status === "warn" ? <AlertTriangle size={16} className="ic-warn" aria-label="Warning" /> : <XCircle size={16} className="ic-danger" aria-label="Failing" />}
                 <strong style={{ width: 140 }}>{c.name}</strong>
                 <span className="grow small">{c.detail}</span>
-                {c.millis != null && <span className="small faint mono">{c.millis} ms</span>}
+                {/* how long it took to answer, said so */}
+                {c.millis != null && <span className="small faint nowrap">answered in {c.millis}&nbsp;ms</span>}
               </div>
             ))}
           </div>
@@ -523,9 +525,11 @@ export function AdminHealth() {
 }
 
 
-/** Send a test email now: the answer says whether the server accepted it. */
+/** Send a test email now: the answer says whether the server accepted it. Without email set up,
+ *  it waits for it, and says where it is set up. */
 function TestEmail() {
   const toast = useToast();
+  const { emailEnabled } = useSession();
   const [to, setTo] = useState("");
   const send = useMutation({
     mutationFn: () => api.post<{ sent: string }>("/admin/health/email", { to: to || null }),
@@ -533,6 +537,11 @@ function TestEmail() {
   });
   return (
     <Card title="Test email">
+      {!emailEnabled && (
+        <p className="small muted" style={{ marginTop: 0 }}>
+          Once email is set up (<code>smtp_url</code> under <code>[email]</code> in the server&apos;s configuration), send one here to check that it arrives.
+        </p>
+      )}
       <form
         className="row wrap"
         style={{ gap: 8 }}
@@ -541,8 +550,8 @@ function TestEmail() {
           send.mutate();
         }}
       >
-        <input type="email" placeholder="Your own address when empty" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Send to" style={{ maxWidth: 320 }} />
-        <button className="btn" disabled={send.isPending}>
+        <input type="email" placeholder="Your own address when empty" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Send to" style={{ maxWidth: 320 }} disabled={!emailEnabled} />
+        <button className="btn" disabled={send.isPending || !emailEnabled}>
           Send a test email
         </button>
       </form>

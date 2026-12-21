@@ -182,13 +182,16 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
           ) : (
             <Note>Nobody signs up while password sign-in is off: people come in through your providers.</Note>
           )}
-          <SettingSwitch checked={s.auto_confirm_emails} onSave={(on) => put({ auto_confirm_emails: on })}>
+          {/* it works only without email and with sign-up closed: greyed otherwise, the line saying why */}
+          <SettingSwitch checked={s.auto_confirm_emails} onSave={(on) => put({ auto_confirm_emails: on })} disabled={emailEnabled || (s.signup_enabled && s.local_sign_in)}>
             Trust the email addresses people add
           </SettingSwitch>
           <Note>
             {emailEnabled
               ? "Only while this instance sends no email: now, a link confirms each address."
-              : "They are confirmed at once, with no administrator: only while sign-up is closed, and for people whose own address is confirmed."}
+              : s.signup_enabled && s.local_sign_in
+                ? "Only while sign-up is closed: anyone could add an address and have it trusted."
+                : "They are confirmed at once, with no administrator: only while sign-up is closed, and for people whose own address is confirmed."}
           </Note>
         </div>
       </Section>
