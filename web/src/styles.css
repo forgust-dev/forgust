@@ -9708,6 +9708,14 @@ a.label-chip:hover {
 .settings-section:has(.import-choose) {
   grid-template-columns: minmax(0, 1fr);
 }
+/* a section's title on the line of the text beside it, whatever comes first there (a project, a
+   choice, a box to tick) */
+.import-page .settings-section {
+  align-items: baseline;
+}
+.import-options label.check > span {
+  align-self: baseline;
+}
 .import-name {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -9731,8 +9739,26 @@ a.label-chip:hover {
 .import-connected > svg {
   flex: none;
 }
+/* a project's row: what leads it (its state, or the box that picks it) and where it lands on the
+   line of its name, whether that line holds a field or the name takes two; the lead is a line of
+   that text, empty but for the icon in its middle */
+.import-lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  font-size: 15px;
+}
+.import-lead::before {
+  content: "\200b";
+}
+.import-lead input[type="checkbox"] {
+  margin: 0;
+}
 .import-pick > .item {
   flex-wrap: wrap;
+  align-items: baseline;
   cursor: pointer;
 }
 .import-pick > .item > .grow {
@@ -9740,14 +9766,6 @@ a.label-chip:hover {
 }
 .import-pick .import-target {
   margin-left: auto;
-}
-.import-pick input[type="checkbox"],
-.import-project > input[type="checkbox"] {
-  width: auto;
-  height: auto;
-  flex: none;
-  align-self: flex-start;
-  margin-top: 4px;
 }
 /* where it lands: an arrow, the group's path, then its own in a field as wide as it is (where
    the browser can), on a line of its own when they do not fit on one */
@@ -9828,11 +9846,13 @@ input.import-path {
 .ic-warn {
   color: var(--warn);
 }
-.import-project {
-  align-items: flex-start;
+.list > .item.import-project {
+  align-items: baseline;
 }
-.import-project > svg {
-  margin-top: 3px;
+/* its link on its first line too (a line of text: 15 px at 1.5) */
+.import-project > .icon-btn {
+  align-self: flex-start;
+  margin-top: calc((22.5px - var(--control-h)) / 2);
 }
 .import-project.skipped .row-title,
 .import-project.skipped .row-meta {
@@ -9902,7 +9922,7 @@ a.item.import-row:hover {
     flex: 1 1 100%;
   }
   .import-pick .import-target {
-    padding-left: 26px;
+    padding-left: 28px;
   }
   .import-target input {
     flex: 1 1 160px;

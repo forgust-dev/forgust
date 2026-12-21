@@ -343,7 +343,7 @@ function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["S
       </Section>
       <Section title="Into" description="Where it lands here, and its path. A path like sub/project creates the subgroup.">
         <div className="row wrap">
-          <Select label="Namespace" value={targetId} onChange={setTarget} options={targets} style={{ maxWidth: 320 }} />
+          <Select label="Namespace" value={targetId} onChange={setTarget} options={targets} style={{ flex: "1 1 200px", maxWidth: 320 }} />
           <span className="faint">/</span>
           <input className="mono import-path" aria-label="Path" {...AS_TYPED} value={path} onChange={(e) => setPath(e.target.value)} />
         </div>
@@ -493,7 +493,9 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
             <div className="list rows import-pick">
               {list.map((p) => (
                 <label className="item" key={p.id}>
-                  <input type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} />
+                  <span className="import-lead">
+                    <input type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} />
+                  </span>
                   <ProjectLine p={p} />
                   {picked.has(p.id) && <TargetPath target={target} source={p.full_path} value={paths[p.id] ?? relative(p)} onChange={(v) => setPaths({ ...paths, [p.id]: v })} />}
                 </label>
@@ -754,7 +756,9 @@ function ImportRow({
   ];
   return (
     <div className={`item import-project ${skipped ? "skipped" : ""}`}>
-      {planned ? <input type="checkbox" checked={!skipped} onChange={toggle} aria-label={`Import ${p.source_path}`} /> : <StatusIcon status={p.status} />}
+      <span className="import-lead">
+        {planned ? <input type="checkbox" checked={!skipped} onChange={toggle} aria-label={`Import ${p.source_path}`} /> : <StatusIcon status={p.status} />}
+      </span>
       <div className="grow stack" style={{ gap: 6, minWidth: 0 }}>
         <div className="row-title wrap">
           <span className="import-name">{p.source_path}</span>
