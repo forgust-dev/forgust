@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::dto::{AccessTokenDto, Breadcrumb, MemberDto, NewToken, ProjectDetail, ProjectDto, ProtectedBranchDto, ShareDto};
+use super::dto::{
+    AccessTokenDto, Breadcrumb, InheritedMemberDto, MemberDto, NewToken, ProjectDetail, ProjectDto, ProtectedBranchDto, ShareDto,
+};
 use super::groups::{
     AddMember, CreateAccessToken, CreateDeployToken, ShareRequest, create_bot_token, create_deploy, list_bot_tokens, parse_level,
     resolve_member, revoke_bot,
@@ -274,6 +276,19 @@ pub async fn delete(State(state): State<AppState>, SignedIn(_, p): SignedIn, Pat
 pub async fn members(State(state): State<AppState>, SignedIn(_, p): SignedIn, Path(id): Path<String>) -> ApiResult<Json<Vec<MemberDto>>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Read).await?;
     Ok(Json(forgust_db::members::list(&state.db, "project", proj.id).await?.into_iter().map(Into::into).collect()))
+}
+
+/// The members the project gets from its groups, who are not its own members: their highest role
+/// there and the group that gives it (signed-in users who may see the project).
+#[utoipa::path(get, path = "/api/v1/projects/{id}/members/inherited", responses((status = 200, body = [InheritedMemberDto])), tag = "projects")]
+pub async fn inherited_members(
+    State(state): State<AppState>,
+    SignedIn(_, p): SignedIn,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<InheritedMemberDto>>> {
+    let proj = project_for(&state, &p, &id, ProjectAction::Read).await?;
+    let direct: Vec<i64> = forgust_db::members::list(&state.db, "project", proj.id).await?.iter().map(|m| m.user_id).collect();
+    Ok(Json(super::groups::inherited_members(&state, &proj.traversal_ids, &direct).await?))
 }
 
 /// Add a member or change their role (Maintainers; not above their own role).

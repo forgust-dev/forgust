@@ -2386,6 +2386,29 @@
         }
       }
     },
+    "/api/v1/groups/{id}/members/inherited": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "The members the group gets from the groups above it, who are not its own members: their\nhighest role there and the group that gives it (signed-in users who may see the group).",
+        "operationId": "inherited",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InheritedMemberDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/groups/{id}/members/{user_id}": {
       "delete": {
         "tags": [
@@ -5086,6 +5109,29 @@
         },
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/members/inherited": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "The members the project gets from its groups, who are not its own members: their highest role\nthere and the group that gives it (signed-in users who may see the project).",
+        "operationId": "inherited_members",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InheritedMemberDto"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -17292,6 +17338,46 @@
             "description": "The indexer (`rust-analyzer 1.85.0`)."
           }
         }
+      },
+      "InheritedFrom": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "full_path"
+        ],
+        "properties": {
+          "full_path": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "InheritedMemberDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemberDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "from_group"
+            ],
+            "properties": {
+              "from_group": {
+                "$ref": "#/components/schemas/InheritedFrom",
+                "description": "The group above that gives them this role (their highest)."
+              }
+            }
+          }
+        ],
+        "description": "A member a project or group gets from a group above it: their role there, and that group."
       },
       "InstallCard": {
         "type": "object",

@@ -125,9 +125,16 @@ function GroupAbout({ group }: { group: S["GroupDetail"] }) {
   const web = `/${group.full_path}`;
   // the members page's request; a non-member may not see them
   const members = useQuery({ queryKey: ["members", `/groups/${group.id}`], queryFn: () => api.get<S["MemberDto"][]>(`/groups/${group.id}/members`), retry: false });
+  // and who the groups above bring: they reach it too
+  const inherited = useQuery({
+    queryKey: ["members", `/groups/${group.id}`, "inherited"],
+    queryFn: () => api.get<S["InheritedMemberDto"][]>(`/groups/${group.id}/members/inherited`),
+    retry: false,
+    enabled: group.kind === "group",
+  });
   const projects = useGroupProjects(group);
   const subgroups = useSubgroups(group);
-  const people = (members.data ?? []).filter((m) => m.user_type === "human");
+  const people = [...(members.data ?? []), ...(inherited.data ?? [])].filter((m) => m.user_type === "human");
   return (
     <aside className="repo-about" aria-label={`About ${group.name}`}>
       <section className="side-card">

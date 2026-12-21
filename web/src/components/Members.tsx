@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchers } from "../prefetch";
 import { api, qs, timeAgo, type S } from "../api/client";
-import { Avatar, ErrorBox, Field, LevelSelect, ListHead, Q, Tile, useDebounced } from "./ui";
+import { Avatar, ErrorBox, Field, LevelSelect, ListHead, Q, Section, Tile, useDebounced } from "./ui";
 import { Suggest } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
@@ -87,6 +88,8 @@ function GroupField({ value, onChange, shares, here }: { value: string; onChange
 export function Members({ base, canManage, kind, path }: { base: string; canManage: boolean; kind: "group" | "project"; path?: string }) {
   const qc = useQueryClient();
   const members = useQuery({ queryKey: ["members", base], queryFn: () => api.get<S["MemberDto"][]>(`${base}/members`) });
+  // who the groups above bring: they reach it too, and are managed there
+  const inherited = useQuery({ queryKey: ["members", base, "inherited"], queryFn: () => api.get<S["InheritedMemberDto"][]>(`${base}/members/inherited`) });
   const shares = useQuery({ queryKey: ["shares", base], queryFn: () => api.get<S["ShareDto"][]>(`${base}/shares`) });
   const [username, setUsername] = useState("");
   const [level, setLevel] = useState("developer");
@@ -198,7 +201,7 @@ export function Members({ base, canManage, kind, path }: { base: string; canMana
         <Q q={members}>
           {(list) =>
             list.length === 0 ? (
-              <EmptyRow>No direct members: access may be inherited from parent groups.</EmptyRow>
+              <EmptyRow>{inherited.data?.length ? "No direct members: everyone here comes from the groups above." : "No direct members: access may be inherited from parent groups."}</EmptyRow>
             ) : (
               <div className="list rows">
                 {list.map((m) => (
@@ -215,7 +218,8 @@ export function Members({ base, canManage, kind, path }: { base: string; canMana
                       </div>
                     </div>
                     <span className="pill">{m.access_level}</span>
-                    {canManage && (
+                    {/* a group keeps one owner at least: the last one is not removed (the server says so too) */}
+                    {canManage && !(kind === "group" && m.access_level === "owner" && list.filter((o) => o.access_level === "owner").length === 1) && (
                       <button className="btn small danger" onClick={() => void askRemove(m)}>
                         Remove
                       </button>
@@ -227,6 +231,33 @@ export function Members({ base, canManage, kind, path }: { base: string; canMana
           }
         </Q>
       </ListSection>
+      {(inherited.data?.length ?? 0) > 0 && (
+        <Section
+          title="From the groups above"
+          description={`Members of the groups above reach ${where} too, with their role there. It is changed in that group.`}
+        >
+          <div className="list rows">
+            {inherited.data!.map((m) => (
+              <div className="item" key={m.user_id}>
+                <Avatar name={m.name || m.username} username={m.username} />
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="row-title">
+                    <span className="ellipsis">{m.name}</span>
+                    {m.user_type !== "human" && <span className="pill">bot</span>}
+                  </div>
+                  <div className="row-meta">
+                    <span>@{m.username}</span>
+                    <span>
+                      from <Link to={`/${m.from_group.full_path}/-/members`}>{m.from_group.name}</Link>
+                    </span>
+                  </div>
+                </div>
+                <span className="pill">{m.access_level}</span>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
       <ListSection
         title="Shared with groups"
         description="Every member of these groups gets access, up to the level set here."
