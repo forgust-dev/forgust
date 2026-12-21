@@ -360,41 +360,37 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await page.getByRole("button", { name: "Back to now" }).click();
     await expect(page).not.toHaveURL(/history=/);
 
-    // full screen: the page over the whole screen, its map as tall as the room left, and whole on
-    // the screen when a view's card opens above it; the same button leaves it
+    // full screen: the page in a window over the site, under its top bar, the site dimmed around it
+    // and out of reach; its map as tall as the room left, and whole when a view's card opens above
+    // it; left by the same button, Esc (a block chosen closes first) or a click around it
     const full = page.locator(".smart-view.full");
     const frame = page.locator(".smart-frame");
-    const screen = page.viewportSize()!.height;
-    const bottom = async () => {
-      const box = await frame.boundingBox();
-      return box ? box.y + box.height : 0;
+    const away = () => page.locator(".top-context").evaluate((n) => !!n.closest("[inert]"));
+    const within = async () => {
+      const w = await full.boundingBox();
+      const f = await frame.boundingBox();
+      return !!w && !!f && f.y + f.height <= w.y + w.height;
     };
     const tall = isMobile(page) ? 0 : (await frame.boundingBox())!.height;
     await tools.getByRole("button", { name: "Full screen" }).click();
-    await expect(full).toBeVisible();
-    expect((await page.locator(".smart-view").boundingBox())!.y).toBe(0);
+    await expect(page.getByRole("dialog", { name: "Smart View" })).toBeVisible();
+    expect((await full.boundingBox())!.y).toBeGreaterThan(0);
+    await expect.poll(away).toBe(true);
     if (!isMobile(page)) {
       await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThan(tall);
       await tools.getByRole("button", { name: /^Known by one person/ }).click();
       await expect(page.getByRole("region", { name: "To share" })).toBeVisible();
-      await expect.poll(bottom).toBeLessThanOrEqual(screen);
+      await expect.poll(within).toBe(true);
       await tools.getByRole("button", { name: /^Known by one person/ }).click();
       await expect(page.getByRole("region", { name: "To share" })).toHaveCount(0);
-      await expect.poll(bottom).toBeGreaterThan(screen - 40);
     }
+    // the keys stay in it
+    for (let i = 0; i < 12; i++) await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !document.activeElement || document.activeElement === document.body || !!document.activeElement.closest(".smart-view"))).toBe(true);
     await tools.getByRole("button", { name: "Exit full screen" }).click();
     await expect(full).toHaveCount(0);
-    // left the browser's own way (its Esc is the browser's), or by Esc where it has none (a phone's
-    // browser): a block chosen closes first
+    await expect.poll(away).toBe(false);
     await tools.getByRole("button", { name: "Full screen" }).click();
-    await expect(full).toBeVisible();
-    if (await page.evaluate(() => !!document.fullscreenElement)) {
-      await page.evaluate(() => document.exitFullscreen());
-      await expect(full).toHaveCount(0);
-    } else await tools.getByRole("button", { name: "Exit full screen" }).click();
-    await page.evaluate(() => Object.defineProperty(document, "fullscreenEnabled", { value: false, configurable: true }));
-    await tools.getByRole("button", { name: "Full screen" }).click();
-    await expect(full).toBeVisible();
     if (!isMobile(page)) {
       await card("api").click();
       await expect(page.locator(".smart-panel")).toBeVisible();
@@ -404,6 +400,27 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     }
     await page.keyboard.press("Escape");
     await expect(full).toHaveCount(0);
+    await expect(tools.getByRole("button", { name: "Full screen" })).toBeFocused();
+    await tools.getByRole("button", { name: "Full screen" }).click();
+    await page.mouse.click(4, 4);
+    await expect(full).toHaveCount(0);
+    // Ctrl+K over it keeps its own Esc; going away from there gives the site back
+    await tools.getByRole("button", { name: "Full screen" }).click();
+    const search = page.getByRole("dialog", { name: "Search" });
+    await page.keyboard.press("Control+k");
+    await search.locator("input").fill(project.full_path);
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveCount(0);
+    await expect(full).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await search.locator("input").fill(project.full_path);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".smart-view")).toHaveCount(0);
+    expect(await away()).toBe(false);
+    await page.locator(".top-context").click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.goto(`${web}/-/smart_view?view=all`);
 
     // a visit after a commit not seen yet: said, and what it brought marked on the map
     const seen = { head: first, last: first, at: "2026-01-01T00:00:00Z" };

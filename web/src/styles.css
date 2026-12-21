@@ -13958,18 +13958,46 @@ button.block-chip {
 .smart-view > .parts-key {
   align-self: flex-start;
 }
-/* full screen: the page over the whole screen, above the top bar, the menu and the bottom bar,
-   under what opens over it (menus, windows, tips); the page under it stays still */
-.smart-view.full {
+/* full screen: the page in a window over the site, under its top bar, the site dimmed around it as
+   under any window (`.modal-backdrop`, `.modal`): you are still on the site, in a view of it. Above
+   the menu and the bars, under what opens over it (menus, windows, tips); in by a fade alone, since
+   its map is measured as it opens */
+.smart-shade {
   position: fixed;
   inset: 0;
+  z-index: 39;
+  background: rgba(10, 12, 16, 0.45);
+}
+.smart-view.full {
+  position: fixed;
+  inset: calc(var(--topbar-h) + 8px) 16px 16px;
   z-index: 40;
   max-width: none;
   margin: 0;
   padding: 16px 20px;
   overflow: auto;
   overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   background: var(--bg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+}
+@media (max-width: 600px) {
+  .smart-view.full {
+    inset: calc(var(--topbar-h) + 6px) 8px 8px;
+    padding: 12px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .smart-shade,
+  .smart-view.full {
+    animation: window-in 150ms var(--ease-out);
+  }
+}
+@keyframes window-in {
+  from {
+    opacity: 0;
+  }
 }
 /* its title out of sight, still the page's heading */
 .smart-view.full > .list-head {
@@ -13979,9 +14007,6 @@ button.block-chip {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-:root:has(.smart-view.full) {
-  overflow: hidden;
 }
 /* the blocks only one person knows, to share */
 .smart-share {

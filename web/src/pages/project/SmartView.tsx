@@ -289,139 +289,162 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
       },
       { replace: true },
     );
-  // full screen: the page over the whole screen, and the browser's own where it has one (asked
-  // first, so the map opens on the room it ends up with); left by the same button, Esc, or the
-  // browser's own way out
+  // full screen: the page in a window over the site, under its top bar, the site dimmed around it
+  // (you are still on the site, in a view of it) and out of reach of the keys and screen readers,
+  // still under it; left by the same button, Esc (a block chosen closes first, MapView) or a click
+  // around it, the keys back on the button when they were left nowhere
   const [full, setFull] = useState(false);
-  const goFull = (on: boolean) => {
-    const root = document.documentElement;
-    if (!on) {
-      setFull(false);
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-    } else if (document.fullscreenEnabled && root.requestFullscreen) {
-      void root
-        .requestFullscreen()
-        .catch(() => undefined)
-        .finally(() => setFull(true));
-    } else setFull(true);
-  };
-  useEffect(() => {
-    if (!full) return;
-    const left = () => {
-      if (!document.fullscreenElement) setFull(false);
-    };
-    // without the browser's (a phone), Esc; a block chosen is closed first (MapView)
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !composing(e) && !document.fullscreenElement && !chosen) setFull(false);
-    };
-    document.addEventListener("fullscreenchange", left);
-    window.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("fullscreenchange", left);
-      window.removeEventListener("keydown", esc);
-    };
-  }, [full, chosen]);
-  // the page left meanwhile (a block's file opened): the browser's full screen goes with it
-  useEffect(
-    () => () => {
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+  const panel = useRef<HTMLDivElement | null>(null);
+  const shade = useRef<HTMLDivElement | null>(null);
+  const toggle = useRef<HTMLButtonElement | null>(null);
+  const setPage = useCallback(
+    (el: HTMLDivElement | null) => {
+      page(el);
+      panel.current = el;
     },
-    [],
+    [page],
   );
+  useEffect(() => {
+    const el = panel.current;
+    if (!full || !el) return;
+    const undo = inertAround(el, [shade.current]);
+    // the site under it stays still, as wide as it was (a scrollbar's place kept)
+    const html = document.documentElement;
+    const was = { overflow: html.style.overflow, gutter: html.style.scrollbarGutter };
+    if (window.innerWidth > html.clientWidth) html.style.scrollbarGutter = "stable";
+    html.style.overflow = "hidden";
+    return () => {
+      undo();
+      html.style.overflow = was.overflow;
+      html.style.scrollbarGutter = was.gutter;
+    };
+  }, [full]);
+  useEffect(() => {
+    const el = panel.current;
+    if (!full || !el) return;
+    // what opens over it (a menu, a confirm, Ctrl+K) keeps its own Esc
+    const esc = (e: KeyboardEvent) => {
+      const at = e.target instanceof Node ? e.target : null;
+      if (e.key === "Escape" && !e.defaultPrevented && !composing(e) && !chosen && (!at || at === document.body || el.contains(at))) setFull(false);
+    };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [full, chosen]);
+  const wasFull = useRef(false);
+  useEffect(() => {
+    if (wasFull.current && !full && (!document.activeElement || document.activeElement === document.body)) toggle.current?.focus();
+    wasFull.current = full;
+  }, [full]);
   return (
-    <div className={`stack smart-view${full ? " full" : ""}`} ref={page}>
-      <ListHead title="Smart View" sub={ctx.p.description || "The parts of this code, what each needs, and who to ask about them."} />
-      <Q q={q}>
-        {({ view, map, lay }) =>
-          waiting || (of && (awaiting(m) || awaiting(blocks))) ? (
-            <Spinner />
-          ) : (
-            <FullScreen.Provider value={full}>
-              <RunNote ctx={ctx} view={view} />
-              {/* one bar: what to show, the views of all the blocks, finding one, full screen */}
-              {map && map.blocks.length > 0 && (
-                <div className="parts-bar smart-tools">
-                  {parts && (
-                    <Segmented<Tab>
-                      label="What to show"
-                      value={tab}
-                      onChange={setTab}
-                      options={[
-                        { value: "parts", label: "Main parts" },
-                        {
-                          value: "all",
-                          label: (
-                            <>
-                              All <span className="tab-count">{map.blocks.length.toLocaleString()}</span>
-                            </>
-                          ),
-                        },
-                      ]}
-                    />
-                  )}
-                  {changes && (
+    <>
+      {full && <div className="smart-shade" ref={shade} aria-hidden onClick={() => setFull(false)} />}
+      <div
+        className={`stack smart-view${full ? " full" : ""}`}
+        ref={setPage}
+        role={full ? "dialog" : undefined}
+        aria-modal={full || undefined}
+        aria-label={full ? "Smart View" : undefined}
+      >
+        <ListHead title="Smart View" sub={ctx.p.description || "The parts of this code, what each needs, and who to ask about them."} />
+        <Q q={q}>
+          {({ view, map, lay }) =>
+            waiting || (of && (awaiting(m) || awaiting(blocks))) ? (
+              <Spinner />
+            ) : (
+              <FullScreen.Provider value={full}>
+                <RunNote ctx={ctx} view={view} />
+                {/* one bar: what to show, the views of all the blocks, finding one, full screen */}
+                {map && map.blocks.length > 0 && (
+                  <div className="parts-bar smart-tools">
+                    {parts && (
+                      <Segmented<Tab>
+                        label="What to show"
+                        value={tab}
+                        onChange={setTab}
+                        options={[
+                          { value: "parts", label: "Main parts" },
+                          {
+                            value: "all",
+                            label: (
+                              <>
+                                All <span className="tab-count">{map.blocks.length.toLocaleString()}</span>
+                              </>
+                            ),
+                          },
+                        ]}
+                      />
+                    )}
+                    {changes && (
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-pressed={past}
+                        aria-label={`History: ${plural(changes.chapters.length, "change")}`}
+                        title={`The map after each commit of the default branch that changed it: ${plural(changes.chapters.length, "change")} since ${month(changes.start?.at ?? changes.chapters[0].at)}`}
+                        onClick={() => show("history", past ? null : changes.chapters[changes.chapters.length - 1].commit)}
+                      >
+                        <HistoryIcon size={14} aria-hidden />
+                        History
+                        <span className="tab-count">{changes.chapters.length.toLocaleString()}</span>
+                      </button>
+                    )}
+                    {alone > 0 && (
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-pressed={sharing}
+                        aria-label={`Known by one person: ${plural(alone, "block")}`}
+                        title={`The blocks only one person knows. ${SOLO}`}
+                        onClick={() => show("share", sharing ? null : "1")}
+                      >
+                        <HandHeart size={14} aria-hidden />
+                        Known by one person
+                        <span className="tab-count">{alone.toLocaleString()}</span>
+                      </button>
+                    )}
+                    <span className="grow" />
+                    {find}
                     <button
                       type="button"
+                      ref={toggle}
                       className="btn"
-                      aria-pressed={past}
-                      aria-label={`History: ${plural(changes.chapters.length, "change")}`}
-                      title={`The map after each commit of the default branch that changed it: ${plural(changes.chapters.length, "change")} since ${month(changes.start?.at ?? changes.chapters[0].at)}`}
-                      onClick={() => show("history", past ? null : changes.chapters[changes.chapters.length - 1].commit)}
+                      aria-label={full ? "Exit full screen" : "Full screen"}
+                      title={full ? "Exit full screen (Esc)" : "Full screen"}
+                      onClick={() => setFull(!full)}
                     >
-                      <HistoryIcon size={14} aria-hidden />
-                      History
-                      <span className="tab-count">{changes.chapters.length.toLocaleString()}</span>
+                      {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
+                      <span className="hide-narrow">{full ? "Exit full screen" : "Full screen"}</span>
                     </button>
-                  )}
-                  {alone > 0 && (
-                    <button
-                      type="button"
-                      className="btn"
-                      aria-pressed={sharing}
-                      aria-label={`Known by one person: ${plural(alone, "block")}`}
-                      title={`The blocks only one person knows. ${SOLO}`}
-                      onClick={() => show("share", sharing ? null : "1")}
-                    >
-                      <HandHeart size={14} aria-hidden />
-                      Known by one person
-                      <span className="tab-count">{alone.toLocaleString()}</span>
-                    </button>
-                  )}
-                  <span className="grow" />
-                  {find}
-                  <button type="button" className="btn" aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen (Esc)" : "Full screen"} onClick={() => goFull(!full)}>
-                    {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-                    <span className="hide-narrow">{full ? "Exit full screen" : "Full screen"}</span>
-                  </button>
-                </div>
-              )}
-              {/* the key of the parts' picture, a line of its own: nothing in it is a button */}
-              {parts && map && tab === "parts" && parts.says !== "single" && parts.says !== "nothing" && (
-                <PartsKey arrows={!listed && parts.needs.length > 0} faces={map.blocks.some((b) => parts.parts.some((p) => p.id === b.id) && (b.people.length > 0 || b.owners.length > 0))} />
-              )}
-              {map && lay && (
-                <MapView
-                  ctx={ctx}
-                  gitRef={map.ref}
-                  map={map}
-                  lay={lay}
-                  found={found}
-                  words={words}
-                  broken={going.broken.data}
-                  risks={risks}
-                  now={now}
-                  tab={tab}
-                  listed={listed}
-                  toAll={() => setTab("all")}
-                  mr={of}
-                  over={m.data && smart && { m: m.data, s: smart }}
-                />
-              )}
-            </FullScreen.Provider>
-          )
-        }
-      </Q>
-    </div>
+                  </div>
+                )}
+                {/* the key of the parts' picture, a line of its own: nothing in it is a button */}
+                {parts && map && tab === "parts" && parts.says !== "single" && parts.says !== "nothing" && (
+                  <PartsKey arrows={!listed && parts.needs.length > 0} faces={map.blocks.some((b) => parts.parts.some((p) => p.id === b.id) && (b.people.length > 0 || b.owners.length > 0))} />
+                )}
+                {map && lay && (
+                  <MapView
+                    ctx={ctx}
+                    gitRef={map.ref}
+                    map={map}
+                    lay={lay}
+                    found={found}
+                    words={words}
+                    broken={going.broken.data}
+                    risks={risks}
+                    now={now}
+                    tab={tab}
+                    listed={listed}
+                    toAll={() => setTab("all")}
+                    mr={of}
+                    over={m.data && smart && { m: m.data, s: smart }}
+                  />
+                )}
+              </FullScreen.Provider>
+            )
+          }
+        </Q>
+      </div>
+    </>
   );
 }
 
@@ -938,6 +961,24 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
       )}
     </>
   );
+}
+
+/** Puts everything of the app but `el` and `keep` out of reach of the keys and screen readers (the
+ *  site under a window): the others beside it and beside each of its parents, up to the app's root
+ *  (what opens over it, outside, stays), those not so already. Returns how to undo it. */
+function inertAround(el: HTMLElement, keep: (Element | null)[]): () => void {
+  const root = el.closest("#root");
+  const set: HTMLElement[] = [];
+  for (let at: HTMLElement = el; at !== root && at.parentElement; at = at.parentElement) {
+    for (const other of Array.from(at.parentElement.children)) {
+      if (other === at || keep.includes(other) || !(other instanceof HTMLElement) || other.inert) continue;
+      other.inert = true;
+      set.push(other);
+    }
+  }
+  return () => {
+    for (const other of set) other.inert = false;
+  };
 }
 
 /** The width of the element `ref` is put on, followed as it resizes; 0 until it is measured. */
