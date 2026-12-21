@@ -7,6 +7,7 @@ import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchFiel
 import { Select } from "../../../components/controls";
 import { FormActions, FormDialog } from "../../../components/FormDialog";
 import { useCiLive } from "../../../shell/live";
+import { useMedia } from "../../../shell/media";
 import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
 import { BrokenCard, brokenBy } from "../broken";
@@ -657,6 +658,8 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const [hover, setHover] = useState<string | null>(null);
   const [graph, setGraph] = useState<HTMLDivElement | null>(null);
   const [showCritical, setShowCritical] = useState(false);
+  // a touch screen hovers nothing: a tap on a job (beside its name, which opens it) shows the same
+  const touch = useMedia("(hover: none)");
   const q = usePipeline(ctx, iid);
   const waiting = useWaiting(useQuery(brokenBy(ctx.p.id, iid)));
   usePageTitle(`Pipeline #${iid}`);
@@ -715,7 +718,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             {live.length > 0 && (
               <div className="graph-legend small muted">
                 <span>
-                  Hover a job to see what it waits for <span className="legend up" /> and what waits for it <span className="legend down" />
+                  {touch ? "Tap" : "Hover"} a job to see what it waits for <span className="legend up" /> and what waits for it <span className="legend down" />
                 </span>
                 {critical.length > 1 && (
                   <>

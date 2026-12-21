@@ -11,6 +11,7 @@ import { fetchers, keys, useGroups, useMyProjects } from "../prefetch";
 import { useRecentProjects } from "./recent";
 import { globalPages, groupItems, newItems, projectPages, type Item } from "./navItems";
 import { IS_MAC, MOD, composing } from "./platform";
+import { useMedia } from "./media";
 
 // ---------------------------------------------------------------- shortcuts
 
@@ -176,6 +177,8 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   const nav = useNav();
   const navigate = useNavigate();
   const { user } = useSession();
+  // a phone's field holds about forty letters: its words are short
+  const phone = useMedia("(max-width: 600px)");
   const [term, setTerm] = useState("");
   // the selected entry, by key: results that arrive later do not move it; null: the first
   const [selKey, setSelKey] = useState<string | null>(null);
@@ -380,10 +383,14 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     mode === "files" && project
       ? inIde
         ? `Find a file in ${project.name}…`
-        : `Find a file in ${project.name}, or search its code…`
-      : project
-        ? "Search files, pages, projects, issues and merge requests…"
-        : "Search pages, projects, groups, issues and merge requests…";
+        : phone
+          ? "Find a file, or search the code…"
+          : `Find a file in ${project.name}, or search its code…`
+      : phone
+        ? "Search or go to…"
+        : project
+          ? "Search files, pages, projects, issues and merge requests…"
+          : "Search pages, projects, groups, issues and merge requests…";
 
   return (
     <div className="dialog-backdrop" onMouseDown={close}>

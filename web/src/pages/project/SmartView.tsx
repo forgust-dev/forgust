@@ -1290,7 +1290,8 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told,
             )}
             {!over && waits && (
               <span className="smart-wait" title={`Waits on ${waits}, which is broken`}>
-                <Hourglass size={13} aria-label={`Waits on ${waits}`} />
+                <Hourglass size={11} aria-hidden />
+                Waits<span className="visually-hidden"> on {waits}</span>
               </span>
             )}
             {!over && !broken && !risk && status && (

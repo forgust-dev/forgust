@@ -1057,6 +1057,41 @@ a.milestone-chip:hover {
   color: var(--text);
   border-bottom-color: var(--tab-mark);
 }
+/* tabs wider than their box scroll sideways: they fade at the edge where more wait, by their own
+   scroll (a browser without scroll timelines shows them as before) */
+@property --tabs-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --tabs-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes tabs-fade {
+  0% {
+    --tabs-fade-start: 0px;
+    --tabs-fade-end: 40px;
+  }
+  10% {
+    --tabs-fade-start: 40px;
+  }
+  90% {
+    --tabs-fade-end: 40px;
+  }
+  100% {
+    --tabs-fade-start: 40px;
+    --tabs-fade-end: 0px;
+  }
+}
+@supports (animation-timeline: scroll()) {
+  .tabs {
+    mask-image: linear-gradient(to right, transparent, #000 var(--tabs-fade-start), #000 calc(100% - var(--tabs-fade-end)), transparent);
+    animation: tabs-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
 
 .crumbs {
   display: flex;
@@ -13226,7 +13261,14 @@ a.chart-timeline-mark:focus-visible {
 /* a block held up by a broken one it needs */
 .smart-wait {
   display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn-soft);
   color: var(--warn);
+  font-size: 11px;
 }
 .smart-panel .smart-impact > .smart-lead {
   margin: 0 0 4px;
@@ -14381,6 +14423,22 @@ button.block-chip {
 @container (max-width: 560px) {
   .smart-timeline-names {
     display: none;
+  }
+}
+/* a finger takes the line 44 px high, over the dates, and drags it from day to day; its thumb a
+   size to see under it */
+@media (pointer: coarse) {
+  .smart-timeline-track {
+    z-index: 1;
+  }
+  .smart-timeline-track::before {
+    content: "";
+    position: absolute;
+    inset: -12px 0;
+  }
+  .smart-timeline-thumb {
+    width: 20px;
+    height: 20px;
   }
 }
 @media (max-width: 700px) {

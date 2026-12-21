@@ -341,7 +341,9 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
         if (holding && shown !== tab) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
-        const aside = panel && tab === "overview";
+        // where the details go under (900 px and less) they take no room from the rest: always
+        // there, no button hides them
+        const aside = (panel || narrow) && tab === "overview";
         // what it does to the Smart View's blocks comes before what it says of itself; in one
         // column, the details first, right under what the merge box says of it
         const under = aside && narrow;
@@ -408,7 +410,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
                 {v && <DiffBar add={v.additions} del={v.deletions} />}
               </Link>
               <span className="grow" />
-              {tab === "overview" && (
+              {tab === "overview" && !narrow && (
                 <button className="icon-btn" onClick={() => setPanel(!panel)} aria-pressed={panel} title={panel ? "Hide details panel" : "Show details panel"} aria-label="Toggle details panel">
                   {panel ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
                 </button>
