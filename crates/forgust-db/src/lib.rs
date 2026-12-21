@@ -68,6 +68,15 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 pub type Result<T> = std::result::Result<T, sqlx::Error>;
 
+/// The PostgreSQL major versions Forgust runs on (and backs up: the image's pg_dump is the
+/// newest's).
+pub const POSTGRES_MAJORS: std::ops::RangeInclusive<i32> = 17..=19;
+
+/// The server's PostgreSQL major version.
+pub async fn postgres_major(e: impl sqlx::PgExecutor<'_>) -> Result<i32> {
+    sqlx::query_scalar!(r#"SELECT current_setting('server_version_num')::int / 10000 AS "major!""#).fetch_one(e).await
+}
+
 /// `(id, value)` rows grouped by id, in order (labels or people per issue / MR).
 pub fn group_by_id<T>(rows: Vec<(i64, T)>) -> std::collections::HashMap<i64, Vec<T>> {
     let mut out: std::collections::HashMap<i64, Vec<T>> = std::collections::HashMap::new();

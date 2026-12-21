@@ -33,10 +33,26 @@ pub async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
         .acquire_timeout(Duration::from_secs(10))
         .idle_timeout(Duration::from_secs(60))
         .max_lifetime(Duration::from_secs(300));
-    Ok(match with_ca(&cfg.database.url, crate::tls::pem())? {
+    let pool = match with_ca(&cfg.database.url, crate::tls::pem())? {
         Some(options) => pool.connect_with(options).await?,
         None => pool.connect(&cfg.database.url).await?,
-    })
+    };
+    // before migrations or anything else touches it
+    supported_postgres(forgust_db::postgres_major(&pool).await?)?;
+    Ok(pool)
+}
+
+/// A PostgreSQL out of [`forgust_db::POSTGRES_MAJORS`] is refused: its migrations, queries and
+/// backups are not tested there (the image's pg_dump refuses a newer server).
+fn supported_postgres(major: i32) -> anyhow::Result<()> {
+    let range = forgust_db::POSTGRES_MAJORS;
+    anyhow::ensure!(
+        range.contains(&major),
+        "PostgreSQL {major} is not supported: Forgust runs on PostgreSQL {} to {}",
+        range.start(),
+        range.end()
+    );
+    Ok(())
 }
 
 /// The job worker's own pool, to the same database as `db`: four connections (one listens), for
@@ -391,5 +407,19 @@ mod tls_tests {
         assert!(with_ca("postgres://u:p@db/forgust?sslmode=verify-full", None).unwrap().is_none());
         assert!(with_ca("postgres://u:p@db/forgust?sslmode=verify-full", pem()).unwrap().is_some());
         assert!(with_ca("postgres://u:p@db/forgust?sslmode=verify-full&sslrootcert=/etc/db-ca.pem", pem()).unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod postgres_tests {
+    #[test]
+    fn only_the_supported_majors_run() {
+        for major in [17, 18, 19] {
+            assert!(super::supported_postgres(major).is_ok(), "{major}");
+        }
+        for major in [16, 20] {
+            let e = super::supported_postgres(major).unwrap_err().to_string();
+            assert_eq!(e, format!("PostgreSQL {major} is not supported: Forgust runs on PostgreSQL 17 to 19"));
+        }
     }
 }
