@@ -86,7 +86,12 @@ export function DecisionRow({ d }: { d: Decision }) {
       </span>
       <div className="grow">
         <div className="row-title">{d.title}</div>
-        {d.sub && <div className="row-meta">{d.sub}</div>}
+        {/* a sentence: one part of the row's facts */}
+        {d.sub && (
+          <div className="row-meta">
+            <span>{d.sub}</span>
+          </div>
+        )}
       </div>
       <Act d={d} className="btn small" />
     </div>

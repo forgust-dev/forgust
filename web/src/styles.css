@@ -5840,16 +5840,10 @@ kbd {
   gap: 4px 12px;
   min-width: 0;
 }
-/* as far from its dot as the others; on a phone, a line of its own */
-.row-meta > * + .mr-line:not(.sha):not(.ref-chip)::before {
-  margin-right: -4px;
-}
+/* on a phone, a line of its own (its dot cut away, at the line's start, as wide as the line) */
 @media (max-width: 760px) {
   .row-meta > .mr-line {
-    flex-basis: 100%;
-  }
-  .row-meta > * + .mr-line:not(.sha):not(.ref-chip)::before {
-    content: none;
+    flex-basis: calc(100% + var(--sep));
   }
 }
 .mr-line-part {
@@ -8479,24 +8473,55 @@ a.row-title:hover,
 .row-title > a {
   color: inherit;
 }
+/* a list row's facts, a dot between two: each part's dot stands in the gap before it, and the
+   dot of the part a line starts with falls left of the box, where it is cut away: a line never
+   starts with "·", wherever the facts wrap. A part is one fact (its words in one element); a
+   chip (.sha, .ref-chip, .pill) has no dot, 8 px after what it follows */
 .row-meta {
+  --sep: 20px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 8px;
+  gap: 2px var(--sep);
   min-width: 0;
   margin-top: 3px;
   color: var(--text-muted);
   font: 12.5px/1.5 var(--sans);
+  clip-path: inset(-8px -8px -8px -3px);
 }
-.row-meta > * + *:not(.sha):not(.ref-chip)::before {
+/* the dot in the part's padding, out of its flow: a part on two lines has both under its first
+   word, and a link's underline leaves the dot out */
+.row-meta > :not(svg, .sha, .ref-chip, .pill) {
+  position: relative;
+  min-width: 0;
+  margin-left: calc(-1 * var(--sep));
+  padding-left: var(--sep);
+  overflow-wrap: anywhere;
+}
+.row-meta > :not(svg, .sha, .ref-chip, .pill)::before {
   content: "·";
-  margin-right: 8px;
+  position: absolute;
+  left: 0;
+  width: var(--sep);
   color: var(--text-faint);
+  font-weight: 400;
+  text-align: center;
 }
-/* a link's dot is in the link: floated, it is out of the underline, and the line stays as it was */
-.row-meta > * + a:not(.sha):not(.ref-chip)::before {
-  float: left;
+.row-meta > :has(+ :is(.sha, .ref-chip, .pill)) {
+  margin-right: calc(8px - var(--sep));
+}
+/* what only a phone shows: on a wider screen it stands elsewhere in the row; a badge among the
+   facts has its dot halfway up */
+@media (min-width: 601px) {
+  .narrow-only {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .row-meta > .narrow-only {
+    display: inline-flex;
+    align-items: center;
+  }
 }
 .row-meta a {
   color: inherit;
@@ -11888,12 +11913,14 @@ a.chart-timeline-mark:focus-visible {
   flex: none;
   margin-top: 1px;
 }
+/* under the title, past the chevron and the severity: a margin, the facts' dots cut at their
+   box (.row-meta) */
 .finding-meta {
-  padding-left: 94px;
+  margin-left: 94px;
 }
 @media (max-width: 640px) {
   .finding-meta {
-    padding-left: 22px;
+    margin-left: 22px;
   }
   .finding-block {
     grid-area: 3 / 1 / auto / -1;

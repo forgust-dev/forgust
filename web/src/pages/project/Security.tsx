@@ -130,14 +130,22 @@ function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
           {f.package_name}@{f.package_version ?? "?"}
         </span>
         {f.fixed_version && <span className="ok-text"> → fixed in {f.fixed_version}</span>}
-        {f.file && <span className="faint"> · {f.file}</span>}
+        {/* the dot ends a line rather than starts one */}
+        {f.file && (
+          <span className="faint">
+            {"\u00a0· "}
+            {f.file}
+          </span>
+        )}
       </span>
     );
   }
   if (f.report_type === "container_scanning") {
     return (
       <span className="mono">
-        {f.image} · {f.package_name}@{f.package_version}
+        {f.image}
+        {"\u00a0· "}
+        {f.package_name}@{f.package_version}
         {f.fixed_version && <span className="ok-text"> → {f.fixed_version}</span>}
       </span>
     );
