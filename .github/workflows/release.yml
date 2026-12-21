@@ -329,15 +329,30 @@ jobs:
           # candidates (v0.2.0-rc.1), so its notes cover everything since v0.1.0
           exclude=$([[ "$GITHUB_REF_NAME" == *-* ]] || echo "--exclude=*-*")
           prev=$(git describe --tags --abbrev=0 --match 'v*' $exclude "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          # what changed first; what to download after it, in code blocks to copy
           {
-            echo "Images: \`docker pull $REGISTRY/forgust:$version\`, the AI review job's \`$REGISTRY/forgust-reviewer:$version\`, assay's \`$REGISTRY/forgust-assay:$version\`, and the runner's \`$REGISTRY/forgust-runner:$version\`"
-            echo
-            echo "The runner for a machine without Docker: \`forgust-runner-$version-linux-{x86_64,aarch64}.tar.gz\` below, which the command that \"Add a runner\" gives installs; its binaries alone, \`forgust-runner-$version-linux-{amd64,arm64}\` and \`forgust-runner-agent-$version-linux-{amd64,arm64}\`, which a later release will no longer attach: the archive has them; their checksums in \`forgust-runner-$version.sha256\`"
-            echo
             .github/release-notes.sh "$prev" "$GITHUB_REF_NAME"
             if [ -n "$prev" ]; then
               echo "**Full Changelog**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_REF_NAME"
+              echo
             fi
+            echo "### Images"
+            echo '```sh'
+            echo "docker pull $REGISTRY/forgust:$version"
+            echo "docker pull $REGISTRY/forgust-runner:$version"
+            echo "docker pull $REGISTRY/forgust-reviewer:$version  # the AI review job"
+            echo "docker pull $REGISTRY/forgust-assay:$version     # the Smart View's assay"
+            echo '```'
+            echo
+            echo "### Runner without Docker"
+            echo "The archive is what the command \"Add a runner\" gives installs. The binaries alone will no longer be attached by a later release: the archive has them."
+            echo '```'
+            echo "forgust-runner-$version-linux-x86_64.tar.gz"
+            echo "forgust-runner-$version-linux-aarch64.tar.gz"
+            echo "forgust-runner-$version-linux-{amd64,arm64}"
+            echo "forgust-runner-agent-$version-linux-{amd64,arm64}"
+            echo "forgust-runner-$version.sha256  # their checksums"
+            echo '```'
           } > notes.md
           cat notes.md
           prerelease=$([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease || true)
