@@ -1588,6 +1588,11 @@ ul.mcp-calls {
   .markdown .code-copy {
     opacity: 1;
   }
+  /* always there, in a band of its own at the block's right: the code scrolls left of it (a
+     border, out of the box that scrolls), never under it */
+  .markdown .code-block > pre {
+    border-right: 38px solid var(--bg-subtle);
+  }
 }
 /* an image made for one theme (GitHub's `#gh-dark-mode-only`): only in that theme, the one
    picked here or else the system's */
@@ -7974,6 +7979,13 @@ button.ft-toggle {
 .tree-chev:hover {
   color: var(--text);
 }
+/* in a folder's page, its arrow takes a finger: 32 px wide, over the padding and the gap around it,
+   its look as small */
+.files-tree button.tree-chev::before {
+  content: "";
+  position: absolute;
+  inset: 0 -9px;
+}
 .files-tree .tree-name {
   flex: 0 0 calc(34% - var(--depth, 0) * 20px);
   min-width: 0;
@@ -8242,6 +8254,49 @@ button.ft-toggle {
     display: inline-flex;
     order: 9;
     margin-left: auto;
+  }
+  /* its first line stays one: a fact with no room is left out whole, then the name ends in "…"
+     (no tree beside it says it); the block's chip without its faces, as on a wider one */
+  .blob-head > .blob-meta {
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    max-width: max-content;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .blob-meta > .blob-name {
+    flex-shrink: 0;
+    max-width: calc(100% - 28px);
+  }
+  .blob-meta > .blob-facts {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    height: 1lh;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .blob-facts::before,
+  .blob-facts::after {
+    width: 1px;
+    height: 1lh;
+    content: "";
+  }
+  .blob-head > .block-chip > .faces {
+    display: none;
+  }
+  .blob-head > .spacer {
+    display: none;
+  }
+  .blob-head > .blob-view-tools {
+    margin-left: auto;
+  }
+}
+/* a phone's head with three views (Preview | Code | Blame): Raw and History under ⋯ (BlobMore) */
+@media (max-width: 600px) {
+  .blob-head[data-views="3"] > .btn-group {
+    display: none;
   }
 }
 /* its last commit, inside its card: who, what, its signature, its sha, when; on a phone who and
@@ -11040,9 +11095,15 @@ span.ide-deleted {
   .ide-row {
     height: 34px;
   }
-  /* no hover on a touch screen: the actions are always there */
+  /* no hover on a touch screen: the actions are always there, each a finger's size, apart (not
+     Delete for Rename) */
   .ide-row-actions {
     display: inline-flex;
+    gap: 10px;
+  }
+  .ide-row-actions .icon-btn {
+    width: 32px;
+    height: 32px;
   }
   .ide-status-bar {
     flex-wrap: wrap;

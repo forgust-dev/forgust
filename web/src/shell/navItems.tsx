@@ -116,7 +116,8 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const web = `/${p.full_path}`;
   const esc = p.full_path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const sec = (s: string) => new RegExp(`^/${esc}/-/(${s})(/|$)`);
-  const files = new RegExp(`^/${esc}/-/(tree|blob|blame|raw)(/|$)`);
+  // a file written, added or deleted alone (Edit.tsx) is one of Files' pages too
+  const files = new RegExp(`^/${esc}/-/(tree|blob|blame|raw|edit|new|delete)(/|$)`);
   const code = new RegExp(`${files.source}|${sec("smart_view|commits?|branches|tags|compare|ide").source}`);
   // the web IDE commits: for those who can change the repository (not a pull mirror)
   const ide = p.can_write_repository ? [{ to: refLink(web, "ide", ref), label: "Web IDE", match: sec("ide"), words: "editor edit files" }] : [];
