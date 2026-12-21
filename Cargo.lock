@@ -2458,7 +2458,9 @@ name = "forgust-bench"
 version = "0.14.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
+ "forgust-workflows",
  "futures",
  "reqwest 0.12.28",
  "serde",

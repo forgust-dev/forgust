@@ -1,0 +1,1885 @@
+{
+  "host": "dev-workstation, 12 CPU, 15 GB; gitlab/gitlab-runner:v19.5.3; 8 slots",
+  "created_at": "1797173689",
+  "git_image": "127.0.0.1:5001/bench/git:1",
+  "rust_image": "127.0.0.1:5001/bench/rust:1",
+  "rows": [
+    {
+      "scenario": "echo",
+      "mode": "cold",
+      "runner": "forgust",
+      "n": 3,
+      "e2e_ms": {
+        "p50": 11521.680456,
+        "p95": 11700.160693000002,
+        "min": 2972.6134150000003,
+        "max": 11700.160693000002
+      },
+      "pipeline_ms": {
+        "p50": 11300.0,
+        "p95": 11401.0,
+        "min": 2831.0,
+        "max": 11401.0
+      },
+      "pickup_first_ms": {
+        "p50": 59.0,
+        "p95": 59.0,
+        "min": 18.0,
+        "max": 59.0
+      },
+      "pickup_mean_ms": {
+        "p50": 59.0,
+        "p95": 59.0,
+        "min": 18.0,
+        "max": 59.0
+      },
+      "jobs_total_ms": {
+        "p50": 11153.0,
+        "p95": 11278.0,
+        "min": 2781.0,
+        "max": 11278.0
+      },
+      "phases_p50_ms": {
+        "cleanup": 1366.0,
+        "image_pull": 9148.0,
+        "prepare": 0.0,
+        "step:checkout": 303.0,
+        "step:step-1": 52.0
+      },
+      "samples": [
+        {
+          "e2e": 11521.680456,
+          "pipeline": 11300.0,
+          "pickup_first": 59.0,
+          "pickup_mean": 59.0,
+          "jobs_total": 11153.0,
+          "phases": {
+            "cleanup": 1583.0,
+            "image_pull": 9148.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 11700.160693000002,
+          "pipeline": 11401.0,
+          "pickup_first": 59.0,
+          "pickup_mean": 59.0,
+          "jobs_total": 11278.0,
+          "phases": {
+            "cleanup": 1366.0,
+            "image_pull": 9484.0,
+            "prepare": 0.0,
+            "step:checkout": 303.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 2972.6134150000003,
+          "pipeline": 2831.0,
+          "pickup_first": 18.0,
+          "pickup_mean": 18.0,
+          "jobs_total": 2781.0,
+          "phases": {
+            "cleanup": 347.0,
+            "image_pull": 2055.0,
+            "prepare": 0.0,
+            "step:checkout": 303.0,
+            "step:step-1": 53.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "echo",
+      "mode": "warm",
+      "runner": "forgust",
+      "n": 20,
+      "e2e_ms": {
+        "p50": 1667.662415,
+        "p95": 1723.9035099999999,
+        "min": 1580.412518,
+        "max": 1737.645966
+      },
+      "pipeline_ms": {
+        "p50": 1541.0,
+        "p95": 1578.0,
+        "min": 1450.0,
+        "max": 1581.0
+      },
+      "pickup_first_ms": {
+        "p50": 16.0,
+        "p95": 17.0,
+        "min": 8.0,
+        "max": 19.0
+      },
+      "pickup_mean_ms": {
+        "p50": 16.0,
+        "p95": 17.0,
+        "min": 8.0,
+        "max": 19.0
+      },
+      "jobs_total_ms": {
+        "p50": 1506.0,
+        "p95": 1539.0,
+        "min": 1401.0,
+        "max": 1546.0
+      },
+      "phases_p50_ms": {
+        "cleanup": 392.0,
+        "image_pull": 734.0,
+        "prepare": 0.0,
+        "step:checkout": 305.0,
+        "step:step-1": 52.0
+      },
+      "samples": [
+        {
+          "e2e": 1590.944438,
+          "pipeline": 1450.0,
+          "pickup_first": 19.0,
+          "pickup_mean": 19.0,
+          "jobs_total": 1401.0,
+          "phases": {
+            "cleanup": 326.0,
+            "image_pull": 696.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1661.0324659999999,
+          "pipeline": 1534.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1486.0,
+          "phases": {
+            "cleanup": 392.0,
+            "image_pull": 715.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 53.0
+          }
+        },
+        {
+          "e2e": 1590.212953,
+          "pipeline": 1491.0,
+          "pickup_first": 9.0,
+          "pickup_mean": 9.0,
+          "jobs_total": 1461.0,
+          "phases": {
+            "cleanup": 353.0,
+            "image_pull": 733.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 1606.651156,
+          "pipeline": 1502.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1457.0,
+          "phases": {
+            "cleanup": 364.0,
+            "image_pull": 714.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1614.257574,
+          "pipeline": 1465.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 1425.0,
+          "phases": {
+            "cleanup": 326.0,
+            "image_pull": 719.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1659.715849,
+          "pipeline": 1552.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1510.0,
+          "phases": {
+            "cleanup": 385.0,
+            "image_pull": 748.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 53.0
+          }
+        },
+        {
+          "e2e": 1646.7005270000002,
+          "pipeline": 1526.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1489.0,
+          "phases": {
+            "cleanup": 393.0,
+            "image_pull": 720.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 53.0
+          }
+        },
+        {
+          "e2e": 1671.636785,
+          "pipeline": 1541.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 1499.0,
+          "phases": {
+            "cleanup": 388.0,
+            "image_pull": 732.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1723.9035099999999,
+          "pipeline": 1572.0,
+          "pickup_first": 14.0,
+          "pickup_mean": 14.0,
+          "jobs_total": 1533.0,
+          "phases": {
+            "cleanup": 405.0,
+            "image_pull": 742.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1667.662415,
+          "pipeline": 1578.0,
+          "pickup_first": 13.0,
+          "pickup_mean": 13.0,
+          "jobs_total": 1546.0,
+          "phases": {
+            "cleanup": 377.0,
+            "image_pull": 793.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1643.5572339999999,
+          "pipeline": 1526.0,
+          "pickup_first": 12.0,
+          "pickup_mean": 12.0,
+          "jobs_total": 1492.0,
+          "phases": {
+            "cleanup": 407.0,
+            "image_pull": 719.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1692.999674,
+          "pipeline": 1566.0,
+          "pickup_first": 9.0,
+          "pickup_mean": 9.0,
+          "jobs_total": 1535.0,
+          "phases": {
+            "cleanup": 414.0,
+            "image_pull": 752.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1696.484879,
+          "pipeline": 1564.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1525.0,
+          "phases": {
+            "cleanup": 406.0,
+            "image_pull": 743.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1685.770944,
+          "pipeline": 1554.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1512.0,
+          "phases": {
+            "cleanup": 398.0,
+            "image_pull": 734.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1737.645966,
+          "pipeline": 1581.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1539.0,
+          "phases": {
+            "cleanup": 387.0,
+            "image_pull": 775.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 53.0
+          }
+        },
+        {
+          "e2e": 1580.412518,
+          "pipeline": 1457.0,
+          "pickup_first": 8.0,
+          "pickup_mean": 8.0,
+          "jobs_total": 1427.0,
+          "phases": {
+            "cleanup": 365.0,
+            "image_pull": 694.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1694.912333,
+          "pipeline": 1552.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1506.0,
+          "phases": {
+            "cleanup": 395.0,
+            "image_pull": 734.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1704.956656,
+          "pipeline": 1578.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1536.0,
+          "phases": {
+            "cleanup": 413.0,
+            "image_pull": 746.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1658.504168,
+          "pipeline": 1539.0,
+          "pickup_first": 8.0,
+          "pickup_mean": 8.0,
+          "jobs_total": 1511.0,
+          "phases": {
+            "cleanup": 363.0,
+            "image_pull": 783.0,
+            "prepare": 0.0,
+            "step:checkout": 304.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1676.143478,
+          "pipeline": 1536.0,
+          "pickup_first": 17.0,
+          "pickup_mean": 17.0,
+          "jobs_total": 1495.0,
+          "phases": {
+            "cleanup": 412.0,
+            "image_pull": 703.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 52.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "fanout",
+      "mode": "cold",
+      "runner": "forgust",
+      "n": 3,
+      "e2e_ms": {
+        "p50": 20438.53508,
+        "p95": 28247.544209,
+        "min": 19628.270184,
+        "max": 28247.544209
+      },
+      "pipeline_ms": {
+        "p50": 20255.0,
+        "p95": 27879.0,
+        "min": 19509.0,
+        "max": 27879.0
+      },
+      "pickup_first_ms": {
+        "p50": 52.0,
+        "p95": 71.0,
+        "min": 43.0,
+        "max": 71.0
+      },
+      "pickup_mean_ms": {
+        "p50": 7036.35,
+        "p95": 12285.4,
+        "min": 7030.9,
+        "max": 12285.4
+      },
+      "jobs_total_ms": {
+        "p50": 138763.0,
+        "p95": 200646.0,
+        "min": 137659.0,
+        "max": 200646.0
+      },
+      "phases_p50_ms": {
+        "cleanup": 20114.0,
+        "image_pull": 71894.0,
+        "prepare": 0.0,
+        "step:checkout": 6087.0,
+        "step:step-1": 40114.0
+      },
+      "samples": [
+        {
+          "e2e": 20438.53508,
+          "pipeline": 20255.0,
+          "pickup_first": 43.0,
+          "pickup_mean": 7030.9,
+          "jobs_total": 137659.0,
+          "phases": {
+            "cleanup": 20945.0,
+            "image_pull": 70009.0,
+            "prepare": 0.0,
+            "step:checkout": 6041.0,
+            "step:step-1": 40116.0
+          }
+        },
+        {
+          "e2e": 28247.544209,
+          "pipeline": 27879.0,
+          "pickup_first": 71.0,
+          "pickup_mean": 12285.4,
+          "jobs_total": 200646.0,
+          "phases": {
+            "cleanup": 19314.0,
+            "image_pull": 134118.0,
+            "prepare": 1.0,
+            "step:checkout": 6087.0,
+            "step:step-1": 40114.0
+          }
+        },
+        {
+          "e2e": 19628.270184,
+          "pipeline": 19509.0,
+          "pickup_first": 52.0,
+          "pickup_mean": 7036.35,
+          "jobs_total": 138763.0,
+          "phases": {
+            "cleanup": 20114.0,
+            "image_pull": 71894.0,
+            "prepare": 0.0,
+            "step:checkout": 6093.0,
+            "step:step-1": 40111.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "fanout",
+      "mode": "warm",
+      "runner": "forgust",
+      "n": 10,
+      "e2e_ms": {
+        "p50": 15872.658546,
+        "p95": 18879.913234,
+        "min": 15218.560378,
+        "max": 18879.913234
+      },
+      "pipeline_ms": {
+        "p50": 15760.0,
+        "p95": 18791.0,
+        "min": 15052.0,
+        "max": 18791.0
+      },
+      "pickup_first_ms": {
+        "p50": 41.0,
+        "p95": 52.0,
+        "min": 15.0,
+        "max": 52.0
+      },
+      "pickup_mean_ms": {
+        "p50": 4625.95,
+        "p95": 5898.35,
+        "min": 4456.55,
+        "max": 5898.35
+      },
+      "jobs_total_ms": {
+        "p50": 107661.0,
+        "p95": 128593.0,
+        "min": 101636.0,
+        "max": 128593.0
+      },
+      "phases_p50_ms": {
+        "cleanup": 18814.0,
+        "image_pull": 41155.0,
+        "prepare": 0.0,
+        "step:checkout": 6047.0,
+        "step:step-1": 40114.0
+      },
+      "samples": [
+        {
+          "e2e": 15218.560378,
+          "pipeline": 15052.0,
+          "pickup_first": 44.0,
+          "pickup_mean": 4471.6,
+          "jobs_total": 101636.0,
+          "phases": {
+            "cleanup": 18742.0,
+            "image_pull": 36188.0,
+            "prepare": 0.0,
+            "step:checkout": 6092.0,
+            "step:step-1": 40112.0
+          }
+        },
+        {
+          "e2e": 15935.303236,
+          "pipeline": 15813.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 4625.95,
+          "jobs_total": 108418.0,
+          "phases": {
+            "cleanup": 18384.0,
+            "image_pull": 43459.0,
+            "prepare": 1.0,
+            "step:checkout": 5941.0,
+            "step:step-1": 40112.0
+          }
+        },
+        {
+          "e2e": 15908.387382,
+          "pipeline": 15766.0,
+          "pickup_first": 22.0,
+          "pickup_mean": 4519.05,
+          "jobs_total": 107661.0,
+          "phases": {
+            "cleanup": 19824.0,
+            "image_pull": 41155.0,
+            "prepare": 1.0,
+            "step:checkout": 6036.0,
+            "step:step-1": 40118.0
+          }
+        },
+        {
+          "e2e": 18879.913234,
+          "pipeline": 18791.0,
+          "pickup_first": 48.0,
+          "pickup_mean": 5296.3,
+          "jobs_total": 128593.0,
+          "phases": {
+            "cleanup": 21376.0,
+            "image_pull": 60202.0,
+            "prepare": 0.0,
+            "step:checkout": 6047.0,
+            "step:step-1": 40104.0
+          }
+        },
+        {
+          "e2e": 15518.537153000001,
+          "pipeline": 15398.0,
+          "pickup_first": 51.0,
+          "pickup_mean": 4547.3,
+          "jobs_total": 104473.0,
+          "phases": {
+            "cleanup": 18260.0,
+            "image_pull": 39528.0,
+            "prepare": 0.0,
+            "step:checkout": 6054.0,
+            "step:step-1": 40115.0
+          }
+        },
+        {
+          "e2e": 15836.357507,
+          "pipeline": 15721.0,
+          "pickup_first": 41.0,
+          "pickup_mean": 4662.15,
+          "jobs_total": 105116.0,
+          "phases": {
+            "cleanup": 19307.0,
+            "image_pull": 39149.0,
+            "prepare": 0.0,
+            "step:checkout": 5993.0,
+            "step:step-1": 40161.0
+          }
+        },
+        {
+          "e2e": 15227.320021000001,
+          "pipeline": 15125.0,
+          "pickup_first": 36.0,
+          "pickup_mean": 4456.55,
+          "jobs_total": 102424.0,
+          "phases": {
+            "cleanup": 18814.0,
+            "image_pull": 36986.0,
+            "prepare": 1.0,
+            "step:checkout": 5992.0,
+            "step:step-1": 40119.0
+          }
+        },
+        {
+          "e2e": 15872.658546,
+          "pipeline": 15760.0,
+          "pickup_first": 24.0,
+          "pickup_mean": 5092.6,
+          "jobs_total": 108084.0,
+          "phases": {
+            "cleanup": 15778.0,
+            "image_pull": 45691.0,
+            "prepare": 0.0,
+            "step:checkout": 5991.0,
+            "step:step-1": 40114.0
+          }
+        },
+        {
+          "e2e": 15754.827228,
+          "pipeline": 15660.0,
+          "pickup_first": 52.0,
+          "pickup_mean": 4593.85,
+          "jobs_total": 106528.0,
+          "phases": {
+            "cleanup": 19648.0,
+            "image_pull": 40203.0,
+            "prepare": 0.0,
+            "step:checkout": 6082.0,
+            "step:step-1": 40111.0
+          }
+        },
+        {
+          "e2e": 17668.697861999997,
+          "pipeline": 17523.0,
+          "pickup_first": 29.0,
+          "pickup_mean": 5898.35,
+          "jobs_total": 120457.0,
+          "phases": {
+            "cleanup": 18400.0,
+            "image_pull": 55380.0,
+            "prepare": 0.0,
+            "step:checkout": 6093.0,
+            "step:step-1": 40111.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "chain",
+      "mode": "cold",
+      "runner": "forgust",
+      "n": 3,
+      "e2e_ms": {
+        "p50": 11568.95726,
+        "p95": 16088.068683,
+        "min": 11499.517967,
+        "max": 16088.068683
+      },
+      "pipeline_ms": {
+        "p50": 11475.0,
+        "p95": 15930.0,
+        "min": 11394.0,
+        "max": 15930.0
+      },
+      "pickup_first_ms": {
+        "p50": 16.0,
+        "p95": 17.0,
+        "min": 14.0,
+        "max": 17.0
+      },
+      "pickup_mean_ms": {
+        "p50": 14.25,
+        "p95": 22.5,
+        "min": 13.25,
+        "max": 22.5
+      },
+      "jobs_total_ms": {
+        "p50": 11367.0,
+        "p95": 15721.0,
+        "min": 11273.0,
+        "max": 15721.0
+      },
+      "phases_p50_ms": {
+        "artifacts_download": 436.0,
+        "artifacts_upload": 2547.0,
+        "cleanup": 2336.0,
+        "image_pull": 4186.0,
+        "prepare": 0.0,
+        "step:checkout": 1220.0,
+        "step:step-1": 207.0,
+        "step:step-2": 407.0
+      },
+      "samples": [
+        {
+          "e2e": 11568.95726,
+          "pipeline": 11475.0,
+          "pickup_first": 14.0,
+          "pickup_mean": 13.25,
+          "jobs_total": 11367.0,
+          "phases": {
+            "artifacts_download": 441.0,
+            "artifacts_upload": 2508.0,
+            "cleanup": 2336.0,
+            "image_pull": 4186.0,
+            "prepare": 0.0,
+            "step:checkout": 1217.0,
+            "step:step-1": 207.0,
+            "step:step-2": 406.0
+          }
+        },
+        {
+          "e2e": 16088.068683,
+          "pipeline": 15930.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 22.5,
+          "jobs_total": 15721.0,
+          "phases": {
+            "artifacts_download": 355.0,
+            "artifacts_upload": 2608.0,
+            "cleanup": 3759.0,
+            "image_pull": 7057.0,
+            "prepare": 1.0,
+            "step:checkout": 1220.0,
+            "step:step-1": 207.0,
+            "step:step-2": 410.0
+          }
+        },
+        {
+          "e2e": 11499.517967,
+          "pipeline": 11394.0,
+          "pickup_first": 17.0,
+          "pickup_mean": 14.25,
+          "jobs_total": 11273.0,
+          "phases": {
+            "artifacts_download": 436.0,
+            "artifacts_upload": 2547.0,
+            "cleanup": 2286.0,
+            "image_pull": 4091.0,
+            "prepare": 0.0,
+            "step:checkout": 1220.0,
+            "step:step-1": 206.0,
+            "step:step-2": 407.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "chain",
+      "mode": "warm",
+      "runner": "forgust",
+      "n": 10,
+      "e2e_ms": {
+        "p50": 11743.745608,
+        "p95": 24756.832039999998,
+        "min": 9854.492493,
+        "max": 24756.832039999998
+      },
+      "pipeline_ms": {
+        "p50": 11614.0,
+        "p95": 24450.0,
+        "min": 9732.0,
+        "max": 24450.0
+      },
+      "pickup_first_ms": {
+        "p50": 16.0,
+        "p95": 44.0,
+        "min": 11.0,
+        "max": 44.0
+      },
+      "pickup_mean_ms": {
+        "p50": 14.5,
+        "p95": 43.5,
+        "min": 13.5,
+        "max": 43.5
+      },
+      "jobs_total_ms": {
+        "p50": 11458.0,
+        "p95": 24056.0,
+        "min": 9620.0,
+        "max": 24056.0
+      },
+      "phases_p50_ms": {
+        "artifacts_download": 410.0,
+        "artifacts_upload": 2619.0,
+        "cleanup": 3778.0,
+        "image_pull": 2906.0,
+        "prepare": 0.0,
+        "step:checkout": 1220.0,
+        "step:step-1": 206.0,
+        "step:step-2": 407.0
+      },
+      "samples": [
+        {
+          "e2e": 10106.71657,
+          "pipeline": 10010.0,
+          "pickup_first": 18.0,
+          "pickup_mean": 14.5,
+          "jobs_total": 9892.0,
+          "phases": {
+            "artifacts_download": 431.0,
+            "artifacts_upload": 2481.0,
+            "cleanup": 2185.0,
+            "image_pull": 2886.0,
+            "prepare": 0.0,
+            "step:checkout": 1223.0,
+            "step:step-1": 206.0,
+            "step:step-2": 408.0
+          }
+        },
+        {
+          "e2e": 10035.964509,
+          "pipeline": 9898.0,
+          "pickup_first": 11.0,
+          "pickup_mean": 13.5,
+          "jobs_total": 9785.0,
+          "phases": {
+            "artifacts_download": 300.0,
+            "artifacts_upload": 2474.0,
+            "cleanup": 2205.0,
+            "image_pull": 2906.0,
+            "prepare": 0.0,
+            "step:checkout": 1217.0,
+            "step:step-1": 206.0,
+            "step:step-2": 407.0
+          }
+        },
+        {
+          "e2e": 14999.949351,
+          "pipeline": 14835.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 22.0,
+          "jobs_total": 14633.0,
+          "phases": {
+            "artifacts_download": 397.0,
+            "artifacts_upload": 2738.0,
+            "cleanup": 4586.0,
+            "image_pull": 5011.0,
+            "prepare": 0.0,
+            "step:checkout": 1221.0,
+            "step:step-1": 205.0,
+            "step:step-2": 356.0
+          }
+        },
+        {
+          "e2e": 10305.875766,
+          "pipeline": 10150.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 13.5,
+          "jobs_total": 10041.0,
+          "phases": {
+            "artifacts_download": 406.0,
+            "artifacts_upload": 2481.0,
+            "cleanup": 2335.0,
+            "image_pull": 2891.0,
+            "prepare": 0.0,
+            "step:checkout": 1220.0,
+            "step:step-1": 206.0,
+            "step:step-2": 409.0
+          }
+        },
+        {
+          "e2e": 11743.745608,
+          "pipeline": 11614.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 14.5,
+          "jobs_total": 11458.0,
+          "phases": {
+            "artifacts_download": 366.0,
+            "artifacts_upload": 2619.0,
+            "cleanup": 3778.0,
+            "image_pull": 2888.0,
+            "prepare": 0.0,
+            "step:checkout": 1220.0,
+            "step:step-1": 205.0,
+            "step:step-2": 306.0
+          }
+        },
+        {
+          "e2e": 24756.832039999998,
+          "pipeline": 24450.0,
+          "pickup_first": 44.0,
+          "pickup_mean": 43.5,
+          "jobs_total": 24056.0,
+          "phases": {
+            "artifacts_download": 410.0,
+            "artifacts_upload": 2982.0,
+            "cleanup": 6449.0,
+            "image_pull": 12229.0,
+            "prepare": 0.0,
+            "step:checkout": 1220.0,
+            "step:step-1": 206.0,
+            "step:step-2": 358.0
+          }
+        },
+        {
+          "e2e": 16532.531488,
+          "pipeline": 16395.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 26.0,
+          "jobs_total": 16168.0,
+          "phases": {
+            "artifacts_download": 411.0,
+            "artifacts_upload": 2715.0,
+            "cleanup": 4568.0,
+            "image_pull": 6658.0,
+            "prepare": 0.0,
+            "step:checkout": 1170.0,
+            "step:step-1": 205.0,
+            "step:step-2": 307.0
+          }
+        },
+        {
+          "e2e": 9854.492493,
+          "pipeline": 9732.0,
+          "pickup_first": 12.0,
+          "pickup_mean": 13.5,
+          "jobs_total": 9620.0,
+          "phases": {
+            "artifacts_download": 437.0,
+            "artifacts_upload": 2454.0,
+            "cleanup": 2215.0,
+            "image_pull": 2762.0,
+            "prepare": 0.0,
+            "step:checkout": 1223.0,
+            "step:step-1": 203.0,
+            "step:step-2": 255.0
+          }
+        },
+        {
+          "e2e": 13766.637355,
+          "pipeline": 13601.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 22.75,
+          "jobs_total": 13352.0,
+          "phases": {
+            "artifacts_download": 438.0,
+            "artifacts_upload": 2658.0,
+            "cleanup": 4029.0,
+            "image_pull": 4278.0,
+            "prepare": 0.0,
+            "step:checkout": 1220.0,
+            "step:step-1": 206.0,
+            "step:step-2": 410.0
+          }
+        },
+        {
+          "e2e": 10250.454107,
+          "pipeline": 9987.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 14.25,
+          "jobs_total": 9858.0,
+          "phases": {
+            "artifacts_download": 376.0,
+            "artifacts_upload": 2443.0,
+            "cleanup": 2261.0,
+            "image_pull": 2870.0,
+            "prepare": 0.0,
+            "step:checkout": 1221.0,
+            "step:step-1": 207.0,
+            "step:step-2": 407.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "cache",
+      "mode": "cold",
+      "runner": "forgust",
+      "n": 3,
+      "e2e_ms": {
+        "p50": 8705.559317000001,
+        "p95": 10426.732416,
+        "min": 8379.53362,
+        "max": 10426.732416
+      },
+      "pipeline_ms": {
+        "p50": 8587.0,
+        "p95": 10265.0,
+        "min": 8270.0,
+        "max": 10265.0
+      },
+      "pickup_first_ms": {
+        "p50": 14.0,
+        "p95": 15.0,
+        "min": 8.0,
+        "max": 15.0
+      },
+      "pickup_mean_ms": {
+        "p50": 14.0,
+        "p95": 15.0,
+        "min": 8.0,
+        "max": 15.0
+      },
+      "jobs_total_ms": {
+        "p50": 8561.0,
+        "p95": 10225.0,
+        "min": 8233.0,
+        "max": 10225.0
+      },
+      "phases_p50_ms": {
+        "cache_restore": 4.0,
+        "cache_save": 3288.0,
+        "cleanup": 1725.0,
+        "image_pull": 1938.0,
+        "prepare": 0.0,
+        "step:checkout": 305.0,
+        "step:step-1": 953.0
+      },
+      "samples": [
+        {
+          "e2e": 8705.559317000001,
+          "pipeline": 8587.0,
+          "pickup_first": 8.0,
+          "pickup_mean": 8.0,
+          "jobs_total": 8561.0,
+          "phases": {
+            "cache_restore": 4.0,
+            "cache_save": 3220.0,
+            "cleanup": 2126.0,
+            "image_pull": 1938.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 953.0
+          }
+        },
+        {
+          "e2e": 10426.732416,
+          "pipeline": 10265.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 10225.0,
+          "phases": {
+            "cache_restore": 4.0,
+            "cache_save": 5125.0,
+            "cleanup": 1597.0,
+            "image_pull": 2222.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 953.0
+          }
+        },
+        {
+          "e2e": 8379.53362,
+          "pipeline": 8270.0,
+          "pickup_first": 14.0,
+          "pickup_mean": 14.0,
+          "jobs_total": 8233.0,
+          "phases": {
+            "cache_restore": 5.0,
+            "cache_save": 3288.0,
+            "cleanup": 1725.0,
+            "image_pull": 1938.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 953.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "cache",
+      "mode": "warm",
+      "runner": "forgust",
+      "n": 10,
+      "e2e_ms": {
+        "p50": 7058.042167,
+        "p95": 9612.630516,
+        "min": 6596.679636,
+        "max": 9612.630516
+      },
+      "pipeline_ms": {
+        "p50": 6974.0,
+        "p95": 9391.0,
+        "min": 6488.0,
+        "max": 9391.0
+      },
+      "pickup_first_ms": {
+        "p50": 16.0,
+        "p95": 68.0,
+        "min": 15.0,
+        "max": 68.0
+      },
+      "pickup_mean_ms": {
+        "p50": 16.0,
+        "p95": 68.0,
+        "min": 15.0,
+        "max": 68.0
+      },
+      "jobs_total_ms": {
+        "p50": 6936.0,
+        "p95": 9273.0,
+        "min": 6449.0,
+        "max": 9273.0
+      },
+      "phases_p50_ms": {
+        "cache_restore": 85.0,
+        "cache_save": 3425.0,
+        "cleanup": 2203.0,
+        "image_pull": 741.0,
+        "prepare": 0.0,
+        "step:checkout": 305.0,
+        "step:step-1": 51.0
+      },
+      "samples": [
+        {
+          "e2e": 6596.679636,
+          "pipeline": 6488.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 6449.0,
+          "phases": {
+            "cache_restore": 85.0,
+            "cache_save": 3351.0,
+            "cleanup": 1927.0,
+            "image_pull": 714.0,
+            "prepare": 0.0,
+            "step:checkout": 302.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 7877.119458,
+          "pipeline": 7678.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 7604.0,
+          "phases": {
+            "cache_restore": 83.0,
+            "cache_save": 3329.0,
+            "cleanup": 3106.0,
+            "image_pull": 711.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 9612.630516,
+          "pipeline": 9391.0,
+          "pickup_first": 68.0,
+          "pickup_mean": 68.0,
+          "jobs_total": 9273.0,
+          "phases": {
+            "cache_restore": 71.0,
+            "cache_save": 3403.0,
+            "cleanup": 2203.0,
+            "image_pull": 3167.0,
+            "prepare": 0.0,
+            "step:checkout": 304.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 6931.3439260000005,
+          "pipeline": 6795.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 6756.0,
+          "phases": {
+            "cache_restore": 86.0,
+            "cache_save": 3437.0,
+            "cleanup": 2124.0,
+            "image_pull": 734.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 6751.834612,
+          "pipeline": 6592.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 6556.0,
+          "phases": {
+            "cache_restore": 84.0,
+            "cache_save": 3436.0,
+            "cleanup": 1868.0,
+            "image_pull": 790.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 7357.2965269999995,
+          "pipeline": 7219.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 7180.0,
+          "phases": {
+            "cache_restore": 94.0,
+            "cache_save": 3425.0,
+            "cleanup": 2567.0,
+            "image_pull": 718.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 6751.679152999999,
+          "pipeline": 6610.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 6574.0,
+          "phases": {
+            "cache_restore": 87.0,
+            "cache_save": 3349.0,
+            "cleanup": 2017.0,
+            "image_pull": 752.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 7058.042167,
+          "pipeline": 6974.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 6936.0,
+          "phases": {
+            "cache_restore": 112.0,
+            "cache_save": 3454.0,
+            "cleanup": 2258.0,
+            "image_pull": 741.0,
+            "prepare": 0.0,
+            "step:checkout": 303.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 6743.29198,
+          "pipeline": 6623.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 6586.0,
+          "phases": {
+            "cache_restore": 83.0,
+            "cache_save": 3399.0,
+            "cleanup": 2017.0,
+            "image_pull": 709.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 8898.802063,
+          "pipeline": 8707.0,
+          "pickup_first": 17.0,
+          "pickup_mean": 17.0,
+          "jobs_total": 8629.0,
+          "phases": {
+            "cache_restore": 84.0,
+            "cache_save": 3581.0,
+            "cleanup": 3834.0,
+            "image_pull": 753.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 52.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "build",
+      "mode": "cold",
+      "runner": "forgust",
+      "n": 3,
+      "e2e_ms": {
+        "p50": 32821.487853,
+        "p95": 40105.263919000005,
+        "min": 27126.511216000003,
+        "max": 40105.263919000005
+      },
+      "pipeline_ms": {
+        "p50": 32660.0,
+        "p95": 39821.0,
+        "min": 27016.0,
+        "max": 39821.0
+      },
+      "pickup_first_ms": {
+        "p50": 43.0,
+        "p95": 44.0,
+        "min": 16.0,
+        "max": 44.0
+      },
+      "pickup_mean_ms": {
+        "p50": 43.0,
+        "p95": 44.0,
+        "min": 16.0,
+        "max": 44.0
+      },
+      "jobs_total_ms": {
+        "p50": 32566.0,
+        "p95": 39671.0,
+        "min": 26976.0,
+        "max": 39671.0
+      },
+      "phases_p50_ms": {
+        "cache_restore": 4.0,
+        "cache_save": 8944.0,
+        "cleanup": 2596.0,
+        "image_pull": 6219.0,
+        "prepare": 0.0,
+        "step:checkout": 305.0,
+        "step:step-1": 13744.0
+      },
+      "samples": [
+        {
+          "e2e": 40105.263919000005,
+          "pipeline": 39821.0,
+          "pickup_first": 43.0,
+          "pickup_mean": 43.0,
+          "jobs_total": 39671.0,
+          "phases": {
+            "cache_restore": 1.0,
+            "cache_save": 8944.0,
+            "cleanup": 4597.0,
+            "image_pull": 10288.0,
+            "prepare": 0.0,
+            "step:checkout": 253.0,
+            "step:step-1": 15546.0
+          }
+        },
+        {
+          "e2e": 32821.487853,
+          "pipeline": 32660.0,
+          "pickup_first": 44.0,
+          "pickup_mean": 44.0,
+          "jobs_total": 32566.0,
+          "phases": {
+            "cache_restore": 5.0,
+            "cache_save": 9646.0,
+            "cleanup": 2596.0,
+            "image_pull": 6219.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 13743.0
+          }
+        },
+        {
+          "e2e": 27126.511216000003,
+          "pipeline": 27016.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 26976.0,
+          "phases": {
+            "cache_restore": 4.0,
+            "cache_save": 8279.0,
+            "cleanup": 2478.0,
+            "image_pull": 2148.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 13744.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "build",
+      "mode": "warm",
+      "runner": "forgust",
+      "n": 10,
+      "e2e_ms": {
+        "p50": 14812.936356,
+        "p95": 16931.632622999998,
+        "min": 13692.956381,
+        "max": 16931.632622999998
+      },
+      "pipeline_ms": {
+        "p50": 14708.0,
+        "p95": 16791.0,
+        "min": 13558.0,
+        "max": 16791.0
+      },
+      "pickup_first_ms": {
+        "p50": 16.0,
+        "p95": 17.0,
+        "min": 8.0,
+        "max": 17.0
+      },
+      "pickup_mean_ms": {
+        "p50": 16.0,
+        "p95": 17.0,
+        "min": 8.0,
+        "max": 17.0
+      },
+      "jobs_total_ms": {
+        "p50": 14679.0,
+        "p95": 16752.0,
+        "min": 13512.0,
+        "max": 16752.0
+      },
+      "phases_p50_ms": {
+        "cache_restore": 429.0,
+        "cache_save": 9233.0,
+        "cleanup": 2728.0,
+        "image_pull": 873.0,
+        "prepare": 0.0,
+        "step:checkout": 305.0,
+        "step:step-1": 1253.0
+      },
+      "samples": [
+        {
+          "e2e": 14931.775905,
+          "pipeline": 14820.0,
+          "pickup_first": 13.0,
+          "pickup_mean": 13.0,
+          "jobs_total": 14771.0,
+          "phases": {
+            "cache_restore": 429.0,
+            "cache_save": 9301.0,
+            "cleanup": 2669.0,
+            "image_pull": 791.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 1253.0
+          }
+        },
+        {
+          "e2e": 13737.47467,
+          "pipeline": 13587.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 13547.0,
+          "phases": {
+            "cache_restore": 438.0,
+            "cache_save": 7927.0,
+            "cleanup": 2728.0,
+            "image_pull": 877.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 1253.0
+          }
+        },
+        {
+          "e2e": 14657.449749,
+          "pipeline": 14497.0,
+          "pickup_first": 17.0,
+          "pickup_mean": 17.0,
+          "jobs_total": 14455.0,
+          "phases": {
+            "cache_restore": 425.0,
+            "cache_save": 9268.0,
+            "cleanup": 2306.0,
+            "image_pull": 873.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 1254.0
+          }
+        },
+        {
+          "e2e": 14812.936356,
+          "pipeline": 14664.0,
+          "pickup_first": 17.0,
+          "pickup_mean": 17.0,
+          "jobs_total": 14627.0,
+          "phases": {
+            "cache_restore": 422.0,
+            "cache_save": 8386.0,
+            "cleanup": 3370.0,
+            "image_pull": 870.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 1253.0
+          }
+        },
+        {
+          "e2e": 14793.356803,
+          "pipeline": 14708.0,
+          "pickup_first": 8.0,
+          "pickup_mean": 8.0,
+          "jobs_total": 14679.0,
+          "phases": {
+            "cache_restore": 432.0,
+            "cache_save": 8859.0,
+            "cleanup": 3007.0,
+            "image_pull": 814.0,
+            "prepare": 0.0,
+            "step:checkout": 304.0,
+            "step:step-1": 1253.0
+          }
+        },
+        {
+          "e2e": 13692.956381,
+          "pipeline": 13558.0,
+          "pickup_first": 17.0,
+          "pickup_mean": 17.0,
+          "jobs_total": 13512.0,
+          "phases": {
+            "cache_restore": 418.0,
+            "cache_save": 8178.000000000001,
+            "cleanup": 2530.0,
+            "image_pull": 809.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 1252.0
+          }
+        },
+        {
+          "e2e": 16563.537553,
+          "pipeline": 16429.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 16388.0,
+          "phases": {
+            "cache_restore": 437.0,
+            "cache_save": 9373.0,
+            "cleanup": 4029.0,
+            "image_pull": 972.0,
+            "prepare": 0.0,
+            "step:checkout": 304.0,
+            "step:step-1": 1253.0
+          }
+        },
+        {
+          "e2e": 14877.527699,
+          "pipeline": 14780.0,
+          "pickup_first": 11.0,
+          "pickup_mean": 11.0,
+          "jobs_total": 14753.0,
+          "phases": {
+            "cache_restore": 428.0,
+            "cache_save": 9233.0,
+            "cleanup": 2575.0,
+            "image_pull": 938.0,
+            "prepare": 0.0,
+            "step:checkout": 305.0,
+            "step:step-1": 1254.0
+          }
+        },
+        {
+          "e2e": 16931.632622999998,
+          "pipeline": 16791.0,
+          "pickup_first": 17.0,
+          "pickup_mean": 17.0,
+          "jobs_total": 16752.0,
+          "phases": {
+            "cache_restore": 444.0,
+            "cache_save": 10863.0,
+            "cleanup": 3047.0,
+            "image_pull": 822.0,
+            "prepare": 0.0,
+            "step:checkout": 304.0,
+            "step:step-1": 1253.0
+          }
+        },
+        {
+          "e2e": 14313.90932,
+          "pipeline": 14177.0,
+          "pickup_first": 13.0,
+          "pickup_mean": 13.0,
+          "jobs_total": 14142.0,
+          "phases": {
+            "cache_restore": 427.0,
+            "cache_save": 8515.0,
+            "cleanup": 2685.0,
+            "image_pull": 938.0,
+            "prepare": 0.0,
+            "step:checkout": 306.0,
+            "step:step-1": 1253.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "checkout",
+      "mode": "cold",
+      "runner": "forgust",
+      "n": 3,
+      "e2e_ms": {
+        "p50": 3558.513331,
+        "p95": 3603.3758900000003,
+        "min": 3535.28811,
+        "max": 3603.3758900000003
+      },
+      "pipeline_ms": {
+        "p50": 2967.0,
+        "p95": 3012.0,
+        "min": 2909.0,
+        "max": 3012.0
+      },
+      "pickup_first_ms": {
+        "p50": 14.0,
+        "p95": 16.0,
+        "min": 11.0,
+        "max": 16.0
+      },
+      "pickup_mean_ms": {
+        "p50": 14.0,
+        "p95": 16.0,
+        "min": 11.0,
+        "max": 16.0
+      },
+      "jobs_total_ms": {
+        "p50": 2939.0,
+        "p95": 2973.0,
+        "min": 2868.0,
+        "max": 2973.0
+      },
+      "phases_p50_ms": {
+        "cleanup": 441.0,
+        "image_pull": 1900.0,
+        "prepare": 0.0,
+        "step:checkout": 456.0,
+        "step:step-1": 51.0
+      },
+      "samples": [
+        {
+          "e2e": 3603.3758900000003,
+          "pipeline": 3012.0,
+          "pickup_first": 14.0,
+          "pickup_mean": 14.0,
+          "jobs_total": 2973.0,
+          "phases": {
+            "cleanup": 422.0,
+            "image_pull": 2027.0000000000002,
+            "prepare": 0.0,
+            "step:checkout": 455.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 3535.28811,
+          "pipeline": 2909.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 2868.0,
+          "phases": {
+            "cleanup": 441.0,
+            "image_pull": 1900.0,
+            "prepare": 0.0,
+            "step:checkout": 456.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 3558.513331,
+          "pipeline": 2967.0,
+          "pickup_first": 11.0,
+          "pickup_mean": 11.0,
+          "jobs_total": 2939.0,
+          "phases": {
+            "cleanup": 442.0,
+            "image_pull": 1887.0,
+            "prepare": 0.0,
+            "step:checkout": 506.0,
+            "step:step-1": 50.0
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "checkout",
+      "mode": "warm",
+      "runner": "forgust",
+      "n": 10,
+      "e2e_ms": {
+        "p50": 1989.392192,
+        "p95": 2222.292372,
+        "min": 1882.227546,
+        "max": 2222.292372
+      },
+      "pipeline_ms": {
+        "p50": 1886.0,
+        "p95": 2127.0,
+        "min": 1745.0,
+        "max": 2127.0
+      },
+      "pickup_first_ms": {
+        "p50": 16.0,
+        "p95": 18.0,
+        "min": 13.0,
+        "max": 18.0
+      },
+      "pickup_mean_ms": {
+        "p50": 16.0,
+        "p95": 18.0,
+        "min": 13.0,
+        "max": 18.0
+      },
+      "jobs_total_ms": {
+        "p50": 1849.0,
+        "p95": 2080.0,
+        "min": 1686.0,
+        "max": 2080.0
+      },
+      "phases_p50_ms": {
+        "cleanup": 477.0,
+        "image_pull": 810.0,
+        "prepare": 0.0,
+        "step:checkout": 455.0,
+        "step:step-1": 51.0
+      },
+      "samples": [
+        {
+          "e2e": 1981.391849,
+          "pipeline": 1865.0,
+          "pickup_first": 13.0,
+          "pickup_mean": 13.0,
+          "jobs_total": 1686.0,
+          "phases": {
+            "cleanup": 473.0,
+            "image_pull": 746.0,
+            "prepare": 0.0,
+            "step:checkout": 405.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 2025.4282460000002,
+          "pipeline": 1922.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1881.0,
+          "phases": {
+            "cleanup": 418.0,
+            "image_pull": 936.0,
+            "prepare": 0.0,
+            "step:checkout": 455.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1882.227546,
+          "pipeline": 1761.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 1724.0,
+          "phases": {
+            "cleanup": 478.0,
+            "image_pull": 722.0,
+            "prepare": 0.0,
+            "step:checkout": 453.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 1884.7617830000002,
+          "pipeline": 1776.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1734.0,
+          "phases": {
+            "cleanup": 505.0,
+            "image_pull": 753.0,
+            "prepare": 0.0,
+            "step:checkout": 406.0,
+            "step:step-1": 50.0
+          }
+        },
+        {
+          "e2e": 1936.697474,
+          "pipeline": 1807.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 1769.0,
+          "phases": {
+            "cleanup": 461.0,
+            "image_pull": 733.0,
+            "prepare": 0.0,
+            "step:checkout": 506.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 2222.292372,
+          "pipeline": 2127.0,
+          "pickup_first": 18.0,
+          "pickup_mean": 18.0,
+          "jobs_total": 2080.0,
+          "phases": {
+            "cleanup": 631.0,
+            "image_pull": 874.0,
+            "prepare": 0.0,
+            "step:checkout": 504.0,
+            "step:step-1": 52.0
+          }
+        },
+        {
+          "e2e": 2180.3069490000003,
+          "pipeline": 1988.0,
+          "pickup_first": 14.0,
+          "pickup_mean": 14.0,
+          "jobs_total": 1951.0,
+          "phases": {
+            "cleanup": 517.0,
+            "image_pull": 909.0,
+            "prepare": 0.0,
+            "step:checkout": 454.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 1989.392192,
+          "pipeline": 1886.0,
+          "pickup_first": 15.0,
+          "pickup_mean": 15.0,
+          "jobs_total": 1849.0,
+          "phases": {
+            "cleanup": 463.0,
+            "image_pull": 810.0,
+            "prepare": 0.0,
+            "step:checkout": 506.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 1885.226442,
+          "pipeline": 1745.0,
+          "pickup_first": 17.0,
+          "pickup_mean": 17.0,
+          "jobs_total": 1701.0,
+          "phases": {
+            "cleanup": 426.0,
+            "image_pull": 749.0,
+            "prepare": 0.0,
+            "step:checkout": 456.0,
+            "step:step-1": 51.0
+          }
+        },
+        {
+          "e2e": 2044.7800379999999,
+          "pipeline": 1959.0,
+          "pickup_first": 16.0,
+          "pickup_mean": 16.0,
+          "jobs_total": 1922.0,
+          "phases": {
+            "cleanup": 477.0,
+            "image_pull": 919.0,
+            "prepare": 0.0,
+            "step:checkout": 454.0,
+            "step:step-1": 51.0
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -13,32 +13,21 @@ cd "$(dirname "$0")/.."
 
 ADMIN_URL=${BENCH_DATABASE_URL:-postgres://forgust:forgust@localhost:5432/forgust}
 DB=forgust_bench_$$
-BASE=${ADMIN_URL%/*}
 WORK=$(mktemp -d)
 PORT=${BENCH_PORT:-18999}
 BASELINE=${BASELINE:-bench/baselines/bench-host.json}
 BIN=target/release
 
-psql "$ADMIN_URL" -qc "CREATE DATABASE $DB"
+# shellcheck source=bench/lib.sh
+source bench/lib.sh
 cleanup() {
-  kill "${SERVER:-0}" 2>/dev/null || true
-  psql "$ADMIN_URL" -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)" || true
+  bench_stop
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+bench_db
+bench_server
 
-export FORGUST_DATABASE__URL="$BASE/$DB" FORGUST_SERVER__DATA_DIR="$WORK/data" FORGUST_SERVER__LISTEN="127.0.0.1:$PORT" \
-  FORGUST_SERVER__EXTERNAL_URL="http://127.0.0.1:$PORT" FORGUST_SERVER__SSH_LISTEN= FORGUST_SERVER__RELEASE_CHECK_URL= FORGUST_TELEMETRY__LOG_FILTER=warn
-$BIN/forgust admin create-user --username bench --email bench@example.com --password benchpassword --admin
-$BIN/forgust serve > "$WORK/server.log" 2>&1 &
-SERVER=$!
-for _ in $(seq 1 60); do curl -sf "127.0.0.1:$PORT/health" >/dev/null && break; sleep 0.5; done
-
-API="http://127.0.0.1:$PORT/api/v1"
-LOGIN=$(curl -s -c "$WORK/jar" -X POST "$API/auth/login" -H 'content-type: application/json' -d '{"login":"bench","password":"benchpassword"}')
-CSRF=$(echo "$LOGIN" | python3 -c 'import sys,json; print(json.load(sys.stdin)["session"]["csrf_token"])')
-call() { curl -sf -b "$WORK/jar" -H "x-csrf-token: $CSRF" -H 'content-type: application/json' "$@"; }
-TOKEN=$(call -X POST "$API/user/tokens" -d '{"name":"bench","scopes":["api","read_repository","write_repository"]}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
 REMOTE="http://bench:$TOKEN@127.0.0.1:$PORT"
 
 # typical repo: 2,000 files, 200 commits, one 2,000-line file
