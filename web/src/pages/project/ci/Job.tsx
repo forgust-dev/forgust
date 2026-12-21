@@ -245,7 +245,13 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
         <span className="log-n">{l.n}</span>
         {showTime && <span className="log-time">{l.time ? l.time.slice(11, 19) : ""}</span>}
         {h ? (
-          <button className="log-toggle" onClick={() => setOpen({ ...open, [h.name]: !isOpen(h.name) })} aria-expanded={isOpen(h.name)}>
+          // named after its section, as the line reads (its state is aria-expanded's)
+          <button
+            className="log-toggle"
+            onClick={() => setOpen({ ...open, [h.name]: !isOpen(h.name) })}
+            aria-expanded={isOpen(h.name)}
+            aria-label={l.spans.map((s) => s.text).join("").trim() || h.name}
+          >
             {isOpen(h.name) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           </button>
         ) : (

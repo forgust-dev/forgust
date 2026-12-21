@@ -10630,6 +10630,11 @@ a.item.import-row:hover {
   border-radius: var(--radius);
   resize: vertical;
 }
+.editor-form .editor-room {
+  display: grid;
+  place-items: center;
+  resize: none;
+}
 .editor-form .code-editor:focus-within {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

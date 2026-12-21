@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, Clock3, FolderGit2, Pencil } from "lucide-react";
 import { api, plural, timeAgo, type S } from "../api/client";
-import { Avatar, Empty, Q } from "../components/ui";
+import { Avatar, Empty, Q, Spinner } from "../components/ui";
 import { UserContributions, useContributions } from "../components/Contributions";
 import { ProjectRow } from "./Dashboard";
 import { usePageTitle } from "../shell/title";
@@ -59,11 +59,17 @@ function ProfileAbout({ p }: { p: S["Profile"] }) {
 /** A person's page at `/<username>`: who they are, what they did, their projects. */
 export function UserProfilePage({ username }: { username: string }) {
   const q = useQuery({ queryKey: ["profile", username], queryFn: () => api.get<S["Profile"]>(`/users/${encodeURIComponent(username)}`) });
+  // the calendar and the About card's facts come with it: the page shows once, whole, and
+  // nothing moves after (a failure there is said in its place)
+  const contributions = useContributions(username);
   usePageTitle(q.data?.name ? `${q.data.name} (${q.data.username})` : username);
   return (
     <div className="page stack profile-page">
       <Q q={q}>
-        {(p) => (
+        {(p) =>
+          contributions.isPending ? (
+            <Spinner page />
+          ) : (
           <>
             <header className="profile-head">
               <Avatar name={p.name || p.username} username={p.username} src={p.avatar_url ?? null} className="profile-avatar" />
@@ -103,7 +109,8 @@ export function UserProfilePage({ username }: { username: string }) {
               <ProfileAbout p={p} />
             </div>
           </>
-        )}
+          )
+        }
       </Q>
     </div>
   );

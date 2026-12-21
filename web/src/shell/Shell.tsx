@@ -1296,7 +1296,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <button className="icon-btn mobile-only" onClick={() => setMobileOpen(!mobileOpen)} aria-label="Open navigation">
           <Menu size={18} />
         </button>
-        <Link to="/" className="brand">
+        <Link to="/" className="brand" aria-label="Forgust, Home">
           <Logo size={24} />
           <span className="brand-name">Forgust</span>
         </Link>
@@ -1358,7 +1358,7 @@ export function ShellFrame() {
     return (
       <>
         <header className="topbar">
-          <Link to="/" className="brand">
+          <Link to="/" className="brand" aria-label="Forgust, Home">
             <Logo size={24} />
             Forgust
           </Link>
@@ -1381,7 +1381,7 @@ export function ShellFrame() {
         <button className="icon-btn mobile-only" aria-label="Open navigation">
           <Menu size={18} />
         </button>
-        <Link to="/" className="brand">
+        <Link to="/" className="brand" aria-label="Forgust, Home">
           <Logo size={24} />
           <span className="brand-name">Forgust</span>
         </Link>

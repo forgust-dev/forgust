@@ -3,7 +3,7 @@ import { Link, Route, Routes, useLocation, useSearchParams } from "react-router-
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, timeAgo, timeUntil, type S } from "../api/client";
 import { useSession } from "../session";
-import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, useCopy, useFormRun, StateBadge } from "../components/ui";
+import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, Spinner, useCopy, useFormRun, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
 import { EmptyRow, ListSection, SettingSwitch } from "../components/settings";
 import { Select } from "../components/controls";
@@ -533,6 +533,12 @@ function Security() {
   };
   const { run, msg, error } = useFormRun();
   const localSignIn = useLocalSignIn();
+  // what its parts ask the server comes with the page, the first time, so that nothing moves
+  // once it shows; asked again later, a part keeps the page (and the window open over it)
+  const [shown, setShown] = useState(false);
+  const loading = [useWebauthn(), useProviders(), useRecoveryLeft(!!user?.two_factor_enabled)].some((q) => q.isLoading) || localSignIn === undefined;
+  if (!shown && !loading) setShown(true);
+  if (!shown && loading) return <Spinner page />;
   return (
     <div className="settings-page">
       <ErrorBox error={error} />

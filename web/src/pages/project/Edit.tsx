@@ -14,6 +14,14 @@ import { usePageTitle } from "../../shell/title";
 
 // fetched while the file loads (see `Editor`); deleting a file never needs it
 const editor = chunk(() => import("../../components/CodeEditor"));
+
+/** The editor's box while it or its file loads: as large as the editor, so the commit's
+ *  fields under it do not move down when it comes. */
+const EditorRoom = ({ what }: { what: string }) => (
+  <div className="code-editor editor-room" aria-busy="true">
+    <span className="muted small">Loading {what}…</span>
+  </div>
+);
 const CodeEditor = editor.page((m) => m.CodeEditor);
 
 type Mode = "edit" | "new" | "delete";
@@ -129,11 +137,11 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
         )}
         {mode !== "delete" &&
           (loaded ? (
-            <Suspense fallback={<p className="muted">Loading the editor…</p>}>
+            <Suspense fallback={<EditorRoom what="the editor" />}>
               <CodeEditor value={content} onChange={setContent} path={mode === "new" ? path : res.path} label="File content" autoFocus={mode === "edit"} vim={vim} />
             </Suspense>
           ) : (
-            <p className="muted">Loading the file…</p>
+            <EditorRoom what="the file" />
           ))}
         {mode === "delete" && <p>The file is removed in a new commit; its history stays.</p>}
         <Field label="Commit message">

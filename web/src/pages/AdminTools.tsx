@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
@@ -90,9 +90,15 @@ export function AdminOverview() {
   // (the Health page itself checks afresh)
   const health = useQuery({ queryKey: ["admin-health"], queryFn: () => api.get<S["Health"]>("/admin/health"), staleTime: 300_000 });
   const update = useQuery({ queryKey: ["admin-update"], queryFn: () => api.get<S["UpdateStatus"]>("/admin/update"), staleTime: 3_600_000 });
-  // the counts do not wait for the checks (the slowest of them): their card comes when they do
+  // the counts wait for the checks, whose card comes first, so that it does not push the page
+  // down as it comes: 1.5 s at most (a slow blob store), then it comes when it does
+  const [waitedOut, setWaitedOut] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setWaitedOut(true), 1500);
+    return () => window.clearTimeout(t);
+  }, []);
   const all = {
-    isLoading: q.isLoading,
+    isLoading: q.isLoading || (!waitedOut && (health.isPending || update.isPending)),
     error: q.error,
     data: q.data ? { o: q.data, checks: health.data?.checks ?? [] } : undefined,
   };

@@ -115,11 +115,6 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
 }
 
 /** The page's emphasized card, for those who release: what is not released yet (useUnreleasedDecision). */
-function Unreleased({ ctx, latest }: { ctx: Ctx; latest?: S["ReleaseDto"] }) {
-  const { decision } = useUnreleasedDecision(ctx, latest);
-  return decision && <DecisionCard d={decision} />;
-}
-
 /** An older release, in one line: the latest one gets the full card. */
 function ReleaseRow({ ctx, r }: { ctx: Ctx; r: S["ReleaseDto"] }) {
   const assets = r.links.length + r.sources.length;
@@ -157,6 +152,10 @@ function ReleaseRow({ ctx, r }: { ctx: Ctx; r: S["ReleaseDto"] }) {
 
 export function Releases({ ctx }: { ctx: Ctx }) {
   const q = useQuery({ queryKey: ["releases", ctx.p.id], queryFn: () => api.get<S["ReleaseDto"][]>(`/projects/${ctx.p.id}/releases?per_page=50`) });
+  // newest first; an upcoming release is not the latest one out
+  const latest = q.data ? (q.data.find((r) => !r.upcoming_release) ?? q.data[0]) : undefined;
+  // what waits to be released comes first: the list waits for it, rather than move down when it comes
+  const unreleased = useUnreleasedDecision(ctx, latest);
   return (
     <div className="stack list-page">
       <ListHead title="Releases" sub="Versions of this project: notes, files and the source at each tag.">
@@ -166,15 +165,13 @@ export function Releases({ ctx }: { ctx: Ctx }) {
           </Link>
         )}
       </ListHead>
-      <Q q={q}>
+      <Q q={q} hold={unreleased.pending}>
         {(list) => {
-          // newest first; an upcoming release is not the latest one out
-          const latest = list.find((r) => !r.upcoming_release) ?? list[0];
           const rest = list.filter((r) => r !== latest);
           return (
             <>
-              <Unreleased ctx={ctx} latest={latest} />
-              {list.length === 0 ? (
+              {unreleased.decision && <DecisionCard d={unreleased.decision} />}
+              {list.length === 0 || !latest ? (
                 <Empty>No releases yet.{ctx.p.can_push && " Create one from a tag, or let a pipeline make it."}</Empty>
               ) : (
                 <>
