@@ -1,16 +1,32 @@
 //! Server-side syntax highlighting and Markdown (architecture: Frontend). Results
 //! are cached by blob ID, so the browser never ships grammars.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use ammonia::UrlRelative;
 use syntect::highlighting::{FontStyle, Theme, ThemeSet};
 use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
 
 const CLASS_STYLE: ClassStyle = ClassStyle::SpacedPrefixed { prefix: "hl-" };
 /// Files longer than this are shown without highlighting.
 const MAX_HIGHLIGHT_LINES: usize = 20_000;
+
+/// The grammars syntect does not bring (TOML), in a set of their own built at first use: added to
+/// its defaults, the whole set would be linked again at every start, most of a second.
+static EXTRA: LazyLock<SyntaxSet> = LazyLock::new(|| {
+    let mut set = SyntaxSetBuilder::new();
+    // this crate's own file, which a test reads
+    if let Ok(toml) = SyntaxDefinition::load_from_str(include_str!("syntaxes/TOML.sublime-syntax"), true, None) {
+        set.add(toml);
+    }
+    set.build()
+});
+
+/// TOML's grammar, and the set it belongs to.
+fn toml() -> Option<(&'static SyntaxReference, &'static SyntaxSet)> {
+    EXTRA.find_syntax_by_extension("toml").map(|s| (s, &*EXTRA))
+}
 
 #[derive(Clone)]
 pub struct Highlighter {
@@ -91,41 +107,47 @@ impl Highlighter {
         &self.css
     }
 
-    fn syntax_for(&self, path: &str, first_line: &str) -> &SyntaxReference {
+    /// A file's grammar, and the set it belongs to.
+    fn syntax_for(&self, path: &str, first_line: &str) -> (&SyntaxReference, &SyntaxSet) {
         let name = path.rsplit('/').next().unwrap_or(path);
         let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or(name);
+        // TOML, and the lock files written in it
+        if (ext == "toml" || matches!(name, "Cargo.lock" | "poetry.lock" | "uv.lock" | "pdm.lock"))
+            && let Some(found) = toml()
+        {
+            return found;
+        }
         let special = match name {
             "Dockerfile" | "Containerfile" => self.syntaxes.find_syntax_by_name("Dockerfile"),
             "Makefile" | "GNUmakefile" => self.syntaxes.find_syntax_by_name("Makefile"),
-            "Cargo.lock" => self.syntaxes.find_syntax_by_extension("toml"),
             _ => None,
         };
-        special
+        let syntax = special
             .or_else(|| self.syntaxes.find_syntax_by_extension(ext))
             .or_else(|| match ext {
-                "toml" | "lock" => self.syntaxes.find_syntax_by_extension("ini"),
                 "tsx" | "ts" | "mjs" | "cjs" => self.syntaxes.find_syntax_by_extension("js"),
                 "yml" => self.syntaxes.find_syntax_by_extension("yaml"),
                 _ => None,
             })
             .or_else(|| self.syntaxes.find_syntax_by_first_line(first_line))
-            .unwrap_or_else(|| self.syntaxes.find_syntax_plain_text())
+            .unwrap_or_else(|| self.syntaxes.find_syntax_plain_text());
+        (syntax, &self.syntaxes)
     }
 
     pub fn language(&self, path: &str, first_line: &str) -> String {
-        self.syntax_for(path, first_line).name.clone()
+        self.syntax_for(path, first_line).0.name.clone()
     }
 
     /// The grammar a fenced block names (```rust, ```sh, ```ts): by its name or an extension,
     /// as people write them; none for one it does not know, or that says it is plain.
-    fn syntax_for_lang(&self, lang: &str) -> Option<&SyntaxReference> {
+    fn syntax_for_lang(&self, lang: &str) -> Option<(&SyntaxReference, &SyntaxSet)> {
         let lang = lang.trim().to_ascii_lowercase();
         let token = match lang.as_str() {
             "" | "text" | "txt" | "plain" | "plaintext" | "mermaid" | "math" => return None,
             l if l.starts_with("suggestion") => return None,
+            "toml" => return toml(),
             "sh" | "shell" | "console" | "zsh" | "bash" | "shellscript" => "bash",
             "ts" | "tsx" | "typescript" | "mjs" | "cjs" | "jsx" => "js",
-            "toml" => "ini",
             "yml" => "yaml",
             "dockerfile" | "containerfile" => "Dockerfile",
             "golang" => "go",
@@ -133,34 +155,40 @@ impl Highlighter {
             "rs" => "rust",
             l => l,
         };
-        self.syntaxes.find_syntax_by_token(token).or_else(|| self.syntaxes.find_syntax_by_name(token)).filter(|s| s.name != "Plain Text")
+        let syntax = self
+            .syntaxes
+            .find_syntax_by_token(token)
+            .or_else(|| self.syntaxes.find_syntax_by_name(token))
+            .filter(|s| s.name != "Plain Text")?;
+        Some((syntax, &self.syntaxes))
     }
 
     /// A fenced block's code (```rust), highlighted as the file views are; none when its
     /// language is not known (or none given), and it stays plain.
     pub fn highlight_block(&self, lang: &str, code: &str) -> Option<String> {
-        self.classed_html(self.syntax_for_lang(lang)?, code)
+        let (syntax, set) = self.syntax_for_lang(lang)?;
+        classed_html(syntax, set, code)
     }
-
-    /// `text` in `syntax`'s classed spans; none when it is too long, or does not parse.
-    fn classed_html(&self, syntax: &SyntaxReference, text: &str) -> Option<String> {
-        if text.lines().count() > MAX_HIGHLIGHT_LINES {
-            return None;
-        }
-        let mut generator = ClassedHTMLGenerator::new_with_class_style(syntax, &self.syntaxes, CLASS_STYLE);
-        for line in syntect::util::LinesWithEndings::from(text) {
-            generator.parse_html_for_line_which_includes_newline(line).ok()?;
-        }
-        Some(generator.finalize())
-    }
-
     /// One HTML string per line; spans never cross line boundaries.
     pub fn highlight_lines(&self, path: &str, text: &str) -> Vec<String> {
         let first = text.lines().next().unwrap_or("");
-        let syntax = self.syntax_for(path, first);
-        let html = if syntax.name == "Plain Text" { None } else { self.classed_html(syntax, text) };
+        let (syntax, set) = self.syntax_for(path, first);
+        let html = if syntax.name == "Plain Text" { None } else { classed_html(syntax, set, text) };
         html.map_or_else(|| text.lines().map(escape_html).collect(), |h| split_html_lines(&h))
     }
+}
+
+/// `text` in `syntax`'s classed spans (`set`: the one it belongs to); none when it is too long, or
+/// does not parse.
+fn classed_html(syntax: &SyntaxReference, set: &SyntaxSet, text: &str) -> Option<String> {
+    if text.lines().count() > MAX_HIGHLIGHT_LINES {
+        return None;
+    }
+    let mut generator = ClassedHTMLGenerator::new_with_class_style(syntax, set, CLASS_STYLE);
+    for line in syntect::util::LinesWithEndings::from(text) {
+        generator.parse_html_for_line_which_includes_newline(line).ok()?;
+    }
+    Some(generator.finalize())
 }
 
 /// Split highlighted HTML into self-contained lines, closing spans at the end of
@@ -797,6 +825,25 @@ mod tests {
         assert_eq!(lines[1].matches("<span").count(), lines[1].matches("</span>").count());
         assert_eq!(lines[2].matches("<span").count(), lines[2].matches("</span>").count());
         assert_eq!(h.language("x.rs", ""), "Rust");
+    }
+
+    #[test]
+    fn highlights_toml() {
+        let h = Highlighter::new();
+        for path in ["Cargo.toml", "app/pyproject.toml", "Cargo.lock"] {
+            assert_eq!(h.language(path, ""), "TOML", "{path}");
+        }
+        let lines = h.highlight_lines("Cargo.toml", "[package]\nname = \"x\" # the name\nlist = [\n  1,\n]\n");
+        assert_eq!(lines.len(), 5);
+        assert!(lines[0].contains("hl-entity hl-name hl-tag hl-table"), "{}", lines[0]);
+        assert!(
+            lines[1].contains("hl-attribute-name") && lines[1].contains("hl-string") && lines[1].contains("hl-comment"),
+            "{}",
+            lines[1]
+        );
+        assert!(lines[3].contains("hl-constant hl-numeric"), "{}", lines[3]);
+        // and in Markdown's fenced blocks
+        assert!(h.highlight_block("toml", "a = true\n").is_some_and(|b| b.contains("hl-boolean")));
     }
 
     #[test]

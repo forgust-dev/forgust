@@ -89,7 +89,9 @@ export function listing(entries: { name: string; path: string; kind: string }[],
       rows.set(name, { name, path, kind: rows.get(name)?.kind ?? "blob", tracked: d.origin === path, status: statusOf(path, d) });
     }
   }
-  return [...rows.values()].sort((a, b) => Number(isDir(b)) - Number(isDir(a)) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  // as Files (the server's order): folders first, then by name whatever its case
+  const key = (r: { name: string }) => r.name.toLowerCase();
+  return [...rows.values()].sort((a, b) => Number(isDir(b)) - Number(isDir(a)) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 }
 
 export type Action =

@@ -54,7 +54,7 @@ export function useBlocksNow(ctx: Ctx, enabled: boolean) {
 export type ShownPart = {
   id: string;
   b: Block;
-  /** Its name, without an npm scope (`@acme/`) unless another part would read the same. */
+  /** Its name, the same as everywhere else (an npm package's with its scope). */
   name: string;
   blocks: string[];
   language?: string | null;
@@ -73,7 +73,6 @@ export function shownParts(told: S["MapParts"], blocks: Block[], now?: BlocksNow
     const b = byId.get(p.id);
     return b ? [{ p, b }] : [];
   });
-  const bare = (b: Block) => blockTitle(b).replace(/^@[^/]+\//, "");
   const mrsOf = (p: S["MainPart"], of?: Map<string, Mr[]>) => {
     const out: Mr[] = [];
     for (const id of p.blocks) for (const m of of?.get(id) ?? []) if (!out.some((x) => x.iid === m.iid)) out.push(m);
@@ -84,7 +83,7 @@ export function shownParts(told: S["MapParts"], blocks: Block[], now?: BlocksNow
     return {
       id: p.id,
       b,
-      name: listed.filter((o) => bare(o.b) === bare(b)).length > 1 ? blockTitle(b) : bare(b),
+      name: blockTitle(b),
       blocks: p.blocks,
       language: p.language,
       broken: [...(now?.broken.values() ?? [])].find((x) => p.blocks.includes(x.block.id)),
@@ -299,7 +298,7 @@ export function PartCard({ p, on, dim, who, onSelect }: { p: ShownPart; on: bool
       <span className="part-top">
         <BlockTile b={p.b} />
         <span className="part-words">
-          <span className="part-name" title={p.name === blockTitle(p.b) ? undefined : blockTitle(p.b)}>
+          <span className="part-name" title={p.name}>
             {p.name}
           </span>
           {words && (

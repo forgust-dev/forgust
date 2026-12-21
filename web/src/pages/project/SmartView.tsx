@@ -141,9 +141,10 @@ const MARGIN = 20;
 /** The details over the frame's right side (styles.css). */
 const PANEL = 340;
 /** The frame's bottom-left corner, which the zoom buttons take (React Flow's 15px margin, then
- *  30 by 86px: styles.css), and the minimap beside them (122px wide, 58px from the corner), with
- *  a few pixels around: where the canvas opens, no block is under them. */
-const CORNER = { w: 15 + 30 + 8, h: 15 + 86 + 8 };
+ *  30 by 86px: styles.css), React Flow's credit under them (64px wide), and the minimap beside
+ *  them (122px wide, 58px from the corner), with a few pixels around: where the canvas opens, no
+ *  block is under them. */
+const CORNER = { w: 64 + 8, h: 15 + 86 + 8 };
 const CORNER_MAP = { w: 15 + 58 + 122 + 8, h: 15 + 86 + 8 };
 /** Narrower than this (a phone), the blocks are a list: a graph would be mostly out of sight. */
 const LIST_BELOW = 560;
@@ -1166,6 +1167,8 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         onPaneClick={() => select(null)}
         // a click on a holder's frame, around what it holds (its card takes its own)
         onNodeClick={(_, n) => select(n.id)}
+        // its credit in the corner kept clear of blocks, under the buttons
+        attributionPosition="bottom-left"
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
         {/* the whole graph, clear of the corner's buttons */}

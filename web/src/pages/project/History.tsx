@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
@@ -146,13 +146,33 @@ function CompareButton({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
 }
 
 /** A commit message body: the first lines, the rest on demand. */
-function CommitBody({ body }: { body: string }) {
+/** A commit message's text, its merge requests (`!8`) and issues (`#3`) as links. */
+function Refs({ text, web }: { text: string; web: string }) {
+  return (
+    <>
+      {text.split(/((?<![\w&/])[!#]\d+\b)/g).map((part, i) => {
+        const m = part.match(/^([!#])(\d+)$/);
+        return m ? (
+          <Link key={i} to={`${web}/-/${m[1] === "!" ? "merge_requests" : "issues"}/${m[2]}`}>
+            {part}
+          </Link>
+        ) : (
+          <Fragment key={i}>{part}</Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+function CommitBody({ body, web }: { body: string; web: string }) {
   const lines = body.replace(/\s+$/, "").split("\n");
   const long = lines.length > 8;
   const [open, setOpen] = useState(false);
   return (
     <div className="commit-body">
-      <pre>{long && !open ? lines.slice(0, 6).join("\n") : lines.join("\n")}</pre>
+      <pre>
+        <Refs text={long && !open ? lines.slice(0, 6).join("\n") : lines.join("\n")} web={web} />
+      </pre>
       {long && (
         <button className="link-btn small" onClick={() => setOpen(!open)}>
           {open ? (
@@ -201,8 +221,10 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
                   </>
                 )}
               </div>
-              <h1 className="mr-title">{commit.subject}</h1>
-              {commit.body && <CommitBody body={commit.body} />}
+              <h1 className="mr-title">
+                <Refs text={commit.subject} web={ctx.web} />
+              </h1>
+              {commit.body && <CommitBody body={commit.body} web={ctx.web} />}
               <div className="commit-facts">
                 <Avatar name={commit.author.name} username={commit.author.username} />
                 <ShaCopy sha={commit.id} />
