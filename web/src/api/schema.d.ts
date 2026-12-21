@@ -153,7 +153,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Is every part of the instance working: database, blob store, email, git, workers, runners. */
+        /**
+         * Is every part of the instance working: database, blob store, email, git, workers, runners,
+         *     backups.
+         */
         get: operations["health"];
         put?: never;
         post?: never;

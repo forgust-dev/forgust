@@ -765,6 +765,29 @@ pub async fn job_queues(e: impl PgExecutor<'_>) -> Result<Vec<TaskQueue>> {
         .collect()
 }
 
+/// The latest job of `task` that ran out of attempts, if any is still there.
+pub async fn last_failed(e: impl PgExecutor<'_>, task: &str) -> Result<Option<FailedJob>> {
+    let row = sqlx::query(
+        "SELECT id, task_identifier, attempts, created_at, updated_at, coalesce(last_error, '') AS last_error
+           FROM graphile_worker.jobs WHERE task_identifier = $1 AND attempts >= max_attempts ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(task)
+    .fetch_optional(e)
+    .await?;
+    row.map(|r| {
+        let err: String = r.try_get("last_error")?;
+        Ok(FailedJob {
+            id: r.try_get("id")?,
+            task: r.try_get("task_identifier")?,
+            attempts: r.try_get("attempts")?,
+            created_at: r.try_get("created_at")?,
+            updated_at: r.try_get("updated_at")?,
+            error: redact_error(&err),
+        })
+    })
+    .transpose()
+}
+
 pub async fn failed_jobs(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<FailedJob>> {
     let rows = sqlx::query(
         "SELECT id, task_identifier, attempts, created_at, updated_at, coalesce(last_error, '') AS last_error

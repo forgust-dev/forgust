@@ -243,7 +243,8 @@ fn check(name: &str, status: &str, detail: impl Into<String>, millis: Option<u64
     HealthCheck { name: name.into(), status: status.into(), detail: detail.into(), millis }
 }
 
-/// Is every part of the instance working: database, blob store, email, git, workers, runners.
+/// Is every part of the instance working: database, blob store, email, git, workers, runners,
+/// backups.
 #[utoipa::path(get, path = "/api/v1/admin/health", responses((status = 200, body = Health)), tag = "admin")]
 pub async fn health(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<Health>> {
     use sqlx::Row;
@@ -350,6 +351,7 @@ pub async fn health(State(state): State<AppState>, Admin(..): Admin) -> ApiResul
         )),
         Err(e) => checks.push(check("Runners", "fail", forgust_db::admin::redact_error(&e.to_string()), None)),
     }
+    checks.push(backups_check(&state).await);
     Ok(Json(Health { checks }))
 }
 
@@ -604,12 +606,10 @@ fn valid_backup_name(name: &str) -> bool {
     name.starts_with("forgust-") && name.len() < 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// Backups made from here (the database and the repositories; not the blob store).
-#[utoipa::path(get, path = "/api/v1/admin/backups", responses((status = 200, body = Backups)), tag = "admin")]
-pub async fn backups(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<Backups>> {
-    use sqlx::Row;
+/// The backups in `backups_dir()`, the newest first.
+async fn list_backups(state: &AppState) -> ApiResult<Vec<BackupEntry>> {
     let dir = state.cfg.backups_dir();
-    let list = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let mut out = Vec::new();
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().to_string();
@@ -630,7 +630,47 @@ pub async fn backups(State(state): State<AppState>, Admin(..): Admin) -> ApiResu
         out
     })
     .await
-    .map_err(|e| ApiError::Internal(e.into()))?;
+    .map_err(|e| ApiError::Internal(e.into()))
+}
+
+/// A backup older than this is worth a warning: what was written since would be lost.
+const BACKUP_STALE_DAYS: i64 = 7;
+
+/// How backups go: the last one failed (and none worked since), none was ever made, the newest is
+/// over a week old, or the newest and its size.
+async fn backups_check(state: &AppState) -> HealthCheck {
+    let day = |t: chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%d %H:%M UTC").to_string();
+    let list = match list_backups(state).await {
+        Ok(l) => l,
+        Err(e) => return check("Backups", "fail", format!("{} cannot be read: {e:?}", state.cfg.backups_dir().display()), None),
+    };
+    let newest = list.iter().filter_map(|b| Some((b.created_at?, b.bytes))).max_by_key(|(at, _)| *at);
+    let failed = forgust_db::admin::last_failed(&state.db, "backup").await.ok().flatten();
+    match (failed, newest) {
+        (Some(f), newest) if newest.is_none_or(|(at, _)| f.updated_at > at) => {
+            let mut d = format!("the last one failed, {}: {}", day(f.updated_at), f.error);
+            if let Some((at, _)) = newest {
+                d.push_str(&format!(" · the newest that worked is from {}", day(at)));
+            }
+            check("Backups", "fail", d, None)
+        }
+        (_, None) => check("Backups", "warn", "none yet: start one in Admin > Backups, or run `forgust backup`", None),
+        (_, Some((at, bytes))) => {
+            let days = (chrono::Utc::now() - at).num_days();
+            if days > BACKUP_STALE_DAYS {
+                check("Backups", "warn", format!("the newest is {days} days old ({})", day(at)), None)
+            } else {
+                check("Backups", "ok", format!("the newest is from {}, {}", day(at), crate::services::quotas::bytes(bytes as i64)), None)
+            }
+        }
+    }
+}
+
+/// Backups made from here (the database and the repositories; not the blob store).
+#[utoipa::path(get, path = "/api/v1/admin/backups", responses((status = 200, body = Backups)), tag = "admin")]
+pub async fn backups(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<Backups>> {
+    use sqlx::Row;
+    let list = list_backups(&state).await?;
     let running =
         sqlx::query("SELECT count(*) AS n FROM graphile_worker.jobs WHERE task_identifier = 'backup' AND attempts < max_attempts")
             .fetch_one(&state.db)
