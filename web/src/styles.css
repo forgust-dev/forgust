@@ -6511,6 +6511,21 @@ button.time-part:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* on a phone a row says all it has to say, on more lines, what it is about under it when the two
+   do not fit side by side */
+@media (max-width: 600px) {
+  .decide-card .checks li {
+    flex-wrap: wrap;
+  }
+  .decide-text,
+  .decide-text > .decide-link {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .decide-text {
+    flex-basis: 12rem;
+  }
+}
 .decide-aside {
   flex: none;
   color: var(--emph-muted);
@@ -11653,6 +11668,70 @@ button.test-case-row:hover {
 .card .table {
   margin: 0;
 }
+/* on a phone, a table of things (projects, tasks) as a list's rows: its first cell is the row's
+   title, the others a line of facts under it, each named by its column (`data-label`), its actions
+   (`.actions`) at the end of that line */
+@media (max-width: 600px) {
+  .table.phone-rows,
+  .table.phone-rows tbody {
+    display: block;
+  }
+  .table.phone-rows thead {
+    display: none;
+  }
+  .table.phone-rows tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 14px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .table.phone-rows tr:last-child {
+    border-bottom: 0;
+  }
+  .table.phone-rows td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+  .table.phone-rows td:first-child {
+    flex: 1 0 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .table.phone-rows td[data-label]::before {
+    content: attr(data-label);
+    margin-right: 5px;
+    color: var(--text-faint);
+    font-weight: 400;
+  }
+  .table.phone-rows td.actions {
+    margin-left: auto;
+  }
+}
+/* the health checks: their names in a column; on a phone, a check's name and time on a line,
+   what it found under them */
+.health-row > .health-name {
+  flex: none;
+  width: 140px;
+}
+@media (max-width: 600px) {
+  .health-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .health-row > .health-name {
+    flex: 1;
+    width: auto;
+  }
+  .health-row > .health-detail {
+    order: 1;
+    flex-basis: 100%;
+    padding-left: 28px;
+    overflow-wrap: anywhere;
+  }
+}
 
 /* charts (components/charts.tsx): a series in the tone of what it counts */
 .chart {
@@ -12239,6 +12318,10 @@ a.chart-timeline-mark:focus-visible {
 }
 .list > .item.wrap > .grow {
   min-width: 12rem;
+}
+/* a failed job's buttons, below what it says where there is no room: together, at the end of their line */
+.list > .item.failed-group > .failed-actions {
+  margin-left: auto;
 }
 .list > .item.wrap input[type="password"] {
   width: 12rem;

@@ -406,7 +406,7 @@ export function AdminJobs() {
                 Nothing queued.
               </p>
             ) : (
-              <table className="table small">
+              <table className="table small phone-rows">
                 <thead>
                   <tr>
                     <th>Task</th>
@@ -420,10 +420,18 @@ export function AdminJobs() {
                   {j.queues.map((t) => (
                     <tr key={t.task}>
                       <td className="mono">{t.task}</td>
-                      <td className="num">{t.queued}</td>
-                      <td className="num">{t.running}</td>
-                      <td className="num">{t.retrying}</td>
-                      <td className={`num ${t.failed ? "error-text strong" : ""}`}>{t.failed}</td>
+                      <td className="num" data-label="Queued">
+                        {t.queued}
+                      </td>
+                      <td className="num" data-label="Running">
+                        {t.running}
+                      </td>
+                      <td className="num" data-label="Retrying">
+                        {t.retrying}
+                      </td>
+                      <td className={`num ${t.failed ? "error-text strong" : ""}`} data-label="Failed">
+                        {t.failed}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -438,9 +446,11 @@ export function AdminJobs() {
               {(list) => (
                 <div className="list">
                   {list.map((t) => (
-                    <div className="item small" key={t.task}>
-                      <code>{t.task}</code>
-                      <span className="grow muted">{t.description}</span>
+                    <div className="item small wrap" key={t.task}>
+                      <div className="grow" style={{ minWidth: 0 }}>
+                        <code>{t.task}</code>
+                        <div className="muted">{t.description}</div>
+                      </div>
                       <button className="btn small" onClick={() => act(() => api.post(`/admin/tasks/${t.task}`), `${t.task} queued`)}>
                         Run now
                       </button>
@@ -462,9 +472,9 @@ export function AdminJobs() {
                   const one = g.count === 1;
                   const group = { task: g.task, key: g.key };
                   return (
-                    <div className="item small" key={`${g.task} ${g.key}`}>
+                    <div className="item small wrap failed-group" key={`${g.task} ${g.key}`}>
                       <XCircle size={14} className="ic-danger" />
-                      <div className="grow" style={{ minWidth: 0 }}>
+                      <div className="grow">
                         <div>
                           <code>{g.task}</code> {one ? "once" : `${plural(g.count, "time")}`}: {g.says || "no error recorded"}
                         </div>
@@ -473,27 +483,29 @@ export function AdminJobs() {
                             {g.error}
                           </div>
                         )}
+                        <div className="faint" title={new Date(g.last_at).toLocaleString()}>
+                          {one ? timeAgo(g.last_at) : `since ${timeAgo(g.since)}, the last ${timeAgo(g.last_at)}`}
+                        </div>
                       </div>
-                      <span className="faint nowrap" title={new Date(g.last_at).toLocaleString()}>
-                        {one ? timeAgo(g.last_at) : `since ${timeAgo(g.since)}`}
-                      </span>
-                      <button className="btn small" onClick={() => act(() => api.post("/admin/jobs/failed/retry", group), one ? `${g.task} queued again` : `${g.count} ${g.task} jobs queued again`)}>
-                        {one ? "Retry" : "Retry all"}
-                      </button>
-                      <button
-                        className="btn small danger"
-                        onClick={async () => {
-                          const ok = await confirm({
-                            title: one ? `Drop this ${g.task} job?` : `Drop the ${g.count} failed ${g.task} jobs?`,
-                            body: one ? "Whatever it was doing will not happen." : "Whatever they were doing will not happen.",
-                            action: one ? "Drop job" : "Drop all",
-                            danger: true,
-                          });
-                          if (ok) act(() => api.post("/admin/jobs/failed/drop", group), one ? "Job dropped" : `${g.count} jobs dropped`);
-                        }}
-                      >
-                        {one ? "Drop" : "Drop all"}
-                      </button>
+                      <div className="row failed-actions" style={{ gap: 6 }}>
+                        <button className="btn small" onClick={() => act(() => api.post("/admin/jobs/failed/retry", group), one ? `${g.task} queued again` : `${g.count} ${g.task} jobs queued again`)}>
+                          {one ? "Retry" : "Retry all"}
+                        </button>
+                        <button
+                          className="btn small danger"
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: one ? `Drop this ${g.task} job?` : `Drop the ${g.count} failed ${g.task} jobs?`,
+                              body: one ? "Whatever it was doing will not happen." : "Whatever they were doing will not happen.",
+                              action: one ? "Drop job" : "Drop all",
+                              danger: true,
+                            });
+                            if (ok) act(() => api.post("/admin/jobs/failed/drop", group), one ? "Job dropped" : `${g.count} jobs dropped`);
+                          }}
+                        >
+                          {one ? "Drop" : "Drop all"}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -514,10 +526,10 @@ export function AdminHealth() {
         <div className="stack">
           <div className="list">
             {h.checks.map((c) => (
-              <div className="item" key={c.name}>
+              <div className="item health-row" key={c.name}>
                 {c.status === "ok" ? <CheckCircle2 size={16} className="ic-ok" aria-label="OK" /> : c.status === "warn" ? <AlertTriangle size={16} className="ic-warn" aria-label="Warning" /> : <XCircle size={16} className="ic-danger" aria-label="Failing" />}
-                <strong style={{ width: 140 }}>{c.name}</strong>
-                <span className="grow small">{c.detail}</span>
+                <strong className="health-name">{c.name}</strong>
+                <span className="grow small health-detail">{c.detail}</span>
                 {/* how long it took to answer, said so */}
                 {c.millis != null && <span className="small faint nowrap">answered in {c.millis}&nbsp;ms</span>}
               </div>
@@ -610,25 +622,27 @@ export function AdminProjects() {
             { value: "groups", label: "Groups" },
           ]}
         />
-        {/* an order, not a view: a menu, as the dashboard's, not more tabs beside Projects | Groups */}
-        {kind === "projects" && (
-          <Select
-            label="Sort by"
-            value={sort}
-            onChange={(v) => setSort(v as typeof sort)}
-            options={[
-              { value: "activity", label: "Last active first" },
-              { value: "size", label: "Largest first" },
-              { value: "name", label: "Name, A to Z" },
-            ]}
-          />
-        )}
-        <SearchField value={search} onChange={setSearch} placeholder="Path or name" />
+        {/* an order, not a view: a menu beside the search, as the dashboard's, not more tabs beside Projects | Groups */}
+        <div className="dash-controls">
+          {kind === "projects" && (
+            <Select
+              label="Sort by"
+              value={sort}
+              onChange={(v) => setSort(v as typeof sort)}
+              options={[
+                { value: "activity", label: "Last active first" },
+                { value: "size", label: "Largest first" },
+                { value: "name", label: "Name, A to Z" },
+              ]}
+            />
+          )}
+          <SearchField value={search} onChange={setSearch} placeholder="Path or name" />
+        </div>
       </div>
       {kind === "projects" ? (
         <Q q={projects}>
           {(list) => (
-            <table className="table small">
+            <table className="table small phone-rows">
               <thead>
                 <tr>
                   <th>Project</th>
@@ -655,7 +669,7 @@ export function AdminProjects() {
                     <td className="muted nowrap hide-narrow" title={new Date(p.last_activity_at).toLocaleString()}>
                       {timeAgo(p.last_activity_at)}
                     </td>
-                    <td className="nowrap" style={{ textAlign: "right" }}>
+                    <td className="nowrap actions" style={{ textAlign: "right" }}>
                       <button className="btn small" onClick={() => repack(p)} title="Full git maintenance now (queued after its pushes)">
                         Repack
                       </button>{" "}
@@ -672,7 +686,7 @@ export function AdminProjects() {
       ) : (
         <Q q={groups}>
           {(list) => (
-            <table className="table small">
+            <table className="table small phone-rows">
               <thead>
                 <tr>
                   <th>Group</th>
@@ -691,11 +705,17 @@ export function AdminProjects() {
                       <Link to={`/${g.full_path}`}>{g.full_path}</Link>
                     </td>
                     <td className="muted">{VIS[g.visibility] ?? g.visibility}</td>
-                    <td className="num">{g.projects}</td>
-                    <td className="num">{g.subgroups}</td>
-                    <td className="num">{g.members}</td>
+                    <td className="num" data-label="Projects">
+                      {g.projects}
+                    </td>
+                    <td className="num" data-label="Subgroups">
+                      {g.subgroups}
+                    </td>
+                    <td className="num" data-label="Members">
+                      {g.members}
+                    </td>
                     <td className="muted nowrap hide-narrow">{timeAgo(g.created_at)}</td>
-                    <td style={{ textAlign: "right" }}>
+                    <td className="actions" style={{ textAlign: "right" }}>
                       <Link className="btn small" to={`/${g.full_path}/-/settings`}>
                         Settings
                       </Link>
@@ -728,11 +748,11 @@ export function AdminBackups() {
               versioning or replication, or a copy of the blobs directory). Restore with <code>forgust restore --input &lt;dir&gt;</code>. Copy backups off this server.
             </span>
           </div>
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row wrap" style={{ gap: 8 }}>
             <button className="btn primary" aria-busy={b.running} disabled={b.running} onClick={() => act(() => api.post("/admin/backups"), "Backup started")}>
               {b.running ? "Backing up…" : "Back up now"}
             </button>
-            <span className="small muted">
+            <span className="small muted" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
               Into <code>{b.location}</code> (on the server)
             </span>
           </div>

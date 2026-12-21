@@ -328,14 +328,15 @@ function SshKeys() {
                 <div className="list">
                   {keys.map((k) => (
                     <div className={"item" + fresh.fresh(k.id)} key={k.id}>
-                      <div className="grow">
+                      {/* its fingerprint whole, on two lines where it must; when it was last used under it */}
+                      <div className="grow" style={{ minWidth: 0 }}>
                         <strong>{k.title}</strong> <Badge>{KEY_USAGE[k.usage_type]}</Badge>
-                        <div className="small faint mono">{k.fingerprint}</div>
+                        <div className="small faint mono" style={{ overflowWrap: "anywhere" }}>
+                          {k.fingerprint}
+                        </div>
+                        {/* signing in is the use we see: verifying commits does not count */}
+                        {k.usage_type !== "signing" && <div className="small faint">{k.last_used_at ? `last used ${timeAgo(k.last_used_at)}` : "never used"}</div>}
                       </div>
-                      {/* signing in is the use we see: verifying commits does not count */}
-                      {k.usage_type !== "signing" && (
-                        <span className="small faint">{k.last_used_at ? `last used ${timeAgo(k.last_used_at)}` : "never used"}</span>
-                      )}
                       <button className="btn small danger" onClick={() => del.mutate(k.id)}>
                         Delete
                       </button>
