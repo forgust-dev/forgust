@@ -24,7 +24,9 @@ test("admin: overview, storage, jobs and health", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Not referenced" })).toBeVisible();
 
   await page.goto("/admin/projects");
-  await page.getByRole("radio", { name: "Size" }).click();
+  // the order is a menu
+  await page.getByRole("combobox", { name: "Sort by" }).click();
+  await page.getByRole("option", { name: "Largest first" }).click();
   await expect(page.getByRole("link", { name: P.slice(1), exact: true })).toBeVisible();
   await page.getByRole("radio", { name: "Groups" }).click();
   await expect(page.getByRole("table").getByRole("link", { name: P.slice(1).split("/")[0], exact: true })).toBeVisible();

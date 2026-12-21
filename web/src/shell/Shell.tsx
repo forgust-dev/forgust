@@ -114,7 +114,7 @@ function SideLink({ item, collapsed, onNavigate, note: asked }: { item: Item; co
         </span>
       ) : (
         <span className="side-label grow" key="plain">
-          {item.label}
+          <Named item={item} />
         </span>
       )}
       {item.count != null && item.count > 0 && <span className="side-label count">{item.count}</span>}
@@ -151,6 +151,21 @@ function recentItems(recent: RecentProject[], mine: S["MyProject"][] | undefined
   }
   return out;
 }
+
+/** Entries named alike (two "Marketplace" in other groups): each says its group too. */
+function sayOwners(items: Item[]): Item[] {
+  const named = new Map<string, number>();
+  for (const it of items) named.set(it.label.toLowerCase(), (named.get(it.label.toLowerCase()) ?? 0) + 1);
+  return items.map((it) => ((named.get(it.label.toLowerCase()) ?? 0) > 1 && it.title?.includes("/") ? { ...it, owner: it.title.slice(0, it.title.lastIndexOf("/")) } : it));
+}
+
+/** A name, and the group it is in where another entry has the same name. */
+const Named = ({ item }: { item: Pick<Item, "label" | "owner"> }) => (
+  <>
+    {item.label}
+    {item.owner && <span className="item-owner">{item.owner}</span>}
+  </>
+);
 
 /** A project as an entry of the switcher's lists. */
 const projectItem = (p: S["ProjectDto"]): Item => ({ to: `/${p.full_path}`, label: p.name, title: p.full_path, icon: <Tile name={p.name} src={p.avatar_url} />, prefetch: { kind: "project", id: p.id, path: p.full_path } });
@@ -234,12 +249,14 @@ function useShellView() {
 }
 
 /** A destination in the switcher: prefetched when it is pointed at or reached by keyboard. */
-function SwitchLink({ to, icon, label, title, prefetch, onNavigate }: { to: string; icon: ReactNode; label: string; title?: string; prefetch?: PrefetchTarget; onNavigate: () => void }) {
+function SwitchLink({ to, icon, label, owner, title, prefetch, onNavigate }: { to: string; icon: ReactNode; label: string; owner?: string; title?: string; prefetch?: PrefetchTarget; onNavigate: () => void }) {
   const pf = usePrefetch(prefetch ?? null);
   return (
     <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={to} />} title={title} {...pf} onClick={onNavigate}>
       {icon}
-      <span className="ellipsis">{label}</span>
+      <span className="ellipsis">
+        <Named item={{ label, owner }} />
+      </span>
     </BMenu.LinkItem>
   );
 }
@@ -273,12 +290,16 @@ function ContextSwitcher({
   // the ones you starred come first, each project in one list only: known before it opens,
   // so that none moves from one list to the other under the pointer
   const stars = useStarred(!!user);
-  const starred = (stars.data ?? []).filter((p) => p.id !== projectId && !p.archived).slice(0, SIDE_GROUP_MAX);
-  const recents = recentItems(
+  const starredOnes = (stars.data ?? []).filter((p) => p.id !== projectId && !p.archived).slice(0, SIDE_GROUP_MAX);
+  const recentOnes = recentItems(
     recent.filter((r) => r.id !== projectId),
     mine.data?.filter((p) => p.id !== projectId),
-    starred.map((p) => p.id),
+    starredOnes.map((p) => p.id),
   );
+  // two of the same name, in either list, each say their group
+  const both = sayOwners([...starredOnes.map(projectItem), ...recentOnes]);
+  const starred = both.slice(0, starredOnes.length);
+  const recents = both.slice(starredOnes.length);
   return (
     <BMenu.Root modal={false} open={open} onOpenChange={setOpen}>
       <BMenu.Trigger className="top-context" title={title}>
@@ -302,8 +323,8 @@ function ContextSwitcher({
                 <BMenu.Separator className="dropdown-sep" />
                 <BMenu.Group>
                   <BMenu.GroupLabel className="select-label">Starred</BMenu.GroupLabel>
-                  {starred.map(projectItem).map((it) => (
-                    <SwitchLink key={it.to} to={it.to} icon={it.icon} label={it.label} title={it.title} prefetch={it.prefetch} onNavigate={onNavigate} />
+                  {starred.map((it) => (
+                    <SwitchLink key={it.to} to={it.to} icon={it.icon} label={it.label} owner={it.owner} title={it.title} prefetch={it.prefetch} onNavigate={onNavigate} />
                   ))}
                 </BMenu.Group>
               </>
@@ -314,7 +335,7 @@ function ContextSwitcher({
                 <BMenu.Group>
                   <BMenu.GroupLabel className="select-label">Recent projects</BMenu.GroupLabel>
                   {recents.map((it) => (
-                    <SwitchLink key={it.to} to={it.to} icon={it.icon} label={it.label} title={it.title} prefetch={it.prefetch} onNavigate={onNavigate} />
+                    <SwitchLink key={it.to} to={it.to} icon={it.icon} label={it.label} owner={it.owner} title={it.title} prefetch={it.prefetch} onNavigate={onNavigate} />
                   ))}
                 </BMenu.Group>
               </>
@@ -703,7 +724,7 @@ function Sidebar({
     return () => clearTimeout(t);
   }, [hold]);
   if (!opened && !hold && !pending) setOpened(true);
-  const recents = global && user && !hold ? recentItems(recent, mine.data) : [];
+  const recents = global && user && !hold ? sayOwners(recentItems(recent, mine.data)) : [];
 
   // back one level: to the group the project or subgroup is in, else home; a personal
   // project's namespace is its owner's page, not a menu (home then)

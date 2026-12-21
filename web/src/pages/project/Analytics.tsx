@@ -17,7 +17,7 @@ export type Period = (typeof PERIODS)[number]["value"];
 
 /** A timing's median as the number, its 90th percentile and how many it covers under it. */
 function TimingStat({ label, t, of, extra }: { label: string; t: S["Timing"]; of: string; extra?: string }) {
-  const hint = t.count === 0 ? `none yet${extra ? ` · ${extra}` : ""}` : `median of ${plural(t.count, of)} · 90 % within ${span(t.p90)}${extra ? ` · ${extra}` : ""}`;
+  const hint = t.count === 0 ? `none yet${extra ? ` · ${extra}` : ""}` : `median of ${plural(t.count, of)} · 90% within ${span(t.p90)}${extra ? ` · ${extra}` : ""}`;
   return <Stat label={label} value={t.count === 0 ? "–" : span(t.p50)} hint={hint} />;
 }
 
@@ -268,7 +268,8 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                   <LineChart
                     title="Median per week"
                     per="week"
-                    sub={m.first_response.count > 0 ? `first response to a merge request: ${span(m.first_response.p50)}` : undefined}
+                    // the tile's measure, by its name: one wait for a review, not two
+                    sub={m.first_review.count > 0 ? `first review of a merge request: ${span(m.first_review.p50)}` : undefined}
                     series={[{ label: "Time to merge", tone: "merged" }]}
                     points={weeks.map((w) => ({
                       label: w.label,

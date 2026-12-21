@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, CalendarDays, Clock3, FolderGit2, Pencil } from "lucide-react";
+import { CalendarDays, Clock3, FolderGit2, Pencil } from "lucide-react";
 import { api, plural, timeAgo, type S } from "../api/client";
 import { Avatar, Empty, Q } from "../components/ui";
 import { UserContributions, useContributions } from "../components/Contributions";
@@ -12,7 +12,6 @@ import { usePageTitle } from "../shell/title";
 function ProfileAbout({ p }: { p: S["Profile"] }) {
   // the calendar's request
   const c = useContributions(p.username).data;
-  const total = c?.days.reduce((t, d) => t + d.count, 0);
   const last = c?.activity[0];
   // where they were busy lately: pushes count their commits
   const places = new Map<string, number>();
@@ -22,13 +21,8 @@ function ProfileAbout({ p }: { p: S["Profile"] }) {
     <aside className="repo-about" aria-label={`About ${p.name || p.username}`}>
       <section className="side-card">
         <h2>About</h2>
+        {/* the year's contributions are the heatmap's caption: said once */}
         <ul>
-          {total != null && (
-            <li>
-              <Activity size={15} />
-              <span>{plural(total, "contribution")} in the last year</span>
-            </li>
-          )}
           {last && (
             <li>
               <Clock3 size={15} />

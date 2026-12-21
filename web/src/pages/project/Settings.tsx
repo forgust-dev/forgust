@@ -67,7 +67,15 @@ function RepositorySettings({ ctx }: { ctx: Ctx }) {
       <Section id="push-rules" title="Push rules" description="Checks every push (and every commit made in the browser) must pass.">
         <PushRules ctx={ctx} />
       </Section>
-      <Section id="locked-files" title="Locked files" description="Files locked with git lfs lock: on the default branch, only their owner can change them.">
+      <Section
+        id="locked-files"
+        title="Locked files"
+        description={
+          <>
+            Files locked with <code>git lfs lock</code>: on the default branch, only their owner can change them.
+          </>
+        }
+      >
         <LockedFiles ctx={ctx} />
       </Section>
       <DeployKeys ctx={ctx} />
@@ -646,7 +654,14 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
       >
         <ErrorBox error={error} />
         <div className="grid2">
-          <Field label="Branch or pattern" hint="e.g. main or release/*">
+          <Field
+            label="Branch or pattern"
+            hint={
+              <>
+                <code>main</code>, or <code>release/*</code> for every branch it matches
+              </>
+            }
+          >
             <input value={form.name} {...AS_TYPED} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
           <Field label="Allowed to push">
@@ -1035,7 +1050,13 @@ function LockedFiles({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(locks) => (
           <div className="list">
-            {locks.length === 0 && <div className="item muted">No locked files. Lock one with git lfs lock &lt;path&gt;.</div>}
+            {locks.length === 0 && (
+              <div className="item muted">
+                <span>
+                  No locked files. Lock one with <code>git lfs lock &lt;path&gt;</code>.
+                </span>
+              </div>
+            )}
             {locks.map((l) => (
               <div className="item" key={l.id}>
                 <code className="grow">{l.path}</code>
@@ -1088,7 +1109,7 @@ function StorageUse({ ctx }: { ctx: Ctx }) {
                 <div className="storage-kinds" role="list">
                   {held.map((k) => {
                     const share = k.bytes / total;
-                    const pct = share < 0.01 ? "<1 %" : `${Math.round(share * 100)} %`;
+                    const pct = share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
                     return (
                       <div className="storage-kind" role="listitem" key={k.name}>
                         <span className="storage-name">{k.name}</span>

@@ -23568,7 +23568,8 @@
         "properties": {
           "artifacts": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What its CI keeps: artifacts, caches and archived job logs (the instance's\n`artifacts`, `ci_caches` and `job_logs_archived` together)."
           },
           "full_path": {
             "type": "string"

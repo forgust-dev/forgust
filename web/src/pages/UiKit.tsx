@@ -673,7 +673,7 @@ export function UiKit() {
           </div>
           <div className="banner" role="note">
             <AlertTriangle size={16} aria-hidden />
-            <span className="grow small">This project's storage is 92 % full.</span>
+            <span className="grow small">This project's storage is 92% full.</span>
           </div>
           <div className="banner neutral" role="note">
             <Archive size={16} aria-hidden />
@@ -831,7 +831,7 @@ function ChartsDemo() {
   return (
     <div className="stack">
       <div className="stat-grid analytics-stats">
-        <Stat label="Time to merge" value={span(129_600)} hint="median of 42 merge requests · 90 % within 4 days" />
+        <Stat label="Time to merge" value={span(129_600)} hint="median of 42 merge requests · 90% within 4 days" />
         <Stat label="Releases" value={6} hint="one every 2 weeks · latest v1.4, 3 days ago" />
       </div>
       <div className="analytics-grid">

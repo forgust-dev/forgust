@@ -336,7 +336,7 @@ function ArchivedBanner({ p }: { p: S["ProjectDetail"] }) {
   );
 }
 
-/** For who can push: the storage quota (the project's, or its namespace's) is 80 % or 100 % full. */
+/** For who can push: the storage quota (the project's, or its namespace's) is 80% or 100% full. */
 function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
   const w = p.storage_warning;
   if (!w || p.archived) return null;
@@ -345,7 +345,7 @@ function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
     <div className={`banner${w.level >= 100 ? " danger" : ""}`} role="status">
       <HardDrive size={16} />
       <span className="grow small">
-        {what} is {w.level >= 100 ? <strong>full</strong> : <>{w.level} % full</>}
+        {what} is {w.level >= 100 ? <strong>full</strong> : <>{w.level}% full</>}
         {w.level >= 100
           ? ": new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused until something is deleted or the quota is raised."
           : ": once it is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused."}

@@ -238,7 +238,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(panel.getByRole("link", { name: "Cargo.toml", exact: true })).toHaveAttribute("href", `${web}/-/blob/main/api/Cargo.toml`);
     // what its tests cover, from a pipeline's coverage report: its CI part, though no job names it
     const checks = panel.locator("section").filter({ has: page.getByRole("heading", { name: /^CI/ }) });
-    await expect(checks).toContainText("72.5 % of its lines covered");
+    await expect(checks).toContainText("72.5% of its lines covered");
     await expect(checks).toContainText("In 2 files · pipeline #7");
     await expect(checks.getByRole("link", { name: "pipeline #7" }).first()).toHaveAttribute("href", `${web}/-/pipelines/7`);
     // how its tests went, the first failure opening on its message and output, the others counted
@@ -314,7 +314,7 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(page).toHaveURL(/[?&]block=core\b/);
     // its coverage from the newest pipeline whose reports name its files, one of an earlier commit
     const coreCi = page.getByRole("complementary", { name: "core, details" }).locator("section").filter({ has: page.getByRole("heading", { name: /^CI/ }) });
-    await expect(coreCi).toContainText("25 % of its lines covered");
+    await expect(coreCi).toContainText("25% of its lines covered");
     await expect(coreCi).toContainText("In 1 file · pipeline #5, of an earlier commit");
     await expect(coreCi).toContainText("12 tests passing");
     await expect(coreCi).toContainText("In 1 job · pipeline #5, of an earlier commit");

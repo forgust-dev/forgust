@@ -8,9 +8,10 @@ import { ColumnChart, QueueTimes, day } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
-import { Segmented } from "../components/controls";
-import { useSession } from "../session";
+import { Segmented, Select } from "../components/controls";
+import { EmptyRow } from "../components/settings";
 import { useAct, useToast } from "../shell/toast";
+import { useSession } from "../session";
 
 // Admin > Overview, Storage, Jobs and Health: read-only views.
 
@@ -140,10 +141,11 @@ export function AdminOverview() {
                 <section className="side-card">
                   <h2>Instance</h2>
                   <dl className="side-facts">
+                    {/* everyone counted, the blocked too: the line under it says how many of them */}
                     <Fact
                       label="Users"
-                      value={c.users_active}
-                      hint={`${c.users_admins} admin${c.users_admins === 1 ? "" : "s"} · ${c.users_blocked} blocked · ${c.users_unconfirmed} unconfirmed`}
+                      value={c.users_active + c.users_blocked}
+                      hint={[`${c.users_blocked} blocked`, plural(c.users_admins, "admin"), c.users_unconfirmed > 0 && `${c.users_unconfirmed} unconfirmed`].filter(Boolean).join(" · ")}
                       to="/admin/users"
                     />
                     <Fact label="Bots" value={c.bots} hint="Project, group and Renovate bots" />
@@ -307,7 +309,10 @@ export function AdminStorage() {
                   <th>Project</th>
                   <th className="num">Repository</th>
                   <th className="num">LFS</th>
-                  <th className="num">Artifacts</th>
+                  {/* what the tiles above call CI artifacts, CI caches and archived job logs, together */}
+                  <th className="num" title="CI artifacts, CI caches and archived job logs">
+                    CI files
+                  </th>
                   <th className="num">Registry</th>
                   <th className="num">Uploads</th>
                   <th className="num">Total</th>
@@ -599,15 +604,16 @@ export function AdminProjects() {
             { value: "groups", label: "Groups" },
           ]}
         />
+        {/* an order, not a view: a menu, as the dashboard's, not more tabs beside Projects | Groups */}
         {kind === "projects" && (
-          <Segmented
+          <Select
             label="Sort by"
             value={sort}
-            onChange={setSort}
+            onChange={(v) => setSort(v as typeof sort)}
             options={[
-              { value: "activity", label: "Recent activity" },
-              { value: "size", label: "Size" },
-              { value: "name", label: "Name" },
+              { value: "activity", label: "Last active first" },
+              { value: "size", label: "Largest first" },
+              { value: "name", label: "Name, A to Z" },
             ]}
           />
         )}
@@ -725,7 +731,7 @@ export function AdminBackups() {
             </span>
           </div>
           {b.backups.length === 0 ? (
-            <p className="muted small">No backup made from here yet.</p>
+            <EmptyRow>No backup made from here yet.</EmptyRow>
           ) : (
             <div className="list">
               {b.backups.map((x) => (
@@ -825,7 +831,7 @@ function DefaultQuota({ value }: { value: number | null }) {
     <form className="stack" onSubmit={save}>
       <p className="small muted" style={{ margin: 0 }}>
         Each top-level group and personal namespace gets this quota for all its projects, unless it has its own (below). A project can also have its own. Once a quota is full, new
-        pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; Owners get an email at 80 % and 100 %.
+        pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; Owners get an email at 80% and 100%.
       </p>
       <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
         <Field label="Default quota (GB)">
@@ -904,7 +910,7 @@ function QuotaCell({
     >
       {shown ? (
         <span className={pct >= 100 ? "error-text" : pct >= 80 ? "warn-text" : undefined}>
-          {bytes(shown)} · {pct} %{withDefault && value === null ? " (default)" : ""}
+          {bytes(shown)} · {pct}%{withDefault && value === null ? " (default)" : ""}
         </span>
       ) : (
         <span className="faint">{withDefault && value === 0 ? "none" : "—"}</span>

@@ -50,7 +50,6 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                   {group.description && <p className="repo-desc">{group.description}</p>}
                 </div>
               )}
-              {tab === "members" && <ListHead title="Members" sub={`Who can reach ${group.name} and its projects, and what they can do.`} />}
               {tab === "" && (
                 <div className="repo-layout group-layout">
                   <div className="repo-main">
@@ -67,7 +66,15 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                 ) : (
                   <NotFound />
                 ))}
-              {tab === "members" && <Members base={`/groups/${id}`} canManage={group.can_admin || group.access_level === "maintainer"} kind="group" path={group.full_path} />}
+              {tab === "members" && (
+                <Members
+                  base={`/groups/${id}`}
+                  canManage={group.can_admin || group.access_level === "maintainer"}
+                  kind="group"
+                  path={group.full_path}
+                  sub={`Who can reach ${group.name} and its projects, and what they can do.`}
+                />
+              )}
               {tab === "settings" &&
                 (group.can_admin ? (
                   <div className="stack settings-page">

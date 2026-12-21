@@ -216,8 +216,8 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
       >
         <form className="stack" onSubmit={sessions.submit}>
           <ErrorBox error={sessions.error} />
-          <div className="row wrap">
-            <Field label="Idle timeout, minutes" hint={`Signed out after this long unused; 0: never.${sessions.value.session_idle_timeout_minutes > 0 ? ` ${span(sessions.value.session_idle_timeout_minutes * 60)}.` : ""}`}>
+          <div className="row wrap fields">
+            <Field label="Idle timeout (minutes)" hint={`Signed out after this long unused; 0: never.${sessions.value.session_idle_timeout_minutes > 0 ? ` ${span(sessions.value.session_idle_timeout_minutes * 60)}.` : ""}`}>
               <input
                 type="number"
                 min={0}
@@ -226,7 +226,7 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
                 onChange={(e) => sessions.set({ ...sessions.value, session_idle_timeout_minutes: Number(e.target.value) })}
               />
             </Field>
-            <Field label="Maximum lifetime, hours" hint={`From sign-in, however active. ${span(sessions.value.session_max_lifetime_hours * 3600)}.`}>
+            <Field label="Maximum lifetime (hours)" hint={`From sign-in, however active. ${span(sessions.value.session_max_lifetime_hours * 3600)}.`}>
               <input
                 type="number"
                 min={1}
@@ -434,7 +434,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
           <Field label="Runner tags" hint="Comma-separated; the instance's Forgust runners only">
             <input value={rv.tags} onChange={(e) => runs.set({ ...rv, tags: e.target.value })} />
           </Field>
-          <div className="row wrap" style={{ gap: 16, alignItems: "flex-start" }}>
+          <div className="row wrap fields">
             <Field label="Runs at once">
               <input type="number" min={1} max={100} value={rv.max_concurrent} onChange={(e) => runs.set({ ...rv, max_concurrent: Number(e.target.value) })} />
             </Field>
@@ -553,7 +553,7 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
           <Field label="Runner tags" hint="Comma-separated; empty: Forgust runners that take untagged jobs">
             <input value={sv.tags} onChange={(e) => scanners.set({ ...sv, tags: e.target.value })} />
           </Field>
-          <div className="row wrap" style={{ gap: 16, alignItems: "flex-start" }}>
+          <div className="row wrap fields">
             <Field label="Scans at once">
               <input type="number" min={1} max={50} value={sv.max_concurrent} onChange={(e) => scanners.set({ ...sv, max_concurrent: Number(e.target.value) })} />
             </Field>
@@ -657,7 +657,8 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
 
 
 /** The APIs the released reviewer image talks to (its `AI_REVIEW_PROVIDER`). */
-const AI_PROVIDERS = [{ value: "openai", label: "OpenAI-compatible (OpenAI, Ollama, vLLM, llama.cpp, LiteLLM)" }];
+// its name whole in the menu: the servers that speak its API are in the field's hint
+const AI_PROVIDERS = [{ value: "openai", label: "OpenAI-compatible API" }];
 
 export function AiReviewAdmin() {
   const q = useQuery({ queryKey: ["admin-ai-review"], queryFn: () => api.get<S["AdminAiReviewStatus"]>("/admin/ai_review") });
@@ -740,7 +741,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
       >
         <form className="stack" onSubmit={model.submit}>
           <ErrorBox error={model.error} />
-          <Field label="Provider">
+          <Field label="Provider" hint="OpenAI, Ollama, vLLM, llama.cpp, LiteLLM and the other servers that speak OpenAI's API">
             <Select
               value={mv.provider}
               onChange={(provider) => model.set({ ...mv, provider })}
@@ -793,7 +794,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
       <Section id="reviews" title="Reviews" description="How many comments a review posts, how many reviews run at once and for how long.">
         <form className="stack" onSubmit={reviews.submit}>
           <ErrorBox error={reviews.error} />
-          <div className="row wrap" style={{ gap: 16, alignItems: "flex-start" }}>
+          <div className="row wrap fields">
             <Field label="Comments per review">
               <input
                 type="number"
@@ -898,9 +899,9 @@ function SmartViewSections({ s }: { s: S["AdminSmartViewStatus"] }) {
       <Section id="limits" title="Limits" description="Each commit is mapped in a process of its own, stopped past these: a repository can't take the server's time or memory.">
         <form className="stack" onSubmit={limits.submit}>
           <ErrorBox error={limits.error} />
-          <div className="row wrap">
-            <Minutes label="Time, minutes" secs={lv.timeout_secs} min={1} max={120} onChange={(timeout_secs) => limits.set({ ...lv, timeout_secs })} />
-            <Field label="Memory, MiB" hint="256 to 65536">
+          <div className="row wrap fields">
+            <Minutes label="Time (minutes)" secs={lv.timeout_secs} min={1} max={120} onChange={(timeout_secs) => limits.set({ ...lv, timeout_secs })} />
+            <Field label="Memory (MiB)" hint="256 to 65536">
               <input type="number" min={256} max={65536} value={lv.memory_mb} onChange={(e) => limits.set({ ...lv, memory_mb: Number(e.target.value) })} />
             </Field>
           </div>

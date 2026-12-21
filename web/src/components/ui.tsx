@@ -769,7 +769,7 @@ export function Pager({ page, count, perPage, onPage, labels = ["Previous", "Nex
   );
 }
 
-/** What a storage quota holds: a bar, then "1.2 GB of 2 GB (60 %)". */
+/** What a storage quota holds: a bar, then "1.2 GB of 2 GB (60%)". */
 export function QuotaBar({ used, quota, label }: { used: number; quota: number; label: string }) {
   const pct = quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 0;
   const tone = pct >= 100 ? "bad" : pct >= 80 ? "warn" : "ok";
@@ -778,7 +778,7 @@ export function QuotaBar({ used, quota, label }: { used: number; quota: number; 
       <div className="quota-head small">
         <span>{label}</span>
         <span className="muted">
-          {bytes(used)} of {bytes(quota)} ({pct} %)
+          {bytes(used)} of {bytes(quota)} ({pct}%)
         </span>
       </div>
       <div className="quota-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={quota} aria-valuenow={used}>

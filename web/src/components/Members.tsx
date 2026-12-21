@@ -84,7 +84,7 @@ function GroupField({ value, onChange, shares, here }: { value: string; onChange
 }
 
 /** Members and sharing for a group (`/groups/:id`, `path` its full path) or project (`/projects/:id`). */
-export function Members({ base, canManage, kind, path }: { base: string; canManage: boolean; kind: "group" | "project"; path?: string }) {
+export function Members({ base, canManage, kind, path, sub }: { base: string; canManage: boolean; kind: "group" | "project"; path?: string; sub?: string }) {
   const qc = useQueryClient();
   const members = useQuery({ queryKey: ["members", base], queryFn: () => api.get<S["MemberDto"][]>(`${base}/members`) });
   const shares = useQuery({ queryKey: ["shares", base], queryFn: () => api.get<S["ShareDto"][]>(`${base}/shares`) });
@@ -167,7 +167,8 @@ export function Members({ base, canManage, kind, path }: { base: string; canMana
 
   return (
     <div className="stack settings-page">
-      {kind !== "group" && <ListHead title="Members" sub="Who can reach this project, and what they can do." />}
+      {/* in the page, as a settings page's head: its first rule as far from it as theirs */}
+      <ListHead title="Members" sub={sub ?? "Who can reach this project, and what they can do."} />
       <ErrorBox error={error} />
       <ListSection
         title="Members"

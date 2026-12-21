@@ -167,6 +167,8 @@ pub struct ProjectStorage {
     pub full_path: String,
     pub repository: i64,
     pub lfs: i64,
+    /// What its CI keeps: artifacts, caches and archived job logs (the instance's
+    /// `artifacts`, `ci_caches` and `job_logs_archived` together).
     pub artifacts: i64,
     pub registry: i64,
     pub uploads: i64,

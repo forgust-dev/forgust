@@ -10786,7 +10786,11 @@ export interface components {
             project_id: number;
         };
         ProjectStorage: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description What its CI keeps: artifacts, caches and archived job logs (the instance's
+             *     `artifacts`, `ci_caches` and `job_logs_archived` together).
+             */
             artifacts: number;
             full_path: string;
             /** Format: int64 */

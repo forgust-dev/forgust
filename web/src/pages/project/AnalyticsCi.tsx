@@ -59,7 +59,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                 <Stat
                   label="Duration"
                   value={pl.duration.count ? span(pl.duration.p50) : "–"}
-                  hint={pl.duration.count ? `median · 95 % within ${span(pl.duration.p95)}` : "none finished yet"}
+                  hint={pl.duration.count ? `median · 95% within ${span(pl.duration.p95)}` : "none finished yet"}
                 />
                 <Stat
                   label="Waiting for a runner"

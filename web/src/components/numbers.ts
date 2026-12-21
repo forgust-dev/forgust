@@ -23,9 +23,9 @@ export function day(d: string): string {
   return new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/** A share in percent, one decimal: "84.4 %"; of nothing: "–". */
+/** A share in percent, one decimal: "84.4%"; of nothing: "–". */
 export function percent(n?: number | null, of = 100): string {
-  return n == null || of <= 0 ? "–" : `${Math.round((n / of) * 1000) / 10} %`;
+  return n == null || of <= 0 ? "–" : `${Math.round((n / of) * 1000) / 10}%`;
 }
 
 /** A change in percentage points: "+1.2 pts", "−0.4 pts", "no change". */

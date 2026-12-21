@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, timeAgo, type S } from "../../../api/client";
-import { AS_TYPED, CopyField, Section, ErrorBox, Field, Q, ListHead } from "../../../components/ui";
+import { AS_TYPED, Commands, Section, ErrorBox, Field, FieldGroup, Q, ListHead } from "../../../components/ui";
 import { RunnersPanel } from "./Runners";
 import { EmptyRow, ListSection, SettingSwitch } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
@@ -292,7 +292,16 @@ export function CiSettings({ ctx }: { ctx: Ctx }) {
       </RunnersPanel>
       <VariablesPanel base={`/projects/${ctx.p.id}`} />
       <ProtectedEnvironments ctx={ctx} />
-      <Section id="pages" title="Pages" description="A static site built by CI: a job of the default branch with pages: true publishes the public/ folder of its artifacts (pages: { publish: dir } another one).">
+      <Section
+        id="pages"
+        title="Pages"
+        description={
+          <>
+            A static site built by CI: a job of the default branch with <code>pages: true</code> publishes the <code>public/</code> folder of its artifacts (
+            <code>{"pages: { publish: dir }"}</code> another one).
+          </>
+        }
+      >
         <PagesSite ctx={ctx} />
       </Section>
       <CoverageBadge ctx={ctx} />
@@ -310,16 +319,22 @@ function CoverageBadge({ ctx }: { ctx: Ctx }) {
     <Section
       id="coverage-badge"
       title="Coverage badge"
-      description="For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the coverage keyword (or one job's, with ?job=<name>)."
+      description={
+        <>
+          For a README: a branch&apos;s coverage in its latest successful pipeline, the average of what its jobs read from their logs with the <code>coverage</code> keyword
+          (or one job&apos;s, with <code>?job=&lt;name&gt;</code>).
+        </>
+      }
     >
+      {/* whole, in a box with Copy: an address cut in a field could not be checked */}
       <div className="stack">
         <img src={image} alt={`Coverage of ${branch}`} height={20} style={{ alignSelf: "flex-start" }} />
-        <Field label="Image">
-          <CopyField value={image} />
-        </Field>
-        <Field label="Markdown">
-          <CopyField value={`[![coverage](${image})](${site}/-/pipelines)`} />
-        </Field>
+        <FieldGroup label="Image">
+          <Commands text={image} />
+        </FieldGroup>
+        <FieldGroup label="Markdown">
+          <Commands text={`[![coverage](${image})](${site}/-/pipelines)`} />
+        </FieldGroup>
       </div>
     </Section>
   );

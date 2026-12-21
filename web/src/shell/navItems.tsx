@@ -68,6 +68,9 @@ export type Item = {
   children?: Item[];
   unlisted?: Item[];
   title?: string;
+  /** the group a project is in, said in grey after its name where the list has another of
+   *  the same name (`sayOwners`) */
+  owner?: string;
   prefetch?: PrefetchTarget;
   words?: string;
   /** the heading it sits under in the menu (the admin area's) */
