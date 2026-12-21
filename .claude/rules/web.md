@@ -43,6 +43,7 @@ paths:
 - What a section has to decide is a hook in `pages/project/decisions.tsx` returning a `Decision` (a deployment to start or run again, findings to triage, a tag to release): its page draws it with `DecisionCard`, the project's Overview the most pressing one so and the others as `DecisionRow`s, so both say the same thing and offer the same action
 - A settings page is sections (`components/settings.tsx`): a title and one sentence on the left, settings on the right; each section's id is listed in `pages/project/settingsPages.ts` (`SETTINGS_SECTIONS`)
 - The admin area's settings pages are sections too (`pages/AdminSettings.tsx`): the server takes a page's settings whole, so a section sends its own fields merged into the last answer, one save after the other (`usePartSave`)
+- On a phone an admin table is a card of rows: its first column across, then each value after its column's name (`.table.phone-rows`, a `data-label` on each cell)
 - A multi-field form has one Save (`SaveRow`, `useSaved`); a single switch saves on flip (`SettingSwitch`) and asks first if turning it off undoes something; a feature's options show once its switch is on
 - A list shows what is there first, or one `EmptyRow`; its button opens its form in a window (`ListSection`); a field is as wide as what it holds (440 px, 160 for a number)
 - A rule says in words what it allows ("Maintainers can push and merge · no force push")
@@ -102,6 +103,7 @@ paths:
 - Several jobs on one clock are `JobsClock` (`ci/Timeline.tsx`: a pipeline's Timeline tab, `?view=timeline`; Analytics' critical path), a row each: those that made it last in the strong tone, tied to the one each waited for; a long while when nothing ran is cut short, and said
 - Numbers over time are `ColumnChart` and `LineChart` (`components/charts.tsx`, drawn by Recharts, never its own tooltip or legend): a series in the tone of what it counts, columns side by side or `stacked` when they are the parts of a whole (pipelines by outcome), round values on the axis, a step's values in one tip (hover, tap, arrow keys), weeks named "Week of …" (`per="week"`); no chart moves
 - Recharts is about 450 kB: only pages loaded on their own (`chunk`) import `components/charts.tsx`; a page of the main bundle loads it with `chunk` and waits for it with its data (`useChunk`, the Overview's Activity); `components/numbers.ts` writes durations, days and percentages without it
+- A number with a unit says it in its name, in parentheses ("Idle timeout (minutes)"); a percentage is written "84%" (`percent`, `components/numbers.ts`)
 
 # Checking
 - Check new UI in light and dark, at desktop width and at 390 px
