@@ -2,7 +2,8 @@
 //!
 //! `fixture` writes a fixture repo, `issues` opens N issues in a project, `refs` adds
 //! N refs to a project's repo on disk (the 1M-ref fixture), `run` measures the targets under the single
-//! and concurrent profiles and compares p95 against a stored baseline.
+//! and concurrent profiles and compares p95 against a stored baseline, `runners` times
+//! pipelines of a few typical shapes on the Forgust runner (`runners.rs`).
 //!
 //! HTTP timings are measured by this client over loopback, a close proxy for the
 //! server-side span timings the ADR names. Numbers from a non-dedicated machine are
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
+
+mod runners;
 
 #[derive(Parser)]
 #[command(name = "forgust-bench")]
@@ -61,6 +64,8 @@ enum Cmd {
     },
     /// Measure the ADR-0008 targets.
     Run(Box<RunArgs>),
+    /// Pipelines of a few typical shapes on the Forgust runner, cold and warm.
+    Runners(Box<runners::RunnersArgs>),
 }
 
 #[derive(Parser)]
@@ -146,8 +151,14 @@ fn pct(sorted: &[f64], p: f64) -> f64 {
     sorted[i.min(sorted.len() - 1)]
 }
 
-fn summarize(name: &str, profile: &str, mut ms: Vec<f64>, first: Option<f64>, target: Option<f64>) -> Measurement {
-    ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+/// `v` in increasing order, for [`pct`].
+fn sorted(mut v: Vec<f64>) -> Vec<f64> {
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+fn summarize(name: &str, profile: &str, ms: Vec<f64>, first: Option<f64>, target: Option<f64>) -> Measurement {
+    let ms = sorted(ms);
     Measurement {
         name: name.into(),
         profile: profile.into(),
@@ -161,17 +172,23 @@ fn summarize(name: &str, profile: &str, mut ms: Vec<f64>, first: Option<f64>, ta
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "Bench")
-        .env("GIT_AUTHOR_EMAIL", "bench@example.com")
-        .env("GIT_COMMITTER_NAME", "Bench")
-        .env("GIT_COMMITTER_EMAIL", "bench@example.com")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()?;
+    output(
+        Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Bench")
+            .env("GIT_AUTHOR_EMAIL", "bench@example.com")
+            .env("GIT_COMMITTER_NAME", "Bench")
+            .env("GIT_COMMITTER_EMAIL", "bench@example.com")
+            .env("GIT_TERMINAL_PROMPT", "0"),
+    )
+}
+
+/// Run `cmd`: its trimmed stdout, or an error with its stderr.
+fn output(cmd: &mut Command) -> Result<String> {
+    let out = cmd.output()?;
     if !out.status.success() {
-        bail!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        bail!("{:?} {:?}: {}", cmd.get_program(), cmd.get_args().collect::<Vec<_>>(), String::from_utf8_lossy(&out.stderr));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -578,5 +595,6 @@ async fn main() -> Result<()> {
         Cmd::Refs { repo, count, prefix } => many_refs(&repo, count, &prefix),
         Cmd::Issues { url, token, project, count } => seed_issues(&url, &token, &project, count).await,
         Cmd::Run(a) => run(*a).await,
+        Cmd::Runners(a) => runners::run(*a).await,
     }
 }
