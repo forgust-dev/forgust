@@ -11931,12 +11931,24 @@
         "type": "object",
         "required": [
           "title",
-          "due_date"
+          "due_date",
+          "left",
+          "done"
         ],
         "properties": {
+          "done": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its issues closed and merge requests merged."
+          },
           "due_date": {
             "type": "string",
             "format": "date"
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its issues and merge requests still open (of those the viewer may see)."
           },
           "title": {
             "type": "string"
@@ -23027,7 +23039,7 @@
             "items": {
               "$ref": "#/components/schemas/AttentionMilestone"
             },
-            "description": "The active milestones with a due date, the soonest first: the reader picks the one due\nnext in their own days (the web app's `nextDue`), so its note and the date agree."
+            "description": "The active milestones with a due date, the soonest first: the reader picks the one due\nfirst in their own days (the web app's `nextDue`), so its note and the date agree; one with\nnothing left in it can be closed rather than be late."
           },
           "production": {
             "oneOf": [

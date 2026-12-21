@@ -6768,8 +6768,18 @@ export interface components {
             high: number;
         };
         AttentionMilestone: {
+            /**
+             * Format: int64
+             * @description Its issues closed and merge requests merged.
+             */
+            done: number;
             /** Format: date */
             due_date: string;
+            /**
+             * Format: int64
+             * @description Its issues and merge requests still open (of those the viewer may see).
+             */
+            left: number;
             title: string;
         };
         AuditCatalogue: {
@@ -10559,7 +10569,8 @@ export interface components {
             findings?: components["schemas"]["AttentionFindings"] | null;
             /**
              * @description The active milestones with a due date, the soonest first: the reader picks the one due
-             *     next in their own days (the web app's `nextDue`), so its note and the date agree.
+             *     first in their own days (the web app's `nextDue`), so its note and the date agree; one with
+             *     nothing left in it can be closed rather than be late.
              */
             milestones: components["schemas"]["AttentionMilestone"][];
             production?: components["schemas"]["AttentionEnvironment"] | null;

@@ -28,7 +28,7 @@ import {
   User,
 } from "lucide-react";
 import { api, filesLink, qs, type S } from "../api/client";
-import { daysUntil, nextDue } from "../dates";
+import { closable, daysUntil, nextDue } from "../dates";
 import { useSession, wasSignedIn } from "../session";
 import { useToast } from "./toast";
 import { usePref, useTheme } from "./theme";
@@ -584,10 +584,12 @@ function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections: Item[
   if (a?.production) note(`${web}/-/environments`, a.production.status === "failed" ? { text: `${a.production.name} failed`, tone: "danger" } : { text: `${a.production.name} waits`, tone: "warn" });
   const c = a?.findings;
   if (c && c.critical + c.high > 0) note(`${web}/-/security`, { text: [c.critical > 0 && `${c.critical} critical`, c.high > 0 && `${c.high} high`].filter(Boolean).join(" · ") });
-  // the next milestone due: once it is two weeks away, or late
-  const next = nextDue(a?.milestones ?? []);
+  // the milestone due first with work left: once it is two weeks away, or late; one with
+  // nothing left can be closed
+  const next = nextDue(a?.milestones ?? [], (m) => m.left);
   const days = next ? daysUntil(next.due_date) : Infinity;
-  if (next && days < 0) note(`${web}/-/milestones`, { text: `${next.title} is late`, tone: "warn" });
+  if (next && closable(next.due_date, next.left, next.done)) note(`${web}/-/milestones`, { text: `${next.title} can be closed` });
+  else if (next && days < 0) note(`${web}/-/milestones`, { text: `${next.title} is late`, tone: "warn" });
   else if (next && days <= 14) note(`${web}/-/milestones`, { text: `${next.title} ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}` });
   if (a && a.assigned_issues > 0) note(`${web}/-/issues`, { text: `${a.assigned_issues} assigned to you` });
   if (a && a.review_requests > 0) note(`${web}/-/merge_requests`, { text: `${a.review_requests} to review`, tone: "warn" });

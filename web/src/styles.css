@@ -11115,6 +11115,13 @@ span.ide-deleted {
 .ms-row .ms-progress {
   width: 220px;
 }
+/* the percentage in a column of one width: every row's bar ends at the same place */
+.ms-pct {
+  flex: none;
+  width: 7.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 640px) {
   .ms-row .ms-progress {
     display: none;
