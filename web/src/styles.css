@@ -6643,6 +6643,10 @@ button.time-part:hover {
   .all-clear {
     flex-wrap: wrap;
   }
+  /* the words take the line beside the check, the link goes under them */
+  .all-clear > .grow {
+    flex-basis: calc(100% - 42px);
+  }
   .all-clear > .link-btn {
     margin-left: 42px;
   }
@@ -6733,6 +6737,15 @@ button.time-part:hover {
     width: 28px;
     height: 28px;
     font-size: 13px;
+  }
+  /* its facts on two lines, its age whole at the right, rather than on three lines */
+  .project-card-foot {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .project-card-foot > :last-child {
+    margin-left: auto;
+    white-space: nowrap;
   }
 }
 /* the admin overview: CI in the middle, the instance's numbers beside it, as the
@@ -9153,6 +9166,22 @@ a.row-title:hover,
   color: var(--text-muted);
   font-weight: 400;
 }
+/* where its address has no room, its path ends in "…", not its name: the name does not shrink
+   (by a fraction of a pixel it would end in "…" too), only a name longer than the row does */
+.project-row .row-title > a:has(> .name) {
+  display: inline-flex;
+}
+.project-row .row-title > a > .ns {
+  min-width: 1.2em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-row .row-title > a > .name {
+  flex-shrink: 0;
+  max-width: calc(100% - 1.2em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .row-desc {
   margin-top: 2px;
   color: var(--text-muted);
@@ -9731,6 +9760,14 @@ a.label-chip:hover {
   color: var(--text-muted);
   font-size: 12.5px;
 }
+/* on a phone an issue's or a merge request's title says all of itself, on more lines: the faces
+   and comments beside it leave it too little room for one */
+@media (max-width: 600px) {
+  .item:is(.issue-row, .mr-row) .row-title .ellipsis {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .toolbar-end {
   display: flex;
   align-items: center;
@@ -9832,6 +9869,24 @@ a.label-chip:hover {
     width: auto;
   }
   .label-row-counts {
+    display: none;
+  }
+}
+/* on a phone a label's description goes under it, the whole width; its buttons stay beside it */
+@media (max-width: 600px) {
+  .label-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .label-row > .label-row-name {
+    margin-right: auto;
+  }
+  .label-row > .grow {
+    order: 1;
+    flex-basis: 100%;
+    white-space: normal;
+  }
+  .label-row > .grow:empty {
     display: none;
   }
 }
