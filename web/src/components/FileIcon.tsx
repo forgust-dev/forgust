@@ -37,6 +37,11 @@ function group(table: Record<string, Look>, icon: ComponentType<LucideProps>, to
 }
 
 /** By extension, lower case, without the dot. */
+/** The pictures a browser draws (SVG apart: it is text, and diffs as text). */
+const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico"];
+/** A file a browser draws as a picture, by its name. */
+export const isImageName = (name: string) => IMAGE_EXTS.includes(name.slice(name.lastIndexOf(".") + 1).toLowerCase());
+
 const BY_EXT: Record<string, Look> = {};
 group(BY_EXT, FileCode, "orange", "rs swift zig ml svelte astro html htm xml");
 group(BY_EXT, FileCode, "blue", "ts tsx mts cts py c lua css less nix");
@@ -59,7 +64,7 @@ group(BY_EXT, FileSpreadsheet, "green", "csv tsv xlsx ods");
 group(BY_EXT, FileChartColumn, "orange", "ipynb");
 group(BY_EXT, Database, "pink", "sql");
 group(BY_EXT, Database, "blue", "sqlite db");
-group(BY_EXT, FileImage, "purple", "png jpg jpeg gif webp avif bmp ico");
+group(BY_EXT, FileImage, "purple", IMAGE_EXTS.join(" "));
 group(BY_EXT, FileImage, "orange", "svg");
 group(BY_EXT, FileVideoCamera, "pink", "mp4 webm mov mkv");
 group(BY_EXT, FileHeadphone, "pink", "mp3 wav ogg flac");

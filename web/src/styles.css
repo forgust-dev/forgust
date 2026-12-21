@@ -4509,6 +4509,40 @@ kbd {
   height: 100%;
   padding: 10px 12px;
 }
+/* an image the diff changes: before and after, each on a checkerboard so a transparent one shows */
+.diff-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 16px 12px;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+.diff-images figure {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+.diff-images img {
+  max-width: 100%;
+  max-height: 480px;
+  border: 1px solid var(--border);
+  background: repeating-conic-gradient(var(--bg-subtle) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+}
+.diff-images .del img {
+  border-color: var(--danger);
+}
+.diff-images .add img {
+  border-color: var(--ok);
+}
+.diff-images figcaption {
+  color: var(--text-muted);
+  font-size: 12px;
+}
 .diff-end {
   height: 6px;
   border: 1px solid var(--border);

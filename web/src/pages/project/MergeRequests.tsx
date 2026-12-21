@@ -345,7 +345,7 @@ function ChangesPreview({ ctx, from, to }: { ctx: Ctx; from: string; to: string 
           ) : (
             <div className="stack">
               <CommitList ctx={ctx} list={c.commits} />
-              <PagedDiff url={(offset) => `${ctx.base}/compare${qs({ from, to, offset })}`} pick={(v) => (v as S["CompareResponse"]).diff} />
+              <PagedDiff web={ctx.web} url={(offset) => `${ctx.base}/compare${qs({ from, to, offset })}`} pick={(v) => (v as S["CompareResponse"]).diff} />
             </div>
           )
         }
@@ -1720,7 +1720,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
           </div>
         </details>
       )}
-      <PagedDiff url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} says={says} hold={waiting} />
+      <PagedDiff web={ctx.web} url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} says={says} hold={waiting} />
     </div>
   );
 }

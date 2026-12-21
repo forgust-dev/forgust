@@ -438,7 +438,7 @@ export function Compare({ ctx, spec }: { ctx: Ctx; spec: string }) {
                   )}
                 </div>
                 <CommitList ctx={ctx} list={c.commits} />
-                <PagedDiff url={(offset) => `${ctx.base}/compare${qs({ from: from0, to: to0, offset })}`} pick={(v) => (v as S["CompareResponse"]).diff} />
+                <PagedDiff web={ctx.web} url={(offset) => `${ctx.base}/compare${qs({ from: from0, to: to0, offset })}`} pick={(v) => (v as S["CompareResponse"]).diff} />
               </div>
             )
           }
