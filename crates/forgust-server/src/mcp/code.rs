@@ -577,6 +577,8 @@ mod tests {
         ("DELETE", "/api/v1/admin/backups/{name}"),
         ("PUT", "/api/v1/admin/banner"),
         ("POST", "/api/v1/admin/health/email"),
+        ("POST", "/api/v1/admin/jobs/failed/drop"),
+        ("POST", "/api/v1/admin/jobs/failed/retry"),
         ("DELETE", "/api/v1/admin/jobs/{job_id}"),
         ("POST", "/api/v1/admin/jobs/{job_id}/retry"),
         ("PUT", "/api/v1/admin/namespaces/{id}/quota"),
