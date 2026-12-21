@@ -12,7 +12,7 @@ import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker } from "../..
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
-import { Timeline, systemEvent, type LogEntry } from "../../components/timeline";
+import { Timeline, mergeRuns, systemEvent, type LogEntry } from "../../components/timeline";
 import type { Ctx } from "./Project";
 import { DueDateFact, MilestoneFact, day, overdue, useMilestones } from "./Milestones";
 import { ReactionBar } from "../../components/Reactions";
@@ -457,9 +457,10 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
       setError(err);
     }
   };
-  const entries: LogEntry[] = notes.map((n) => {
+  // one person's changes within a minute: a line for each list they changed (mergeRuns)
+  const entries: LogEntry[] = mergeRuns(notes).map((n) => {
     if (n.system) {
-      const ev = systemEvent(n.body);
+      const ev = systemEvent(n.body, "issue");
       return {
         at: n.created_at,
         key: `n${n.id}`,

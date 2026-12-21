@@ -32,7 +32,7 @@ import { useBranches } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
 import { readinessChecks, readinessScore } from "../../components/readiness";
-import { Timeline, systemEvent, type LogEntry } from "../../components/timeline";
+import { Timeline, mergeRuns, systemEvent, type LogEntry } from "../../components/timeline";
 import { BlockFaces, ChipName } from "./blockMark";
 import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
 import { SmartLine, StillRead } from "./MrSmartLine";
@@ -1307,7 +1307,8 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
   };
 
   const entries: LogEntry[] = [];
-  for (const n of roots) {
+  // one person's changes within a minute: a line for each list they changed (mergeRuns)
+  for (const n of mergeRuns(roots)) {
     const who = <strong>{n.author_username ? <UserLink username={n.author_username} /> : "Forgust"}</strong>;
     if (n.system) {
       if (filter === "comments") continue;

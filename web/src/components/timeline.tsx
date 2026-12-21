@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Check, Dot, FileWarning, GitCommitHorizontal, GitMerge, Milestone, RotateCcw, Tag, X } from "lucide-react";
+import { CalendarClock, Check, CircleCheck, Dot, FileWarning, GitCommitHorizontal, GitMerge, Link2, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
 
 /** A time of day, on 24 hours. */
 export const hhmm = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -14,17 +14,125 @@ export function dayLabel(at: string) {
   return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
-/** The icon of a system note (what Forgust writes of a merge request or an issue), and its tone. */
-export function systemEvent(body: string): { icon: ReactNode; tone: string } {
+/** The icon of a system note (what Forgust writes of a merge request or an issue), and its tone:
+ *  a closed issue is done, grey and ticked as its state, a closed merge request is dropped. */
+export function systemEvent(body: string, of: "issue" | "merge request" = "merge request"): { icon: ReactNode; tone: string } {
   if (body.startsWith("merged")) return { icon: <GitMerge size={12} />, tone: "merged" };
   if (body === "approved") return { icon: <Check size={12} />, tone: "ok-solid" };
   if (body.startsWith("added version")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
-  if (body === "closed") return { icon: <X size={12} />, tone: "bad" };
+  if (body === "closed") return of === "issue" ? { icon: <CircleCheck size={12} />, tone: "" } : { icon: <X size={12} />, tone: "bad" };
+  if (body.startsWith("assigned")) return { icon: <UserPlus size={12} />, tone: "" };
+  if (body.startsWith("unassigned")) return { icon: <UserMinus size={12} />, tone: "" };
+  if (body.startsWith("changed due date") || body === "removed due date") return { icon: <CalendarClock size={12} />, tone: "" };
+  if (body.startsWith("mentioned in")) return { icon: <Link2 size={12} />, tone: "" };
   if (body === "reopened") return { icon: <RotateCcw size={12} />, tone: "" };
   if (body.startsWith("added ~") || body.startsWith("removed ~")) return { icon: <Tag size={12} />, tone: "" };
   if (body.startsWith("changed milestone") || body.startsWith("removed milestone")) return { icon: <Milestone size={12} />, tone: "" };
   if (body === "requested changes") return { icon: <FileWarning size={12} />, tone: "bad" };
   return { icon: <Dot size={12} />, tone: "" };
+}
+
+type Note = { system: boolean; body: string; created_at: string; author_username?: string | null };
+
+/** What a system note adds to a list and takes from it, in the server's words: "assigned to @a and
+ *  unassigned @b" (services/people.rs), "added ~"a" and removed ~"b"" (services/issues.rs). */
+type SetKind = { on: string; off: string; items: (s: string) => string[]; join: (xs: string[]) => string; back: (xs: string) => string };
+const people = (s: string) => s.match(/@[\w.-]*\w/g) ?? [];
+const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const SET_KINDS: Record<string, SetKind> = {
+  assignees: { on: "assigned to", off: "unassigned", items: people, join: listed, back: (xs) => `assigned and unassigned ${xs}` },
+  reviewers: { on: "requested review from", off: "removed review request for", items: people, join: listed, back: (xs) => `requested review from ${xs} and took it back` },
+  labels: { on: "added", off: "removed", items: (s) => s.match(/~"[^"]+"/g) ?? [], join: (xs) => xs.join(" "), back: (xs) => `added and removed ${xs}` },
+};
+
+function setChange(body: string): { kind: string; on: string[]; off: string[] } | null {
+  for (const [kind, k] of Object.entries(SET_KINDS)) {
+    let on = "";
+    let off = "";
+    if (body.startsWith(`${k.on} `)) {
+      const parts = body.slice(k.on.length + 1).split(` and ${k.off} `);
+      on = parts[0] ?? "";
+      off = parts[1] ?? "";
+    } else if (body.startsWith(`${k.off} `)) off = body.slice(k.off.length + 1);
+    else continue;
+    const change = { kind, on: k.items(on), off: k.items(off) };
+    if (change.on.length + change.off.length > 0) return change;
+  }
+  return null;
+}
+
+/** A note of what holds one value, the last one set counting: the milestone, the due date. */
+const lastWins = (body: string) => /^(?:changed|removed) (milestone|due date)\b/.exec(body)?.[1] ?? null;
+
+/** Several changes of one list in a row, in the end: who was added and stayed, who was taken off
+ *  and stayed off (added then taken off is no change); back where it was, what was touched. */
+function netBody(kind: string, changes: { on: string[]; off: string[] }[]) {
+  const k = SET_KINDS[kind];
+  const first = new Map<string, boolean>();
+  const last = new Map<string, boolean>();
+  for (const c of changes)
+    for (const [xs, isOn] of [
+      [c.on, true],
+      [c.off, false],
+    ] as const)
+      for (const x of xs) {
+        if (!first.has(x)) first.set(x, isOn);
+        last.set(x, isOn);
+      }
+  const on = [...last].filter(([x, v]) => v && first.get(x)).map(([x]) => x);
+  const off = [...last].filter(([x, v]) => !v && !first.get(x)).map(([x]) => x);
+  if (on.length && off.length) return `${k.on} ${k.join(on)} and ${k.off} ${k.join(off)}`;
+  if (on.length) return `${k.on} ${k.join(on)}`;
+  if (off.length) return `${k.off} ${k.join(off)}`;
+  return k.back(k.join([...last.keys()]));
+}
+
+/**
+ * One person's changes within a minute, in a row: one line for each list they changed (assignees,
+ * reviewers, labels) with what changed in the end, at the place of the first; the last milestone and
+ * due date they set; the rest as it is. A picker that saves on each click writes a note each.
+ */
+export function mergeRuns<T extends Note>(notes: T[]): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < notes.length; ) {
+    const head = notes[i];
+    let j = i + 1;
+    if (head.system) {
+      const t0 = Date.parse(head.created_at);
+      while (j < notes.length && notes[j].system && notes[j].author_username === head.author_username && Date.parse(notes[j].created_at) - t0 <= 60_000) j++;
+    }
+    out.push(...mergeRun(notes.slice(i, j)));
+    i = j;
+  }
+  return out;
+}
+
+function mergeRun<T extends Note>(run: T[]): T[] {
+  if (run.length < 2) return run;
+  const sets = new Map<string, { at: number; changes: { on: string[]; off: string[] }[] }>();
+  const lasts = new Map<string, number>();
+  const changes = run.map((n) => setChange(n.body));
+  run.forEach((n, i) => {
+    const c = changes[i];
+    if (c) {
+      const s = sets.get(c.kind) ?? { at: i, changes: [] };
+      s.changes.push(c);
+      sets.set(c.kind, s);
+    } else {
+      const k = lastWins(n.body);
+      if (k) lasts.set(k, i);
+    }
+  });
+  return run.flatMap((n, i) => {
+    const c = changes[i];
+    if (c) {
+      const s = sets.get(c.kind)!;
+      if (s.at !== i) return [];
+      return s.changes.length === 1 ? [n] : [{ ...n, body: netBody(c.kind, s.changes) }];
+    }
+    const k = lastWins(n.body);
+    return k && lasts.get(k) !== i ? [] : [n];
+  });
 }
 
 export type LogEntry = { at: string; key: string; icon: ReactNode; tone?: string; boxed?: boolean; body: ReactNode };
