@@ -799,13 +799,16 @@ function Sidebar({
       ...(user.is_admin ? [{ to: "/admin", label: "Admin area", icon: <Shield size={16} />, match: /^\/admin(\/|$)/ }] : []),
     ];
   }
-  // the project's own management (Members, Settings) at the bottom of its menu
-  const low = nav.kind === "project" && !open ? items.filter((it) => it.bottom) : [];
-  const high = low.length ? items.filter((it) => !it.bottom) : items;
+  // the project's own management (Analytics, Members, Settings) at the bottom of its menu, and
+  // of a section's too: a click away from any page of the project (the open one's pages are
+  // the menu itself)
+  const low = nav.kind === "project" ? sections.filter((it) => it.bottom && it.label !== open?.label) : [];
+  const high = nav.kind === "project" && !open ? items.filter((it) => !it.bottom) : items;
 
-  const link = (it: Item) => {
+  // `top`: one of the project's sections (its menu's, or the bottom of a section's)
+  const link = (it: Item, top = !open) => {
     // a section with pages of its own: its first one, and its pages in the menu
-    const deeper = nav.kind === "project" && !open && hasSubMenu(it);
+    const deeper = nav.kind === "project" && top && hasSubMenu(it);
     const choose = (e: React.MouseEvent) => {
       // opened in another tab (a modified click): this one's menu stays
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -818,7 +821,7 @@ function Sidebar({
       // the drawer stays open on its pages
       if (mobileOpen) openMobile(it.to !== pathname);
     };
-    const note = nav.kind !== "project" ? undefined : open ? notes[it.to] : sectionNote(it, notes);
+    const note = nav.kind !== "project" ? undefined : top ? sectionNote(it, notes) : notes[it.to];
     return <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={deeper ? choose : closeMobile} note={note} />;
   };
   const backLink =
@@ -865,10 +868,10 @@ function Sidebar({
               .map((run) =>
                 run.label ? (
                   <SideGroup key={run.label} label={run.label}>
-                    {run.items.map(link)}
+                    {run.items.map((it) => link(it))}
                   </SideGroup>
                 ) : (
-                  run.items.map(link)
+                  run.items.map((it) => link(it))
                 ),
               )}
             {recents.length > 0 && (
@@ -892,7 +895,7 @@ function Sidebar({
             {low.length > 0 && (
               <>
                 <span className="side-push" aria-hidden="true" />
-                <div className="side-bottom">{low.map(link)}</div>
+                <div className="side-bottom">{low.map((it) => link(it, true))}</div>
               </>
             )}
           </nav>
