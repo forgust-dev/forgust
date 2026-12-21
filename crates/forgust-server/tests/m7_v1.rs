@@ -1089,13 +1089,18 @@ async fn project_attention(pool: sqlx::PgPool) {
         .execute(db)
         .await
         .unwrap();
-    // three dated milestones, listed soonest first (the reader picks the next in their own days);
-    // an issue for dave; dave asked to review
+    // three dated milestones, listed soonest first (the reader picks the next in their own days),
+    // with what is left in each; an issue for dave, in the late one; dave asked to review
     let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();
     owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v2.0", "due_date": day(40) })).await;
     owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v1.1", "due_date": day(3) })).await;
-    owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v0.9", "due_date": day(-200) })).await;
-    owner.ok_post(&format!("/api/v1/projects/{proj}/issues"), json!({ "title": "Fix it", "assignee_ids": [dave] })).await;
+    let late = owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v0.9", "due_date": day(-200) })).await;
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{proj}/issues"),
+            json!({ "title": "Fix it", "assignee_ids": [dave], "milestone_id": late["id"] }),
+        )
+        .await;
     push_branch(&srv, &work, "feat", "feat.txt").await;
     let mrs = format!("/api/v1/projects/{proj}/merge_requests");
     let mr =
@@ -1113,7 +1118,8 @@ async fn project_attention(pool: sqlx::PgPool) {
         a["milestones"].as_array().unwrap().iter().map(|m| m["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
     };
     assert_eq!(titles(&a), ["v0.9", "v1.1", "v2.0"]);
-    assert_eq!(a["milestones"][1], json!({ "title": "v1.1", "due_date": day(3) }));
+    assert_eq!(a["milestones"][1], json!({ "title": "v1.1", "due_date": day(3), "left": 0, "done": 0 }));
+    assert_eq!((&a["milestones"][0]["left"], &a["milestones"][0]["done"]), (&json!(1), &json!(0)));
     assert_eq!((&a["assigned_issues"], &a["review_requests"]), (&json!(1), &json!(1)));
     assert_eq!(a["failed_schedules"], json!(["Nightly"]));
     // the owner: the same, without dave's own work

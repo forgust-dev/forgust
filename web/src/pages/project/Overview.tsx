@@ -48,7 +48,7 @@ import { Ask, brokenNow, whatFailed, whyFailed, type Broken } from "./broken";
 import { blockTitle, blockTo } from "./blocks";
 import { CloneMenu, ReadmeCard, useRootEntries, useRootReadme } from "./Code";
 import { daysUntil } from "../../dates";
-import { nextMilestone, progressOf, useMilestones } from "./Milestones";
+import { canClose, nextMilestone, progressOf, useMilestones } from "./Milestones";
 import { RecentBranchBanner } from "./MrStack";
 import { PartRows, mainParts, partsToShow, useBlocksNow, type BlocksNow } from "./parts";
 import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
@@ -1108,11 +1108,14 @@ function WhereItIs({
                 <strong>{milestone.title}</strong>
               </Link>
               <span title={progress.title}>
-                {progress.done} of {progress.total} done{milestone.due_date && <> · {dueText(milestone.due_date)}</>}
+                {progress.total > 0 ? `${progress.done} of ${progress.total} done` : "Nothing in it yet"}
+                {canClose(milestone) ? " · can be closed" : milestone.due_date && <> · {dueText(milestone.due_date)}</>}
               </span>
-              <div className="ms-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${milestone.title} progress`}>
-                <span style={{ width: `${pct}%` }} />
-              </div>
+              {progress.total > 0 && (
+                <div className="ms-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${milestone.title} progress`}>
+                  <span style={{ width: `${pct}%` }} />
+                </div>
+              )}
             </div>
           </li>
         )}

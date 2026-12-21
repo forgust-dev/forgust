@@ -26,7 +26,8 @@ pub struct ProjectAttention {
     /// Open critical and high findings on the default branch (Developers and above).
     pub findings: Option<AttentionFindings>,
     /// The active milestones with a due date, the soonest first: the reader picks the one due
-    /// next in their own days (the web app's `nextDue`), so its note and the date agree.
+    /// first in their own days (the web app's `nextDue`), so its note and the date agree; one with
+    /// nothing left in it can be closed rather than be late.
     pub milestones: Vec<AttentionMilestone>,
     /// Open issues assigned to the viewer (none signed out).
     pub assigned_issues: i64,
@@ -63,6 +64,10 @@ pub struct AttentionFindings {
 pub struct AttentionMilestone {
     pub title: String,
     pub due_date: NaiveDate,
+    /// Its issues and merge requests still open (of those the viewer may see).
+    pub left: i64,
+    /// Its issues closed and merge requests merged.
+    pub done: i64,
 }
 
 /// What needs attention in a project now, for its menu and its Overview's For you: the default
@@ -115,7 +120,16 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
     let milestones = async {
         let list = forgust_db::milestones::list(&state.db, p.id, "active", "", v.search_viewer()).await?;
         Ok::<_, ApiError>(
-            list.into_iter().filter_map(|m| m.due_date.map(|due_date| AttentionMilestone { title: m.title, due_date })).collect(),
+            list.into_iter()
+                .filter_map(|m| {
+                    m.due_date.map(|due_date| AttentionMilestone {
+                        left: m.open_issues + m.open_merge_requests,
+                        done: m.closed_issues + m.merged_merge_requests,
+                        title: m.title,
+                        due_date,
+                    })
+                })
+                .collect(),
         )
     };
     let assigned_issues = async {

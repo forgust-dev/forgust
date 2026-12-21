@@ -14,11 +14,18 @@ export function daysUntil(d: string) {
 }
 
 /**
- * Of a list of milestones, the one due next: the nearest still to come, or when all are past due
- * the latest of them, not a long forgotten one. None without dates. The menu's note and the
- * Overview both pick with it.
+ * Of a list of open milestones, the one due first that still has work in it (`left`), late ones
+ * too: a late milestone never hides behind the next; when none has work left, the one due first
+ * (it can be closed). None without dates. The menu's note, the Milestones page and the Overview
+ * all pick with it.
  */
-export function nextDue<T extends { due_date?: string | null }>(list: T[]): T | undefined {
+export function nextDue<T extends { due_date?: string | null }>(list: T[], left: (m: T) => number): T | undefined {
   const dated = list.filter((m) => m.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!));
-  return dated.find((m) => daysUntil(m.due_date!) >= 0) ?? dated.at(-1);
+  return dated.find((m) => left(m) > 0) ?? dated[0];
+}
+
+/** An open milestone with nothing left in it, and something done or its date past: it can be
+ *  closed, it is not late. */
+export function closable(due: string | null | undefined, left: number, done: number) {
+  return left === 0 && (done > 0 || (!!due && daysUntil(due) < 0));
 }
