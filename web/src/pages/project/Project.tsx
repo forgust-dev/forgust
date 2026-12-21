@@ -9,7 +9,8 @@ import { RequireUser } from "../../components/RequireUser";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive, useMapLive } from "../../shell/live";
-import { READ_WITHOUT_CODE } from "../../shell/navItems";
+import { READ_WITHOUT_CODE, seesFindings } from "../../shell/navItems";
+import { NoAccess } from "./NoAccess";
 import { Blob, FolderAside, FolderView, useResolved } from "./Code";
 import { useFilesTree } from "./filesTree";
 import { useAboutFolder } from "./folderBlock";
@@ -199,7 +200,7 @@ function ReleaseRoute({ ctx, more }: { ctx: Ctx; more: string[] }) {
   if (more.length === 0) return <Releases ctx={ctx} />;
   const edit = more.length > 1 && more[more.length - 1] === "edit";
   if (edit || (more.length === 1 && more[0] === "new")) {
-    if (!ctx.p.can_push) return <NotFound />;
+    if (!ctx.p.can_push) return <NoAccess p={ctx.p} needs="developer" />;
     return edit ? <ReleaseForm ctx={ctx} tag={more.slice(0, -1).join("/")} /> : <ReleaseForm ctx={ctx} />;
   }
   return <ReleasePage ctx={ctx} tag={more.join("/")} />;
@@ -230,8 +231,8 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
               <ArchivedBanner p={p} />
               <StorageBanner p={p} />
               {/* the Overview is everyone's: without code it says why, beside what they may read */}
-              {!p.can_read_code && !READ_WITHOUT_CODE.includes(section) ? (
-                <NoCode />
+              {!p.can_read_code && !READ_WITHOUT_CODE.includes(section) && knownSection(section) ? (
+                <NoAccess p={p} needs="reporter" />
               ) : p.empty_repo && ["tree", "blob", "commits", "merge_requests", "pipelines", "smart_view", "ide"].includes(section) ? (
                 <EmptyRepo p={p} />
               ) : (
@@ -255,16 +256,18 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                       ) : (
                         <NotFound />
                       ))}
-                    {section === "ide" && (p.can_write_repository ? <Ide ctx={ctx} refAndPath={tail || ref} /> : <NotFound />)}
-                    {(section === "edit" || section === "new" || section === "delete") && (p.can_write_repository ? <EditFile ctx={ctx} refAndPath={tail} mode={section} /> : <NotFound />)}
+                    {/* a page their role does not show: one screen, which says the role it needs (NoAccess) */}
+                    {section === "ide" && (p.can_write_repository ? <Ide ctx={ctx} refAndPath={tail || ref} /> : <NoAccess p={p} needs="developer" />)}
+                    {(section === "edit" || section === "new" || section === "delete") &&
+                      (p.can_write_repository ? <EditFile ctx={ctx} refAndPath={tail} mode={section} /> : <NoAccess p={p} needs="developer" />)}
                     {section === "commits" && <Commits ctx={ctx} refAndPath={tail || ref} />}
                     {section === "commit" && <Commit ctx={ctx} sha={tail} />}
                     {section === "branches" && <Branches ctx={ctx} />}
                     {section === "tags" && <Tags ctx={ctx} />}
                     {section === "releases" && <ReleaseRoute ctx={ctx} more={more} />}
                     {section === "container_registry" && <Registry ctx={ctx} />}
-                    {section === "security" && <SecurityPage ctx={ctx} />}
-                    {section === "audit" && (p.can_admin && more.length === 0 ? <ProjectAuditLog ctx={ctx} /> : <NotFound />)}
+                    {section === "security" && (seesFindings(p) ? <SecurityPage ctx={ctx} /> : <NoAccess p={p} needs="developer" />)}
+                    {section === "audit" && (more.length > 0 ? <NotFound /> : p.can_admin ? <ProjectAuditLog ctx={ctx} /> : <NoAccess p={p} needs="maintainer" />)}
                     {section === "compare" && <Compare ctx={ctx} spec={tail} />}
                     {section === "members" && <Members base={`/projects/${id}`} canManage={p.can_admin} kind="project" />}
                     {section === "issues" && more.length === 0 && <IssueList ctx={ctx} />}
@@ -276,21 +279,22 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     {section === "issues" && /^\d+$/.test(more[0] ?? "") && <IssuePage ctx={ctx} iid={Number(more[0])} />}
                     {section === "labels" && <LabelsPage ctx={ctx} />}
                     {section === "milestones" && more.length === 0 && <MilestonesPage ctx={ctx} />}
-                    {section === "milestones" && more[0] === "new" && (p.can_push ? <MilestoneForm ctx={ctx} /> : <NotFound />)}
-                    {section === "milestones" && /^\d+$/.test(more[0] ?? "") && more[1] === "edit" && (p.can_push ? <MilestoneForm ctx={ctx} id={Number(more[0])} /> : <NotFound />)}
+                    {section === "milestones" && more[0] === "new" && (p.can_push ? <MilestoneForm ctx={ctx} /> : <NoAccess p={p} needs="developer" />)}
+                    {section === "milestones" && /^\d+$/.test(more[0] ?? "") && more[1] === "edit" && (p.can_push ? <MilestoneForm ctx={ctx} id={Number(more[0])} /> : <NoAccess p={p} needs="developer" />)}
                     {section === "milestones" && /^\d+$/.test(more[0] ?? "") && !more[1] && <MilestonePage ctx={ctx} id={Number(more[0])} />}
                     {section === "merge_requests" && more.length === 0 && <MergeRequestList ctx={ctx} />}
-                    {section === "merge_requests" && more[0] === "new" && (p.can_push ? <NewMergeRequest ctx={ctx} /> : <NotFound />)}
+                    {section === "merge_requests" && more[0] === "new" && (p.can_push ? <NewMergeRequest ctx={ctx} /> : <NoAccess p={p} needs="developer" />)}
                     {section === "merge_requests" && /^\d+$/.test(more[0] ?? "") && (
                       <MergeRequestPage key={more[0]} ctx={ctx} iid={Number(more[0])} tab={more[1] === "commits" ? "commits" : more[1] === "diffs" ? "diffs" : "overview"} />
                     )}
-                    {section === "settings" && (canOpenSettings(p, more) ? <ProjectSettings ctx={ctx} page={more[0] ?? ""} /> : <NotFound />)}
+                    {section === "settings" &&
+                      (more.length > 1 ? <NotFound /> : canOpenSettings(p, more) ? <ProjectSettings ctx={ctx} page={more[0] ?? ""} /> : <NoAccess p={p} needs="maintainer" />)}
                     {/* one list, running a pipeline is a window over it */}
                     {section === "pipelines" && (more.length === 0 || more[0] === "new") && <PipelineList ctx={ctx} run={more[0] === "new"} />}
                     {section === "pipelines" && /^\d+$/.test(more[0] ?? "") && <PipelinePage ctx={ctx} iid={Number(more[0])} />}
                     {section === "jobs" && /^\d+$/.test(more[0] ?? "") && !more[1] && <JobPage ctx={ctx} jobId={Number(more[0])} />}
                     {section === "jobs" && /^\d+$/.test(more[0] ?? "") && more[1] === "artifacts" && <ArtifactBrowser ctx={ctx} jobId={Number(more[0])} />}
-                    {section === "pipeline_schedules" && (p.can_push ? <Schedules ctx={ctx} /> : <NotFound />)}
+                    {section === "pipeline_schedules" && (p.can_push ? <Schedules ctx={ctx} /> : <NoAccess p={p} needs="developer" />)}
                     {section === "environments" && (more.length === 0 || more[0] === "stopped") && <Environments ctx={ctx} stopped={more[0] === "stopped"} />}
                     {section === "environments" && /^\d+$/.test(more[0] ?? "") && <EnvironmentPage ctx={ctx} id={Number(more[0])} />}
                     {!knownSection(section) && <NotFound />}

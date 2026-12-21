@@ -528,14 +528,22 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                 {j.status === "pending" && (
                   <div className={j.pending_reason ? "alert warn" : "alert"}>
                     {j.pending_reason ? (
-                      <>{whyPending(j.pending_reason, j.tags)} See </>
+                      <>{whyPending(j.pending_reason, j.tags)} </>
                     ) : (
                       <>
                         Waiting for a runner{j.builtin ? <>: Forgust&apos;s own jobs run on the instance&apos;s runners</> : null}.{" "}
-                        Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in{" "}
+                        {ctx.p.can_admin && <>Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in </>}
                       </>
                     )}
-                    <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
+                    {/* the runners are in the settings: the way there for those who open them */}
+                    {ctx.p.can_admin ? (
+                      <>
+                        {j.pending_reason && "See "}
+                        <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
+                      </>
+                    ) : (
+                      "A Maintainer of the project sees to its runners."
+                    )}
                   </div>
                 )}
                 {j.artifacts.length > 0 && (

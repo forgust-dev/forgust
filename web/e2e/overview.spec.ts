@@ -76,6 +76,14 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
     await expect(g.locator(".sidebar").getByRole("link", { name: "Releases", exact: true })).toHaveCount(1);
     await expect(g.getByRole("region", { name: "For you" })).toHaveCount(0);
     await expect(g.getByRole("region", { name: "Code" })).toHaveCount(0);
+    // a page their role does not show, opened by its address: one screen, which says the role it
+    // needs, theirs, who can give it, and the way back
+    await g.goto(`${web}/-/pipelines`);
+    await expect(g.getByRole("heading", { name: "Your role does not show this page" })).toBeVisible();
+    await expect(g.getByText("You are a Guest of")).toContainText("this page is for Reporters and above");
+    await expect(g.getByText("can give you the Reporter role")).toBeVisible();
+    await expect(g.getByRole("link", { name: "Back to Home" })).toHaveAttribute("href", "/");
+    await g.goto(web);
     // a reporter reads what the project is, and has nothing to do here either
     await api("delete", `/projects/${project.id}/members/${user.id}`);
     await member("reporter");

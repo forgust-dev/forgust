@@ -184,9 +184,22 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
               {status || gitRef ? (
                 "No pipelines match."
               ) : (
+                // how to set it up, for who can: a workflow is pushed, a runner registered in the settings
                 <>
-                  No pipelines yet. Add a workflow in <code>.forgust/workflows/</code> to the repository and push, then register a runner in{" "}
-                  <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
+                  No pipelines yet.
+                  {ctx.p.can_push && (
+                    <>
+                      {" "}
+                      Add a workflow in <code>.forgust/workflows/</code> to the repository and push
+                      {ctx.p.can_admin ? (
+                        <>
+                          , then register a runner in <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
+                        </>
+                      ) : (
+                        "."
+                      )}
+                    </>
+                  )}
                 </>
               )}
             </Empty>

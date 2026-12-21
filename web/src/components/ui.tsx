@@ -140,7 +140,7 @@ export function NotFound() {
     <div className="empty">
       <h2>Not found</h2>
       <p>This page does not exist, or you do not have access to it.</p>
-      <Link to="/">Back to your dashboard</Link>
+      <Link to="/">Back to Home</Link>
     </div>
   );
 }
@@ -175,7 +175,7 @@ export class PageErrorBoundary extends Component<{ resetKey: string; children: R
       <div className="empty">
         <h2>This page could not be shown</h2>
         <p>{this.state.error instanceof Error ? this.state.error.message : String(this.state.error)}</p>
-        <Link to="/">Back to your dashboard</Link>
+        <Link to="/">Back to Home</Link>
       </div>
     );
   }
