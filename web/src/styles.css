@@ -7391,7 +7391,6 @@ button.time-part:hover {
   top: calc(var(--topbar-h) + 16px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
   max-height: calc(100vh - var(--topbar-h) - 32px);
   overflow-y: auto;
   padding: 10px 8px;
@@ -7399,19 +7398,14 @@ button.time-part:hover {
   border-radius: var(--radius-lg);
   background: var(--bg-side);
 }
-.job-list-head {
-  display: flex;
-  justify-content: space-between;
-  padding: 2px 8px 4px;
-  color: var(--text-faint);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
-}
-.job-list-head .mono {
-  letter-spacing: 0;
-  text-transform: none;
+/* a column of several jobs, apart from the jobs before and after it: the rule over the bottom of
+   the menu */
+.job-list-column.apart::before {
+  content: "";
+  display: block;
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--border);
 }
 .job-list-item {
   display: flex;
@@ -7687,6 +7681,16 @@ button.time-part:hover {
 .ft-name:hover {
   text-decoration: none;
 }
+/* the whole row opens what it names, but for a folder's arrow, which opens it in place */
+.ft-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+button.ft-toggle {
+  position: relative;
+  z-index: 1;
+}
 .ft-name svg {
   flex: none;
 }
@@ -7930,6 +7934,20 @@ button.time-part:hover {
 .files-tree .tree-name {
   flex: 0 0 calc(34% - var(--depth, 0) * 20px);
   min-width: 0;
+}
+/* the whole row opens what it names, but for a folder's arrow (in place), the last commit's
+   message (that commit) and its author's face (their name, on hover) */
+.files-tree .tree-row {
+  position: relative;
+}
+.files-tree a.tree-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.files-tree .tree-row :is(button.tree-chev, a.tree-msg, .tree-who .avatar) {
+  position: relative;
+  z-index: 1;
 }
 .tree-who {
   display: inline-flex;
@@ -9708,6 +9726,14 @@ a.label-chip:hover {
 .settings-section:has(.import-choose) {
   grid-template-columns: minmax(0, 1fr);
 }
+/* a section's title on the line of the text beside it, whatever comes first there (a project, a
+   choice, a box to tick) */
+.import-page .settings-section {
+  align-items: baseline;
+}
+.import-options label.check > span {
+  align-self: baseline;
+}
 .import-name {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -9731,8 +9757,26 @@ a.label-chip:hover {
 .import-connected > svg {
   flex: none;
 }
+/* a project's row: what leads it (its state, or the box that picks it) and where it lands on the
+   line of its name, whether that line holds a field or the name takes two; the lead is a line of
+   that text, empty but for the icon in its middle */
+.import-lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  font-size: 15px;
+}
+.import-lead::before {
+  content: "\200b";
+}
+.import-lead input[type="checkbox"] {
+  margin: 0;
+}
 .import-pick > .item {
   flex-wrap: wrap;
+  align-items: baseline;
   cursor: pointer;
 }
 .import-pick > .item > .grow {
@@ -9740,14 +9784,6 @@ a.label-chip:hover {
 }
 .import-pick .import-target {
   margin-left: auto;
-}
-.import-pick input[type="checkbox"],
-.import-project > input[type="checkbox"] {
-  width: auto;
-  height: auto;
-  flex: none;
-  align-self: flex-start;
-  margin-top: 4px;
 }
 /* where it lands: an arrow, the group's path, then its own in a field as wide as it is (where
    the browser can), on a line of its own when they do not fit on one */
@@ -9828,11 +9864,13 @@ input.import-path {
 .ic-warn {
   color: var(--warn);
 }
-.import-project {
-  align-items: flex-start;
+.list > .item.import-project {
+  align-items: baseline;
 }
-.import-project > svg {
-  margin-top: 3px;
+/* its link on its first line too (a line of text: 15 px at 1.5) */
+.import-project > .icon-btn {
+  align-self: flex-start;
+  margin-top: calc((22.5px - var(--control-h)) / 2);
 }
 .import-project.skipped .row-title,
 .import-project.skipped .row-meta {
@@ -9902,7 +9940,7 @@ a.item.import-row:hover {
     flex: 1 1 100%;
   }
   .import-pick .import-target {
-    padding-left: 26px;
+    padding-left: 28px;
   }
   .import-target input {
     flex: 1 1 160px;

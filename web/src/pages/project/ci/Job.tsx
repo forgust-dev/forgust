@@ -328,34 +328,25 @@ function Functions({ j }: { j: S["JobDetail"] }) {
   );
 }
 
-/** The jobs of a pipeline, column by column, beside the open job's log. */
+/** The jobs of a pipeline beside the open job's log, in its order, each with its own time (the
+ *  pipeline's is its Duration): one job after another reads on as a list, a column of several
+ *  jobs is set apart by a rule. */
 function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; current: number }) {
   const live = p.jobs.filter((j) => !j.retried);
+  const columns = p.columns.map((depth) => ({ depth, jobs: live.filter((j) => j.depth === depth) })).filter((c) => c.jobs.length);
   return (
     <nav className="job-list" aria-label="Jobs">
-      {p.columns.map((depth) => {
-        const jobs = live.filter((j) => j.depth === depth);
-        if (!jobs.length) return null;
-        return (
-          <div key={depth} className="job-list-column">
-            <div className="job-list-head">
-              <span />
-              {jobs.some((j) => j.duration) && (
-                <span className="mono">
-                  <Lasted of={jobs} />
-                </span>
-              )}
-            </div>
-            {jobs.map((j) => (
-              <Link key={j.id} to={`${ctx.web}/-/jobs/${j.id}`} className={`job-list-item ${j.id === current ? "active" : ""}`} aria-current={j.id === current ? "page" : undefined}>
-                <StatusIcon status={j.status} allowFailure={j.allow_failure} size={14} />
-                <span className="grow ellipsis">{j.name}</span>
-                <span className="mono faint small">{j.status === "manual" ? "manual" : j.duration != null && <Lasted of={j} />}</span>
-              </Link>
-            ))}
-          </div>
-        );
-      })}
+      {columns.map(({ depth, jobs }, i) => (
+        <div key={depth} className={`job-list-column ${i > 0 && (jobs.length > 1 || columns[i - 1].jobs.length > 1) ? "apart" : ""}`}>
+          {jobs.map((j) => (
+            <Link key={j.id} to={`${ctx.web}/-/jobs/${j.id}`} className={`job-list-item ${j.id === current ? "active" : ""}`} aria-current={j.id === current ? "page" : undefined}>
+              <StatusIcon status={j.status} allowFailure={j.allow_failure} size={14} />
+              <span className="grow ellipsis">{j.name}</span>
+              <span className="mono faint small">{j.status === "manual" ? "manual" : j.duration != null && <Lasted of={j} />}</span>
+            </Link>
+          ))}
+        </div>
+      ))}
     </nav>
   );
 }

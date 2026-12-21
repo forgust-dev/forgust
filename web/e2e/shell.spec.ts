@@ -284,8 +284,10 @@ test("the tree stays on the left: a folder is an empty view beside it, a file is
   await expect(band.getByRole("link", { name: "History", exact: true })).toHaveAttribute("href", `${P}/-/commits/main/src`);
   await expect(band.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", `${P}/-/ide/main`);
   await expect(band.getByRole("button", { name: "Clone" })).toBeVisible();
-  // a file: read beside the same tree, which has not moved; no path above it
-  await item("cart.rs").getByRole("link").click();
+  // a file: read beside the same tree, which has not moved; no path above it. The whole row
+  // opens it, not only its name
+  const cart = (await item("cart.rs").boundingBox())!;
+  await page.mouse.click(cart.x + cart.width - 4, cart.y + cart.height / 2);
   await at(page, `${P}/-/blob/main/src/cart.rs`);
   expect(await left()).toBe(x);
   await expect(page.locator(".crumbs")).toHaveCount(0);
@@ -332,8 +334,10 @@ test("on a phone the tree is a folder's page: a folder opens in place, its name 
   await at(page, `${P}/-/tree/main/src`);
   await expect(row("src")).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".files-bar").getByRole("link", { name: "History" })).toHaveAttribute("href", `${P}/-/commits/main/src`);
-  // a file: one head, Code | Blame, History once, no path above it
-  await row("cart.rs").locator(".tree-name").click();
+  // a file, from anywhere on its row (here when it last changed): one head, Code | Blame,
+  // History once, no path above it
+  const cart = (await row("cart.rs").boundingBox())!;
+  await row("cart.rs").click({ position: { x: cart.width - 4, y: cart.height / 2 } });
   await at(page, `${P}/-/blob/main/src/cart.rs`);
   await expect(page.getByRole("link", { name: "History", exact: true })).toHaveCount(1);
   await expect(page.locator(".crumbs")).toHaveCount(0);
