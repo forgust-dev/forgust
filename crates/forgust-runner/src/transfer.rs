@@ -34,7 +34,7 @@ use forgust_runner_protocol::transfer::{
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::config;
 use crate::executor::Log;
@@ -65,6 +65,10 @@ pub struct Transfers {
     tmp: PathBuf,
     /// Uploads of shared caches still going after their job's result, by job.
     late: std::sync::Mutex<std::collections::HashMap<JobId, Vec<tokio::task::JoinHandle<()>>>>,
+    /// By cache (its file), what tells that its last upload is over: the next
+    /// job may save the same key meanwhile, and the server keeps the last
+    /// that came.
+    sending: std::sync::Mutex<std::collections::HashMap<PathBuf, oneshot::Receiver<()>>>,
 }
 
 impl Transfers {
@@ -85,7 +89,7 @@ impl Transfers {
             Arc::new(LocalCache::new(dir, cfg.cache.max_size_mb << 20, Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400)));
         // what aged while the runner was down, and the usage to report
         cache.evict(None);
-        Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp, late: Default::default() })
+        Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp, late: Default::default(), sending: Default::default() })
     }
 
     /// [`LocalCache::evict`], off the async threads: it lists every cache.
@@ -125,7 +129,7 @@ impl Transfers {
 
     /// Keep what the agent packed for an outgoing step (`files` of `bytes`):
     /// whether the step succeeded. What it kept is reported to the server.
-    pub async fn save(&self, job: &JobRef, step: &Step, out: Outgoing, files: u64, bytes: u64, log: &Log) -> bool {
+    pub async fn save(self: &Arc<Self>, job: &JobRef, step: &Step, out: Outgoing, files: u64, bytes: u64, log: &Log) -> bool {
         let spooled = match out.finish().await {
             Ok(s) => s,
             Err(e) => {
@@ -157,7 +161,7 @@ impl Transfers {
     }
 
     /// `out`: the tar.zst, compressed as it came.
-    async fn save_cache(&self, job: &JobRef, c: &Cache, out: Spooled, files: u64, bytes: u64, log: &Log) -> Result<Moved> {
+    async fn save_cache(self: &Arc<Self>, job: &JobRef, c: &Cache, out: Spooled, files: u64, bytes: u64, log: &Log) -> Result<Moved> {
         if files == 0 {
             log.line(&format!("No files matched {}: cache {} not saved", c.files.paths.join(", "), c.key));
             return Ok(Moved { outcome: TransferOutcome::Empty, bytes: 0, files: 0 });
@@ -173,58 +177,87 @@ impl Transfers {
             secs(out.started.elapsed())
         ));
         self.evict(Some(kept.clone())).await;
-        self.share(job, c, kept, size, sha256, log).await?;
+        self.share(job, c, kept, log).await?;
         Ok(Moved { outcome: TransferOutcome::Done, bytes: size, files })
     }
 
     /// The cache of the save step `step` is as this host keeps it: the server
     /// gets this host's copy if it should have it and hasn't (it was kept
     /// here only, its upload failed, or the server dropped it).
-    pub async fn unchanged(&self, job: &JobRef, step: &Step, log: &Log) {
+    pub async fn unchanged(self: &Arc<Self>, job: &JobRef, step: &Step, log: &Log) {
         let StepKind::SaveCache(c) = &step.kind else { return };
         if !self.shared {
             return;
         }
-        let shared = async {
-            let Some(kept) = self.cache.hit(job.project_id, &c.key) else { return Ok(()) };
-            let (cache, path) = (self.cache.clone(), kept.clone());
-            let (size, sha256) = tokio::task::spawn_blocking(move || cache.sum(&path)).await??;
-            self.share(job, c, kept, size, sha256, log).await
-        };
-        if let Err(e) = shared.await {
+        let Some(kept) = self.cache.hit(job.project_id, &c.key) else { return };
+        if let Err(e) = self.share(job, c, kept, log).await {
             log.line(&format!("\x1b[33;1mCache {} not shared: {e:#}\x1b[0m", c.key));
         }
     }
 
     /// Send the server the cache `c`, `kept` on this host, when caches are
-    /// shared and the server wants it.
-    async fn share(&self, job: &JobRef, c: &Cache, kept: PathBuf, size: u64, sha256: String, log: &Log) -> Result<()> {
-        if self.shared {
-            let req = UploadRequest::Cache { key: c.key.clone(), size, sha256 };
-            match self.start_upload(job, &req).await? {
-                Started::Skipped => log.line(&format!("The server already has this cache {}", c.key)),
-                Started::Local => log.line(&format!("Kept cache {} on this host: no other runner takes this project's jobs", c.key)),
-                // the job doesn't wait for the server's copy: it goes up after
-                // the result, the slot held until it is there
-                Started::Ticket(ticket) => {
-                    log.line(&format!("Sharing cache {} through the server, after the job", c.key));
-                    let (http, base, job_ref, key) = (self.http.clone(), self.base.clone(), job.clone(), c.key.clone());
-                    let upload = tokio::spawn(async move {
-                        let started = Instant::now();
-                        match send_upload(&http, &base, &job_ref, &ticket, &kept).await {
-                            Ok(()) => {
-                                tracing::info!(job = %job_ref.id, cache = %key, "shared through the server in {}", secs(started.elapsed()))
-                            }
-                            Err(e) => {
-                                tracing::warn!(job = %job_ref.id, cache = %key, error = %format!("{e:#}"), "cache not shared through the server")
-                            }
-                        }
-                    });
-                    self.late.lock().unwrap_or_else(|e| e.into_inner()).entry(job.id).or_default().push(upload);
+    /// shared and the server wants it. The job doesn't wait for the bytes:
+    /// they go up after its result, its slot free for another job meanwhile.
+    async fn share(self: &Arc<Self>, job: &JobRef, c: &Cache, kept: PathBuf, log: &Log) -> Result<()> {
+        if !self.shared {
+            return Ok(());
+        }
+        let (over, is_over) = oneshot::channel::<()>();
+        let before = {
+            let mut sending = self.sending.lock().unwrap_or_else(|e| e.into_inner());
+            sending.retain(|_, over| over.try_recv() == Err(oneshot::error::TryRecvError::Empty));
+            sending.insert(kept.clone(), is_over)
+        };
+        // the same key still goes up for another job: only then is it known
+        // what the server has
+        let started = match &before {
+            Some(_) => None,
+            None => match self.start_sharing(job, &c.key, &kept).await? {
+                Started::Skipped => {
+                    log.line(&format!("The server already has this cache {}", c.key));
+                    return Ok(());
+                }
+                Started::Local => {
+                    log.line(&format!("Kept cache {} on this host: no other runner takes this project's jobs", c.key));
+                    return Ok(());
+                }
+                Started::Ticket(ticket) => Some(ticket),
+            },
+        };
+        log.line(&format!("Sharing cache {} through the server, after the job", c.key));
+        let (me, job_ref, key) = (self.clone(), job.clone(), c.key.clone());
+        let upload = tokio::spawn(async move {
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            let at = Instant::now();
+            let sent = async {
+                let ticket = match started {
+                    Some(t) => t,
+                    None => match me.start_sharing(&job_ref, &key, &kept).await? {
+                        Started::Ticket(t) => t,
+                        Started::Skipped | Started::Local => return Ok(()),
+                    },
+                };
+                send_upload(&me.http, &me.base, &job_ref, &ticket, &kept).await
+            };
+            match sent.await {
+                Ok(()) => tracing::info!(job = %job_ref.id, cache = %key, "shared through the server in {}", secs(at.elapsed())),
+                Err(e) => {
+                    tracing::warn!(job = %job_ref.id, cache = %key, error = %format!("{e:#}"), "cache not shared through the server")
                 }
             }
-        }
+            drop(over);
+        });
+        self.late.lock().unwrap_or_else(|e| e.into_inner()).entry(job.id).or_default().push(upload);
         Ok(())
+    }
+
+    /// Ask the server to take the cache `key` as `kept` holds it now.
+    async fn start_sharing(&self, job: &JobRef, key: &str, kept: &Path) -> Result<Started> {
+        let (cache, path) = (self.cache.clone(), kept.to_owned());
+        let (size, sha256) = tokio::task::spawn_blocking(move || cache.sum(&path)).await??;
+        self.start_upload(job, &UploadRequest::Cache { key: key.to_owned(), size, sha256 }).await
     }
 
     /// Wait for the uploads of `job`'s shared caches that outlive its result.
@@ -1258,7 +1291,7 @@ mod tests {
 
     /// A runner of `server` keeping its caches in `dir`, a job, its log and
     /// the step that saves `deps`.
-    async fn saving(server: &Arc<Server>, dir: &Path) -> (Transfers, JobRef, Log, Step) {
+    async fn saving(server: &Arc<Server>, dir: &Path) -> (Arc<Transfers>, JobRef, Log, Step) {
         let cfg = format!(
             "url = \"{}\"\nrunner_id = 1\nkey_file = \"k\"\nname = \"r\"\n[cache]\ndir = {:?}\n",
             server.start().await,
@@ -1267,11 +1300,11 @@ mod tests {
         let step = serde_json::json!({ "id": "save", "name": "save", "kind": "save_cache", "key": "deps", "files": { "paths": ["deps"] } });
         let job = JobRef { id: JobId(1), project_id: 7, token: "t".into() };
         let log = Log::new(job.id, mpsc::unbounded_channel().0);
-        (Transfers::new(&toml::from_str(&cfg).unwrap()).unwrap(), job, log, serde_json::from_value(step).unwrap())
+        (Arc::new(Transfers::new(&toml::from_str(&cfg).unwrap()).unwrap()), job, log, serde_json::from_value(step).unwrap())
     }
 
     /// The job's step saves `body`.
-    async fn save(t: &Transfers, job: &JobRef, step: &Step, body: &str, log: &Log) {
+    async fn save(t: &Arc<Transfers>, job: &JobRef, step: &Step, body: &str, log: &Log) {
         let out = t.outgoing(step).unwrap();
         out.write(tar_of(&[("deps/x", body)]).into()).await;
         assert!(t.save(job, step, out, 1, body.len() as u64, log).await);
@@ -1298,5 +1331,22 @@ mod tests {
         t.unchanged(&job, &step, &log).await;
         t.late_uploads(job.id).await;
         assert_eq!(held(), 1);
+    }
+
+    /// A job starts while the last one's cache is still going up: when both
+    /// save the same key, the server ends with the last saved.
+    #[tokio::test]
+    async fn the_server_keeps_the_last_cache_saved_under_a_key() {
+        let (dir, server) = (tempfile::tempdir().unwrap(), Arc::new(Server::default()));
+        server.wanted.store(true, std::sync::atomic::Ordering::Relaxed);
+        server.slow.lock().unwrap().push_back(Duration::from_millis(300));
+        let (t, job, log, step) = saving(&server, dir.path()).await;
+        let next = JobRef { id: JobId(2), ..job.clone() };
+        save(&t, &job, &step, "old", &log).await;
+        save(&t, &next, &step, "new", &log).await;
+        t.late_uploads(next.id).await;
+        t.late_uploads(job.id).await;
+        let last = t.cache.sum(&t.cache.path(7, "deps")).unwrap().1;
+        assert_eq!(server.held.lock().unwrap().last(), Some(&last));
     }
 }

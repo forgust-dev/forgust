@@ -141,6 +141,10 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   build of the image's tag (`pull_policy = "always"`) is never used. They
   carry the `dev.forgust.warm` label and go when the runner stops, or when
   their image goes unused for `warm_idle_secs`.
+- **Its end:** the result is reported at once; the slot takes another job as
+  soon as the job's containers are gone, while its volumes are removed and
+  its shared caches sent. At most `slots` more jobs than run are cleaned up
+  after at once: past that, slots wait.
 - **User:** steps run as the image's user, root or not, and that user owns
   the workspace.
 - **Environment:** the job's variables are given to the steps only; they

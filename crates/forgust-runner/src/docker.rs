@@ -362,15 +362,17 @@ impl Executor for DockerExecutor {
             if let (Some(pool), Some((image, _))) = (&inner.pool, &warm) {
                 pool.lock().unwrap_or_else(|e| e.into_inner()).ended(image, std::time::Instant::now());
             }
-            // the result goes out now: removing a big workspace takes seconds,
-            // and so does sending a shared cache; the slot stays taken until
-            // both are done
+            // the result goes out now, and the slot is free once nothing of
+            // the job runs: removing a big workspace takes seconds, and so
+            // does sending a shared cache
             log.finished(result.clone());
+            let taken = warm.and_then(|(_, taken)| taken);
+            let labels: Vec<&str> = std::iter::once(label.as_str()).chain(taken.as_deref()).collect();
+            futures::future::join_all(labels.iter().map(|l| inner.remove_containers(l))).await;
+            log.slot_free();
+            inner.refill();
             let cleanup = async {
-                inner.remove_labelled(&label).await;
-                if let Some((_, Some(taken))) = &warm {
-                    inner.remove_labelled(taken).await;
-                }
+                futures::future::join_all(labels.iter().map(|l| inner.remove_networks_and_volumes(l))).await;
                 let built = inner.local_images.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id.to_string());
                 if built {
                     inner.remove_images(&label, |_| false).await;
@@ -382,7 +384,6 @@ impl Executor for DockerExecutor {
                 }
             };
             futures::join!(cleanup, inner.shared.transfers.late_uploads(job.id));
-            inner.refill();
             result
         })
     }
@@ -1193,8 +1194,7 @@ impl Inner {
 
     /// Remove the images with `label`, but those `keep` keeps.
     async fn remove_images(&self, label: &str, keep: impl Fn(&bollard::models::ImageSummary) -> bool) {
-        let filters = HashMap::from([("label".to_string(), vec![label.to_string()])]);
-        let images = self.docker.list_images(Some(ListImagesOptions { filters: Some(filters), ..Default::default() })).await;
+        let images = self.docker.list_images(Some(ListImagesOptions { filters: Some(by_label(label)), ..Default::default() })).await;
         for i in images.unwrap_or_default().iter().filter(|i| !keep(i)) {
             if let Err(e) = self.docker.remove_image(&i.id, Some(RemoveImageOptions { force: true, ..Default::default() }), None).await {
                 warn!(image = %i.id, error = %e, "couldn't remove an image");
@@ -1329,14 +1329,7 @@ impl Inner {
     /// nothing uses them any more.
     async fn remove_old_node_volumes(&self) {
         let mine = format!("{LABEL_NODE_RUNNER}={}", self.runner_id);
-        let filters = HashMap::from([("label".to_string(), vec![mine])]);
-        let volumes = self
-            .docker
-            .list_volumes(Some(ListVolumesOptions { filters: Some(filters) }))
-            .await
-            .ok()
-            .and_then(|v| v.volumes)
-            .unwrap_or_default();
+        let volumes = self.volumes(&mine).await;
         let current = self.node.as_ref().map(|n| n.digest.as_str());
         for v in volumes {
             if v.labels.get(LABEL_NODE).map(String::as_str) != current {
@@ -1347,41 +1340,58 @@ impl Inner {
 
     /// Remove the containers, networks and volumes with this label.
     async fn remove_labelled(&self, label: &str) {
-        let filters = HashMap::from([("label".to_string(), vec![label.to_string()])]);
-        let containers = self
-            .docker
-            .list_containers(Some(ListContainersOptions { all: true, filters: Some(filters.clone()), ..Default::default() }))
-            .await
-            .unwrap_or_default();
-        for c in containers {
-            if let Some(id) = c.id {
-                let options = RemoveContainerOptions { force: true, v: true, ..Default::default() };
-                if let Err(e) = self.docker.remove_container(&id, Some(options)).await {
-                    warn!(container = %id, error = %e, "couldn't remove a job's container");
-                }
-            }
-        }
-        let networks = self.docker.list_networks(Some(ListNetworksOptions { filters: Some(filters.clone()) })).await.unwrap_or_default();
-        for n in networks {
-            if let Some(id) = n.id
-                && let Err(e) = self.docker.remove_network(&id).await
-            {
-                warn!(network = %id, error = %e, "couldn't remove a job's network");
-            }
-        }
-        let volumes = self
-            .docker
-            .list_volumes(Some(ListVolumesOptions { filters: Some(filters) }))
-            .await
-            .ok()
-            .and_then(|v| v.volumes)
-            .unwrap_or_default();
-        for v in volumes {
-            if let Err(e) = self.docker.remove_volume(&v.name, Some(RemoveVolumeOptions { force: true })).await {
-                warn!(volume = %v.name, error = %e, "couldn't remove a job's volume");
-            }
-        }
+        self.remove_containers(label).await;
+        self.remove_networks_and_volumes(label).await;
     }
+
+    /// Remove the containers with this label, at once: they're stopped, and
+    /// what they used is free, when this returns.
+    async fn remove_containers(&self, label: &str) {
+        let options = ListContainersOptions { all: true, filters: Some(by_label(label)), ..Default::default() };
+        let containers = self.docker.list_containers(Some(options)).await.unwrap_or_default();
+        let remove = containers.into_iter().filter_map(|c| c.id).map(|id| async move {
+            let options = RemoveContainerOptions { force: true, v: true, ..Default::default() };
+            if let Err(e) = self.docker.remove_container(&id, Some(options)).await {
+                warn!(container = %id, error = %e, "couldn't remove a job's container");
+            }
+        });
+        futures::future::join_all(remove).await;
+    }
+
+    /// The volumes with this label.
+    async fn volumes(&self, label: &str) -> Vec<bollard::models::Volume> {
+        let options = ListVolumesOptions { filters: Some(by_label(label)) };
+        self.docker.list_volumes(Some(options)).await.ok().and_then(|v| v.volumes).unwrap_or_default()
+    }
+
+    /// Remove the networks and volumes with this label, at once: no
+    /// container uses them any more.
+    async fn remove_networks_and_volumes(&self, label: &str) {
+        let networks = async {
+            let options = ListNetworksOptions { filters: Some(by_label(label)) };
+            let networks = self.docker.list_networks(Some(options)).await.unwrap_or_default();
+            let remove = networks.into_iter().filter_map(|n| n.id).map(|id| async move {
+                if let Err(e) = self.docker.remove_network(&id).await {
+                    warn!(network = %id, error = %e, "couldn't remove a job's network");
+                }
+            });
+            futures::future::join_all(remove).await;
+        };
+        let volumes = async {
+            let remove = self.volumes(label).await.into_iter().map(|v| async move {
+                if let Err(e) = self.docker.remove_volume(&v.name, Some(RemoveVolumeOptions { force: true })).await {
+                    warn!(volume = %v.name, error = %e, "couldn't remove a job's volume");
+                }
+            });
+            futures::future::join_all(remove).await;
+        };
+        futures::join!(networks, volumes);
+    }
+}
+
+/// The engine's filter for what has this label.
+fn by_label(label: &str) -> HashMap<String, Vec<String>> {
+    HashMap::from([("label".to_string(), vec![label.to_string()])])
 }
 
 /// The first wait between two checks of a starting service.
