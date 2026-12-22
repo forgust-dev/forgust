@@ -47,3 +47,24 @@ test("admin: Projects | Groups are tabs; a row's visibility is a badge, its acti
     await api("delete", `/projects/${project.id}`);
   }
 });
+
+test("who can see a project is said alike: on its page and in the list of projects", async ({ page }) => {
+  const api = await apiCall(page);
+  const n = Date.now() % 1_000_000;
+  // the signed-in user's own: a project of a private group cannot be internal
+  const project = await api("post", "/projects", { name: `Seen by ${n}`, path: `seen-by-${n}`, visibility: "internal" });
+  try {
+    await page.goto(`/${project.full_path}`);
+    const badge = page.locator(".repo-head .badge", { hasText: "Internal" });
+    await expect(badge).toBeVisible();
+    // a building: the shield says protected
+    await expect(badge.locator("svg")).toHaveClass(/lucide-building/);
+    await page.goto("/dashboard/projects");
+    const said = page.locator(".project-row", { hasText: `/seen-by-${n}` }).locator(".vis");
+    await expect(said).toHaveText("Internal");
+    await expect(said.locator("svg")).toHaveClass(/lucide-building/);
+  } finally {
+    await page.goto("about:blank");
+    await api("delete", `/projects/${project.id}`);
+  }
+});

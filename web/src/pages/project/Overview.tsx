@@ -8,7 +8,6 @@ import {
   BadgeCheck,
   Bot,
   Boxes,
-  Building2,
   CalendarDays,
   ChevronDown,
   ChevronUp,
@@ -20,7 +19,6 @@ import {
   HardDrive,
   History as HistoryIcon,
   Plus,
-  Lock,
   Milestone as MilestoneIcon,
   RefreshCw,
   Scale,
@@ -34,6 +32,7 @@ import { FileIcon } from "../../components/FileIcon";
 import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
 import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
 import { Segmented, Select } from "../../components/controls";
+import { VisibilityBadge } from "../../components/visibility";
 import { FormActions, FormDialog } from "../../components/FormDialog";
 import { day } from "../../components/numbers";
 import { chunk, useChunk } from "../../lazy";
@@ -55,8 +54,6 @@ import { PartRows, mainParts, partsToShow, useBlocksNow, type BlocksNow } from "
 import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
 import { seesFindings } from "../../shell/navItems";
 import type { Ctx } from "./Project";
-
-const VISIBILITY_ICON: Record<string, ReactNode> = { private: <Lock size={12} />, internal: <Building2 size={12} />, public: <Globe size={12} /> };
 
 /** `github.com/owner/repo` from a repository's address. */
 const hostPath = (u: string) => {
@@ -98,10 +95,7 @@ export function ProjectHeader({ ctx }: { ctx: Ctx }) {
       <div className="row wrap" style={{ gap: 12 }}>
         <Tile name={p.name} src={p.avatar_url} big />
         <h1 style={{ margin: 0 }}>{p.name}</h1>
-        <span className="pill">
-          {VISIBILITY_ICON[p.visibility]}
-          {p.visibility[0].toUpperCase() + p.visibility.slice(1)}
-        </span>
+        <VisibilityBadge v={p.visibility} />
         {p.ref_format === "reftable" && <span className="pill">reftable</span>}
         {p.object_format === "sha256" && <span className="pill" title="Its objects are named with SHA-256">SHA-256</span>}
         {p.pull_mirror && (

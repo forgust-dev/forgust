@@ -9406,7 +9406,6 @@ a.row-title:hover,
   color: var(--text-faint);
   font-size: 12px;
   font-weight: 400;
-  text-transform: capitalize;
 }
 a.item.group-row {
   color: var(--text);

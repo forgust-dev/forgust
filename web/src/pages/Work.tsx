@@ -5,7 +5,8 @@ import { ArrowRight, AtSign, Check, CircleDot, CircleX, Eye, UserCheck, CircleCh
 import type { UseQueryResult } from "@tanstack/react-query";
 import { api, timeAgo, type S } from "../api/client";
 import { Empty, Q, ListHead, Tile, UserLink, StateBadge, useWaiting } from "../components/ui";
-import { ProjectStateBadges, Stars, Visibility } from "./Dashboard";
+import { ProjectStateBadges, Stars } from "./Dashboard";
+import { Visibility } from "../components/visibility";
 import { InstanceCard } from "./InstanceCard";
 import { DecideCard } from "../components/decide";
 import { readinessChecks, readinessScore } from "../components/readiness";

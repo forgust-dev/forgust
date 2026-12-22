@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, HardDrive, Loader2, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
 import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, ListHead, Section, StateBadge, Stat, type Copied, type Tone } from "../components/ui";
@@ -6,8 +6,9 @@ import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../comp
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
-import { Select, Suggest } from "../components/controls";
+import { RowActions, Select, Suggest } from "../components/controls";
 import { DecideCard, Ring } from "../components/decide";
+import { Visibility, VisibilityBadge } from "../components/visibility";
 import { Lasted, StatusBadge, StatusIcon } from "./project/ci/Status";
 import { TimeStrip, type Part } from "./project/ci/TimeStrip";
 import { JobsClock } from "./project/ci/Timeline";
@@ -280,35 +281,40 @@ export function UiKit() {
       </Section>
 
       <Section title="Attributes" description="A property of a thing: its visibility, a role, what protects it, a kind. A fine grey outline (Badge, .pill), never colored.">
-        <div className="ui-kit-row">
-          <Badge>
-            <Globe size={11} aria-hidden /> Public
-          </Badge>
-          <Badge>
-            <Lock size={11} aria-hidden /> Private
-          </Badge>
-          <Badge>
-            <UserRound size={11} aria-hidden /> owner
-          </Badge>
-          <Badge>
-            <Star size={11} aria-hidden /> default
-          </Badge>
-          <Badge>
-            <Shield size={11} aria-hidden /> protected
-          </Badge>
-          <Badge>
-            <HardDrive size={11} aria-hidden /> LFS
-          </Badge>
-          <Badge>bot</Badge>
-        </div>
-        <div className="ui-kit-row">
-          <span className="pill ref-mark">
-            <Star size={11} aria-hidden /> default
-          </span>
-          <span className="pill ref-mark">
-            <Shield size={11} aria-hidden /> protected
-          </span>
-          <span className="muted small">In a list of branches or tags, the marks to find at a glance: the text's color, a step stronger, still uncolored (.pill.ref-mark).</span>
+        <div className="ui-kit-rows">
+          <div className="ui-kit-row">
+            <VisibilityBadge v="public" />
+            <VisibilityBadge v="internal" />
+            <VisibilityBadge v="private" />
+            <Badge>
+              <UserRound size={11} aria-hidden /> owner
+            </Badge>
+            <Badge>
+              <Star size={11} aria-hidden /> default
+            </Badge>
+            <Badge>
+              <Shield size={11} aria-hidden /> protected
+            </Badge>
+            <Badge>
+              <HardDrive size={11} aria-hidden /> LFS
+            </Badge>
+            <Badge>bot</Badge>
+          </div>
+          <div className="ui-kit-row">
+            <span className="pill ref-mark">
+              <Star size={11} aria-hidden /> default
+            </span>
+            <span className="pill ref-mark">
+              <Shield size={11} aria-hidden /> protected
+            </span>
+            <span className="muted small">In a list of branches or tags, the marks to find at a glance: the text's color, a step stronger, still uncolored (.pill.ref-mark).</span>
+          </div>
+          <div className="ui-kit-row">
+            <Visibility v="public" />
+            <Visibility v="internal" />
+            <Visibility v="private" />
+            <span className="muted small">After a name in a list of projects or groups, or at a card's foot: the same icon and word, without the outline (Visibility).</span>
+          </div>
         </div>
       </Section>
 
@@ -423,6 +429,10 @@ export function UiKit() {
           </div>
           <div style={{ maxWidth: 480 }}>
             <Commands text={"git clone https://forge.example.com/acme/shop.git\ncd shop"} />
+          </div>
+          <div className="ui-kit-row">
+            <RowActions name="acme/shop" items={[{ label: "Repack", onSelect: () => {} }, { label: "Settings", to: "/-/ui" }]} />
+            <span className="muted small">What acts on a row of the admin area's lists waits under its ⋯ (RowActions): a verb each, a page to open as a link.</span>
           </div>
           <div className="ui-kit-row">
             <button type="button" className="link-btn small">
