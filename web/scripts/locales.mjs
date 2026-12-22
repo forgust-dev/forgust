@@ -1,8 +1,10 @@
 // The catalogs of src/locales, each language against English, the source (TRANSLATING.md): fails
 // on what would show broken words, a placeholder or a tag that differs, a file that is no catalog,
 // a plural form a language needs and English does not list. What is only not translated yet, or
-// left over, is counted: the app shows English for the first and never reads the second.
+// left over, is counted: the app shows English for the first and never reads the second. And each
+// page against the catalogs it loads (graph.mjs).
 import { readFileSync, readdirSync } from "node:fs";
+import { unloaded } from "./graph.mjs";
 
 const root = new URL("../src/locales/", import.meta.url);
 const PLURAL = /_(zero|one|two|few|many|other)$/;
@@ -62,5 +64,6 @@ for (const lng of languages) {
   console.log(`${lng}: ${total - missing} of ${total} strings${extra ? `, ${extra} no longer used` : ""}`);
 }
 
+errors.push(...unloaded());
 for (const e of errors) console.error(e);
 if (errors.length) process.exit(1);

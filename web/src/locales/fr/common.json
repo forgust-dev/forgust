@@ -200,5 +200,16 @@
     "no_due": "a retiré l’échéance",
     "mentioned": "a mentionné ceci dans {{ref}}"
   },
-  "and": "{{list}} et {{last}}"
+  "and": "{{list}} et {{last}}",
+  "source": {
+    "push": "push",
+    "web": "lancé à la main",
+    "api": "API",
+    "schedule": "planifié",
+    "merge_request_event": "merge request",
+    "renovate": "mises à jour des dépendances",
+    "security": "analyse de sécurité",
+    "ai_review": "relecture par IA",
+    "sbom": "SBOM"
+  }
 }
