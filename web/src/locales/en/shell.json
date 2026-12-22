@@ -1,0 +1,23 @@
+{
+  "theme": {
+    "title": "Theme",
+    "system": "System",
+    "light": "Light",
+    "dark": "Dark",
+    "button": {
+      "system": "Theme: system",
+      "light": "Theme: light",
+      "dark": "Theme: dark"
+    },
+    "button_hint": {
+      "system": "Theme: system (click for light)",
+      "light": "Theme: light (click for dark)",
+      "dark": "Theme: dark (click for system)"
+    }
+  },
+  "user_menu": {
+    "settings": "Settings",
+    "ssh_keys": "SSH keys",
+    "sign_out": "Sign out"
+  }
+}

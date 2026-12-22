@@ -3,6 +3,11 @@ paths:
   - "web/src/**"
   - "web/e2e/**"
 ---
+# Words
+- The sign-in pages (`pages/Auth.tsx`), the frame (`shell/Shell.tsx`, `shell/navItems.tsx`) and Home (`pages/Work.tsx`) are translated: their words are in `src/locales/en/*.json` (one file per area), read with `t("…")`, `<Trans>` for a sentence holding a link or code; never a word in the component there. A page not converted yet keeps its English words until all of it is, but for what stands by itself in a shared component (a state's pill or icon, a visibility)
+- A sentence is one string, never pieces put together; what counts takes `_one`, `_many` and `_other`; `npm run locales` checks the catalogs. `npm run words` fails on a word in the code, in any file but those still to translate (`scripts/words-left.txt`: a line goes with a file's last word, none comes; a new file starts translated, in English at least); a page translated goes in `e2e/words.spec.ts`, which fails on what shows in plain English. The rest is in `TRANSLATING.md`
+- A menu entry goes by its English `name` (`nameOf`), never its `label`, which changes with the language; a converted page writes moments and sizes with `ago`, `moment` and `size` (`src/words.ts`), the others keep `timeAgo` and `bytes`
+
 # Shapes and colors
 - One shape per family, one color per meaning. The `/-/ui` page (`src/pages/UiKit.tsx`) shows every family with the real components: reuse what it shows, and update it when a family changes
 - State (open, merged, running, failed): a pill tinted with its tone, its icon and its word: `StateBadge`, or `StateOf` with `mrLook`/`issueLook` (`components/states.tsx`); `StateMark` (icon alone) in dense lists; CI uses `StatusBadge`/`StatusIcon`

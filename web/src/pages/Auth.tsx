@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError, type S } from "../api/client";
 import { cancelled, getCredential, webauthnSupported } from "../api/webauthn";
 import { useLocalSignIn, useProviders, useSetup } from "../prefetch";
 import { useSession } from "../session";
 import { AS_TYPED, ErrorBox, Field, PasswordInput } from "../components/ui";
 import { Logo } from "../components/Logo";
-import { ThemeButton } from "../shell/Shell";
+import { LanguageButton, ThemeButton } from "../shell/Shell";
 import { usePageTitle } from "../shell/title";
 import { useToast } from "../shell/toast";
 
@@ -38,6 +39,7 @@ function AuthLayout({ title, tab, lede, children }: { title: string; tab?: strin
     <div className="auth">
       <div className="auth-glow" aria-hidden="true" />
       <div className="auth-top">
+        <LanguageButton />
         <ThemeButton />
       </div>
       <div className="auth-center">
@@ -59,14 +61,16 @@ function AuthLayout({ title, tab, lede, children }: { title: string; tab?: strin
 
 /** Sign in through each provider (the browser goes to it). */
 function ProviderLinks({ providers, primary }: { providers: S["Provider"][]; primary?: boolean }) {
+  const { t } = useTranslation("auth");
   return providers.map((p) => (
     <a key={p.name} className={`btn auth-submit${primary ? " primary" : ""}`} href={`/api/v1/auth/oidc/${p.name}/start`}>
-      Continue with {p.display_name}
+      {t("continue_with", { provider: p.display_name })}
     </a>
   ));
 }
 
 export function Login() {
+  const { t, i18n } = useTranslation("auth");
   const { setSession } = useSession();
   const nav = useNavigate();
   const [params] = useSearchParams();
@@ -104,7 +108,7 @@ export function Login() {
   };
   // too slow, or used up: the code is not the problem, the password is asked again
   const expired = (err: unknown) => err instanceof ApiError && err.code === "challenge_expired";
-  const EXPIRED = local ? "Your sign-in expired. Enter your password again." : "Your sign-in expired. Sign in again.";
+  const EXPIRED = local ? t("login.expired_password") : t("login.expired");
 
   useEffect(() => {
     if (!challenge) return;
@@ -145,10 +149,10 @@ export function Login() {
         ? api.post<S["LoginResponse"]>(recovery ? "/auth/login/recovery" : "/auth/login/totp", { challenge, code })
         : api.post<S["LoginResponse"]>("/auth/login", { login, password }),
       !challenge
-        ? "Wrong username or password."
+        ? t("login.wrong_password")
         : recovery
-          ? "That recovery code is not valid, or it has been used."
-          : "That code is not valid. Try the current one.",
+          ? t("two_factor.wrong_recovery_code")
+          : t("two_factor.wrong_code"),
     );
   };
 
@@ -171,19 +175,20 @@ export function Login() {
     // a provider whose administrators' groups make the first administrator
     const firstAdmins = setup.data.first_admin_providers;
     return (
-      <AuthLayout title="Welcome to Forgust" tab="Welcome" lede="No account exists yet.">
+      <AuthLayout title={t("welcome.title")} tab={t("welcome.tab")} lede={t("welcome.lede")}>
         <div className="stack">
           {/* a first administrator's sign-in through a provider that did not work out */}
           <ErrorBox error={error} />
           <ProviderLinks providers={firstAdmins} primary />
           {firstAdmins.length > 0 && (
             <p className="muted small">
-              The first to sign in must be in one of {firstAdmins.map((p) => p.display_name).join(" or ")}&apos;s administrators&apos; groups.
+              {t("welcome.first_admin", {
+                providers: new Intl.ListFormat(i18n.language, { type: "disjunction" }).format(firstAdmins.map((p) => p.display_name)),
+              })}
             </p>
           )}
           <p className="muted">
-            {firstAdmins.length > 0 ? "Or open" : "Open"} the setup link printed in the server log (<code>/setup?token=…</code>) to create the
-            first administrator, or run <code>forgust admin create-user --admin</code>.
+            <Trans t={t} i18nKey={firstAdmins.length > 0 ? "welcome.or_setup_link" : "welcome.setup_link"} components={{ code: <code /> }} />
           </p>
         </div>
       </AuthLayout>
@@ -196,18 +201,18 @@ export function Login() {
 
   return (
     <AuthLayout
-      title={challenge ? "Two-factor authentication" : "Sign in to Forgust"}
-      tab={challenge ? undefined : "Sign in"}
+      title={challenge ? t("two_factor.title") : t("login.title")}
+      tab={challenge ? undefined : t("sign_in")}
       lede={
         !challenge
           ? undefined
           : recovery
-            ? "Enter one of your recovery codes."
+            ? t("two_factor.lede_recovery")
             : withKey && factors?.totp
-              ? "Use your security key, or enter the code from your authenticator app."
+              ? t("two_factor.lede_key_or_app")
               : withKey
-                ? "Use your security key."
-                : "Enter the code from your authenticator app."
+                ? t("two_factor.lede_key")
+                : t("two_factor.lede_app")
       }
     >
       <form className="stack auth-stack" onSubmit={submit}>
@@ -216,13 +221,13 @@ export function Login() {
           <>
             {withKey && !recovery && (
               <button type="button" className={`btn auth-submit${factors?.totp ? "" : " primary"}`} aria-busy={busy} disabled={busy} onClick={securityKey}>
-                Use your security key
+                {t("two_factor.use_key")}
               </button>
             )}
             {codeField && (
               <Field
-                label={recovery ? "Recovery code" : "Authentication code"}
-                hint={recovery ? "One of the codes you saved when you set up two-factor authentication; it works once" : "From your authenticator app"}
+                label={recovery ? t("two_factor.recovery_code") : t("two_factor.code")}
+                hint={recovery ? t("two_factor.recovery_code_hint") : t("two_factor.code_hint")}
               >
                 <input
                   key={String(recovery)}
@@ -246,7 +251,7 @@ export function Login() {
                   setError(null);
                 }}
               >
-                {recovery ? "Back" : `Lost your ${withKey && !factors?.totp ? "security key" : "authenticator"}? Use a recovery code`}
+                {recovery ? t("two_factor.back") : withKey && !factors?.totp ? t("two_factor.lost_key") : t("two_factor.lost_app")}
               </button>
             )}
           </>
@@ -255,45 +260,44 @@ export function Login() {
           !providers.data?.length &&
           providers.isSuccess && (
             <p className="muted">
-              Sign-in here goes through a provider, and none is configured. An administrator turns password sign-in back on with{" "}
-              <code>forgust admin local-sign-in on</code>.
+              <Trans t={t} i18nKey="login.no_provider" components={{ code: <code /> }} />
             </p>
           )
         ) : (
           <>
-            <Field label="Username or email">
+            <Field label={t("fields.login")}>
               <input autoFocus id="username" name="username" autoComplete="username" {...AS_TYPED} value={login} onChange={(e) => setLogin(e.target.value)} />
             </Field>
             <div className="auth-pw">
-              <Field label="Password">
+              <Field label={t("fields.password")}>
                 <PasswordInput id="current-password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
               </Field>
               <Link className="auth-forgot" to={`/forgot-password${login ? `?login=${encodeURIComponent(login)}` : ""}`}>
-                Forgot password?
+                {t("login.forgot")}
               </Link>
             </div>
           </>
         )}
         {(challenge ? codeField : known && local) && (
           <button className="btn primary auth-submit" aria-busy={busy} disabled={busy}>
-            {challenge ? "Verify" : "Sign in"}
+            {challenge ? t("two_factor.verify") : t("sign_in")}
           </button>
         )}
         {challenge && (
           <button type="button" className="auth-back" onClick={() => restart()}>
-            Use another account
+            {t("two_factor.other_account")}
           </button>
         )}
         {!challenge && known && (passkeys || !!providers.data?.length) && (
           <>
             {local && (
               <div className="auth-or">
-                <span>or</span>
+                <span>{t("login.or")}</span>
               </div>
             )}
             {passkeys && (
               <button type="button" className="btn auth-submit" disabled={busy} onClick={passkey}>
-                Sign in with a passkey
+                {t("login.passkey")}
               </button>
             )}
             <ProviderLinks providers={providers.data ?? []} primary={!local} />
@@ -302,7 +306,7 @@ export function Login() {
       </form>
       {!challenge && setup.data?.signup && (
         <p className="auth-switch">
-          New here? <Link to="/users/sign_up">Create an account</Link>
+          <Trans t={t} i18nKey="login.sign_up" components={{ a: <Link to="/users/sign_up" /> }} />
         </p>
       )}
     </AuthLayout>
@@ -312,6 +316,7 @@ export function Login() {
 /** Create an account, where anyone may (sign-up open: `signup` of `/setup`); at GitLab's
  *  address. A confirmation link goes to the address when the instance sends email. */
 export function SignUp() {
+  const { t } = useTranslation("auth");
   const { user, setSession } = useSession();
   const nav = useNavigate();
   const toast = useToast();
@@ -327,7 +332,7 @@ export function SignUp() {
     setError(null);
     try {
       const r = await api.post<S["LoginResponse"]>("/auth/register", form);
-      if (setup.data?.email_enabled) toast.ok(`We sent a link to ${form.email} to confirm it`);
+      if (setup.data?.email_enabled) toast.ok(t("sign_up.link_sent", { email: form.email }));
       if (r.session) setSession(r.session);
       nav("/", { replace: true });
     } catch (err) {
@@ -336,35 +341,35 @@ export function SignUp() {
     }
   };
   return (
-    <AuthLayout title="Create your account" tab="Create an account">
+    <AuthLayout title={t("sign_up.title")} tab={t("sign_up.tab")}>
       {setup.data && !setup.data.signup ? (
         <div className="stack">
-          <p>Accounts here are made by an administrator: ask one for yours.</p>
-          <Link to="/login">Back to sign in</Link>
+          <p>{t("sign_up.closed")}</p>
+          <Link to="/login">{t("back_to_sign_in")}</Link>
         </div>
       ) : (
         <form className="stack auth-stack" onSubmit={submit}>
           <ErrorBox error={error} />
-          <Field label="Username" hint="Your address here, and how people mention you">
+          <Field label={t("fields.username")} hint={t("sign_up.username_hint")}>
             <input autoFocus id="username" name="username" autoComplete="username" {...AS_TYPED} value={form.username} onChange={set("username")} />
           </Field>
-          <Field label="Name">
+          <Field label={t("fields.name")}>
             <input id="name" name="name" autoComplete="name" value={form.name} onChange={set("name")} />
           </Field>
-          <Field label="Email">
+          <Field label={t("fields.email")}>
             <input type="email" id="email" name="email" autoComplete="email" {...AS_TYPED} value={form.email} onChange={set("email")} />
           </Field>
-          <Field label="Password" hint="At least 8 characters">
+          <Field label={t("fields.password")} hint={t("fields.password_hint")}>
             <PasswordInput id="new-password" name="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
           </Field>
           <button className="btn primary auth-submit" aria-busy={busy} disabled={busy || !setup.data || !form.username.trim() || !form.email.trim() || !form.password}>
-            Create account
+            {t("sign_up.submit")}
           </button>
         </form>
       )}
       {setup.data?.signup && (
         <p className="auth-switch">
-          Already have an account? <Link to="/login">Sign in</Link>
+          <Trans t={t} i18nKey="sign_up.have_account" components={{ a: <Link to="/login" /> }} />
         </p>
       )}
     </AuthLayout>
@@ -372,6 +377,7 @@ export function SignUp() {
 }
 
 export function Setup() {
+  const { t } = useTranslation("auth");
   const { setSession } = useSession();
   const nav = useNavigate();
   const [params] = useSearchParams();
@@ -403,32 +409,32 @@ export function Setup() {
   };
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
   return (
-    <AuthLayout title="Create the first administrator" lede="Set up the account that runs this instance.">
+    <AuthLayout title={t("setup.title")} lede={t("setup.lede")}>
       <form className="stack auth-stack" onSubmit={submit}>
         <ErrorBox error={error} />
-        <Field label="Setup token" hint="Printed in the server log on first start">
+        <Field label={t("setup.token")} hint={t("setup.token_hint")}>
           <input autoComplete="off" {...AS_TYPED} value={form.token} onChange={set("token")} />
         </Field>
-        <Field label="Username">
+        <Field label={t("fields.username")}>
           <input id="username" name="username" autoComplete="username" {...AS_TYPED} value={form.username} onChange={set("username")} />
         </Field>
-        <Field label="Email">
+        <Field label={t("fields.email")}>
           <input type="email" id="email" name="email" autoComplete="email" value={form.email} onChange={set("email")} />
         </Field>
-        <Field label="Password" hint="At least 8 characters">
+        <Field label={t("fields.password")} hint={t("fields.password_hint")}>
           <PasswordInput id="new-password" name="password" autoComplete="new-password" value={form.password} onChange={set("password")} />
         </Field>
         <button className="btn primary auth-submit" disabled={busy}>
-          Create administrator
+          {t("setup.submit")}
         </button>
         {!!providers.data?.length && (
           <>
             <div className="auth-or">
-              <span>or, without a password</span>
+              <span>{t("setup.or_no_password")}</span>
             </div>
             {providers.data.map((p) => (
               <button key={p.name} type="button" className="btn auth-submit" aria-busy={busy} disabled={busy || !form.token} onClick={() => through(p.name)}>
-                Continue with {p.display_name}
+                {t("continue_with", { provider: p.display_name })}
               </button>
             ))}
           </>
@@ -440,6 +446,7 @@ export function Setup() {
 
 /** Ask for a reset link (the answer is the same whether the account exists). */
 export function ForgotPassword() {
+  const { t } = useTranslation("auth");
   const [params] = useSearchParams();
   const [login, setLogin] = useState(params.get("login") ?? "");
   const [sent, setSent] = useState(false);
@@ -447,16 +454,16 @@ export function ForgotPassword() {
   const [busy, setBusy] = useState(false);
   const setup = useSetup();
   return (
-    <AuthLayout title="Reset your password">
+    <AuthLayout title={t("forgot.title")}>
       {setup.data?.email_enabled === false ? (
         <div className="stack">
-          <p>This instance sends no email, so it cannot send a reset link. Ask an administrator to set a new password for you.</p>
-          <Link to="/login">Back to sign in</Link>
+          <p>{t("forgot.no_email")}</p>
+          <Link to="/login">{t("back_to_sign_in")}</Link>
         </div>
       ) : sent ? (
         <div className="stack">
-          <p>If an account matches “{login}”, we sent a link to its email address. It works once, within an hour.</p>
-          <Link to="/login">Back to sign in</Link>
+          <p>{t("forgot.sent", { login })}</p>
+          <Link to="/login">{t("back_to_sign_in")}</Link>
         </div>
       ) : (
         <form
@@ -476,15 +483,15 @@ export function ForgotPassword() {
           }}
         >
           <ErrorBox error={error} />
-          <p className="muted">Enter your username or email address. We send a link to choose a new password.</p>
-          <Field label="Username or email">
+          <p className="muted">{t("forgot.intro")}</p>
+          <Field label={t("fields.login")}>
             <input autoFocus autoComplete="username" {...AS_TYPED} value={login} onChange={(e) => setLogin(e.target.value)} />
           </Field>
           <button className="btn primary auth-submit" aria-busy={busy} disabled={busy || !login.trim() || !setup.data}>
-            Send the link
+            {t("forgot.submit")}
           </button>
           <Link className="small" to="/login">
-            Back to sign in
+            {t("back_to_sign_in")}
           </Link>
         </form>
       )}
@@ -494,6 +501,7 @@ export function ForgotPassword() {
 
 /** The emailed reset link: choose a new password. */
 export function ResetPassword() {
+  const { t } = useTranslation("auth");
   const [params] = useSearchParams();
   const token = params.get("token") ?? "";
   const [password, setPassword] = useState("");
@@ -501,12 +509,12 @@ export function ResetPassword() {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   return (
-    <AuthLayout title="Choose a new password">
+    <AuthLayout title={t("reset.title")}>
       {done ? (
         <div className="stack">
-          <p>Your password is changed, and every session of your account was signed out.</p>
+          <p>{t("reset.done")}</p>
           <Link className="btn primary" to="/login">
-            Sign in
+            {t("sign_in")}
           </Link>
         </div>
       ) : (
@@ -527,13 +535,13 @@ export function ResetPassword() {
           }}
         >
           <ErrorBox error={error} />
-          {!token && <p className="muted">This page needs the link from your email.</p>}
-          <Field label="New password" hint="At least 8 characters">
+          {!token && <p className="muted">{t("needs_email_link")}</p>}
+          <Field label={t("reset.new_password")} hint={t("fields.password_hint")}>
             <PasswordInput autoFocus id="new-password" name="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
           {/* typed once: its Show button lets it be checked (a second field only makes it longer) */}
           <button className="btn primary auth-submit" aria-busy={busy} disabled={busy || !token || password.length < 8}>
-            Set the password
+            {t("reset.submit")}
           </button>
         </form>
       )}
@@ -544,6 +552,7 @@ export function ResetPassword() {
 /** The emailed confirmation link: confirmed on arrival by the signed-in
  *  account it belongs to (signed out, the page asks to sign in first). */
 export function VerifyEmail() {
+  const { t } = useTranslation("auth");
   const [params] = useSearchParams();
   const token = params.get("token") ?? "";
   const { user, loading, refresh } = useSession();
@@ -562,32 +571,32 @@ export function VerifyEmail() {
   }, [token, loading, user]);
   const back = `/login?next=${encodeURIComponent(`/verify-email?token=${token}`)}`;
   return (
-    <AuthLayout title="Confirm your email">
+    <AuthLayout title={t("verify.title")}>
       {!token ? (
-        <p className="muted">This page needs the link from your email.</p>
+        <p className="muted">{t("needs_email_link")}</p>
       ) : !loading && !user ? (
         <div className="stack">
-          <p>Sign in to the account this address belongs to, and it is confirmed. If you did not create an account here, ignore the email.</p>
+          <p>{t("verify.signed_out")}</p>
           <Link className="btn primary" to={back}>
-            Sign in to confirm
+            {t("verify.sign_in")}
           </Link>
         </div>
       ) : state.ok ? (
         <div className="stack">
           <p>
-            <strong>{state.ok}</strong> is confirmed.
+            <Trans t={t} i18nKey="verify.done" values={{ email: state.ok }} components={{ strong: <strong /> }} />
           </p>
           <Link className="btn primary" to={user ? "/" : "/login"}>
-            {user ? "Continue" : "Sign in"}
+            {user ? t("verify.continue") : t("sign_in")}
           </Link>
         </div>
       ) : state.error ? (
         <div className="stack">
           <ErrorBox error={state.error} />
-          <Link to={user ? "/profile" : "/login"}>{user ? "Send a new link from your profile" : "Sign in"}</Link>
+          <Link to={user ? "/profile" : "/login"}>{user ? t("verify.new_link") : t("sign_in")}</Link>
         </div>
       ) : (
-        <p className="muted">Confirming…</p>
+        <p className="muted">{t("verify.confirming")}</p>
       )}
     </AuthLayout>
   );

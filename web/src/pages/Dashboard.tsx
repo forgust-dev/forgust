@@ -1,15 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Archive, GitMerge, Plus, Star } from "lucide-react";
-import { api, plural, qs, timeAgo, type S } from "../api/client";
+import { api, qs, timeAgo, type S } from "../api/client";
 import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
 import { useSession } from "../session";
 import { usePref } from "../shell/theme";
-import { StatusIcon, statusLabel } from "./project/ci/Status";
+import { StatusIcon, statusWord } from "./project/ci/Status";
 
 export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: string; aside?: ReactNode }) {
   const pf = usePrefetch({ kind: "project", id: p.id, path: p.full_path });
@@ -46,9 +47,10 @@ export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: st
 
 /** How many people starred a project, a counter after a star (none yet: nothing). */
 export function Stars({ p }: { p: { star_count: number } }) {
+  const { t } = useTranslation("home");
   if (p.star_count <= 0) return null;
   return (
-    <span className="project-stars" title={plural(p.star_count, "star")}>
+    <span className="project-stars" title={t("projects.stars", { count: p.star_count })}>
       <Star size={13} aria-hidden /> {p.star_count.toLocaleString()}
     </span>
   );
@@ -75,6 +77,7 @@ export function GroupRow({ g }: { g: S["GroupDto"] }) {
 /** How a project is doing, beside it in a list: its open merge requests and its default
  *  branch's latest pipeline (a group's page, your projects). Nothing when neither. */
 export function ProjectStateBadges({ p, st, plain }: { p: S["ProjectDto"]; st?: S["ProjectState"]; plain?: boolean }) {
+  const { t } = useTranslation("home");
   if (!st) return null;
   const open = st.open_merge_requests;
   const pipe = st.pipeline_iid != null && st.pipeline_status ? { iid: st.pipeline_iid, status: st.pipeline_status, ref: st.pipeline_ref ?? "" } : null;
@@ -82,12 +85,12 @@ export function ProjectStateBadges({ p, st, plain }: { p: S["ProjectDto"]; st?: 
   return (
     <span className="project-state">
       {open > 0 && (
-        <StatePart plain={plain} to={`/${p.full_path}/-/merge_requests`} title={`${open} open merge request${open === 1 ? "" : "s"}`}>
+        <StatePart plain={plain} to={`/${p.full_path}/-/merge_requests`} title={t("projects.open_mrs", { count: open })}>
           <GitMerge size={13} aria-hidden /> {open}
         </StatePart>
       )}
       {pipe && (
-        <StatePart plain={plain} className={`st-${pipe.status}`} to={`/${p.full_path}/-/pipelines/${pipe.iid}`} title={`Pipeline #${pipe.iid} on ${pipe.ref}: ${statusLabel(pipe.status)}`}>
+        <StatePart plain={plain} className={`st-${pipe.status}`} to={`/${p.full_path}/-/pipelines/${pipe.iid}`} title={t("projects.pipeline", { pipeline: pipe.iid, branch: pipe.ref, status: statusWord(pipe.status) })}>
           <StatusIcon status={pipe.status} size={15} />
         </StatePart>
       )}

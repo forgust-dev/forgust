@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, createRoutesFromElements, matchRoutes, useLocation, useRoutes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { chunk } from "./lazy";
+import { languageReady } from "./i18n";
 import { PathRoute, pathCode } from "./pages/PathRoute";
 import { ApiError, setOnMineChanged, setOnProjectWrite } from "./api/client";
 import { refreshMine } from "./prefetch";
@@ -146,7 +147,10 @@ const fonts = Promise.race([
   new Promise((done) => setTimeout(done, 100)),
 ]).catch(() => {});
 
-void fonts.then(() =>
+// and in the language chosen, rather than in English first; its words late (a connection that
+// stalls), English shows, until they come
+const words = Promise.race([languageReady, new Promise((done) => setTimeout(done, 1500))]);
+void Promise.all([fonts, words]).then(() =>
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

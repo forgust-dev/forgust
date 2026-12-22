@@ -307,6 +307,10 @@ jobs:
       - run: npm ci
       - name: Licenses of what ships (ADR-0007)
         run: npm run licenses
+      - name: Translations keep their placeholders and tags
+        run: npm run locales
+      - name: Words are in the catalogs, but in the files still to translate
+        run: npm run words
       - name: Types from OpenAPI are committed
         run: npm run gen:api && git diff --exit-code src/api/schema.d.ts
       - run: npm run build

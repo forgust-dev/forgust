@@ -1,0 +1,51 @@
+{
+  "language": "Langue",
+  "password": {
+    "hide": "Masquer le mot de passe",
+    "show": "Afficher le mot de passe",
+    "show_label": "Afficher"
+  },
+  "loading": "Chargement…",
+  "dismiss": "Fermer",
+  "undo": "Annuler",
+  "just_now": "à l’instant",
+  "not_found": {
+    "title": "Page introuvable",
+    "text": "Cette page n’existe pas, ou vous n’y avez pas accès."
+  },
+  "back_to_home": "Retour à l’accueil",
+  "page_failed": "Cette page n’a pas pu s’afficher",
+  "visibility": {
+    "private": "Privé",
+    "internal": "Interne",
+    "public": "Public"
+  },
+  "state": {
+    "opened": "Ouvert",
+    "draft": "Brouillon",
+    "merged": "Fusionné",
+    "closed": "Fermé"
+  },
+  "status": {
+    "success": "réussi",
+    "failed": "échoué",
+    "failed_allowed": "échoué (autorisé)",
+    "running": "en cours",
+    "canceling": "annulation en cours",
+    "canceled": "annulé",
+    "pending": "en attente",
+    "preparing": "en préparation",
+    "waiting_for_resource": "en attente d’une ressource",
+    "skipped": "ignoré",
+    "manual": "manuel",
+    "created": "créé",
+    "scheduled": "planifié"
+  },
+  "size": {
+    "B": "{{n}} o",
+    "KB": "{{n}} Ko",
+    "MB": "{{n}} Mo",
+    "GB": "{{n}} Go",
+    "TB": "{{n}} To"
+  }
+}

@@ -6,6 +6,8 @@ import { AS_TYPED, Select } from "./controls";
 import { useConfirm, type Ask } from "../shell/dialog";
 import { usePageTitle } from "../shell/title";
 import { useAvatarVersions } from "../prefetch";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 
 /** How long a wait goes unmarked: a page that comes sooner never shows a loader. */
 export const SPINNER_DELAY = 400;
@@ -50,7 +52,9 @@ export function PathCode({ text, at = "/" }: { text: string; at?: string }) {
  *  and so is a loader that goes on with its wait (the page's data): the page builds up beneath it
  *  without moving it, where a spinner would go down with each layer. A loader that starts a wait of
  *  its own, in a page already there, is a spinner where its content will be. */
-export function Spinner({ label = "Loading…", page = false }: { label?: string; page?: boolean }) {
+export function Spinner({ label: says, page = false }: { label?: string; page?: boolean }) {
+  const { t } = useTranslation();
+  const label = says ?? t("loading");
   const ref = useRef<HTMLDivElement>(null);
   // read once, as it first renders: whether a page's wait is going on
   const [line] = useState(() => page || (pageWait && (loaders > 0 || performance.now() - lastGone <= SAME_WAIT)));
@@ -136,12 +140,13 @@ export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: un
 }
 
 export function NotFound() {
-  usePageTitle("Not found");
+  const { t } = useTranslation();
+  usePageTitle(t("not_found.title"));
   return (
     <div className="empty">
-      <h2>Not found</h2>
-      <p>This page does not exist, or you do not have access to it.</p>
-      <Link to="/">Back to Home</Link>
+      <h2>{t("not_found.title")}</h2>
+      <p>{t("not_found.text")}</p>
+      <Link to="/">{t("back_to_home")}</Link>
     </div>
   );
 }
@@ -174,9 +179,9 @@ export class PageErrorBoundary extends Component<{ resetKey: string; children: R
     if (this.state.error == null) return this.props.children;
     return (
       <div className="empty">
-        <h2>This page could not be shown</h2>
+        <h2>{i18next.t("page_failed")}</h2>
         <p>{this.state.error instanceof Error ? this.state.error.message : String(this.state.error)}</p>
-        <Link to="/">Back to Home</Link>
+        <Link to="/">{i18next.t("back_to_home")}</Link>
       </div>
     );
   }
@@ -211,11 +216,12 @@ export { AS_TYPED };
  * named "Show" (pressed while shown): a name with "password" in it would answer for the field.
  */
 export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const { t } = useTranslation();
   const [shown, setShown] = useState(false);
   return (
     <span className="password-input">
       <input {...props} type={shown ? "text" : "password"} />
-      <button type="button" className="icon-btn" aria-label="Show" aria-pressed={shown} title={shown ? "Hide the password" : "Show the password"} onClick={() => setShown(!shown)}>
+      <button type="button" className="icon-btn" aria-label={t("password.show_label")} aria-pressed={shown} title={shown ? t("password.hide") : t("password.show")} onClick={() => setShown(!shown)}>
         {shown ? <EyeOff size={15} /> : <Eye size={15} />}
       </button>
     </span>

@@ -1,0 +1,51 @@
+{
+  "language": "Language",
+  "password": {
+    "hide": "Hide the password",
+    "show": "Show the password",
+    "show_label": "Show"
+  },
+  "loading": "Loading…",
+  "dismiss": "Dismiss",
+  "undo": "Undo",
+  "just_now": "just now",
+  "not_found": {
+    "title": "Not found",
+    "text": "This page does not exist, or you do not have access to it."
+  },
+  "back_to_home": "Back to Home",
+  "page_failed": "This page could not be shown",
+  "visibility": {
+    "private": "Private",
+    "internal": "Internal",
+    "public": "Public"
+  },
+  "state": {
+    "opened": "Open",
+    "draft": "Draft",
+    "merged": "Merged",
+    "closed": "Closed"
+  },
+  "status": {
+    "success": "passed",
+    "failed": "failed",
+    "failed_allowed": "failed (allowed)",
+    "running": "running",
+    "canceling": "canceling",
+    "canceled": "canceled",
+    "pending": "pending",
+    "preparing": "preparing",
+    "waiting_for_resource": "waiting",
+    "skipped": "skipped",
+    "manual": "manual",
+    "created": "created",
+    "scheduled": "scheduled"
+  },
+  "size": {
+    "B": "{{n}} B",
+    "KB": "{{n}} KB",
+    "MB": "{{n}} MB",
+    "GB": "{{n}} GB",
+    "TB": "{{n}} TB"
+  }
+}
