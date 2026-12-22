@@ -790,6 +790,7 @@ pub async fn runner_job(
     runner: &forgust_db::ci::Runner,
     build: &Build,
     token: &str,
+    via: Option<&str>,
 ) -> anyhow::Result<forgust_runner_protocol::job::Job> {
     use forgust_runner_protocol::job::{EnvVar, JobId, ProjectRef};
     let db = &state.db;
@@ -853,6 +854,12 @@ pub async fn runner_job(
             env.push(v);
         }
     }
+    // a plain `external_url`: a runner on this server's own TLS gives it to its jobs too
+    let external = state.cfg.server.external_url.trim_end_matches('/');
+    let via = via.filter(|_| external.starts_with("http://"));
+    if let Some(via) = via {
+        over_tls(&mut env, external, via, state.runner_ca.pem());
+    }
     env.extend(planned.env.iter().cloned());
     // the jobs it needs (their latest tries): what they give it
     let builds = if planned.needs.is_empty() { vec![] } else { forgust_db::ci::builds_of_pipeline(db, build.pipeline_id).await? };
@@ -870,11 +877,12 @@ pub async fn runner_job(
         planned.into_job(JobId(build.id), pipeline.id, ProjectRef { id: project.id, path: project.full_path.clone() }, token.to_owned());
     // the pipeline's commit, and where the project and the forge are now: its definition leaves them out
     let git_ref = if pipeline.tag { GitRef::Tag(pipeline.git_ref.clone()) } else { GitRef::Branch(pipeline.git_ref.clone()) };
-    let base = format!("{}/", state.cfg.server.external_url.trim_end_matches('/'));
+    let forge = via.unwrap_or(external);
+    let base = format!("{forge}/");
     for c in checkouts(&mut job.steps) {
         c.sha.clone_from(&pipeline.sha);
         c.git_ref = git_ref.full();
-        c.url = state.cfg.http_clone_url(&project.full_path);
+        c.url = format!("{forge}/{}.git", project.full_path);
         c.base = Some(base.clone());
     }
     // the runner's own limit may have shortened it at claim time
@@ -883,6 +891,7 @@ pub async fn runner_job(
     // private images and functions: Forgust's registry with the job token, others from DOCKER_AUTH_CONFIG
     let docker_auth = job.env.iter().rev().find(|e| e.name == "DOCKER_AUTH_CONFIG").map(|e| e.value.clone());
     let own_host = state.cfg.registry.enabled.then(|| crate::registry::host(state));
+    job.own_registry = own_host.clone().filter(|_| via.is_some());
     let own = own_host.as_deref().map(|h| (h, token));
     job.registry_credentials = registry_credentials(own, docker_auth.as_deref());
     if let Some(image) = &mut job.image {
@@ -895,6 +904,44 @@ pub async fn runner_job(
     job.needs = needs;
     resolve_transfers(state, &mut job, build, &builds, &pipeline, &cache_files).await?;
     Ok(job)
+}
+
+/// Point the variables a job reaches Forgust with at `via` instead of
+/// `external`, and give it the authority of its certificate.
+fn over_tls(env: &mut Vec<forgust_runner_protocol::job::EnvVar>, external: &str, via: &str, ca: &str) {
+    use forgust_runner_protocol::job::EnvVar;
+    let url = url::Url::parse(via).ok();
+    let host = url.as_ref().and_then(|u| u.host_str()).unwrap_or_default().to_owned();
+    let port = url.as_ref().and_then(|u| u.port_or_known_default()).unwrap_or(443).to_string();
+    let (from, to) = (external.trim_start_matches("http://"), via.trim_start_matches("https://"));
+    for e in env.iter_mut() {
+        match e.name.as_str() {
+            "CI_SERVER_URL" | "CI_API_V4_URL" | "GITHUB_SERVER_URL" | "GITHUB_API_URL" => {
+                if let Some(rest) = e.value.strip_prefix(external) {
+                    e.value = format!("{via}{rest}");
+                }
+            }
+            // http://gitlab-ci-token:<token>@host/path.git
+            "CI_REPOSITORY_URL" => {
+                if let Some((user, rest)) = e.value.strip_prefix("http://").and_then(|v| v.split_once('@'))
+                    && let Some(path) = rest.strip_prefix(from)
+                {
+                    e.value = format!("https://{user}@{to}{path}");
+                }
+            }
+            "CI_SERVER_PROTOCOL" => e.value = "https".into(),
+            "CI_SERVER_HOST" | "CI_SERVER_FQDN" => e.value.clone_from(&host),
+            "CI_SERVER_PORT" => e.value.clone_from(&port),
+            _ => {}
+        }
+    }
+    // GitLab's name for it; Node adds its own to the authorities it knows
+    env.extend(["CI_SERVER_TLS_CA_FILE", "NODE_EXTRA_CA_CERTS"].map(|name| EnvVar {
+        name: name.into(),
+        value: ca.to_owned(),
+        masked: false,
+        file: true,
+    }));
 }
 
 /// The latest try of the job named `name` (a retry replaces it).

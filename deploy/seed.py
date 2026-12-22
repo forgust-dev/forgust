@@ -159,7 +159,7 @@ def register_runner():
     # the token is spent here: register writes the config and the runner's key into the
     # runner's volume, where the service waits for them before it runs (compose.demo.yml)
     compose("run", "--rm", "-T", "--no-deps", "-e", f"FORGUST_RUNNER_TOKEN={r['token']}", "--entrypoint", "forgust-runner",
-            "runner", "register", "--url", BASE, "--name", "compose-runner")
+            "runner", "register", "--url", r["url"], "--name", "compose-runner")
     compose("up", "-d", "runner")
     wait_until("the runner to connect", lambda: any(x["id"] == r["id"] and x["status"] == "online"
                                                      for x in SESSIONS["root"].get("/admin/runners")), timeout=120)

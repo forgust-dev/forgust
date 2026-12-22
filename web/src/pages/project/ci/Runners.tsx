@@ -72,13 +72,13 @@ export function MachineLine({ m, brief }: { m: S["MachineDto"]; brief?: boolean 
 }
 
 /** What to paste on a runner's machine: in one go, it starts once registered, not when that failed. */
-function registerCommand(token: string) {
+function registerCommand(url: string, token: string) {
   const image = "ghcr.io/forgust-dev/forgust-runner";
   return [
     "docker run --rm \\",
     "  -v forgust-runner:/etc/forgust-runner \\",
     `  ${image} \\`,
-    `  register --url ${window.location.origin} \\`,
+    `  register --url ${url} \\`,
     `  --token ${token} &&`,
     "docker run -d --name forgust-runner \\",
     "  --restart unless-stopped --stop-timeout 3600 \\",
@@ -91,13 +91,13 @@ function registerCommand(token: string) {
 /** The same for a machine its jobs run on, without Docker: the runner of the server's release
  *  (release.yml's archive), unpacked apart, which puts itself in place once it may and does the
  *  rest. Pasted again where a runner runs, nothing of that one changes. */
-function installCommand(token: string, version: string) {
+function installCommand(url: string, token: string, version: string) {
   return [
     'd=$(mktemp -d) && curl -fsSL \\',
     `  https://github.com/forgust-dev/forgust/releases/download/v${version}/forgust-runner-${version}-linux-$(uname -m).tar.gz \\`,
     '  | tar -xz -C "$d" &&',
     'sudo "$d/bin/forgust-runner" install \\',
-    `  --url ${window.location.origin} \\`,
+    `  --url ${url} \\`,
     `  --token ${token}`,
     'rm -rf "$d"',
   ].join("\n");
@@ -289,7 +289,7 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
     }
   };
   /** A new token, shown once; the runner's machine, if it has one, loses its key and must register again. */
-  const resetToken = async (r: S["RunnerDto"]): Promise<string | null> => {
+  const resetToken = async (r: S["RunnerDto"]): Promise<S["NewRunnerToken"] | null> => {
     const ok =
       !r.machine ||
       (await confirm({
@@ -302,7 +302,7 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
     try {
       const t = await api.post<S["NewRunnerToken"]>(`/runners/${r.id}/reset_token`, {});
       onChanged();
-      return t.token;
+      return t;
     } catch (e) {
       toast.error(e);
       return null;
@@ -314,7 +314,7 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
 const STEPS = ["Settings", "The machine", "Connected"];
 
 /** A runner whose machine is still to come, with its new token. */
-type Again = { r: S["RunnerDto"]; token: string };
+type Again = { r: S["RunnerDto"]; made: S["NewRunnerToken"] };
 
 /**
  * A runner added, in a window of three steps: its settings; the command to paste on its machine,
@@ -343,7 +343,7 @@ export function AddRunner({
   const toast = useToast();
   const loc = useLocation();
   const [form, setForm] = useState<RunnerForm>(again ? formOf(again.r) : NEW_RUNNER);
-  const [made, setMade] = useState<S["NewRunnerToken"] | null>(again ? { id: again.r.id, token: again.token } : null);
+  const [made, setMade] = useState<S["NewRunnerToken"] | null>(again?.made ?? null);
   const [settings, setSettings] = useState(!again);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -412,8 +412,8 @@ export function AddRunner({
               <span className="small">
                 On the machine that will run the jobs, {form.host ? "a Linux one with git" : "with Docker"}, paste this{again && " (the command given before no longer works)"}:
               </span>
-              {!form.host && <Commands text={registerCommand(made!.token)} />}
-              {form.host && server.data && <Commands text={installCommand(made!.token, server.data.version)} />}
+              {!form.host && <Commands text={registerCommand(made!.url, made!.token)} />}
+              {form.host && server.data && <Commands text={installCommand(made!.url, made!.token, server.data.version)} />}
             </>
           )}
           <div key="wait" role="status" className={at === 2 ? "alert ok" : "alert muted"}>
@@ -520,8 +520,8 @@ export function RunnersPanel({
   const refresh = () => qc.invalidateQueries({ queryKey: ["runners", list] });
   const { pause, remove, resetToken } = useRunnerActions(refresh);
   const showCommand = async (r: S["RunnerDto"]) => {
-    const token = await resetToken(r);
-    if (token) add({ r, token });
+    const made = await resetToken(r);
+    if (made) add({ r, made });
   };
   return (
     <Section

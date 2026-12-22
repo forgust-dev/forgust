@@ -53,12 +53,14 @@ export class FakeForgustRunner {
   /** Register with `token` (Admin > Runners) and connect. */
   static async start(request: APIRequestContext, base: string, token: string, machine: Machine = {}): Promise<FakeForgustRunner> {
     base = base.replace(/\/+$/, "");
-    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-    const raw = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("hex");
+    // Node 26, as the README asks: 22 has no ML-DSA
+    const { publicKey, privateKey } = generateKeyPairSync("ml-dsa-65");
+    const { pub } = publicKey.export({ format: "jwk" }) as { pub: string };
+    const raw = Buffer.from(pub, "base64url").toString("hex");
     const version = (await (await request.get(`${base}/api/v1/version`)).json()).version as string;
     const platform = { os: "linux", arch: "x86_64" };
     const reg = await request.post(`${base}/api/runner/v1/register`, {
-      data: { token, public_key: { alg: "ed25519", key: raw }, name: "e2e", runner_version: version, platform },
+      data: { token, public_key: { alg: "ml_dsa_65", key: raw }, name: "e2e", runner_version: version, platform },
     });
     if (!reg.ok()) throw new Error(`register: ${reg.status()} ${await reg.text()}`);
     const runnerId: number = (await reg.json()).runner_id;

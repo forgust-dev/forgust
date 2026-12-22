@@ -633,6 +633,12 @@ pub async fn register_forgust_runner(
     Ok(Registration::Registered(row.id))
 }
 
+/// Replace runner `id`'s public key, unless it isn't `old` any more (false).
+pub async fn upgrade_forgust_runner_key(e: impl PgExecutor<'_>, id: i64, old: &[u8], new: &[u8]) -> Result<bool> {
+    let r = sqlx::query!("UPDATE ci_runners SET public_key = $3 WHERE id = $1 AND public_key = $2", id, old, new).execute(e).await?;
+    Ok(r.rows_affected() == 1)
+}
+
 /// The public key of Forgust runner `id`, if it is one.
 pub async fn forgust_runner_key(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Vec<u8>>> {
     sqlx::query_scalar!(

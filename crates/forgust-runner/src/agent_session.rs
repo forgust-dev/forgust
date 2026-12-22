@@ -450,6 +450,7 @@ impl Shared {
         let transfers = self.transfers.clone();
         let job_ref = job_ref.clone();
         let credentials = job.registry_credentials.clone();
+        let own_registry = job.own_registry.clone();
         tokio::spawn(async move {
             let sent: Result<String, String> = async {
                 if let Some(why) = refused {
@@ -458,7 +459,7 @@ impl Shared {
                 let (pinned, dir, downloaded) = match kind {
                     FetchKind::Oci => {
                         let (pinned, dir, downloaded) = functions
-                            .get(&reference, digest.as_deref(), &credentials, &log)
+                            .get(&reference, digest.as_deref(), &credentials, own_registry.as_deref(), &log)
                             .await
                             .map_err(|e| format!("The function {reference} can't be pulled: {e:#}"))?;
                         if digest.is_none() {

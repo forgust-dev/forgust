@@ -32,7 +32,7 @@ export function RunnerPage() {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   // its new token, in the window that gives the command; kept while that one goes out
-  const [reset, setReset] = useState<{ token: string; open: boolean } | null>(null);
+  const [reset, setReset] = useState<{ made: S["NewRunnerToken"]; open: boolean } | null>(null);
   const q = useQuery({ queryKey: ["runner", id], queryFn: () => api.get<S["RunnerDto"]>(`/runners/${id}`), refetchInterval: RUNNER_REFRESH });
   // where the list was: back there (a runner of a project or group doesn't know its page)
   const from = (loc.state as { from?: string } | null)?.from ?? (q.data?.kind === "instance" ? "/admin/runners" : undefined);
@@ -80,8 +80,8 @@ export function RunnerPage() {
                     <button
                       className="btn"
                       onClick={async () => {
-                        const token = await resetToken(r);
-                        if (token) setReset({ token, open: true });
+                        const made = await resetToken(r);
+                        if (made) setReset({ made, open: true });
                       }}
                     >
                       <KeyRound size={14} /> Reset token
@@ -95,10 +95,10 @@ export function RunnerPage() {
             <EditRunnerDialog r={editing ? r : null} onClose={() => setEditing(false)} onSaved={refresh} />
             {reset && (
               <AddRunner
-                key={reset.token}
+                key={reset.made.token}
                 open={reset.open}
                 title="Reset token"
-                again={{ r, token: reset.token }}
+                again={{ r, made: reset.made }}
                 onClose={() => {
                   setReset({ ...reset, open: false });
                   refresh();

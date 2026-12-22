@@ -65,6 +65,8 @@ pub struct Inner {
     pub oidc_key: tokio::sync::OnceCell<std::sync::Arc<crate::ci::oidc::SigningKey>>,
     /// Forgust runners connected to this process.
     pub forgust_runners: crate::ci::forgust_runner::Connected,
+    /// Signs the certificates of the runners' TLS.
+    pub runner_ca: std::sync::Arc<crate::runner_tls::Authority>,
 }
 
 /// Fixed-window limiter for sign-in attempts, per key (IP + login).

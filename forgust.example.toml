@@ -21,6 +21,11 @@ commit_email = "noreply@forgust.local"
 # proxy container's address, not a whole range.
 # As an environment variable, a list in brackets: FORGUST_SERVER__TRUSTED_PROXIES="[172.18.0.1/32]"
 trusted_proxies = ["127.0.0.0/8", "::1/128"]
+# the authority of the TLS runners use on this port: its certificate then its key (PEM);
+# <data_dir>/runner-ca.pem, made on first start, when empty
+# runner_ca = ""
+# where runners reach this port past a proxy that serves external_url over https
+# runner_tls_url = "https://10.0.0.5:8080"
 
 [database]
 url = "postgres://forgust:forgust@localhost:5432/forgust"
@@ -89,7 +94,7 @@ max_trace_bytes = 104857600          # a job whose log grows past this fails
 # Forgust runners (/api/runner/v1)
 runner_heartbeat_secs = 15           # a runner silent for three of these is disconnected
 runner_grace_secs = 120              # jobs of a disconnected runner wait this long for it
-runner_urls = []                     # other URLs runners reach this server at, e.g. ["http://forgust:8080"]
+runner_urls = []                     # other URLs runners reach this server at, e.g. ["https://forgust:8080"] (never http)
 # `uses:` functions and `docker://` images of .forgust/workflows (and of the composite
 # actions they use) may come only from these registries or paths in them, matched by
 # whole segments, e.g. ["registry.example.com/functions"] (not registry.example.com/functions-x);

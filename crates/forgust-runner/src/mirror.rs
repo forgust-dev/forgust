@@ -40,6 +40,8 @@ const EVICT_EVERY: Duration = Duration::from_secs(60);
 pub(crate) struct Mirrors {
     dir: PathBuf,
     git: PathBuf,
+    /// The server's URL and the authority of its certificate, when pinned.
+    ca_file: Option<(String, PathBuf)>,
     max_bytes: u64,
     max_age: Duration,
     /// A mirror's locks, by its folder's name.
@@ -90,6 +92,10 @@ impl Mirrors {
         let mirrors = Arc::new(Self {
             dir,
             git,
+            ca_file: match &cfg.ca_file {
+                Some(f) => Some((format!("{}/", cfg.url.trim_end_matches('/')), std::path::absolute(f)?)),
+                None => None,
+            },
             max_bytes: cfg.git.mirror_max_size_mb.saturating_mul(1024 * 1024),
             max_age: Duration::from_secs(u64::from(cfg.git.mirror_max_age_days) * 86_400),
             locks: Default::default(),
@@ -265,6 +271,9 @@ impl Mirrors {
         // a fetch that stalls gives up after a minute: the project's next
         // jobs wait for it, and fetch by themselves after
         let mut config = vec![("http.lowSpeedLimit".to_owned(), "1".to_owned()), ("http.lowSpeedTime".to_owned(), "60".to_owned())];
+        if let Some((base, ca)) = &self.ca_file {
+            config.push((format!("http.{base}.sslCAInfo"), ca.display().to_string()));
+        }
         if let Some(a) = auth {
             config.push((
                 format!("http.{}.extraHeader", a.base),
@@ -463,6 +472,7 @@ mod tests {
         let first = commit(&origin, 1);
         let cfg = config::Config {
             url: "http://127.0.0.1:1".into(),
+            ca_file: None,
             runner_id: 1,
             key_file: "k".into(),
             name: "r".into(),

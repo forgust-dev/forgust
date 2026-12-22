@@ -1,16 +1,29 @@
-//! The runner's Ed25519 key. The private key lives in
+//! The runner's key, ML-DSA-65 (post-quantum). The private key lives in
 //! a file only the runner's user can read; it never leaves the host.
+//!
+//! A file of a runner registered before ML-DSA holds an Ed25519 key's seed. The
+//! new key is derived from that seed, so the file stays as it is and nothing
+//! can be lost halfway: the server takes the new key at the next connection
+//! ([`RunnerKey::upgrade`]). What Ed25519 publishes says nothing of the seed
+//! (only a hash of it is used), so whoever breaks the old key doesn't get the new one.
 
 use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
 use ed25519_dalek::{Signer, SigningKey};
-use forgust_runner_protocol::auth::{KeyAlg, PublicKey};
+use forgust_runner_protocol::auth::{KeyAlg, KeyUpgrade, PublicKey, challenge_payload, upgrade_payload};
 
-const HEADER: &str = "forgust-runner-key ed25519 ";
+const HEADER: &str = "forgust-runner-key ml-dsa-65 ";
+const OLD_HEADER: &str = "forgust-runner-key ed25519 ";
 
-pub struct RunnerKey(SigningKey);
+pub struct RunnerKey {
+    seed: [u8; 32],
+    key: PqdsaKeyPair,
+    /// The Ed25519 key the server may still know this runner by.
+    old: Option<SigningKey>,
+}
 
 /// Shows the public key only.
 impl std::fmt::Debug for RunnerKey {
@@ -20,34 +33,62 @@ impl std::fmt::Debug for RunnerKey {
 }
 
 impl RunnerKey {
-    pub fn generate() -> Self {
-        Self(SigningKey::from_bytes(&rand::random::<[u8; 32]>()))
+    pub fn generate() -> Result<Self> {
+        Self::of(rand::random(), None)
+    }
+
+    fn of(seed: [u8; 32], old: Option<SigningKey>) -> Result<Self> {
+        let key = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).map_err(|_| anyhow::anyhow!("making the ML-DSA key"))?;
+        Ok(Self { seed, key, old })
+    }
+
+    /// The key of a runner registered with the Ed25519 key of this seed.
+    fn from_ed25519(seed: [u8; 32]) -> Result<Self> {
+        let mut h = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+        h.update(b"forgust-runner ed25519 to ml-dsa-65\n");
+        h.update(&seed);
+        Self::of(h.finish().as_ref().try_into()?, Some(SigningKey::from_bytes(&seed)))
     }
 
     pub fn public_key(&self) -> PublicKey {
-        PublicKey { alg: KeyAlg::Ed25519, key: hex::encode(self.0.verifying_key().as_bytes()) }
+        PublicKey { alg: KeyAlg::MlDsa65, key: hex::encode(self.key.public_key().as_ref()) }
     }
 
-    /// Hex-encoded signature, as `Authenticate` carries it.
-    pub fn sign(&self, payload: &[u8]) -> String {
-        hex::encode(self.0.sign(payload).to_bytes())
+    /// The answer to a challenge, hex-encoded, as `Authenticate` carries it.
+    pub fn sign(&self, server_url: &str, runner_id: i64, nonce: &[u8]) -> Result<String> {
+        let mut sig = vec![0; ML_DSA_65_SIGNING.signature_len()];
+        let n = self
+            .key
+            .sign(&challenge_payload(server_url, runner_id, nonce), &mut sig)
+            .map_err(|_| anyhow::anyhow!("signing the server's challenge"))?;
+        Ok(hex::encode(&sig[..n]))
+    }
+
+    /// This key, vouched for by the Ed25519 one the runner was registered
+    /// with. Sent each time: the server passes it over once it has this key.
+    pub fn upgrade(&self, server_url: &str, runner_id: i64, nonce: &[u8]) -> Option<KeyUpgrade> {
+        let payload = upgrade_payload(server_url, runner_id, nonce, self.key.public_key().as_ref());
+        let signature = hex::encode(self.old.as_ref()?.sign(&payload).to_bytes());
+        Some(KeyUpgrade { public_key: self.public_key(), signature })
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        let text = format!("{HEADER}{}\n", hex::encode(self.0.to_bytes()));
-        write_private(path, text.as_bytes())
+        let (header, seed) = match &self.old {
+            Some(old) => (OLD_HEADER, old.to_bytes()),
+            None => (HEADER, self.seed),
+        };
+        write_private(path, format!("{header}{}\n", hex::encode(seed)).as_bytes())
     }
 
     pub fn load(path: &Path) -> Result<Self> {
         check_private(path)?;
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let seed = text
-            .trim()
-            .strip_prefix(HEADER)
-            .and_then(|h| hex::decode(h).ok())
-            .and_then(|b| <[u8; 32]>::try_from(b).ok())
-            .with_context(|| format!("{} is not a forgust-runner key", path.display()))?;
-        Ok(Self(SigningKey::from_bytes(&seed)))
+        let seed = |header: &str| <[u8; 32]>::try_from(hex::decode(text.trim().strip_prefix(header)?).ok()?).ok();
+        match (seed(HEADER), seed(OLD_HEADER)) {
+            (Some(s), _) => Self::of(s, None),
+            (_, Some(s)) => Self::from_ed25519(s),
+            _ => anyhow::bail!("{} is not a forgust-runner key", path.display()),
+        }
     }
 }
 
@@ -84,22 +125,50 @@ fn check_private(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    use aws_lc_rs::signature::{ML_DSA_65, UnparsedPublicKey};
+    use ed25519_dalek::{Signature, Verifier};
+
+    const URL: &str = "https://forge.example";
+
+    fn answers(key: &PublicKey, sig: &str, runner: i64) -> bool {
+        let key = UnparsedPublicKey::new(&ML_DSA_65, hex::decode(&key.key).unwrap());
+        key.verify(&challenge_payload(URL, runner, b"nonce"), &hex::decode(sig).unwrap()).is_ok()
+    }
 
     #[test]
     fn save_load_sign_verify() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("k");
-        let k = RunnerKey::generate();
+        let k = RunnerKey::generate().unwrap();
         k.save(&path).unwrap();
         let k2 = RunnerKey::load(&path).unwrap();
         assert_eq!(k.public_key(), k2.public_key());
+        let sig = k2.sign(URL, 7, b"nonce").unwrap();
+        assert!(answers(&k.public_key(), &sig, 7));
+        assert!(!answers(&k.public_key(), &sig, 8));
+        assert!(k2.upgrade(URL, 7, b"nonce").is_none());
+    }
 
-        let pk: [u8; 32] = hex::decode(k.public_key().key).unwrap().try_into().unwrap();
-        let sig: [u8; 64] = hex::decode(k2.sign(b"payload")).unwrap().try_into().unwrap();
-        let vk = VerifyingKey::from_bytes(&pk).unwrap();
-        assert!(vk.verify(b"payload", &Signature::from_bytes(&sig)).is_ok());
-        assert!(vk.verify(b"other", &Signature::from_bytes(&sig)).is_err());
+    #[test]
+    fn an_ed25519_file_gives_the_same_new_key_each_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k");
+        let text = format!("{OLD_HEADER}{}\n", hex::encode([5; 32]));
+        write_private(&path, text.as_bytes()).unwrap();
+        let k = RunnerKey::load(&path).unwrap();
+        assert_eq!(k.public_key(), RunnerKey::load(&path).unwrap().public_key());
+        // not the key of the same seed: that one would be the old secret again
+        assert_ne!(k.public_key(), RunnerKey::of([5; 32], None).unwrap().public_key());
+        assert!(answers(&k.public_key(), &k.sign(URL, 7, b"nonce").unwrap(), 7));
+
+        let up = k.upgrade(URL, 7, b"nonce").unwrap();
+        assert_eq!(up.public_key, k.public_key());
+        let payload = upgrade_payload(URL, 7, b"nonce", &hex::decode(&up.public_key.key).unwrap());
+        let sig = Signature::from_slice(&hex::decode(up.signature).unwrap()).unwrap();
+        SigningKey::from_bytes(&[5; 32]).verifying_key().verify(&payload, &sig).unwrap();
+
+        k.save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
@@ -107,7 +176,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("k");
-        RunnerKey::generate().save(&path).unwrap();
+        RunnerKey::generate().unwrap().save(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(RunnerKey::load(&path).unwrap_err().to_string().contains("chmod 600"));
     }

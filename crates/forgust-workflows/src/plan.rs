@@ -236,6 +236,7 @@ impl PlannedJob {
             outputs: self.outputs,
             // the server adds them
             registry_credentials: vec![],
+            own_registry: None,
             action_sources: vec![],
             needs: Default::default(),
         }

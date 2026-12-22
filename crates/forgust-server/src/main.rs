@@ -211,7 +211,7 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
 
 fn toml_like(cfg: &Config) -> String {
     let mut v = serde_json::to_value(cfg).unwrap_or_default();
-    for path in ["/security/secret_key", "/blobs/s3_secret_access_key"] {
+    for path in ["/security/secret_key", "/blobs/s3_secret_access_key", "/server/runner_ca"] {
         if let Some(s) = v.pointer_mut(path) {
             *s = serde_json::Value::String("<redacted>".into());
         }
@@ -262,8 +262,9 @@ mod tests {
             }))
             .unwrap(),
         );
+        cfg.server.runner_ca = "-----BEGIN PRIVATE KEY-----ca-secret".into();
         let out = toml_like(&cfg);
-        for s in ["db-secret", "smtp-secret", "metrics-secret", "ghp_renovate_secret", "oidc-secret"] {
+        for s in ["db-secret", "smtp-secret", "metrics-secret", "ghp_renovate_secret", "oidc-secret", "ca-secret"] {
             assert!(!out.contains(s), "leaked {s} in {out}");
         }
     }

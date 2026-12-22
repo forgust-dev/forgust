@@ -115,7 +115,7 @@ async fn a_refused_registration_keeps_no_new_key(pool: sqlx::PgPool) {
     let dir = tempfile::tempdir().unwrap();
     let key_path = dir.path().join("runner.key");
     // a key already there (another config's) is left alone
-    forgust_runner::key::RunnerKey::generate().save(&key_path).unwrap();
+    forgust_runner::key::RunnerKey::generate().unwrap().save(&key_path).unwrap();
     let before = std::fs::read(&key_path).unwrap();
     let err = forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, "fgrt-nope", None).await.unwrap_err();
     assert!(err.to_string().contains("unknown or already used runner token"), "{err}");
