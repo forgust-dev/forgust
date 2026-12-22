@@ -305,6 +305,11 @@ impl Shared {
                                         }
                                     }
                                 }
+                                Ok(Some(AgentFrame::Event(FromAgent::Unchanged { id }))) => {
+                                    if let Some((step, _)) = outgoing.take().filter(|(step, _)| step.id == id) {
+                                        transfers.push(self.unchanged(&job_ref, step, to_agent.clone(), log.clone()));
+                                    }
+                                }
                                 Ok(Some(AgentFrame::Event(FromAgent::Fetch { reference, digest, kind }))) => {
                                     let want = (reference, digest, kind);
                                     let fetched = job_actions.clone();
@@ -474,6 +479,15 @@ impl Shared {
             }
         }
         out.as_ref()
+    }
+
+    /// A cache this host has already, shared if need be; then the verdict.
+    fn unchanged(&self, job: &JobRef, step: Step, to_agent: mpsc::Sender<ToStdin>, log: Log) -> tokio::task::JoinHandle<()> {
+        let (transfers, job) = (self.transfers.clone(), job.clone());
+        tokio::spawn(async move {
+            transfers.unchanged(&job, &step, &log).await;
+            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok: true, matched_key: None })).await;
+        })
     }
 
     /// An outgoing transfer's tar, kept or uploaded; then the verdict.

@@ -22,6 +22,9 @@
 //!   full disk), the agent falls back to data frames on stdout, then
 //!   `Packed` without `in_file`. Executors run the agent as root, so the
 //!   file is the rule.
+//!   A cache still as it was restored isn't packed: the agent sends only
+//!   [`FromAgent::Unchanged`], and the runner answers `TransferDone` once it
+//!   has seen to its own copy.
 //! - into it: the runner sends the tar as `Data` lines, then `DataEnd`, and
 //!   the agent unpacks it as it comes; or the runner sends only
 //!   `TransferDone` (nothing to unpack, or it failed).
@@ -268,6 +271,11 @@ pub enum FromAgent {
         /// The tar is [`OUT_FILE`], not the data frames.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         in_file: bool,
+    },
+    /// The cache of save step `id` is still as this job restored it, under
+    /// the same key: no tar comes, the runner's copy is the one to keep.
+    Unchanged {
+        id: String,
     },
     /// Run a Docker action's container.
     Container(Box<ContainerRun>),

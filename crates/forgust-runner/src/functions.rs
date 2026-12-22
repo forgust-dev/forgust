@@ -515,56 +515,29 @@ mod tests {
     /// [`SHA`] and [`SHA2`] downloadable, each download counted (and slow,
     /// so jobs asking at once overlap).
     async fn fake_server(downloads: Arc<std::sync::atomic::AtomicUsize>) -> String {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            loop {
-                let (mut s, _) = listener.accept().await.unwrap();
-                let downloads = downloads.clone();
-                tokio::spawn(async move {
-                    let mut buf = Vec::new();
-                    let mut piece = [0u8; 4096];
-                    let head_end = loop {
-                        let n = s.read(&mut piece).await.unwrap();
-                        if n == 0 {
-                            return;
-                        }
-                        buf.extend_from_slice(&piece[..n]);
-                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            break i + 4;
-                        }
-                    };
-                    let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
-                    let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).map_or(0, |v| v.trim().parse().unwrap());
-                    while buf.len() < head_end + len {
-                        let n = s.read(&mut piece).await.unwrap();
-                        buf.extend_from_slice(&piece[..n]);
-                    }
-                    let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).into_owned();
-                    let line = head.lines().next().unwrap_or_default().to_owned();
-                    let (status, payload): (&str, Vec<u8>) = if !head.contains("job-token: tok") {
-                        ("401 Unauthorized", b"no token".to_vec())
-                    } else if line.starts_with("post /api/runner/v1/jobs/7/actions ") {
-                        if body.contains("no/such") {
-                            ("404 Not Found", b"no tag or branch `v1` in github.com/no/such".to_vec())
-                        } else {
-                            ("200 OK", format!(r#"{{"sha":"{SHA}"}}"#).into_bytes())
-                        }
-                    } else if [SHA, SHA2].iter().any(|sha| line.starts_with(&format!("get /api/runner/v1/jobs/7/actions/{sha} "))) {
-                        downloads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        tokio::time::sleep(Duration::from_millis(150)).await;
-                        ("200 OK", repository())
+        crate::test_http::serve(move |head, body| {
+            let downloads = downloads.clone();
+            async move {
+                let line = head.lines().next().unwrap_or_default();
+                let (status, body): (_, Vec<u8>) = if !head.contains("job-token: tok") {
+                    ("401 Unauthorized", b"no token".to_vec())
+                } else if line.starts_with("post /api/runner/v1/jobs/7/actions ") {
+                    if String::from_utf8_lossy(&body).contains("no/such") {
+                        ("404 Not Found", b"no tag or branch `v1` in github.com/no/such".to_vec())
                     } else {
-                        ("404 Not Found", b"no such action".to_vec())
-                    };
-                    let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", payload.len());
-                    let _ = s.write_all(head.as_bytes()).await;
-                    let _ = s.write_all(&payload).await;
-                });
+                        ("200 OK", format!(r#"{{"sha":"{SHA}"}}"#).into_bytes())
+                    }
+                } else if [SHA, SHA2].iter().any(|sha| line.starts_with(&format!("get /api/runner/v1/jobs/7/actions/{sha} "))) {
+                    downloads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    ("200 OK", repository())
+                } else {
+                    ("404 Not Found", b"no such action".to_vec())
+                };
+                (status, String::new(), body)
             }
-        });
-        base
+        })
+        .await
     }
 
     #[tokio::test]

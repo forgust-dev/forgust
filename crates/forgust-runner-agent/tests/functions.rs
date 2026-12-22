@@ -275,7 +275,9 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
                             tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key })).unwrap();
                         }
                         // an outgoing tar: kept
-                        FromAgent::Packed { .. } => tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key: None })).unwrap(),
+                        FromAgent::Packed { .. } | FromAgent::Unchanged { .. } => {
+                            tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key: None })).unwrap()
+                        }
                         FromAgent::Container(run) => {
                             let containers = setup.containers.as_mut().expect("a runner that runs containers");
                             let id = run.id;
@@ -874,6 +876,47 @@ fn a_cache_found_under_its_own_key_is_not_saved_again() {
         assert_eq!(ran.done(), &FromAgent::success(), "{came:?}: {}", ran.log);
         let packed = ran.events.iter().any(|e| matches!(e, FromAgent::Packed { id, .. } if id == "deps-save"));
         assert_eq!(packed, packs, "{came:?}: {}", ran.log);
+    }
+}
+
+/// A `cache:` is saved after the job unless it came under its own key and
+/// the job left its files as they were.
+#[test]
+fn a_cache_left_as_it_came_is_not_packed_again() {
+    let save = || Step { condition: None, when: When::Always, ..save_after_hit("deps-save") };
+    // (the key that came, what the job does, whether the save packs)
+    for (key, script, packs) in [
+        ("deps", "cat deps/x", false),
+        ("deps", "echo new > deps/x", true),
+        ("deps", "echo more > deps/y", true),
+        ("deps", "rm deps/x", true),
+        // a fallback's: its own key has none yet
+        ("deps-older", "cat deps/x", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut setup = Setup::new(vec![restore("deps"), run_step("build", script), save()]);
+        // as a save packs it: the folder, then what's in it
+        let mut cache = tar::Builder::new(Vec::new());
+        let mut folder = tar::Header::new_gnu();
+        folder.set_entry_type(tar::EntryType::Directory);
+        folder.set_size(0);
+        folder.set_mode(0o755);
+        cache.append_data(&mut folder, "deps", std::io::empty()).unwrap();
+        let mut file = tar::Header::new_gnu();
+        file.set_size(4);
+        file.set_mode(0o644);
+        cache.append_data(&mut file, "deps/x", &b"old\n"[..]).unwrap();
+        setup.caches.insert("deps".into(), Some(cache.into_inner().unwrap()));
+        setup.cache_keys.insert("deps".into(), key.into());
+        let ran = run_with(dir.path(), setup);
+        assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+        assert_eq!(ran.ended("deps-save"), Outcome::Success);
+        let packed = ran.events.iter().any(|e| matches!(e, FromAgent::Packed { id, .. } if id == "deps-save"));
+        assert_eq!(packed, packs, "{key}, `{script}`: {}", ran.log);
+        // the runner hears of it: its copy may still have to reach the server
+        let told = ran.events.iter().any(|e| matches!(e, FromAgent::Unchanged { id } if id == "deps-save"));
+        assert_eq!(told, !packs, "{key}, `{script}`: {}", ran.log);
+        assert_eq!(ran.log.contains("nothing to save"), !packs, "{}", ran.log);
     }
 }
 

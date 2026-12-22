@@ -22,12 +22,96 @@ pub fn pack(ws: &Path, sel: &Selection, out: impl Write) -> io::Result<Packed> {
     let mut tar = tar::Builder::new(out);
     tar.follow_symlinks(false);
     let mut packed = Packed::default();
-    walk(ws, &mut Vec::new(), sel, &mut tar, &mut packed)?;
+    walk(ws, &mut Vec::new(), sel, &mut |rel, e, ty| {
+        if ty.is_dir() {
+            return tar.append_dir(rel, e.path());
+        }
+        tar.append_path_with_name(e.path(), rel)?;
+        packed.files += 1;
+        if ty.is_file() {
+            packed.bytes += e.metadata()?.len();
+        }
+        Ok(())
+    })?;
     tar.into_inner()?.flush()?;
     Ok(packed)
 }
 
-fn walk<W: Write>(dir: &Path, rel: &mut Vec<String>, sel: &Selection, tar: &mut tar::Builder<W>, packed: &mut Packed) -> io::Result<()> {
+/// What [`pack`] would take of a workspace, as its files are at one time: an
+/// equal one later means that nothing in it changed. Any write to a file, or
+/// change of its mode or owner, moves its change time, which no step can set.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Tree(Vec<(String, Option<Stamp>)>);
+
+/// A file or a link, its content aside: size, mode, inode, modification and
+/// change times.
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    mode: u32,
+    ino: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    /// None for a directory.
+    fn of(e: &std::fs::DirEntry, ty: std::fs::FileType) -> io::Result<Option<Self>> {
+        use std::os::unix::fs::MetadataExt;
+        if ty.is_dir() {
+            return Ok(None);
+        }
+        // the entry's own: a link is not followed
+        let m = e.metadata()?;
+        Ok(Some(Self {
+            size: m.len(),
+            mode: m.mode(),
+            ino: m.ino(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        }))
+    }
+}
+
+impl Tree {
+    /// The selected paths of `ws`; a directory counts for its name alone.
+    pub fn of(ws: &Path, sel: &Selection) -> io::Result<Self> {
+        let mut all = Vec::new();
+        walk(ws, &mut Vec::new(), sel, &mut |rel, e, ty| {
+            all.push((rel.to_owned(), Stamp::of(e, ty)?));
+            Ok(())
+        })?;
+        Ok(Self(all))
+    }
+
+    /// Whether the selected paths of `ws` are still these: looks no further
+    /// than the first that isn't.
+    pub fn is_still(&self, ws: &Path, sel: &Selection) -> bool {
+        let mut was = self.0.iter();
+        let same = walk(ws, &mut Vec::new(), sel, &mut |rel, e, ty| match was.next() {
+            Some((path, stamp)) if path == rel && *stamp == Stamp::of(e, ty)? => Ok(()),
+            _ => Err(io::Error::other("changed")),
+        });
+        same.is_ok() && was.next().is_none()
+    }
+
+    /// Whether it holds the entries `unpacked` made ([`unpack`]), no more
+    /// and no less.
+    pub fn is_exactly(&self, mut unpacked: Vec<String>) -> bool {
+        let mut own: Vec<&str> = self.0.iter().map(|(p, _)| p.as_str()).collect();
+        own.sort_unstable();
+        unpacked.sort_unstable();
+        own == unpacked
+    }
+}
+
+/// `take` each selected path under `dir`, in a stable order.
+fn walk(
+    dir: &Path,
+    rel: &mut Vec<String>,
+    sel: &Selection,
+    take: &mut impl FnMut(&str, &std::fs::DirEntry, std::fs::FileType) -> io::Result<()>,
+) -> io::Result<()> {
     let mut entries: Vec<_> = match std::fs::read_dir(dir) {
         Ok(rd) => rd.collect::<Result<_, _>>()?,
         // a path that doesn't exist takes nothing
@@ -39,23 +123,18 @@ fn walk<W: Write>(dir: &Path, rel: &mut Vec<String>, sel: &Selection, tar: &mut 
         let Ok(name) = e.file_name().into_string() else { continue };
         rel.push(name);
         let segs: Vec<&str> = rel.iter().map(String::as_str).collect();
-        let path = e.path();
         // the entry's own type: a link is not followed
         let ty = e.file_type()?;
         let taken = sel.takes_segs(&segs);
         if ty.is_dir() {
             if taken {
-                tar.append_dir(rel.join("/"), &path)?;
+                take(&rel.join("/"), &e, ty)?;
             }
             if taken || sel.worth_entering(&segs) {
-                walk(&path, rel, sel, tar, packed)?;
+                walk(&e.path(), rel, sel, take)?;
             }
         } else if taken && (ty.is_file() || ty.is_symlink()) {
-            tar.append_path_with_name(&path, rel.join("/"))?;
-            packed.files += 1;
-            if ty.is_file() {
-                packed.bytes += e.metadata()?.len();
-            }
+            take(&rel.join("/"), &e, ty)?;
         }
         rel.pop();
     }
@@ -63,14 +142,15 @@ fn walk<W: Write>(dir: &Path, rel: &mut Vec<String>, sel: &Selection, tar: &mut 
 }
 
 /// Unpack a tar into `ws`, as `owner` (uid, gid) when given; entries that
-/// would land outside `ws` are skipped. The number of entries unpacked.
-pub fn unpack(ws: &Path, input: impl Read, owner: Option<(u32, u32)>) -> io::Result<u64> {
+/// would land outside `ws` are skipped. The paths of the entries unpacked,
+/// as [`pack`] names them.
+pub fn unpack(ws: &Path, input: impl Read, owner: Option<(u32, u32)>) -> io::Result<Vec<String>> {
     let mut a = tar::Archive::new(input);
     a.set_preserve_permissions(true);
     a.set_preserve_mtime(true);
     a.set_overwrite(true);
     a.set_unpack_xattrs(false);
-    let mut n = 0;
+    let mut unpacked = Vec::new();
     // directories known to be there, so each is checked once
     let mut known = std::collections::HashSet::new();
     for entry in a.entries()? {
@@ -83,12 +163,12 @@ pub fn unpack(ws: &Path, input: impl Read, owner: Option<(u32, u32)>) -> io::Res
         if !entry.unpack_in(ws)? {
             continue;
         }
-        n += 1;
         if let Some((uid, gid)) = owner {
             std::os::unix::fs::lchown(ws.join(&rel), Some(uid), Some(gid))?;
         }
+        unpacked.push(rel.to_string_lossy().trim_end_matches('/').to_owned());
     }
-    Ok(n)
+    Ok(unpacked)
 }
 
 /// Unpack a function's files into `dir`, the agent's own: modes keep at
@@ -192,6 +272,55 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_is_the_same_until_something_in_it_changes() {
+        use std::os::unix::fs::PermissionsExt;
+        let from = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(from.path().join("deps/sub")).unwrap();
+        for f in ["deps/a", "deps/sub/b", "other"] {
+            std::fs::write(from.path().join(f), "one").unwrap();
+        }
+        std::os::unix::fs::symlink("a", from.path().join("deps/link")).unwrap();
+        let sel = sel(&["deps"], &["deps/tmp"]);
+        let mut tar = Vec::new();
+        pack(from.path(), &sel, &mut tar).unwrap();
+
+        let ws = tempfile::tempdir().unwrap();
+        let w = ws.path();
+        let unpacked = unpack(w, &tar[..], None).unwrap();
+        let was = Tree::of(w, &sel).unwrap();
+        assert!(was.is_exactly(unpacked.clone()), "{was:?} is {unpacked:?}");
+        // what isn't selected, and reading, change nothing
+        std::fs::write(w.join("other"), "two").unwrap();
+        std::fs::create_dir(w.join("deps/tmp")).unwrap();
+        std::fs::read(w.join("deps/a")).unwrap();
+        assert_eq!(Tree::of(w, &sel).unwrap(), was);
+
+        // each of these does, alone
+        let times = std::fs::metadata(w.join("deps/a")).unwrap().modified().unwrap();
+        let changes: [(&str, &dyn Fn()); 6] = [
+            ("the same size and modification time", &|| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                std::fs::write(w.join("deps/a"), "two").unwrap();
+                std::fs::File::options().write(true).open(w.join("deps/a")).unwrap().set_modified(times).unwrap();
+            }),
+            ("a mode", &|| std::fs::set_permissions(w.join("deps/a"), PermissionsExt::from_mode(0o755)).unwrap()),
+            ("a new file", &|| std::fs::write(w.join("deps/sub/c"), "").unwrap()),
+            ("a removed one", &|| std::fs::remove_file(w.join("deps/sub/c")).unwrap()),
+            ("a new folder", &|| std::fs::create_dir(w.join("deps/empty")).unwrap()),
+            ("a link led elsewhere", &|| {
+                std::fs::remove_file(w.join("deps/link")).unwrap();
+                std::os::unix::fs::symlink("b", w.join("deps/link")).unwrap();
+            }),
+        ];
+        for (what, change) in changes {
+            let before = Tree::of(w, &sel).unwrap();
+            change();
+            assert_ne!(Tree::of(w, &sel).unwrap(), before, "{what}");
+        }
+        assert!(!Tree::of(w, &sel).unwrap().is_exactly(unpacked), "a folder more");
+    }
+
+    #[test]
     fn missing_parents_are_made_for_the_owner_never_through_a_link() {
         use std::os::unix::fs::MetadataExt;
         let mut b = tar::Builder::new(Vec::new());
@@ -231,7 +360,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path().join("ws");
         std::fs::create_dir(&ws).unwrap();
-        assert_eq!(unpack(&ws, &tar[..], None).unwrap(), 0);
+        assert!(unpack(&ws, &tar[..], None).unwrap().is_empty());
         assert!(!dir.path().join("escape").exists());
     }
 }

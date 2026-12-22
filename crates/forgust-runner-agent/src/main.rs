@@ -35,8 +35,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use forgust_expr::{EvalError, RuntimeRef, Scope, Val};
 use forgust_runner_protocol::agent::{self, AgentJob, FRAME_MAX, FromAgent, KIND_DATA, KIND_LOG, ToAgent};
-use forgust_runner_protocol::job::{Checkout, Paths, Piece, PinKind, Shell, Step, StepKind, Text, Transfer, When};
+use forgust_runner_protocol::job::{Cache, Checkout, Paths, Piece, PinKind, Shell, Step, StepKind, Text, Transfer, When};
 use forgust_runner_protocol::message::{FailureReason, Outcome};
+use forgust_runner_protocol::transfer::unscoped_cache_key;
 
 use crate::commands::StepLog;
 use crate::mask::{Masker, Secrets};
@@ -334,6 +335,12 @@ struct Agent {
     github_ready: bool,
     /// Docker actions' containers asked for so far: the last one's id.
     containers: u32,
+    /// The caches found under their own key, with their files as they came:
+    /// one that is still so has nothing to save.
+    restored: Vec<(Cache, transfer::Tree)>,
+    /// The caches a step may save though they came under their own key
+    /// (`actions/cache` doesn't then).
+    saves: Vec<Cache>,
 }
 
 impl Agent {
@@ -396,6 +403,8 @@ impl Agent {
             event: std::cell::OnceCell::new(),
             github_ready: false,
             containers: 0,
+            saves: vec![],
+            restored: vec![],
         }
     }
 
@@ -489,6 +498,11 @@ impl Agent {
             }
         }
         let steps = std::mem::take(&mut self.job.steps);
+        self.saves = steps
+            .iter()
+            .filter(|s| !s.condition.as_deref().is_some_and(|c| c.contains(".outputs.cache-hit != 'true'")))
+            .filter_map(|s| if let StepKind::SaveCache(c) = &s.kind { Some(c.clone()) } else { None })
+            .collect();
         self.run_pres(&steps);
         // actions' `post` run before the caches are saved and the artifacts uploaded
         let posts_at =
@@ -777,11 +791,19 @@ impl Agent {
     /// and `cache-matched-key` (the key of the one unpacked, a fallback's
     /// included), as `actions/cache` has them.
     fn transfer(&mut self, id: &str, kind: &StepKind) -> (Ran, Vec<(String, String)>) {
+        if let StepKind::SaveCache(c) = kind
+            && self.unchanged(c)
+        {
+            self.line(&format!("Cache {} hasn't changed since it was restored: nothing to save", c.key));
+            self.out.event(&FromAgent::Unchanged { id: id.to_owned() });
+            let ran = self.verdict().map_or(Ran::Canceled, |_| Ran::Transfer(true));
+            return (ran, vec![]);
+        }
         let (ran, came) = self.move_files(id, kind);
         let outputs = match kind {
             StepKind::RestoreCache(c) => {
                 // the runner names it without its scope
-                let own = forgust_runner_protocol::transfer::unscoped_cache_key(&c.key);
+                let own = unscoped_cache_key(&c.key);
                 let mut out = vec![("cache-hit".to_owned(), (came.as_deref() == Some(own)).to_string())];
                 out.extend(came.map(|m| ("cache-matched-key".to_owned(), m)));
                 out
@@ -789,6 +811,44 @@ impl Agent {
             _ => vec![],
         };
         (ran, outputs)
+    }
+
+    /// Wait for the runner's side of a transfer: whether it went well, and
+    /// the key it named. None when the job is canceled first.
+    fn verdict(&self) -> Option<(bool, Option<String>)> {
+        loop {
+            match self.rx.recv() {
+                Ok(Ev::TransferDone(ok, key)) => return Some((ok, key)),
+                Ok(Ev::Cancel) | Err(_) => return None,
+                Ok(_) => {}
+            }
+        }
+    }
+
+    /// Whether the cache `c` was found under its own key and its files are
+    /// still as they came.
+    fn unchanged(&self, c: &Cache) -> bool {
+        let restored = self.restored.iter().rev().find(|(r, _)| r.key == c.key && r.files == c.files);
+        restored.is_some_and(|(_, was)| {
+            let sel = transfer::Selection::new(&c.files);
+            was.is_still(Path::new(&self.job.workspace), &sel)
+        })
+    }
+
+    /// Note the cache `c`, just found under its own key and `unpacked`,
+    /// unless the workspace had files of its paths that didn't come with it,
+    /// or it brought others: saving it would then make another one. Nor when
+    /// no step saves it.
+    fn note_restored(&mut self, c: &Cache, unpacked: Vec<String>) {
+        if !self.saves.iter().any(|s| s.key == c.key && s.files == c.files) {
+            return;
+        }
+        let sel = transfer::Selection::new(&c.files);
+        if let Ok(tree) = transfer::Tree::of(Path::new(&self.job.workspace), &sel)
+            && tree.is_exactly(unpacked)
+        {
+            self.restored.push((c.clone(), tree));
+        }
     }
 
     /// The files of a transfer step and, when some came in and were
@@ -839,13 +899,8 @@ impl Agent {
                     }
                 }
                 // the runner keeps or uploads it
-                loop {
-                    match self.rx.recv() {
-                        Ok(Ev::TransferDone(ok, _)) => return (Ran::Transfer(ok || is_cache), None),
-                        Ok(Ev::Cancel) | Err(_) => return (Ran::Canceled, None),
-                        Ok(_) => {}
-                    }
-                }
+                let ran = self.verdict().map_or(Ran::Canceled, |(ok, _)| Ran::Transfer(ok || is_cache));
+                (ran, None)
             }
             Some(Transfer::In) => {
                 let owner = self.user.as_ref().map(|u| (u.uid, u.gid));
@@ -871,16 +926,21 @@ impl Agent {
                 let verdict = match input.interrupted.take() {
                     Some(Ev::TransferDone(ok, key)) => Some((ok, key)),
                     Some(_) => return (Ran::Canceled, None),
-                    None => loop {
-                        match self.rx.recv() {
-                            Ok(Ev::TransferDone(ok, key)) => break Some((ok, key)),
-                            Ok(Ev::Cancel) | Err(_) => return (Ran::Canceled, None),
-                            Ok(_) => {}
-                        }
+                    None => match self.verdict() {
+                        None => return (Ran::Canceled, None),
+                        came => came,
                     },
                 };
                 match (unpacked, verdict) {
-                    (Ok(_), Some((ok, key))) => (Ran::Transfer(ok || is_cache), key.filter(|_| came && ok)),
+                    (Ok(entries), Some((ok, key))) => {
+                        let key = key.filter(|_| came && ok);
+                        if let StepKind::RestoreCache(c) = kind
+                            && key.as_deref() == Some(unscoped_cache_key(&c.key))
+                        {
+                            self.note_restored(c, entries);
+                        }
+                        (Ran::Transfer(ok || is_cache), key)
+                    }
                     (Err(e), Some((true, _))) => {
                         warn(self, format!("Can't unpack: {e}"));
                         (Ran::Transfer(is_cache), None)

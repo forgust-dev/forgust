@@ -131,7 +131,7 @@ fn digest_of(dir: &Path) -> std::io::Result<String> {
 }
 
 /// Feeds what's written to a hash.
-struct HashWriter<'a>(&'a mut sha2::Sha256);
+pub(crate) struct HashWriter<'a>(pub(crate) &'a mut sha2::Sha256);
 
 impl Write for HashWriter<'_> {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {

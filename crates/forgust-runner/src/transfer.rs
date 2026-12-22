@@ -163,7 +163,7 @@ impl Transfers {
             return Ok(Moved { outcome: TransferOutcome::Empty, bytes: 0, files: 0 });
         }
         let (size, sha256) = (out.size, out.sha256);
-        let kept = self.cache.put(job.project_id, &c.key, out.path)?;
+        let kept = self.cache.put(job.project_id, &c.key, out.path, &sha256)?;
         log.line(&format!(
             "Saved cache {}: {}, {} → {} ({})",
             c.key,
@@ -173,6 +173,32 @@ impl Transfers {
             secs(out.started.elapsed())
         ));
         self.evict(Some(kept.clone())).await;
+        self.share(job, c, kept, size, sha256, log).await?;
+        Ok(Moved { outcome: TransferOutcome::Done, bytes: size, files })
+    }
+
+    /// The cache of the save step `step` is as this host keeps it: the server
+    /// gets this host's copy if it should have it and hasn't (it was kept
+    /// here only, its upload failed, or the server dropped it).
+    pub async fn unchanged(&self, job: &JobRef, step: &Step, log: &Log) {
+        let StepKind::SaveCache(c) = &step.kind else { return };
+        if !self.shared {
+            return;
+        }
+        let shared = async {
+            let Some(kept) = self.cache.hit(job.project_id, &c.key) else { return Ok(()) };
+            let (cache, path) = (self.cache.clone(), kept.clone());
+            let (size, sha256) = tokio::task::spawn_blocking(move || cache.sum(&path)).await??;
+            self.share(job, c, kept, size, sha256, log).await
+        };
+        if let Err(e) = shared.await {
+            log.line(&format!("\x1b[33;1mCache {} not shared: {e:#}\x1b[0m", c.key));
+        }
+    }
+
+    /// Send the server the cache `c`, `kept` on this host, when caches are
+    /// shared and the server wants it.
+    async fn share(&self, job: &JobRef, c: &Cache, kept: PathBuf, size: u64, sha256: String, log: &Log) -> Result<()> {
         if self.shared {
             let req = UploadRequest::Cache { key: c.key.clone(), size, sha256 };
             match self.start_upload(job, &req).await? {
@@ -198,7 +224,7 @@ impl Transfers {
                 }
             }
         }
-        Ok(Moved { outcome: TransferOutcome::Done, bytes: size, files })
+        Ok(())
     }
 
     /// Wait for the uploads of `job`'s shared caches that outlive its result.
@@ -329,7 +355,7 @@ impl Transfers {
                 }
                 // the server names a key of this scope; any other is the step's own
                 let key = got.key.filter(|k| scope.is_some() && cache_key_scope(k) == scope).unwrap_or_else(|| c.key.clone());
-                let kept = self.cache.put(job.project_id, &key, got.path)?;
+                let kept = self.cache.put(job.project_id, &key, got.path, &got.computed)?;
                 self.evict(Some(kept.clone())).await;
                 return Ok(Some((key, kept, "the server", TransferOutcome::HitShared)));
             }
@@ -831,11 +857,14 @@ struct LocalCache {
     usage: std::sync::Mutex<CacheUsage>,
     /// How many actions' folders evictions removed.
     actions_removed: std::sync::atomic::AtomicU64,
+    /// The sha256 (hex) of the caches put or read since the start, by file:
+    /// one kept unchanged isn't read whole at every job.
+    sums: std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
 }
 
 impl LocalCache {
     fn new(dir: PathBuf, max_bytes: u64, max_age: Duration) -> Self {
-        Self { dir, max_bytes, max_age, usage: Default::default(), actions_removed: Default::default() }
+        Self { dir, max_bytes, max_age, usage: Default::default(), actions_removed: Default::default(), sums: Default::default() }
     }
 
     fn path(&self, project: i64, key: &str) -> PathBuf {
@@ -873,12 +902,35 @@ impl LocalCache {
         self.hit(project, &key).map(|_| (key, path))
     }
 
-    /// Keep `from` as the cache (replacing it at once, for jobs restoring it now).
-    fn put(&self, project: i64, key: &str, from: tempfile::TempPath) -> Result<PathBuf> {
+    /// Keep `from`, of this `sha256`, as the cache (replacing it at once, for
+    /// jobs restoring it now).
+    fn put(&self, project: i64, key: &str, from: tempfile::TempPath, sha256: &str) -> Result<PathBuf> {
         let p = self.path(project, key);
         std::fs::create_dir_all(p.parent().expect("in a project's dir"))?;
+        // held over both: a sum is always its file's
+        let mut sums = self.sums.lock().unwrap_or_else(|e| e.into_inner());
         from.persist(&p).map_err(|e| e.error)?;
+        sums.insert(p.clone(), sha256.to_owned());
         Ok(p)
+    }
+
+    /// The size and sha256 of the cache at `path`, read whole only the first
+    /// time.
+    fn sum(&self, path: &Path) -> io::Result<(u64, String)> {
+        let mut file = {
+            let sums = self.sums.lock().unwrap_or_else(|e| e.into_inner());
+            let file = std::fs::File::open(path)?;
+            if let Some(sum) = sums.get(path) {
+                return Ok((file.metadata()?.len(), sum.clone()));
+            }
+            file
+        };
+        let mut hash = Sha256::new();
+        let size = io::copy(&mut file, &mut crate::node::HashWriter(&mut hash))?;
+        let sum = hex::encode(hash.finalize());
+        // unless another was put there meanwhile
+        self.sums.lock().unwrap_or_else(|e| e.into_inner()).entry(path.to_owned()).or_insert_with(|| sum.clone());
+        Ok((size, sum))
     }
 
     /// Drop caches, functions and actions unused for too long, then the
@@ -922,6 +974,7 @@ impl LocalCache {
             if (old || seen > self.max_bytes) && removable {
                 let removed = if folder { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
                 if removed.is_ok() {
+                    self.sums.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
                     if folder && path.parent().and_then(Path::file_name).is_some_and(|n| n == crate::functions::ACTIONS) {
                         self.actions_removed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
@@ -1057,7 +1110,7 @@ mod tests {
         for (i, key) in ["old", "new"].iter().enumerate() {
             let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
             std::fs::write(f.path(), "123456").unwrap();
-            let p = cache.put(7, key, f.into_temp_path()).unwrap();
+            let p = cache.put(7, key, f.into_temp_path(), "00").unwrap();
             let at = SystemTime::now() - Duration::from_secs(60 - i as u64);
             std::fs::File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
         }
@@ -1068,7 +1121,7 @@ mod tests {
         // one past the size on its own stays while its job sends it
         let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         std::fs::write(f.path(), "x".repeat(20)).unwrap();
-        let big = cache.put(7, "big", f.into_temp_path()).unwrap();
+        let big = cache.put(7, "big", f.into_temp_path(), "00").unwrap();
         cache.evict(Some(&big));
         assert!(big.exists());
         cache.evict(None);
@@ -1084,14 +1137,14 @@ mod tests {
         let now = SystemTime::now();
         let keep = |key: &str, ago: u64| {
             let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap().into_temp_path();
-            let p = cache.put(7, &scoped_cache_key(key, false), f).unwrap();
+            let p = cache.put(7, &scoped_cache_key(key, false), f, "00").unwrap();
             std::fs::File::options().write(true).open(&p).unwrap().set_modified(now - Duration::from_secs(ago)).unwrap();
         };
         keep("linux-cargo-old", 600);
         keep("linux-cargo-new", 60);
         keep("linux-npm/x y", 10);
         let protected = tempfile::NamedTempFile::new_in(dir.path()).unwrap().into_temp_path();
-        cache.put(7, &scoped_cache_key("linux-cargo-newest", true), protected).unwrap();
+        cache.put(7, &scoped_cache_key("linux-cargo-newest", true), protected, "00").unwrap();
         let (key, path) = cache.fallback(7, &["linux-cargo-".into()], "-non_protected").unwrap();
         assert_eq!(key, scoped_cache_key("linux-cargo-new", false), "the newest of its scope; never the protected one");
         assert!(path.exists());
@@ -1129,7 +1182,7 @@ mod tests {
         std::fs::write(unpacking.join("big"), vec![0u8; 500]).unwrap();
         let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         std::fs::write(f.path(), "x".repeat(30)).unwrap();
-        let c = cache.put(7, "deps", f.into_temp_path()).unwrap();
+        let c = cache.put(7, "deps", f.into_temp_path(), "00").unwrap();
         std::fs::File::options().write(true).open(&c).unwrap().set_modified(now - Duration::from_secs(1800)).unwrap();
 
         // newest first: the busy action (50), the cache (80), then past 100: the
@@ -1149,5 +1202,101 @@ mod tests {
         kept(".actions/cccc", 50, 3600);
         cache.evict(None);
         assert!(!busy_action.exists());
+    }
+
+    /// The server's side of shared caches, over HTTP.
+    #[derive(Default)]
+    struct Server {
+        /// Another runner could use the project's caches.
+        wanted: std::sync::atomic::AtomicBool,
+        /// The caches announced (their sha256), by upload.
+        announced: std::sync::Mutex<Vec<String>>,
+        /// What it holds, in the order it came.
+        held: std::sync::Mutex<Vec<String>>,
+        /// How long the bytes of each upload take, the first ones'.
+        slow: std::sync::Mutex<std::collections::VecDeque<Duration>>,
+    }
+
+    impl Server {
+        async fn start(self: &Arc<Self>) -> String {
+            let me = self.clone();
+            crate::test_http::serve(move |head, body| {
+                let me = me.clone();
+                async move { me.answer(&head, &body).await }
+            })
+            .await
+        }
+
+        async fn answer(&self, head: &str, body: &[u8]) -> crate::test_http::Answer {
+            let nothing = |headers: String| ("204 No Content", headers, vec![]);
+            let path = head.split(' ').nth(1).unwrap();
+            if path.starts_with("/put/") {
+                let slow = self.slow.lock().unwrap().pop_front();
+                tokio::time::sleep(slow.unwrap_or_default()).await;
+                return nothing(String::new());
+            }
+            let mut announced = self.announced.lock().unwrap();
+            let mut held = self.held.lock().unwrap();
+            if let Some(upload) = path.strip_suffix("/done") {
+                let id: usize = upload.rsplit('/').next().unwrap().parse().unwrap();
+                held.push(announced[id].clone());
+                return nothing(String::new());
+            }
+            let UploadRequest::Cache { sha256, .. } = serde_json::from_slice(body).unwrap() else { panic!("a cache") };
+            if !self.wanted.load(std::sync::atomic::Ordering::Relaxed) {
+                return nothing(format!("{CACHE_LOCAL_HEADER}: 1\r\n"));
+            }
+            if held.last() == Some(&sha256) {
+                return nothing(String::new());
+            }
+            let id = announced.len() as i64;
+            announced.push(sha256);
+            let ticket = UploadTicket { id, url: format!("/put/{id}"), presigned: false };
+            ("201 Created", String::new(), serde_json::to_vec(&ticket).unwrap())
+        }
+    }
+
+    /// A runner of `server` keeping its caches in `dir`, a job, its log and
+    /// the step that saves `deps`.
+    async fn saving(server: &Arc<Server>, dir: &Path) -> (Transfers, JobRef, Log, Step) {
+        let cfg = format!(
+            "url = \"{}\"\nrunner_id = 1\nkey_file = \"k\"\nname = \"r\"\n[cache]\ndir = {:?}\n",
+            server.start().await,
+            dir.join("cache")
+        );
+        let step = serde_json::json!({ "id": "save", "name": "save", "kind": "save_cache", "key": "deps", "files": { "paths": ["deps"] } });
+        let job = JobRef { id: JobId(1), project_id: 7, token: "t".into() };
+        let log = Log::new(job.id, mpsc::unbounded_channel().0);
+        (Transfers::new(&toml::from_str(&cfg).unwrap()).unwrap(), job, log, serde_json::from_value(step).unwrap())
+    }
+
+    /// The job's step saves `body`.
+    async fn save(t: &Transfers, job: &JobRef, step: &Step, body: &str, log: &Log) {
+        let out = t.outgoing(step).unwrap();
+        out.write(tar_of(&[("deps/x", body)]).into()).await;
+        assert!(t.save(job, step, out, 1, body.len() as u64, log).await);
+    }
+
+    #[tokio::test]
+    async fn a_cache_left_unchanged_still_reaches_a_server_that_wants_it() {
+        let (dir, server) = (tempfile::tempdir().unwrap(), Arc::new(Server::default()));
+        let (t, job, log, step) = saving(&server, dir.path()).await;
+        let held = || server.held.lock().unwrap().len();
+        // the project's only runner: kept on this host
+        save(&t, &job, &step, "old", &log).await;
+        t.late_uploads(job.id).await;
+        assert_eq!(held(), 0);
+        // another came: the server gets this host's copy, once
+        server.wanted.store(true, std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..2 {
+            t.unchanged(&job, &step, &log).await;
+            t.late_uploads(job.id).await;
+            assert_eq!(held(), 1);
+        }
+        // known by its content after a restart too, not sent again
+        t.cache.sums.lock().unwrap().clear();
+        t.unchanged(&job, &step, &log).await;
+        t.late_uploads(job.id).await;
+        assert_eq!(held(), 1);
     }
 }
