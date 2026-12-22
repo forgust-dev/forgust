@@ -25,7 +25,7 @@ use crate::action::{Called, Deadline, Found, Origin};
 use crate::commands::StepLog;
 use crate::composite::input_var;
 use crate::phases::Phase;
-use crate::{Agent, Ev, KILL_GRACE, Ran, files};
+use crate::{Agent, Ev, KILL_GRACE, Ran, files, next_by};
 
 /// After asking the runner to stop the container, how long its end may take.
 const STOP_WAIT: Duration = Duration::from_secs(30);
@@ -206,11 +206,7 @@ impl Agent {
         let mut stopping: Option<Instant> = None;
         let ended = loop {
             let wake = [deadline.0.filter(|_| !timed_out), stopping.map(|s| s + STOP_WAIT)].into_iter().flatten().min();
-            let ev = match wake {
-                Some(w) => self.rx.recv_timeout(w.saturating_duration_since(Instant::now())),
-                None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            match ev {
+            match next_by(&self.rx, wake) {
                 Ok(Ev::Output(of, bytes)) if of == id => self.out.log(&log.push(&bytes)),
                 Ok(Ev::ContainerEnded(of, code)) if of == id => break Some(code),
                 Ok(Ev::Cancel) if !self.canceled => {

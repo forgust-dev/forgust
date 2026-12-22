@@ -116,6 +116,8 @@ struct Setup<'a> {
     node: Option<std::path::PathBuf>,
     /// Docker actions' containers, when the runner runs them.
     containers: Option<Box<Containers<'a>>>,
+    /// The runner goes away once the job is given.
+    gone: bool,
 }
 
 impl<'a> Setup<'a> {
@@ -128,6 +130,7 @@ impl<'a> Setup<'a> {
             cache_keys: HashMap::new(),
             node: None,
             containers: None,
+            gone: false,
         }
     }
 }
@@ -149,6 +152,8 @@ enum Out {
     Line(ToAgent),
     Bytes(Vec<u8>),
     Wait(Duration),
+    /// Nothing more, ever.
+    Close,
 }
 
 fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
@@ -201,6 +206,7 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
                     std::thread::sleep(d);
                     Ok(())
                 }
+                Out::Close => break,
             };
             if ok.is_err() {
                 break;
@@ -213,6 +219,9 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
         tx.send(Out::Line(ToAgent::DataEnd)).unwrap();
     };
     tx.send(Out::Line(ToAgent::Start(Box::new(job)))).unwrap();
+    if setup.gone {
+        tx.send(Out::Close).unwrap();
+    }
     let output = |tx: &std::sync::mpsc::Sender<Out>, id: u32, printed: Vec<u8>| {
         if !printed.is_empty() {
             tx.send(Out::Line(ToAgent::Output { id, len: printed.len() })).unwrap();
@@ -311,6 +320,32 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
     let _ = writer.join();
     child.wait().unwrap();
     ran
+}
+
+/// A job is as long as its steps' processes, whatever their number.
+#[test]
+fn a_step_ends_as_soon_as_its_process_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let steps = (0..60).map(|n| run_step(&format!("s{n}"), "true")).collect();
+    let started = std::time::Instant::now();
+    let ran = run(dir.path(), steps, |_, _| None);
+    assert!(matches!(ran.done(), FromAgent::Done { outcome: Outcome::Success, .. }), "{}", ran.log);
+    // 50 ms each would be 3 s
+    assert!(started.elapsed() < Duration::from_secs(2), "60 empty steps took {:?}", started.elapsed());
+}
+
+/// The runner gone (its messages end) cancels the job; the steps that run
+/// whatever happens still do, and the agent ends.
+#[test]
+fn the_last_steps_run_once_the_runner_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let always = |id: &str| Step { when: When::Always, ..run_step(id, &format!("echo {id} ran")) };
+    let mut setup = Setup::new(vec![run_step("long", "sleep 30"), always("one"), always("two")]);
+    setup.gone = true;
+    let started = std::time::Instant::now();
+    let ran = run_with(dir.path(), setup);
+    assert!(ran.log.contains("one ran") && ran.log.contains("two ran"), "{}", ran.log);
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
 }
 
 fn write(path: &Path, text: &str) {

@@ -28,9 +28,9 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use forgust_expr::{EvalError, RuntimeRef, Scope, Val};
@@ -53,10 +53,9 @@ const SETTLE: Duration = Duration::from_secs(60);
 fn main() {
     let out = Out(Arc::new(Mutex::new(std::io::stdout())));
     let (tx, rx) = mpsc::channel();
-    {
-        let tx = tx.clone();
-        std::thread::spawn(move || read_input(tx));
-    }
+    let tx = Arc::new(tx);
+    let events = Arc::downgrade(&tx);
+    std::thread::spawn(move || read_input(&tx));
     let job = match rx.recv() {
         Ok(Ev::Start(job)) => job,
         _ => {
@@ -64,7 +63,7 @@ fn main() {
             return;
         }
     };
-    let mut agent = Agent::new(*job, out.clone(), rx);
+    let mut agent = Agent::new(*job, out.clone(), events, rx);
     let done = agent.run();
     out.event(&done);
 }
@@ -82,10 +81,13 @@ enum Ev {
     Output(u32, Vec<u8>),
     /// The container (by id) ended: its exit code, None if it didn't run.
     ContainerEnded(u32, Option<i32>),
+    /// The process [`Agent::spawn`] waits for ended: sent once for each, and
+    /// read there.
+    Exited(std::io::Result<ExitStatus>),
 }
 
 /// The runner's messages; the end of input cancels.
-fn read_input(tx: mpsc::Sender<Ev>) {
+fn read_input(tx: &mpsc::Sender<Ev>) {
     let mut input = BufReader::new(std::io::stdin());
     let mut line = String::new();
     // the bytes after a `Data` or `Output` line
@@ -208,8 +210,7 @@ impl<'a> DataIn<'a> {
 
     /// The next event, by the deadline: None once it passed.
     fn next(&mut self) -> Option<Result<Ev, mpsc::RecvError>> {
-        let Some(d) = self.deadline else { return Some(self.rx.recv()) };
-        match self.rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
+        match next_by(self.rx, self.deadline) {
             Ok(ev) => Some(Ok(ev)),
             Err(RecvTimeoutError::Timeout) => {
                 self.timed_out = true;
@@ -242,7 +243,7 @@ impl Read for DataIn<'_> {
                     return Err(std::io::Error::other("the transfer was interrupted"));
                 }
                 // a container given up on still ending
-                Ok(Ev::Start(_) | Ev::Output(..) | Ev::ContainerEnded(..)) => {}
+                Ok(Ev::Start(_) | Ev::Output(..) | Ev::ContainerEnded(..) | Ev::Exited(_)) => {}
                 Err(_) => {
                     self.ended = true;
                     self.interrupted = Some(Ev::Cancel);
@@ -296,6 +297,9 @@ enum Ran {
 struct Agent {
     job: AgentJob,
     out: Out,
+    /// Sends to `rx`; the reader of the runner's messages holds it, so `rx`
+    /// disconnects once they end.
+    events: Weak<mpsc::Sender<Ev>>,
     rx: mpsc::Receiver<Ev>,
     secrets: Secrets,
     /// Environment of every step (the image's, then the job's, then what
@@ -333,7 +337,7 @@ struct Agent {
 }
 
 impl Agent {
-    fn new(job: AgentJob, out: Out, rx: mpsc::Receiver<Ev>) -> Self {
+    fn new(job: AgentJob, out: Out, events: Weak<mpsc::Sender<Ev>>, rx: mpsc::Receiver<Ev>) -> Self {
         let secrets =
             Secrets::new(job.env.iter().filter(|e| e.masked).map(|e| e.value.clone()).chain([job.token.clone(), basic_auth(&job.token)]));
         // a file variable's value becomes its file's path (masking still knows the content)
@@ -373,6 +377,7 @@ impl Agent {
         Self {
             job,
             out,
+            events,
             rx,
             secrets,
             env,
@@ -756,7 +761,7 @@ impl Agent {
     fn settle(&mut self) -> bool {
         let until = Instant::now() + SETTLE;
         while self.stray_fetches > 0 {
-            match self.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            match next_by(&self.rx, Some(until)) {
                 Ok(Ev::Fetched(_)) => self.stray_fetches -= 1,
                 Ok(Ev::Cancel) => self.canceled = true,
                 Ok(_) => {}
@@ -1073,26 +1078,29 @@ impl Agent {
                 let _ = drained_tx.send(());
             });
         }
-        // the waiter reports through the same channel as cancels
-        let exited = {
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(child.wait());
-            });
-            rx
-        };
+        // the waiter reports through the same channel as cancels, which wakes
+        // the loop at once; through its own when the runner's messages ended
+        let (exited_tx, exited) = mpsc::channel();
+        let events = self.events.upgrade();
+        std::thread::spawn(move || {
+            let status = child.wait();
+            let _ = match events {
+                Some(tx) => tx.send(Ev::Exited(status)),
+                None => exited_tx.send(Ev::Exited(status)),
+            };
+        });
 
         let deadline = timeout.map(|t| Instant::now() + t);
         let mut kill_at: Option<Instant> = None;
         let mut timed_out = false;
         let status = loop {
-            if let Ok(s) = exited.try_recv() {
-                break s;
-            }
             let wake = [deadline.filter(|_| !timed_out), kill_at].into_iter().flatten().min();
-            let wait =
-                wake.map_or(Duration::from_millis(50), |w| w.saturating_duration_since(Instant::now()).min(Duration::from_millis(50)));
-            match self.rx.recv_timeout(wait) {
+            let ev = match next_by(&self.rx, wake) {
+                Err(RecvTimeoutError::Disconnected) => next_by(&exited, wake),
+                ev => ev,
+            };
+            match ev {
+                Ok(Ev::Exited(s)) => break s,
                 Ok(Ev::Cancel) if !self.canceled => {
                     self.canceled = true;
                     signal(pid, libc::SIGTERM);
@@ -1100,7 +1108,8 @@ impl Agent {
                 }
                 Ok(Ev::Fetched(_)) => self.stray_fetches = self.stray_fetches.saturating_sub(1),
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {}
+                // the waiter always reports
+                Err(RecvTimeoutError::Disconnected) => break Err(std::io::Error::other("the process can't be waited for")),
             }
             let now = Instant::now();
             if !timed_out && deadline.is_some_and(|d| now >= d) {
@@ -1126,6 +1135,14 @@ impl Agent {
             },
             Err(e) => Ran::SpawnFailed(e),
         }
+    }
+}
+
+/// The next event, by `at` if given.
+fn next_by(rx: &mpsc::Receiver<Ev>, at: Option<Instant>) -> Result<Ev, RecvTimeoutError> {
+    match at {
+        Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
     }
 }
 
