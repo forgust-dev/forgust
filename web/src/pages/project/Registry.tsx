@@ -5,13 +5,15 @@ import { api, bytes, timeAgo, type S } from "../../api/client";
 import { AS_TYPED, Badge, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
 import type { Ctx } from "./Project";
 import { useConfirm } from "../../shell/dialog";
+import { Switch } from "../../components/controls";
+import { SaveRow, useSaved } from "../../components/settings";
 
 /** The project's container images (ADR-0022): how to push, images, tags, cleanup. */
 export function Registry({ ctx }: { ctx: Ctx }) {
   const q = useQuery({ queryKey: ["registry", ctx.p.id], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry`) });
   return (
     <div className="stack">
-      <ListHead title="Container registry" />
+      <ListHead title="Container registry" sub="Container images of this project: their tags, their size, and when old tags go." />
       <Q q={q}>
         {(info) =>
           !info.enabled ? (
@@ -146,14 +148,19 @@ function CleanupPolicy({ ctx }: { ctx: Ctx }) {
 
 function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupPolicy"]; onSaved: () => void }) {
   const qc = useQueryClient();
-  const [p, setP] = useState(initial);
+  // one Save for the switch and its options: once on it removes tags every day, so what it keeps
+  // is seen before it is saved (not saved on the flip)
+  const form = useSaved(initial);
+  const p = form.value;
+  const setP = form.set;
   const [error, setError] = useState<unknown>(null);
   const [note, setNote] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: () => api.put(`/projects/${ctx.p.id}/registry/cleanup_policy`, p),
     onSuccess: () => {
       setError(null);
-      setNote("Saved.");
+      setNote(null);
+      form.done();
       onSaved();
     },
     onError: setError,
@@ -176,10 +183,9 @@ function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupP
       }}
     >
       <ErrorBox error={error} />
-      <label className="check">
-        <input type="checkbox" checked={p.enabled} onChange={(e) => setP({ ...p, enabled: e.target.checked })} />
+      <Switch checked={p.enabled} onChange={(on) => setP({ ...p, enabled: on })}>
         Clean up tags every day
-      </label>
+      </Switch>
       {/* its options once it is on */}
       {p.enabled && (
         <div className="grid2">
@@ -197,15 +203,14 @@ function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupP
           </Field>
         </div>
       )}
-      <div className="row wrap">
-        <button className="btn primary">Save policy</button>
+      <SaveRow dirty={form.dirty} busy={save.isPending} saved={form.saved}>
         {p.enabled && (
           <button type="button" className="btn" onClick={() => run.mutate()} disabled={run.isPending}>
             Run now
           </button>
         )}
         {note && <span className="small muted">{note}</span>}
-      </div>
+      </SaveRow>
     </form>
   );
 }
