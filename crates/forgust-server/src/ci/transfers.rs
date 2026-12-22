@@ -337,8 +337,8 @@ pub(crate) async fn running_job(state: &AppState, id: i64, token: Option<&str>) 
 }
 
 /// How long after its end a job may still send the cache it saved: its
-/// runner uploads a shared cache after reporting the result.
-pub(crate) const CACHE_UPLOAD_GRACE_SECS: i64 = 600;
+/// runner packs a changed cache, then uploads it, after reporting the result.
+pub(crate) const CACHE_UPLOAD_GRACE_SECS: i64 = 1800;
 
 /// The job `id` for a cache upload: running, or ended within
 /// [`CACHE_UPLOAD_GRACE_SECS`] with the token it had then. The flag says

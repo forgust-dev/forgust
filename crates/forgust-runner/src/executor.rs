@@ -4,6 +4,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -111,16 +112,22 @@ pub struct Log {
     pub(crate) tx: mpsc::UnboundedSender<JobEvent>,
     /// Whether the last piece ended in the middle of a line.
     pub(crate) mid_line: Arc<Mutex<bool>>,
+    /// The job's result is out: its log and its phases with it.
+    over: Arc<AtomicBool>,
 }
 
 impl Log {
     pub(crate) fn new(job: JobId, tx: mpsc::UnboundedSender<JobEvent>) -> Self {
-        Self { job, tx, mid_line: Arc::new(Mutex::new(false)) }
+        Self { job, tx, mid_line: Default::default(), over: Default::default() }
     }
 
-    /// The job's result, to report before its environment is removed.
+    /// The job's result, to report before its environment is removed: the
+    /// first one given counts. What's written from then on (of the caches
+    /// saved after it) goes to the runner's own log.
     pub fn finished(&self, result: JobResult) {
-        let _ = self.tx.send(JobEvent::Done(self.job, result));
+        if !self.over.swap(true, Ordering::Relaxed) {
+            let _ = self.tx.send(JobEvent::Done(self.job, result));
+        }
     }
 
     /// Nothing of the job runs any more (its processes, its services): its
@@ -143,6 +150,10 @@ impl Log {
         if data.is_empty() {
             return;
         }
+        if self.over.load(Ordering::Relaxed) {
+            tracing::info!(job = %self.job, "after its result: {}", String::from_utf8_lossy(data).trim_end());
+            return;
+        }
         // held while sending: pieces from clones keep their order
         let mut mid = self.mid_line.lock().unwrap_or_else(|e| e.into_inner());
         let out = forgust_runner_protocol::log::encode(data, stream, &now_rfc3339(), &mut mid);
@@ -156,6 +167,9 @@ impl Log {
 
     /// A phase of the job starts (timings on the job page).
     pub fn phase(&self, phase: Phase) {
+        if self.over.load(Ordering::Relaxed) {
+            return;
+        }
         // when it starts, not when it is sent (maybe after a reconnect)
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let _ = self.tx.send(JobEvent::Phase(self.job, phase, at));

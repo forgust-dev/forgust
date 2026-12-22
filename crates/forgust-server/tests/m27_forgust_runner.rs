@@ -757,7 +757,7 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
     assert_eq!(start(cache.clone()).await.unwrap().status(), 403, "a requeued run's token");
     sqlx::query("UPDATE ci_job_tokens SET expires_at = (SELECT finished_at FROM ci_builds)").execute(&srv.state.db).await.unwrap();
     // nor after the grace
-    sqlx::query("UPDATE ci_builds SET finished_at = now() - interval '11 minutes'").execute(&srv.state.db).await.unwrap();
+    sqlx::query("UPDATE ci_builds SET finished_at = now() - interval '31 minutes'").execute(&srv.state.db).await.unwrap();
     sqlx::query("UPDATE ci_job_tokens SET expires_at = (SELECT finished_at FROM ci_builds)").execute(&srv.state.db).await.unwrap();
     assert_eq!(start(cache).await.unwrap().status(), 403, "past the grace");
     stop.send(()).unwrap();

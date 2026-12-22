@@ -273,7 +273,7 @@ jobs:
     let produce = eventually("produce to end", Duration::from_secs(120), || async { Some(job("produce").await).filter(ended) }).await;
     let log = plain_log(&trace(produce.id).await);
     assert_eq!(produce.status, "success", "{log}");
-    assert!(log.contains("Saved cache deps-") && log.contains("Sharing cache deps-"), "{log}");
+    assert!(log.contains("Saving cache deps-") && log.contains("after the job's result"), "{log}");
     assert!(log.contains("Uploaded artifacts: 1 file,") && log.contains("Uploaded the junit report: 1 file,"), "{log}");
     let mut kept: Vec<(String, String)> =
         sqlx::query_as("SELECT file_type, file_format FROM ci_job_artifacts WHERE build_id = $1 ORDER BY 1")
