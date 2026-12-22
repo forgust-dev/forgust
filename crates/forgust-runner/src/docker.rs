@@ -52,7 +52,7 @@ use bollard::query_parameters::{
 use forgust_runner_protocol::agent::{self, AgentJob, ContainerImage, ContainerRun, ToAgent};
 use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, StepKind};
 use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Phase};
-use futures::StreamExt;
+use futures::{StreamExt, TryFutureExt};
 use tracing::{debug, info, warn};
 
 use crate::agent_session::{
@@ -63,7 +63,6 @@ use crate::config::{self, PullPolicy};
 use crate::context;
 use crate::executor::{Cancel, Executor, JobResult, Log};
 use crate::functions::Functions;
-use crate::mirror::Seed;
 use crate::node::NodeRuntime;
 use crate::pool::Pool;
 
@@ -525,6 +524,8 @@ impl Inner {
         let actions = job.steps.iter().any(|s| matches!(s.kind, StepKind::Action(_)));
         let (warm, network) = futures::join!(self.take_warm(job, image, &name), self.job_network(job, &prefix));
         let (network, own_network) = network?;
+        // the job's container couldn't be made: its services needn't be healthy
+        let gave_up = tokio::sync::Notify::new();
         let place = async {
             // a warm container waits on the shared network: on to the job's own,
             // where its services are
@@ -532,44 +533,69 @@ impl Inner {
                 Some(w) if own_network => self.move_warm(job, w, &name, &network).await,
                 w => w,
             };
-            if let Some(w) = warm {
-                return Ok((w.workspace, actions.then_some(w.github), Some(w.main)));
+            let (workspace, github, main) = match warm {
+                Some(w) => {
+                    log.line("Using a container started ahead for this image");
+                    (w.workspace, actions.then_some(w.github), w.main)
+                }
+                None => {
+                    let volume = format!("{prefix}-workspace");
+                    let github = actions.then(|| format!("{prefix}-github"));
+                    futures::future::try_join_all(std::iter::once(&volume).chain(&github).map(|v| async move {
+                        self.docker
+                            .create_volume(VolumeCreateRequest {
+                                name: Some(v.clone()),
+                                labels: Some(self.labels(job)),
+                                ..Default::default()
+                            })
+                            .await
+                            .map_err(|e| system(format!("creating the job's volume {v}: {e}")))
+                    }))
+                    .await?;
+                    let main =
+                        self.make_main(&name, &image.name, &network, &volume, github.as_deref(), self.labels(job), Some(log)).await?;
+                    (volume, github, main)
+                }
+            };
+            // the runner's copy of the repository
+            let seeded = match seed {
+                Some(s) => self.upload_tar(&name, agent::WORKSPACE, |tx| s.send(tx)).await.map_err(|e| seed_missed(log, e)).is_ok(),
+                None => false,
+            };
+            Ok((workspace, github, main, seeded))
+        }
+        .inspect_err(|_: &Failure| gave_up.notify_one());
+        // whether they're healthy, or not waited for: the job was canceled,
+        // or has no container
+        let services = async {
+            let start = job.services.iter().map(|s| self.start_service(job, s, &prefix, &network, own_network, log));
+            futures::future::join_all(start).await.into_iter().collect::<Result<(), _>>()?;
+            for s in &job.services {
+                if let Some(h) = &s.health {
+                    tokio::select! {
+                        r = self.wait_healthy(s, h, &prefix, log) => r?,
+                        () = cancel.cancelled() => return Ok(false),
+                        () = gave_up.notified() => return Ok(false),
+                    }
+                }
             }
-            let volume = format!("{prefix}-workspace");
-            let github = actions.then(|| format!("{prefix}-github"));
-            futures::future::try_join_all(std::iter::once(&volume).chain(&github).map(|v| async move {
-                self.docker
-                    .create_volume(VolumeCreateRequest { name: Some(v.clone()), labels: Some(self.labels(job)), ..Default::default() })
-                    .await
-                    .map_err(|e| system(format!("creating the job's volume {v}: {e}")))
-            }))
-            .await?;
-            Ok((volume, github, None))
+            log.phase(Phase::ContainerStart);
+            Ok(true)
         };
         if !job.services.is_empty() {
             log.phase(Phase::Services);
         }
-        let services = job.services.iter().map(|s| self.start_service(job, s, &prefix, &network, own_network, log));
-        let ((workspace, github, main), _) = futures::future::try_join(place, futures::future::try_join_all(services)).await?;
-        for s in &job.services {
-            if let Some(h) = &s.health {
-                tokio::select! {
-                    r = self.wait_healthy(s, h, &prefix, log) => r?,
-                    () = cancel.cancelled() => return Ok(JobResult::canceled()),
-                }
-            }
+        // the job's container is made while its services start and become
+        // healthy, its agent waiting for them; neither is dropped half made,
+        // what the engine still made of it would stay
+        let (healthy, placed) = futures::join!(services, place);
+        let healthy = healthy?;
+        let (workspace, github, main, seeded) = placed?;
+        if !healthy {
+            return Ok(JobResult::canceled());
         }
-
-        log.phase(Phase::ContainerStart);
-        let main = match main {
-            Some(warm) => {
-                log.line("Using a container started ahead for this image");
-                warm
-            }
-            None => self.make_main(&name, &image.name, &network, &workspace, github.as_deref(), self.labels(job), Some(log)).await?,
-        };
         let at = JobPlace { prefix, network, workspace, github };
-        self.run_agent(job, &at, log, &mut cancel, main, seed).await
+        self.run_agent(job, &at, log, &mut cancel, main, seeded).await
     }
 
     /// The network of the job's containers, and whether it's its own: the
@@ -993,14 +1019,10 @@ impl Inner {
         log: &Log,
         cancel: &mut Cancel,
         main: Main,
-        seed: Option<Seed>,
+        seeded: bool,
     ) -> Result<JobResult, Failure> {
         let name = format!("{}-main", at.prefix);
         let Main { user: image_user, node: node_volume, output, input } = main;
-        let seeded = match seed {
-            Some(s) => self.upload_tar(&name, agent::WORKSPACE, |tx| s.send(tx)).await.map_err(|e| seed_missed(log, e)).is_ok(),
-            None => false,
-        };
         let start = AgentJob {
             user: image_user,
             node: node_volume
