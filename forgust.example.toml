@@ -56,12 +56,10 @@ ca_file = ""            # e.g. "/etc/forgust/ca.pem"
 [openbao]
 address = ""               # e.g. "https://bao.example.com:8200"; empty: not used
 namespace = ""
-auth = "approle"           # or "kubernetes"; "token" for development only
-auth_mount = ""            # where that auth method is mounted; empty: its name
-role_id = ""               # approle
-secret_id_file = ""        # approle: a file with the secret_id
-kubernetes_role = ""       # kubernetes: OpenBao's role for Forgust's service account
-kubernetes_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+auth = "approle"           # or "token", for development only
+auth_mount = ""            # where AppRole is mounted; empty: "approle"
+role_id = ""
+secret_id_file = ""        # a file with the secret_id
 token = ""                 # auth = "token" only
 transit_mount = "transit"
 # the transit key that wraps the key the stored secrets are sealed with: without it, they

@@ -543,16 +543,13 @@ pub struct OpenBaoConfig {
     /// `https://bao.example.com:8200`; empty: OpenBao is not used.
     pub address: String,
     pub namespace: String,
-    /// `approle`, `kubernetes`, or `token` (development only).
+    /// `approle`, or `token` (development only).
     pub auth: String,
-    /// Where the auth method is mounted; empty: its name.
+    /// Where AppRole is mounted; empty: `approle`.
     pub auth_mount: String,
     /// AppRole.
     pub role_id: String,
     pub secret_id_file: PathBuf,
-    /// Kubernetes: OpenBao's role, and the service account's token.
-    pub kubernetes_role: String,
-    pub kubernetes_token_file: PathBuf,
     /// `auth = "token"` only.
     pub token: String,
     pub transit_mount: String,
@@ -590,8 +587,6 @@ impl Default for OpenBaoConfig {
             auth_mount: String::new(),
             role_id: String::new(),
             secret_id_file: PathBuf::new(),
-            kubernetes_role: String::new(),
-            kubernetes_token_file: "/var/run/secrets/kubernetes.io/serviceaccount/token".into(),
             token: String::new(),
             transit_mount: "transit".into(),
             transit_key: "forgust".into(),

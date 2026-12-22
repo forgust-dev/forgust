@@ -113,7 +113,7 @@ impl OpenBao {
         let bao = OpenBao { cfg: cfg.clone(), base: format!("{}/v1", url.as_str().trim_end_matches('/')), http, token: Mutex::new(None) };
         bao.keep_signed_in().await.with_context(|| format!("signing in to OpenBao at {}", cfg.address))?;
         if cfg.auth == "token" {
-            tracing::warn!("openbao.auth is `token`: for development only, use approle or kubernetes");
+            tracing::warn!("openbao.auth is `token`: for development only, use approle");
         }
         if url.scheme() == "http" && !crate::oauth::is_loopback(&url) {
             tracing::warn!("openbao.address is plain http: secrets cross the network unencrypted");
@@ -163,29 +163,21 @@ impl OpenBao {
 
     async fn sign_in(&self) -> BaoResult<Token> {
         let c = &self.cfg;
-        let read = |what: &str, p: &std::path::Path| {
-            std::fs::read_to_string(p)
-                .map(|s| s.trim().to_string())
-                .map_err(|e| BaoError::Other(format!("openbao.{what}: reading {}: {e}", p.display())))
-        };
-        let (default_mount, body) = match c.auth.as_str() {
+        match c.auth.as_str() {
             "approle" => {
-                let secret_id = read("secret_id_file", &c.secret_id_file)?;
-                ("approle", json!({ "role_id": c.role_id, "secret_id": secret_id }))
-            }
-            // read each time: Kubernetes replaces it
-            "kubernetes" => {
-                let jwt = read("kubernetes_token_file", &c.kubernetes_token_file)?;
-                ("kubernetes", json!({ "role": c.kubernetes_role, "jwt": jwt }))
+                let file = &c.secret_id_file;
+                let secret_id = std::fs::read_to_string(file)
+                    .map_err(|e| BaoError::Other(format!("openbao.secret_id_file: reading {}: {e}", file.display())))?;
+                let body = json!({ "role_id": c.role_id, "secret_id": secret_id.trim() });
+                let mount = if c.auth_mount.is_empty() { "approle" } else { c.auth_mount.trim_matches('/') };
+                Token::of(&self.send(Method::POST, &format!("auth/{mount}/login"), Some(&body), None).await?["auth"])
             }
             "token" => {
                 self.send(Method::GET, "auth/token/lookup-self", None, Some(&c.token)).await?;
-                return Ok(Token { value: c.token.clone(), until: None, renewable: false });
+                Ok(Token { value: c.token.clone(), until: None, renewable: false })
             }
-            other => return Err(BaoError::Other(format!("openbao.auth is approle, kubernetes or token, not `{other}`"))),
-        };
-        let mount = if c.auth_mount.is_empty() { default_mount } else { c.auth_mount.trim_matches('/') };
-        Token::of(&self.send(Method::POST, &format!("auth/{mount}/login"), Some(&body), None).await?["auth"])
+            other => Err(BaoError::Other(format!("openbao.auth is approle or token, not `{other}`"))),
+        }
     }
 
     /// Forgust's token, renewed when two thirds of its life are over; a new

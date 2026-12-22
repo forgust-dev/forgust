@@ -780,6 +780,62 @@ jobs:
     assert!(!log.contains("s3cr3t-value-123"));
 }
 
+/// Secrets read from OpenBao reach a real job (a step's `env`, a file
+/// variable) and are masked in what it prints, a key's lines one by one too.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn secrets_from_openbao_reach_the_job_masked(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let Some(bao) = common::openbao::Bao::start().await else { return };
+    let srv = TestServer::start_with(pool, |c| bao.config(c)).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    bao.trust(&srv, json!({ "project_path": "alice/app" })).await;
+    let key = "-----BEGIN KEY-----\nMIIBVgIBADANBg\nkqhkiG9w0BAQEF\n-----END KEY-----\n";
+    bao.put("app", json!({ "password": "from-the-vault", "key": key })).await;
+    let id = &bao.id;
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/variables"),
+            json!({ "key": "KEY_FILE", "value": format!("secret/{id}/app#key"), "source": "openbao", "variable_type": "file" }),
+        )
+        .await;
+
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        r#"on: push
+defaults: {{ image: "{git_image}" }}
+jobs:
+  t:
+    secrets:
+      DB_PASSWORD: {{ path: secret/{id}/app, field: password }}
+      KEY: {{ path: secret/{id}/app, field: key }}
+    steps:
+      - run: |
+          test "$PASSWORD" = "$(printf 'from-%s-vault' the)" && echo "the step has it"
+          echo "password: $PASSWORD"
+          printf '%s\n' "$KEY" | sed 's/^/  indented /'
+          test "$(sed -n 2p "$KEY_FILE" | wc -c)" = 15 && echo "the file has it"
+          tail -n 2 "$KEY_FILE"
+        env: {{ PASSWORD: "${{{{ secrets.DB_PASSWORD }}}}" }}
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    push_files(&srv, &work, "alice", "alice/app", "main", &[(".forgust/workflows/ci.yml", &workflow)], "ci").await;
+    let (status, log) = only_job_log(&srv, &owner, project).await;
+    assert_eq!(status, "success", "{log}");
+    for said in ["the step has it", "password: [MASKED]", "indented [MASKED]", "the file has it"] {
+        assert!(log.contains(said), "{said}: {log}");
+    }
+    for secret in ["from-the-vault", "MIIBVgIBADANBg", "kqhkiG9w0BAQEF", "BEGIN KEY", "END KEY"] {
+        assert!(!log.contains(secret), "{secret}: {log}");
+    }
+}
+
 /// `checkout: { submodules: true }`: a submodule on this forge, by a
 /// relative URL, is checked out too.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

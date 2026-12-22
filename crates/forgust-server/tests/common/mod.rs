@@ -11,6 +11,7 @@ use forgust_server::config::Config;
 use forgust_server::state::AppState;
 use serde_json::{Value, json};
 
+pub mod openbao;
 pub mod scripted_runner;
 #[allow(unused_imports)]
 pub use scripted_runner::{

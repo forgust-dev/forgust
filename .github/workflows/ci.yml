@@ -170,9 +170,16 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U forgust" --health-interval 2s --health-timeout 5s --health-retries 20
+      # secrets of a job (m29)
+      openbao:
+        image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: root
+        ports: ["8200:8200"]
     env:
       RUN: ${{ needs.changes.outputs.rust != 'false' }}
       DATABASE_URL: postgres://forgust:forgust@127.0.0.1:5432/forgust
+      FORGUST_TEST_OPENBAO: http://127.0.0.1:8200
       FORGUST_TEST_DOCKER: "1"
       FORGUST_TEST_ENGINE_CLI: ${{ matrix.engine }}
       FORGUST_TEST_GIT_IMAGE: docker.io/library/buildpack-deps:trixie-scm

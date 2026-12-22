@@ -15,27 +15,12 @@ mod common;
 use std::time::Duration;
 
 use bytes::Bytes;
+use common::openbao::{Bao, available, env, unique};
 use common::*;
 use forgust_server::blob::{BlobStore, ObjectStoreBlobs};
 use forgust_server::config::Config;
 use futures::StreamExt;
 use serde_json::{Value, json};
-
-fn env(name: &str, default: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| default.to_string())
-}
-
-/// Whether the service answers; outside CI a missing service skips the test.
-async fn available(name: &str, url: &str) -> bool {
-    let up = reqwest::Client::builder().timeout(Duration::from_secs(3)).build().unwrap().get(url).send().await.is_ok();
-    if !up {
-        if std::env::var_os("CI").is_some() {
-            panic!("{name} is not reachable at {url} (start it: docker compose -f compose.dev.yml up -d)");
-        }
-        eprintln!("skipping: {name} not reachable at {url} (docker compose -f compose.dev.yml up -d)");
-    }
-    up
-}
 
 fn s3_config(c: &mut Config) {
     c.blobs.backend = "s3".into();
@@ -44,10 +29,6 @@ fn s3_config(c: &mut Config) {
     c.blobs.s3_access_key_id = env("FORGUST_TEST_S3_ACCESS_KEY", "forgust");
     c.blobs.s3_secret_access_key = env("FORGUST_TEST_S3_SECRET_KEY", "forgust-secret");
     c.blobs.s3_allow_http = true;
-}
-
-fn unique(prefix: &str) -> String {
-    format!("{prefix}{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
 }
 
 #[tokio::test]
@@ -253,74 +234,6 @@ async fn email_through_smtp(pool: sqlx::PgPool) {
 
 // ---- OpenBao
 
-/// OpenBao's API as root, with mounts of this test's own.
-struct Bao {
-    url: String,
-    /// Names its transit, JWT and AppRole mounts, and its KV folder.
-    id: String,
-    secret_id: tempfile::NamedTempFile,
-    role_id: String,
-}
-
-impl Bao {
-    async fn call(&self, method: &str, path: &str, body: Value) -> Value {
-        let r = reqwest::Client::new()
-            .request(method.parse().unwrap(), format!("{}/v1/{path}", self.url))
-            .header("X-Vault-Token", "root")
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
-        let (status, text) = (r.status(), r.text().await.unwrap());
-        assert!(status.is_success(), "{method} {path}: {status} {text}");
-        serde_json::from_str(&text).unwrap_or(Value::Null)
-    }
-
-    /// As an administrator sets it up: transit keys, a policy and an AppRole for Forgust.
-    async fn start() -> Option<Bao> {
-        let url = env("FORGUST_TEST_OPENBAO", "http://127.0.0.1:8210");
-        if !available("OpenBao", &format!("{url}/v1/sys/health")).await {
-            return None;
-        }
-        let mut bao = Bao { url, id: unique("t"), secret_id: tempfile::NamedTempFile::new().unwrap(), role_id: String::new() };
-        let id = bao.id.clone();
-        for (at, kind) in [(format!("sys/mounts/transit-{id}"), "transit"), (format!("sys/auth/jwt-{id}"), "jwt")] {
-            bao.call("POST", &at, json!({ "type": kind })).await;
-        }
-        bao.call("POST", &format!("sys/auth/approle-{id}"), json!({ "type": "approle" })).await;
-        bao.call("POST", &format!("transit-{id}/keys/forgust"), json!({})).await;
-        bao.call("POST", &format!("transit-{id}/keys/forgust-ci"), json!({ "type": "ecdsa-p256" })).await;
-        let policy = format!(
-            r#"path "transit-{id}/encrypt/forgust" {{ capabilities = ["update"] }}
-path "transit-{id}/decrypt/forgust" {{ capabilities = ["update"] }}
-path "transit-{id}/keys/forgust-ci" {{ capabilities = ["read"] }}
-path "transit-{id}/sign/forgust-ci/*" {{ capabilities = ["update"] }}
-path "secret/data/{id}/forgust" {{ capabilities = ["read"] }}"#
-        );
-        bao.call("POST", &format!("sys/policies/acl/forgust-{id}"), json!({ "policy": policy })).await;
-        let role = format!("auth/approle-{id}/role/forgust");
-        bao.call("POST", &role, json!({ "token_policies": [format!("forgust-{id}")], "token_ttl": "10m" })).await;
-        bao.role_id = bao.call("GET", &format!("{role}/role-id"), json!({})).await["data"]["role_id"].as_str().unwrap().into();
-        let secret = bao.call("POST", &format!("{role}/secret-id"), json!({})).await;
-        std::fs::write(bao.secret_id.path(), secret["data"]["secret_id"].as_str().unwrap()).unwrap();
-        Some(bao)
-    }
-
-    fn config(&self, c: &mut Config) {
-        c.openbao.address = self.url.clone();
-        c.openbao.auth_mount = format!("approle-{}", self.id);
-        c.openbao.role_id = self.role_id.clone();
-        c.openbao.secret_id_file = self.secret_id.path().into();
-        c.openbao.transit_mount = format!("transit-{}", self.id);
-        c.openbao.ci_auth_mount = format!("jwt-{}", self.id);
-        c.openbao.ci_role = "jobs".into();
-    }
-
-    async fn put(&self, path: &str, data: Value) {
-        self.call("POST", &format!("secret/data/{}/{path}", self.id), json!({ "data": data })).await;
-    }
-}
-
 /// Settings that point to OpenBao are read at startup, as Forgust's AppRole.
 #[tokio::test]
 async fn config_secrets_in_openbao() {
@@ -521,17 +434,7 @@ async fn job_secrets_from_openbao(pool: sqlx::PgPool) {
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "forgust").await;
 
-    // OpenBao trusts the key Forgust publishes
-    let key = bao.call("GET", &format!("transit-{id}/keys/forgust-ci"), json!({})).await;
-    let pem = &key["data"]["keys"]["1"]["public_key"];
-    bao.call("POST", &format!("auth/jwt-{id}/config"), json!({ "jwt_validation_pubkeys": [pem], "bound_issuer": srv.base })).await;
-    let policy = format!(r#"path "secret/data/{id}/app" {{ capabilities = ["read"] }}"#);
-    bao.call("POST", &format!("sys/policies/acl/jobs-{id}"), json!({ "policy": policy })).await;
-    let role = json!({
-        "role_type": "jwt", "user_claim": "project_path", "bound_audiences": ["openbao"], "token_ttl": "1m",
-        "bound_claims": { "project_path": "alice/app", "ref_protected": "true" }, "token_policies": [format!("jobs-{id}")],
-    });
-    bao.call("POST", &format!("auth/jwt-{id}/role/jobs"), role).await;
+    bao.trust(&srv, json!({ "project_path": "alice/app", "ref_protected": "true" })).await;
     bao.put("app", json!({ "password": "from-the-vault", "region": "eu-west" })).await;
     bao.put("private", json!({ "x": "y" })).await;
 
@@ -586,4 +489,158 @@ async fn job_secrets_from_openbao(pool: sqlx::PgPool) {
     // the key is published, and signs what `id-tokens:` ask for
     let keys: Value = reqwest::get(format!("{}/oauth/discovery/keys", srv.base)).await.unwrap().json().await.unwrap();
     assert_eq!(keys["keys"].as_array().unwrap().len(), 1, "{keys}");
+}
+
+/// The SSH server shows the host key OpenBao holds, and makes none of its own.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn ssh_host_key_in_openbao(pool: sqlx::PgPool) {
+    use forgust_server::ssh::load_or_create_host_key;
+    let Some(bao) = Bao::start().await else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let (host, mine) = (dir.path().join("host"), dir.path().join("mine"));
+    let host_key = load_or_create_host_key(&host).unwrap().public_key().to_openssh().unwrap();
+    let my_key = load_or_create_host_key(&mine).unwrap().public_key().to_openssh().unwrap();
+    bao.put("forgust", json!({ "ssh": std::fs::read_to_string(&host).unwrap() })).await;
+    let mut cfg = Config::default();
+    bao.config(&mut cfg);
+    cfg.server.ssh_host_key = format!("openbao:secret/{}/forgust#ssh", bao.id);
+    forgust_server::openbao::resolve(&mut cfg).await.unwrap();
+
+    let srv = TestServer::start_with(pool, |c| c.server.ssh_host_key = cfg.server.ssh_host_key).await;
+    let owner = srv.user("alice", false).await;
+    owner.ok_post("/api/v1/user/keys", json!({ "title": "laptop", "key": my_key })).await;
+    owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    // a client that knows that key only, and refuses any other
+    let known = dir.path().join("known_hosts");
+    std::fs::write(&known, format!("[127.0.0.1]:{} {host_key}\n", srv.ssh_port)).unwrap();
+    let ssh =
+        format!("ssh -i {} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={}", mine.display(), known.display());
+    let url = format!("ssh://git@127.0.0.1:{}/alice/app.git", srv.ssh_port);
+    must(git_env(dir.path(), &["ls-remote", &url], &[("GIT_SSH_COMMAND", ssh.as_str())]).await);
+    assert!(!srv.state.cfg.server.data_dir.join("ssh_host_ed25519_key").exists());
+}
+
+/// When OpenBao starts signing ID tokens, the key that did before stays
+/// published for as long as its tokens can live, and signs again without it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_previous_id_token_key_stays_published(pool: sqlx::PgPool) {
+    let Some(bao) = Bao::start().await else { return };
+    let published = |srv: &TestServer| {
+        let url = format!("{}/oauth/discovery/keys", srv.base);
+        async move {
+            let v: Value = reqwest::get(url).await.unwrap().json().await.unwrap();
+            v["keys"].as_array().unwrap().clone()
+        }
+    };
+    let local = forgust_server::crypto::SecretBox::generate_key();
+    let own = {
+        let srv = TestServer::start_with(pool.clone(), |c| c.security.secret_key = local.clone()).await;
+        published(&srv).await
+    };
+    assert_eq!(own.len(), 1);
+
+    let srv = TestServer::start_with(pool.clone(), |c| {
+        bao.config(c);
+        c.security.secret_key = local.clone();
+    })
+    .await;
+    let both = published(&srv).await;
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert_ne!(both[0]["kid"], own[0]["kid"], "OpenBao's comes first");
+    assert_eq!(both[1], own[0], "the same key: tokens it signed still verify");
+    for (ago, left) in [("23 hours", 2), ("25 hours", 1)] {
+        sqlx::query("UPDATE instance_keys SET retired_at = now() - $1::interval").bind(ago).execute(&pool).await.unwrap();
+        assert_eq!(published(&srv).await.len(), left, "retired {ago} ago");
+    }
+
+    let srv = TestServer::start_with(pool.clone(), |c| c.security.secret_key = local.clone()).await;
+    assert_eq!(published(&srv).await, own, "OpenBao no longer signs");
+}
+
+/// `DOCKER_AUTH_CONFIG` in OpenBao can't be read before there is a job: a
+/// function that can't be pinned says so.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn functions_are_pinned_without_registry_credentials_in_openbao(pool: sqlx::PgPool) {
+    let Some(bao) = Bao::start().await else { return };
+    let srv = TestServer::start_with(pool, |c| bao.config(c)).await;
+    let owner = srv.user("alice", false).await;
+    let (project, _, _) = project_runner(&owner, "forgust").await;
+    let variables = format!("/api/v1/projects/{project}/variables");
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  x:\n    steps: [{ uses: \"127.0.0.1:9/x/f:1\" }]\n";
+    let mut errors = Vec::new();
+    for body in [
+        json!({ "key": "DOCKER_AUTH_CONFIG", "value": format!("secret/{}/app#auth", bao.id), "source": "openbao" }),
+        json!({ "key": "DOCKER_AUTH_CONFIG", "value": "{}", "source": "value", "masked": false }),
+    ] {
+        owner.ok_post(&variables, body).await;
+        let ci = format!("{ci}# {}\n", errors.len());
+        push_files(&srv, &work, "alice", "alice/app", "main", &[(".forgust/workflows/ci.yml", &ci)], "ci").await;
+        let e: String =
+            sqlx::query_scalar("SELECT yaml_errors FROM ci_pipelines ORDER BY id DESC LIMIT 1").fetch_one(&srv.state.db).await.unwrap();
+        assert!(e.contains("can't be pinned"), "{e}");
+        errors.push(e);
+    }
+    assert!(errors[0].contains("DOCKER_AUTH_CONFIG") && errors[0].contains("OpenBao"), "{}", errors[0]);
+    assert!(!errors[1].contains("OpenBao"), "{}", errors[1]);
+}
+
+/// While OpenBao doesn't answer, jobs that need it fail one after the other,
+/// and the server still listens to the runner they were for.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_stuck_openbao_leaves_runners_connected(pool: sqlx::PgPool) {
+    use common::scripted_runner::ScriptedRunner;
+    // Forgust signs in, jobs wait
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new()
+        .route("/v1/auth/token/lookup-self", axum::routing::get(|| async { axum::Json(json!({})) }))
+        .fallback(std::future::pending::<()>);
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let srv = TestServer::start_with(pool.clone(), |c| {
+        c.openbao.address = address;
+        c.openbao.auth = "token".into();
+        c.openbao.token = "root".into();
+        c.openbao.transit_key = String::new();
+        c.openbao.ci_signing_key = String::new();
+        c.openbao.ci_role = "jobs".into();
+        c.openbao.timeout_secs = 2;
+        // a runner silent for three seconds is disconnected
+        c.ci.runner_heartbeat_secs = 1;
+    })
+    .await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let connected = || async {
+        let at = "SELECT connected_at FROM ci_runner_machines WHERE runner_id = $1";
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(at).bind(runner_id).fetch_one(&pool).await.unwrap()
+    };
+    let since = Some(eventually("the runner's connection", Duration::from_secs(5), connected).await);
+    let mut ci = "on: push\ndefaults: { image: alpine }\njobs:\n  first:\n    steps: [{ run: 'true' }]\n".to_string();
+    for n in 1..=6 {
+        ci += &format!("  s{n}:\n    secrets: {{ X: {{ path: secret/app, field: x }} }}\n    steps: [{{ run: 'true' }}]\n");
+    }
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    push_files(&srv, &work, "alice", "alice/app", "main", &[(".forgust/workflows/ci.yml", &ci)], "ci").await;
+    let job = runner.next().await;
+    job.line("said meanwhile");
+    let count = |status: &'static str| {
+        let pool = &pool;
+        async move {
+            let n = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ci_builds WHERE status = $1").bind(status);
+            n.fetch_one(pool).await.unwrap()
+        }
+    };
+    eventually("the log of the running job", Duration::from_secs(20), || async {
+        let (_, log) = owner.get_bytes(&format!("/api/v1/projects/{project}/jobs/{}/trace", job.job.id)).await;
+        String::from_utf8_lossy(&log).contains("said meanwhile").then_some(())
+    })
+    .await;
+    assert!(count("failed").await < 6, "its log waited for every other job");
+    eventually("the others to fail", Duration::from_secs(40), || async { (count("failed").await == 6).then_some(()) }).await;
+    job.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(connected().await, since, "the runner was disconnected");
 }
