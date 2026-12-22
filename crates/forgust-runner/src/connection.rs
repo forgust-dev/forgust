@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use forgust_runner_protocol::auth::{NONCE_LEN, challenge_payload, normalize_url};
 use forgust_runner_protocol::job::JobId;
 use forgust_runner_protocol::message::{
-    ExecutorInfo, ExecutorKind, Finished, Hello, Platform, RefuseReason, ResumeAction, ResumeJob, Welcome,
+    ExecutorInfo, ExecutorKind, Finished, Hello, HostUsage, Platform, RefuseReason, ResumeAction, ResumeJob, Welcome,
 };
 use forgust_runner_protocol::{CONNECT_PATH, PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
 use futures::future::FusedFuture;
@@ -200,8 +200,17 @@ impl Jobs {
     }
 
     fn executors(&self) -> Vec<ExecutorInfo> {
-        let info = |(i, e): (usize, &Arc<dyn Executor>)| ExecutorInfo { kind: e.kind(), slots_total: e.slots(), slots_free: self.free(i) };
+        let info = |(i, e): (usize, &Arc<dyn Executor>)| ExecutorInfo {
+            kind: e.kind(),
+            slots_total: e.slots(),
+            slots_free: self.free(i),
+            limits: Some(e.limits()),
+        };
         self.executors.iter().enumerate().map(info).collect()
+    }
+
+    fn host_usage(&self) -> Option<HostUsage> {
+        self.executors.iter().find_map(|e| e.host_usage())
     }
 
     /// The executor for `job` (its index): the host one for a job without
@@ -387,7 +396,7 @@ async fn session(
         tokio::select! {
             _ = heartbeat.tick() => {
                 let cache = jobs.executors.iter().find_map(|e| e.cache_usage());
-                tx.send(send(RunnerMsg::Heartbeat { cache })).await.context("sending a heartbeat")?;
+                tx.send(send(RunnerMsg::Heartbeat { cache, host: jobs.host_usage() })).await.context("sending a heartbeat")?;
             }
             () = &mut *drain, if !jobs.draining => {
                 jobs.draining = true;
@@ -695,7 +704,7 @@ fn hello(cfg: &Config, jobs: &Jobs) -> Hello {
     let mut executors = jobs.executors();
     if executors.is_empty() && cfg.docker.slots > 0 {
         // advertised, but the executor is still to come: no free slot yet
-        executors.push(ExecutorInfo { kind: ExecutorKind::Docker, slots_total: cfg.docker.slots, slots_free: 0 });
+        executors.push(ExecutorInfo { kind: ExecutorKind::Docker, slots_total: cfg.docker.slots, slots_free: 0, limits: None });
     }
     Hello {
         protocol: PROTOCOL_VERSION,
@@ -704,6 +713,7 @@ fn hello(cfg: &Config, jobs: &Jobs) -> Hello {
         name: cfg.name.clone(),
         platform: Platform::current(),
         executors,
+        host: jobs.host_usage(),
         features: vec![],
     }
 }

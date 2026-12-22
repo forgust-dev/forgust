@@ -14,7 +14,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 use super::{group_for, project_for};
-use crate::auth::authz::{GroupAction, ProjectAction, can_project};
+use crate::auth::authz::{self, GroupAction, ProjectAction, can_project};
 use crate::auth::{Admin, Principal, SignedIn, Viewer};
 use crate::ci::{forgust_runner, pipeline as pl, trace};
 use crate::crypto;
@@ -44,6 +44,8 @@ pub struct MachineDto {
     pub machine: RunnerMachine,
     /// Connected now.
     pub connected: bool,
+    /// How its runner's release stands next to the server's.
+    pub release: forgust_runner::RunnerRelease,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -127,8 +129,20 @@ impl RunnerBody {
     }
 }
 
-async fn runner_dto(state: &AppState, r: Runner, can_manage: bool) -> ApiResult<RunnerDto> {
-    Ok(runner_dtos(state, vec![(r, can_manage)]).await?.pop().expect("one in, one out"))
+/// A runner for who manages it, the projects of its caches named.
+async fn runner_dto(state: &AppState, p: &Principal, r: Runner) -> ApiResult<RunnerDto> {
+    let mut dto = runner_dtos(state, vec![(r, true)]).await?.pop().expect("one in, one out");
+    if let Some(cache) = dto.machine.as_mut().and_then(|m| m.machine.cache.as_mut()).filter(|c| !c.projects.is_empty()) {
+        // the ids are the runner's own words: a project the viewer can't see isn't named
+        let ids: Vec<i64> = cache.projects.iter().map(|c| c.project_id).collect();
+        let found = forgust_db::projects::find_many(&state.db, &ids).await?;
+        for seen in authz::readable(state, p, ProjectAction::Read, &found).await? {
+            for c in cache.projects.iter_mut().filter(|c| c.project_id == seen.id) {
+                c.project_path = Some(seen.full_path.clone());
+            }
+        }
+    }
+    Ok(dto)
 }
 
 /// Whether a Forgust runner's machine is connected: its connection is open,
@@ -148,7 +162,15 @@ async fn runner_dtos(state: &AppState, runners: Vec<(Runner, bool)>) -> ApiResul
     Ok(runners
         .into_iter()
         .map(|(r, can_manage)| {
-            let machine = machines.remove(&r.id).map(|m| MachineDto { connected: connected(state, &m), machine: m });
+            let mut machine = machines.remove(&r.id).map(|m| MachineDto {
+                connected: connected(state, &m),
+                release: forgust_runner::RunnerRelease::of(&m.version),
+                machine: m,
+            });
+            // which projects a group's or the instance's runner works for is for who manages it
+            if let Some(cache) = machine.as_mut().and_then(|m| m.machine.cache.as_mut()).filter(|_| !can_manage) {
+                cache.projects.clear();
+            }
             let status = runner_status(&r, machine.as_ref()).to_string();
             RunnerDto { running_jobs: running.get(&r.id).copied().unwrap_or(0), machine, runner: r, can_manage, status }
         })
@@ -304,7 +326,7 @@ async fn managed_runner(state: &AppState, p: &Principal, id: i64) -> ApiResult<R
 #[utoipa::path(get, path = "/api/v1/runners/{id}", responses((status = 200, body = RunnerDto)), tag = "ci")]
 pub async fn show_runner(State(state): State<AppState>, SignedIn(_, p): SignedIn, Path(id): Path<i64>) -> ApiResult<Json<RunnerDto>> {
     let r = managed_runner(&state, &p, id).await?;
-    Ok(Json(runner_dto(&state, r, true).await?))
+    Ok(Json(runner_dto(&state, &p, r).await?))
 }
 
 /// Change a runner's description, tags, flags and timeout (its project's Maintainers, its group's Owners, or admins).
@@ -333,7 +355,7 @@ pub async fn update_runner(
     )
     .await?;
     let r = cidb::runner(&state.db, id).await?.ok_or(ApiError::NotFound)?;
-    Ok(Json(runner_dto(&state, r, true).await?))
+    Ok(Json(runner_dto(&state, &p, r).await?))
 }
 
 /// Delete a runner (its project's Maintainers, its group's Owners, or administrators).
@@ -371,6 +393,34 @@ pub async fn runner_jobs(
 ) -> ApiResult<Json<Vec<RunnerJob>>> {
     let r = managed_runner(&state, &p, id).await?;
     Ok(Json(cidb::runner_jobs(&state.db, r.id, q.before, 50).await?))
+}
+
+/// A job running on a runner, and where it is.
+#[derive(Serialize, ToSchema)]
+pub struct RunningJobDto {
+    #[serde(flatten)]
+    pub job: RunnerJob,
+    /// The phase it is in; missing until its runner says one.
+    pub phase: Option<PhaseDto>,
+    /// What the phase's step is called.
+    pub step_name: Option<String>,
+}
+
+/// The jobs running on a runner now, the oldest first (who may manage it).
+#[utoipa::path(get, path = "/api/v1/runners/{id}/running_jobs", responses((status = 200, body = [RunningJobDto])), tag = "ci")]
+pub async fn runner_running_jobs(
+    State(state): State<AppState>,
+    SignedIn(_, p): SignedIn,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<RunningJobDto>>> {
+    let r = managed_runner(&state, &p, id).await?;
+    let jobs = cidb::running_jobs(&state.db, r.id).await?.into_iter().map(|j| {
+        let phase = phases(j.phases, None).pop();
+        let step = phase.as_ref().and_then(|p| p.step.as_deref());
+        let step_name = step.and_then(|id| crate::ci::workflows::step_name(&j.spec, id)).map(str::to_owned);
+        RunningJobDto { job: j.job, phase, step_name }
+    });
+    Ok(Json(jobs.collect()))
 }
 
 /// Replace a runner's token; the new one is shown only in the answer (who may manage it; browser session only).

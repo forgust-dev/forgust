@@ -29,7 +29,7 @@ use super::{
         issues::delete_note, issues::labels, issues::create_label, issues::update_label, issues::delete_label,
         mirrors::list, mirrors::create, mirrors::update, mirrors::delete, mirrors::update_now, imports::sources, imports::connect, imports::projects, imports::lookup, imports::create, imports::list, imports::show, imports::start, imports::cancel, imports::retry,
         ci::instance_runners, ci::create_instance_runner, ci::group_runners, ci::create_group_runner, ci::project_runners,
-        ci::create_project_runner, ci::show_runner, ci::update_runner, ci::delete_runner, ci::reset_runner_token, ci::runner_jobs,
+        ci::create_project_runner, ci::show_runner, ci::update_runner, ci::delete_runner, ci::reset_runner_token, ci::runner_jobs, ci::runner_running_jobs,
         ci::list_pipelines, ci::run_pipeline, ci::show_pipeline, ci::cancel_pipeline, ci::retry_pipeline, ci::commit_statuses,
         ci::mr_pipelines, ci::show_job, ci::job_trace, ci::job_raw, ci::cancel_job, ci::retry_job, ci::play_job, ci::job_artifacts,
         ci::ci_settings, ci::update_ci_settings, ci::project_variables, ci::set_project_variable, ci::delete_project_variable,
@@ -78,7 +78,7 @@ use super::{
     ),
     components(schemas(
         super::ServerVersion,
-        ci::RunnerDto, ci::MachineDto, forgust_db::ci::RunnerJob, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail,
+        ci::RunnerDto, ci::MachineDto, crate::ci::forgust_runner::RunnerRelease, forgust_db::ci::RunnerJob, ci::RunningJobDto, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail,
         ci::PhaseDto, ci::ActionPin, ci::PipelineSummary, ci::KeyValue,
         ci::RunPipeline, ci::CommitStatus, ci::JobDetail, ci::TraceChunk, ci::CiSettingsBody, ci::VariableDto, ci::VariableBody,
         forgust_db::ci::Runner, forgust_db::ci::RunnerMachine, forgust_db::ci::Pipeline, forgust_db::ci::Artifact,

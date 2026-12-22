@@ -114,7 +114,8 @@ paths:
 - Long lines wrap by default (the toggle is remembered), where the row is full, in the code, the rest under it two columns further in than its indentation (a diff's and a file's); without wrap each file scrolls sideways on its own and dragging a selection scrolls the code: reuse `components/hscroll.tsx`, never `overflow-x: auto` on a virtualized list
 
 # Numbers
-- A breakdown is a grey bar per part, largest first; empty parts are one line
+- A breakdown is a grey bar per part, largest first (`StorageKinds` for bytes); empty parts are one line
+- How full something is, is a `QuotaBar`: green, amber, then red for a limit that refuses more; grey (`tone="plain"`) for what may well be full (a cache, a machine at work)
 - A duration is written one way everywhere, as a job's: "36s", "2m 5s", "40m", "3.5h", then days and weeks in words (`span` in `components/numbers.ts`, `took` for a test, to the millisecond; `duration` in `ci/Status.tsx`); a number and its unit never part at the end of a line (a no-break space)
 - Where a job's time went is a strip at the foot of its facts (`TimeStrip`, `ci/TimeStrip.tsx`): its parts end to end, each as wide as it lasted (hatched the wait, pale what led to the work, grey its steps, the longest in the strong tone, blue the one going on, red the one that failed, which only the log knows), then what they add up to in words; a step leads to its place in the log, whose header says its time at the right. It advances by itself (the `job_phase` event)
 - Beside a job's log, its pipeline's jobs are one list (`JobList`, `ci/Job.tsx`), in their order, each with its own time and no total over its column (Duration and the Timeline tab have the pipeline's); a column of several jobs is set apart by a rule

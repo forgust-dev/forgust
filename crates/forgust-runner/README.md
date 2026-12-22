@@ -108,6 +108,16 @@ between its containers turned off: they reach the outside, not each other.
 A job with services gets a network of its own, where they answer to their
 names. On Podman, which can't turn that traffic off, every job gets its own.
 
+## Its page
+
+With each heartbeat the runner says how its machine is, for its page in
+Forgust: its CPUs and memory and how much of them is used (by whatever runs
+there), how full the disks with its jobs' files and its caches are, and what
+those caches are, by kind and for the ten projects that take the most. An
+engine reached over TCP (`host = "tcp://..."`), which may be on another
+machine, only says its CPUs and memory. Who may use the runner without managing it doesn't see which projects
+it keeps caches for.
+
 ## What a job gets
 
 - **Images:** the job's image and its services' images, pulled by the policy

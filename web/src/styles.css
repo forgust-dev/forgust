@@ -5147,6 +5147,9 @@ kbd {
 .quota-bar .ok {
   background: var(--ok);
 }
+.quota-bar .plain {
+  background: var(--text-faint);
+}
 .quota-bar .warn {
   background: var(--warn);
 }
@@ -8862,6 +8865,18 @@ a.row-title:hover,
   height: 20px;
 }
 /* a runner's jobs: the status in a column of one width, the names lined up whatever it says */
+/* a runner's machine and its caches: a bar each, side by side where there is room */
+.runner-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 14px 28px;
+}
+.runner-caches {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 14px;
+}
 .runner-job-status {
   display: inline-flex;
   flex: none;
@@ -11797,6 +11812,11 @@ span.ide-deleted {
   grid-template-columns: 11em minmax(60px, 1fr) 8.5em 3.5em;
   gap: 14px;
   align-items: center;
+}
+/* a project's path, as long as it is */
+.storage-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .storage-bar {
   display: block;

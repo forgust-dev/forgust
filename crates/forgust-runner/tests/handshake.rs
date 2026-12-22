@@ -117,7 +117,7 @@ async fn handshake_reject_heartbeat_drain() {
     assert!(matches!(recv(&mut ws).await, RunnerMsg::Reject { job: JobId(9), .. }));
     // an unknown message from a newer server is ignored
     ws.send(Message::text(r#"{"type":"from_the_future"}"#)).await.unwrap();
-    assert_eq!(recv(&mut ws).await, RunnerMsg::Heartbeat { cache: None });
+    assert_eq!(recv(&mut ws).await, RunnerMsg::Heartbeat { cache: None, host: None });
     send(&mut ws, &ServerMsg::Drain).await;
 
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();

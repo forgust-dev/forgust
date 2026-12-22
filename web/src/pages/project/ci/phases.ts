@@ -11,3 +11,9 @@ export const PHASE: Record<string, string> = {
   artifacts_upload: "Upload artifacts",
   cleanup: "Clean up",
 };
+
+/** What a phase is called: its step's name (a command as typed, without its "Run "), else its kind's. */
+export function phaseLabel(kind: string, name?: string | null) {
+  const step = kind === "step" ? name : undefined;
+  return { label: step?.replace(/^Run /, "") || (PHASE[kind] ?? kind), command: !!step?.startsWith("Run ") };
+}
