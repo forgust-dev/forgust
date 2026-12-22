@@ -5,6 +5,7 @@ import { Badge, ErrorBox, Field, LevelSelect, NewSecret, Q, StateBadge } from ".
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
 import { Ban } from "lucide-react";
+import { useConfirm } from "../shell/dialog";
 
 const SCOPES = ["api", "read_api", "read_repository", "write_repository", "mcp"];
 
@@ -39,6 +40,7 @@ export function AccessTokens({ base, title, description }: { base: string; title
   const fresh = useJustAdded();
   // the new token is shown once: in the window, in place of its form, until Done
   const { list, add: create, remove: revoke, error, setError } = useCrudList<S["AccessTokenDto"], S["NewToken"]>(["access-tokens", base], `${base}/access_tokens`, setCreated);
+  const confirm = useConfirm();
   const close = () => {
     // the row came in behind the window: highlighted once it is in view
     if (created) fresh.mark(created.username ?? "");
@@ -104,7 +106,13 @@ export function AccessTokens({ base, title, description }: { base: string; title
                     </StateBadge>
                   ) : <span className="faint small">{t.last_used_at ? `used ${timeAgo(t.last_used_at)}` : "never used"}</span>}
                   {!t.revoked && (
-                    <button className="btn small danger" onClick={() => revoke.mutate(t.bot_user_id)}>
+                    <button
+                      className="btn small danger"
+                      onClick={async () => {
+                        if (await confirm({ title: `Revoke the token “${t.name}”?`, body: "Scripts and integrations that use it lose access at once.", action: "Revoke token", danger: true }))
+                          revoke.mutate(t.bot_user_id);
+                      }}
+                    >
                       Revoke
                     </button>
                   )}
@@ -139,6 +147,7 @@ export function DeployTokens({ base, title, description }: { base: string; title
   const fresh = useJustAdded();
   // the new token is shown once: in the window, in place of its form, until Done
   const { list, add: create, remove: revoke, error, setError } = useCrudList<S["DeployToken"], S["NewToken"]>(["deploy-tokens", base], `${base}/deploy_tokens`, setCreated);
+  const confirm = useConfirm();
   const close = () => {
     // the row came in behind the window: highlighted once it is in view
     if (created) fresh.mark(created.id);
@@ -200,7 +209,13 @@ export function DeployTokens({ base, title, description }: { base: string; title
                       Revoked
                     </StateBadge>
                   ) : (
-                    <button className="btn small danger" onClick={() => revoke.mutate(t.id)}>
+                    <button
+                      className="btn small danger"
+                      onClick={async () => {
+                        if (await confirm({ title: `Revoke the deploy token “${t.name}”?`, body: "Machines that clone or push with it lose access at once.", action: "Revoke token", danger: true }))
+                          revoke.mutate(t.id);
+                      }}
+                    >
                       Revoke
                     </button>
                   )}

@@ -1224,6 +1224,7 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
 
 function DeployKeys({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["deploy-keys", ctx.p.id];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["DeployKey"][]>(`/projects/${ctx.p.id}/deploy_keys`) });
   const blank = { title: "", key: "", can_push: false };
@@ -1295,7 +1296,13 @@ function DeployKeys({ ctx }: { ctx: Ctx }) {
                       </span>
                     </div>
                   </div>
-                  <button className="btn small danger" onClick={() => del.mutate(k.id)}>
+                  <button
+                    className="btn small danger"
+                    onClick={async () => {
+                      if (await confirm({ title: `Remove the deploy key “${k.title}”?`, body: "Machines that use it can no longer reach this repository.", action: "Remove key", danger: true }))
+                        del.mutate(k.id);
+                    }}
+                  >
                     Remove
                   </button>
                 </div>

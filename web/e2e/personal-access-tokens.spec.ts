@@ -12,6 +12,8 @@ test("revoke and delete a personal access token", async ({ page }) => {
 
   const row = page.locator(".item").filter({ hasText: name });
   await row.getByRole("button", { name: "Revoke", exact: true }).click();
+  // taking access away asks first
+  await page.getByRole("button", { name: "Revoke token", exact: true }).click();
   const inactive = page.locator("section").filter({ has: page.getByRole("heading", { name: "Inactive", exact: true }) });
   const revoked = inactive.locator(".item").filter({ hasText: name });
   await expect(revoked).toContainText("Moves to the archive");
