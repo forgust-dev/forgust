@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   Bell,
   Boxes,
+  Building2,
   CalendarClock,
   ChartColumn,
   CircleDot,
@@ -49,7 +50,7 @@ import {
 import { refLink, type S, filesLink } from "../api/client";
 import type { PrefetchTarget } from "../prefetch";
 import type { Nav } from "./nav";
-import { SETTINGS_PAGES, SETTINGS_SECTIONS, type SettingsSlug } from "../pages/project/settingsPages";
+import { SETTINGS_PAGES, SETTINGS_SECTIONS, groupSettingsPages, groupSettingsSections, type GroupSettingsSlug, type SettingsSlug } from "../pages/project/settingsPages";
 import { ADMIN_PAGES, type AdminPath } from "../pages/adminPages";
 import { PROFILE_PAGES, type ProfilePath } from "../pages/profilePages";
 
@@ -98,6 +99,24 @@ const SETTINGS_ICONS: Record<SettingsSlug, ReactNode> = {
   "": <Settings size={16} />,
   repository: <FolderGit2 size={16} />,
   merge_requests: <GitMerge size={16} />,
+  ci_cd: <Workflow size={16} />,
+  automation: <Sparkles size={16} />,
+  integrations: <Webhook size={16} />,
+};
+
+/** What each of a group's settings pages holds, for the palette, as a project's. */
+const GROUP_SETTINGS_WORDS: Record<GroupSettingsSlug, string> = {
+  "": "rename move delete visibility picture",
+  organization: "policy two-factor storage quota",
+  ci_cd: "runners variables",
+  automation: "security scanning dependency updates renovate",
+  integrations: "webhooks access tokens deploy tokens",
+};
+
+/** Each of a group's settings pages' icon, as a project's. */
+const GROUP_SETTINGS_ICONS: Record<GroupSettingsSlug, ReactNode> = {
+  "": <Settings size={16} />,
+  organization: <Building2 size={16} />,
   ci_cd: <Workflow size={16} />,
   automation: <Sparkles size={16} />,
   integrations: <Webhook size={16} />,
@@ -241,15 +260,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
  *  child named after its section ("Settings › Webhooks"); a child named like its
  *  section is the section itself. */
 export function projectPages(p: S["ProjectDetail"], ref: string): { top: Item[]; all: Item[] } {
-  const top: Item[] = [];
-  const all: Item[] = [];
-  for (const it of projectItems(p, ref)) {
-    top.push(it);
-    const kids = [...(it.children ?? []), ...(it.unlisted ?? [])].filter((c) => c.label !== it.label);
-    // "Pipelines" stays itself next to "Pipelines › Schedules"
-    if (!kids.length || it.children?.some((c) => c.label === it.label)) all.push(it);
-    for (const c of kids) all.push({ ...c, label: `${it.label} › ${c.label}`, icon: it.icon });
-  }
+  const { top, all } = palettePages(projectItems(p, ref));
   // each section of the settings, straight to it ("Settings › Deploy keys")
   if (p.can_admin) {
     const web = `/${p.full_path}`;
@@ -261,9 +272,26 @@ export function projectPages(p: S["ProjectDetail"], ref: string): { top: Item[];
   return { top, all };
 }
 
-/** A group's pages, as its sidebar lists them. */
+/** Entries for the palette: each of `items` (`top`), and every page (`all`), a child named
+ *  after its entry ("Settings › Webhooks"); a child named like its entry is the entry itself. */
+function palettePages(items: Item[]): { top: Item[]; all: Item[] } {
+  const top: Item[] = [];
+  const all: Item[] = [];
+  for (const it of items) {
+    top.push(it);
+    const kids = [...(it.children ?? []), ...(it.unlisted ?? [])].filter((c) => c.label !== it.label);
+    // "Pipelines" stays itself next to "Pipelines › Schedules"
+    if (!kids.length || it.children?.some((c) => c.label === it.label)) all.push(it);
+    for (const c of kids) all.push({ ...c, label: `${it.label} › ${c.label}`, icon: it.icon });
+  }
+  return { top, all };
+}
+
+/** A group's pages, as its sidebar lists them: its settings are pages of their own, a menu
+ *  one level deeper, as a project's. */
 export function groupItems(g: S["GroupDetail"]): Item[] {
   const web = `/${g.full_path}`;
+  const esc = g.full_path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return [
     { to: web, label: g.kind === "user" ? "Projects" : "Overview", icon: <Boxes size={16} />, end: true },
     ...(g.kind === "group"
@@ -278,8 +306,35 @@ export function groupItems(g: S["GroupDetail"]): Item[] {
         ]
       : []),
     ...(g.kind === "group" ? [{ to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, words: "people team" }] : []),
-    ...(g.can_admin ? [{ to: `${web}/-/settings`, label: "Settings", icon: <Settings size={16} /> }] : []),
+    ...(g.can_admin
+      ? [
+          {
+            to: `${web}/-/settings`,
+            label: "Settings",
+            icon: <Settings size={16} />,
+            match: new RegExp(`^/${esc}/-/settings(/|$)`),
+            // only the page's own path: deeper ones are not found
+            children: groupSettingsPages(g).map(({ slug, label }) => {
+              const path = slug ? `settings/${slug}` : "settings";
+              return { to: `${web}/-/${path}`, label, icon: GROUP_SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: GROUP_SETTINGS_WORDS[slug] };
+            }),
+          },
+        ]
+      : []),
   ];
+}
+
+/** A group's pages for the palette, as a project's (`projectPages`): its settings' pages, and
+ *  each of their sections, straight to it ("Settings › Webhooks"). */
+export function groupPages(g: S["GroupDetail"]): { top: Item[]; all: Item[] } {
+  const { top, all } = palettePages(groupItems(g));
+  if (g.can_admin) {
+    const web = `/${g.full_path}`;
+    for (const sec of groupSettingsSections(g)) {
+      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `Settings › ${sec.label}`, icon: <Settings size={16} />, words: sec.words });
+    }
+  }
+  return { top, all };
 }
 
 // a page without an icon would leave a blank row on the folded rail: the type wants each

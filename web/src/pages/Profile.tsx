@@ -5,7 +5,7 @@ import { api, enc, timeAgo, timeUntil, type S } from "../api/client";
 import { useSession } from "../session";
 import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, Spinner, useCopy, useFormRun, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
-import { EmptyRow, ListSection, SettingSwitch } from "../components/settings";
+import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { Select } from "../components/controls";
 import { FormActions, FormDialog, useJustAdded } from "../components/FormDialog";
 import { qr } from "../components/qr";
@@ -82,10 +82,12 @@ export function Profile() {
 function ProfileForm() {
   const { user, emailEnabled, setSession, refresh } = useSession();
   const qc = useQueryClient();
-  const [name, setName] = useState(user?.name ?? "");
-  const [email, setEmail] = useState(user?.email ?? "");
+  // against what the server has: Save greys until something changes, "Saved" after (one Save, as
+  // every settings form)
+  const form = useSaved({ name: user?.name ?? "", email: user?.email ?? "" });
+  const { name, email } = form.value;
   const [password, setPassword] = useState("");
-  const [msg, setMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   // without email the address changes at once: nothing waits for a link
   const pending = emailEnabled ? user?.unconfirmed_email : undefined;
   const emailChanges = email.trim().toLowerCase() !== (user?.email ?? "").toLowerCase() && email.trim().toLowerCase() !== (pending ?? "").toLowerCase();
@@ -99,16 +101,18 @@ function ProfileForm() {
   const [error, setError] = useState<unknown>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    setSaving(true);
+    setError(null);
     try {
-      // a link goes out for a new address only, not again for the one waiting
-      const sent = emailChanges;
       await api.put("/user", { name, email, current_password: password });
       setPassword("");
-      const s = await api.get<S["SessionInfo"]>("/session");
-      setSession(s);
-      setMsg(emailEnabled && sent && s.user.unconfirmed_email ? `Saved. We sent a confirmation link to ${s.user.unconfirmed_email}.` : "Saved.");
+      // a new address that waits for its link is said under the fields (`pending`)
+      setSession(await api.get<S["SessionInfo"]>("/session"));
+      form.done();
     } catch (err) {
       setError(err);
+    } finally {
+      setSaving(false);
     }
   };
   return (
@@ -129,15 +133,14 @@ function ProfileForm() {
       <Section title="Profile" description="Your name and email address, as other people see them.">
         <form className="stack" style={{ maxWidth: 520 }} onSubmit={submit}>
           <ErrorBox error={error} />
-          {msg && <div className="alert ok">{msg}</div>}
           <Field label="Username">
             <input value={user?.username ?? ""} disabled />
           </Field>
           <Field label="Name">
-            <input value={name} onChange={(e) => setName(e.target.value)} />
+            <input value={name} onChange={(e) => form.set({ name: e.target.value, email })} />
           </Field>
           <Field label="Email" hint={emailHint}>
-            <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input type="email" autoComplete="email" value={email} onChange={(e) => form.set({ name, email: e.target.value })} />
           </Field>
           {emailChanges && (
             <Field label="Current password" hint="Needed to change the address (single sign-on accounts: leave empty within 10 minutes of signing in)">
@@ -150,9 +153,7 @@ function ProfileForm() {
               address. <ResendLink />
             </div>
           )}
-          <div>
-            <button className="btn primary">Save</button>
-          </div>
+          <SaveRow dirty={form.dirty} busy={saving} saved={form.saved} />
         </form>
       </Section>
       <OtherEmails />
