@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { TableOfContents } from "lucide-react";
 import { useToast } from "../shell/toast";
 import { Menu } from "./controls";
+import { diagramLook } from "./diagrams";
 import { COPY_FAILED_MS, copyText, selectText } from "./ui";
 
 /** Markdown the server rendered and sanitized. Math (`$x$`, ```math) and Mermaid
@@ -276,7 +277,7 @@ export async function enhance(root: HTMLElement) {
   if (blocks.length) {
     const { default: mermaid } = await import("mermaid");
     // strict: no scripts, no click handlers, labels sanitized
-    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark() ? "dark" : "default" });
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", ...diagramLook(dark()) });
     for (const code of blocks) {
       const pre = code.parentElement!;
       if (!pre.isConnected) continue;
