@@ -1,4 +1,4 @@
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Plus, Users } from "lucide-react";
@@ -78,18 +78,20 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
               {tab === "settings" &&
                 (group.can_admin ? (
                   <div className="stack settings-page">
-                    <GroupSettings group={group} />
-                    {group.kind === "group" && (
-                      <>
-                        <RunnersPanel
-                          title="Group runners"
-                          list={`/groups/${group.id}/runners`}
-                          create={`/groups/${group.id}/runners`}
-                          note="Runners shared by every project in this group and its subgroups."
-                        />
-                        <VariablesPanel base={`/groups/${group.id}`} />
-                      </>
-                    )}
+                    {/* its runners and variables before where it lives and the Danger zone, which ends the page */}
+                    <GroupSettings group={group}>
+                      {group.kind === "group" && (
+                        <>
+                          <RunnersPanel
+                            title="Group runners"
+                            list={`/groups/${group.id}/runners`}
+                            create={`/groups/${group.id}/runners`}
+                            note="Runners shared by every project in this group and its subgroups."
+                          />
+                          <VariablesPanel base={`/groups/${group.id}`} />
+                        </>
+                      )}
+                    </GroupSettings>
                   </div>
                 ) : (
                   <NotFound />
@@ -248,7 +250,8 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
   );
 }
 
-function GroupSettings({ group }: { group: S["GroupDetail"] }) {
+/** `children`: sections that go before Path and place and the Danger zone (runners, variables). */
+function GroupSettings({ group, children }: { group: S["GroupDetail"]; children?: ReactNode }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const prompt = usePrompt();
@@ -371,6 +374,7 @@ function GroupSettings({ group }: { group: S["GroupDetail"] }) {
       <Webhooks base={`/groups/${group.id}`} title="Webhooks" description="Call a URL when something happens in any project of the group." />
       <AccessTokens base={`/groups/${group.id}`} title="Access tokens" description="Tokens for scripts and integrations, acting as a bot member of this group." />
       <DeployTokens base={`/groups/${group.id}`} title="Deploy tokens" description="Credentials to clone the group's repositories without a user account." />
+      {children}
       <Section title="Path and place" description="Where the group lives: its address, and the group it sits in.">
         <div className="stack">
           <form
