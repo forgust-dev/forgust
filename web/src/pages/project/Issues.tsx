@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api, qs, type S } from "../../api/client";
 import { ago, day, moment } from "../../words";
-import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed } from "../../components/ui";
+import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed, useSend } from "../../components/ui";
 import { Select, Switch } from "../../components/controls";
 import { TemplatePicker } from "../../components/templates";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
@@ -142,11 +142,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
                           <Trans t={t} i18nKey="row.opened" values={{ when: ago(i.created_at) }} components={{ who: <AuthorLink x={i} /> }} />
                         )}
                       </span>
-                      {i.milestone_title && (
-                        <span>
-                          <MilestoneChip web={ctx.web} id={i.milestone_id} title={i.milestone_title} />
-                        </span>
-                      )}
+                      {i.milestone_title && <MilestoneChip web={ctx.web} id={i.milestone_id} title={i.milestone_title} />}
                       {i.due_date && (
                         <span className={i.state === "opened" && overdue(i.due_date) ? "error-text nowrap" : "nowrap"} title={t("row.due_title")}>
                           {t("row.due", { date: day(i.due_date) })}
@@ -259,10 +255,11 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const notes = useQuery({ queryKey: ["issue", ctx.p.id, iid, "notes"], queryFn: () => api.get<S["IssueNoteDto"][]>(`${path}/notes`) });
   const labels = useLabels(ctx.p.id);
   const [editing, setEditing] = useState(false);
+  // ends once the issue and its comments are read again
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["issue", ctx.p.id, iid] });
     qc.invalidateQueries({ queryKey: ["issues", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["labels", ctx.p.id] });
+    return qc.invalidateQueries({ queryKey: ["issue", ctx.p.id, iid] });
   };
   const update = async (body: object, done?: string) => {
     try {
@@ -283,16 +280,10 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 <StateOf look={issueLook(i.state)} />
                 {i.confidential && <ConfidentialMark />}
                 <span>#{i.iid}</span>
-                <span aria-hidden="true">·</span>
                 <span>
                   <Trans t={t} i18nKey="head.opened" values={{ when: ago(i.created_at) }} components={{ who: <AuthorLink x={i} /> }} />
                 </span>
-                {i.updated_at !== i.created_at && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{t("head.updated", { when: ago(i.updated_at) })}</span>
-                  </>
-                )}
+                {i.updated_at !== i.created_at && <span>{t("head.updated", { when: ago(i.updated_at) })}</span>}
               </>
             }
             title={i.title}
@@ -314,7 +305,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             <div className="mr-main">
               <div className="stack" style={{ gap: 28 }}>
                 {editing ? (
-                  <EditIssue projectId={ctx.p.id} i={i} path={path} done={() => (setEditing(false), refresh())} />
+                  <EditIssue projectId={ctx.p.id} i={i} path={path} refresh={refresh} close={() => setEditing(false)} />
                 ) : (
                   <section className="mr-description markdown" aria-label={t("description")}>
                     {i.description ? <Markdown html={i.description_html} /> : <p className="muted">{t("no_description")}</p>}
@@ -386,7 +377,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                   <span className="fact-label">{t("author")}</span>
                   <div className="fact-value">
                     <Avatar name={authorOf(i)} username={i.author_username} />
-                    <AuthorLink x={i} />
+                    <AuthorLink x={i} name />
                     <ImportedMark x={i} />
                   </div>
                 </div>
@@ -405,22 +396,17 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   );
 }
 
-function EditIssue({ projectId, i, path, done }: { projectId: number; i: S["IssueDetail"]; path: string; done: () => void }) {
+function EditIssue({ projectId, i, path, refresh, close }: { projectId: number; i: S["IssueDetail"]; path: string; refresh: () => Promise<unknown>; close: () => void }) {
   const { t } = useTranslation(["issues", "common"]);
   const [title, setTitle] = useState(i.title);
   const [description, setDescription] = useState(i.description);
-  const [error, setError] = useState<unknown>(null);
+  const { busy, error, send } = useSend();
   return (
     <form
       className="mr-card stack"
-      onSubmit={async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
-        try {
-          await api.put(path, { title, description });
-          done();
-        } catch (err) {
-          setError(err);
-        }
+        void send(() => api.put(path, { title, description }).then(refresh), close);
       }}
     >
       <ErrorBox error={error} />
@@ -431,10 +417,10 @@ function EditIssue({ projectId, i, path, done }: { projectId: number; i: S["Issu
         <MarkdownEditor projectId={projectId} rows={8} value={description} onChange={setDescription} label={t("description")} />
       </Field>
       <div className="row">
-        <button className="btn primary" disabled={!title.trim()}>
+        <button className="btn primary" aria-busy={busy} disabled={busy || !title.trim()}>
           {t("common:actions.save")}
         </button>
-        <button type="button" className="btn" onClick={done}>
+        <button type="button" className="btn" onClick={close}>
           {t("common:actions.cancel")}
         </button>
       </div>
@@ -442,30 +428,30 @@ function EditIssue({ projectId, i, path, done }: { projectId: number; i: S["Issu
   );
 }
 
-function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["IssueDetail"]; notes: S["IssueNoteDto"][]; labels?: S["LabelWithCounts"][]; refresh: () => void }) {
+function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["IssueDetail"]; notes: S["IssueNoteDto"][]; labels?: S["LabelWithCounts"][]; refresh: () => Promise<unknown> }) {
   const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const milestones = useMilestones(ctx.p.id, "all");
   const toast = useToast();
   const [body, setBody] = useState("");
   const [internal, setInternal] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const { busy, error, send: sendBox } = useSend();
   const [shows, setShows] = usePref<ActivityShows>("issue.activity", "all");
   const path = `/projects/${ctx.p.id}/issues/${i.iid}`;
-  const send = async (close?: boolean) => {
-    try {
-      if (body.trim()) await api.post(`${path}/notes`, { body, internal });
-      if (close != null) await api.put(path, { state_event: close ? "close" : "reopen" });
-      // History hides comments: back to everything, so the new one shows
-      if (shows === "history" && body.trim()) setShows("all");
-      setBody("");
-      setInternal(false);
-      setError(null);
-      refresh();
-    } catch (err) {
-      setError(err);
-    }
-  };
+  const send = (close?: boolean) =>
+    sendBox(
+      async () => {
+        if (body.trim()) await api.post(`${path}/notes`, { body, internal });
+        if (close != null) await api.put(path, { state_event: close ? "close" : "reopen" });
+        // History hides comments: back to everything, so the new one shows
+        if (shows === "history" && body.trim()) setShows("all");
+        await refresh();
+      },
+      () => {
+        setBody("");
+        setInternal(false);
+      },
+    );
   const { roots, replies } = threadsOf(notes);
   const entries: LogEntry[] = [];
   // one person's changes within a minute: a line for each list they changed (mergeRuns)
@@ -507,7 +493,7 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
           className="composer"
           onSubmit={(e) => {
             e.preventDefault();
-            send();
+            void send();
           }}
         >
           <ErrorBox error={error} />
@@ -515,11 +501,11 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
           <div className="row wrap" style={{ justifyContent: "flex-end" }}>
             {i.can_comment_internal && <InternalToggle grow checked={internal} onChange={setInternal} />}
             {i.can_edit && (
-              <button type="button" className="btn" onClick={() => send(i.state === "opened")}>
+              <button type="button" className="btn" disabled={busy} onClick={() => send(i.state === "opened")}>
                 {t(i.state === "opened" ? (body.trim() ? "close_with" : "close") : body.trim() ? "reopen_with" : "reopen")}
               </button>
             )}
-            <button className="btn primary" disabled={!body.trim()}>
+            <button className="btn primary" aria-busy={busy} disabled={busy || !body.trim()}>
               {t("comment.send")}
             </button>
           </div>
@@ -537,23 +523,21 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
  * A comment with the replies under it, as a merge request's: Reply opens a box under the last;
  * a reply is as internal as its thread.
  */
-function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; root: S["IssueNoteDto"]; replies: S["IssueNoteDto"][]; refresh: () => void; toast: ReturnType<typeof useToast> }) {
+function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; root: S["IssueNoteDto"]; replies: S["IssueNoteDto"][]; refresh: () => Promise<unknown>; toast: ReturnType<typeof useToast> }) {
   const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const send = async (e: FormEvent) => {
+  const { busy, error, send } = useSend();
+  const answer = (e: FormEvent) => {
     e.preventDefault();
-    try {
-      await api.post(`/projects/${ctx.p.id}/issues/${i.iid}/notes`, { body: reply, parent_id: root.id });
-      setReply("");
-      setOpen(false);
-      setError(null);
-      refresh();
-    } catch (err) {
-      setError(err);
-    }
+    void send(
+      () => api.post(`/projects/${ctx.p.id}/issues/${i.iid}/notes`, { body: reply, parent_id: root.id }).then(refresh),
+      () => {
+        setReply("");
+        setOpen(false);
+      },
+    );
   };
   return (
     <div id={`note_${root.id}`} className={`thread plain ${root.internal ? "internal" : ""}`}>
@@ -564,10 +548,10 @@ function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S
         <ErrorBox error={error} />
         {user &&
           (open ? (
-            <form className="stack" style={{ gap: 6 }} onSubmit={send}>
+            <form className="stack" style={{ gap: 6 }} onSubmit={answer}>
               <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={reply} onChange={setReply} placeholder={t(root.internal ? "comment.reply_internal" : "comment.reply_placeholder")} label={t("comment.reply_label")} commands="issue" />
               <div className="row">
-                <button className="btn primary small" disabled={!reply.trim()}>
+                <button className="btn primary small" aria-busy={busy} disabled={busy || !reply.trim()}>
                   {t("comment.reply")}
                 </button>
                 <button type="button" className="btn small" onClick={() => setOpen(false)}>
@@ -588,12 +572,13 @@ function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S
 }
 
 /** One comment of a thread: its author edits it; they, or a Maintainer, delete it (the first one with its replies). */
-function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; root: S["IssueNoteDto"]; replies: number; refresh: () => void; toast: ReturnType<typeof useToast> }) {
+function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; root: S["IssueNoteDto"]; replies: number; refresh: () => Promise<unknown>; toast: ReturnType<typeof useToast> }) {
   const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(n.body);
+  const { busy, error, send } = useSend();
   const path = `/projects/${ctx.p.id}/issues/${i.iid}/notes/${n.id}`;
   const own = user?.id === n.author_id;
   return (
@@ -603,7 +588,7 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; 
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="note-meta">
           <strong>
-            <AuthorLink x={n} />
+            <AuthorLink x={n} name />
           </strong>{" "}
           <span className="faint">{ago(n.created_at)}</span>
           {/* replies to an internal thread are internal too: its tint says so */}
@@ -633,20 +618,15 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; 
           <form
             className="stack"
             style={{ gap: 6 }}
-            onSubmit={async (e) => {
+            onSubmit={(e) => {
               e.preventDefault();
-              try {
-                await api.put(path, { body });
-                setEditing(false);
-                refresh();
-              } catch (err) {
-                toast.error(err);
-              }
+              void send(() => api.put(path, { body }).then(refresh), () => setEditing(false));
             }}
           >
+            <ErrorBox error={error} />
             <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={body} onChange={setBody} label={t("comment.edit")} />
             <div className="row">
-              <button className="btn primary small" disabled={!body.trim()}>
+              <button className="btn primary small" aria-busy={busy} disabled={busy || !body.trim()}>
                 {t("common:actions.save")}
               </button>
               <button type="button" className="btn small" onClick={() => setEditing(false)}>

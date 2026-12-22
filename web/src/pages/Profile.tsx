@@ -203,6 +203,7 @@ function GpgKeys() {
               <ErrorBox error={error} />
               <Field label={t("gpg.key")} hint={t("gpg.key_hint", { id: t("gpg.your_id") })}>
                 <textarea
+                  className="mono"
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
                   placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" // not words: an example
@@ -314,6 +315,7 @@ function SshKeys() {
               <ErrorBox error={error} />
               <Field label={t("ssh.key")} hint={t("ssh.key_hint")}>
                 <textarea
+                  className="mono"
                   value={key}
                   onChange={(e) => {
                     // the title follows the key's comment until you type your own

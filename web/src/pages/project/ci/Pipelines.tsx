@@ -413,12 +413,10 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
           <>
             <StatusBadge status={p.status} />
             <span>#{p.iid}</span>
-            <span aria-hidden="true">·</span>
             {/* who and when: what started it, by whom */}
             <span>
               {p.username ? t("header.source_by", { source: sourceWord(p.source), name: p.username }) : sourceWord(p.source)}
             </span>
-            <span aria-hidden="true">·</span>
             <span title={moment(p.created_at)}>{ago(p.created_at)}</span>
           </>
         }
@@ -743,7 +741,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 {critical.length > 1 && (
                   <>
                     <span className="grow" />
-                    <button type="button" className="btn small ghost" aria-pressed={showCritical} onClick={() => setShowCritical(!showCritical)}>
+                    <button type="button" className="btn small" aria-pressed={showCritical} onClick={() => setShowCritical(!showCritical)}>
                       <Timer size={13} /> {t("graph.critical")}
                     </button>
                   </>
@@ -752,7 +750,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             )}
             {retried.length > 0 && (
               <div>
-                <button className="btn small ghost" onClick={() => setShowRetried(!showRetried)}>
+                <button className="btn small" onClick={() => setShowRetried(!showRetried)}>
                   {t(showRetried ? "graph.hide_retried" : "graph.show_retried", { count: retried.length })}
                 </button>
                 {showRetried && (

@@ -580,7 +580,7 @@ export function ActivityCard({
   const bots = listed(c.bots.map((b) => botName(b.name)));
   return (
     <section className="side-card activity-card" aria-label={t("activity.title")}>
-      <div className="activity-head">
+      <div className="activity-card-head">
         <h2>{t("activity.title")}</h2>
         <Link className="small activity-more" to={`${web}/-/analytics`}>
           {t("activity.analytics")} <ArrowRight size={13} aria-hidden />

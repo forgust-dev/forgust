@@ -48,13 +48,13 @@ export function LabelChip({ label, to }: { label: Pick<S["Label"], "name" | "col
       <span className="label-sep">::</span>
       <span className="label-value">
         {dot}
-        {label.name.slice(cut + 2)}
+        <span className="label-text">{label.name.slice(cut + 2)}</span>
       </span>
     </>
   ) : (
     <>
       {dot}
-      {label.name}
+      <span className="label-text">{label.name}</span>
     </>
   );
   const className = scoped ? "label-chip scoped" : "label-chip";

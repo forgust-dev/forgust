@@ -134,7 +134,6 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
             <>
               {upcoming}
               {refs}
-              <span aria-hidden="true">·</span>
               {when}
             </>
           }

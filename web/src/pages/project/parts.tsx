@@ -181,7 +181,7 @@ export function columns(ids: string[], needs: { from: string; to: string }[], pe
   return R;
 }
 
-/** Whether the columns of the picture have room in `width` pixels: a card needs 200 at least, the
+/** Whether the columns of the picture have room in `width` pixels: a card needs 190 at least, the
  *  arrows between two columns 52, the frame 52; else, and always on a phone, the cards go one
  *  under the other, the broken first. */
 export function fits(told: S["MapParts"], width: number) {
@@ -189,7 +189,7 @@ export function fits(told: S["MapParts"], width: number) {
     told.parts.map((p) => p.id),
     told.needs,
   ).length;
-  return width >= 600 && width >= n * 200 + (n - 1) * 52 + 52;
+  return width >= 600 && width >= n * 190 + (n - 1) * 52 + 52;
 }
 
 type Line = { key: string; d: string; head: string; from: string; to: string };

@@ -126,7 +126,7 @@
     "description": "Les contrôles que chaque push (et chaque commit fait dans le navigateur) doit passer.",
     "secrets": "Refuser les fichiers qui ressemblent à des secrets (clés privées, identifiants)",
     "signed": "N’accepter que les commits signés et vérifiés",
-    "max_size": "Taille maximale d’un fichier, en Mo",
+    "max_size": "Taille maximale d’un fichier (Mo)",
     "max_size_hint": "0 : sans limite (les fichiers Git LFS ne comptent pas)",
     "advanced": "Règles avancées : motifs pour les messages de commit, les e-mails des auteurs et les noms de branches",
     "message": "Les messages de commit doivent correspondre à",

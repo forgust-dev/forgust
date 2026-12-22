@@ -105,6 +105,29 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <div className="alert error">{msg}</div>;
 }
 
+/**
+ * What a box in a page sends (a comment, a reply, a new title): once at a time, and `done` (empty it,
+ * close it) only once `f` has ended. `f` waits for the page to be read again too: what was sent takes
+ * the box's place, where closing it first showed the page without either for a moment.
+ */
+export function useSend() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const send = async (f: () => Promise<unknown>, done: () => void) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await f();
+      setError(null);
+      done();
+    } catch (err) {
+      setError(err);
+    }
+    setBusy(false);
+  };
+  return { busy, error, setError, send };
+}
+
 type Asked = { isLoading: boolean; failureCount: number; errorUpdateCount: number };
 /** A query a page waits for before it shows (so that it comes in one piece): only its first
  *  try. A server error is tried again, seconds later: the page shows without it meanwhile, and
@@ -649,20 +672,26 @@ export function hue(name: string) {
 
 /** Avatar URLs that answered 404 in this page's life: not asked again. */
 const missing = new Set<string>();
+/** Those that loaded: shown with the page the next times, not after a blink of the initial. */
+const loaded = new Set<string>();
 
 /** An image laid over a fallback (initials) once it has loaded; never a broken icon. */
 function Photo({ src }: { src?: string | null }) {
-  const [shown, setShown] = useState(false);
+  const known = !!src && loaded.has(src);
+  const [shown, setShown] = useState(known);
   const [gone, setGone] = useState(() => !src || missing.has(src));
   if (!src || gone) return null;
   return (
     <img
       src={src}
       alt=""
-      loading="lazy"
-      decoding="async"
+      loading={known ? "eager" : "lazy"}
+      decoding={known ? "sync" : "async"}
       className={shown ? "shown" : undefined}
-      onLoad={() => setShown(true)}
+      onLoad={() => {
+        loaded.add(src);
+        setShown(true);
+      }}
       onError={() => {
         missing.add(src);
         setGone(true);

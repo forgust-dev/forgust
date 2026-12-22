@@ -124,7 +124,7 @@ export function VariablesPanel({ base }: { base: string }) {
               </Field>
             ) : (
               <Field label={t("var.value")} hint={editing && form.masked ? t("var.keep_value") : undefined}>
-                <textarea rows={3} value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} style={{ fontFamily: "var(--mono)", fontSize: 13 }} />
+                <textarea className="mono" rows={3} value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} />
               </Field>
             )}
             <Field label={t("common:create.description")}>
@@ -150,7 +150,7 @@ export function VariablesPanel({ base }: { base: string }) {
             ) : (
               <div className="list">
                 {list.map((v) => (
-                  <div className={"item" + fresh.fresh(v.key)} key={v.key}>
+                  <div className={"item var-row" + fresh.fresh(v.key)} key={v.key}>
                     <KeyRound size={15} className="faint" />
                     <div className="grow" style={{ minWidth: 0 }}>
                       <code>{v.key}</code>{" "}
@@ -158,7 +158,8 @@ export function VariablesPanel({ base }: { base: string }) {
                       {v.variable_type === "file" && <span className="badge">{t("var.file_mark")}</span>} {v.source === "reference" && <span className="badge">{t("secret_storage")}</span>}
                       {v.description && <div className="small muted ellipsis">{v.description}</div>}
                     </div>
-                    <span className="mono small ellipsis" style={{ maxWidth: 260 }}>
+                    {/* on a phone: shown, on a line of its own; hidden, its dots leave the row to its name */}
+                    <span className={`var-value mono small${shown[v.key] || v.source === "reference" ? "" : " hide-narrow"}`}>
                       {v.source === "reference" ? v.value : v.masked ? "••••••••" : shown[v.key] ? v.value : "••••"}
                     </span>
                     {!v.masked && (

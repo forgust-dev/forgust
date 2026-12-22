@@ -12,6 +12,7 @@ import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
 import { RowActions, Select } from "../components/controls";
+import { Ticked } from "../components/labels";
 import { VisibilityBadge } from "../components/visibility";
 import { EmptyRow } from "../components/settings";
 import { useAct, useToast } from "../shell/toast";
@@ -51,7 +52,7 @@ function NeedsAdmin({ checks, update }: { checks: S["HealthCheck"][]; update?: S
         tone: c.status === "warn" ? "warn" : "bad",
         text: (
           <>
-            <strong>{c.name}</strong> · {c.detail}
+            <strong>{c.name}</strong> · <Ticked text={c.detail} />
           </>
         ),
         aside: link && <Link to={link.to}>{t(`nav:admin.${link.page}`)}</Link>,
@@ -554,7 +555,9 @@ export function AdminHealth() {
               <div className="item health-row" key={c.name}>
                 {c.status === "ok" ? <CheckCircle2 size={16} className="ic-ok" aria-label={t("health.ok")} /> : c.status === "warn" ? <AlertTriangle size={16} className="ic-warn" aria-label={t("words.warning")} /> : <XCircle size={16} className="ic-danger" aria-label={t("words.failing")} />}
                 <strong className="health-name">{c.name}</strong>
-                <span className="grow small health-detail">{c.detail}</span>
+                <span className="grow small health-detail">
+                  <Ticked text={c.detail} />
+                </span>
                 {/* how long it took to answer, said so */}
                 {c.millis != null && <span className="small faint nowrap">{t("health.answered_in", { n: c.millis })}</span>}
               </div>
@@ -772,7 +775,7 @@ export function AdminBackups() {
         <div className="stack">
           <div className="banner" role="note">
             <AlertTriangle size={16} />
-            <span className="grow small">
+            <span className="grow">
               <Trans t={t} i18nKey="backups.about" components={{ strong: <strong />, restore: <code>{RESTORE}</code> }} />
             </span>
           </div>

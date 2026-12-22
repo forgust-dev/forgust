@@ -196,10 +196,12 @@ function Users() {
       </FormDialog>
       <div className="list-toolbar">
         <FilterTabs label={t("common:activity.show")} value={filter} onChange={setFilter} options={USER_FILTERS.map((value) => ({ value, label: t(`users.filter.${value}`) }))} />
-        <SearchField value={search} onChange={setSearch} placeholder={t("users.search")} />
-        <button type="button" className="btn primary" onClick={() => setAdding(true)}>
-          <Plus size={15} /> {t("users.add_title")}
-        </button>
+        <div className="toolbar-end">
+          <SearchField value={search} onChange={setSearch} placeholder={t("users.search")} />
+          <button type="button" className="btn primary" onClick={() => setAdding(true)}>
+            <Plus size={14} /> {t("users.add_title")}
+          </button>
+        </div>
       </div>
       <Q q={list}>
         {(users) =>

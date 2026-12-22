@@ -20,6 +20,7 @@ import {
   KeyRound,
   Languages,
   LogOut,
+  Mail,
   Menu,
   Monitor,
   Moon,
@@ -1295,6 +1296,7 @@ function EmailBanner() {
   if (!user || user.email_verified !== false || !emailEnabled) return null;
   return (
     <div className="banner email-banner" role="status">
+      <Mail size={16} />
       <span className="grow">
         <Trans t={t} i18nKey="banner.confirm_email" values={{ email: user.email }} components={{ strong: <strong /> }} />
       </span>
@@ -1451,7 +1453,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </>
         )}
       </header>
-      {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
+      <div className={`scrim${mobileOpen ? " open" : ""}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
       <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} closeMobile={closeMobile} openMobile={openMobile} sub={sub} />
       <main className="main" ref={mainRef}>
         <ImpersonationBanner />

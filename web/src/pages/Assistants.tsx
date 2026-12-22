@@ -107,7 +107,8 @@ export function Assistants() {
     <div className="settings-page">
       {list.data && !list.data.enabled && (
         <div className="banner">
-          <CircleAlert size={16} aria-hidden /> {t("assistants.off")}
+          <CircleAlert size={16} aria-hidden />
+          <span className="grow">{t("assistants.off")}</span>
         </div>
       )}
       <Connect />

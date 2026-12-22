@@ -214,17 +214,13 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
                   {t("ref.commit")}
                 </StateBadge>
                 <span>{commit.id.slice(0, 8)}</span>
-                <span aria-hidden="true">·</span>
                 <span>
                   <Trans t={t} i18nKey="commit.authored" values={{ when: ago(iso(commit.author.time)) }} components={{ who: <GitPerson p={commit.author} /> }} />
                 </span>
                 {other && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      <Trans t={t} i18nKey="commit.committed" values={{ when: ago(iso(commit.committer.time)) }} components={{ who: <GitPerson p={commit.committer} /> }} />
-                    </span>
-                  </>
+                  <span>
+                    <Trans t={t} i18nKey="commit.committed" values={{ when: ago(iso(commit.committer.time)) }} components={{ who: <GitPerson p={commit.committer} /> }} />
+                  </span>
                 )}
               </div>
               <h1 className="mr-title">

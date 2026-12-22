@@ -333,7 +333,7 @@ function ArchivedBanner({ p }: { p: S["ProjectDetail"] }) {
   return (
     <div className="banner neutral" role="status">
       <Archive size={16} />
-      <span className="grow small">
+      <span className="grow">
         <Trans t={t} i18nKey="banner.archived" components={{ strong: <strong /> }} />
       </span>
       {p.can_own && (
@@ -364,7 +364,7 @@ function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
   return (
     <div className={`banner${w.level >= 100 ? " danger" : ""}`} role="status">
       <HardDrive size={16} />
-      <span className="grow small">
+      <span className="grow">
         <Trans
           t={t}
           i18nKey={w.scope === "namespace" ? (w.level >= 100 ? "banner.shared_full" : "banner.shared_filling") : w.level >= 100 ? "banner.full" : "banner.filling"}

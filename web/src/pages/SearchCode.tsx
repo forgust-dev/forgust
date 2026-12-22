@@ -90,10 +90,10 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
     // spaced as the page's other tabs: their results start where these do
     <div className="stack" style={{ gap: 14 }}>
       <div className="row wrap code-search-filters">
-        <button type="button" className="btn small" aria-pressed={exact} onClick={() => set("case", exact ? "" : "1")} title={t("code.case_hint")}>
+        <button type="button" className="btn" aria-pressed={exact} onClick={() => set("case", exact ? "" : "1")} title={t("code.case_hint")}>
           <CaseSensitive size={15} /> {t("code.case")}
         </button>
-        <button type="button" className="btn small" aria-pressed={regex} onClick={() => set("regex", regex ? "" : "1")} title={t("code.regex_hint")}>
+        <button type="button" className="btn" aria-pressed={regex} onClick={() => set("regex", regex ? "" : "1")} title={t("code.regex_hint")}>
           <Regex size={14} /> {t("code.regex")}
         </button>
         <FilterInput value={path} onChange={(v) => set("path", v)} placeholder={t("code.path")} width={170} />
@@ -102,7 +102,7 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
           label={t("code.language")}
           value={lang}
           onChange={(v) => set("lang", v)}
-          style={{ width: 170, height: 28 }}
+          style={{ width: 170 }}
           options={[{ value: "", label: t("code.any_language") }, ...(languages.data ?? []).map((l) => ({ value: l.toLowerCase(), label: l }))]}
         />
         {(project || group) && (

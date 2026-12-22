@@ -224,6 +224,15 @@ function ProjectsTab() {
           ))}
         </nav>
         <div className="dash-controls">
+          <Segmented
+            label={t("view.label")}
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "list", label: t("view.list") },
+              { value: "namespace", label: t("view.namespace") },
+            ]}
+          />
           <Select
             label={t("sort.label")}
             value={sort}
@@ -232,15 +241,6 @@ function ProjectsTab() {
               { value: "activity", label: t("sort.activity") },
               { value: "name", label: t("sort.name") },
               { value: "created", label: t("sort.created") },
-            ]}
-          />
-          <Segmented
-            label={t("view.label")}
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "list", label: t("view.list") },
-              { value: "namespace", label: t("view.namespace") },
             ]}
           />
           <SearchField value={search} onChange={setSearch} placeholder={t("filter.projects")} />

@@ -145,14 +145,16 @@ export function SearchPage() {
                         <div className="list rows search-results">
                           {d.projects.map((p) => (
                             <div className="item" key={p.id}>
-                              <FolderGit2 size={16} className="faint" />
+                              <span className="row-icon faint">
+                                <FolderGit2 size={16} />
+                              </span>
                               <div className="grow" style={{ minWidth: 0 }}>
                                 <div className="row-title">
                                   <Link to={`/${p.full_path}`} className="ellipsis">
                                     <Marked text={p.full_path} term={q} />
                                   </Link>
                                 </div>
-                                {p.description && <div className="row-meta ellipsis">{p.description}</div>}
+                                {p.description && <div className="row-desc ellipsis">{p.description}</div>}
                               </div>
                               <span className="row-time">{ago(p.last_activity_at)}</span>
                             </div>
@@ -166,9 +168,9 @@ export function SearchPage() {
                         {(scope === "issues" ? d.issues : d.merge_requests).map((i) => (
                           <div className="item" key={`${i.project_id}-${i.iid}`}>
                             {scope === "issues" ? (
-                              <StateMark look={issueLook(i.state)} size={15} />
+                              <StateMark look={issueLook(i.state)} className="row-icon" />
                             ) : (
-                              <StateMark look={mrLook(i.state)} size={15} />
+                              <StateMark look={mrLook(i.state)} className="row-icon" />
                             )}
                             <div className="grow" style={{ minWidth: 0 }}>
                               <div className="row-title">

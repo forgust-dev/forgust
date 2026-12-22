@@ -446,6 +446,7 @@ test("upload a picture, see it next to your name, remove it", async ({ page }) =
   await expect(page.locator(".profile-head .avatar img.shown")).toBeVisible();
   await page.goto("/profile");
   await section.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("alertdialog", { name: "Remove this picture?" }).getByRole("button", { name: "Remove picture" }).click();
   await expect(page.locator(".toast.ok").last()).toContainText("Picture removed");
   await expect(page.locator(".avatar-btn .avatar img")).toHaveCount(0);
 });

@@ -1484,7 +1484,7 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
             </label>
           </div>
         ) : (
-          <label className="check top">
+          <label className="check">
             <input type="checkbox" checked={form.only_protected} onChange={(e) => setForm({ ...form, only_protected: e.target.checked })} />
             <span>
               {t("mirrors.only_protected")} <span className="faint small">· {t("mirrors.nothing_deleted")}</span>
