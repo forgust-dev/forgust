@@ -6563,15 +6563,15 @@ a.status-badge:hover {
   font-size: 13px;
   background: var(--bg);
   box-shadow: var(--shadow);
+  overflow: clip;
 }
+/* a rule between two facts, none at the end of a line: it stands before each, and the first of
+   a line has its own out of the bar */
 .facts-bar > div {
+  margin-left: -1px;
   padding: 8px 14px;
-  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
   min-width: 0;
-}
-.facts-bar > div:last-child,
-.facts-bar > div:has(+ .time-strip) {
-  border-right: 0;
 }
 .facts-bar dt {
   color: var(--text-muted);
@@ -7926,7 +7926,7 @@ button.time-part:hover {
     display: none;
   }
   .facts-bar > div {
-    border-right: 0;
+    border-left: 0;
   }
 }
 
@@ -9111,6 +9111,8 @@ a.row-title:hover,
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
   gap: 14px 28px;
+  /* the bars on one line, when a name takes two */
+  align-items: end;
 }
 .runner-caches {
   display: flex;
@@ -9558,7 +9560,7 @@ a.row-title:hover,
 .settings-section:first-child > .settings-intro > .page-named + p {
   margin-top: 0;
 }
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .settings-section:first-child > .settings-intro > .page-named + p {
     margin-top: -18px;
   }
@@ -9572,7 +9574,7 @@ a.row-title:hover,
 .settings-section.danger .settings-intro h2 {
   color: var(--danger);
 }
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .settings-section {
     grid-template-columns: minmax(0, 1fr);
     padding: 18px 0;
@@ -12204,6 +12206,7 @@ span.ide-deleted {
 }
 /* a project's storage, the largest kind first: its name, a bar of the whole, its size and share */
 .storage-kinds {
+  container: storage / inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -12240,7 +12243,7 @@ span.ide-deleted {
   text-align: right;
   white-space: nowrap;
 }
-@media (max-width: 600px) {
+@container storage (width < 480px) {
   /* the name on its own line; the bars still line up */
   .storage-kind {
     grid-template-columns: minmax(0, 1fr) 8.5em 3.5em;
