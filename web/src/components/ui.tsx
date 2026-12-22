@@ -6,6 +6,7 @@ import { AS_TYPED, Select } from "./controls";
 import { useConfirm, type Ask } from "../shell/dialog";
 import { usePageTitle } from "../shell/title";
 import { useAvatarVersions } from "../prefetch";
+import { useTranslation } from "react-i18next";
 
 /** How long a wait goes unmarked: a page that comes sooner never shows a loader. */
 export const SPINNER_DELAY = 400;
@@ -211,11 +212,12 @@ export { AS_TYPED };
  * named "Show" (pressed while shown): a name with "password" in it would answer for the field.
  */
 export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const { t } = useTranslation();
   const [shown, setShown] = useState(false);
   return (
     <span className="password-input">
       <input {...props} type={shown ? "text" : "password"} />
-      <button type="button" className="icon-btn" aria-label="Show" aria-pressed={shown} title={shown ? "Hide the password" : "Show the password"} onClick={() => setShown(!shown)}>
+      <button type="button" className="icon-btn" aria-label={t("password.show_label")} aria-pressed={shown} title={shown ? t("password.hide") : t("password.show")} onClick={() => setShown(!shown)}>
         {shown ? <EyeOff size={15} /> : <Eye size={15} />}
       </button>
     </span>

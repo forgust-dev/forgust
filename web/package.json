@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "licenses": "node scripts/licenses.mjs",
+    "locales": "node scripts/locales.mjs",
     "gen:api": "npm ci --prefix tools/gen-api --no-audit --no-fund --silent && tools/gen-api/node_modules/.bin/openapi-typescript openapi.json -o src/api/schema.d.ts",
     "e2e": "playwright test"
   },
@@ -31,11 +32,13 @@
     "@tanstack/react-virtual": "3.15.0",
     "@xyflow/react": "13.1.0",
     "elkjs": "0.12.2",
+    "i18next": "27.2.16",
     "katex": "^0.19.1",
     "lucide-react": "1.91.0",
     "mermaid": "12.4.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-i18next": "18.0.4",
     "react-router-dom": "7.18.7",
     "recharts": "3.11.3",
     "three": "0.187.0"

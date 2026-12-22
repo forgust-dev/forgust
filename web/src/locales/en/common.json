@@ -1,0 +1,8 @@
+{
+  "language": "Language",
+  "password": {
+    "hide": "Hide the password",
+    "show": "Show the password",
+    "show_label": "Show"
+  }
+}

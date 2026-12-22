@@ -1,0 +1,8 @@
+{
+  "name": "forgust-accent",
+  "private": true,
+  "description": "accent-cli for the translations workflow (TRANSLATING.md), on its own: only that workflow installs it",
+  "devDependencies": {
+    "accent-cli": "0.19.0"
+  }
+}

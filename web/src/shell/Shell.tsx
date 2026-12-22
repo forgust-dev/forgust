@@ -2,8 +2,10 @@ import { Fragment, startTransition, useEffect, useLayoutEffect, useMemo, useRef,
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Link, NavLink, matchPath, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
+  Check,
   UserCheck,
   Info,
   X,
@@ -16,6 +18,7 @@ import {
   FolderGit2,
   Home,
   KeyRound,
+  Languages,
   LogOut,
   Menu,
   Monitor,
@@ -32,6 +35,7 @@ import { closable, daysUntil, nextDue } from "../dates";
 import { useSession, wasSignedIn } from "../session";
 import { useToast } from "./toast";
 import { usePref, useTheme } from "./theme";
+import { LANGUAGES, setLanguage, type Language } from "../i18n";
 import { openPalette } from "./palette";
 import { useNav, useSettleNav, useSideView, type Area, type Nav } from "./nav";
 import { HoverCards } from "../components/HoverCards";
@@ -978,6 +982,7 @@ function Breadcrumbs() {
 }
 
 export function ThemeButton() {
+  const { t } = useTranslation("shell");
   const { theme, setTheme } = useTheme();
   // the icon a change brings turns in (styles.css); the one shown on load just shows
   const [changed, setChanged] = useState(false);
@@ -991,8 +996,8 @@ export function ThemeButton() {
         setChanged(true);
         setTheme(next);
       }}
-      title={`Theme: ${theme} (click for ${next})`}
-      aria-label={`Theme: ${theme}`}
+      title={t(`theme.button_hint.${theme}`)}
+      aria-label={t(`theme.button.${theme}`)}
     >
       {icon}
     </button>
@@ -1026,21 +1031,63 @@ function MenuLink({ to, children }: { to: string; children: ReactNode }) {
 /** The theme in the avatar's menu, on a phone (the top bar's button is not there: the project's
  *  name keeps its room): a line, its three choices side by side, as Segmented draws them. */
 function ThemeChoice() {
+  const { t } = useTranslation("shell");
   const { theme, setTheme } = useTheme();
-  const options = [
-    { value: "system", label: "System" },
-    { value: "light", label: "Light" },
-    { value: "dark", label: "Dark" },
-  ] as const;
+  const options = (["system", "light", "dark"] as const).map((value) => ({ value, label: t(`theme.${value}`) }));
+  return <MenuChoice label={t("theme.title")} options={options} value={theme} onChange={setTheme} />;
+}
+
+/** The language, kept in this browser as the theme is. */
+function useLanguage() {
+  const { i18n } = useTranslation();
+  const toast = useToast();
+  return { language: i18n.language as Language, choose: (l: Language) => void setLanguage(l).catch(toast.error) };
+}
+
+/** The language in the avatar's menu, on every screen. */
+function LanguageChoice() {
+  const { t } = useTranslation();
+  const { language, choose } = useLanguage();
+  return <MenuChoice label={t("language")} options={LANGUAGES} value={language} onChange={choose} />;
+}
+
+/** The language where no one is signed in: a button of its own, beside the theme's. */
+export function LanguageButton() {
+  const { t } = useTranslation();
+  const { language, choose } = useLanguage();
+  return (
+    <TopbarMenu
+      trigger={
+        <button className="icon-btn" title={t("language")} aria-label={t("language")}>
+          <Languages size={16} />
+        </button>
+      }
+    >
+      <BMenu.RadioGroup value={language} onValueChange={(v) => choose(v as Language)}>
+        {LANGUAGES.map((l) => (
+          <BMenu.RadioItem key={l.value} value={l.value} className="dropdown-item" closeOnClick lang={l.value}>
+            <span className="grow">{l.label}</span>
+            <BMenu.RadioItemIndicator>
+              <Check size={14} />
+            </BMenu.RadioItemIndicator>
+          </BMenu.RadioItem>
+        ))}
+      </BMenu.RadioGroup>
+    </TopbarMenu>
+  );
+}
+
+/** A line of the avatar's menu: what it sets, its choices side by side. */
+function MenuChoice<T extends string>({ label, options, value, onChange }: { label: string; options: readonly { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
   return (
     <div className="menu-theme">
-      <span className="muted">Theme</span>
+      <span className="muted">{label}</span>
       <BMenu.RadioGroup
         className="segmented"
-        aria-label="Theme"
-        value={theme}
-        onValueChange={(v) => setTheme(v as typeof theme)}
-        style={{ "--n": options.length, "--at": Math.max(0, options.findIndex((o) => o.value === theme)) } as CSSProperties}
+        aria-label={label}
+        value={value}
+        onValueChange={(v) => onChange(v as T)}
+        style={{ "--n": options.length, "--at": Math.max(0, options.findIndex((o) => o.value === value)) } as CSSProperties}
       >
         {options.map((o) => (
           <BMenu.RadioItem key={o.value} value={o.value} className="segment" closeOnClick={false}>
@@ -1056,6 +1103,7 @@ function ThemeChoice() {
 }
 
 function UserMenu() {
+  const { t } = useTranslation("shell");
   const { user, logout } = useSession();
   // a phone: the theme is in this menu (styles.css: the top bar's button goes at 600 px)
   const phone = useMedia("(max-width: 600px)");
@@ -1074,23 +1122,20 @@ function UserMenu() {
         <span className="faint small ellipsis">@{user.username}</span>
       </div>
       <MenuLink to={`/${user.username}`}>
-        <User size={15} /> Your profile
+        <User size={15} /> {t("user_menu.profile")}
       </MenuLink>
       <MenuLink to="/profile">
-        <Settings size={15} /> Settings
+        <Settings size={15} /> {t("user_menu.settings")}
       </MenuLink>
       <MenuLink to="/profile/keys">
-        <KeyRound size={15} /> SSH keys
+        <KeyRound size={15} /> {t("user_menu.ssh_keys")}
       </MenuLink>
-      {phone && (
-        <>
-          <BMenu.Separator className="dropdown-sep" />
-          <ThemeChoice />
-        </>
-      )}
+      <BMenu.Separator className="dropdown-sep" />
+      {phone && <ThemeChoice />}
+      <LanguageChoice />
       <BMenu.Separator className="dropdown-sep" />
       <BMenu.Item className="dropdown-item" onClick={() => logout()}>
-        <LogOut size={15} /> Sign out
+        <LogOut size={15} /> {t("user_menu.sign_out")}
       </BMenu.Item>
     </TopbarMenu>
   );

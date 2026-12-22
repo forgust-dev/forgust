@@ -1,0 +1,60 @@
+name: Translations
+
+# Brings Accent and the catalogs of web/src/locales together (TRANSLATING.md): the English
+# strings of main go to Accent, what was translated there comes back as a pull request, the
+# same one until it is merged. Does nothing until the repository has the variables
+# ACCENT_API_URL and ACCENT_PROJECT, and the secret ACCENT_API_KEY.
+on:
+  push:
+    branches: [main]
+    paths: ["web/src/locales/**"]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# one at a time: two syncs would write the same pull request
+concurrency:
+  group: translations
+
+jobs:
+  sync:
+    if: ${{ vars.ACCENT_API_URL != '' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci --prefix tools/accent --ignore-scripts --no-audit --no-fund
+      - name: Sync with Accent
+        # what the repository has in another language only fills strings nobody touched in Accent
+        run: tools/accent/node_modules/.bin/accent sync --add-translations --merge-type=passive
+        env:
+          ACCENT_API_URL: ${{ vars.ACCENT_API_URL }}
+          ACCENT_PROJECT: ${{ vars.ACCENT_PROJECT }}
+          ACCENT_API_KEY: ${{ secrets.ACCENT_API_KEY }}
+      - name: Open or update the pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          # CI does not run on what the workflow's own token pushes: with TRANSLATIONS_TOKEN, it does
+          token: ${{ secrets.TRANSLATIONS_TOKEN || github.token }}
+          branch: translations
+          add-paths: web/src/locales
+          commit-message: "chore: update translations"
+          signoff: true
+          title: "chore: update translations"
+          body: |
+            What was translated in Accent since the last one, and the order Accent keeps the strings in.
+
+            Read it as any contribution: these are words other people wrote, which the app will show.

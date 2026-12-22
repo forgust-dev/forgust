@@ -3,6 +3,10 @@ paths:
   - "web/src/**"
   - "web/e2e/**"
 ---
+# Words
+- The sign-in pages (`pages/Auth.tsx`), the avatar's menu and the theme and language buttons are translated: their words are in `src/locales/en/*.json` (one file per area), read with `t("…")`, `<Trans>` for a sentence holding a link or code; never a word in the component there. A page not converted yet keeps its English words until all of it is
+- A sentence is one string, never pieces put together; what counts takes `_one`, `_many` and `_other`; `npm run locales` checks the catalogs. The rest is in `TRANSLATING.md`
+
 # Shapes and colors
 - One shape per family, one color per meaning. The `/-/ui` page (`src/pages/UiKit.tsx`) shows every family with the real components: reuse what it shows, and update it when a family changes
 - State (open, merged, running, failed): a pill tinted with its tone, its icon and its word: `StateBadge`, or `StateOf` with `mrLook`/`issueLook` (`components/states.tsx`); `StateMark` (icon alone) in dense lists; CI uses `StatusBadge`/`StatusIcon`
