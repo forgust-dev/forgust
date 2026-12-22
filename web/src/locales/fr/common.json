@@ -47,5 +47,158 @@
     "MB": "{{n}} Mo",
     "GB": "{{n}} Go",
     "TB": "{{n}} To"
-  }
+  },
+  "actions": {
+    "cancel": "Annuler",
+    "save": "Enregistrer",
+    "edit": "Modifier",
+    "delete": "Supprimer",
+    "choose": "Choisir"
+  },
+  "copy": {
+    "copy": "Copier",
+    "code": "Copier le code",
+    "copied": "Copié",
+    "code_failed": "Échec de la copie",
+    "failed": "Échec<more> de la copie</more>",
+    "link": "Lien copié",
+    "link_to": "Lien vers « {{name}} » copié"
+  },
+  "outline": "Sommaire",
+  "bad_diagram": "Diagramme non valide : {{error}}",
+  "editor": {
+    "write": "Écrire",
+    "preview": "Aperçu",
+    "hint": "Markdown · @ # ! pour mentionner",
+    "hint_commands": "Markdown · @ # ! pour mentionner · / pour les commandes",
+    "attach_hint": "Joindre des fichiers (ou les coller, ou les déposer)",
+    "attach": "Joindre un fichier",
+    "files": "Fichiers à joindre",
+    "uploading_one": "Envoi de {{count}} fichier…",
+    "uploading_many": "Envoi de {{count}} fichiers…",
+    "uploading_other": "Envoi de {{count}} fichiers…",
+    "upload_failed": "échec de l’envoi",
+    "suggestions": "Suggestions",
+    "ai": "ia",
+    "empty": "Rien à afficher.",
+    "rendering": "Préparation de l’aperçu…",
+    "unavailable": "Aperçu indisponible."
+  },
+  "date": {
+    "previous_month": "Mois précédent",
+    "next_month": "Mois suivant",
+    "format": "AAAA-MM-JJ",
+    "calendar": "Calendrier",
+    "pick": "Choisir une date",
+    "clear": "Effacer",
+    "date": "Date",
+    "time": "Heure",
+    "time_hint": "Une heure de la journée, HH:MM",
+    "today": "Aujourd’hui",
+    "yesterday": "Hier"
+  },
+  "select": {
+    "filter": "Filtrer…",
+    "filter_label": "Filtrer : {{name}}",
+    "empty": "Aucun résultat",
+    "searching": "Recherche…",
+    "actions_for": "Actions pour {{name}}",
+    "actions": "Actions"
+  },
+  "pager": {
+    "previous": "Précédent",
+    "next": "Suivant",
+    "newer": "Plus récents",
+    "older": "Plus anciens",
+    "page": "Page {{page}}"
+  },
+  "ring": {
+    "of": "{{done}} sur {{total}}",
+    "done": "fait",
+    "blocks": "bloquant",
+    "care": "à surveiller"
+  },
+  "marks": {
+    "imported": "importé",
+    "imported_hint": "Importé : cette personne n’a pas de compte ici",
+    "confidential": "Confidentiel",
+    "confidential_hint": "Confidentiel : visible seulement à partir du rôle Reporter, par l’auteur et par les personnes assignées",
+    "internal": "Interne",
+    "internal_hint": "Interne : commentaire visible seulement à partir du rôle Reporter",
+    "internal_comment": "Commentaire interne",
+    "internal_comment_hint": "Visible seulement à partir du rôle Reporter"
+  },
+  "people": {
+    "none": "Personne",
+    "review_requested": "Relecture demandée",
+    "commented": "A commenté",
+    "approved": "A approuvé",
+    "requested_changes": "A demandé des modifications",
+    "changes_hint": "@{{name}} a demandé des modifications : voir le commentaire",
+    "see_comment": "{{state}} : voir le commentaire",
+    "ask_again": "Demander une nouvelle relecture à {{name}}",
+    "rerequest": "Redemander une relecture à {{name}}",
+    "search": "Rechercher une personne",
+    "search_label": "Rechercher : {{list}}",
+    "nobody": "Personne ne correspond."
+  },
+  "labels": {
+    "title": "Labels",
+    "filter": "Filtrer les labels",
+    "no_match": "Aucun label ne correspond.",
+    "none_yet": "Aucun label pour l’instant.",
+    "manage": "Gérer les labels",
+    "milestone": "Jalon {{title}}"
+  },
+  "template": {
+    "label": "Modèle de description",
+    "none": "Aucun modèle",
+    "replace_title": "Remplacer la description ?",
+    "replace_body": "Ce modèle remplacera ce que vous avez écrit.",
+    "replace": "Remplacer"
+  },
+  "reactions": {
+    "title": "Réactions",
+    "add": "Ajouter une réaction",
+    "who": "{{who}} : réaction :{{name}}:",
+    "who_more_one": "{{who}} et {{count}} autre : réaction :{{name}}:",
+    "who_more_many": "{{who}} et {{count}} autres : réaction :{{name}}:",
+    "who_more_other": "{{who}} et {{count}} autres : réaction :{{name}}:"
+  },
+  "create": {
+    "details": "Détails",
+    "visibility": "Visibilité",
+    "description": "Description"
+  },
+  "activity": {
+    "title": "Activité",
+    "show": "Afficher",
+    "all": "Tout",
+    "comments": "Commentaires",
+    "history": "Historique",
+    "empty": "Rien pour l’instant."
+  },
+  "note": {
+    "closed": "a fermé",
+    "closed_via": "a fermé via la merge request {{ref}}",
+    "reopened": "a rouvert",
+    "assigned": "a assigné {{on}}",
+    "unassigned": "a désassigné {{off}}",
+    "assigned_both": "a assigné {{on}} et désassigné {{off}}",
+    "assigned_back": "a assigné puis désassigné {{on}}",
+    "review": "a demandé une relecture à {{on}}",
+    "unreview": "a retiré la demande de relecture à {{off}}",
+    "review_both": "a demandé une relecture à {{on}} et retiré la demande à {{off}}",
+    "review_back": "a demandé une relecture à {{on}} puis retiré la demande",
+    "labeled": "a ajouté {{on}}",
+    "unlabeled": "a retiré {{off}}",
+    "labeled_both": "a ajouté {{on}} et retiré {{off}}",
+    "labeled_back": "a ajouté puis retiré {{on}}",
+    "milestone": "a choisi le jalon {{to}}",
+    "no_milestone": "a retiré le jalon {{to}}",
+    "due": "a fixé l’échéance au {{to}}",
+    "no_due": "a retiré l’échéance",
+    "mentioned": "a mentionné ceci dans {{ref}}"
+  },
+  "and": "{{list}} et {{last}}"
 }

@@ -164,5 +164,9 @@
     "settings": "Settings",
     "empty": "Nothing yet. Reviews, mentions and pipelines of yours show up here.",
     "unread": "Unread"
+  },
+  "crumb": {
+    "new": "New",
+    "edit": "Edit"
   }
 }

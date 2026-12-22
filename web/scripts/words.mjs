@@ -34,7 +34,7 @@ const SHOWN_CALL = /^(plural|usePageTitle|confirm|toast|(.*\.)?(ok|notice|error|
 // (only what would be taken for words: add one when it is)
 const HIDDEN_ATTR = /^(className|value|rel)$/;
 const HIDDEN_PROP = /^(key|cache|transform)$/;
-const HIDDEN_CALL = /^(useMedia|matchMedia|(document|window)(\.\w+)+|.*\.(startsWith|includes|split|closest|matches|querySelector\w*))$/;
+const HIDDEN_CALL = /^(RegExp|useMedia|matchMedia|(document|window)(\.\w+)+|.*\.(startsWith|includes|split|closest|matches|querySelector\w*))$/;
 
 const LETTERS = /\p{L}{2}/u;
 /** An address, a path, a file, a selector, a constant, a token: read by machines. */

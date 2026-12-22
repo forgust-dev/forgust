@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { CheckCircle2, Circle, CircleAlert, XCircle } from "lucide-react";
 
 /** How a check or an item stands: passes, needs attention, blocks, or just is. */
@@ -11,6 +12,7 @@ export type Tone = "ok" | "warn" | "bad" | "none";
  * counts: whole, in amber, around a "!".
  */
 export function Ring({ done, total, label, title, mini, care }: { done: number; total: number; label?: string; title?: string; mini?: boolean; care?: boolean }) {
+  const { t } = useTranslation();
   const size = mini ? 28 : 56;
   const stroke = mini ? 4 : 6;
   const r = mini ? 10 : 22;
@@ -18,7 +20,7 @@ export function Ring({ done, total, label, title, mini, care }: { done: number; 
   const around = 2 * Math.PI * r;
   const filled = care ? around : total === 0 ? 0 : (Math.min(done, total) / total) * around;
   return (
-    <svg className={`ready-ring${mini ? " mini" : ""}${care ? " care" : ""}`} width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={title ?? `${done} of ${total}`}>
+    <svg className={`ready-ring${mini ? " mini" : ""}${care ? " care" : ""}`} width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={title ?? t("ring.of", { done, total })}>
       <circle className="track" cx={c} cy={c} r={r} fill="none" strokeWidth={stroke} />
       {filled > 0 && (
         <circle
@@ -45,9 +47,10 @@ export function Ring({ done, total, label, title, mini, care }: { done: number; 
 }
 
 export function ToneIcon({ tone }: { tone: Tone }) {
-  if (tone === "ok") return <CheckCircle2 size={16} className="check-icon ok" aria-label="done" />;
-  if (tone === "bad") return <XCircle size={16} className="check-icon bad" aria-label="blocks" />;
-  if (tone === "warn") return <CircleAlert size={16} className="check-icon warn" aria-label="needs attention" />;
+  const { t } = useTranslation();
+  if (tone === "ok") return <CheckCircle2 size={16} className="check-icon ok" aria-label={t("ring.done")} />;
+  if (tone === "bad") return <XCircle size={16} className="check-icon bad" aria-label={t("ring.blocks")} />;
+  if (tone === "warn") return <CircleAlert size={16} className="check-icon warn" aria-label={t("ring.care")} />;
   return <Circle size={16} className="check-icon none" aria-hidden="true" />;
 }
 

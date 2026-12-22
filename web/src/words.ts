@@ -27,6 +27,18 @@ export function ago(ts: string): string {
   return new Intl.RelativeTimeFormat(i18next.language).format(-Math.floor(s / unit[0]), unit[1]).replace(/(\d) /, "$1\u00a0");
 }
 
+/** A day, or a part of it, as the reader's language writes it. */
+export const inLocale = (d: Date, how: Intl.DateTimeFormatOptions) => d.toLocaleDateString(locale(), how);
+
+/** A date (`YYYY-MM-DD`, or a moment) in a few letters, without a time zone shift: "3 Dec 2026". */
+export function day(d: string): string {
+  const [y, m, dd] = d.split("-").map(Number);
+  return inLocale(d.length === 10 ? new Date(y, m - 1, dd) : new Date(d), { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Several things named in a row: "a, b and c". */
+export const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : i18next.t("and", { list: xs.slice(0, -1).join(", "), last: xs.at(-1) }));
+
 /** A date and its time, whole: what a relative one says on hover. */
 export const moment = (ts: string) => new Date(ts).toLocaleString(locale());
 

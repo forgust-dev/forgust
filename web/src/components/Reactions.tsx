@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Popover } from "@base-ui/react/popover";
+import { useTranslation } from "react-i18next";
 import { SmilePlus } from "lucide-react";
 import { api, type S } from "../api/client";
 import { useSession } from "../session";
@@ -27,6 +28,7 @@ export function useReactions(base: string) {
 
 /** The reactions on one thing, and a picker to add one (signed-in people). */
 export function ReactionBar({ base, noteId }: { base: string; noteId?: number }) {
+  const { t } = useTranslation();
   const { user } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
@@ -42,9 +44,10 @@ export function ReactionBar({ base, noteId }: { base: string; noteId?: number })
   };
   if (!user && list.length === 0) return null;
   return (
-    <div className="reactions" role="group" aria-label="Reactions">
+    <div className="reactions" role="group" aria-label={t("reactions.title")}>
       {list.map((r) => {
-        const who = r.users.join(", ") + (r.count > r.users.length ? ` and ${r.count - r.users.length} more` : "");
+        const more = r.count - r.users.length;
+        const who = r.users.join(", ");
         return (
           <button
             key={r.name}
@@ -52,7 +55,7 @@ export function ReactionBar({ base, noteId }: { base: string; noteId?: number })
             className={`reaction ${r.me ? "mine" : ""}`}
             aria-pressed={r.me}
             aria-label={`${r.name}: ${r.count}`}
-            title={`${who} reacted with :${r.name}:`}
+            title={more > 0 ? t("reactions.who_more", { who, count: more, name: r.name }) : t("reactions.who", { who, name: r.name })}
             disabled={!user}
             onClick={() => toggle(r.name)}
           >
@@ -62,7 +65,7 @@ export function ReactionBar({ base, noteId }: { base: string; noteId?: number })
       })}
       {user && (
         <Popover.Root>
-          <Popover.Trigger className="reaction add" aria-label="Add a reaction" title="Add a reaction">
+          <Popover.Trigger className="reaction add" aria-label={t("reactions.add")} title={t("reactions.add")}>
             <SmilePlus size={14} />
           </Popover.Trigger>
           <Popover.Portal>

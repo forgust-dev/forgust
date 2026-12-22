@@ -1,12 +1,15 @@
 import { Fragment, forwardRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Milestone, Settings2, Tag } from "lucide-react";
 import { api, type S } from "../api/client";
 import { Popover } from "./controls";
+import { noteWords } from "./noteWords";
 
 /** A milestone: its icon and title, linking to its page when its id is known. */
 export function MilestoneChip({ web, id, title }: { web: string; id?: number | null; title: string }) {
+  const { t } = useTranslation();
   const inner = (
     <>
       <Milestone size={12} aria-hidden />
@@ -14,11 +17,11 @@ export function MilestoneChip({ web, id, title }: { web: string; id?: number | n
     </>
   );
   return id != null ? (
-    <Link className="milestone-chip" to={`${web}/-/milestones/${id}`} title={`Milestone ${title}`}>
+    <Link className="milestone-chip" to={`${web}/-/milestones/${id}`} title={t("labels.milestone", { title })}>
       {inner}
     </Link>
   ) : (
-    <span className="milestone-chip" title={`Milestone ${title}`}>
+    <span className="milestone-chip" title={t("labels.milestone", { title })}>
       {inner}
     </span>
   );
@@ -84,16 +87,17 @@ export function LabelList({ labels, to }: { labels: S["Label"][]; to?: (l: S["La
  * Changes apply as they are clicked, like GitLab's sidebar.
  */
 export function LabelPicker({ projectId, manage, value, onChange, trigger }: { projectId: number; manage: string; value: string[]; onChange: (names: string[]) => void; trigger: ReactElement }) {
+  const { t } = useTranslation();
   const labels = useLabels(projectId);
   const [filter, setFilter] = useState("");
   const list = (labels.data ?? []).filter((l) => l.name.toLowerCase().includes(filter.toLowerCase()));
   const toggle = (name: string) => onChange(value.includes(name) ? value.filter((n) => n !== name) : [...value, name]);
   return (
-    <Popover trigger={trigger} label="Labels" align="end">
+    <Popover trigger={trigger} label={t("labels.title")} align="end">
       <div className="label-picker">
-        <input autoFocus placeholder="Filter labels" aria-label="Filter labels" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input autoFocus placeholder={t("labels.filter")} aria-label={t("labels.filter")} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <div className="label-picker-list" role="listbox" aria-multiselectable>
-          {list.length === 0 && <p className="muted small">{labels.data?.length ? "No label matches." : "No labels yet."}</p>}
+          {list.length === 0 && <p className="muted small">{labels.data?.length ? t("labels.no_match") : t("labels.none_yet")}</p>}
           {list.map((l) => {
             const on = value.includes(l.name);
             return (
@@ -106,7 +110,7 @@ export function LabelPicker({ projectId, manage, value, onChange, trigger }: { p
           })}
         </div>
         <Link to={manage} className="label-picker-manage">
-          <Settings2 size={13} /> Manage labels
+          <Settings2 size={13} /> {t("labels.manage")}
         </Link>
       </div>
     </Popover>
@@ -114,10 +118,11 @@ export function LabelPicker({ projectId, manage, value, onChange, trigger }: { p
 }
 
 /** A trigger for LabelPicker in a side panel (forwards the popover's props and ref). */
-export const EditLabelsButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(function EditLabelsButton({ children = "Edit", ...props }, ref) {
+export const EditLabelsButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(function EditLabelsButton({ children, ...props }, ref) {
+  const { t } = useTranslation();
   return (
     <button ref={ref} className="link-btn small" type="button" {...props}>
-      <Tag size={13} /> {children}
+      <Tag size={13} /> {children ?? t("actions.edit")}
     </button>
   );
 });
@@ -145,8 +150,9 @@ export function Ticked({ text }: { text: string }) {
  * as links, what it quotes in a grey chip and the commit it made a link.
  */
 export function SystemText({ body, web, labels, milestones }: { body: string; web: string; labels?: S["LabelWithCounts"][]; milestones?: S["Milestone"][] }) {
+  useTranslation();
   // and what Forgust quotes (`main`), and the commit it made ("merged into `main` (d59fbc62)")
-  const parts = body.split(/(~"[^"]+"|%"[^"]*"|(?<![\w&/])[!#]\d+\b|(?<![\w/])@[\w.-]*\w|`[^`]+`|(?<=\()[0-9a-f]{8}(?=\)))/g);
+  const parts = noteWords(body).split(/(~"[^"]+"|%"[^"]*"|(?<![\w&/])[!#]\d+\b|(?<![\w/])@[\w.-]*\w|`[^`]+`|(?<=\()[0-9a-f]{8}(?=\)))/g);
   return (
     <span className="system-text">
       {parts.map((part, i) => {

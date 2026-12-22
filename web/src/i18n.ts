@@ -1,7 +1,8 @@
 /* The app's words, in the reader's language. English is the source: its catalogs
- * (locales/en) ship in the main bundle and stand in for whatever a language does not have
- * yet; another language's load when it is the one chosen. Translators write them in Accent
- * (TRANSLATING.md at the repository's root), a catalog here being a document there. */
+ * (locales/en) stand in for whatever a language does not have yet. Those every page needs ship
+ * in the main bundle; a page's own load with its code (`withWords`). Another language's load
+ * when it is the one chosen. Translators write them in Accent (TRANSLATING.md at the
+ * repository's root), a catalog here being a document there. */
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 import auth from "./locales/en/auth.json";
@@ -14,11 +15,18 @@ import { readPref, writePref } from "./shell/theme";
 
 const en = { auth, common, home, nav, shell };
 
+/** The catalogs that load with the pages that need them. */
+type PageWords = {
+  issues: typeof import("./locales/en/issues.json");
+  milestones: typeof import("./locales/en/milestones.json");
+};
+type Namespace = keyof typeof en | keyof PageWords;
+
 // `t("…")` only takes keys the English catalogs have: the typecheck finds the others
 declare module "i18next" {
   interface CustomTypeOptions {
     defaultNS: "common";
-    resources: typeof en;
+    resources: typeof en & PageWords;
   }
 }
 
@@ -29,20 +37,36 @@ export const LANGUAGES = [
 ] as const;
 export type Language = (typeof LANGUAGES)[number]["value"];
 
-const catalogs = import.meta.glob<Record<string, unknown>>(["./locales/*/*.json", "!./locales/en/*.json"], { import: "default" });
+const catalogs = import.meta.glob<Record<string, unknown>>(["./locales/*/*.json", "!./locales/en/{auth,common,home,nav,shell}.json"], { import: "default" });
 
-async function load(lng: Language | typeof PSEUDO) {
+/** What the pages opened so far say, and every page: what a language chosen has to have. */
+const used = new Set<Namespace>(Object.keys(en) as Namespace[]);
+
+async function loadOne(lng: Language | typeof PSEUDO, ns: Namespace) {
+  if (i18next.hasResourceBundle(lng, ns)) return;
   if (lng === PSEUDO) {
-    for (const [ns, words] of Object.entries(en)) i18next.addResourceBundle(lng, ns, pseudo(words));
+    await loadOne("en", ns);
+    i18next.addResourceBundle(lng, ns, pseudo(i18next.getResourceBundle("en", ns)));
     return;
   }
-  await Promise.all(
-    Object.entries(catalogs).map(async ([path, read]) => {
-      const [, of, ns] = /\/([^/]+)\/([^/]+)\.json$/.exec(path)!;
-      if (of === lng && !i18next.hasResourceBundle(lng, ns)) i18next.addResourceBundle(lng, ns, await read());
-    }),
-  );
+  // a language that has not this catalog yet: English shows
+  const words = await catalogs[`./locales/${lng}/${ns}.json`]?.();
+  if (words) i18next.addResourceBundle(lng, ns, words);
 }
+
+const load = (lng: Language | typeof PSEUDO) => Promise.all([...used].map((ns) => loadOne(lng, ns)));
+
+/** `p`, or 1.5 s at most: on a connection that stalls, English shows until the words come. */
+export const soon = (p: Promise<unknown>) => Promise.race([p.catch(() => {}), new Promise((done) => setTimeout(done, 1500))]);
+
+/** A page's code (`chunk`), with the catalogs it reads: `chunk(withWords(["issues"], () => import("./Issues")))`. */
+export const withWords =
+  <M>(names: (keyof PageWords)[], code: () => Promise<M>) =>
+  async (): Promise<M> => {
+    for (const ns of names) used.add(ns);
+    const [m] = await Promise.all([code(), ...names.map((ns) => loadOne("en", ns)), soon(Promise.all(names.map((ns) => loadOne(asked, ns))))]);
+    return m;
+  };
 
 void i18next.use(initReactI18next).init({
   lng: "en",
@@ -53,7 +77,8 @@ void i18next.use(initReactI18next).init({
   returnEmptyString: false,
   // React escapes what it renders
   interpolation: { escapeValue: false },
-  react: { useSuspense: false },
+  // words that come late (`soon`) show as they do
+  react: { useSuspense: false, bindI18nStore: "added" },
 });
 
 i18next.on("languageChanged", (lng) => {

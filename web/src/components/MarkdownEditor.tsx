@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Paperclip, TerminalSquare } from "lucide-react";
 import { api, qs, type S } from "../api/client";
@@ -202,6 +203,7 @@ export function MarkdownEditor({
   label?: string;
   commands?: CommandsFor;
 }) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<"write" | "preview">("write");
   // the box's height while writing (resized or not): the preview keeps it, writing again gets it back
   const [height, setHeight] = useState<number | null>(null);
@@ -240,7 +242,7 @@ export function MarkdownEditor({
         pending.current = at + insert.length;
         onChange(`${before}${insert}${cur.slice(at)}`);
       } catch (e) {
-        setUploadError(`${f.name}: ${e instanceof Error ? e.message : "upload failed"}`);
+        setUploadError(`${f.name}: ${e instanceof Error ? e.message : t("editor.upload_failed")}`);
       } finally {
         setUploading((n) => n - 1);
       }
@@ -262,12 +264,12 @@ export function MarkdownEditor({
   const look = () => {
     const el = ta.current;
     if (!el || el.selectionStart !== el.selectionEnd) return setTrigger(null);
-    const t = typing(el.value, el.selectionStart);
-    if (!t) dismissed.current = null;
-    if (t && dismissed.current === t.start) return setTrigger(null);
-    setTrigger(t);
-    if (t) {
-      setPos(caretXY(el, t.start));
+    const at = typing(el.value, el.selectionStart);
+    if (!at) dismissed.current = null;
+    if (at && dismissed.current === at.start) return setTrigger(null);
+    setTrigger(at);
+    if (at) {
+      setPos(caretXY(el, at.start));
       setActive(0);
     }
   };
@@ -322,7 +324,7 @@ export function MarkdownEditor({
           className={tab === "write" ? "active" : ""}
           onClick={() => setTab("write")}
         >
-          Write
+          {t("editor.write")}
         </button>
         <button
           type="button"
@@ -334,13 +336,13 @@ export function MarkdownEditor({
             setTab("preview");
           }}
         >
-          Preview
+          {t("editor.preview")}
         </button>
         <span className="grow" />
         <span className="faint small hide-narrow">
-          Markdown · @ # ! to reference{botCommands.length > 0 && " · / for commands"}
+          {t(botCommands.length > 0 ? "editor.hint_commands" : "editor.hint")}
         </span>
-        <button type="button" className="icon-btn" title="Attach files (or paste or drop them)" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
+        <button type="button" className="icon-btn" title={t("editor.attach_hint")} aria-label={t("editor.attach")} onClick={() => fileInput.current?.click()}>
           <Paperclip size={14} />
         </button>
         <input
@@ -348,7 +350,7 @@ export function MarkdownEditor({
           type="file"
           multiple
           hidden
-          aria-label="Files to attach"
+          aria-label={t("editor.files")}
           onChange={(e) => {
             attach(Array.from(e.target.files ?? []));
             e.target.value = "";
@@ -357,14 +359,14 @@ export function MarkdownEditor({
       </div>
       {(uploading > 0 || uploadError) && (
         <div className={`md-upload small ${uploadError ? "error-text" : "muted"}`} role="status">
-          {uploading > 0 ? `Uploading ${uploading} file${uploading > 1 ? "s" : ""}…` : uploadError}
+          {uploading > 0 ? t("editor.uploading", { count: uploading }) : uploadError}
         </div>
       )}
       {tab === "write" ? (
         <div className="md-write">
           <textarea
             ref={ta}
-            aria-label={label ?? "Markdown"}
+            aria-label={label ?? "Markdown"} // not words: a name
             autoFocus={autoFocus}
             rows={rows}
             style={height ? { height } : undefined}
@@ -434,7 +436,7 @@ export function MarkdownEditor({
               }
             }}
             onKeyUp={(e) => {
-              if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+              if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) // not words: keys
                 look();
             }}
           />
@@ -445,7 +447,7 @@ export function MarkdownEditor({
                 className="md-suggest"
                 id={listId}
                 role="listbox"
-                aria-label="Suggestions"
+                aria-label={t("editor.suggestions")}
                 style={listPlace(pos)}
               >
                 {items.map((it, i) => (
@@ -476,7 +478,7 @@ export function MarkdownEditor({
                       <span className="grow md-suggest-command">
                         <span className="md-suggest-name">
                           <span className="mono small">{it.sub}</span>
-                          {it.ai && <Badge>ai</Badge>}
+                          {it.ai && <Badge>{t("editor.ai")}</Badge>}
                         </span>
                         <span className="faint small">{it.label}</span>
                       </span>
@@ -495,11 +497,11 @@ export function MarkdownEditor({
       ) : (
         <div className="md-preview markdown" style={{ minHeight: height ?? rows * 22 }}>
           {!value.trim() ? (
-            <span className="faint">Nothing to preview.</span>
+            <span className="faint">{t("editor.empty")}</span>
           ) : preview.isLoading ? (
-            <span className="faint">Rendering…</span>
+            <span className="faint">{t("editor.rendering")}</span>
           ) : preview.error ? (
-            <span className="faint">Preview unavailable.</span>
+            <span className="faint">{t("editor.unavailable")}</span>
           ) : (
             <Markdown html={preview.data?.html ?? ""} />
           )}

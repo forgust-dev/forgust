@@ -1,4 +1,5 @@
 import { forwardRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Check, CircleCheck, CircleDot, Clock, MessageSquare, RotateCcw, UserPlus } from "lucide-react";
 import { api, qs, type S } from "../api/client";
@@ -22,8 +23,9 @@ const display = (p: Person) => p.name || p.username;
 
 /** Avatars with names, one per line, each leading to its profile; not in a form being filled
  *  (`links` off), which a click would leave. */
-export function PeopleList({ people, empty = "None", links = true }: { people: Person[]; empty?: string; links?: boolean }) {
-  if (people.length === 0) return <span className="muted">{empty}</span>;
+export function PeopleList({ people, empty, links = true }: { people: Person[]; empty?: string; links?: boolean }) {
+  const { t } = useTranslation();
+  if (people.length === 0) return <span className="muted">{empty ?? t("people.none")}</span>;
   return (
     <span className="people-list">
       {people.map((p) => (
@@ -54,22 +56,24 @@ export function PeopleAvatars({ people, label }: { people: Person[]; label: stri
   );
 }
 
-const REVIEW: Record<string, { icon: ReactNode; text: string; cls: string }> = {
-  unreviewed: { icon: <Clock size={13} />, text: "Review requested", cls: "faint" },
-  reviewed: { icon: <MessageSquare size={13} />, text: "Commented", cls: "muted" },
-  approved: { icon: <CircleCheck size={13} />, text: "Approved", cls: "ok-text" },
-  requested_changes: { icon: <CircleDot size={13} />, text: "Requested changes", cls: "danger-text" },
+const REVIEW: Record<string, { icon: ReactNode; did: "review_requested" | "commented" | "approved" | "requested_changes"; cls: string }> = {
+  unreviewed: { icon: <Clock size={13} />, did: "review_requested", cls: "faint" },
+  reviewed: { icon: <MessageSquare size={13} />, did: "commented", cls: "muted" },
+  approved: { icon: <CircleCheck size={13} />, did: "approved", cls: "ok-text" },
+  requested_changes: { icon: <CircleDot size={13} />, did: "requested_changes", cls: "danger-text" },
 };
 
 /** Reviewers with what each did; `onRerequest` shows a re-request button. */
 export function ReviewerList({ reviewers, onRerequest }: { reviewers: Reviewer[]; onRerequest?: (r: Reviewer) => void }) {
-  if (reviewers.length === 0) return <span className="muted">None</span>;
+  const { t } = useTranslation();
+  if (reviewers.length === 0) return <span className="muted">{t("people.none")}</span>;
   return (
     <span className="people-list">
       {reviewers.map((r) => {
         const s = REVIEW[r.state] ?? REVIEW.unreviewed;
+        const did = t(`people.${s.did}`);
         return (
-          <span key={r.id} className="person" title={`@${r.username}: ${s.text}`}>
+          <span key={r.id} className="person" title={`@${r.username}: ${did}`}>
             <Avatar name={display(r)} username={r.username} ok={r.state === "approved"} />
             <UserLink username={r.username} className="ellipsis grow">
               {display(r)}
@@ -78,8 +82,8 @@ export function ReviewerList({ reviewers, onRerequest }: { reviewers: Reviewer[]
               <a
                 href={`#note_${r.review_note_id}`}
                 className={`review-state ${s.cls}`}
-                title={`@${r.username} requested changes: see the comment`}
-                aria-label={`${s.text}: see the comment`}
+                title={t("people.changes_hint", { name: r.username })}
+                aria-label={t("people.see_comment", { state: did })}
                 onClick={(e) => {
                   e.preventDefault();
                   document.getElementById(`note_${r.review_note_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -88,12 +92,12 @@ export function ReviewerList({ reviewers, onRerequest }: { reviewers: Reviewer[]
                 {s.icon}
               </a>
             ) : (
-              <span className={`review-state ${s.cls}`} aria-label={s.text}>
+              <span className={`review-state ${s.cls}`} aria-label={did}>
                 {s.icon}
               </span>
             )}
             {onRerequest && r.state !== "unreviewed" && (
-              <button type="button" className="icon-btn" title={`Ask ${display(r)} to review again`} aria-label={`Re-request review from ${r.username}`} onClick={() => onRerequest(r)}>
+              <button type="button" className="icon-btn" title={t("people.ask_again", { name: display(r) })} aria-label={t("people.rerequest", { name: r.username })} onClick={() => onRerequest(r)}>
                 <RotateCcw size={13} />
               </button>
             )}
@@ -125,6 +129,7 @@ export function PeoplePicker({
   trigger: ReactElement;
   leaveOut?: number[];
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const users = useProjectUsers(projectId, search.trim(), open);
@@ -143,9 +148,9 @@ export function PeoplePicker({
     <span onFocusCapture={() => setOpen(true)} onPointerDownCapture={() => setOpen(true)}>
       <Popover trigger={trigger} label={label} align="end">
         <div className="label-picker">
-          <input autoFocus placeholder="Search people" aria-label={`Search ${label.toLowerCase()}`} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input autoFocus placeholder={t("people.search")} aria-label={t("people.search_label", { list: label.toLowerCase() })} value={search} onChange={(e) => setSearch(e.target.value)} />
           <div className="label-picker-list" role="listbox" aria-multiselectable>
-            {shown.length === 0 && <p className="muted small">{users.isLoading ? "Loading…" : "Nobody matches."}</p>}
+            {shown.length === 0 && <p className="muted small">{users.isLoading ? t("loading") : t("people.nobody")}</p>}
             {shown.map((u) => {
               const on = ids.includes(u.id);
               return (
@@ -166,10 +171,11 @@ export function PeoplePicker({
 }
 
 /** A trigger for PeoplePicker in a side panel (forwards the popover's props and ref). */
-export const EditPeopleButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(function EditPeopleButton({ children = "Edit", ...props }, ref) {
+export const EditPeopleButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<"button">>(function EditPeopleButton({ children, ...props }, ref) {
+  const { t } = useTranslation();
   return (
     <button ref={ref} className="link-btn small" type="button" {...props}>
-      <UserPlus size={13} /> {children}
+      <UserPlus size={13} /> {children ?? t("actions.edit")}
     </button>
   );
 });
