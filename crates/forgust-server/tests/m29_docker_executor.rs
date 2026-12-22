@@ -346,12 +346,11 @@ jobs:
         .await;
     assert!(clicked.elapsed() < Duration::from_secs(15), "the cancel took {:?}", clicked.elapsed());
 
-    // nothing left behind
-    let label = format!("{LABEL_RUNNER}={runner_id}");
-    eventually("the containers to go", Duration::from_secs(30), || async { docker_ps(&label).await.is_empty().then_some(()) }).await;
-
+    // nothing left behind (the runner's end removes the containers it made
+    // ahead, no others)
     stop.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+    assert_eq!(docker_ps(&format!("{LABEL_RUNNER}={runner_id}")).await, "");
 }
 
 /// A function from this server's registry: pulled by the runner, run by the
@@ -977,6 +976,10 @@ async fn start_runner(
     }
     cfg.docker.pull_policy = PullPolicy::IfNotPresent;
     cfg.cache.dir = Some(dir.join("cache"));
+    if node_dir.is_some() {
+        // a container made ahead holds the Node volume, which a test removes
+        cfg.docker.warm_idle_secs = 0;
+    }
     cfg.node_dir = node_dir.map(ToOwned::to_owned);
     cfg.save(&cfg_path).unwrap();
     let cfg = RunnerConfig::load(&cfg_path).unwrap();
@@ -1223,15 +1226,13 @@ jobs:
         json!([{ "reference": format!("docker://{pinned}"), "digest": digest, "kind": "action", "url": null, "nested": false }])
     );
 
-    // nothing left behind: the actions' containers, the job's volumes
-    let label = format!("{LABEL_RUNNER}={runner_id}");
-    eventually("the containers to go", Duration::from_secs(30), || async { docker_ps(&label).await.is_empty().then_some(()) }).await;
-    eventually("the volumes to go", Duration::from_secs(30), || async {
-        engine(&["volume", "ls", "-q", "--filter", &format!("label={label}")]).await.1.is_empty().then_some(())
-    })
-    .await;
+    // nothing left behind: the actions' containers, the job's volumes (the
+    // runner's end removes what it made ahead, no others)
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+    let label = format!("{LABEL_RUNNER}={runner_id}");
+    assert_eq!(docker_ps(&label).await, "");
+    assert_eq!(engine(&["volume", "ls", "-q", "--filter", &format!("label={label}")]).await.1, "");
 }
 
 /// A repository on this forge holding `files`, tagged `v1`, for
@@ -1562,6 +1563,48 @@ jobs:
     assert_eq!(left, "", "the runner's end removes them");
     assert_eq!(volumes().await, "");
     let _ = engine(&["network", "rm", &format!("forgust-runner-{runner_id}-jobs")]).await;
+}
+
+/// With `network_mode` too: a warm container waits on that network, and its
+/// job runs there.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn jobs_start_in_warm_containers_on_the_configured_network(pool: sqlx::PgPool) {
+    if !enabled() || cli() == "podman" {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
+
+    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{image}\" }}\njobs:\n  t:\n    checkout: false\n    steps: [{{ run: wget -qO- {}/health }}]\n",
+        srv.base
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    assert_eq!(pipeline_ended(&srv, project, 1, 1).await[0].status, "success");
+    eventually("a warm container", Duration::from_secs(60), || async { (!docker_ps("dev.forgust.warm").await.is_empty()).then_some(()) })
+        .await;
+
+    commit_file(&work, "README", "2\n", "second").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let second = pipeline_ended(&srv, project, 2, 1).await;
+    let log = job_log(&owner, project, second[0].id).await;
+    assert_eq!(second[0].status, "success", "it reaches this host's server: {log}");
+    assert!(log.contains("Using a container started ahead"), "{log}");
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+    assert_eq!(docker_ps("dev.forgust.warm").await, "", "the runner's end removes them");
+    let (_, nets) = engine(&["network", "ls", "-q", "--filter", &format!("name=forgust-runner-{runner_id}-jobs")]).await;
+    assert_eq!(nets, "", "no shared network made for them");
 }
 
 /// Removes a container when dropped, however the test ends.

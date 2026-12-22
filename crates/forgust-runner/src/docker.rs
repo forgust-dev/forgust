@@ -19,13 +19,14 @@
 //! removed by label when the job ends (and at start-up, for what a crash left,
 //! the shared network included).
 //!
-//! Where jobs share a network, one may start in a warm container
-//! ([`crate::pool`]): made and started ahead on that network, its agent
-//! waiting for a job, labelled with the runner and a label of its own. A job
-//! takes it (renamed as the job's, and moved to the job's network when it has
-//! services), and removes it and its volumes by that label when it ends. A
-//! job that checks out gets its commit from the runner's git mirror
-//! ([`crate::mirror`]) into the workspace before its agent starts.
+//! Where jobs share a network, the runner's or the configured one, one may
+//! start in a warm container ([`crate::pool`]): made and started ahead on
+//! that network, its agent waiting for a job, labelled with the runner and a
+//! label of its own. A job takes it (renamed as the job's, and moved to the
+//! job's network when it has its own), and removes it and its volumes by that
+//! label when it ends. A job that checks out gets its commit from the
+//! runner's git mirror ([`crate::mirror`]) into the workspace before its
+//! agent starts.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -119,8 +120,8 @@ struct Inner {
     /// How many actions the cache had let go when their images were last
     /// looked at.
     actions_swept: std::sync::atomic::AtomicU64,
-    /// Warm containers, when jobs can have them (`warm_idle_secs`, the
-    /// shared network).
+    /// Warm containers, when jobs can have them (`warm_idle_secs`, not on
+    /// Podman).
     pool: Option<std::sync::Mutex<Pool<Warm>>>,
     /// Warm containers made so far: their names' end.
     warm_made: std::sync::atomic::AtomicU64,
@@ -243,7 +244,7 @@ impl DockerExecutor {
             node_state: Default::default(),
             local_images: Default::default(),
             actions_swept: Default::default(),
-            pool: (d.warm_idle_secs > 0 && d.network_mode.is_none() && !podman)
+            pool: (d.warm_idle_secs > 0 && !podman)
                 .then(|| std::sync::Mutex::new(Pool::new(Duration::from_secs(d.warm_idle_secs), d.slots as usize))),
             warm_made: Default::default(),
             warm_jobs: Default::default(),
@@ -676,10 +677,14 @@ impl Inner {
         }
     }
 
-    /// A container of `image` (pulled already), on the shared network, with
-    /// a workspace and a `/github` volume, started: its agent waits.
+    /// A container of `image` (pulled already), on the configured network,
+    /// else the shared one, with a workspace and a `/github` volume,
+    /// started: its agent waits.
     async fn make_warm(&self, image: &str) -> Result<Warm, Failure> {
-        let network = self.shared_network().await?.ok_or_else(|| system("no shared network"))?;
+        let network = match &self.cfg.network_mode {
+            Some(mode) => mode.clone(),
+            None => self.shared_network().await?.ok_or_else(|| system("no shared network"))?,
+        };
         let image_id = self
             .docker
             .inspect_image(image, None::<bollard::query_parameters::InspectImageOptions>)
