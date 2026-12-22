@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs, refLink, type S } from "../../api/client";
 import { ago, moment } from "../../words";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useSend, useWaiting } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useSend, useWaiting, useListed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
@@ -67,10 +67,13 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const q = useQuery({
     queryKey: ["mrs", ctx.p.id, state, term, label, milestone],
     queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ state, search: term, label, milestone, per_page: 100 })}`),
+    placeholderData: keepPreviousData,
   });
+  const listed = useListed(q, { state, term, picked: !!label || !!milestone });
   const counts = useQuery({
     queryKey: ["mrs", ctx.p.id, "count", term, label, milestone],
     queryFn: () => api.get<S["MrCount"]>(`/projects/${ctx.p.id}/merge_requests_count${qs({ search: term, label, milestone })}`),
+    placeholderData: keepPreviousData,
   });
   const labelTo = (l: S["Label"]) => `${ctx.web}/-/merge_requests?label=${encodeURIComponent(l.name)}`;
   const c = counts.data;
@@ -129,7 +132,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         {(list) =>
           list.length === 0 ? (
             <Empty>
-              {search ? t("none.search", { search }) : label || milestone ? t("none.match") : t(`none.${state === "opened" ? "open" : state}`)}
+              {listed.term ? t("none.search", { search: listed.term }) : listed.picked ? t("none.match") : t(`none.${listed.state === "opened" ? "open" : listed.state}`)}
             </Empty>
           ) : (
             <div className="list rows">
@@ -432,7 +435,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
         if (holding && shown !== tab) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
-        // where the details go under (900 px and less) they take no room from the rest: always
+        // where the details go under (1000 px and less) they take no room from the rest: always
         // there, no button hides them
         const aside = (panel || narrow) && tab === "overview";
         // what it does to the Smart View's blocks comes before what it says of itself; in one

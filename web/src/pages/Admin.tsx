@@ -2,12 +2,12 @@ import { AuditEvents } from "../components/AuditEvents";
 import { useState, type FormEvent } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, enc, qs, type S } from "../api/client";
 import { ago, moment } from "../words";
 import { useLocalSignIn, useProviders } from "../prefetch";
 import { useSession } from "../session";
-import { AS_TYPED, Avatar, Badge, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, StateBadge } from "../components/ui";
+import { AS_TYPED, Avatar, Badge, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, StateBadge, Empty } from "../components/ui";
 import { adminPage, adminTitle } from "./adminPages";
 import { usePageTitle } from "../shell/title";
 import { Menu, type MenuItem } from "../components/controls";
@@ -71,6 +71,7 @@ function Users() {
   const list = useQuery({
     queryKey: ["admin-users", term, filter],
     queryFn: () => api.get<S["AdminUser"][]>(`/admin/users${qs({ search: term, filter, per_page: 100 })}`),
+    placeholderData: keepPreviousData,
   });
   const toast = useToast();
   const confirm = useConfirm();
@@ -204,7 +205,7 @@ function Users() {
       <Q q={list}>
         {(users) =>
           users.length === 0 ? (
-            <p className="muted small">{t("common:people.nobody")}</p>
+            <Empty>{t("common:people.nobody")}</Empty>
           ) : (
             <div className="list">
               {users.map((u) => {

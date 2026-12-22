@@ -195,7 +195,7 @@ export function SearchPage() {
                     );
                   }}
                 </Q>
-                <Pager page={page} count={items} perPage={PER_PAGE} onPage={(n) => set("page", String(n))} />
+                <Pager q={r} page={page} count={items} perPage={PER_PAGE} onPage={(n) => set("page", String(n))} />
               </>
             )}
           </>

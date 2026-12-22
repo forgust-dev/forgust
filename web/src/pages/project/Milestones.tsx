@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, CalendarDays, CheckCircle2, CircleDot, GitMerge, Milestone as MilestoneIcon, Plus, RotateCcw } from "lucide-react";
 import { api, qs, type S } from "../../api/client";
 import { day, listed } from "../../words";
 import { closable, daysUntil, localIso, nextDue } from "../../dates";
-import { ConfidentialMark, Empty, Field, FilterTabs, ListHead, Q, StateBadge, useNamed } from "../../components/ui";
+import { ConfidentialMark, Empty, Field, FilterTabs, ListHead, Q, StateBadge, useNamed, useListed } from "../../components/ui";
 import { DecideCard, Ring, type DecideRow } from "../../components/decide";
 import { Select } from "../../components/controls";
 import { Choice, CreatePage, MarkdownField } from "../../components/Create";
@@ -26,7 +26,7 @@ type M = S["Milestone"];
 const say = i18next.getFixedT(null, "milestones");
 
 export function useMilestones(projectId: number, state: "active" | "closed" | "all" = "active") {
-  return useQuery({ queryKey: ["milestones", projectId, state], queryFn: () => api.get<M[]>(`/projects/${projectId}/milestones${qs({ state })}`) });
+  return useQuery({ queryKey: ["milestones", projectId, state], queryFn: () => api.get<M[]>(`/projects/${projectId}/milestones${qs({ state })}`), placeholderData: keepPreviousData });
 }
 
 /** Past due (and still open). */
@@ -179,6 +179,7 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
   const [params, setParams] = useSearchParams();
   const state = (params.get("state") as "active" | "closed" | "all") || "active";
   const q = useMilestones(ctx.p.id, state);
+  const shown = useListed(q, state);
   // the open one due first, whatever the tab shows
   const open = useMilestones(ctx.p.id, "active");
   const next = nextMilestone(open.data ?? []);
@@ -223,7 +224,7 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>{t(state === "active" ? "none_open" : "none")}</Empty>
+            <Empty>{t(shown === "active" ? "none_open" : "none")}</Empty>
           ) : (
             <div className="list rows">
               {list.map((m) => (

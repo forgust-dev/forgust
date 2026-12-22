@@ -2,11 +2,11 @@ import { useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Archive, GitMerge, Plus, Star } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, moment } from "../words";
-import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced, levelMark } from "../components/ui";
+import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced, useListed, levelMark } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
@@ -190,6 +190,7 @@ function ProjectsTab() {
   const [sort, setSort] = usePref<Sort>("projects.sort", "activity");
   const [view, setView] = usePref<View>("projects.view", "list");
   const q = useMyProjects(term);
+  const listed = useListed(q, term);
   const states = useMyProjectStates();
   const groups = useGroups();
   const stateOf = new Map((states.data ?? []).map((s) => [s.project_id, s]));
@@ -205,7 +206,7 @@ function ProjectsTab() {
   // the ones you starred come first, in a section of their own, while every project shows
   // and none is searched for; the list under it leaves them out
   const stars = useStarred(!!user);
-  const starred = scope === "all" && !term ? (stars.data ?? []).filter((p) => !p.archived) : [];
+  const starred = scope === "all" && !listed ? (stars.data ?? []).filter((p) => !p.archived) : [];
   const starredIds = new Set(starred.map((p) => p.id));
   const list = [...lists[scope]].filter((p) => !starredIds.has(p.id)).sort(SORTS[sort]);
   const counted = (v: Scope) => (q.data ? lists[v].length : undefined);
@@ -266,8 +267,8 @@ function ProjectsTab() {
         {() =>
           starred.length > 0 && list.length === 0 ? null : list.length === 0 ? (
             <Empty>
-              {search ? (
-                t("none.match", { term: search })
+              {listed ? (
+                t("none.match", { term: listed })
               ) : scope === "owned" ? (
                 t("none.owned")
               ) : scope === "personal" ? (
@@ -412,7 +413,8 @@ function ExploreList() {
   const { t } = useTranslation("dashboard");
   const [search, setSearch] = useState("");
   const term = useDebounced(search, 250);
-  const q = useQuery({ queryKey: ["explore", term], queryFn: () => api.get<S["ProjectDto"][]>(`/projects${qs({ search: term, per_page: 100 })}`) });
+  const q = useQuery({ queryKey: ["explore", term], queryFn: () => api.get<S["ProjectDto"][]>(`/projects${qs({ search: term, per_page: 100 })}`), placeholderData: keepPreviousData });
+  const listed = useListed(q, term);
   return (
     <div className="stack" style={{ gap: 14 }}>
       <div className="list-toolbar plain">
@@ -421,7 +423,7 @@ function ExploreList() {
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>{search ? t("none.match", { term: search }) : t("none.explore")}</Empty>
+            <Empty>{listed ? t("none.match", { term: listed }) : t("none.explore")}</Empty>
           ) : (
             <div className="list rows">
               {list.map((p) => (

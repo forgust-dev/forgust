@@ -2,11 +2,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, inLocale, moment, size } from "../words";
-import { Card, ErrorBox, Field, FilterTabs, Q, SearchField, Stat, useDebounced } from "../components/ui";
+import { Card, ErrorBox, Field, FilterTabs, Q, SearchField, Stat, useDebounced, Empty, useListed } from "../components/ui";
 import { ColumnChart, QueueTimes } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
@@ -624,12 +624,15 @@ export function AdminProjects() {
     queryKey: ["admin-projects", term, sort],
     queryFn: () => api.get<S["AdminProject"][]>(`/admin/projects${qs({ search: term, sort, per_page: 100 })}`),
     enabled: kind === "projects",
+    placeholderData: keepPreviousData,
   });
   const groups = useQuery({
     queryKey: ["admin-groups", term],
     queryFn: () => api.get<S["AdminGroup"][]>(`/admin/groups${qs({ search: term, per_page: 100 })}`),
     enabled: kind === "groups",
+    placeholderData: keepPreviousData,
   });
+  const found = { projects: useListed(projects, term), groups: useListed(groups, term) };
   const repack = async (p: S["AdminProject"]) => {
     try {
       await api.post(`/admin/projects/${p.id}/maintenance`);
@@ -669,93 +672,101 @@ export function AdminProjects() {
       </div>
       {kind === "projects" ? (
         <Q q={projects}>
-          {(list) => (
-            <table className="table small phone-rows">
-              <thead>
-                <tr>
-                  <th>{t("words.project")}</th>
-                  <th>{t("common:create.visibility")}</th>
-                  <th className="num">{t("words.size")}</th>
-                  <th className="num hide-narrow">{t("projects.open_mrs")}</th>
-                  <th className="num hide-narrow">{t("projects.pipelines")}</th>
-                  <th className="hide-narrow">{t("projects.last_activity")}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((p) => (
-                  <tr key={p.id}>
-                    <td>
-                      <Link to={`/${p.full_path}`}>{p.full_path}</Link>
-                    </td>
-                    <td>
-                      <VisibilityBadge v={p.visibility} />
-                    </td>
-                    <td className="num" data-label={t("words.size")} title={t("projects.repository_size", { size: size(p.repository) })}>
-                      {size(p.total)}
-                    </td>
-                    <td className="num hide-narrow">{p.open_merge_requests}</td>
-                    <td className="num hide-narrow">{p.pipelines_30_days}</td>
-                    <td className="muted nowrap hide-narrow" title={moment(p.last_activity_at)}>
-                      {ago(p.last_activity_at)}
-                    </td>
-                    <td className="actions" style={{ textAlign: "right" }}>
-                      <RowActions
-                        name={p.full_path}
-                        items={[
-                          { label: t("projects.repack"), onSelect: () => void repack(p) },
-                          { label: t("nav:menu.settings"), to: `/${p.full_path}/-/settings` },
-                        ]}
-                      />
-                    </td>
+          {(list) =>
+            list.length === 0 ? (
+              <Empty>{found.projects ? t("projects.no_project", { term: found.projects }) : t("projects.none_projects")}</Empty>
+            ) : (
+              <table className="table small phone-rows">
+                <thead>
+                  <tr>
+                    <th>{t("words.project")}</th>
+                    <th>{t("common:create.visibility")}</th>
+                    <th className="num">{t("words.size")}</th>
+                    <th className="num hide-narrow">{t("projects.open_mrs")}</th>
+                    <th className="num hide-narrow">{t("projects.pipelines")}</th>
+                    <th className="hide-narrow">{t("projects.last_activity")}</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+                </thead>
+                <tbody>
+                  {list.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        <Link to={`/${p.full_path}`}>{p.full_path}</Link>
+                      </td>
+                      <td>
+                        <VisibilityBadge v={p.visibility} />
+                      </td>
+                      <td className="num" data-label={t("words.size")} title={t("projects.repository_size", { size: size(p.repository) })}>
+                        {size(p.total)}
+                      </td>
+                      <td className="num hide-narrow">{p.open_merge_requests}</td>
+                      <td className="num hide-narrow">{p.pipelines_30_days}</td>
+                      <td className="muted nowrap hide-narrow" title={moment(p.last_activity_at)}>
+                        {ago(p.last_activity_at)}
+                      </td>
+                      <td className="actions" style={{ textAlign: "right" }}>
+                        <RowActions
+                          name={p.full_path}
+                          items={[
+                            { label: t("projects.repack"), onSelect: () => void repack(p) },
+                            { label: t("nav:menu.settings"), to: `/${p.full_path}/-/settings` },
+                          ]}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )
+          }
         </Q>
       ) : (
         <Q q={groups}>
-          {(list) => (
-            <table className="table small phone-rows">
-              <thead>
-                <tr>
-                  <th>{t("words.group")}</th>
-                  <th>{t("common:create.visibility")}</th>
-                  <th className="num">{t("words.projects")}</th>
-                  <th className="num">{t("words.subgroups")}</th>
-                  <th className="num">{t("words.members")}</th>
-                  <th className="hide-narrow">{t("projects.created")}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((g) => (
-                  <tr key={g.id}>
-                    <td>
-                      <Link to={`/${g.full_path}`}>{g.full_path}</Link>
-                    </td>
-                    <td>
-                      <VisibilityBadge v={g.visibility} />
-                    </td>
-                    <td className="num" data-label={t("words.projects")}>
-                      {g.projects}
-                    </td>
-                    <td className="num" data-label={t("words.subgroups")}>
-                      {g.subgroups}
-                    </td>
-                    <td className="num" data-label={t("words.members")}>
-                      {g.members}
-                    </td>
-                    <td className="muted nowrap hide-narrow">{ago(g.created_at)}</td>
-                    <td className="actions" style={{ textAlign: "right" }}>
-                      <RowActions name={g.full_path} items={[{ label: t("nav:menu.settings"), to: `/${g.full_path}/-/settings` }]} />
-                    </td>
+          {(list) =>
+            list.length === 0 ? (
+              <Empty>{found.groups ? t("projects.no_group", { term: found.groups }) : t("projects.none_groups")}</Empty>
+            ) : (
+              <table className="table small phone-rows">
+                <thead>
+                  <tr>
+                    <th>{t("words.group")}</th>
+                    <th>{t("common:create.visibility")}</th>
+                    <th className="num">{t("words.projects")}</th>
+                    <th className="num">{t("words.subgroups")}</th>
+                    <th className="num">{t("words.members")}</th>
+                    <th className="hide-narrow">{t("projects.created")}</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+                </thead>
+                <tbody>
+                  {list.map((g) => (
+                    <tr key={g.id}>
+                      <td>
+                        <Link to={`/${g.full_path}`}>{g.full_path}</Link>
+                      </td>
+                      <td>
+                        <VisibilityBadge v={g.visibility} />
+                      </td>
+                      <td className="num" data-label={t("words.projects")}>
+                        {g.projects}
+                      </td>
+                      <td className="num" data-label={t("words.subgroups")}>
+                        {g.subgroups}
+                      </td>
+                      <td className="num" data-label={t("words.members")}>
+                        {g.members}
+                      </td>
+                      <td className="muted nowrap hide-narrow">{ago(g.created_at)}</td>
+                      <td className="actions" style={{ textAlign: "right" }}>
+                        <RowActions name={g.full_path} items={[{ label: t("nav:menu.settings"), to: `/${g.full_path}/-/settings` }]} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )
+          }
         </Q>
       )}
     </div>

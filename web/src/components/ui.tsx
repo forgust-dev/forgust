@@ -153,15 +153,21 @@ export function useLate(on: boolean) {
 }
 
 /** Loading / error / content in one place for queries. `hold`: something that comes in with it is
- *  still on its way. */
-export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; hold?: boolean; children: (d: T) => ReactNode }) {
+ *  still on its way. What stays on screen until the next answer comes (`keepPreviousData`) has the
+ *  page's line over it once that lasts. */
+export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined; isPlaceholderData?: boolean }; hold?: boolean; children: (d: T) => ReactNode }) {
   if (q.isLoading || hold) return <Spinner />;
   if (q.error) {
     if (q.error instanceof ApiError && q.error.status === 404) return <NotFound />;
     return <ErrorBox error={q.error} />;
   }
   if (q.data === undefined) return null;
-  return <>{children(q.data)}</>;
+  return (
+    <>
+      {q.isPlaceholderData && <Spinner page />}
+      {children(q.data)}
+    </>
+  );
 }
 
 export function NotFound() {
@@ -398,6 +404,17 @@ export function useDebounced<T>(v: T, ms: number) {
     return () => clearTimeout(t);
   }, [v, ms]);
   return d;
+}
+
+/**
+ * What the list on screen was asked for. Searched or filtered, a list stays until the next one comes
+ * (`keepPreviousData`); what the page says of it ("No issue matches “…”") goes with it, not ahead of it.
+ */
+export function useListed<T>(q: { isPlaceholderData: boolean }, asked: T): T {
+  const [listed, setListed] = useState(asked);
+  const now = q.isPlaceholderData ? listed : asked;
+  if (JSON.stringify(now) !== JSON.stringify(listed)) setListed(now);
+  return now;
 }
 
 export function CopyField({ value }: { value: string }) {
@@ -819,19 +836,27 @@ export function InternalToggle({ checked, onChange, grow }: { checked: boolean; 
 }
 
 /**
- * Previous / next for lists paged without a total: shown once there is more than
- * one page (`count` items on this page of `perPage`).
+ * Newer and Older under a list that comes page by page (`q` asks for `page`); nothing while it fits on
+ * one page (`count` items on this page of `perPage`). The page read stays until the next one is here
+ * (`keepPreviousData`), its buttons waiting; it then starts at its top.
  */
-export function Pager({ page, count, perPage, onPage, labels }: { page: number; count: number; perPage: number; onPage: (p: number) => void; labels?: [string, string] }) {
+export function Pager({ q, page, count, perPage, onPage, labels }: { q: { isPlaceholderData: boolean }; page: number; count: number; perPage: number; onPage: (p: number) => void; labels?: [string, string] }) {
   const { t } = useTranslation();
-  if (page === 1 && count < perPage) return null;
+  const shown = useListed(q, page);
+  const read = useRef(shown);
+  useLayoutEffect(() => {
+    if (read.current !== shown) window.scrollTo(0, 0);
+    read.current = shown;
+  }, [shown]);
+  if (shown === 1 && count < perPage) return null;
+  const waits = shown !== page;
   return (
     <div className="pager">
-      <button className="btn" disabled={page === 1} onClick={() => onPage(page - 1)}>
+      <button className="btn" disabled={waits || page === 1} onClick={() => onPage(page - 1)}>
         {labels?.[0] ?? t("pager.previous")}
       </button>
-      <span className="faint small">{t("pager.page", { page })}</span>
-      <button className="btn" disabled={count < perPage} onClick={() => onPage(page + 1)}>
+      <span className="faint small">{t("pager.page", { page: shown })}</span>
+      <button className="btn" disabled={waits || count < perPage} onClick={() => onPage(page + 1)}>
         {labels?.[1] ?? t("pager.next")}
       </button>
     </div>

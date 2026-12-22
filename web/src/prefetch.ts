@@ -1,4 +1,4 @@
-import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import i18next from "i18next";
 import { ApiError, api, qs, type S } from "./api/client";
@@ -32,7 +32,7 @@ const myProjectsQuery = (search: string) =>
 
 /** The projects the user is a member of, the latest active first (the dashboard and its
  *  filter, the palette, the sidebar's recent projects, your work's cards). */
-export const useMyProjects = (search = "", enabled = true) => useQuery({ ...myProjectsQuery(search), enabled });
+export const useMyProjects = (search = "", enabled = true) => useQuery({ ...myProjectsQuery(search), enabled, placeholderData: keepPreviousData });
 
 /** The projects the user starred and may still read, the latest starred first: first in the
  *  switcher and on the Projects page. A star given or taken back asks it again, as a project

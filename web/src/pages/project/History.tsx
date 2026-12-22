@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
 import { api, encPath, qs, refName, type S } from "../../api/client";
 import { ago, inLocale } from "../../words";
@@ -112,6 +112,7 @@ export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
     queryKey: ["commits", ctx.p.id, r.data?.commit, r.data?.path, page],
     queryFn: () => api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: r.data!.commit, path: r.data!.path, page, per_page: PER_PAGE })}`),
     enabled: !!r.data,
+    placeholderData: keepPreviousData,
   });
   return (
     <Q q={r}>
@@ -125,7 +126,7 @@ export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
             <CompareButton ctx={ctx} gitRef={res.ref} />
           </div>
           <Q q={q}>{(list) => (list.length === 0 ? <Empty>{t("commits.none")}</Empty> : <CommitList ctx={ctx} list={list} />)}</Q>
-          <Pager page={page} count={q.data?.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+          <Pager q={q} page={page} count={q.data?.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
         </div>
       )}
     </Q>

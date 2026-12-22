@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api, qs, type S } from "../../api/client";
 import { ago, day, moment } from "../../words";
-import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed, useSend } from "../../components/ui";
+import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed, useSend, useListed } from "../../components/ui";
 import { Select, Switch } from "../../components/controls";
 import { TemplatePicker } from "../../components/templates";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
@@ -56,8 +56,9 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
   const q = useQuery({
     queryKey: ["issues", ctx.p.id, state, label, milestone, term, page],
     queryFn: () => api.get<S["IssueList"]>(`/projects/${ctx.p.id}/issues${qs({ state, label, milestone, search: term, page, per_page: PER_PAGE })}`),
-    placeholderData: (prev) => prev,
+    placeholderData: keepPreviousData,
   });
+  const listed = useListed(q, { state, filtered: !!(term || label || milestone) });
   const labelTo = (l: S["Label"]) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`;
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed(t("title"));
@@ -108,16 +109,16 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
         {(d) =>
           d.issues.length === 0 ? (
             <Empty>
-              {search || label || milestone ? (
+              {listed.filtered ? (
                 t("none.match")
-              ) : state === "opened" ? (
+              ) : listed.state === "opened" ? (
                 user ? (
                   <Trans t={t} i18nKey="none.open_link" components={{ new: <Link to={`${ctx.web}/-/issues/new`} className="strong-link" /> }} />
                 ) : (
                   t("none.open")
                 )
               ) : (
-                t(state === "all" ? "none.all" : "none.closed")
+                t(listed.state === "all" ? "none.all" : "none.closed")
               )}
             </Empty>
           ) : (
@@ -165,7 +166,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
           )
         }
       </Q>
-      <Pager page={page} count={q.data?.issues.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+      <Pager q={q} page={page} count={q.data?.issues.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
     </div>
   );
 }

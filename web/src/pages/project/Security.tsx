@@ -6,7 +6,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, qs, refLink, type S } from "../../api/client";
 import { ago, listed, until } from "../../words";
-import { Empty, FilterTabs, ListHead, PathCode, Q, SearchField, useDebounced } from "../../components/ui";
+import { Empty, FilterTabs, ListHead, PathCode, Q, SearchField, useDebounced, useListed } from "../../components/ui";
 import { DecisionCard, useTriageDecision } from "./decisions";
 import { Select } from "../../components/controls";
 import { glideTo } from "../../shell/scroll";
@@ -165,6 +165,8 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
     // a filter keeps the list on screen until its own arrives: no spinner flashing in between
     placeholderData: keepPreviousData,
   });
+  const found = useListed(q, { state, filtered: !!(severity || kind || term) });
+  const all = found.state === "detected" && !found.filtered;
   const blockOf = useMemo(() => new Map(q.data?.blocks.flatMap((b) => b.findings.map((id) => [id, b.block]))), [q.data]);
   useEffect(() => {
     if (focus == null) return;
@@ -196,11 +198,11 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(s) =>
           // never scanned: nothing to count or filter, only how findings come
-          s.last_scan_pipeline_iid == null && s.findings.length === 0 && state === "detected" && !severity && !kind && !term ? (
+          s.last_scan_pipeline_iid == null && s.findings.length === 0 && all ? (
             <NoScanYet ctx={ctx} />
           ) : (
             <>
-              <Triage ctx={ctx} counts={s.counts} open={state === "detected" && !severity && !kind && !term ? s.findings : undefined} onOpen={openFinding} />
+              <Triage ctx={ctx} counts={s.counts} open={all ? s.findings : undefined} onOpen={openFinding} />
               <div className="sev-summary" role="group" aria-label={t("page.by_severity")}>
                 {SEVERITIES.filter((sv) => sv !== "unknown" || s.counts.unknown > 0).map((sv) => (
                   <button
@@ -240,9 +242,9 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
               </div>
               {s.findings.length === 0 ? (
                 <Empty>
-                  {state === "detected" ? (
+                  {found.state === "detected" ? (
                     <>
-                      <ShieldCheck size={16} className="ic-ok" /> {t(severity || kind || term ? "page.none_match" : "page.none_open")}
+                      <ShieldCheck size={16} className="ic-ok" /> {t(found.filtered ? "page.none_match" : "page.none_open")}
                     </>
                   ) : (
                     t("page.nothing")
