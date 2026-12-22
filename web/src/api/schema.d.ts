@@ -285,6 +285,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/openbao": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether OpenBao is set up and answers, and what it is used for. Asks it now. */
+        get: operations["status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/overview": {
         parameters: {
             query?: never;
@@ -10407,6 +10424,59 @@ export interface components {
              */
             year: number;
         };
+        OpenBaoConnection: {
+            /** @description Without a user or a password. */
+            address: string;
+            /** @description `approle` or `token`. */
+            auth: string;
+            /** @description Why it can't be used now. */
+            error?: string | null;
+            /**
+             * Format: int64
+             * @description How long it took to answer.
+             */
+            millis: number;
+            namespace: string;
+        };
+        /** @description Something OpenBao can be used for. */
+        OpenBaoPurpose: {
+            /** @description Why it does not work now (its key can't be used). */
+            error?: string | null;
+            kind: components["schemas"]["OpenBaoPurposeKind"];
+            on: boolean;
+            /** @description The transit key, the role or the folder it uses. */
+            uses?: string | null;
+        };
+        /** @enum {string} */
+        OpenBaoPurposeKind: "root_key" | "id_tokens" | "commits" | "job_secrets" | "admin_tokens" | "project_tokens";
+        OpenBaoRootKey: {
+            /** @description A newer key waits for every server to load it. */
+            loading: boolean;
+            /** @description What older keys sealed is being re-encrypted. */
+            resealing: boolean;
+            /**
+             * Format: date-time
+             * @description In use since.
+             */
+            since: string;
+            /** Format: int32 */
+            version: number;
+        };
+        OpenBaoStatus: {
+            connection?: components["schemas"]["OpenBaoConnection"] | null;
+            /**
+             * Format: int64
+             * @description Running jobs that hold temporary credentials.
+             */
+            jobs_holding: number;
+            /**
+             * Format: int64
+             * @description Ended jobs whose temporary credentials could not be revoked yet.
+             */
+            jobs_unrevoked: number;
+            root_key?: components["schemas"]["OpenBaoRootKey"] | null;
+            uses: components["schemas"]["OpenBaoPurpose"][];
+        };
         /** @description Which secrets can be references to OpenBao on this instance. */
         OpenBaoUse: {
             /** @description The tokens of the admin area (`openbao:mount/path#field`). */
@@ -13128,6 +13198,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenBaoStatus"];
+                };
             };
         };
     };

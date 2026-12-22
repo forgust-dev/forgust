@@ -1,6 +1,7 @@
 //! Forgust's data keys, wrapped by OpenBao (ADR-0033), and the re-encryption
 //! of what older ones sealed.
 
+use chrono::{DateTime, Utc};
 use sqlx::{PgExecutor, Postgres, QueryBuilder};
 
 use crate::Result;
@@ -18,6 +19,30 @@ pub async fn all(e: impl PgExecutor<'_>) -> Result<Vec<DataKey>> {
     sqlx::query_as!(DataKey, r#"SELECT version, wrapped, activated_at IS NOT NULL AS "active!" FROM data_keys ORDER BY version"#)
         .fetch_all(e)
         .await
+}
+
+/// The key in use, and the change of it that is going on.
+pub struct KeyStatus {
+    pub version: i32,
+    /// Its text, as OpenBao wrapped it.
+    pub wrapped: String,
+    pub since: DateTime<Utc>,
+    /// A newer key waits for every server process to load it.
+    pub loading: bool,
+    /// What older keys sealed is being re-encrypted.
+    pub resealing: bool,
+}
+
+pub async fn status(e: impl PgExecutor<'_>) -> Result<Option<KeyStatus>> {
+    sqlx::query_as!(
+        KeyStatus,
+        r#"SELECT version, wrapped, activated_at AS "since!",
+                  EXISTS (SELECT 1 FROM data_keys WHERE activated_at IS NULL) AS "loading!",
+                  resealed_at IS NULL AS "resealing!"
+           FROM data_keys WHERE activated_at IS NOT NULL ORDER BY version DESC LIMIT 1"#
+    )
+    .fetch_optional(e)
+    .await
 }
 
 /// The first key, in use at once; false when there is one already.

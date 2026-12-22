@@ -295,6 +295,16 @@ impl OpenBao {
         self.token(None).await.map(|_| ())
     }
 
+    /// Whether OpenBao answers and takes Forgust's token now.
+    pub async fn check(&self) -> BaoResult<()> {
+        let token = self.token(None).await?;
+        match self.api.send(Method::GET, "auth/token/lookup-self", None, Some(&token)).await {
+            // revoked, or its policies don't let it look: a new sign-in tells
+            Err(BaoError::Refused(403, _)) if self.cfg.auth != "token" => self.token(Some(&token)).await.map(|_| ()),
+            r => r.map(|_| ()),
+        }
+    }
+
     /// A request as Forgust; one refused is tried once more with a new sign-in
     /// (the token may have been revoked).
     async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> BaoResult<Value> {

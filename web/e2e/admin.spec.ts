@@ -221,3 +221,32 @@ test("admin: a settings page's sections", async ({ page }) => {
   await reviews.getByLabel("Comments per review").fill("7");
   await expect(reviews.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 });
+
+test("admin: OpenBao, not set up, then with a key it can't use", async ({ page }) => {
+  let answer: object = { connection: null, uses: [], root_key: null, jobs_holding: 0, jobs_unrevoked: 0 };
+  await page.route("**/api/v1/admin/openbao", (route) => route.fulfill({ json: answer }));
+  await page.goto("/admin");
+  await adminNav(page, "OpenBao");
+  await expect(page.getByRole("heading", { name: "OpenBao is not set up" })).toBeVisible();
+
+  answer = {
+    connection: { address: "https://bao.example.com:8200", namespace: "", auth: "approle", error: null, millis: 3 },
+    uses: [
+      { kind: "root_key", on: true, uses: "forgust", error: null },
+      { kind: "id_tokens", on: true, uses: "forgust-ci", error: "OpenBao refused (403): permission denied" },
+      { kind: "commits", on: false, uses: null, error: null },
+    ],
+    root_key: { version: 2, since: "2026-12-01T10:00:00Z", loading: false, resealing: true },
+    jobs_holding: 1,
+    jobs_unrevoked: 0,
+  };
+  await page.reload();
+  await expect(page.getByText("https://bao.example.com:8200")).toBeVisible();
+  const use = (name: string) => page.locator(".openbao-use", { has: page.locator("strong", { hasText: name }) });
+  await expect(use("Root key").locator(".state")).toHaveText("On");
+  await expect(use("CI ID tokens").locator(".state")).toHaveText("Failing");
+  await expect(use("CI ID tokens")).toContainText("permission denied");
+  await expect(use("Signed commits").locator(".state")).toHaveText("Off");
+  await expect(page.getByText("Re-encrypting stored secrets")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

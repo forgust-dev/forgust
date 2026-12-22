@@ -755,6 +755,8 @@ async fn temporary_credentials_end_with_the_job(pool: sqlx::PgPool) {
         sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)").bind(&user).fetch_one(db).await.unwrap()
     };
     assert!(exists().await);
+    let admin = srv.user("root", true).await;
+    assert_eq!(admin.ok_get("/api/v1/admin/openbao").await["jobs_holding"], 1);
     job.complete(&srv, &[], common::scripted_runner::Outcome::Success).await;
     eventually("the account to be gone", Duration::from_secs(20), || async { (!exists().await).then_some(()) }).await;
     eventually("the session to be forgotten", Duration::from_secs(20), || async {
@@ -762,6 +764,40 @@ async fn temporary_credentials_end_with_the_job(pool: sqlx::PgPool) {
         (n == 0).then_some(())
     })
     .await;
+}
+
+/// The admin area says what OpenBao is used for and whether it answers, and no secret.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn openbao_in_the_admin_area(pool: sqlx::PgPool) {
+    let Some(bao) = Bao::start().await else { return };
+    let srv = TestServer::start_with(pool, |c| bao.config(c)).await;
+    let (admin, other) = (srv.user("root", true).await, srv.user("alice", false).await);
+    let at = "/api/v1/admin/openbao";
+    assert!([403, 404].contains(&other.get(at).await.0));
+
+    let of = |s: &Value, kind: &str| s["uses"].as_array().unwrap().iter().find(|u| u["kind"] == kind).unwrap().clone();
+    let s = admin.ok_get(at).await;
+    assert_eq!(s["connection"]["error"], Value::Null, "{s}");
+    assert_eq!(s["root_key"]["version"], 1);
+    assert_eq!((&s["root_key"]["loading"], &s["root_key"]["resealing"]), (&json!(false), &json!(false)));
+    for kind in ["root_key", "id_tokens"] {
+        let u = of(&s, kind);
+        assert!(u["on"] == true && u["error"].is_null(), "{u}");
+    }
+    assert_eq!(of(&s, "admin_tokens")["on"], false);
+    let secret_id = std::fs::read_to_string(bao.secret_id.path()).unwrap();
+    let wrapped: String = sqlx::query_scalar("SELECT wrapped FROM data_keys").fetch_one(&srv.state.db).await.unwrap();
+    for hidden in [secret_id.trim(), wrapped.as_str(), srv.state.openbao.as_ref().unwrap().config().role_id.as_str()] {
+        assert!(!s.to_string().contains(hidden));
+    }
+
+    // a key it may no longer use: that use alone fails
+    bao.call("PUT", &format!("sys/policies/acl/forgust-{}", bao.id), json!({ "policy": "path \"none\" { capabilities = [\"read\"] }" }))
+        .await;
+    let s = admin.ok_get(at).await;
+    assert_eq!(s["connection"]["error"], Value::Null, "{s}");
+    assert!(of(&s, "root_key")["error"].as_str().unwrap().contains("403"), "{s}");
+    assert!(of(&s, "id_tokens")["error"].as_str().unwrap().contains("403"), "{s}");
 }
 
 /// Tokens in settings can be references: the admin area's under one folder

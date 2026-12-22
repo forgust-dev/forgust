@@ -490,6 +490,26 @@
         }
       }
     },
+    "/api/v1/admin/openbao": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whether OpenBao is set up and answers, and what it is used for. Asks it now.",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenBaoStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/overview": {
       "get": {
         "tags": [
@@ -22455,6 +22475,158 @@
             "type": "integer",
             "format": "int64",
             "description": "90 days to a year."
+          }
+        }
+      },
+      "OpenBaoConnection": {
+        "type": "object",
+        "required": [
+          "address",
+          "namespace",
+          "auth",
+          "millis"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Without a user or a password."
+          },
+          "auth": {
+            "type": "string",
+            "description": "`approle` or `token`."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it can't be used now."
+          },
+          "millis": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long it took to answer.",
+            "minimum": 0
+          },
+          "namespace": {
+            "type": "string"
+          }
+        }
+      },
+      "OpenBaoPurpose": {
+        "type": "object",
+        "description": "Something OpenBao can be used for.",
+        "required": [
+          "kind",
+          "on"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it does not work now (its key can't be used)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OpenBaoPurposeKind"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "uses": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The transit key, the role or the folder it uses."
+          }
+        }
+      },
+      "OpenBaoPurposeKind": {
+        "type": "string",
+        "enum": [
+          "root_key",
+          "id_tokens",
+          "commits",
+          "job_secrets",
+          "admin_tokens",
+          "project_tokens"
+        ]
+      },
+      "OpenBaoRootKey": {
+        "type": "object",
+        "required": [
+          "version",
+          "since",
+          "loading",
+          "resealing"
+        ],
+        "properties": {
+          "loading": {
+            "type": "boolean",
+            "description": "A newer key waits for every server to load it."
+          },
+          "resealing": {
+            "type": "boolean",
+            "description": "What older keys sealed is being re-encrypted."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "In use since."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "OpenBaoStatus": {
+        "type": "object",
+        "required": [
+          "uses",
+          "jobs_holding",
+          "jobs_unrevoked"
+        ],
+        "properties": {
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenBaoConnection",
+                "description": "Absent: the configuration has no `[openbao]`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobs_holding": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Running jobs that hold temporary credentials."
+          },
+          "jobs_unrevoked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ended jobs whose temporary credentials could not be revoked yet."
+          },
+          "root_key": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpenBaoRootKey",
+                "description": "The key stored secrets are sealed with, when OpenBao wraps it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenBaoPurpose"
+            }
           }
         }
       },

@@ -72,3 +72,22 @@ pub async fn delete(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
     sqlx::query!("DELETE FROM ci_job_leases WHERE id = $1", id).execute(e).await?;
     Ok(())
 }
+
+pub struct LeaseCounts {
+    /// Running jobs that hold temporary credentials.
+    pub held: i64,
+    /// Jobs that ended minutes ago (or are gone) and whose credentials are not revoked yet.
+    pub unrevoked: i64,
+}
+
+pub async fn counts(e: impl PgExecutor<'_>) -> Result<LeaseCounts> {
+    sqlx::query_as!(
+        LeaseCounts,
+        r#"SELECT count(DISTINCT l.build_id) FILTER (WHERE b.status IN ('running', 'canceling')) AS "held!",
+                  count(DISTINCT l.build_id) FILTER (WHERE l.ends_at > now()
+                      AND (b.id IS NULL OR (b.status NOT IN ('running', 'canceling') AND b.finished_at < now() - interval '2 minutes'))) AS "unrevoked!"
+           FROM ci_job_leases l LEFT JOIN ci_builds b ON b.id = l.build_id"#
+    )
+    .fetch_one(e)
+    .await
+}
