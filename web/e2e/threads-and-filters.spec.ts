@@ -83,6 +83,13 @@ test("the merge request list filters by label and by milestone", async ({ page }
     await rows.filter({ hasText: "Pay with a gift card" }).locator(".label-chip", { hasText: "payments" }).click();
     await expect(page).toHaveURL(/label=payments/);
     await expect(rows).toHaveCount(1);
+    // so is its state: a reload keeps the tab
+    const all = page.getByRole("navigation", { name: "State" }).getByRole("button", { name: /^All/ });
+    await all.click();
+    await expect(page).toHaveURL(/label=payments.*state=all/);
+    await page.reload();
+    await expect(all).toHaveAttribute("aria-pressed", "true");
+    await expect(rows).toHaveCount(1);
   } finally {
     await remove();
   }

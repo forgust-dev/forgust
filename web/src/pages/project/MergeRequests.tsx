@@ -42,13 +42,15 @@ import { useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners,
 import { usePageTitle } from "../../shell/title";
 import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
 
+type Listed = "opened" | "merged" | "closed" | "all";
+
 export function MergeRequestList({ ctx }: { ctx: Ctx }) {
-  const [state, setState] = useState<"opened" | "merged" | "closed" | "all">("opened");
   const [search, setSearch] = useState("");
   // a request once typing pauses, not per key
   const term = useDebounced(search, 250);
-  // the label and the milestone are in the address, as the issues'
+  // the state, the label and the milestone are in the address, as the issues'
   const [params, setParams] = useSearchParams();
+  const state = (params.get("state") as Listed) || "opened";
   const label = params.get("label") ?? "";
   const milestone = params.get("milestone") ?? "";
   const set = (k: string, v: string) => {
@@ -86,7 +88,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         <FilterTabs
           label="State"
           value={state}
-          onChange={setState}
+          onChange={(v) => set("state", v === "opened" ? "" : v)}
           options={[
             { value: "opened", label: "Open", count: c?.opened },
             { value: "merged", label: "Merged", count: c?.merged },
