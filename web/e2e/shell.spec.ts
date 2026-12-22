@@ -249,7 +249,8 @@ test("a branch you push offers its merge request, on one line", async ({ page })
   await line.getByRole("button", { name: "Dismiss" }).click();
   await expect(line).toHaveCount(0);
   await page.goto(P);
-  await expect(page.getByRole("heading", { name: "Shop", level: 1 })).toBeVisible();
+  // the project's title: its README has one of the same name
+  await expect(page.locator(".repo-head h1")).toHaveText("Shop");
   await expect(line).toHaveCount(0);
   await push("pushed-again.txt");
   await expect(line).toBeVisible();
