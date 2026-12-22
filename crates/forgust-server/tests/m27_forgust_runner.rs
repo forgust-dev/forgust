@@ -1384,3 +1384,95 @@ jobs:
 
     runner.stop().await;
 }
+
+/// A job whose log waits on the database holds back neither the other jobs'
+/// logs nor the jobs to hand out, even once it has ended; its own is whole, in
+/// order, once it's written, and its end comes after.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_log_slow_to_store_holds_back_no_other_job(pool: sqlx::PgPool) {
+    use common::scripted_runner::{Outcome, instance_runner, job_settled};
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", true).await;
+    let mut runner = instance_runner(&srv, &owner, &[], true).await;
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  t: { checkout: false, steps: [{ run: echo }] }\n";
+    let mut projects = vec![];
+    for name in ["slow", "other"] {
+        projects.push(owner.ok_post("/api/v1/projects", json!({ "name": name })).await["id"].as_i64().unwrap());
+    }
+    let push = async |name: &str| {
+        let work = srv.work_dir(name);
+        must(git(&work, &["init", "-q", "-b", "main"]).await);
+        commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+        must(git(&work, &["push", "-q", &srv.http_url("alice", &format!("alice/{name}")), "main"]).await);
+    };
+
+    push("slow").await;
+    let slow = runner.next().await;
+    let slow_id = slow.job.id.0;
+    let size = async |id: i64| -> i64 {
+        sqlx::query_scalar("SELECT trace_size FROM ci_builds WHERE id = $1").bind(id).fetch_one(&srv.state.db).await.unwrap()
+    };
+    slow.line("started");
+    let started = eventually("its first line", Duration::from_secs(10), || async { Some(size(slow_id).await).filter(|s| *s > 0) }).await;
+    // nothing is written to the job while this holds it
+    let mut lock = srv.state.db.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM ci_builds WHERE id = $1 FOR UPDATE").bind(slow_id).execute(&mut *lock).await.unwrap();
+    let line = |n: usize| format!("line {n} {}", "x".repeat(1000));
+    for n in 0..500 {
+        slow.line(&line(n));
+    }
+
+    slow.finish(Outcome::Success);
+
+    // meanwhile another is given to the runner, logs and ends
+    push("other").await;
+    let other = runner.next().await;
+    let other_id = other.job.id.0;
+    other.line("the other job's line");
+    other.finish(Outcome::Success);
+    tokio::time::timeout(Duration::from_secs(20), job_settled(&srv, other_id)).await.unwrap();
+    assert!(size(other_id).await > 0);
+    assert_eq!(size(slow_id).await, started);
+
+    lock.rollback().await.unwrap();
+    job_settled(&srv, slow_id).await;
+    let trace = owner.ok_get(&format!("/api/v1/projects/{}/jobs/{slow_id}/trace", projects[0])).await;
+    let log = plain_log(trace["content"].as_str().unwrap());
+    let want: Vec<String> = (0..500).map(line).collect();
+    assert_eq!(log.lines().filter(|l| l.starts_with("line ")).collect::<Vec<_>>(), want);
+    runner.stop().await;
+}
+
+/// What a runner sends again of a log is passed over, whatever part of it
+/// the server has; a gap is refused.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_log_sent_again_is_written_once(pool: sqlx::PgPool) {
+    use forgust_db::ci::Append;
+    use forgust_server::ci::trace::append;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, project, executor, stop, runner, _dir) = paused_job(&srv, &owner).await;
+    let b = the_build(&srv).await;
+    let start = b.trace_size;
+    // (where from the start, what, the size after)
+    for (at, data, size) in [
+        (0, "abc", 3),
+        // sent again, with more, without, in part
+        (0, "abcdef", 6),
+        (0, "abcdef", 6),
+        (2, "cd", 6),
+        // a piece is missing
+        (7, "h", 6),
+        (6, "g\n", 8),
+    ] {
+        let r = append(&srv.state, b.id, start + at, data.as_bytes(), |_| true).await.unwrap().unwrap().0;
+        let (Append::Ok(got) | Append::RangeMismatch(got)) = r;
+        assert_eq!(got - start, size, "{data} at {at}");
+    }
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", b.id)).await;
+    assert!(trace["content"].as_str().unwrap().ends_with("abcdefg\n"), "{trace}");
+
+    executor.release.notify_one();
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap();
+}

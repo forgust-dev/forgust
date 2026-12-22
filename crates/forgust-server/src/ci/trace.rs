@@ -219,8 +219,11 @@ pub fn over_cap(state: &AppState, offset: u64, len: usize) -> bool {
 }
 
 /// Append `data` at `offset` to a job's log, under its row lock, if `keep`
-/// accepts the locked job; listeners hear the new size. `None`: the job is
-/// gone or `keep` refused it. Gives the job's status too.
+/// accepts the locked job; listeners hear the new size. What the log has
+/// already is passed over: a runner that comes back sends again from the size
+/// it was told, while what its last connection received may still be being
+/// written. `None`: the job is gone or `keep` refused it. Gives the job's
+/// status too.
 pub async fn append(
     state: &AppState,
     job_id: i64,
@@ -233,6 +236,12 @@ pub async fn append(
     if !keep(&locked) {
         return Ok(None);
     }
+    let known = usize::try_from(locked.trace_size.saturating_sub(offset)).unwrap_or(0);
+    let (offset, data) = match data.get(known..) {
+        Some(new) if known > 0 && !new.is_empty() => (locked.trace_size, new),
+        // all of it new, or nothing (the offset then says so)
+        _ => (offset, data),
+    };
     let r = forgust_db::ci::append_trace(&mut tx, &locked, offset, data).await?;
     tx.commit().await?;
     if let forgust_db::ci::Append::Ok(size) = r {

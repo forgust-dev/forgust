@@ -14,24 +14,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use ed25519_dalek::{Signature, VerifyingKey};
-use forgust_db::ci::{Append, Build, Registration, Runner};
+use forgust_db::ci::{Build, Registration, Runner};
 use forgust_runner_protocol::auth::{KeyAlg, NONCE_LEN, challenge_payload};
 use forgust_runner_protocol::job::JobId;
-use forgust_runner_protocol::message::{
-    FailureReason, Finished, LogAck, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome,
-};
+use forgust_runner_protocol::message::{FailureReason, Finished, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome};
 use forgust_runner_protocol::register::{RegisterError, RegisterRequest, RegisterResponse};
 use forgust_runner_protocol::{PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
 use tokio::sync::mpsc;
 
 use crate::auth::ClientIp;
-use crate::ci::{pipeline, trace, workflows};
+use crate::ci::runner_logs::Logs;
+use crate::ci::{pipeline, workflows};
 use crate::crypto;
 use crate::events::Event;
 use crate::state::AppState;
@@ -229,6 +229,8 @@ struct Session {
     check_cancels: bool,
     /// The host's caches as last recorded: written again only when they change.
     cache: Option<forgust_runner_protocol::message::CacheUsage>,
+    /// Its jobs' logs, being written.
+    logs: Logs,
 }
 
 /// A count from the runner, as the database stores it.
@@ -259,6 +261,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
         }
     };
 
+    let (logs, mut log_answers) = Logs::new(state.clone(), runner);
     let mut s = Session {
         state: state.clone(),
         runner,
@@ -269,6 +272,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
         look: true,
         check_cancels: true,
         cache: None,
+        logs,
     };
     let mut wake = state.events.subscribe();
     let mut tick = tokio::time::interval(TICK);
@@ -305,10 +309,18 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
                             vec![]
                         }
                     },
-                    Some(Ok(Message::Binary(data))) => s.log_frame(&data).await.into_iter().collect(),
+                    Some(Ok(Message::Binary(data))) => {
+                        s.log_frame(data).await;
+                        vec![]
+                    }
                     Some(Ok(_)) => vec![],
                 };
                 if send_all(&mut socket, replies).await.is_err() {
+                    break "send failed";
+                }
+            }
+            Some(m) = log_answers.recv() => {
+                if send(&mut socket, &m).await.is_err() {
                     break "send failed";
                 }
             }
@@ -457,7 +469,7 @@ impl Session {
 
     /// Whether `job` is one this runner holds.
     async fn holds(&self, job: JobId) -> Option<Build> {
-        forgust_db::ci::build(&self.state.db, job.0).await.ok().flatten().filter(|b| b.runner_id == Some(self.runner))
+        holds(&self.state, self.runner, job).await
     }
 
     /// A control message after the handshake; returns the answers.
@@ -566,10 +578,19 @@ impl Session {
                 vec![]
             }
             RunnerMsg::Finished(f) => {
-                let job = f.job;
-                self.finished(f).await;
-                // also for a job that isn't (or no longer) this runner's: it can drop it
-                vec![ServerMsg::Recorded { job }]
+                // taken back before: it may be given to this runner again, a
+                // run this end isn't of
+                if self.revoked.remove(&f.job.0) {
+                    self.look = true;
+                    return vec![ServerMsg::Recorded { job: f.job }];
+                }
+                // its slot comes back with the runner's `Capacity`, not here: the
+                // runner may hold it a while longer (removing the job's environment)
+                self.offered.remove(&f.job.0);
+                self.cancels.remove(&f.job.0);
+                // answered once it's recorded, after its log
+                self.logs.end(f);
+                vec![]
             }
             RunnerMsg::Hello(_) | RunnerMsg::Authenticate { .. } => {
                 tracing::debug!(runner = self.runner, "handshake message after the handshake: ignored");
@@ -600,73 +621,13 @@ impl Session {
         ServerMsg::Resumed { jobs: out }
     }
 
-    async fn finished(&mut self, f: Finished) {
-        if self.revoked.remove(&f.job.0) {
-            self.look = true;
+    /// A binary frame: a piece of a job's log, written apart from this loop.
+    async fn log_frame(&mut self, bytes: Bytes) {
+        match frame::decode(&bytes) {
+            Ok(f) if self.revoked.contains(&f.job.0) => {}
+            Ok(f) => self.logs.write(f.job.0, f.offset, bytes.slice_ref(f.data)).await,
+            Err(e) => tracing::debug!(runner = self.runner, error = %e, "ignoring a binary frame"),
         }
-        // its slot comes back with the runner's `Capacity`, not here: the
-        // runner may hold it a while longer (removing the job's environment)
-        let Some(b) = self.holds(f.job).await else {
-            tracing::debug!(runner = self.runner, job = f.job.0, "finished: not a job of this runner");
-            return;
-        };
-        self.offered.remove(&b.id);
-        self.cancels.remove(&b.id);
-        if f.log_offset > b.trace_size.max(0) as u64 {
-            tracing::warn!(job = b.id, have = b.trace_size, sent = f.log_offset, "job finished with part of its log missing");
-        }
-        // before its end is recorded: the jobs that need it are handed out then
-        if !f.outputs.is_empty()
-            && let Err(e) = forgust_db::ci::set_build_outputs(&self.state.db, b.id, &crate::ci::workflows::bounded_outputs(f.outputs)).await
-        {
-            tracing::warn!(job = b.id, error = %e, "job outputs not kept");
-        }
-        let reason = |r: FailureReason| serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned));
-        let (status, why) = match f.outcome {
-            Outcome::Success => ("success", None),
-            Outcome::Failed => ("failed", reason(f.failure_reason.unwrap_or(FailureReason::ScriptFailure))),
-            // canceled on the server's request ends canceled (finish_job); otherwise the runner stopped it
-            Outcome::Canceled => ("failed", Some("runner_interrupted".to_owned())),
-        };
-        match pipeline::finish_job(&self.state, b.id, status, why.as_deref(), f.exit_code).await {
-            Ok(s) => tracing::info!(runner = self.runner, job = b.id, status = %s, "job finished"),
-            // not acknowledged would be better, but the stale-job sweep ends it if this keeps failing
-            Err(e) => tracing::warn!(job = b.id, error = %e, "job end not recorded"),
-        }
-    }
-
-    /// A binary frame: a piece of a job's log. Returns the ack.
-    async fn log_frame(&mut self, data: &[u8]) -> Option<ServerMsg> {
-        let frame = match frame::decode(data) {
-            Ok(f) => f,
-            Err(e) => {
-                tracing::debug!(runner = self.runner, error = %e, "ignoring a binary frame");
-                return None;
-            }
-        };
-        let id = frame.job.0;
-        // the cap holds whoever writes
-        if trace::over_cap(&self.state, frame.offset, frame.data.len()) {
-            if self.holds(frame.job).await.is_some() {
-                if let Err(e) = pipeline::finish_job(&self.state, id, "failed", Some("trace_size_exceeded"), None).await {
-                    tracing::warn!(job = id, error = %e, "job over its log limit not failed");
-                }
-                return Some(ServerMsg::Cancel { job: frame.job });
-            }
-            return None;
-        }
-        let runner = self.runner;
-        let keep = |b: &Build| b.runner_id == Some(runner) && pipeline::holds_runner(&b.status);
-        let size = match trace::append(&self.state, id, frame.offset as i64, frame.data, keep).await {
-            // a gap or a resend: the runner continues from what we have
-            Ok(Some((Append::Ok(size) | Append::RangeMismatch(size), _))) => size,
-            Ok(None) => return None,
-            Err(e) => {
-                tracing::warn!(job = id, error = %e, "log frame not stored");
-                return None;
-            }
-        };
-        Some(ServerMsg::LogAck { acks: vec![LogAck { job: frame.job, offset: size.max(0) as u64 }] })
     }
 
     /// Every tick: assignments never answered, and cancels to send (when a
@@ -692,6 +653,40 @@ impl Session {
             Err(e) => tracing::warn!(runner = self.runner, error = %e, "cancels not looked up"),
         }
         out
+    }
+}
+
+/// Whether `job` is one `runner` holds.
+pub(super) async fn holds(state: &AppState, runner: i64, job: JobId) -> Option<Build> {
+    forgust_db::ci::build(&state.db, job.0).await.ok().flatten().filter(|b| b.runner_id == Some(runner))
+}
+
+/// Record the end of a job of `runner`, its log stored.
+pub(super) async fn finished(state: &AppState, runner: i64, f: Finished) {
+    let Some(b) = holds(state, runner, f.job).await else {
+        tracing::debug!(runner, job = f.job.0, "finished: not a job of this runner");
+        return;
+    };
+    if f.log_offset > b.trace_size.max(0) as u64 {
+        tracing::warn!(job = b.id, have = b.trace_size, sent = f.log_offset, "job finished with part of its log missing");
+    }
+    // before its end is recorded: the jobs that need it are handed out then
+    if !f.outputs.is_empty()
+        && let Err(e) = forgust_db::ci::set_build_outputs(&state.db, b.id, &crate::ci::workflows::bounded_outputs(f.outputs)).await
+    {
+        tracing::warn!(job = b.id, error = %e, "job outputs not kept");
+    }
+    let reason = |r: FailureReason| serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned));
+    let (status, why) = match f.outcome {
+        Outcome::Success => ("success", None),
+        Outcome::Failed => ("failed", reason(f.failure_reason.unwrap_or(FailureReason::ScriptFailure))),
+        // canceled on the server's request ends canceled (finish_job); otherwise the runner stopped it
+        Outcome::Canceled => ("failed", Some("runner_interrupted".to_owned())),
+    };
+    match pipeline::finish_job(state, b.id, status, why.as_deref(), f.exit_code).await {
+        Ok(s) => tracing::info!(runner, job = b.id, status = %s, "job finished"),
+        // not acknowledged would be better, but the stale-job sweep ends it if this keeps failing
+        Err(e) => tracing::warn!(job = b.id, error = %e, "job end not recorded"),
     }
 }
 
