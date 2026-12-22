@@ -367,7 +367,9 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   });
   const runsOf = (s: S["ScheduleDto"]) => [...(recent[ids.indexOf(s.id)]?.data ?? [])].reverse();
   const remove = async (id: number) => {
-    if (!(await confirm({ title: "Delete this schedule?", body: "Its pipelines stop being started; those it started stay.", action: "Delete schedule", danger: true }))) return;
+    const name = q.data?.find((s) => s.id === id)?.description;
+    const title = name ? `Delete the schedule “${name}”?` : "Delete the schedule?";
+    if (!(await confirm({ title, body: "Its pipelines stop being started; those it started stay.", action: "Delete schedule", danger: true }))) return;
     try {
       await api.del(`${base}/${id}`);
       qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });

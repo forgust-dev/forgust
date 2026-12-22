@@ -383,6 +383,9 @@ test("Install: a package added by hand", async ({ page }) => {
     "Not verified: waiting for crates.io's answer. Shown on the word of the project's maintainers.",
   );
   await install.getByRole("button", { name: "Remove cargo add tool-util from the card" }).click();
+  // whatever leaves a list asks first
+  await expect(page.getByRole("alertdialog")).toContainText("Remove the package tool-util?");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove package", exact: true }).click();
   await expect(install.locator("code")).toHaveCount(0);
   await remove();
 });

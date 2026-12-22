@@ -17,7 +17,10 @@ test("revoke and delete a personal access token", async ({ page }) => {
   const inactive = page.locator("section").filter({ has: page.getByRole("heading", { name: "Inactive", exact: true }) });
   const revoked = inactive.locator(".item").filter({ hasText: name });
   await expect(revoked).toContainText("Moves to the archive");
-  await revoked.getByRole("button", { name: "Delete now", exact: true }).click();
+  // a trash, its tip saying it goes before the archive; asked first too
+  await expect(revoked.getByRole("button", { name: `Delete ${name}`, exact: true })).toHaveAttribute("title", "Delete now");
+  await revoked.getByRole("button", { name: `Delete ${name}`, exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete token", exact: true }).click();
   await expect(row).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Personal access tokens" })).toBeVisible();

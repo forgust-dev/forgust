@@ -268,7 +268,13 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
     }
   };
   const remove = async (r: S["RunnerDto"]) => {
-    const ok = await confirm({ title: `Delete runner #${r.id}?`, body: "Machines using it stop getting jobs.", action: "Delete runner", danger: true });
+    const name = runnerName(r);
+    const ok = await confirm({
+      title: name ? `Delete the runner “${name}” (#${r.id})?` : `Delete the runner #${r.id}?`,
+      body: "Machines using it stop getting jobs.",
+      action: "Delete runner",
+      danger: true,
+    });
     if (!ok) return;
     try {
       await api.del(`/runners/${r.id}`);
@@ -595,10 +601,10 @@ export function RunnersPanel({
                             {r.paused ? "Resume" : "Pause"}
                           </button>
                         )}
-                        <button className="icon-btn" aria-label={`Edit runner ${r.id}`} onClick={() => setEditing(r)}>
+                        <button className="icon-btn" title="Edit" aria-label={`Edit runner ${r.id}`} onClick={() => setEditing(r)}>
                           <Pencil size={15} />
                         </button>
-                        <button className="icon-btn" aria-label={`Delete runner ${r.id}`} onClick={() => remove(r)}>
+                        <button className="icon-btn" title="Delete" aria-label={`Delete runner ${r.id}`} onClick={() => remove(r)}>
                           <Trash2 size={15} />
                         </button>
                       </div>

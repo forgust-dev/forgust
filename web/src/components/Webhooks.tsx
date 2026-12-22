@@ -5,6 +5,7 @@ import { AS_TYPED, ErrorBox, Field, levelName, PasswordInput, Q, StateBadge } fr
 import { Select } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
+import { useConfirm } from "../shell/dialog";
 import { CircleCheck, CircleX, Clock } from "lucide-react";
 
 const EVENTS = ["push", "merge_request", "issue", "confidential_issue", "note", "confidential_note", "release", "pipeline", "build"];
@@ -35,6 +36,7 @@ const EVENT_WORDS: Record<string, string> = {
 /** Webhooks of a project (`/projects/:id`) or group (`/groups/:id`). */
 export function Webhooks({ base, title, description }: { base: string; title: string; description: ReactNode }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["hooks", base];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["Webhook"][]>(`${base}/hooks`) });
   const [url, setUrl] = useState("");
@@ -131,7 +133,18 @@ export function Webhooks({ base, title, description }: { base: string; title: st
                       <button className="btn small" onClick={() => setOpen(open === h.id ? null : h.id)}>
                         Deliveries
                       </button>
-                      <button className="btn small danger" onClick={() => del.mutate(h.id)}>
+                      <button
+                        className="btn small danger"
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: `Remove the webhook ${h.url}?`,
+                            body: "Nothing is sent there any more, and the list of its deliveries goes with it.",
+                            action: "Remove webhook",
+                            danger: true,
+                          });
+                          if (ok) del.mutate(h.id);
+                        }}
+                      >
                         Remove
                       </button>
                     </div>
@@ -197,6 +210,7 @@ function Deliveries({ base, id }: { base: string; id: number }) {
 /** Approval rules: N approvals from users with at least a role. */
 export function ApprovalRules({ projectId }: { projectId: number }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["rules", projectId];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["ApprovalRule"][]>(`/projects/${projectId}/approval_rules`) });
   const [name, setName] = useState("Maintainers");
@@ -267,7 +281,18 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
                   <span className="small muted">
                     {r.approvals_required} approval{r.approvals_required === 1 ? "" : "s"} from {levelName(names[r.min_access_level] ?? "maintainer")}s and above
                   </span>
-                  <button className="btn small danger" onClick={() => del.mutate(r.id)}>
+                  <button
+                    className="btn small danger"
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Remove the approval rule “${r.name}”?`,
+                        body: `Merge requests no longer wait for its ${r.approvals_required} approval${r.approvals_required === 1 ? "" : "s"}.`,
+                        action: "Remove rule",
+                        danger: true,
+                      });
+                      if (ok) del.mutate(r.id);
+                    }}
+                  >
                     Remove
                   </button>
                 </div>

@@ -33,10 +33,14 @@ test("an image pushed over the registry API shows and its tag can be deleted", a
   await page.goto(`${P}/-/container_registry`);
   await expect(page.getByText("Push an image")).toBeVisible();
   const image = page.getByRole("region", { name: new RegExp(`Image .*/${name}$`) });
-  await image.getByRole("button", { name: new RegExp(`/${name}$`) }).click();
+  // its name opens its tags (its trash, "Delete image …", is named after it too)
+  await image.getByRole("button", { name: new RegExp(`^\\S*/${name}$`) }).click();
   const row = image.locator(".item", { hasText: tag });
   await expect(row).toBeVisible();
-  await row.getByRole("button", { name: "Delete" }).click();
+  await row.getByRole("button", { name: `Delete tag ${tag}`, exact: true }).click();
+  // whatever leaves a list asks first, saying what goes
+  await expect(page.getByRole("alertdialog")).toContainText(`Delete the tag ${tag}?`);
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete tag", exact: true }).click();
   await expect(image.locator(".item", { hasText: tag })).toHaveCount(0);
   const gone = await request.get(`/v2/${name}/manifests/${tag}`, { headers: bearer });
   expect(gone.status()).toBe(404);

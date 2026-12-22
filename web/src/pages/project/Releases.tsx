@@ -37,7 +37,7 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
   const confirm = useConfirm();
   const page = `${ctx.web}/-/releases/${enc(r.tag_name)}`;
   const remove = async () => {
-    if (!(await confirm({ title: `Delete the release ${r.name}?`, body: `The tag ${r.tag_name} stays.`, action: "Delete release", danger: true }))) return;
+    if (!(await confirm({ title: `Delete the release “${r.name}”?`, body: `The tag ${r.tag_name} stays.`, action: "Delete release", danger: true }))) return;
     try {
       await api.del(`/projects/${ctx.p.id}/releases/${enc(r.tag_name)}`);
       toast.ok(`Release ${r.name} deleted`);

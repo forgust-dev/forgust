@@ -35,6 +35,9 @@ test("dependency updates: turn on, run now, turn off", async ({ page }) => {
     await expect(section.locator(".item", { hasText: "npm.example.com" })).toBeVisible();
     await expect(page.getByText("e2e-npm-token")).toHaveCount(0);
     await section.getByRole("button", { name: "Delete npm.example.com" }).click();
+    // asked first, saying what goes
+    await expect(page.getByRole("alertdialog")).toContainText("Delete the registry npm.example.com?");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete registry", exact: true }).click();
     await expect(section.locator(".item", { hasText: "npm.example.com" })).toHaveCount(0);
 
     await toggle.click();
