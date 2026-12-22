@@ -31,6 +31,10 @@ pub struct Inner {
     pub cache: ResponseCache,
     pub smart_view_maps: SmartViewMaps,
     pub smart_view_lines: SmartViewLines,
+    /// This server, among those that share the database.
+    pub process: String,
+    /// The secret storage, signed in (None: no `[secret_storage]`).
+    pub secret_storage: Option<Arc<crate::secret_storage::SecretStorage>>,
     pub secrets: SecretBox,
     pub repo_locks: RepoLocks,
     pub hooks: HookConfig,
@@ -61,10 +65,13 @@ pub struct Inner {
     /// Audit events that could come in floods (refusals, repository reads):
     /// one row per key and minute.
     pub audit_throttle: AuditThrottle,
-    /// The key CI `id_tokens` are signed with, loaded on first use.
-    pub oidc_key: tokio::sync::OnceCell<std::sync::Arc<crate::ci::oidc::SigningKey>>,
+    /// What signs CI `id_tokens`.
+    pub ci_signer: crate::ci::oidc::Signer,
     /// Forgust runners connected to this process.
     pub forgust_runners: crate::ci::forgust_runner::Connected,
+    /// Canceled when the server stops: answers without an end (a page's events)
+    /// end with it, else it would wait for them.
+    pub stopping: tokio_util::sync::CancellationToken,
 }
 
 /// Fixed-window limiter for sign-in attempts, per key (IP + login).

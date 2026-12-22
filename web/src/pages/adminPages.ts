@@ -13,6 +13,7 @@ export const ADMIN_PAGES = [
   { path: "ai-review", label: "AI review", group: "automation" },
   { path: "smart-view", label: "Smart View", group: "automation" },
   { path: "settings", label: "Settings", group: "instance" },
+  { path: "secret-storage", label: "Secret storage", group: "instance" },
   { path: "jobs", label: "Jobs", group: "instance" },
   { path: "backups", label: "Backups", group: "instance" },
   { path: "audit", label: "Audit log", group: "instance" },

@@ -14,13 +14,17 @@ export function useSignatures(ctx: Ctx, shas: string[]) {
   return q.data ?? {};
 }
 
-export const SIGNATURE_TEXT: Record<string, string> = {
+const SIGNATURE_TEXT: Record<string, string> = {
   verified: "This commit was signed with a verified key of its committer.",
   unverified: "Signed, but the committer email is not the key owner's confirmed address.",
   unknown_key: "Signed with a key no user here has added as a signing key.",
   bad_signature: "The signature does not match the commit.",
   unsupported: "Signed with an X.509 certificate, which Forgust does not check.",
 };
+
+/** What a signature's state means, in a sentence. */
+export const signatureText = (v: S["Verification"]) =>
+  v.by_forgust ? "Forgust made this commit and signed it." : (SIGNATURE_TEXT[v.verification_status] ?? "");
 
 /** "Verified" / "Unverified" next to a signed commit. */
 export function SignatureBadge({ v, className }: { v?: S["Verification"]; className?: string }) {
@@ -34,7 +38,7 @@ export function SignatureBadge({ v, className }: { v?: S["Verification"]; classN
       className={`state tone-${ok ? "ok" : "warn"} sig-badge${className ? ` ${className}` : ""}`}
       data-signature={JSON.stringify(v)}
       tabIndex={0}
-      title={`${v.signature_type} signature. ${SIGNATURE_TEXT[v.verification_status] ?? ""}${who}${v.key_fingerprint ? ` ${v.key_fingerprint}` : ""}`}
+      title={`${v.signature_type} signature. ${signatureText(v)}${who}${v.key_fingerprint ? ` ${v.key_fingerprint}` : ""}`}
     >
       {ok ? <ShieldCheck size={13} aria-hidden /> : <ShieldAlert size={13} aria-hidden />}
       {ok ? "Verified" : "Unverified"}

@@ -292,7 +292,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
 
     // built-in Renovate and scanners (ADR-0023, ADR-0024): none of the
     // project's, groups' or instance's variables
-    let settings_vars = if builtin { Vec::new() } else { crate::ci::settings_variables(state, &s.project, s.protected).await? };
+    let settings_vars = if builtin { Default::default() } else { crate::ci::settings_variables(state, &s.project, s.protected).await? };
     // to pin functions from private registries (the run's own variables win)
     let docker_auth = t
         .variables
@@ -300,9 +300,12 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         .rev()
         .find(|(k, _)| k == "DOCKER_AUTH_CONFIG")
         .map(|(_, v)| v.clone())
-        .or_else(|| settings_vars.iter().rev().find(|v| v.key == "DOCKER_AUTH_CONFIG").map(|v| v.value.clone()));
+        .or_else(|| settings_vars.values.iter().rev().find(|v| v.key == "DOCKER_AUTH_CONFIG").map(|v| v.value.clone()));
     let mut pinner = Pinner::new(state, s.user.as_ref(), docker_auth.as_deref());
-    let vars = settings_vars.into_iter().filter(|v| !v.masked && !v.file).map(|v| (v.key, v.value)).collect();
+    let unread_vars: std::collections::BTreeSet<String> = settings_vars.references.into_iter().map(|w| w.name).collect();
+    // only a job can read it there, and there is none yet
+    let auth_unread = docker_auth.is_none() && unread_vars.contains("DOCKER_AUTH_CONFIG");
+    let vars = settings_vars.values.into_iter().filter(|v| !v.masked && !v.file).map(|v| (v.key, v.value)).collect();
     let ctx = forgust_workflows::Context {
         event: event.clone(),
         git_ref: git_ref(t),
@@ -312,6 +315,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         clone_url: state.cfg.http_clone_url(&s.project.full_path),
         actor: s.user.as_ref().map(|u| u.username.clone()).unwrap_or_default(),
         vars,
+        unread_vars,
         inputs: Default::default(),
         base_ref: s.mr.as_ref().map(|m| m.target_branch.clone()),
         head_ref: s.mr.as_ref().map(|m| m.source_branch.clone()),
@@ -348,9 +352,14 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                     // every job's `if:` was false: nothing to run
                     continue;
                 }
+                let planned =
+                    planned.and_then(|jobs| crate::ci::secrets::check(state, &jobs).map(|()| jobs).map_err(|e| format!("{path}: {e}")));
                 let planned = match planned {
                     Ok(mut jobs) => match pinner.pin(&mut jobs).await? {
                         Ok(()) => Ok(jobs),
+                        Err(e) if auth_unread => Err(format!(
+                            "{path}: {e} (asked without DOCKER_AUTH_CONFIG: it is in the secret storage, which only jobs read; functions of private registries need its value in the CI/CD settings)"
+                        )),
                         Err(e) => Err(format!("{path}: {e}")),
                     },
                     Err(e) => Err(e),
@@ -812,7 +821,8 @@ pub async fn runner_job(
     let builtin = crate::ci::pipeline::is_system(&pipeline.source);
     // built-in Renovate and scanners (ADR-0023, ADR-0024): none of the
     // project's, groups' or instance's variables
-    let settings_vars = if builtin { Vec::new() } else { crate::ci::settings_variables(state, &project, pipeline.protected).await? };
+    let settings_vars =
+        if builtin { Default::default() } else { crate::ci::settings_variables(state, &project, pipeline.protected).await? };
 
     let mut predefined = crate::ci::variables::pipeline_vars(
         state,
@@ -826,7 +836,12 @@ pub async fn runner_job(
     );
     predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token, planned.node));
     predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), i64::from(build.timeout_secs)).await?);
-    // where it deploys, and its OIDC tokens
+    // where it deploys, its OIDC tokens, and what it reads from the secret storage: its own
+    // `secrets:` win over the settings' variables, and a variable of the run's over those
+    let own_secrets = if builtin { Vec::new() } else { crate::ci::secrets::of_job(&planned) };
+    let mut wanted = settings_vars.references;
+    wanted.retain(|w| !own_secrets.iter().any(|o| o.name == w.name) && !pipeline_vars.iter().any(|(name, _)| *name == w.name));
+    wanted.extend(own_secrets);
     let deploys = crate::ci::environments::Deploys {
         project: &project,
         pipeline: &pipeline,
@@ -835,8 +850,10 @@ pub async fn runner_job(
         runner_id: runner.id,
         environment: planned.environment.as_ref(),
         id_tokens: &planned.id_tokens,
+        secrets: wanted,
     };
-    predefined.extend(deploys.variables(state).await?);
+    let given = deploys.variables(state).await?;
+    predefined.extend(given.variables);
 
     let var = |v: crate::ci::variables::Var| EnvVar { name: v.key, value: v.value, masked: v.masked, file: v.file };
     let mut env: Vec<EnvVar> = predefined.into_iter().map(var).collect();
@@ -861,8 +878,9 @@ pub async fn runner_job(
     let downloads: Vec<&Build> = planned.artifacts_from.iter().filter_map(|n| latest(&builds, n)).collect();
     env.extend(crate::ci::variables::dotenv_of(db, &downloads).await?.into_iter().map(var));
     // file variables are written out by the step agent
-    env.extend(settings_vars.into_iter().map(var));
+    env.extend(settings_vars.values.into_iter().map(var));
     env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false, file: false }));
+    env.extend(given.secrets.into_iter().map(var));
 
     let cache_files = planned.cache_files.clone();
     let needs = if planned.needs.is_empty() { Default::default() } else { needs_of(state, build, &builds, &planned.needs).await? };

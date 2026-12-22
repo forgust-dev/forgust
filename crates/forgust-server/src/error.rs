@@ -113,7 +113,7 @@ impl From<StorageError> for ApiError {
             StorageError::RepoNotFound(_) | StorageError::RevisionNotFound(_) | StorageError::PathNotFound(_) => ApiError::NotFound,
             StorageError::Invalid(m) => ApiError::BadRequest(m),
             StorageError::RepoExists(_) => ApiError::Conflict("repository already exists".into()),
-            StorageError::Busy => ApiError::Unavailable(StorageError::Busy.to_string()),
+            e @ (StorageError::Busy | StorageError::Signing(_)) => ApiError::Unavailable(e.to_string()),
             other => ApiError::Internal(other.into()),
         }
     }

@@ -1,10 +1,12 @@
 //! CI `id_tokens`: OIDC tokens a job hands to a cloud provider (AWS,
 //! GCP, Vault...) to prove which project, ref and environment it runs for.
 //! Signed with the instance's P-256 key (ES256; GitLab uses RS256, which the
-//! usual consumers accept alike); the issuer is `server.external_url`, its
+//! usual consumers accept alike), or by the secret storage's transit engine, which then
+//! never lets the key out (ADR-0033); the issuer is `server.external_url`, its
 //! keys at `/oauth/discovery/keys`.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::State;
@@ -17,6 +19,8 @@ use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::{Value, json};
 use sha2::Digest;
 
+use crate::ci::workflows::JobProblem;
+use crate::secret_storage::{SecretStorage, SigningVersion, TransitKey};
 use crate::state::AppState;
 
 const KEY_NAME: &str = "ci_id_tokens_es256";
@@ -26,36 +30,150 @@ pub struct SigningKey {
     pub kid: String,
 }
 
+/// The JWK of an uncompressed P-256 point, and its key id.
+fn jwk(point: &[u8]) -> (String, Value) {
+    let kid = URL_SAFE_NO_PAD.encode(&sha2::Sha256::digest(point)[..16]);
+    let jwk = json!({
+        "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": kid,
+        "x": URL_SAFE_NO_PAD.encode(&point[1..33]), "y": URL_SAFE_NO_PAD.encode(&point[33..65]),
+    });
+    (kid, jwk)
+}
+
+/// What a JWT's signature covers: its header and claims.
+fn signing_input(kid: &str, claims: &Value) -> anyhow::Result<String> {
+    let head = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({ "alg": "ES256", "typ": "JWT", "kid": kid }))?);
+    Ok(format!("{head}.{}", URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims)?)))
+}
+
 impl SigningKey {
     fn from_pkcs8(der: &[u8]) -> anyhow::Result<Self> {
         let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der, &SystemRandom::new())
             .map_err(|_| anyhow::anyhow!("the CI signing key is damaged"))?;
-        let kid = URL_SAFE_NO_PAD.encode(&sha2::Sha256::digest(pair.public_key().as_ref())[..16]);
+        let kid = jwk(pair.public_key().as_ref()).0;
         Ok(SigningKey { pair, kid })
     }
 
-    /// The public key as a JWK (x and y of the uncompressed point).
+    /// The public key as a JWK.
     pub fn jwk(&self) -> Value {
-        let p = self.pair.public_key().as_ref();
-        json!({
-            "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": self.kid,
-            "x": URL_SAFE_NO_PAD.encode(&p[1..33]), "y": URL_SAFE_NO_PAD.encode(&p[33..65]),
-        })
+        jwk(self.pair.public_key().as_ref()).1
     }
 
     pub fn sign(&self, claims: &Value) -> anyhow::Result<String> {
-        let head = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({ "alg": "ES256", "typ": "JWT", "kid": self.kid }))?);
-        let body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims)?);
-        let input = format!("{head}.{body}");
+        let input = signing_input(&self.kid, claims)?;
         let sig = self.pair.sign(&SystemRandom::new(), input.as_bytes()).map_err(|_| anyhow::anyhow!("signing failed"))?;
         Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref())))
+    }
+}
+
+/// A version of the secret storage's signing key, its public half.
+struct Remote {
+    version: u64,
+    created_at: chrono::DateTime<chrono::Utc>,
+    kid: String,
+    jwk: Value,
+}
+
+impl Remote {
+    fn of(v: SigningVersion) -> anyhow::Result<Remote> {
+        use rustls_pki_types::pem::PemObject;
+        let der = rustls_pki_types::SubjectPublicKeyInfoDer::from_pem_slice(v.public_key.as_bytes())
+            .map_err(|e| anyhow::anyhow!("the secret storage's public key: {e}"))?;
+        // a P-256 key's description ends with its uncompressed point
+        let point = der.as_ref().len().checked_sub(65).map(|at| &der.as_ref()[at..]).filter(|p| p[0] == 4);
+        let (kid, jwk) = jwk(point.ok_or_else(|| anyhow::anyhow!("the secret storage's public key is not on P-256"))?);
+        Ok(Remote { version: v.version, created_at: v.created_at, kid, jwk })
+    }
+}
+
+/// How long the versions of the secret storage's key are remembered. A new one signs only
+/// once every process publishes it.
+const REMOTE_FRESH: Duration = Duration::from_secs(30);
+const NEW_VERSION_WAITS: chrono::Duration = chrono::Duration::seconds(90);
+
+/// The longest a token lives: how long a key is published after its last one.
+const MAX_LIFETIME_SECS: i64 = 86400;
+
+/// What signs CI ID tokens: the instance's key, or the secret storage's.
+pub struct Signer {
+    local: tokio::sync::OnceCell<Arc<SigningKey>>,
+    remote: tokio::sync::Mutex<Option<(Instant, Arc<Vec<Remote>>)>>,
+}
+
+/// The secret storage, when it signs.
+fn remote_signer(store: Option<&SecretStorage>) -> Option<&SecretStorage> {
+    store.filter(|s| s.key_name(TransitKey::IdTokens).is_some())
+}
+
+impl Signer {
+    /// With the secret storage, checks that its key is there, and stops the instance's own
+    /// from signing (it is published for a while longer).
+    pub async fn new(db: &sqlx::PgPool, store: Option<&SecretStorage>) -> anyhow::Result<Signer> {
+        use anyhow::Context;
+        let signer = Signer { local: Default::default(), remote: Default::default() };
+        let store = remote_signer(store);
+        if let Some(store) = store {
+            signer.remote_keys(store).await.with_context(|| store.reading(TransitKey::IdTokens))?;
+        }
+        forgust_db::ci::retire_instance_key(db, KEY_NAME, store.is_some()).await?;
+        Ok(signer)
+    }
+
+    async fn remote_keys(&self, store: &SecretStorage) -> anyhow::Result<Arc<Vec<Remote>>> {
+        let mut held = self.remote.lock().await;
+        if let Some((at, keys)) = held.as_ref()
+            && at.elapsed() < REMOTE_FRESH
+        {
+            return Ok(keys.clone());
+        }
+        let read = match store.versions(TransitKey::IdTokens).await {
+            Ok(v) => v.into_iter().map(Remote::of).collect::<anyhow::Result<Vec<_>>>(),
+            Err(e) => Err(e.into()),
+        };
+        let keys = match (read, held.as_ref()) {
+            (Ok(keys), _) => Arc::new(keys),
+            // the secret storage is away: what it published still checks the tokens out there
+            (Err(e), Some((_, keys))) => {
+                tracing::warn!(error = format!("{e:#}"), "the secret storage's signing key not read again");
+                keys.clone()
+            }
+            (Err(e), None) => return Err(e),
+        };
+        *held = Some((Instant::now(), keys.clone()));
+        Ok(keys)
+    }
+
+    async fn sign(&self, state: &AppState, claims: &Value) -> anyhow::Result<String> {
+        let Some(store) = remote_signer(state.secret_storage.as_deref()) else { return key(state).await?.sign(claims) };
+        // the job's log says why it has no token
+        self.sign_remotely(store, claims).await.map_err(|e| JobProblem(format!("the job's ID token was not signed: {e:#}")).into())
+    }
+
+    async fn sign_remotely(&self, store: &SecretStorage, claims: &Value) -> anyhow::Result<String> {
+        let keys = self.remote_keys(store).await?;
+        let now = chrono::Utc::now();
+        let k = keys.iter().rev().find(|k| now - k.created_at > NEW_VERSION_WAITS).or(keys.first());
+        let k = k.ok_or_else(|| anyhow::anyhow!("the secret storage's signing key has no version"))?;
+        let input = signing_input(&k.kid, claims)?;
+        let sig = store.sign_jws(k.version, input.as_bytes()).await?;
+        Ok(format!("{input}.{sig}"))
+    }
+
+    async fn published(&self, state: &AppState) -> anyhow::Result<Vec<Value>> {
+        let Some(store) = remote_signer(state.secret_storage.as_deref()) else { return Ok(vec![key(state).await?.jwk()]) };
+        let mut out: Vec<Value> = self.remote_keys(store).await?.iter().rev().map(|k| k.jwk.clone()).collect();
+        if forgust_db::ci::instance_key_retired_since(&state.db, KEY_NAME, MAX_LIFETIME_SECS as f64).await? {
+            out.push(key(state).await?.jwk());
+        }
+        Ok(out)
     }
 }
 
 /// The instance's key: made on first use and kept (encrypted) in the database.
 pub async fn key(state: &AppState) -> anyhow::Result<Arc<SigningKey>> {
     state
-        .oidc_key
+        .ci_signer
+        .local
         .get_or_try_init(|| async {
             let enc = match forgust_db::ci::instance_key(&state.db, KEY_NAME).await? {
                 Some(enc) => enc,
@@ -92,17 +210,17 @@ async fn discovery(State(state): State<AppState>) -> Response {
             "sub", "aud", "exp", "iat", "iss", "jti", "nbf", "namespace_id", "namespace_path", "project_id",
             "project_path", "user_id", "user_login", "user_email", "pipeline_id", "pipeline_source", "job_id",
             "ref", "ref_type", "ref_path", "ref_protected", "environment", "environment_protected",
-            "deployment_tier", "runner_id", "runner_environment", "sha", "project_visibility",
+            "deployment_tier", "runner_id", "runner_environment", "sha", "project_visibility", "token_use",
         ],
     }))
     .into_response()
 }
 
 async fn jwks(State(state): State<AppState>) -> Response {
-    match key(&state).await {
-        Ok(k) => axum::Json(json!({ "keys": [k.jwk()] })).into_response(),
+    match state.ci_signer.published(&state).await {
+        Ok(keys) => axum::Json(json!({ "keys": keys })).into_response(),
         Err(e) => {
-            tracing::error!(error = %e, "CI signing key");
+            tracing::error!(error = format!("{e:#}"), "CI signing key");
             axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
@@ -120,12 +238,35 @@ pub struct JobFacts<'a> {
     pub timeout_secs: i64,
 }
 
+impl JobFacts<'_> {
+    /// The token the job signs in to the secret storage with.
+    pub async fn token_for(&self, state: &AppState, audience: &str) -> anyhow::Result<String> {
+        let made = tokens(state, self, &[(String::new(), vec![audience.to_string()])]).await?;
+        made.into_iter().next().map(|(_, jwt)| jwt).ok_or_else(|| anyhow::anyhow!("no token was made"))
+    }
+}
+
+/// The token a project signs in to the secret storage with, for the secrets of its
+/// settings (mirrors, webhooks). `token_use` tells it from a job's: a job
+/// chooses its token's audience, never its claims.
+pub async fn project_token(state: &AppState, p: &forgust_db::projects::Project, audience: &str) -> anyhow::Result<String> {
+    let now = chrono::Utc::now().timestamp();
+    let claims = json!({
+        "iss": state.cfg.server.external_url,
+        "sub": format!("project_path:{}", p.full_path),
+        "aud": audience,
+        "iat": now, "nbf": now - 5, "exp": now + 300,
+        "jti": crate::crypto::random_urlsafe(16),
+        "token_use": "project",
+        "namespace_id": p.namespace_id.to_string(),
+        "project_id": p.id.to_string(),
+        "project_path": p.full_path,
+    });
+    state.ci_signer.sign(state, &claims).await
+}
+
 /// One token per `id_tokens` entry: (variable name, JWT).
 pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<String>)]) -> anyhow::Result<Vec<(String, String)>> {
-    if wanted.is_empty() {
-        return Ok(Vec::new());
-    }
-    let k = key(state).await?;
     let now = chrono::Utc::now().timestamp();
     let ref_type = if f.pipeline.tag { "tag" } else { "branch" };
     let ref_path = format!("refs/{}/{}", if f.pipeline.tag { "tags" } else { "heads" }, f.pipeline.git_ref);
@@ -134,18 +275,18 @@ pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<S
         forgust_db::visibility::INTERNAL => "internal",
         _ => "private",
     };
-    let mut out = Vec::new();
-    for (name, aud) in wanted {
+    let claims = |aud: &[String]| {
         let mut c = json!({
             "iss": state.cfg.server.external_url,
             "sub": format!("project_path:{}:ref_type:{ref_type}:ref:{}", f.project.full_path, f.pipeline.git_ref),
             "aud": if aud.len() == 1 { Value::String(aud[0].clone()) } else { json!(aud) },
-            "iat": now, "nbf": now - 5, "exp": now + f.timeout_secs.clamp(300, 86400),
+            "iat": now, "nbf": now - 5, "exp": now + f.timeout_secs.clamp(300, MAX_LIFETIME_SECS),
             "jti": crate::crypto::random_urlsafe(16),
             "namespace_id": f.project.namespace_id.to_string(),
             "namespace_path": f.namespace_path,
             "project_id": f.project.id.to_string(),
             "project_path": f.project.full_path,
+            "token_use": "job",
             "project_visibility": visibility,
             "pipeline_id": f.pipeline.id.to_string(),
             "pipeline_source": f.pipeline.source,
@@ -168,7 +309,11 @@ pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<S
             c["deployment_tier"] = Value::String(tier.into());
             c["environment_protected"] = Value::String(protected.to_string());
         }
-        out.push((name.clone(), k.sign(&c)?));
-    }
-    Ok(out)
+        c
+    };
+    let sign = |(name, aud): &(String, Vec<String>)| {
+        let (name, c) = (name.clone(), claims(aud));
+        async move { anyhow::Ok((name, state.ci_signer.sign(state, &c).await?)) }
+    };
+    futures::future::try_join_all(wanted.iter().map(sign)).await
 }

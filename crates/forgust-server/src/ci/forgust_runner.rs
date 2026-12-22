@@ -202,6 +202,15 @@ const ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_secs(1);
 /// Every this many ticks, a session looks for jobs even without a wake-up.
 const LOOK_EVERY_TICKS: u32 = 10;
+/// A session sends jobs for this long, then listens to its runner before it goes
+/// on: preparing one may wait for the secret storage.
+const DISPATCH_FOR: Duration = Duration::from_secs(2);
+
+/// When an offer made at `at` counts as made, once nothing the runner said
+/// between `began` and `now` was read.
+fn unread_since(at: Instant, began: Instant, now: Instant) -> Instant {
+    at + (now - at.max(began))
+}
 
 /// A job sent to the runner, not accepted yet.
 struct Offered {
@@ -228,6 +237,8 @@ struct Session {
     cancels: HashSet<i64>,
     /// Look for jobs to send at the next turn.
     look: bool,
+    /// There may be more jobs to send: look at the next tick.
+    more: bool,
     /// Look up the jobs of this runner being canceled at the next tick.
     check_cancels: bool,
     /// The host's caches as last recorded: written again only when they change.
@@ -285,6 +296,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
         revoked: HashSet::new(),
         cancels: HashSet::new(),
         look: true,
+        more: false,
         check_cancels: true,
         cache: None,
         logs,
@@ -295,10 +307,18 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let silence = Duration::from_secs(u64::from(state.cfg.ci.runner_heartbeat_secs.max(1)) * 3);
     let mut heard = Instant::now();
     let end = loop {
-        if std::mem::take(&mut s.look)
-            && let Err(e) = s.dispatch(&mut socket).await
-        {
-            break e;
+        if std::mem::take(&mut s.look) {
+            let began = Instant::now();
+            if let Err(e) = s.dispatch(&mut socket).await {
+                break e;
+            }
+            // what the runner said meanwhile is still unread: it was not silent,
+            // and may have accepted what it was sent
+            let now = Instant::now();
+            heard += now - began;
+            for o in s.offered.values_mut() {
+                o.at = unread_since(o.at, began, now);
+            }
         }
         tokio::select! {
             out = rx.recv() => match out {
@@ -355,7 +375,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
                     break "silent";
                 }
                 ticks = ticks.wrapping_add(1);
-                if ticks.is_multiple_of(LOOK_EVERY_TICKS) {
+                if std::mem::take(&mut s.more) || ticks.is_multiple_of(LOOK_EVERY_TICKS) {
                     s.look = true;
                 }
                 if ticks.is_multiple_of(LOOK_EVERY_TICKS) {
@@ -402,7 +422,12 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
 impl Session {
     /// Send the runner jobs while it has free slots.
     async fn dispatch(&mut self, socket: &mut WebSocket) -> Result<(), &'static str> {
+        let began = Instant::now();
         while self.free.any() && self.revoked.is_empty() {
+            if began.elapsed() > DISPATCH_FOR {
+                self.more = true;
+                return Ok(());
+            }
             let db = &self.state.db;
             let runner = match forgust_db::ci::runner(db, self.runner).await {
                 Ok(Some(r)) => r,
@@ -915,6 +940,16 @@ async fn started(state: &AppState, build: &Build) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offer_does_not_age_while_its_answer_waits_unread() {
+        use std::time::{Duration, Instant};
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        // made 3 seconds before, and 1 second into a dispatch of 12
+        assert_eq!(super::unread_since(at(0), at(3), at(15)), at(12));
+        assert_eq!(super::unread_since(at(4), at(3), at(15)), at(15));
+    }
 
     #[test]
     fn free_slots_are_counted_by_what_jobs_need() {

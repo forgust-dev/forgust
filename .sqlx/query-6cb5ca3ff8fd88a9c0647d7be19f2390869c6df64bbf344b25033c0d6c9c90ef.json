@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE data_keys SET reseal_queued_at = now() WHERE version = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6cb5ca3ff8fd88a9c0647d7be19f2390869c6df64bbf344b25033c0d6c9c90ef"
+}

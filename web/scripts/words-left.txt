@@ -15,6 +15,7 @@ components/Members.tsx
 components/ModelView.tsx
 components/Notifications.tsx
 components/Reactions.tsx
+components/SecretField.tsx
 components/Sessions.tsx
 components/Tokens.tsx
 components/UserEmails.tsx
@@ -33,6 +34,7 @@ components/timeline.tsx
 components/ui.tsx
 i18n.ts
 pages/Admin.tsx
+pages/AdminSecretStorage.tsx
 pages/AdminSettings.tsx
 pages/AdminTools.tsx
 pages/Assistants.tsx

@@ -22,6 +22,7 @@ const MAX_JOBS: usize = 256;
 const MAX_STEPS: usize = 256;
 /// GitLab's limit too.
 const MAX_CACHES: usize = 4;
+const MAX_SECRETS: usize = 50;
 
 /// `builtin`: a workflow Forgust writes itself (built-in Renovate, scanners,
 /// AI review, SBOMs): no `on:` (the server starts it), and the
@@ -791,6 +792,7 @@ impl Reader {
                 "outputs",
                 "environment",
                 "id-tokens",
+                "secrets",
                 "pages",
                 "release",
                 "concurrency",
@@ -939,6 +941,8 @@ impl Reader {
         let environment = get(m, "environment").and_then(|v| self.environment(v, &join(path, "environment")));
         let id_tokens = get(m, "id-tokens").map(|v| self.id_tokens(v, &join(path, "id-tokens"))).unwrap_or_default();
 
+        let secrets = get(m, "secrets").map(|v| self.secrets(v, &join(path, "secrets"))).unwrap_or_default();
+
         let steps = match get(m, "steps") {
             Some(v) => self.steps(v, &join(path, "steps")),
             None => {
@@ -1029,6 +1033,7 @@ impl Reader {
             outputs,
             environment,
             id_tokens,
+            secrets,
             pages,
             release,
             concurrency,
@@ -1564,6 +1569,53 @@ impl Reader {
                 Some(_) => self.err(v.pos, &join(&at, "aud"), "an audience can't be empty"),
                 None if get(tm, "aud").is_none() => self.err(v.pos, &at, "add `aud:`, who the token is for"),
                 None => {}
+            }
+        }
+        out
+    }
+
+    /// `secrets: { NAME: { path, field, role } }`: what the job reads from the secret storage.
+    fn secrets(&mut self, n: &Node, path: &str) -> Vec<SecretSpec> {
+        let Some(m) = self.map(n, path) else { return vec![] };
+        if m.len() > MAX_SECRETS {
+            self.err(n.pos, path, format!("at most {MAX_SECRETS} secrets per job"));
+            return vec![];
+        }
+        let mut out = Vec::new();
+        for (k, v) in m {
+            let at = join(path, &k.name);
+            if !valid_env_name(&k.name) {
+                self.err(k.pos, &at, "a variable name: letters, digits and `_`, not starting with a digit");
+                continue;
+            }
+            if ["GITHUB_TOKEN", "FORGUST_TOKEN"].contains(&k.name.as_str()) {
+                self.err(k.pos, &at, "this name is the job token's: choose another");
+                continue;
+            }
+            let Some(sm) = self.map(v, &at) else { continue };
+            self.keys(sm, &at, &["path", "field", "role"], &[], &[("key", "write `field`"), ("vault", "write `path` and `field`")]);
+            let mut value = |key: &str| {
+                let v = get(sm, key)?;
+                let (at, s) = (join(&at, key), self.string(v, &join(&at, key))?);
+                if s.trim().is_empty() {
+                    self.err(v.pos, &at, "can't be empty");
+                } else if s.contains("${{") {
+                    self.err(v.pos, &at, "is written as it is: `${{ }}` is not read here");
+                } else if key == "path" && s.contains('#') {
+                    self.err(v.pos, &at, "has no `#`: name the field in `field:`");
+                } else {
+                    return Some(s.trim().to_owned());
+                }
+                None
+            };
+            let (secret, field, role) = (value("path"), value("field"), value("role"));
+            for key in ["path", "field"] {
+                if get(sm, key).is_none() {
+                    self.err(v.pos, &at, format!("add `{key}:`, e.g. `{{ path: secret/my-app, field: password }}`"));
+                }
+            }
+            if let (Some(path), Some(field)) = (secret, field) {
+                out.push(SecretSpec { name: k.name.clone(), path, field, role });
             }
         }
         out

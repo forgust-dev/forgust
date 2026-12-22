@@ -12,6 +12,7 @@ use crate::auth::authz::{GroupAction, ProjectAction};
 use crate::auth::{Admin, SignedIn};
 use crate::error::{ApiError, ApiResult};
 use crate::services::renovate as svc;
+use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 
 #[derive(Serialize, ToSchema)]
@@ -241,7 +242,8 @@ async fn add_rule(
     if forgust_db::renovate::host_rules(&state.db, project_id).await?.len() >= 50 {
         return Err(ApiError::bad("at most 50 host rules"));
     }
-    let sealed = state.secrets.encrypt(r.password.as_bytes()).map_err(ApiError::Internal)?;
+    let owner = project_id.map_or(Owner::Instance, Owner::Project);
+    let sealed = stored_secrets::seal(state, owner, &r.password).await?;
     forgust_db::renovate::add_host_rule(&state.db, project_id, host, host_type, r.username.trim(), &sealed).await?;
     let target = project_id.map(|id| ("project", id));
     crate::services::audit(state, principal, "renovate_host_rule_added", target, serde_json::json!({ "host": host }), None).await;
@@ -417,7 +419,7 @@ pub async fn admin_set(
     let sealed = match s.github_com_token.as_deref().map(str::trim) {
         None => None,
         Some("") => Some(None),
-        Some(t) => Some(Some(state.secrets.encrypt(t.as_bytes()).map_err(ApiError::Internal)?)),
+        Some(t) => Some(Some(stored_secrets::seal(&state, Owner::Instance, t).await?)),
     };
     let value = serde_json::to_value(&overrides).map_err(|e| ApiError::Internal(e.into()))?;
     forgust_db::renovate::set_instance(&state.db, &value, sealed.as_ref().map(|t| t.as_deref())).await?;
@@ -428,7 +430,7 @@ pub async fn admin_set(
             if user.is_empty() || user.len() > 255 || pw.len() > 4096 {
                 return Err(ApiError::bad("image pull credentials need a username and a password of at most 4096 characters"));
             }
-            let sealed = state.secrets.encrypt(pw.as_bytes()).map_err(ApiError::Internal)?;
+            let sealed = stored_secrets::seal(&state, Owner::Instance, pw).await?;
             forgust_db::renovate::set_image_pull(&state.db, Some((user, &sealed))).await?;
         }
         // a new username with the stored password

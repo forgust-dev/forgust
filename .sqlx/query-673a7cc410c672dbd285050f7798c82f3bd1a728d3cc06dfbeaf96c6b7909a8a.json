@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO commit_signing_keys (fingerprint) VALUES ($1) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "673a7cc410c672dbd285050f7798c82f3bd1a728d3cc06dfbeaf96c6b7909a8a"
+}

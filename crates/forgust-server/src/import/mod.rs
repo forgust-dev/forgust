@@ -1311,6 +1311,7 @@ impl<'a> Runner<'a> {
                 forgust_db::ci_variables::VariableInput {
                     key: &v.key,
                     value_enc: &sealed,
+                    source: "value",
                     variable_type: if v.variable_type == "file" { "file" } else { "env_var" },
                     protected: v.protected,
                     masked: v.masked,
