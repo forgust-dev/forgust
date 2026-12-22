@@ -142,6 +142,13 @@ function App() {
   );
 }
 
+/** The code font once the page has come and the browser is idle: the first path, sha or command shown is in it at once. */
+function codeFont() {
+  const load = () => [400, 500, 600].forEach((weight) => void document.fonts.load(`${weight} 13px "JetBrains Mono"`).catch(() => {}));
+  if ("requestIdleCallback" in window) window.requestIdleCallback(load, { timeout: 2000 });
+  else setTimeout(load, 1000);
+}
+
 // the first frame in the app's own fonts rather than swapping into them: they load
 // meanwhile (a few ms from the cache), 100 ms at most, then the fallback shows as before
 const fonts = Promise.race([
@@ -150,7 +157,7 @@ const fonts = Promise.race([
 ]).catch(() => {});
 
 // and in the language chosen, rather than in English first
-void Promise.all([fonts, soon(languageReady)]).then(() =>
+void Promise.all([fonts, soon(languageReady)]).then(() => {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
@@ -172,5 +179,6 @@ void Promise.all([fonts, soon(languageReady)]).then(() =>
         </BrowserRouter>
       </QueryClientProvider>
     </StrictMode>,
-  ),
-);
+  );
+  codeFont();
+});

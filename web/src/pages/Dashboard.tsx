@@ -383,7 +383,8 @@ export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
             </Link>
           </>
         ) : (
-          <Link to="/new/group" className="btn primary">
+          // its own button: without a key it was Import's, turning black
+          <Link key="organization" to="/new/group" className="btn primary">
             <Plus size={14} /> {t("nav:new.organization")}
           </Link>
         )}
