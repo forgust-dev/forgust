@@ -33,8 +33,8 @@ pub struct Inner {
     pub smart_view_lines: SmartViewLines,
     /// This server, among those that share the database.
     pub process: String,
-    /// OpenBao, signed in (None: no `[openbao]`).
-    pub openbao: Option<Arc<crate::openbao::OpenBao>>,
+    /// The secret storage, signed in (None: no `[secret_storage]`).
+    pub secret_storage: Option<Arc<crate::secret_storage::SecretStorage>>,
     pub secrets: SecretBox,
     pub repo_locks: RepoLocks,
     pub hooks: HookConfig,

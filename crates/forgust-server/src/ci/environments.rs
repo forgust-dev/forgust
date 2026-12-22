@@ -70,7 +70,7 @@ pub struct Deploys<'a> {
     pub environment: Option<&'a EnvSpec>,
     /// Variable name, audiences.
     pub id_tokens: &'a [(String, Vec<String>)],
-    /// What it reads from OpenBao, last.
+    /// What it reads from the secret storage, last.
     pub secrets: Vec<crate::ci::secrets::Wanted>,
 }
 

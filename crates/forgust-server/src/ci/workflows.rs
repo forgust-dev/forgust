@@ -352,7 +352,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                     Ok(mut jobs) => match pinner.pin(&mut jobs).await? {
                         Ok(()) => Ok(jobs),
                         Err(e) if auth_unread => Err(format!(
-                            "{path}: {e} (asked without DOCKER_AUTH_CONFIG: it is in OpenBao, which only jobs read; functions of private registries need its value in the CI/CD settings)"
+                            "{path}: {e} (asked without DOCKER_AUTH_CONFIG: it is in the secret storage, which only jobs read; functions of private registries need its value in the CI/CD settings)"
                         )),
                         Err(e) => Err(format!("{path}: {e}")),
                     },
@@ -830,7 +830,7 @@ pub async fn runner_job(
     );
     predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token, planned.node));
     predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), i64::from(build.timeout_secs)).await?);
-    // where it deploys, its OIDC tokens, and what it reads from OpenBao: its own
+    // where it deploys, its OIDC tokens, and what it reads from the secret storage: its own
     // `secrets:` win over the settings' variables, and a variable of the run's over those
     let own_secrets = if builtin { Vec::new() } else { crate::ci::secrets::of_job(&planned) };
     let mut wanted = settings_vars.references;

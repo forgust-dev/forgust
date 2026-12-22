@@ -17,7 +17,7 @@ pub struct Config {
     pub storage: StorageConfig,
     pub blobs: BlobConfig,
     pub security: SecurityConfig,
-    pub openbao: OpenBaoConfig,
+    pub secret_storage: SecretStorageConfig,
     pub telemetry: TelemetryConfig,
     pub features: Features,
     pub limits: Limits,
@@ -453,7 +453,7 @@ pub struct ServerConfig {
     pub ssh_listen: String,
     /// `host` or `host:port` shown in SSH clone URLs.
     pub ssh_external: String,
-    /// The SSH host key (OpenSSH private key), meant for an `openbao:` reference.
+    /// The SSH host key (OpenSSH private key), meant for an `secretref:` reference.
     /// Empty: `<data_dir>/ssh_host_ed25519_key`, made on first start.
     pub ssh_host_key: String,
     pub data_dir: PathBuf,
@@ -536,11 +536,11 @@ pub struct SecurityConfig {
     pub ca_file: PathBuf,
 }
 
-/// OpenBao as the secrets backend (ADR-0033). Config section `[openbao]`.
+/// OpenBao or HashiCorp Vault as the secret storage (ADR-0033). Config section `[secret_storage]`.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct OpenBaoConfig {
-    /// `https://bao.example.com:8200`; empty: OpenBao is not used.
+pub struct SecretStorageConfig {
+    /// `https://bao.example.com:8200`; empty: there is none.
     pub address: String,
     pub namespace: String,
     /// `approle`, or `token` (development only).
@@ -573,21 +573,21 @@ pub struct OpenBaoConfig {
     pub timeout_secs: u64,
 }
 
-impl OpenBaoConfig {
+impl SecretStorageConfig {
     pub fn enabled(&self) -> bool {
         !self.address.trim().is_empty()
     }
 }
 
-impl std::fmt::Debug for OpenBaoConfig {
+impl std::fmt::Debug for SecretStorageConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "OpenBaoConfig({}, {})", self.address, self.auth)
+        write!(f, "SecretStorageConfig({}, {})", self.address, self.auth)
     }
 }
 
-impl Default for OpenBaoConfig {
+impl Default for SecretStorageConfig {
     fn default() -> Self {
-        OpenBaoConfig {
+        SecretStorageConfig {
             address: String::new(),
             namespace: String::new(),
             auth: "approle".into(),
@@ -601,7 +601,7 @@ impl Default for OpenBaoConfig {
             commit_signing_key: String::new(),
             ci_auth_mount: "jwt".into(),
             ci_role: String::new(),
-            ci_audience: "openbao".into(),
+            ci_audience: "secret-storage".into(),
             admin_path: String::new(),
             project_role: String::new(),
             timeout_secs: 5,
@@ -907,7 +907,7 @@ impl Config {
         Ok(())
     }
 
-    /// The settings that can be a reference to OpenBao (`openbao:mount/path#field`)
+    /// The settings that can be a reference to the secret storage (`secretref:mount/path#field`)
     /// instead of the secret, by name.
     pub fn secrets_mut(&mut self) -> Vec<(String, &mut String)> {
         let mut out = vec![

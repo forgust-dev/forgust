@@ -250,11 +250,11 @@ test("CI/CD settings: variables", async ({ page }) => {
   await expect(page.locator(".item", { hasText: key })).toHaveCount(0);
 });
 
-test("CI/CD settings: a variable that is a reference to OpenBao", async ({ page }) => {
-  // the scratch server has no OpenBao: the page is told it has, and what it saves is answered here
+test("CI/CD settings: a variable that is a reference to the secret storage", async ({ page }) => {
+  // the scratch server has no secret storage: the page is told it has, and what it saves is answered here
   await page.route("**/api/v1/session", async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), openbao: { variables: true, admin: false, projects: false } } });
+    await route.fulfill({ response, json: { ...(await response.json()), secret_storage: { variables: true, admin: false, projects: false } } });
   });
   const saved: Record<string, unknown>[] = [];
   await page.route("**/api/v1/projects/*/variables", async (route) => {
@@ -268,16 +268,16 @@ test("CI/CD settings: a variable that is a reference to OpenBao", async ({ page 
   const variable = page.getByRole("dialog", { name: "Add a variable" });
   await variable.getByLabel("Key", { exact: true }).fill("DB_PASSWORD");
   await variable.getByRole("combobox", { name: "Source" }).click();
-  await page.getByRole("option", { name: /^OpenBao/ }).click();
+  await page.getByRole("option", { name: /^Secret storage/ }).click();
   // always masked: there is nothing to choose
   await expect(variable.getByRole("checkbox", { name: /Masked/ })).toBeChecked();
   await expect(variable.getByRole("checkbox", { name: /Masked/ })).toBeDisabled();
   await variable.getByLabel(/^Reference/).fill("secret/shop/db#password");
   await variable.getByRole("button", { name: "Add variable" }).click();
   const item = page.locator(".item", { hasText: "DB_PASSWORD" });
-  await expect(item).toContainText("OpenBao");
+  await expect(item).toContainText("Secret storage");
   await expect(item).toContainText("secret/shop/db#password");
-  expect(saved[0]).toMatchObject({ source: "openbao", value: "secret/shop/db#password", masked: true });
+  expect(saved[0]).toMatchObject({ source: "reference", value: "secret/shop/db#password", masked: true });
 });
 
 test("commit list shows pipeline status", async ({ page }) => {

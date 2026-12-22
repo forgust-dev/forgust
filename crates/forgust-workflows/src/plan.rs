@@ -42,7 +42,7 @@ pub struct Context {
     /// Unmasked CI variables (`vars.X`).
     pub vars: IndexMap<String, String>,
     /// CI variables whose values are only read when a job starts (from
-    /// OpenBao): naming one in `vars.X` is an error, not an empty value.
+    /// the secret storage): naming one in `vars.X` is an error, not an empty value.
     pub unread_vars: std::collections::BTreeSet<String>,
     /// For a manual run: the inputs given.
     pub inputs: IndexMap<String, String>,
@@ -155,7 +155,7 @@ pub struct PlannedJob {
     /// OIDC tokens to sign for it: (variable, audiences).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub id_tokens: Vec<(String, Vec<String>)>,
-    /// What it reads from OpenBao when it starts.
+    /// What it reads from the secret storage when it starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<crate::model::SecretSpec>,
     /// The folder of its artifacts served as the project's site.
@@ -343,7 +343,7 @@ impl Scope for PlanScope<'_> {
             ("sha", None) => leaf(ctx.sha.clone()),
             ("event", None) => leaf(ctx.event.name().to_owned()),
             ("vars", Some(k)) if ctx.unread_vars.contains(k) => {
-                invalid(format!("`{name}` is read from OpenBao when a job starts: use `secrets.{k}` in its steps"))
+                invalid(format!("`{name}` is read from the secret storage when a job starts: use `secrets.{k}` in its steps"))
             }
             ("vars", Some(k)) => leaf(ctx.vars.get(k).cloned().unwrap_or_default()),
             ("inputs", Some(k)) => match self.inputs.get(k) {

@@ -12107,9 +12107,9 @@ button.test-case-row:hover {
   }
 }
 
-/* the OpenBao page: an address, a folder or what went wrong, whole on a phone */
-.openbao-value,
-.openbao-use > .grow {
+/* the secret storage page: an address, a folder or what went wrong, whole on a phone */
+.secret-storage-value,
+.secret-storage-use > .grow {
   min-width: 0;
   overflow-wrap: anywhere;
 }

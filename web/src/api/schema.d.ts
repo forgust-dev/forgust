@@ -154,7 +154,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Is every part of the instance working: database, blob store, email, git, workers, runners,
+         * Is every part of the instance working: database, blob store, secret storage, email, git, workers, runners,
          *     backups.
          */
         get: operations["health"];
@@ -278,23 +278,6 @@ export interface paths {
         get?: never;
         /** Set the storage quota of a top-level group or personal namespace (none: the instance default, 0: no quota). */
         put: operations["set_namespace_quota"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/openbao": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Whether OpenBao is set up and answers, and what it is used for. Asks it now. */
-        get: operations["status"];
-        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -435,6 +418,23 @@ export interface paths {
         put?: never;
         /** Create an instance runner; its token is shown only in the answer (administrators; browser session only). */
         post: operations["create_instance_runner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/secret_storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the secret storage is set up and answers, and what it is used for. Asks it now. */
+        get: operations["status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10424,68 +10424,6 @@ export interface components {
              */
             year: number;
         };
-        OpenBaoConnection: {
-            /** @description Without a user or a password. */
-            address: string;
-            /** @description `approle` or `token`. */
-            auth: string;
-            /** @description Why it can't be used now. */
-            error?: string | null;
-            /**
-             * Format: int64
-             * @description How long it took to answer.
-             */
-            millis: number;
-            namespace: string;
-        };
-        /** @description Something OpenBao can be used for. */
-        OpenBaoPurpose: {
-            /** @description Why it does not work now (its key can't be used). */
-            error?: string | null;
-            kind: components["schemas"]["OpenBaoPurposeKind"];
-            on: boolean;
-            /** @description The transit key, the role or the folder it uses. */
-            uses?: string | null;
-        };
-        /** @enum {string} */
-        OpenBaoPurposeKind: "root_key" | "id_tokens" | "commits" | "job_secrets" | "admin_tokens" | "project_tokens";
-        OpenBaoRootKey: {
-            /** @description A newer key waits for every server to load it. */
-            loading: boolean;
-            /** @description What older keys sealed is being re-encrypted. */
-            resealing: boolean;
-            /**
-             * Format: date-time
-             * @description In use since.
-             */
-            since: string;
-            /** Format: int32 */
-            version: number;
-        };
-        OpenBaoStatus: {
-            connection?: components["schemas"]["OpenBaoConnection"] | null;
-            /**
-             * Format: int64
-             * @description Running jobs that hold temporary credentials.
-             */
-            jobs_holding: number;
-            /**
-             * Format: int64
-             * @description Ended jobs whose temporary credentials could not be revoked yet.
-             */
-            jobs_unrevoked: number;
-            root_key?: components["schemas"]["OpenBaoRootKey"] | null;
-            uses: components["schemas"]["OpenBaoPurpose"][];
-        };
-        /** @description Which secrets can be references to OpenBao on this instance. */
-        OpenBaoUse: {
-            /** @description The tokens of the admin area (`openbao:mount/path#field`). */
-            admin: boolean;
-            /** @description The tokens of a project's settings (`openbao:mount/path#field`). */
-            projects: boolean;
-            /** @description CI variables. */
-            variables: boolean;
-        };
         /**
          * @description What an import brings besides the repository (all on by default, but the mirror and the
          *     Smart View: the import page turns the Smart View on).
@@ -11748,6 +11686,68 @@ export interface components {
             /** @description A code from the authenticator app. */
             totp: boolean;
         };
+        SecretStorageConnection: {
+            /** @description Without a user or a password. */
+            address: string;
+            /** @description `approle` or `token`. */
+            auth: string;
+            /** @description Why it can't be used now. */
+            error?: string | null;
+            /**
+             * Format: int64
+             * @description How long it took to answer.
+             */
+            millis: number;
+            namespace: string;
+        };
+        /** @description Something the secret storage can be used for. */
+        SecretStoragePurpose: {
+            /** @description Why it does not work now (its key can't be used). */
+            error?: string | null;
+            kind: components["schemas"]["SecretStoragePurposeKind"];
+            on: boolean;
+            /** @description The transit key, the role or the folder it uses. */
+            uses?: string | null;
+        };
+        /** @enum {string} */
+        SecretStoragePurposeKind: "root_key" | "id_tokens" | "commits" | "job_secrets" | "admin_tokens" | "project_tokens";
+        SecretStorageRootKey: {
+            /** @description A newer key waits for every server to load it. */
+            loading: boolean;
+            /** @description What older keys sealed is being re-encrypted. */
+            resealing: boolean;
+            /**
+             * Format: date-time
+             * @description In use since.
+             */
+            since: string;
+            /** Format: int32 */
+            version: number;
+        };
+        SecretStorageStatus: {
+            connection?: components["schemas"]["SecretStorageConnection"] | null;
+            /**
+             * Format: int64
+             * @description Running jobs that hold temporary credentials.
+             */
+            jobs_holding: number;
+            /**
+             * Format: int64
+             * @description Ended jobs whose temporary credentials could not be revoked yet.
+             */
+            jobs_unrevoked: number;
+            root_key?: components["schemas"]["SecretStorageRootKey"] | null;
+            uses: components["schemas"]["SecretStoragePurpose"][];
+        };
+        /** @description Which secrets can be references to the secret storage on this instance. */
+        SecretStorageUse: {
+            /** @description The tokens of the admin area (`secretref:mount/path#field`). */
+            admin: boolean;
+            /** @description The tokens of a project's settings (`secretref:mount/path#field`). */
+            projects: boolean;
+            /** @description CI variables. */
+            variables: boolean;
+        };
         SectionReport: {
             /** Format: int32 */
             approvals_required: number;
@@ -11906,7 +11906,7 @@ export interface components {
              */
             email_enabled: boolean;
             impersonator?: components["schemas"]["UserDto"] | null;
-            openbao: components["schemas"]["OpenBaoUse"];
+            secret_storage: components["schemas"]["SecretStorageUse"];
             user: components["schemas"]["UserDto"];
         };
         SetQuota: {
@@ -12636,7 +12636,7 @@ export interface components {
             /** @description Omit to keep the current setting (false for a new variable). */
             protected?: boolean | null;
             /**
-             * @description `value`, or `openbao`: the value is a reference, `mount/path#field`, that
+             * @description `value`, or `reference`: the value is a reference, `mount/path#field`, that
              *     jobs read when they start, always masked. Omit to keep the current one
              *     (`value` for a new variable).
              */
@@ -12650,10 +12650,10 @@ export interface components {
             key: string;
             masked: boolean;
             protected: boolean;
-            /** @description `value`, or `openbao`: the value is `mount/path#field`, read when a job starts. */
+            /** @description `value`, or `reference`: the value is `mount/path#field`, read when a job starts. */
             source: string;
             /**
-             * @description Absent for masked variables: they are write-only. A reference to OpenBao
+             * @description Absent for masked variables: they are write-only. A reference to the secret storage
              *     (`source`) is no secret and is given.
              */
             value?: string | null;
@@ -13201,25 +13201,6 @@ export interface operations {
             };
         };
     };
-    status: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OpenBaoStatus"];
-                };
-            };
-        };
-    };
     overview: {
         parameters: {
             query?: never;
@@ -13442,6 +13423,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NewRunnerToken"];
+                };
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretStorageStatus"];
                 };
             };
         };

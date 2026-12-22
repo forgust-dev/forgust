@@ -1,4 +1,4 @@
-//! Forgust's data keys, wrapped by OpenBao (ADR-0033), and the re-encryption
+//! Forgust's data keys, wrapped by the secret storage (ADR-0033), and the re-encryption
 //! of what older ones sealed.
 
 use chrono::{DateTime, Utc};
@@ -24,7 +24,7 @@ pub async fn all(e: impl PgExecutor<'_>) -> Result<Vec<DataKey>> {
 /// The key in use, and the change of it that is going on.
 pub struct KeyStatus {
     pub version: i32,
-    /// Its text, as OpenBao wrapped it.
+    /// Its text, as the secret storage wrapped it.
     pub wrapped: String,
     pub since: DateTime<Utc>,
     /// A newer key waits for every server process to load it.

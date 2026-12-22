@@ -200,7 +200,7 @@ const TICK: Duration = Duration::from_secs(1);
 /// Every this many ticks, a session looks for jobs even without a wake-up.
 const LOOK_EVERY_TICKS: u32 = 10;
 /// A session sends jobs for this long, then listens to its runner before it goes
-/// on: preparing one may wait for OpenBao.
+/// on: preparing one may wait for the secret storage.
 const DISPATCH_FOR: Duration = Duration::from_secs(2);
 
 /// A job sent to the runner, not accepted yet.

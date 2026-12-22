@@ -1,7 +1,7 @@
 //! CI `id_tokens`: OIDC tokens a job hands to a cloud provider (AWS,
 //! GCP, Vault...) to prove which project, ref and environment it runs for.
 //! Signed with the instance's P-256 key (ES256; GitLab uses RS256, which the
-//! usual consumers accept alike), or by OpenBao's transit engine, which then
+//! usual consumers accept alike), or by the secret storage's transit engine, which then
 //! never lets the key out (ADR-0033); the issuer is `server.external_url`, its
 //! keys at `/oauth/discovery/keys`.
 
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sha2::Digest;
 
 use crate::ci::workflows::JobProblem;
-use crate::openbao::{OpenBao, SigningVersion};
+use crate::secret_storage::{SecretStorage, SigningVersion};
 use crate::state::AppState;
 
 const KEY_NAME: &str = "ci_id_tokens_es256";
@@ -66,7 +66,7 @@ impl SigningKey {
     }
 }
 
-/// A version of OpenBao's signing key, its public half.
+/// A version of the secret storage's signing key, its public half.
 struct Remote {
     version: u64,
     created_at: chrono::DateTime<chrono::Utc>,
@@ -78,15 +78,15 @@ impl Remote {
     fn of(v: SigningVersion) -> anyhow::Result<Remote> {
         use rustls_pki_types::pem::PemObject;
         let der = rustls_pki_types::SubjectPublicKeyInfoDer::from_pem_slice(v.public_key.as_bytes())
-            .map_err(|e| anyhow::anyhow!("OpenBao's public key: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("the secret storage's public key: {e}"))?;
         // a P-256 key's description ends with its uncompressed point
         let point = der.as_ref().len().checked_sub(65).map(|at| &der.as_ref()[at..]).filter(|p| p[0] == 4);
-        let (kid, jwk) = jwk(point.ok_or_else(|| anyhow::anyhow!("OpenBao's public key is not on P-256"))?);
+        let (kid, jwk) = jwk(point.ok_or_else(|| anyhow::anyhow!("the secret storage's public key is not on P-256"))?);
         Ok(Remote { version: v.version, created_at: v.created_at, kid, jwk })
     }
 }
 
-/// How long the versions of OpenBao's key are remembered. A new one signs only
+/// How long the versions of the secret storage's key are remembered. A new one signs only
 /// once every process publishes it.
 const REMOTE_FRESH: Duration = Duration::from_secs(30);
 const NEW_VERSION_WAITS: chrono::Duration = chrono::Duration::seconds(90);
@@ -94,49 +94,52 @@ const NEW_VERSION_WAITS: chrono::Duration = chrono::Duration::seconds(90);
 /// The longest a token lives: how long a key is published after its last one.
 const MAX_LIFETIME_SECS: i64 = 86400;
 
-/// What signs CI ID tokens: the instance's key, or OpenBao's.
+/// What signs CI ID tokens: the instance's key, or the secret storage's.
 pub struct Signer {
     local: tokio::sync::OnceCell<Arc<SigningKey>>,
     remote: tokio::sync::Mutex<Option<(Instant, Arc<Vec<Remote>>)>>,
 }
 
-/// OpenBao, when it signs.
-fn remote_signer(bao: Option<&OpenBao>) -> Option<&OpenBao> {
-    bao.filter(|b| !b.config().ci_signing_key.is_empty())
+/// The secret storage, when it signs.
+fn remote_signer(store: Option<&SecretStorage>) -> Option<&SecretStorage> {
+    store.filter(|b| !b.config().ci_signing_key.is_empty())
 }
 
 impl Signer {
-    /// With OpenBao, checks that its key is there, and stops the instance's own
+    /// With the secret storage, checks that its key is there, and stops the instance's own
     /// from signing (it is published for a while longer).
-    pub async fn new(db: &sqlx::PgPool, bao: Option<&OpenBao>) -> anyhow::Result<Signer> {
+    pub async fn new(db: &sqlx::PgPool, store: Option<&SecretStorage>) -> anyhow::Result<Signer> {
         use anyhow::Context;
         let signer = Signer { local: Default::default(), remote: Default::default() };
-        let bao = remote_signer(bao);
-        if let Some(bao) = bao {
-            signer.remote_keys(bao).await.with_context(|| {
-                format!("reading the transit key openbao.ci_signing_key names (`{}`, of type ecdsa-p256)", bao.config().ci_signing_key)
+        let store = remote_signer(store);
+        if let Some(store) = store {
+            signer.remote_keys(store).await.with_context(|| {
+                format!(
+                    "reading the transit key secret_storage.ci_signing_key names (`{}`, of type ecdsa-p256)",
+                    store.config().ci_signing_key
+                )
             })?;
         }
-        forgust_db::ci::retire_instance_key(db, KEY_NAME, bao.is_some()).await?;
+        forgust_db::ci::retire_instance_key(db, KEY_NAME, store.is_some()).await?;
         Ok(signer)
     }
 
-    async fn remote_keys(&self, bao: &OpenBao) -> anyhow::Result<Arc<Vec<Remote>>> {
+    async fn remote_keys(&self, store: &SecretStorage) -> anyhow::Result<Arc<Vec<Remote>>> {
         let mut held = self.remote.lock().await;
         if let Some((at, keys)) = held.as_ref()
             && at.elapsed() < REMOTE_FRESH
         {
             return Ok(keys.clone());
         }
-        let read = match bao.signing_key(&bao.config().ci_signing_key, "ecdsa-p256").await {
+        let read = match store.signing_key(&store.config().ci_signing_key, "ecdsa-p256").await {
             Ok(v) => v.into_iter().map(Remote::of).collect::<anyhow::Result<Vec<_>>>(),
             Err(e) => Err(e.into()),
         };
         let keys = match (read, held.as_ref()) {
             (Ok(keys), _) => Arc::new(keys),
-            // OpenBao is away: what it published still checks the tokens out there
+            // The secret storage is away: what it published still checks the tokens out there
             (Err(e), Some((_, keys))) => {
-                tracing::warn!(error = format!("{e:#}"), "OpenBao's signing key not read again");
+                tracing::warn!(error = format!("{e:#}"), "the secret storage's signing key not read again");
                 keys.clone()
             }
             (Err(e), None) => return Err(e),
@@ -146,24 +149,24 @@ impl Signer {
     }
 
     async fn sign(&self, state: &AppState, claims: &Value) -> anyhow::Result<String> {
-        let Some(bao) = remote_signer(state.openbao.as_deref()) else { return key(state).await?.sign(claims) };
+        let Some(store) = remote_signer(state.secret_storage.as_deref()) else { return key(state).await?.sign(claims) };
         // the job's log says why it has no token
-        self.sign_remotely(bao, claims).await.map_err(|e| JobProblem(format!("the job's ID token was not signed: {e:#}")).into())
+        self.sign_remotely(store, claims).await.map_err(|e| JobProblem(format!("the job's ID token was not signed: {e:#}")).into())
     }
 
-    async fn sign_remotely(&self, bao: &OpenBao, claims: &Value) -> anyhow::Result<String> {
-        let keys = self.remote_keys(bao).await?;
+    async fn sign_remotely(&self, store: &SecretStorage, claims: &Value) -> anyhow::Result<String> {
+        let keys = self.remote_keys(store).await?;
         let now = chrono::Utc::now();
         let k = keys.iter().rev().find(|k| now - k.created_at > NEW_VERSION_WAITS).or(keys.first());
-        let k = k.ok_or_else(|| anyhow::anyhow!("OpenBao's signing key has no version"))?;
+        let k = k.ok_or_else(|| anyhow::anyhow!("the secret storage's signing key has no version"))?;
         let input = signing_input(&k.kid, claims)?;
-        let sig = bao.sign_jws(k.version, input.as_bytes()).await?;
+        let sig = store.sign_jws(k.version, input.as_bytes()).await?;
         Ok(format!("{input}.{sig}"))
     }
 
     async fn published(&self, state: &AppState) -> anyhow::Result<Vec<Value>> {
-        let Some(bao) = remote_signer(state.openbao.as_deref()) else { return Ok(vec![key(state).await?.jwk()]) };
-        let mut out: Vec<Value> = self.remote_keys(bao).await?.iter().rev().map(|k| k.jwk.clone()).collect();
+        let Some(store) = remote_signer(state.secret_storage.as_deref()) else { return Ok(vec![key(state).await?.jwk()]) };
+        let mut out: Vec<Value> = self.remote_keys(store).await?.iter().rev().map(|k| k.jwk.clone()).collect();
         if forgust_db::ci::instance_key_retired_since(&state.db, KEY_NAME, MAX_LIFETIME_SECS as f64).await? {
             out.push(key(state).await?.jwk());
         }
@@ -241,14 +244,14 @@ pub struct JobFacts<'a> {
 }
 
 impl JobFacts<'_> {
-    /// The token the job signs in to OpenBao with.
+    /// The token the job signs in to the secret storage with.
     pub async fn token_for(&self, state: &AppState, audience: &str) -> anyhow::Result<String> {
         let made = tokens(state, self, &[(String::new(), vec![audience.to_string()])]).await?;
         made.into_iter().next().map(|(_, jwt)| jwt).ok_or_else(|| anyhow::anyhow!("no token was made"))
     }
 }
 
-/// The token a project signs in to OpenBao with, for the secrets of its
+/// The token a project signs in to the secret storage with, for the secrets of its
 /// settings (mirrors, webhooks). `token_use` tells it from a job's: a job
 /// chooses its token's audience, never its claims.
 pub async fn project_token(state: &AppState, p: &forgust_db::projects::Project, audience: &str) -> anyhow::Result<String> {

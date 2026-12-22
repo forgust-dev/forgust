@@ -1,4 +1,4 @@
-//! OpenBao sessions of jobs that were lent temporary credentials (ADR-0033).
+//! Sessions at the secret storage of jobs that were lent temporary credentials (ADR-0033).
 
 use sqlx::PgExecutor;
 

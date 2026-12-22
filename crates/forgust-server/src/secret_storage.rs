@@ -1,4 +1,5 @@
-//! OpenBao, the optional secrets backend (`[openbao]`, ADR-0033): a small
+//! The secret storage, OpenBao or HashiCorp Vault, whose API is the same
+//! (`[secret_storage]`, optional, ADR-0033): a small
 //! client for what Forgust asks of it. Signing in, transit (wrapping data keys,
 //! signing CI ID tokens) and reading KV secrets, as Forgust or as a CI job.
 
@@ -12,10 +13,10 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::config::{Config, OpenBaoConfig};
+use crate::config::{Config, SecretStorageConfig};
 
 /// What marks a setting as a reference rather than the secret.
-pub const REFERENCE: &str = "openbao:";
+pub const REFERENCE: &str = "secretref:";
 
 /// A field of a KV secret: `mount/path#field`.
 #[derive(Debug)]
@@ -51,21 +52,21 @@ impl std::fmt::Display for SecretRef {
     }
 }
 
-/// Why OpenBao gave nothing. Its text never holds a secret.
+/// Why the secret storage gave nothing. Its text never holds a secret.
 #[derive(Debug, thiserror::Error)]
-pub enum BaoError {
-    #[error("OpenBao can't be reached ({0})")]
+pub enum SecretStorageError {
+    #[error("the secret storage can't be reached ({0})")]
     Unreachable(String),
-    #[error("OpenBao is sealed")]
+    #[error("the secret storage is sealed")]
     Sealed,
     /// Status, and what it says.
-    #[error("OpenBao refused ({0}): {1}")]
+    #[error("the secret storage refused ({0}): {1}")]
     Refused(u16, String),
     #[error("{0}")]
     Other(String),
 }
 
-type BaoResult<T> = Result<T, BaoError>;
+type StoreResult<T> = Result<T, SecretStorageError>;
 
 struct Token {
     value: String,
@@ -75,8 +76,9 @@ struct Token {
 }
 
 impl Token {
-    fn of(auth: &Value) -> BaoResult<Token> {
-        let value = auth["client_token"].as_str().ok_or_else(|| BaoError::Other("OpenBao's sign-in gave no token".into()))?;
+    fn of(auth: &Value) -> StoreResult<Token> {
+        let value =
+            auth["client_token"].as_str().ok_or_else(|| SecretStorageError::Other("the secret storage's sign-in gave no token".into()))?;
         let ttl = Duration::from_secs(auth["lease_duration"].as_u64().unwrap_or(0));
         let now = Instant::now();
         Ok(Token {
@@ -95,7 +97,7 @@ pub struct SigningVersion {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// Where OpenBao is, and how it is asked.
+/// Where the secret storage is, and how it is asked.
 #[derive(Clone)]
 struct Api {
     base: String,
@@ -103,8 +105,8 @@ struct Api {
     http: reqwest::Client,
 }
 
-pub struct OpenBao {
-    cfg: OpenBaoConfig,
+pub struct SecretStorage {
+    cfg: SecretStorageConfig,
     api: Api,
     token: Mutex<Option<Token>>,
 }
@@ -122,7 +124,7 @@ struct Lease {
     renewable_for: Option<Duration>,
 }
 
-/// A CI job's token at OpenBao. Dropped, it is revoked, and all it was lent
+/// A CI job's token at the secret storage. Dropped, it is revoked, and all it was lent
 /// with it: whatever stops the reading midway leaves nothing behind.
 pub struct JobSession {
     api: Api,
@@ -155,7 +157,7 @@ impl Drop for JobSession {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
                 if let Err(e) = api.revoke(&token).await {
-                    tracing::debug!(error = %e, "a job's OpenBao token not revoked");
+                    tracing::debug!(error = %e, "a job's secret storage token not revoked");
                 }
             });
         }
@@ -163,7 +165,7 @@ impl Drop for JobSession {
 }
 
 impl Api {
-    async fn send(&self, method: Method, path: &str, body: Option<&Value>, token: Option<&str>) -> BaoResult<Value> {
+    async fn send(&self, method: Method, path: &str, body: Option<&Value>, token: Option<&str>) -> StoreResult<Value> {
         let mut req = self.http.request(method, format!("{}/{path}", self.base)).header("X-Vault-Request", "true");
         if !self.namespace.is_empty() {
             req = req.header("X-Vault-Namespace", &self.namespace);
@@ -176,7 +178,11 @@ impl Api {
         }
         // the innermost reason ("connection refused"), without the URL
         let unreachable = |e: reqwest::Error| {
-            BaoError::Unreachable(if e.is_timeout() { "no answer in time".into() } else { anyhow::Error::from(e).root_cause().to_string() })
+            SecretStorageError::Unreachable(if e.is_timeout() {
+                "no answer in time".into()
+            } else {
+                anyhow::Error::from(e).root_cause().to_string()
+            })
         };
         let resp = req.send().await.map_err(unreachable)?;
         let status = resp.status();
@@ -185,7 +191,7 @@ impl Api {
             if bytes.is_empty() {
                 return Ok(Value::Null);
             }
-            return serde_json::from_slice(&bytes).map_err(|_| BaoError::Other("OpenBao's answer is not JSON".into()));
+            return serde_json::from_slice(&bytes).map_err(|_| SecretStorageError::Other("the secret storage's answer is not JSON".into()));
         }
         let said = serde_json::from_slice::<Value>(&bytes).ok();
         let errors = said.as_ref().and_then(|v| v["errors"].as_array()).map(|a| {
@@ -194,12 +200,12 @@ impl Api {
         });
         let errors = errors.filter(|e| !e.is_empty()).unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_lowercase());
         if status == StatusCode::SERVICE_UNAVAILABLE && errors.contains("sealed") {
-            return Err(BaoError::Sealed);
+            return Err(SecretStorageError::Sealed);
         }
-        Err(BaoError::Refused(status.as_u16(), errors.chars().take(500).collect()))
+        Err(SecretStorageError::Refused(status.as_u16(), errors.chars().take(500).collect()))
     }
 
-    async fn revoke(&self, token: &str) -> BaoResult<()> {
+    async fn revoke(&self, token: &str) -> StoreResult<()> {
         self.send(Method::POST, "auth/token/revoke-self", Some(&json!({})), Some(token)).await.map(|_| ())
     }
 }
@@ -209,38 +215,38 @@ fn renewal(lasts: Duration) -> Duration {
     lasts / 2
 }
 
-impl OpenBao {
-    /// Signed in, or why it can't be. `None` without `[openbao]`.
-    pub async fn connect(cfg: &OpenBaoConfig) -> anyhow::Result<Option<OpenBao>> {
+impl SecretStorage {
+    /// Signed in, or why it can't be. `None` without `[secret_storage]`.
+    pub async fn connect(cfg: &SecretStorageConfig) -> anyhow::Result<Option<SecretStorage>> {
         if !cfg.enabled() {
             return Ok(None);
         }
-        let url = url::Url::parse(cfg.address.trim()).context("openbao.address")?;
-        anyhow::ensure!(matches!(url.scheme(), "http" | "https"), "openbao.address: an http or https URL");
+        let url = url::Url::parse(cfg.address.trim()).context("secret_storage.address")?;
+        anyhow::ensure!(matches!(url.scheme(), "http" | "https"), "secret_storage.address: an http or https URL");
         let http = crate::tls::http_client().timeout(Duration::from_secs(cfg.timeout_secs.max(1))).build()?;
         let api = Api { base: format!("{}/v1", url.as_str().trim_end_matches('/')), namespace: cfg.namespace.clone(), http };
-        let bao = OpenBao { cfg: cfg.clone(), api, token: Mutex::new(None) };
-        bao.keep_signed_in().await.with_context(|| format!("signing in to OpenBao at {}", cfg.address))?;
+        let store = SecretStorage { cfg: cfg.clone(), api, token: Mutex::new(None) };
+        store.keep_signed_in().await.with_context(|| format!("signing in to the secret storage at {}", cfg.address))?;
         if cfg.auth == "token" {
-            tracing::warn!("openbao.auth is `token`: for development only, use approle");
+            tracing::warn!("secret_storage.auth is `token`: for development only, use approle");
         }
         if url.scheme() == "http" && !crate::oauth::is_loopback(&url) {
-            tracing::warn!("openbao.address is plain http: secrets cross the network unencrypted");
+            tracing::warn!("secret_storage.address is plain http: secrets cross the network unencrypted");
         }
-        Ok(Some(bao))
+        Ok(Some(store))
     }
 
-    pub fn config(&self) -> &OpenBaoConfig {
+    pub fn config(&self) -> &SecretStorageConfig {
         &self.cfg
     }
 
-    async fn sign_in(&self) -> BaoResult<Token> {
+    async fn sign_in(&self) -> StoreResult<Token> {
         let c = &self.cfg;
         match c.auth.as_str() {
             "approle" => {
                 let file = &c.secret_id_file;
                 let secret_id = std::fs::read_to_string(file)
-                    .map_err(|e| BaoError::Other(format!("openbao.secret_id_file: reading {}: {e}", file.display())))?;
+                    .map_err(|e| SecretStorageError::Other(format!("secret_storage.secret_id_file: reading {}: {e}", file.display())))?;
                 let body = json!({ "role_id": c.role_id, "secret_id": secret_id.trim() });
                 let mount = if c.auth_mount.is_empty() { "approle" } else { c.auth_mount.trim_matches('/') };
                 Token::of(&self.api.send(Method::POST, &format!("auth/{mount}/login"), Some(&body), None).await?["auth"])
@@ -249,13 +255,13 @@ impl OpenBao {
                 self.api.send(Method::GET, "auth/token/lookup-self", None, Some(&c.token)).await?;
                 Ok(Token { value: c.token.clone(), until: None, renewable: false })
             }
-            other => Err(BaoError::Other(format!("openbao.auth is approle or token, not `{other}`"))),
+            other => Err(SecretStorageError::Other(format!("secret_storage.auth is approle or token, not `{other}`"))),
         }
     }
 
     /// Forgust's token, renewed when two thirds of its life are over; a new
     /// sign-in when it can't be, or when `refused` is the one it has.
-    async fn token(&self, refused: Option<&str>) -> BaoResult<String> {
+    async fn token(&self, refused: Option<&str>) -> StoreResult<String> {
         let mut held = self.token.lock().await;
         if let Some(t) = held.as_ref().filter(|t| refused != Some(t.value.as_str())) {
             let now = Instant::now();
@@ -291,26 +297,26 @@ impl OpenBao {
     }
 
     /// Renews the token when it is time, so it never ends while Forgust runs.
-    pub async fn keep_signed_in(&self) -> BaoResult<()> {
+    pub async fn keep_signed_in(&self) -> StoreResult<()> {
         self.token(None).await.map(|_| ())
     }
 
-    /// Whether OpenBao answers and takes Forgust's token now.
-    pub async fn check(&self) -> BaoResult<()> {
+    /// Whether the secret storage answers and takes Forgust's token now.
+    pub async fn check(&self) -> StoreResult<()> {
         let token = self.token(None).await?;
         match self.api.send(Method::GET, "auth/token/lookup-self", None, Some(&token)).await {
             // revoked, or its policies don't let it look: a new sign-in tells
-            Err(BaoError::Refused(403, _)) if self.cfg.auth != "token" => self.token(Some(&token)).await.map(|_| ()),
+            Err(SecretStorageError::Refused(403, _)) if self.cfg.auth != "token" => self.token(Some(&token)).await.map(|_| ()),
             r => r.map(|_| ()),
         }
     }
 
     /// A request as Forgust; one refused is tried once more with a new sign-in
     /// (the token may have been revoked).
-    async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> BaoResult<Value> {
+    async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> StoreResult<Value> {
         let token = self.token(None).await?;
         match self.api.send(method.clone(), path, body, Some(&token)).await {
-            Err(BaoError::Refused(403, _)) if self.cfg.auth != "token" => {
+            Err(SecretStorageError::Refused(403, _)) if self.cfg.auth != "token" => {
                 let token = self.token(Some(&token)).await?;
                 self.api.send(method, path, body, Some(&token)).await
             }
@@ -323,24 +329,24 @@ impl OpenBao {
     }
 
     /// A data key (base64), encrypted by the transit key.
-    pub async fn wrap(&self, key: &str) -> BaoResult<String> {
+    pub async fn wrap(&self, key: &str) -> StoreResult<String> {
         let path = self.transit("encrypt", &self.cfg.transit_key);
         let v = self.call(Method::POST, &path, Some(&json!({ "plaintext": key }))).await?;
-        v["data"]["ciphertext"].as_str().map(str::to_string).ok_or_else(|| BaoError::Other("transit gave no ciphertext".into()))
+        v["data"]["ciphertext"].as_str().map(str::to_string).ok_or_else(|| SecretStorageError::Other("transit gave no ciphertext".into()))
     }
 
-    pub async fn unwrap(&self, wrapped: &str) -> BaoResult<String> {
+    pub async fn unwrap(&self, wrapped: &str) -> StoreResult<String> {
         let path = self.transit("decrypt", &self.cfg.transit_key);
         let v = self.call(Method::POST, &path, Some(&json!({ "ciphertext": wrapped }))).await?;
-        v["data"]["plaintext"].as_str().map(str::to_string).ok_or_else(|| BaoError::Other("transit gave no plaintext".into()))
+        v["data"]["plaintext"].as_str().map(str::to_string).ok_or_else(|| SecretStorageError::Other("transit gave no plaintext".into()))
     }
 
     /// The versions of the transit key `key`, which must be of type `needed`, oldest first.
-    pub async fn signing_key(&self, key: &str, needed: &str) -> BaoResult<Vec<SigningVersion>> {
+    pub async fn signing_key(&self, key: &str, needed: &str) -> StoreResult<Vec<SigningVersion>> {
         let v = self.call(Method::GET, &self.transit("keys", key), None).await?;
         let kind = v["data"]["type"].as_str().unwrap_or_default();
         if kind != needed {
-            return Err(BaoError::Other(format!("the transit key `{key}` is {kind}: it must be {needed}")));
+            return Err(SecretStorageError::Other(format!("the transit key `{key}` is {kind}: it must be {needed}")));
         }
         let mut out: Vec<SigningVersion> = v["data"]["keys"]
             .as_object()
@@ -356,39 +362,39 @@ impl OpenBao {
             .collect();
         out.sort_by_key(|k| k.version);
         if out.is_empty() {
-            return Err(BaoError::Other(format!("the transit key `{key}` has no version")));
+            return Err(SecretStorageError::Other(format!("the transit key `{key}` has no version")));
         }
         Ok(out)
     }
 
-    async fn sign(&self, path: &str, body: Value) -> BaoResult<String> {
+    async fn sign(&self, path: &str, body: Value) -> StoreResult<String> {
         let v = self.call(Method::POST, path, Some(&body)).await?;
         // `vault:v1:<signature>`
         let sig = v["data"]["signature"].as_str().and_then(|s| s.rsplit(':').next());
-        sig.map(str::to_string).ok_or_else(|| BaoError::Other("transit gave no signature".into()))
+        sig.map(str::to_string).ok_or_else(|| SecretStorageError::Other("transit gave no signature".into()))
     }
 
     /// A JWS signature (ES256) of `input` by the key of CI ID tokens, URL-safe base64.
-    pub async fn sign_jws(&self, version: u64, input: &[u8]) -> BaoResult<String> {
+    pub async fn sign_jws(&self, version: u64, input: &[u8]) -> StoreResult<String> {
         let body = json!({ "input": STANDARD.encode(input), "marshaling_algorithm": "jws", "key_version": version });
         self.sign(&format!("{}/sha2-256", self.transit("sign", &self.cfg.ci_signing_key)), body).await
     }
 
     /// An ed25519 signature of `input` by the key of commits.
-    pub async fn sign_commit(&self, version: u64, input: &[u8]) -> BaoResult<Vec<u8>> {
+    pub async fn sign_commit(&self, version: u64, input: &[u8]) -> StoreResult<Vec<u8>> {
         let body = json!({ "input": STANDARD.encode(input), "key_version": version });
         let sig = self.sign(&self.transit("sign", &self.cfg.commit_signing_key), body).await?;
-        STANDARD.decode(sig).map_err(|_| BaoError::Other("transit's signature is not base64".into()))
+        STANDARD.decode(sig).map_err(|_| SecretStorageError::Other("transit's signature is not base64".into()))
     }
 
     /// Where the API reads `path`, and which kind of mount it is in: version 2
     /// of KV puts `data/` after the mount.
-    async fn locate(&self, path: &str, token: &str) -> BaoResult<(String, Kind)> {
+    async fn locate(&self, path: &str, token: &str) -> StoreResult<(String, Kind)> {
         let v = self.api.send(Method::GET, &format!("sys/internal/ui/mounts/{}", encode(path)), None, Some(token)).await?;
         let d = &v["data"];
         let mount = d["path"].as_str().unwrap_or_default().trim_matches('/');
         let rest = path.strip_prefix(mount).map(|r| r.trim_matches('/')).filter(|r| !mount.is_empty() && !r.is_empty());
-        let Some(rest) = rest else { return Err(BaoError::Other(format!("`{path}` is not in a secrets engine"))) };
+        let Some(rest) = rest else { return Err(SecretStorageError::Other(format!("`{path}` is not in a secrets engine"))) };
         let engine = match (d["type"].as_str().unwrap_or_default(), d["options"]["version"].as_str()) {
             ("kv" | "generic", Some("2")) => Kind::Kv2,
             ("kv" | "generic", _) => Kind::Kv1,
@@ -398,13 +404,17 @@ impl OpenBao {
     }
 
     /// What is at `path`; `stored`: only in KV, where reading makes nothing.
-    async fn secret(&self, path: &str, token: &str, stored: bool) -> BaoResult<Secret> {
+    async fn secret(&self, path: &str, token: &str, stored: bool) -> StoreResult<Secret> {
         let (at, engine) = self.locate(path, token).await?;
         if stored && engine == Kind::Other {
-            return Err(BaoError::Other(format!("`{path}` is not in a KV engine: only CI jobs can be given temporary credentials")));
+            return Err(SecretStorageError::Other(format!(
+                "`{path}` is not in a KV engine: only CI jobs can be given temporary credentials"
+            )));
         }
         let mut v = match self.api.send(Method::GET, &at, None, Some(token)).await {
-            Err(BaoError::Refused(404, _)) => return Err(BaoError::Other(format!("OpenBao has no secret at `{path}`"))),
+            Err(SecretStorageError::Refused(404, _)) => {
+                return Err(SecretStorageError::Other(format!("the secret storage has no secret at `{path}`")));
+            }
             v => v?,
         };
         let lease = v["lease_id"].as_str().filter(|id| !id.is_empty()).map(|id| Lease {
@@ -417,22 +427,22 @@ impl OpenBao {
         Ok(Secret { fields: if engine == Kind::Kv2 { v["data"]["data"].take() } else { v["data"].take() }, lease })
     }
 
-    fn field(secret: &Value, r: &SecretRef) -> BaoResult<String> {
+    fn field(secret: &Value, r: &SecretRef) -> StoreResult<String> {
         match &secret[&r.field] {
             Value::String(s) => Ok(s.clone()),
-            Value::Null => Err(BaoError::Other(format!("the secret at `{}` has no field `{}`", r.path, r.field))),
-            Value::Object(_) | Value::Array(_) => Err(BaoError::Other(format!("`{r}` is not a single value"))),
+            Value::Null => Err(SecretStorageError::Other(format!("the secret at `{}` has no field `{}`", r.path, r.field))),
+            Value::Object(_) | Value::Array(_) => Err(SecretStorageError::Other(format!("`{r}` is not a single value"))),
             other => Ok(other.to_string()),
         }
     }
 
     /// A secret Forgust itself may read (its configuration's).
-    pub async fn read(&self, r: &SecretRef) -> BaoResult<String> {
+    pub async fn read(&self, r: &SecretRef) -> StoreResult<String> {
         let token = self.token(None).await?;
         Self::field(&self.secret(&r.path, &token, true).await?.fields, r)
     }
 
-    async fn sign_in_with(&self, role: &str, jwt: &str) -> BaoResult<JobSession> {
+    async fn sign_in_with(&self, role: &str, jwt: &str) -> StoreResult<JobSession> {
         let login = format!("auth/{}/login", self.cfg.ci_auth_mount.trim_matches('/'));
         let v = self.api.send(Method::POST, &login, Some(&json!({ "role": role, "jwt": jwt })), None).await?;
         let token = Token::of(&v["auth"])?.value;
@@ -443,28 +453,28 @@ impl OpenBao {
     }
 
     /// A stored secret as a project: signed in with a token that says which.
-    pub async fn read_as_project(&self, jwt: &str, r: &SecretRef) -> BaoResult<String> {
+    pub async fn read_as_project(&self, jwt: &str, r: &SecretRef) -> StoreResult<String> {
         let session = self.sign_in_with(&self.cfg.project_role, jwt).await?;
         Self::field(&self.secret(&r.path, session.token(), true).await?.fields, r)
     }
 
-    /// Secrets as a CI job: signed in with its ID token, so OpenBao's role
+    /// Secrets as a CI job: signed in with its ID token, so the secret storage's role
     /// decides what it may read. The session comes with them when something was
     /// made for the job: that lives as long as the session does.
-    pub async fn read_as_job(&self, role: &str, jwt: &str, refs: &[&SecretRef]) -> BaoResult<(Vec<String>, Option<JobSession>)> {
+    pub async fn read_as_job(&self, role: &str, jwt: &str, refs: &[&SecretRef]) -> StoreResult<(Vec<String>, Option<JobSession>)> {
         let mut session = self.sign_in_with(role, jwt).await?;
         let token = session.token();
         // a user and a password are of one secret: asked once
         let paths: BTreeSet<&str> = refs.iter().map(|r| r.path.as_str()).collect();
         let read = futures::future::try_join_all(paths.into_iter().map(|path| async move {
             self.secret(path, token, false).await.map(|s| (path, s)).map_err(|e| match e {
-                BaoError::Refused(s, why) => BaoError::Refused(s, format!("`{path}`: {why}")),
+                SecretStorageError::Refused(s, why) => SecretStorageError::Refused(s, format!("`{path}`: {why}")),
                 e => e,
             })
         }))
         .await?;
         let secrets: BTreeMap<&str, Secret> = read.into_iter().collect();
-        let values = refs.iter().map(|r| Self::field(&secrets[r.path.as_str()].fields, r)).collect::<BaoResult<_>>()?;
+        let values = refs.iter().map(|r| Self::field(&secrets[r.path.as_str()].fields, r)).collect::<StoreResult<_>>()?;
         let mut leased = false;
         for lease in secrets.into_values().filter_map(|s| s.lease) {
             leased = true;
@@ -478,7 +488,7 @@ impl OpenBao {
 
     /// Renews a job's session and what it was lent: (how long the session
     /// lasts, when to renew again).
-    pub async fn renew_job(&self, token: &str, leases: &[String]) -> BaoResult<(Duration, Duration)> {
+    pub async fn renew_job(&self, token: &str, leases: &[String]) -> StoreResult<(Duration, Duration)> {
         let v = self.api.send(Method::POST, "auth/token/renew-self", Some(&json!({})), Some(token)).await?;
         let secs = |v: &Value| Duration::from_secs(v["lease_duration"].as_u64().unwrap_or(0));
         let lasts = secs(&v["auth"]);
@@ -490,9 +500,9 @@ impl OpenBao {
     }
 
     /// Ends a job's session, and what it was lent; fine when it ended already.
-    pub async fn revoke_job(&self, token: &str) -> BaoResult<()> {
+    pub async fn revoke_job(&self, token: &str) -> StoreResult<()> {
         match self.api.revoke(token).await {
-            Err(BaoError::Refused(403, _)) => Ok(()),
+            Err(SecretStorageError::Refused(403, _)) => Ok(()),
             r => r,
         }
     }
@@ -510,21 +520,21 @@ fn encode(path: &str) -> String {
     path.split('/').map(crate::blob::encode_segment).collect::<Vec<_>>().join("/")
 }
 
-/// Replace the settings that point to OpenBao with their secrets.
+/// Replace the settings that point to the secret storage with their secrets.
 pub async fn resolve(cfg: &mut Config) -> anyhow::Result<()> {
     let names: Vec<String> = cfg.secrets_mut().into_iter().filter(|(_, v)| v.starts_with(REFERENCE)).map(|(n, _)| n).collect();
     if names.is_empty() {
         return Ok(());
     }
-    let Some(bao) = OpenBao::connect(&cfg.openbao).await? else {
-        anyhow::bail!("{} read from OpenBao, but openbao.address is not set", names.join(", "));
+    let Some(store) = SecretStorage::connect(&cfg.secret_storage).await? else {
+        anyhow::bail!("{} read from the secret storage, but secret_storage.address is not set", names.join(", "));
     };
     for (name, value) in cfg.secrets_mut() {
         if let Some(r) = value.strip_prefix(REFERENCE) {
             let r = SecretRef::parse(r).map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
-            *value = bao.read(&r).await.with_context(|| format!("{name}: reading {r}"))?;
+            *value = store.read(&r).await.with_context(|| format!("{name}: reading {r}"))?;
             // for many settings, empty means the default: never in silence
-            anyhow::ensure!(!value.trim().is_empty(), "{name}: {r} is empty in OpenBao");
+            anyhow::ensure!(!value.trim().is_empty(), "{name}: {r} is empty in the secret storage");
         }
     }
     Ok(())
@@ -545,11 +555,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_reference_without_openbao_is_an_error() {
+    async fn a_reference_without_secret_storage_is_an_error() {
         let mut cfg = Config::default();
-        cfg.telemetry.metrics_token = "openbao:secret/forgust#metrics".into();
+        cfg.telemetry.metrics_token = "secretref:secret/forgust#metrics".into();
         let e = resolve(&mut cfg).await.unwrap_err().to_string();
-        assert!(e.contains("telemetry.metrics_token") && e.contains("openbao.address"), "{e}");
+        assert!(e.contains("telemetry.metrics_token") && e.contains("secret_storage.address"), "{e}");
         // and none at all asks nothing
         resolve(&mut Config::default()).await.unwrap();
     }

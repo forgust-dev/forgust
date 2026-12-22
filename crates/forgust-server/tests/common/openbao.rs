@@ -85,13 +85,13 @@ path "secret/data/{id}/admin/*" {{ capabilities = ["read"] }}"#
     }
 
     pub fn config(&self, c: &mut Config) {
-        c.openbao.address = self.url.clone();
-        c.openbao.auth_mount = format!("approle-{}", self.id);
-        c.openbao.role_id = self.role_id.clone();
-        c.openbao.secret_id_file = self.secret_id.path().into();
-        c.openbao.transit_mount = format!("transit-{}", self.id);
-        c.openbao.ci_auth_mount = format!("jwt-{}", self.id);
-        c.openbao.ci_role = "jobs".into();
+        c.secret_storage.address = self.url.clone();
+        c.secret_storage.auth_mount = format!("approle-{}", self.id);
+        c.secret_storage.role_id = self.role_id.clone();
+        c.secret_storage.secret_id_file = self.secret_id.path().into();
+        c.secret_storage.transit_mount = format!("transit-{}", self.id);
+        c.secret_storage.ci_auth_mount = format!("jwt-{}", self.id);
+        c.secret_storage.ci_role = "jobs".into();
     }
 
     pub async fn put(&self, path: &str, data: Value) {
@@ -110,7 +110,7 @@ path "database-{id}/creds/*" {{ capabilities = ["read"] }}"#
         );
         self.call("POST", &format!("sys/policies/acl/jobs-{id}"), json!({ "policy": policy })).await;
         let role = json!({
-            "role_type": "jwt", "user_claim": "project_path", "bound_audiences": ["openbao"], "token_ttl": "1m",
+            "role_type": "jwt", "user_claim": "project_path", "bound_audiences": ["secret-storage"], "token_ttl": "1m",
             "bound_claims": claims, "token_policies": [format!("jobs-{id}")],
         });
         self.call("POST", &format!("auth/jwt-{id}/role/jobs"), role).await;
@@ -125,7 +125,7 @@ path "database-{id}/creds/*" {{ capabilities = ["read"] }}"#
             format!(r#"path "secret/data/{id}/projects/{{{{identity.entity.aliases.{accessor}.name}}}}/*" {{ capabilities = ["read"] }}"#);
         self.call("POST", &format!("sys/policies/acl/projects-{id}"), json!({ "policy": policy })).await;
         let role = json!({
-            "role_type": "jwt", "user_claim": "project_id", "bound_audiences": ["openbao"], "token_ttl": "1m",
+            "role_type": "jwt", "user_claim": "project_id", "bound_audiences": ["secret-storage"], "token_ttl": "1m",
             "bound_claims": { "token_use": "project" }, "token_policies": [format!("projects-{id}")],
         });
         self.call("POST", &format!("auth/jwt-{id}/role/projects"), role).await;

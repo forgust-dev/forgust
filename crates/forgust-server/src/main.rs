@@ -62,12 +62,12 @@ enum Command {
 
 #[derive(Subcommand)]
 enum AdminCommand {
-    /// Have OpenBao wrap the secret key (security.secret_key, or secret.key in
+    /// Have the secret storage wrap the secret key (security.secret_key, or secret.key in
     /// the data directory). The original is checked against the database and
     /// left in place: back it up offline, then remove it.
-    OpenbaoWrapKey,
+    WrapKey,
     /// Seal the stored secrets with a new key: the running servers take it into
-    /// use within minutes, then re-encrypt what is stored. Needs OpenBao.
+    /// use within minutes, then re-encrypt what is stored. Needs the secret storage.
     RotateKey,
     /// Store one of Trivy's databases from its file, for installs that cannot
     /// reach ghcr.io (`oras pull ghcr.io/aquasecurity/trivy-db:2` on a machine
@@ -126,7 +126,7 @@ fn main() -> anyhow::Result<()> {
     // configuration is printed, and /health asked, without its secrets
     if !matches!(cli.command, Command::Config | Command::Health) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        rt.block_on(forgust_server::openbao::resolve(&mut cfg))?;
+        rt.block_on(forgust_server::secret_storage::resolve(&mut cfg))?;
     }
     let sentry = matches!(cli.command, Command::Serve).then(|| telemetry::init_sentry(&cfg.telemetry)).transpose()?.flatten();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
@@ -180,22 +180,22 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             tx.commit().await?;
             println!("created user {} (id {}){}", u.username, u.id, if admin { " as administrator" } else { "" });
         }
-        Command::Admin { command: AdminCommand::OpenbaoWrapKey } => {
+        Command::Admin { command: AdminCommand::WrapKey } => {
             telemetry::init_cli();
-            let bao = forgust_server::openbao::OpenBao::connect(&cfg.openbao).await?;
+            let store = forgust_server::secret_storage::SecretStorage::connect(&cfg.secret_storage).await?;
             let pool = app::connect(&cfg).await?;
             app::migrate(&pool).await?;
-            let from = services::data_keys::wrap_local(&cfg, &pool, bao.as_ref()).await?;
-            println!("OpenBao now wraps the secret key.");
+            let from = services::data_keys::wrap_local(&cfg, &pool, store.as_ref()).await?;
+            println!("The secret storage now wraps the secret key.");
             println!("Restart the servers, keep an offline copy of {from}, then remove it from here.");
-            println!("From then on, a database backup can't be used without OpenBao's transit key: back OpenBao up too.");
+            println!("From then on, a database backup can't be used without the secret storage's transit key: back that up too.");
         }
         Command::Admin { command: AdminCommand::RotateKey } => {
             telemetry::init_cli();
-            let bao = forgust_server::openbao::OpenBao::connect(&cfg.openbao).await?;
+            let store = forgust_server::secret_storage::SecretStorage::connect(&cfg.secret_storage).await?;
             let pool = app::connect(&cfg).await?;
             app::migrate(&pool).await?;
-            let version = services::data_keys::rotate(&pool, bao.as_ref()).await?;
+            let version = services::data_keys::rotate(&pool, store.as_ref()).await?;
             println!("data key {version} is stored: the running servers take it into use, then re-encrypt the stored secrets");
             println!("(the audit log says `data_key_rotated` when it is done)");
         }
@@ -224,7 +224,9 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             let dir = backup::backup(&cfg, storage.as_ref(), &pool, &output).await?;
             println!("backup written to {}", dir.display());
             if !forgust_db::data_keys::all(&pool).await?.is_empty() {
-                println!("its secrets are sealed with a key OpenBao wraps: a restore needs OpenBao's transit key, so back OpenBao up too");
+                println!(
+                    "its secrets are sealed with a key the secret storage wraps: a restore needs its transit key, so back that up too"
+                );
             }
         }
         Command::Restore { input } => {
@@ -247,15 +249,15 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
 fn toml_like(cfg: &Config) -> String {
     let mut cfg = cfg.clone();
     let hide = |s: &mut String| {
-        // a reference to OpenBao is no secret, and says where the secret is
-        if !s.trim().is_empty() && !s.starts_with(forgust_server::openbao::REFERENCE) {
+        // a reference to the secret storage is no secret, and says where the secret is
+        if !s.trim().is_empty() && !s.starts_with(forgust_server::secret_storage::REFERENCE) {
             *s = "<redacted>".into();
         }
     };
     cfg.secrets_mut().into_iter().for_each(|(_, s)| hide(s));
     // these can't be references
     hide(&mut cfg.security.secret_key);
-    hide(&mut cfg.openbao.token);
+    hide(&mut cfg.secret_storage.token);
     serde_json::to_string_pretty(&cfg).unwrap_or_default()
 }
 
@@ -284,12 +286,12 @@ mod tests {
         for s in ["db-secret", "smtp-secret", "metrics-secret", "ghp_renovate_secret", "oidc-secret"] {
             assert!(!out.contains(s), "leaked {s} in {out}");
         }
-        // where a secret is in OpenBao is no secret
-        cfg.database.url = "openbao:secret/forgust/db#url".into();
-        cfg.openbao.token = "root-token".into();
+        // where a secret is in the secret storage is no secret
+        cfg.database.url = "secretref:secret/forgust/db#url".into();
+        cfg.secret_storage.token = "root-token".into();
         cfg.server.ssh_host_key = "PRIVATE KEY".into();
         let out = toml_like(&cfg);
-        assert!(out.contains("openbao:secret/forgust/db#url"), "{out}");
+        assert!(out.contains("secretref:secret/forgust/db#url"), "{out}");
         assert!(!out.contains("root-token") && !out.contains("PRIVATE KEY") && !out.contains("smtp-secret"), "{out}");
     }
 }

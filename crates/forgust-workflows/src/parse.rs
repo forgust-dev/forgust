@@ -1574,7 +1574,7 @@ impl Reader {
         out
     }
 
-    /// `secrets: { NAME: { path, field, role } }`: what the job reads from OpenBao.
+    /// `secrets: { NAME: { path, field, role } }`: what the job reads from the secret storage.
     fn secrets(&mut self, n: &Node, path: &str) -> Vec<SecretSpec> {
         let Some(m) = self.map(n, path) else { return vec![] };
         if m.len() > MAX_SECRETS {

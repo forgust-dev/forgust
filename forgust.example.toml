@@ -8,7 +8,7 @@ listen = "0.0.0.0:8080"
 external_url = "http://localhost:8080"
 ssh_listen = "0.0.0.0:2222"
 ssh_external = "localhost:2222"
-# the SSH host key (OpenSSH private key), meant for an OpenBao reference (see [openbao]);
+# the SSH host key (OpenSSH private key), meant for a secret storage reference (see [secret_storage]);
 # empty: <data_dir>/ssh_host_ed25519_key, made on first start
 ssh_host_key = ""
 data_dir = "./data"
@@ -47,13 +47,13 @@ image_proxy = true
 # what runs outside the server (CI jobs, Renovate)
 ca_file = ""            # e.g. "/etc/forgust/ca.pem"
 
-# OpenBao as the secrets backend. With an address, Forgust doesn't start when it can't
-# sign in to it. These settings can then point to a KV secret instead of holding it, as
-# "openbao:<mount>/<path>#<field>": database.url, server.ssh_host_key,
+# The secret storage: OpenBao or HashiCorp Vault. With an address, Forgust doesn't start
+# when it can't sign in to it. These settings can then point to a KV secret instead of holding it, as
+# "secretref:<mount>/<path>#<field>": database.url, server.ssh_host_key,
 # blobs.s3_access_key_id, blobs.s3_secret_access_key, email.smtp_url,
 # telemetry.metrics_token, telemetry.sentry_dsn, renovate.github_com_token,
 # ai_review.api_key, ai_review.secret_options.*, oidc.*.client_secret
-[openbao]
+[secret_storage]
 address = ""               # e.g. "https://bao.example.com:8200"; empty: not used
 namespace = ""
 auth = "approle"           # or "token", for development only
@@ -64,14 +64,14 @@ token = ""                 # auth = "token" only
 transit_mount = "transit"
 # the transit key that wraps the key the stored secrets are sealed with: without it, they
 # are lost. An instance that has a secret_key or a secret.key moves it there with
-# `forgust admin openbao-wrap-key`; `forgust admin rotate-key` changes it. Empty: the key
+# `forgust admin wrap-key`; `forgust admin rotate-key` changes it. Empty: the key
 # stays where it is
 transit_key = "forgust"
 # the transit key (ecdsa-p256) that signs CI ID tokens; empty: a key of Forgust's own
 ci_signing_key = "forgust-ci"
 # the transit key (ed25519) that signs the commits Forgust makes (merges, squashes,
 # rebases, edits in the browser), shown as verified; empty: they are not signed. When
-# OpenBao can't sign, the merge or the edit fails and says so
+# the secret storage can't sign, the merge or the edit fails and says so
 commit_signing_key = ""
 # where CI jobs sign in (JWT auth) to read their `secrets:` and the variables that are
 # references, the role of those that name none, and the audience of their token. Any
@@ -79,9 +79,9 @@ commit_signing_key = ""
 # `ref_protected` for what only protected branches may read
 ci_auth_mount = "jwt"
 ci_role = ""
-ci_audience = "openbao"
+ci_audience = "secret-storage"
 # where the tokens and passwords of the admin area (Renovate, AI review) may point to, as
-# "openbao:<path>/...#<field>", e.g. "secret/forgust/admin"; empty: nowhere. Administrators
+# "secretref:<path>/...#<field>", e.g. "secret/forgust/admin"; empty: nowhere. Administrators
 # can use whatever is under it: keep the secrets of this file elsewhere
 admin_path = ""
 # the role (JWT auth, as above) projects sign in with to read the references in their

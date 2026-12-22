@@ -1263,10 +1263,10 @@ pub async fn update_ci_settings(
 #[derive(Serialize, ToSchema)]
 pub struct VariableDto {
     pub key: String,
-    /// Absent for masked variables: they are write-only. A reference to OpenBao
+    /// Absent for masked variables: they are write-only. A reference to the secret storage
     /// (`source`) is no secret and is given.
     pub value: Option<String>,
-    /// `value`, or `openbao`: the value is `mount/path#field`, read when a job starts.
+    /// `value`, or `reference`: the value is `mount/path#field`, read when a job starts.
     pub source: String,
     pub variable_type: String,
     pub protected: bool,
@@ -1279,7 +1279,7 @@ pub struct VariableBody {
     pub key: String,
     /// Omit to keep the current value (masked variables are write-only).
     pub value: Option<String>,
-    /// `value`, or `openbao`: the value is a reference, `mount/path#field`, that
+    /// `value`, or `reference`: the value is a reference, `mount/path#field`, that
     /// jobs read when they start, always masked. Omit to keep the current one
     /// (`value` for a new variable).
     #[serde(default)]
@@ -1329,8 +1329,8 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
     }
     let existing = forgust_db::ci_variables::list(&state.db, project_id, group_id).await?.into_iter().find(|v| v.key == b.key);
     let source = b.source.as_deref().or(existing.as_ref().map(|e| e.source.as_str())).unwrap_or("value");
-    if !["value", "openbao"].contains(&source) {
-        return Err(ApiError::bad("source is value or openbao"));
+    if !["value", "reference"].contains(&source) {
+        return Err(ApiError::bad("source is value or reference"));
     }
     if b.value.is_none() && existing.as_ref().is_some_and(|e| e.source != source) {
         return Err(ApiError::bad("enter the value again to change where it comes from"));
@@ -1344,7 +1344,7 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
         return Err(ApiError::bad("values are at most 10,000 characters"));
     }
     let keep = |asked: Option<bool>, now: Option<bool>| asked.or(now).unwrap_or(false);
-    let reference = source == "openbao";
+    let reference = source == "reference";
     let masked = reference || keep(b.masked, existing.as_ref().map(|e| e.masked));
     let protected = keep(b.protected, existing.as_ref().map(|e| e.protected));
     // a masked value is write-only: unmasking it (which shows it) needs it again

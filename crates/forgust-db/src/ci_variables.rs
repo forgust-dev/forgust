@@ -14,7 +14,7 @@ pub struct Variable {
     pub key: String,
     #[serde(skip)]
     pub value_enc: String,
-    /// `value`, or `openbao`: the value is a reference, read when a job starts.
+    /// `value`, or `reference`: the value is a reference, read when a job starts.
     pub source: String,
     /// `env_var` or `file`.
     pub variable_type: String,
@@ -28,7 +28,7 @@ pub struct Variable {
 impl Variable {
     /// The value says where the secret is: it is none itself.
     pub fn is_reference(&self) -> bool {
-        self.source == "openbao"
+        self.source == "reference"
     }
 }
 
@@ -67,7 +67,7 @@ pub async fn list(e: impl PgExecutor<'_>, project_id: Option<i64>, group_id: Opt
 pub struct VariableInput<'a> {
     pub key: &'a str,
     pub value_enc: &'a str,
-    /// `value` or `openbao`.
+    /// `value` or `secret_storage`.
     pub source: &'a str,
     pub variable_type: &'a str,
     pub protected: bool,

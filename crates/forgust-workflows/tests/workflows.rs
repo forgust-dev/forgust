@@ -1277,7 +1277,7 @@ jobs:
 }
 
 #[test]
-fn secrets_of_openbao() {
+fn secrets_of_secret_storage() {
     let wf = ok(r#"
 on: push
 defaults: { image: alpine }

@@ -353,7 +353,7 @@ export const ADMIN_ICONS: Record<AdminPath, ReactNode> = {
   "security-scanning": <ShieldCheck size={16} />,
   "ai-review": <Sparkles size={16} />,
   "smart-view": <Boxes size={16} />,
-  openbao: <Vault size={16} />,
+  "secret-storage": <Vault size={16} />,
   audit: <ScrollText size={16} />,
 };
 
@@ -372,7 +372,7 @@ export const PROFILE_ICONS: Record<ProfilePath, ReactNode> = {
 /** Other names of the admin area's and your settings' pages, for the palette. */
 const AREA_WORDS: Record<string, string> = {
   "/admin/dependency-updates": "renovate",
-  "/admin/openbao": "vault secrets keys signing",
+  "/admin/secret-storage": "openbao vault secrets keys signing",
   "/admin/security-scanning": "sast",
   "/admin/audit": "events",
   "/profile": "name picture",

@@ -8,8 +8,8 @@ type Session = {
   impersonator: S["UserDto"] | null;
   /** Whether the instance sends email: without it no page promises (or waits for) an emailed link. */
   emailEnabled: boolean;
-  /** Which secrets can be references to OpenBao. */
-  openbao: S["OpenBaoUse"];
+  /** Which secrets can be references to the secret storage. */
+  secretStorage: S["SecretStorageUse"];
   loading: boolean;
   setSession: (s: S["SessionInfo"] | null) => void;
   /** Reload the signed-in user (after a profile change), keeping the caches. */
@@ -17,9 +17,9 @@ type Session = {
   logout: () => Promise<void>;
 };
 
-const NO_OPENBAO: S["OpenBaoUse"] = { variables: false, admin: false, projects: false };
+const NO_SECRET_STORAGE: S["SecretStorageUse"] = { variables: false, admin: false, projects: false };
 
-const Ctx = createContext<Session>({ user: null, impersonator: null, emailEnabled: true, openbao: NO_OPENBAO, loading: true, setSession: () => {}, refresh: async () => {}, logout: async () => {} });
+const Ctx = createContext<Session>({ user: null, impersonator: null, emailEnabled: true, secretStorage: NO_SECRET_STORAGE, loading: true, setSession: () => {}, refresh: async () => {}, logout: async () => {} });
 
 // asked as the app's code loads, while its fonts do (main.tsx), not after the first render
 let firstAsk: Promise<S["SessionInfo"]> | null = api.get<S["SessionInfo"]>("/session");
@@ -50,7 +50,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<S["UserDto"] | null>(null);
   const [impersonator, setImpersonator] = useState<S["UserDto"] | null>(null);
   const [emailEnabled, setEmailEnabled] = useState(true);
-  const [openbao, setOpenbao] = useState(NO_OPENBAO);
+  const [secretStorage, setSecretStorage] = useState(NO_SECRET_STORAGE);
   const [loading, setLoading] = useState(true);
   const qc = useQueryClient();
 
@@ -59,7 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setUser(s?.user ?? null);
     setImpersonator(s?.impersonator ?? null);
     setEmailEnabled(s?.email_enabled ?? true);
-    setOpenbao(s?.openbao ?? NO_OPENBAO);
+    setSecretStorage(s?.secret_storage ?? NO_SECRET_STORAGE);
     qc.clear();
   };
 
@@ -72,7 +72,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setUser(s.user);
         setImpersonator(s.impersonator ?? null);
         setEmailEnabled(s.email_enabled);
-        setOpenbao(s.openbao);
+        setSecretStorage(s.secret_storage);
       })
       .catch(() => setUser(null))
       .finally(() => setLoading(false));
@@ -92,12 +92,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setSession(null);
   };
 
-  return <Ctx.Provider value={{ user, impersonator, emailEnabled, openbao, loading, setSession, refresh, logout }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, impersonator, emailEnabled, secretStorage, loading, setSession, refresh, logout }}>{children}</Ctx.Provider>;
 }
 
 export const useSession = () => useContext(Ctx);
 
-/** What to add to a token field's hint where it can be a reference to OpenBao. */
+/** What to add to a token field's hint where it can be a reference to the secret storage. */
 export function useReferenceHint(whose: "admin" | "projects"): string {
-  return useSession().openbao[whose] ? " Or in OpenBao: openbao:mount/path#field" : "";
+  return useSession().secretStorage[whose] ? " Or in the secret storage: secretref:mount/path#field" : "";
 }

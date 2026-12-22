@@ -18,7 +18,7 @@ import { RunnersPanel } from "./project/ci/Runners";
 // beside them. A switch saves as it is flipped; a form of several fields has its Save.
 
 /** The admin area's pages laid out as settings (the runners too): they bring their own head (Admin.tsx). */
-export const ADMIN_SETTINGS_PAGES: ReadonlySet<string> = new Set(["settings", "runners", "dependency-updates", "security-scanning", "ai-review", "smart-view", "openbao"]);
+export const ADMIN_SETTINGS_PAGES: ReadonlySet<string> = new Set(["settings", "runners", "dependency-updates", "security-scanning", "ai-review", "smart-view", "secret-storage"]);
 
 /** A page of settings: its head (the menu names it; the line under it says what it is), and
  *  `#id` brings a section into view (the palette leads to one). */

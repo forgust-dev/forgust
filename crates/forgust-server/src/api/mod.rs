@@ -25,7 +25,6 @@ pub mod mr;
 pub mod mr_lines;
 pub mod notifications;
 pub mod openapi;
-pub mod openbao;
 pub mod projects;
 pub mod registry;
 pub mod releases;
@@ -33,6 +32,7 @@ pub mod renovate;
 pub mod repo;
 pub mod review;
 pub mod search;
+pub mod secret_storage;
 pub mod security;
 pub mod smart_view;
 pub mod tests;
@@ -238,7 +238,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/ai_review", get(ai_review::admin_get).put(ai_review::admin_set))
         .route("/admin/ai_review/models", post(ai_review::admin_models))
         .route("/projects/{id}/smart_view", get(smart_view::get).put(smart_view::set))
-        .route("/admin/openbao", get(openbao::status))
+        .route("/admin/secret_storage", get(secret_storage::status))
         .route("/admin/smart_view", get(smart_view::admin_get).put(smart_view::admin_set))
         .route("/admin/renovate/host_rules", get(renovate::admin_host_rules).post(renovate::admin_add_host_rule))
         .route("/admin/renovate/host_rules/{rule_id}", delete(renovate::admin_delete_host_rule))

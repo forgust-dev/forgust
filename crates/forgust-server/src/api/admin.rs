@@ -243,7 +243,7 @@ fn check(name: &str, status: &str, detail: impl Into<String>, millis: Option<u64
     HealthCheck { name: name.into(), status: status.into(), detail: detail.into(), millis }
 }
 
-/// Is every part of the instance working: database, blob store, email, git, workers, runners,
+/// Is every part of the instance working: database, blob store, secret storage, email, git, workers, runners,
 /// backups.
 #[utoipa::path(get, path = "/api/v1/admin/health", responses((status = 200, body = Health)), tag = "admin")]
 pub async fn health(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<Health>> {
@@ -292,6 +292,16 @@ pub async fn health(State(state): State<AppState>, Admin(..): Admin) -> ApiResul
             Some(t.elapsed().as_millis() as u64),
         )),
         Err(e) => checks.push(check("Blob store", "fail", forgust_db::admin::redact_error(&e.to_string()), None)),
+    }
+
+    let t = std::time::Instant::now();
+    match super::secret_storage::examine(&state).await {
+        Ok(s) => {
+            if let Some((status, detail)) = super::secret_storage::health(&s) {
+                checks.push(check("Secret storage", status, detail, Some(t.elapsed().as_millis() as u64)));
+            }
+        }
+        Err(_) => checks.push(check("Secret storage", "fail", "its state can't be read from the database", None)),
     }
 
     let smtp = &state.cfg.email.smtp_url;
@@ -427,7 +437,7 @@ pub async fn drop_job(State(state): State<AppState>, Admin(_, p): Admin, Path(id
 
 /// The scheduled tasks an administrator may run now.
 const RUNNABLE: &[(&str, &str)] = &[
-    ("job_leases", "Temporary credentials OpenBao made for jobs: renewed while they run, revoked once they ended"),
+    ("job_leases", "Temporary credentials the secret storage made for jobs: renewed while they run, revoked once they ended"),
     ("ci_sweep", "CI housekeeping: stuck jobs, log archiving, expired artifacts, registry cleanup and garbage collection"),
     ("maintenance_sweep", "Repository maintenance (full repack of repositories pushed to) and repository sizes"),
     ("cleanup", "Expired sessions and tokens, idle git processes"),

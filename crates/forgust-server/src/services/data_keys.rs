@@ -1,5 +1,5 @@
 //! The key that seals what is stored encrypted, from the config or wrapped by
-//! OpenBao, and its rotation (ADR-0033):
+//! the secret storage, and its rotation (ADR-0033):
 //!
 //! 1. `forgust admin rotate-key` stores a new key, wrapped.
 //! 2. Every server process loads it ([`tick`]) and says so.
@@ -16,7 +16,7 @@ use sqlx::PgPool;
 
 use crate::config::Config;
 use crate::crypto::SecretBox;
-use crate::openbao::OpenBao;
+use crate::secret_storage::SecretStorage;
 use crate::state::AppState;
 
 fn key_file(cfg: &Config) -> PathBuf {
@@ -46,36 +46,40 @@ fn create_local_key(cfg: &Config) -> anyhow::Result<String> {
     Ok(key)
 }
 
-/// OpenBao, when it wraps the keys.
-fn wrapper(bao: Option<&OpenBao>) -> Option<&OpenBao> {
-    bao.filter(|b| !b.config().transit_key.is_empty())
+/// The secret storage, when it wraps the keys.
+fn wrapper(store: Option<&SecretStorage>) -> Option<&SecretStorage> {
+    store.filter(|b| !b.config().transit_key.is_empty())
 }
 
-/// What seals secrets: the keys OpenBao wraps when there are, else the local one
+/// What seals secrets: the keys the secret storage wraps when there are, else the local one
 /// (made on the first start).
-pub async fn load(cfg: &Config, pool: &PgPool, bao: Option<&OpenBao>) -> anyhow::Result<SecretBox> {
+pub async fn load(cfg: &Config, pool: &PgPool, store: Option<&SecretStorage>) -> anyhow::Result<SecretBox> {
     let mut keys = forgust_db::data_keys::all(pool).await?;
     let local = local_key(cfg)?;
-    let Some(bao) = wrapper(bao) else {
-        // back from OpenBao: only while the first key is the only one, and still here
+    let Some(store) = wrapper(store) else {
+        // back from the secret storage: only while the first key is the only one, and still here
         if let Some(last) = keys.last()
             && (last.version > 1 || local.is_none())
         {
-            anyhow::bail!("this database's secrets are sealed with a key OpenBao wraps: set [openbao] and its transit_key");
+            anyhow::bail!(
+                "this database's secrets are sealed with a key the secret storage wraps: set [secret_storage] and its transit_key"
+            );
         }
         let secrets = SecretBox::from_base64(&match local {
             Some(k) => k,
             None => create_local_key(cfg)?,
         })?;
-        // the local key may be another than the one OpenBao wraps
+        // the local key may be another than the one the secret storage wraps
         if !keys.is_empty() {
-            check_opens(pool, &secrets).await.context("OpenBao wraps this database's secret key: set [openbao] and its transit_key")?;
+            check_opens(pool, &secrets)
+                .await
+                .context("the secret storage wraps this database's secret key: set [secret_storage] and its transit_key")?;
         }
         return Ok(secrets);
     };
     if keys.is_empty() {
         if let Some(local) = local {
-            tracing::warn!("the secret key is not in OpenBao yet: run `forgust admin openbao-wrap-key`");
+            tracing::warn!("the secret key is not in the secret storage yet: run `forgust admin wrap-key`");
             return SecretBox::from_base64(&local);
         }
         // a lost key must not be replaced in silence
@@ -84,42 +88,45 @@ pub async fn load(cfg: &Config, pool: &PgPool, bao: Option<&OpenBao>) -> anyhow:
             "secrets are stored, but the key that sealed them is missing (security.secret_key or {})",
             key_file(cfg).display()
         );
-        let wrapped = bao.wrap(&SecretBox::generate_key()).await.context("wrapping a new data key with OpenBao")?;
+        let wrapped = store.wrap(&SecretBox::generate_key()).await.context("wrapping a new data key with the secret storage")?;
         forgust_db::data_keys::insert_first(pool, &wrapped).await?;
         // two processes at once: whoever wrote first wins
         keys = forgust_db::data_keys::all(pool).await?;
     }
     let (first, later) = keys.split_first().context("no data key")?;
     anyhow::ensure!(first.version == 1, "data key 1 is missing");
-    let secrets = SecretBox::from_base64(&unwrap_key(bao, first).await?)?;
+    let secrets = SecretBox::from_base64(&unwrap_key(store, first).await?)?;
     for k in later {
-        secrets.add_key(k.version, &unwrap_key(bao, k).await?)?;
+        secrets.add_key(k.version, &unwrap_key(store, k).await?)?;
         if k.active {
             secrets.activate(k.version);
         }
     }
     if local.is_some() {
-        tracing::warn!("OpenBao wraps the secret key: once it is backed up, remove security.secret_key and {}", key_file(cfg).display());
+        tracing::warn!(
+            "the secret storage wraps the secret key: once it is backed up, remove security.secret_key and {}",
+            key_file(cfg).display()
+        );
     }
     Ok(secrets)
 }
 
-async fn unwrap_key(bao: &OpenBao, k: &DataKey) -> anyhow::Result<String> {
-    bao.unwrap(&k.wrapped).await.with_context(|| format!("unwrapping data key {} with OpenBao", k.version))
+async fn unwrap_key(store: &SecretStorage, k: &DataKey) -> anyhow::Result<String> {
+    store.unwrap(&k.wrapped).await.with_context(|| format!("unwrapping data key {} with the secret storage", k.version))
 }
 
-/// `forgust admin openbao-wrap-key`: the local key, wrapped by OpenBao and
+/// `forgust admin wrap-key`: the local key, wrapped by the secret storage and
 /// checked. It is left where it is; returns where that is.
-pub async fn wrap_local(cfg: &Config, pool: &PgPool, bao: Option<&OpenBao>) -> anyhow::Result<String> {
-    let bao = wrapper(bao).context("set [openbao] and its transit_key first")?;
+pub async fn wrap_local(cfg: &Config, pool: &PgPool, store: Option<&SecretStorage>) -> anyhow::Result<String> {
+    let store = wrapper(store).context("set [secret_storage] and its transit_key first")?;
     let local = local_key(cfg)?.context("there is no security.secret_key and no secret.key to wrap")?;
     let local = local.trim();
     let opens = SecretBox::from_base64(local)?;
-    anyhow::ensure!(forgust_db::data_keys::all(pool).await?.is_empty(), "OpenBao wraps this database's key already");
+    anyhow::ensure!(forgust_db::data_keys::all(pool).await?.is_empty(), "the secret storage wraps this database's key already");
     check_opens(pool, &opens).await?;
-    let wrapped = bao.wrap(local).await?;
-    anyhow::ensure!(bao.unwrap(&wrapped).await? == local, "OpenBao did not give the same key back: nothing was changed");
-    anyhow::ensure!(forgust_db::data_keys::insert_first(pool, &wrapped).await?, "OpenBao wraps this database's key already");
+    let wrapped = store.wrap(local).await?;
+    anyhow::ensure!(store.unwrap(&wrapped).await? == local, "the secret storage did not give the same key back: nothing was changed");
+    anyhow::ensure!(forgust_db::data_keys::insert_first(pool, &wrapped).await?, "the secret storage wraps this database's key already");
     Ok(if cfg.security.secret_key.is_empty() { key_file(cfg).display().to_string() } else { "security.secret_key".into() })
 }
 
@@ -140,40 +147,40 @@ async fn check_opens(pool: &PgPool, secrets: &SecretBox) -> anyhow::Result<()> {
 }
 
 /// `forgust admin rotate-key`: a new key, which the running servers take from here.
-pub async fn rotate(pool: &PgPool, bao: Option<&OpenBao>) -> anyhow::Result<i32> {
-    let bao = wrapper(bao).context("only a key OpenBao wraps can be rotated: set [openbao] and its transit_key")?;
-    anyhow::ensure!(!forgust_db::data_keys::all(pool).await?.is_empty(), "run `forgust admin openbao-wrap-key` first");
-    let wrapped = bao.wrap(&SecretBox::generate_key()).await?;
+pub async fn rotate(pool: &PgPool, store: Option<&SecretStorage>) -> anyhow::Result<i32> {
+    let store = wrapper(store).context("only a key the secret storage wraps can be rotated: set [secret_storage] and its transit_key")?;
+    anyhow::ensure!(!forgust_db::data_keys::all(pool).await?.is_empty(), "run `forgust admin wrap-key` first");
+    let wrapped = store.wrap(&SecretBox::generate_key()).await?;
     forgust_db::data_keys::insert_next(pool, &wrapped).await?.context("the last rotation is not over: its key is being taken into use")
 }
 
 pub const TICK: Duration = Duration::from_secs(30);
 
 /// A step of a rotation, if one is going on; run every [`TICK`] by each server
-/// process. One that has no OpenBao says so too: it could not open what a new
+/// process. One that has no secret storage says so too: it could not open what a new
 /// key seals, so none is put in use while it runs.
 pub async fn tick(state: &AppState) -> anyhow::Result<()> {
     let db = &state.db;
     let mut outcome = Ok(());
-    if let Some(bao) = &state.openbao {
-        outcome = bao.keep_signed_in().await.map_err(anyhow::Error::from);
+    if let Some(store) = &state.secret_storage {
+        outcome = store.keep_signed_in().await.map_err(anyhow::Error::from);
     }
     // nothing wrapped, or wrapped since the start: the key is the same
     let keys = forgust_db::data_keys::all(db).await?;
     if keys.is_empty() {
         return outcome;
     }
-    let Some(bao) = wrapper(state.openbao.as_deref()) else {
+    let Some(store) = wrapper(state.secret_storage.as_deref()) else {
         let (loaded, sealing) = state.secrets.versions();
         forgust_db::data_keys::seen(db, &state.process, loaded, sealing).await?;
         if keys.iter().any(|k| !k.active) {
-            tracing::warn!("a new data key waits for this server, which has no [openbao]: configure it and restart");
+            tracing::warn!("a new data key waits for this server, which has no [secret_storage]: configure it and restart");
         }
         return outcome;
     };
     for k in &keys {
         if !state.secrets.has_key(k.version) {
-            match unwrap_key(bao, k).await {
+            match unwrap_key(store, k).await {
                 Ok(key) => state.secrets.add_key(k.version, &key)?,
                 Err(e) => outcome = Err(e),
             }
@@ -182,7 +189,7 @@ pub async fn tick(state: &AppState) -> anyhow::Result<()> {
             state.secrets.activate(k.version);
         }
     }
-    // said even when OpenBao does not answer or a key could not be loaded: the others then wait for this process
+    // said even when the secret storage does not answer or a key could not be loaded: the others then wait for this process
     let (_, sealing) = state.secrets.versions();
     let loaded = keys.iter().map(|k| k.version).take_while(|v| state.secrets.has_key(*v)).last().unwrap_or(1);
     forgust_db::data_keys::seen(db, &state.process, loaded, sealing).await?;

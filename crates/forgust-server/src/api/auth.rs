@@ -36,24 +36,25 @@ pub struct SessionInfo {
     /// Whether the instance sends email: without it, nothing promises or
     /// waits for an emailed link.
     pub email_enabled: bool,
-    pub openbao: OpenBaoUse,
+    pub secret_storage: SecretStorageUse,
 }
 
-/// Which secrets can be references to OpenBao on this instance.
+/// Which secrets can be references to the secret storage on this instance.
 #[derive(Serialize, ToSchema)]
-pub struct OpenBaoUse {
+pub struct SecretStorageUse {
     /// CI variables.
     pub variables: bool,
-    /// The tokens of the admin area (`openbao:mount/path#field`).
+    /// The tokens of the admin area (`secretref:mount/path#field`).
     pub admin: bool,
-    /// The tokens of a project's settings (`openbao:mount/path#field`).
+    /// The tokens of a project's settings (`secretref:mount/path#field`).
     pub projects: bool,
 }
 
-impl OpenBaoUse {
+impl SecretStorageUse {
     fn of(state: &AppState) -> Self {
-        let set = |s: fn(&crate::config::OpenBaoConfig) -> &str| state.openbao.as_ref().is_some_and(|b| !s(b.config()).is_empty());
-        OpenBaoUse {
+        let set =
+            |s: fn(&crate::config::SecretStorageConfig) -> &str| state.secret_storage.as_ref().is_some_and(|b| !s(b.config()).is_empty());
+        SecretStorageUse {
             variables: crate::ci::secrets::variables_can_refer(state),
             admin: set(|c| c.admin_path.trim_matches('/')),
             projects: set(|c| &c.project_role),
@@ -101,7 +102,7 @@ async fn start_session(
                 csrf_token: s.csrf,
                 impersonator: None,
                 email_enabled: state.cfg.email.enabled(),
-                openbao: OpenBaoUse::of(state),
+                secret_storage: SecretStorageUse::of(state),
             }),
             two_factor_required: false,
             challenge: None,
@@ -715,7 +716,7 @@ pub async fn session(State(state): State<AppState>, jar: CookieJar, headers: Hea
         csrf_token: csrf,
         impersonator,
         email_enabled: state.cfg.email.enabled(),
-        openbao: OpenBaoUse::of(&state),
+        secret_storage: SecretStorageUse::of(&state),
     }))
 }
 

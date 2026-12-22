@@ -780,10 +780,10 @@ jobs:
     assert!(!log.contains("s3cr3t-value-123"));
 }
 
-/// Secrets read from OpenBao reach a real job (a step's `env`, a file
+/// Secrets read from the secret storage reach a real job (a step's `env`, a file
 /// variable) and are masked in what it prints, a key's lines one by one too.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn secrets_from_openbao_reach_the_job_masked(pool: sqlx::PgPool) {
+async fn secrets_from_secret_storage_reach_the_job_masked(pool: sqlx::PgPool) {
     if !enabled() {
         return;
     }
@@ -799,7 +799,7 @@ async fn secrets_from_openbao_reach_the_job_masked(pool: sqlx::PgPool) {
     owner
         .ok_post(
             &format!("/api/v1/projects/{project}/variables"),
-            json!({ "key": "KEY_FILE", "value": format!("secret/{id}/app#key"), "source": "openbao", "variable_type": "file" }),
+            json!({ "key": "KEY_FILE", "value": format!("secret/{id}/app#key"), "source": "reference", "variable_type": "file" }),
         )
         .await;
 

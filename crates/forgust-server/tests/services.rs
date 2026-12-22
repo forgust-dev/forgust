@@ -1,5 +1,5 @@
 //! Against real backing services (compose.dev.yml): S3 for the blob store
-//! (maxio), SMTP for email (mailpit) and OpenBao. Each test skips when its service is
+//! (maxio), SMTP for email (mailpit) and the secret storage. Each test skips when its service is
 //! not reachable, except in CI (`CI` set), where that is a failure.
 //!
 //! | Variable | Default |
@@ -232,47 +232,47 @@ async fn email_through_smtp(pool: sqlx::PgPool) {
     assert!(headers["References"][0].as_str().unwrap().starts_with("<merge_request-"), "{headers}");
 }
 
-// ---- OpenBao
+// ---- the secret storage
 
-/// Settings that point to OpenBao are read at startup, as Forgust's AppRole.
+/// Settings that point to the secret storage are read at startup, as Forgust's AppRole.
 #[tokio::test]
-async fn config_secrets_in_openbao() {
+async fn config_secrets_in_secret_storage() {
     let Some(bao) = Bao::start().await else { return };
     bao.put("forgust", json!({ "metrics": "scrape-me", "smtp": "smtp://u:p@mail", "blank": "" })).await;
     bao.put("other", json!({ "x": "not for Forgust" })).await;
     let mut cfg = Config::default();
     bao.config(&mut cfg);
-    cfg.telemetry.metrics_token = format!("openbao:secret/{}/forgust#metrics", bao.id);
-    cfg.email.smtp_url = format!("openbao:secret/{}/forgust#smtp", bao.id);
+    cfg.telemetry.metrics_token = format!("secretref:secret/{}/forgust#metrics", bao.id);
+    cfg.email.smtp_url = format!("secretref:secret/{}/forgust#smtp", bao.id);
     let mut got = cfg.clone();
-    forgust_server::openbao::resolve(&mut got).await.unwrap();
+    forgust_server::secret_storage::resolve(&mut got).await.unwrap();
     assert_eq!((got.telemetry.metrics_token.as_str(), got.email.smtp_url.as_str()), ("scrape-me", "smtp://u:p@mail"));
 
     // each failure names the setting or the server, and why
     let metrics = |at: &str| {
         let mut c = cfg.clone();
-        c.telemetry.metrics_token = format!("openbao:secret/{}/{at}", bao.id);
+        c.telemetry.metrics_token = format!("secretref:secret/{}/{at}", bao.id);
         c
     };
     let (mut role, mut address) = (cfg.clone(), cfg.clone());
-    role.openbao.role_id = "wrong".into();
-    address.openbao.address = "http://127.0.0.1:9".into();
+    role.secret_storage.role_id = "wrong".into();
+    address.secret_storage.address = "http://127.0.0.1:9".into();
     for (mut c, says) in [
         (metrics("forgust#gone"), ["telemetry.metrics_token", "no field `gone`"]),
         (metrics("forgust#blank"), ["telemetry.metrics_token", "is empty"]),
         (metrics("other#x"), ["telemetry.metrics_token", "403"]),
-        (role, ["signing in to OpenBao", "400"]),
-        (address, ["signing in to OpenBao", "can't be reached"]),
+        (role, ["signing in to the secret storage", "400"]),
+        (address, ["signing in to the secret storage", "can't be reached"]),
     ] {
-        let e = format!("{:#}", forgust_server::openbao::resolve(&mut c).await.unwrap_err());
+        let e = format!("{:#}", forgust_server::secret_storage::resolve(&mut c).await.unwrap_err());
         assert!(says.iter().all(|s| e.contains(s)), "{says:?}: {e}");
     }
 }
 
-/// The secret key moves into OpenBao, then changes, and what is stored stays readable.
+/// The secret key moves into the secret storage, then changes, and what is stored stays readable.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn secret_key_in_openbao(pool: sqlx::PgPool) {
-    use forgust_server::openbao::OpenBao;
+async fn secret_key_in_secret_storage(pool: sqlx::PgPool) {
+    use forgust_server::secret_storage::SecretStorage;
     use forgust_server::services::data_keys;
     let Some(bao) = Bao::start().await else { return };
     let local = forgust_server::crypto::SecretBox::generate_key();
@@ -280,7 +280,7 @@ async fn secret_key_in_openbao(pool: sqlx::PgPool) {
         sqlx::query_scalar::<_, String>("SELECT value_enc FROM ci_variables WHERE key = 'TOKEN'").fetch_one(&pool).await.unwrap()
     };
 
-    // OpenBao is there, the key not in it yet
+    // The secret storage is there, the key not in it yet
     let first = TestServer::start_with(pool.clone(), |c| {
         bao.config(c);
         c.security.secret_key = local.clone();
@@ -294,7 +294,7 @@ async fn secret_key_in_openbao(pool: sqlx::PgPool) {
 
     let mut cfg = Config::default();
     bao.config(&mut cfg);
-    let client = OpenBao::connect(&cfg.openbao).await.unwrap();
+    let client = SecretStorage::connect(&cfg.secret_storage).await.unwrap();
     // a key that opens nothing here is not wrapped
     cfg.security.secret_key = forgust_server::crypto::SecretBox::generate_key();
     let e = data_keys::wrap_local(&cfg, &pool, client.as_ref()).await.unwrap_err().to_string();
@@ -304,7 +304,7 @@ async fn secret_key_in_openbao(pool: sqlx::PgPool) {
     data_keys::wrap_local(&cfg, &pool, client.as_ref()).await.unwrap();
     assert!(data_keys::wrap_local(&cfg, &pool, client.as_ref()).await.is_err(), "once");
 
-    // the key is gone from the configuration: only OpenBao gives it
+    // the key is gone from the configuration: only the secret storage gives it
     let srv = TestServer::start_with(pool.clone(), |c| bao.config(c)).await;
     let owner = {
         let mut c = Client::new(&srv.base);
@@ -315,13 +315,13 @@ async fn secret_key_in_openbao(pool: sqlx::PgPool) {
     let mut without = Config::default();
     without.server.data_dir = srv.work_dir("empty");
     let e = data_keys::load(&without, &pool, None).await.unwrap_err().to_string();
-    assert!(e.contains("[openbao]"), "{e}");
+    assert!(e.contains("[secret_storage]"), "{e}");
 
     without.security.secret_key = forgust_server::crypto::SecretBox::generate_key();
     let e = format!("{:#}", data_keys::load(&without, &pool, None).await.unwrap_err());
     assert!(e.contains("does not open"), "another key than the wrapped one: {e}");
 
-    // running since before the rotation, without OpenBao
+    // running since before the rotation, without the secret storage
     let mut old = Config::default();
     old.security.secret_key = local.clone();
     old.server.data_dir = srv.work_dir("old");
@@ -389,9 +389,9 @@ async fn secret_key_in_openbao(pool: sqlx::PgPool) {
     assert_eq!(again.decrypt_str(&stored().await).unwrap(), "kept-all-along");
 }
 
-/// A server that can't sign in to OpenBao any more still runs: a rotation waits for it.
+/// A server that can't sign in to the secret storage any more still runs: a rotation waits for it.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_server_that_lost_openbao_is_seen(pool: sqlx::PgPool) {
+async fn a_server_that_lost_secret_storage_is_seen(pool: sqlx::PgPool) {
     use forgust_server::services::data_keys;
     let Some(bao) = Bao::start().await else { return };
     let role = json!({ "token_policies": [format!("forgust-{}", bao.id)], "token_ttl": "1s" });
@@ -404,7 +404,7 @@ async fn a_server_that_lost_openbao_is_seen(pool: sqlx::PgPool) {
     std::fs::write(bao.secret_id.path(), "expired").unwrap();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let e = format!("{:#}", data_keys::tick(&state).await.unwrap_err());
-    assert!(e.contains("OpenBao"), "{e}");
+    assert!(e.contains("the secret storage"), "{e}");
     let seen: Vec<String> = sqlx::query_scalar("SELECT process FROM data_key_readers").fetch_all(&pool).await.unwrap();
     assert_eq!(seen, std::slice::from_ref(&state.process));
 }
@@ -423,10 +423,10 @@ async fn every_sealed_column_is_known(pool: sqlx::PgPool) {
     assert_eq!(columns, known);
 }
 
-/// Jobs read their secrets as themselves: OpenBao's role decides, by the claims
+/// Jobs read their secrets as themselves: the secret storage's role decides, by the claims
 /// of an ID token its transit engine signed.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn job_secrets_from_openbao(pool: sqlx::PgPool) {
+async fn job_secrets_from_secret_storage(pool: sqlx::PgPool) {
     use common::scripted_runner::ScriptedRunner;
     let Some(bao) = Bao::start().await else { return };
     let id = bao.id.clone();
@@ -441,10 +441,10 @@ async fn job_secrets_from_openbao(pool: sqlx::PgPool) {
     // a variable that is a reference: shown, always masked
     let variables = format!("/api/v1/projects/{project}/variables");
     let reference = format!("secret/{id}/app#region");
-    owner.ok_post(&variables, json!({ "key": "REGION", "value": reference, "source": "openbao" })).await;
+    owner.ok_post(&variables, json!({ "key": "REGION", "value": reference, "source": "reference" })).await;
     let v = &owner.ok_get(&variables).await[0];
-    assert_eq!((&v["value"], &v["source"], &v["masked"]), (&json!(reference), &json!("openbao"), &json!(true)), "{v}");
-    let (status, _) = owner.post(&variables, json!({ "key": "BAD", "value": "no-field", "source": "openbao" })).await;
+    assert_eq!((&v["value"], &v["source"], &v["masked"]), (&json!(reference), &json!("reference"), &json!(true)), "{v}");
+    let (status, _) = owner.post(&variables, json!({ "key": "BAD", "value": "no-field", "source": "reference" })).await;
     assert_eq!(status, 400);
 
     let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
@@ -491,9 +491,9 @@ async fn job_secrets_from_openbao(pool: sqlx::PgPool) {
     assert_eq!(keys["keys"].as_array().unwrap().len(), 1, "{keys}");
 }
 
-/// The SSH server shows the host key OpenBao holds, and makes none of its own.
+/// The SSH server shows the host key the secret storage holds, and makes none of its own.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn ssh_host_key_in_openbao(pool: sqlx::PgPool) {
+async fn ssh_host_key_in_secret_storage(pool: sqlx::PgPool) {
     use forgust_server::ssh::load_or_create_host_key;
     let Some(bao) = Bao::start().await else { return };
     let dir = tempfile::tempdir().unwrap();
@@ -503,8 +503,8 @@ async fn ssh_host_key_in_openbao(pool: sqlx::PgPool) {
     bao.put("forgust", json!({ "ssh": std::fs::read_to_string(&host).unwrap() })).await;
     let mut cfg = Config::default();
     bao.config(&mut cfg);
-    cfg.server.ssh_host_key = format!("openbao:secret/{}/forgust#ssh", bao.id);
-    forgust_server::openbao::resolve(&mut cfg).await.unwrap();
+    cfg.server.ssh_host_key = format!("secretref:secret/{}/forgust#ssh", bao.id);
+    forgust_server::secret_storage::resolve(&mut cfg).await.unwrap();
 
     let srv = TestServer::start_with(pool, |c| c.server.ssh_host_key = cfg.server.ssh_host_key).await;
     let owner = srv.user("alice", false).await;
@@ -520,7 +520,7 @@ async fn ssh_host_key_in_openbao(pool: sqlx::PgPool) {
     assert!(!srv.state.cfg.server.data_dir.join("ssh_host_ed25519_key").exists());
 }
 
-/// When OpenBao starts signing ID tokens, the key that did before stays
+/// When the secret storage starts signing ID tokens, the key that did before stays
 /// published for as long as its tokens can live, and signs again without it.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn the_previous_id_token_key_stays_published(pool: sqlx::PgPool) {
@@ -546,7 +546,7 @@ async fn the_previous_id_token_key_stays_published(pool: sqlx::PgPool) {
     .await;
     let both = published(&srv).await;
     assert_eq!(both.len(), 2, "{both:?}");
-    assert_ne!(both[0]["kid"], own[0]["kid"], "OpenBao's comes first");
+    assert_ne!(both[0]["kid"], own[0]["kid"], "the secret storage's comes first");
     assert_eq!(both[1], own[0], "the same key: tokens it signed still verify");
     for (ago, left) in [("23 hours", 2), ("25 hours", 1)] {
         sqlx::query("UPDATE instance_keys SET retired_at = now() - $1::interval").bind(ago).execute(&pool).await.unwrap();
@@ -554,13 +554,13 @@ async fn the_previous_id_token_key_stays_published(pool: sqlx::PgPool) {
     }
 
     let srv = TestServer::start_with(pool.clone(), |c| c.security.secret_key = local.clone()).await;
-    assert_eq!(published(&srv).await, own, "OpenBao no longer signs");
+    assert_eq!(published(&srv).await, own, "the secret storage no longer signs");
 }
 
-/// `DOCKER_AUTH_CONFIG` in OpenBao can't be read before there is a job: a
+/// `DOCKER_AUTH_CONFIG` in the secret storage can't be read before there is a job: a
 /// function that can't be pinned says so.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn functions_are_pinned_without_registry_credentials_in_openbao(pool: sqlx::PgPool) {
+async fn functions_are_pinned_without_registry_credentials_in_secret_storage(pool: sqlx::PgPool) {
     let Some(bao) = Bao::start().await else { return };
     let srv = TestServer::start_with(pool, |c| bao.config(c)).await;
     let owner = srv.user("alice", false).await;
@@ -571,7 +571,7 @@ async fn functions_are_pinned_without_registry_credentials_in_openbao(pool: sqlx
     let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  x:\n    steps: [{ uses: \"127.0.0.1:9/x/f:1\" }]\n";
     let mut errors = Vec::new();
     for body in [
-        json!({ "key": "DOCKER_AUTH_CONFIG", "value": format!("secret/{}/app#auth", bao.id), "source": "openbao" }),
+        json!({ "key": "DOCKER_AUTH_CONFIG", "value": format!("secret/{}/app#auth", bao.id), "source": "reference" }),
         json!({ "key": "DOCKER_AUTH_CONFIG", "value": "{}", "source": "value", "masked": false }),
     ] {
         owner.ok_post(&variables, body).await;
@@ -582,14 +582,14 @@ async fn functions_are_pinned_without_registry_credentials_in_openbao(pool: sqlx
         assert!(e.contains("can't be pinned"), "{e}");
         errors.push(e);
     }
-    assert!(errors[0].contains("DOCKER_AUTH_CONFIG") && errors[0].contains("OpenBao"), "{}", errors[0]);
-    assert!(!errors[1].contains("OpenBao"), "{}", errors[1]);
+    assert!(errors[0].contains("DOCKER_AUTH_CONFIG") && errors[0].contains("the secret storage"), "{}", errors[0]);
+    assert!(!errors[1].contains("the secret storage"), "{}", errors[1]);
 }
 
-/// While OpenBao doesn't answer, jobs that need it fail one after the other,
+/// While the secret storage doesn't answer, jobs that need it fail one after the other,
 /// and the server still listens to the runner they were for.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn a_stuck_openbao_leaves_runners_connected(pool: sqlx::PgPool) {
+async fn a_stuck_secret_storage_leaves_runners_connected(pool: sqlx::PgPool) {
     use common::scripted_runner::ScriptedRunner;
     // Forgust signs in, jobs wait
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -599,13 +599,13 @@ async fn a_stuck_openbao_leaves_runners_connected(pool: sqlx::PgPool) {
         .fallback(std::future::pending::<()>);
     tokio::spawn(async move { axum::serve(listener, app).await });
     let srv = TestServer::start_with(pool.clone(), |c| {
-        c.openbao.address = address;
-        c.openbao.auth = "token".into();
-        c.openbao.token = "root".into();
-        c.openbao.transit_key = String::new();
-        c.openbao.ci_signing_key = String::new();
-        c.openbao.ci_role = "jobs".into();
-        c.openbao.timeout_secs = 2;
+        c.secret_storage.address = address;
+        c.secret_storage.auth = "token".into();
+        c.secret_storage.token = "root".into();
+        c.secret_storage.transit_key = String::new();
+        c.secret_storage.ci_signing_key = String::new();
+        c.secret_storage.ci_role = "jobs".into();
+        c.secret_storage.timeout_secs = 2;
         // a runner silent for three seconds is disconnected
         c.ci.runner_heartbeat_secs = 1;
     })
@@ -645,16 +645,16 @@ async fn a_stuck_openbao_leaves_runners_connected(pool: sqlx::PgPool) {
     assert_eq!(connected().await, since, "the runner was disconnected");
 }
 
-/// The commits Forgust makes are signed by a key that stays in OpenBao: git
+/// The commits Forgust makes are signed by a key that stays in the secret storage: git
 /// agrees, they show as verified, and nobody else can claim the key. Without a signature there is no commit.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn commits_signed_by_openbao(pool: sqlx::PgPool) {
+async fn commits_signed_by_secret_storage(pool: sqlx::PgPool) {
     use base64::Engine;
     let Some(bao) = Bao::start().await else { return };
     let id = bao.id.clone();
     let srv = TestServer::start_with(pool, |c| {
         bao.config(c);
-        c.openbao.commit_signing_key = "forgust-commits".into();
+        c.secret_storage.commit_signing_key = "forgust-commits".into();
     })
     .await;
     let owner = srv.user("alice", false).await;
@@ -703,7 +703,7 @@ async fn commits_signed_by_openbao(pool: sqlx::PgPool) {
         assert_eq!((&v["verification_status"], &v["by_forgust"], &v["signer"]), (&json!("verified"), &json!(true), &Value::Null), "{v}");
     }
 
-    // OpenBao can't sign: no commit, and why
+    // The secret storage can't sign: no commit, and why
     let policy = format!(r#"path "transit-{id}/keys/*" {{ capabilities = ["read"] }}"#);
     bao.call("POST", &format!("sys/policies/acl/forgust-{id}"), json!({ "policy": policy })).await;
     let (status, why) = owner.post(&format!("{base}/repository/commits"), edit("d.txt")).await;
@@ -756,7 +756,7 @@ async fn temporary_credentials_end_with_the_job(pool: sqlx::PgPool) {
     };
     assert!(exists().await);
     let admin = srv.user("root", true).await;
-    assert_eq!(admin.ok_get("/api/v1/admin/openbao").await["jobs_holding"], 1);
+    assert_eq!(admin.ok_get("/api/v1/admin/secret_storage").await["jobs_holding"], 1);
     job.complete(&srv, &[], common::scripted_runner::Outcome::Success).await;
     eventually("the account to be gone", Duration::from_secs(20), || async { (!exists().await).then_some(()) }).await;
     eventually("the session to be forgotten", Duration::from_secs(20), || async {
@@ -766,13 +766,13 @@ async fn temporary_credentials_end_with_the_job(pool: sqlx::PgPool) {
     .await;
 }
 
-/// The admin area says what OpenBao is used for and whether it answers, and no secret.
+/// The admin area says what the secret storage is used for and whether it answers, and no secret.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn openbao_in_the_admin_area(pool: sqlx::PgPool) {
+async fn secret_storage_in_the_admin_area(pool: sqlx::PgPool) {
     let Some(bao) = Bao::start().await else { return };
     let srv = TestServer::start_with(pool, |c| bao.config(c)).await;
     let (admin, other) = (srv.user("root", true).await, srv.user("alice", false).await);
-    let at = "/api/v1/admin/openbao";
+    let at = "/api/v1/admin/secret_storage";
     assert!([403, 404].contains(&other.get(at).await.0));
 
     let of = |s: &Value, kind: &str| s["uses"].as_array().unwrap().iter().find(|u| u["kind"] == kind).unwrap().clone();
@@ -787,9 +787,15 @@ async fn openbao_in_the_admin_area(pool: sqlx::PgPool) {
     assert_eq!(of(&s, "admin_tokens")["on"], false);
     let secret_id = std::fs::read_to_string(bao.secret_id.path()).unwrap();
     let wrapped: String = sqlx::query_scalar("SELECT wrapped FROM data_keys").fetch_one(&srv.state.db).await.unwrap();
-    for hidden in [secret_id.trim(), wrapped.as_str(), srv.state.openbao.as_ref().unwrap().config().role_id.as_str()] {
+    for hidden in [secret_id.trim(), wrapped.as_str(), srv.state.secret_storage.as_ref().unwrap().config().role_id.as_str()] {
         assert!(!s.to_string().contains(hidden));
     }
+
+    let health = || async {
+        let h = admin.ok_get("/api/v1/admin/health").await;
+        h["checks"].as_array().unwrap().iter().find(|c| c["name"] == "Secret storage").unwrap().clone()
+    };
+    assert_eq!(health().await["status"], "ok");
 
     // a key it may no longer use: that use alone fails
     bao.call("PUT", &format!("sys/policies/acl/forgust-{}", bao.id), json!({ "policy": "path \"none\" { capabilities = [\"read\"] }" }))
@@ -798,19 +804,21 @@ async fn openbao_in_the_admin_area(pool: sqlx::PgPool) {
     assert_eq!(s["connection"]["error"], Value::Null, "{s}");
     assert!(of(&s, "root_key")["error"].as_str().unwrap().contains("403"), "{s}");
     assert!(of(&s, "id_tokens")["error"].as_str().unwrap().contains("403"), "{s}");
+    let h = health().await;
+    assert!(h["status"] == "fail" && h["detail"].as_str().unwrap().contains("root key"), "{h}");
 }
 
 /// Tokens in settings can be references: the admin area's under one folder
 /// only, a project's read as that project, which a job can't pass for.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
-async fn stored_tokens_from_openbao(pool: sqlx::PgPool) {
+async fn stored_tokens_from_secret_storage(pool: sqlx::PgPool) {
     use forgust_server::services::stored_secrets::{Owner, open};
     let Some(bao) = Bao::start().await else { return };
     let id = bao.id.clone();
     let srv = TestServer::start_with(pool, |c| {
         bao.config(c);
-        c.openbao.admin_path = format!("secret/{}/admin", bao.id);
-        c.openbao.project_role = "projects".into();
+        c.secret_storage.admin_path = format!("secret/{}/admin", bao.id);
+        c.secret_storage.project_role = "projects".into();
         c.features.webhooks_allow_local = true;
     })
     .await;
@@ -829,7 +837,7 @@ async fn stored_tokens_from_openbao(pool: sqlx::PgPool) {
 
     // the admin area: under its folder, not what else Forgust can read
     let rules = "/api/v1/admin/renovate/host_rules";
-    let rule = |at: &str| json!({ "match_host": "npm.example.com", "password": format!("openbao:secret/{id}/{at}") });
+    let rule = |at: &str| json!({ "match_host": "npm.example.com", "password": format!("secretref:secret/{id}/{at}") });
     let (status, why) = admin.post(rules, rule("forgust#db")).await;
     assert_eq!(status, 400, "{why}");
     assert!(why.to_string().contains("admin_path") && !why.to_string().contains("the-database-password"), "{why}");
@@ -848,7 +856,7 @@ async fn stored_tokens_from_openbao(pool: sqlx::PgPool) {
     let to = format!("http://{}/", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     let hooks = format!("/api/v1/projects/{}/hooks", projects[0]);
-    let hook = |of: i64| json!({ "url": to, "events": ["push"], "secret": format!("openbao:secret/{id}/projects/{of}/hook#secret") });
+    let hook = |of: i64| json!({ "url": to, "events": ["push"], "secret": format!("secretref:secret/{id}/projects/{of}/hook#secret") });
     let (status, why) = owner.post(&hooks, hook(projects[1])).await;
     assert_eq!(status, 400, "{why}");
     assert!(why.to_string().contains("403"), "{why}");
@@ -865,10 +873,11 @@ async fn stored_tokens_from_openbao(pool: sqlx::PgPool) {
         async move { reqwest::Client::new().post(url).json(&json!({ "role": role, "jwt": jwt })).send().await.unwrap().status().as_u16() }
     };
     let project = forgust_db::projects::find(&srv.state.db, projects[0]).await.unwrap().unwrap();
-    let own = forgust_server::ci::oidc::project_token(&srv.state, &project, "openbao").await.unwrap();
+    let own = forgust_server::ci::oidc::project_token(&srv.state, &project, "secret-storage").await.unwrap();
     assert_eq!(login("projects", own).await, 200);
     let mut runner = common::scripted_runner::project_runner_of(&srv, &owner, projects[0], &[], true).await;
-    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    id-tokens: { BAO: { aud: openbao } }\n    steps: [{ run: x }]\n";
+    let ci =
+        "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    id-tokens: { BAO: { aud: secret-storage } }\n    steps: [{ run: x }]\n";
     push_files(&srv, &work, "alice", "alice/app", "main", &[(".forgust/workflows/ci.yml", ci)], "ci").await;
     let jwt = runner.next().await.value("BAO").unwrap().to_string();
     assert_eq!(login("jobs", jwt.clone()).await, 200);

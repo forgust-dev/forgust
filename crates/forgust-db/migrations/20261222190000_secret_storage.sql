@@ -1,4 +1,5 @@
--- OpenBao (ADR-0033): Forgust's data keys, wrapped by OpenBao's transit engine.
+-- The secret storage, OpenBao or HashiCorp Vault (ADR-0033): Forgust's data keys, wrapped
+-- by its transit engine.
 -- Empty without it: the key is then security.secret_key or <data_dir>/secret.key.
 CREATE TABLE data_keys (
     -- the prefix of the values it sealed (`v2:…`); no prefix: version 1
@@ -23,7 +24,7 @@ CREATE TABLE data_key_readers (
     seen_at timestamptz NOT NULL DEFAULT now()
 );
 
--- When the key stopped signing (OpenBao signs instead): its public half stays
+-- When the key stopped signing (the secret storage signs instead): its public half stays
 -- published for as long as a token it signed can live.
 ALTER TABLE instance_keys ADD COLUMN retired_at timestamptz;
 
@@ -34,7 +35,7 @@ CREATE TABLE commit_signing_keys (
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
--- OpenBao sessions of running jobs that were lent temporary credentials:
+-- Sessions at the secret storage of running jobs that were lent temporary credentials:
 -- renewed while the job runs, revoked once it ended.
 CREATE TABLE ci_job_leases (
     id         bigserial   PRIMARY KEY,
@@ -49,5 +50,5 @@ CREATE TABLE ci_job_leases (
 );
 CREATE INDEX ci_job_leases_build_idx ON ci_job_leases (build_id);
 
--- 'openbao': the sealed value is a reference (`mount/path#field`), read when a job starts.
-ALTER TABLE ci_variables ADD COLUMN source text NOT NULL DEFAULT 'value' CHECK (source IN ('value', 'openbao'));
+-- 'reference': the sealed value is a reference (`mount/path#field`), read when a job starts.
+ALTER TABLE ci_variables ADD COLUMN source text NOT NULL DEFAULT 'value' CHECK (source IN ('value', 'reference'));

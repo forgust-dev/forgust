@@ -1,6 +1,6 @@
-//! What jobs read from OpenBao (ADR-0033): a workflow's `secrets:` and the CI
+//! What jobs read from the secret storage (ADR-0033): a workflow's `secrets:` and the CI
 //! variables that are references. The server reads them as it hands out the job,
-//! signed in as the job (its ID token), so OpenBao's roles decide who reads what.
+//! signed in as the job (its ID token), so the secret storage's roles decide who reads what.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -10,16 +10,16 @@ use forgust_workflows::PlannedJob;
 use crate::ci::oidc::JobFacts;
 use crate::ci::variables::Var;
 use crate::ci::workflows::JobProblem;
-use crate::openbao::{BaoError, OpenBao, SecretRef};
+use crate::secret_storage::{SecretRef, SecretStorage, SecretStorageError};
 use crate::state::AppState;
 
-/// A variable whose value is in OpenBao.
+/// A variable whose value is in the secret storage.
 #[derive(Debug)]
 pub struct Wanted {
     pub name: String,
     /// `mount/path#field`
     pub reference: String,
-    /// None: `openbao.ci_role`.
+    /// None: `secret_storage.ci_role`.
     pub role: Option<String>,
     pub file: bool,
 }
@@ -38,19 +38,19 @@ pub fn of_job(job: &PlannedJob) -> Vec<Wanted> {
 /// Why jobs can't read a reference on this instance.
 #[derive(Debug, thiserror::Error)]
 pub enum Problem {
-    #[error("this instance has no OpenBao (`[openbao]` in its configuration)")]
-    NoOpenBao,
-    #[error("no role to sign in to OpenBao with: the instance has no default (`openbao.ci_role`)")]
+    #[error("this instance has no secret storage (`[secret_storage]` in its configuration)")]
+    NoSecretStorage,
+    #[error("no role to sign in to the secret storage with: the instance has no default (`secret_storage.ci_role`)")]
     NoRole,
     #[error("`{0}`: {1}")]
     Reference(String, &'static str),
 }
 
-/// OpenBao, and the role a job signs in with: the one it names or the default.
-fn role_of<'a>(state: &'a AppState, role: Option<&'a str>) -> Result<(&'a OpenBao, &'a str), Problem> {
-    let bao = state.openbao.as_ref().ok_or(Problem::NoOpenBao)?;
-    let role = role.unwrap_or(&bao.config().ci_role);
-    if role.is_empty() { Err(Problem::NoRole) } else { Ok((bao, role)) }
+/// The secret storage, and the role a job signs in with: the one it names or the default.
+fn role_of<'a>(state: &'a AppState, role: Option<&'a str>) -> Result<(&'a SecretStorage, &'a str), Problem> {
+    let store = state.secret_storage.as_ref().ok_or(Problem::NoSecretStorage)?;
+    let role = role.unwrap_or(&store.config().ci_role);
+    if role.is_empty() { Err(Problem::NoRole) } else { Ok((store, role)) }
 }
 
 /// Whether CI variables, which name no role, can be references.
@@ -83,19 +83,19 @@ pub fn check(state: &AppState, jobs: &[PlannedJob]) -> Result<(), String> {
 pub async fn read(state: &AppState, job: &JobFacts<'_>, wanted: &[Wanted]) -> anyhow::Result<Vec<Var>> {
     let Some(first) = wanted.first() else { return Ok(Vec::new()) };
     let problem = |w: &Wanted, p: Problem| JobProblem(format!("{}: {p}", w.name));
-    let bao = state.openbao.as_ref().ok_or_else(|| problem(first, Problem::NoOpenBao))?;
+    let store = state.secret_storage.as_ref().ok_or_else(|| problem(first, Problem::NoSecretStorage))?;
     let mut by_role: BTreeMap<&str, Vec<(&Wanted, SecretRef)>> = BTreeMap::new();
     for w in wanted {
         let (role, at) = target(state, &w.reference, w.role.as_deref()).map_err(|p| problem(w, p))?;
         by_role.entry(role).or_default().push((w, at));
     }
     let reading = async {
-        let jwt = &job.token_for(state, &bao.config().ci_audience).await?;
+        let jwt = &job.token_for(state, &store.config().ci_audience).await?;
         let read = by_role.into_iter().map(|(role, wanted)| async move {
             let refs: Vec<&SecretRef> = wanted.iter().map(|(_, r)| r).collect();
-            let (values, session) = bao.read_as_job(role, jwt, &refs).await.map_err(|e| {
+            let (values, session) = store.read_as_job(role, jwt, &refs).await.map_err(|e| {
                 let names: Vec<&str> = wanted.iter().map(|(w, _)| w.name.as_str()).collect();
-                JobProblem(format!("reading {} from OpenBao with the role `{role}`: {e}", names.join(", ")))
+                JobProblem(format!("reading {} from the secret storage with the role `{role}`: {e}", names.join(", ")))
             })?;
             if let Some(session) = session {
                 crate::ci::leases::keep(state, job.job_id, session).await?;
@@ -105,6 +105,8 @@ pub async fn read(state: &AppState, job: &JobFacts<'_>, wanted: &[Wanted]) -> an
         });
         anyhow::Ok(futures::future::try_join_all(read).await?.concat())
     };
-    let limit = Duration::from_secs(bao.config().timeout_secs.max(1) * 2);
-    tokio::time::timeout(limit, reading).await.map_err(|_| JobProblem(BaoError::Unreachable("no answer in time".into()).to_string()))?
+    let limit = Duration::from_secs(store.config().timeout_secs.max(1) * 2);
+    tokio::time::timeout(limit, reading)
+        .await
+        .map_err(|_| JobProblem(SecretStorageError::Unreachable("no answer in time".into()).to_string()))?
 }

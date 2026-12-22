@@ -4,13 +4,13 @@ import { api, timeAgo, type S } from "../api/client";
 import { Q, Section, StateBadge } from "../components/ui";
 import { SettingsPage } from "./AdminSettings";
 
-// What OpenBao is used for and whether it answers. Nothing is set here: the server needs it
+// What the secret storage is used for and whether it answers. Nothing is set here: the server needs it
 // before it can read its database, so its settings are in the configuration file.
 
-const DOCS = "https://forgust.dev/docs/configuration/openbao";
+const DOCS = "https://forgust.dev/docs/configuration/secret-storage";
 
 /** What each use is, what `uses` names, and the setting that turns it on. */
-const PURPOSES: Record<S["OpenBaoPurposeKind"], { name: string; what: string; names: string; setting: string }> = {
+const PURPOSES: Record<S["SecretStoragePurposeKind"], { name: string; what: string; names: string; setting: string }> = {
   root_key: { name: "Root key", what: "Wraps the key that stored secrets are encrypted with", names: "transit key", setting: "transit_key" },
   id_tokens: { name: "CI ID tokens", what: "Signs the tokens jobs sign in elsewhere with", names: "transit key", setting: "ci_signing_key" },
   commits: { name: "Signed commits", what: "Signs the commits Forgust makes: merges, web edits", names: "transit key", setting: "commit_signing_key" },
@@ -19,13 +19,13 @@ const PURPOSES: Record<S["OpenBaoPurposeKind"], { name: string; what: string; na
   project_tokens: { name: "Project tokens", what: "Tokens in a project's settings can be references", names: "role", setting: "project_role" },
 };
 
-export function OpenBaoAdmin() {
-  const q = useQuery({ queryKey: ["admin-openbao"], queryFn: () => api.get<S["OpenBaoStatus"]>("/admin/openbao") });
+export function SecretStorageAdmin() {
+  const q = useQuery({ queryKey: ["admin-secret-storage"], queryFn: () => api.get<S["SecretStorageStatus"]>("/admin/secret_storage") });
   return (
     <SettingsPage
       sub={
         <>
-          Keeps keys and secrets outside Forgust. It is set up in the config file&apos;s <code>[openbao]</code>, then a restart; HashiCorp Vault works too.{" "}
+          Keeps keys and secrets outside Forgust, in OpenBao or HashiCorp Vault. It is set up in the config file&apos;s <code>[secret_storage]</code>, then a restart.{" "}
           <a href={DOCS} target="_blank" rel="noreferrer">
             How to set it up
           </a>
@@ -38,9 +38,9 @@ export function OpenBaoAdmin() {
             <Status s={s} c={s.connection} checking={q.isFetching} again={() => void q.refetch()} />
           ) : (
             <div className="empty">
-              <h2>OpenBao is not set up</h2>
+              <h2>No secret storage is set up</h2>
               <p>
-                Secrets are encrypted with the key of this server. To keep that key in OpenBao, add <code>[openbao]</code> to the config file.
+                Secrets are encrypted with the key of this server. To keep that key in OpenBao or HashiCorp Vault, add <code>[secret_storage]</code> to the config file.
               </p>
             </div>
           )
@@ -50,7 +50,7 @@ export function OpenBaoAdmin() {
   );
 }
 
-function Status({ s, c, checking, again }: { s: S["OpenBaoStatus"]; c: S["OpenBaoConnection"]; checking: boolean; again: () => void }) {
+function Status({ s, c, checking, again }: { s: S["SecretStorageStatus"]; c: S["SecretStorageConnection"]; checking: boolean; again: () => void }) {
   const key = s.root_key;
   return (
     <>
@@ -72,12 +72,12 @@ function Status({ s, c, checking, again }: { s: S["OpenBaoStatus"]; c: S["OpenBa
             </div>
             <div>
               <dt>Address</dt>
-              <dd className="mono openbao-value">{c.address}</dd>
+              <dd className="mono secret-storage-value">{c.address}</dd>
             </div>
             {c.namespace && (
               <div>
                 <dt>Namespace</dt>
-                <dd className="mono openbao-value">{c.namespace}</dd>
+                <dd className="mono secret-storage-value">{c.namespace}</dd>
               </div>
             )}
             <div>
@@ -105,13 +105,13 @@ function Status({ s, c, checking, again }: { s: S["OpenBaoStatus"]; c: S["OpenBa
             const p = PURPOSES[u.kind];
             const unwrapped = u.kind === "root_key" && !u.on && u.uses;
             return (
-              <div className="item openbao-use" key={u.kind}>
+              <div className="item secret-storage-use" key={u.kind}>
                 <div className="grow">
                   <strong>{p.name}</strong>
                   <div className="small muted">{p.what}</div>
                   {unwrapped ? (
                     <div className="small">
-                      The key is still on this server: run <code>forgust admin openbao-wrap-key</code>
+                      The key is still on this server: run <code>forgust admin wrap-key</code>
                     </div>
                   ) : (
                     <div className="small muted">
@@ -180,7 +180,7 @@ function Status({ s, c, checking, again }: { s: S["OpenBaoStatus"]; c: S["OpenBa
         </Section>
       )}
 
-      <Section id="credentials" title="Temporary credentials" description="Accounts OpenBao makes for one job, revoked when it ends.">
+      <Section id="credentials" title="Temporary credentials" description="Accounts it makes for one job, revoked when it ends.">
         <div className="stack">
           <dl className="facts-bar">
             <div>

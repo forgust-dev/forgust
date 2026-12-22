@@ -29,7 +29,7 @@ export function VariablesPanel({ base }: { base: string }) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [shown, setShown] = useState<Record<string, boolean>>({});
-  const openbao = useSession().openbao.variables;
+  const secretStorage = useSession().secretStorage.variables;
   const fresh = useJustAdded();
   const close = () => {
     setForm(null);
@@ -103,20 +103,20 @@ export function VariablesPanel({ base }: { base: string }) {
                 />
               </Field>
             </div>
-            {(openbao || form.source === "openbao") && (
+            {(secretStorage || form.source === "reference") && (
               <Field label="Source">
                 <Select
                   value={form.source}
-                  onChange={(v) => setForm({ ...form, source: v, value: "", masked: form.masked || v === "openbao" })}
+                  onChange={(v) => setForm({ ...form, source: v, value: "", masked: form.masked || v === "reference" })}
                   options={[
                     { value: "value", label: "A value kept here" },
-                    { value: "openbao", label: "OpenBao", hint: "Jobs read it when they start, with the rights OpenBao gives them" },
+                    { value: "reference", label: "Secret storage", hint: "Jobs read it when they start, with the rights it gives them" },
                   ]}
                 />
               </Field>
             )}
-            {form.source === "openbao" ? (
-              <Field label="Reference" hint="The mount, the path and the field: secret/my-app/db#password. A workflow can name the same path: only OpenBao's role decides which branches may read it">
+            {form.source === "reference" ? (
+              <Field label="Reference" hint="The mount, the path and the field: secret/my-app/db#password. A workflow can name the same path: only the secret storage's role decides which branches may read it">
                 <input className="mono" value={form.value} {...AS_TYPED} onChange={(e) => setForm({ ...form, value: e.target.value })} required />
               </Field>
             ) : (
@@ -132,8 +132,8 @@ export function VariablesPanel({ base }: { base: string }) {
                 <input type="checkbox" checked={form.protected} onChange={(e) => setForm({ ...form, protected: e.target.checked })} /> Protected
               </label>
               <label className="check">
-                <input type="checkbox" checked={form.masked} disabled={form.source === "openbao"} onChange={(e) => setForm({ ...form, masked: e.target.checked })} />{" "}
-                {form.source === "openbao" ? "Masked (always, from OpenBao)" : "Masked (8+ characters, one line, no spaces)"}
+                <input type="checkbox" checked={form.masked} disabled={form.source === "reference"} onChange={(e) => setForm({ ...form, masked: e.target.checked })} />{" "}
+                {form.source === "reference" ? "Masked (always, from the secret storage)" : "Masked (8+ characters, one line, no spaces)"}
               </label>
             </div>
             <FormActions label={editing ? "Save" : "Add variable"} onCancel={close} />
@@ -152,11 +152,11 @@ export function VariablesPanel({ base }: { base: string }) {
                     <div className="grow" style={{ minWidth: 0 }}>
                       <code>{v.key}</code>{" "}
                       {v.protected && <span className="badge">protected</span>} {v.masked && <span className="badge">masked</span>}{" "}
-                      {v.variable_type === "file" && <span className="badge">file</span>} {v.source === "openbao" && <span className="badge">OpenBao</span>}
+                      {v.variable_type === "file" && <span className="badge">file</span>} {v.source === "reference" && <span className="badge">Secret storage</span>}
                       {v.description && <div className="small muted ellipsis">{v.description}</div>}
                     </div>
                     <span className="mono small ellipsis" style={{ maxWidth: 260 }}>
-                      {v.source === "openbao" ? v.value : v.masked ? "••••••••" : shown[v.key] ? v.value : "••••"}
+                      {v.source === "reference" ? v.value : v.masked ? "••••••••" : shown[v.key] ? v.value : "••••"}
                     </span>
                     {!v.masked && (
                       <button className="icon-btn" aria-label={shown[v.key] ? `Hide ${v.key}` : `Reveal ${v.key}`} onClick={() => setShown({ ...shown, [v.key]: !shown[v.key] })}>

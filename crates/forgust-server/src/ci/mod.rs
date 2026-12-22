@@ -229,7 +229,7 @@ pub async fn builtin_job_variables(
 #[derive(Default)]
 pub struct SettingsVariables {
     pub values: Vec<Var>,
-    /// Those read from OpenBao when a job starts.
+    /// Those read from the secret storage when a job starts.
     pub references: Vec<secrets::Wanted>,
 }
 

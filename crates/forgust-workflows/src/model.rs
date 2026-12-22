@@ -191,7 +191,7 @@ pub struct Job {
     /// `id-tokens:`: OIDC tokens the server signs for the job, by variable
     /// name, each with its audiences.
     pub id_tokens: Vec<(String, Vec<String>)>,
-    /// `secrets:`: read from OpenBao when the job starts.
+    /// `secrets:`: read from the secret storage when the job starts.
     pub secrets: Vec<SecretSpec>,
     /// `pages:`: the folder of its artifacts served as the project's site.
     pub pages: Option<String>,
@@ -225,7 +225,7 @@ pub struct ReleaseLinkSpec {
     pub link_type: Option<String>,
 }
 
-/// A secret of OpenBao's a job gets as a masked variable.
+/// A secret of the secret storage a job gets as a masked variable.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SecretSpec {
     /// The variable, `secrets.NAME`.

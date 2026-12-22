@@ -141,13 +141,13 @@ checked, then refused: it comes in a later version.
 | `outputs` | Values the jobs that need it read as `needs.<job>.outputs.NAME` (below). |
 | `environment` | Where it deploys: a name, or GitLab's fields `{ name, url, action, on-stop, auto-stop-in, deployment-tier }` (`action`: `start` by default, `prepare`, `stop`, `verify`, `access`; `on-stop`: the job that stops it). Its deployment follows the job, protected environments apply, and the job gets the `CI_ENVIRONMENT_*` variables. |
 | `id-tokens` | OIDC tokens for a cloud provider or Vault, GitLab's way: `{ NAME: { aud } }`, each a masked variable holding a JWT the instance signs, its claims naming the project, the ref and the environment. |
-| `secrets` | Secrets the job reads from OpenBao when it starts: `{ NAME: { path, field, role } }`, each a masked variable (below). |
+| `secrets` | Secrets the job reads from the secret storage when it starts: `{ NAME: { path, field, role } }`, each a masked variable (below). |
 | `pages` | `true`, or `{ publish: dir }` (`public` by default): once the job passed on the default branch, that folder of its artifacts is the project's site (the folder is added to `artifacts.paths`). |
 | `release` | GitLab's fields `{ tag-name, tag-message, name, description, ref, released-at, assets: { links: [{ name, url, filepath, link-type }] } }`, decided when the pipeline is created: the release is made, as the job's user, once the job passed. |
 | `concurrency` | A group's name, or `{ group }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). |
 | `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
-`secrets:` needs an instance set up with OpenBao (`[openbao]`), or the
+`secrets:` needs an instance with a secret storage, OpenBao or HashiCorp Vault (`[secret_storage]`), or the
 pipeline fails when it is created:
 
 ```yaml
@@ -158,21 +158,21 @@ pipeline fails when it is created:
 
 `path` is the KV mount and the path in it, as `bao kv get` takes them, and
 `field` one of its fields; both are written as they are, without `${{ }}`.
-`role` is the role of OpenBao's JWT auth the job signs in with; without one,
-the instance's (`openbao.ci_role`). The server reads the secrets as it hands
+`role` is the role of the secret storage's JWT auth the job signs in with; without one,
+the instance's (`secret_storage.ci_role`). The server reads the secrets as it hands
 out the job, signed in with an ID token of that job's: the role's
 `bound_claims` (`project_path`, `ref`, `ref_protected`, `environment`…) decide
-what it may read, and runners need no access to OpenBao. When one can't be
+what it may read, and runners need no access to the secret storage. When one can't be
 read, the job fails and its log says why. A job reads at most 50. They win over
 CI variables of the same name. A CI variable can also be a reference to
-OpenBao, set in the project's or the group's settings: it is read the same way,
+the secret storage, set in the project's or the group's settings: it is read the same way,
 with the instance's role, so `vars.NAME` has no value when the pipeline is
 created and is an error.
 
-`path` can also be one where OpenBao makes credentials when it is read
+`path` can also be one where the secret storage makes credentials when it is read
 (`database/creds/my-app`, a cloud's): the job gets an account of its own, all
 the fields it names from the same one. The server renews it while the job runs
-and has OpenBao revoke it once the job ended.
+and has the secret storage revoke it once the job ended.
 
 A service with `health: { cmd, interval, timeout, retries, start-period }`
 must report healthy before the first step; the job fails if it doesn't.

@@ -156,7 +156,7 @@ pub async fn update(
         trigger_pipelines: !push && req.trigger_pipelines.unwrap_or(m.trigger_pipelines),
         interval_minutes: interval(req.interval_minutes.or(Some(m.interval_minutes)))?,
     };
-    // before the transaction: a reference is read from OpenBao
+    // before the transaction: a reference is read from the secret storage
     let sealed = match req.token.as_deref().map(str::trim) {
         None => m.token_enc.clone(),
         Some("") => None,
