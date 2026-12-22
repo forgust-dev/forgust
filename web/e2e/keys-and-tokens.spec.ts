@@ -43,7 +43,7 @@ test("deleting a key or revoking a token asks first; Cancel keeps it", async ({ 
     await page.goto("/profile/keys");
     await askedFirst(page, `e2e ssh ${n}`, `Delete SSH key e2e ssh ${n}`, `Delete the SSH key “e2e ssh ${n}”?`, "Delete key");
     await page.goto(`${P}/-/settings/repository`);
-    await askedFirst(page, `e2e deploy key ${n}`, "Remove", `Remove the deploy key “e2e deploy key ${n}”?`, "Remove key");
+    await askedFirst(page, `e2e deploy key ${n}`, `Delete deploy key e2e deploy key ${n}`, `Delete the deploy key “e2e deploy key ${n}”?`, "Delete key");
     // a revoked token stays listed, marked so
     const deploy = page.locator(".item", { hasText: `e2e-deploy-${n}` });
     await deploy.getByRole("button", { name: "Revoke", exact: true }).click();

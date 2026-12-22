@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, CircleX, Loader2 } from "lucide-react";
+import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
 import { api, plural, timeAgo, type S, bytes } from "../../api/client";
 import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
@@ -1336,13 +1336,15 @@ function DeployKeys({ ctx }: { ctx: Ctx }) {
                     </div>
                   </div>
                   <button
-                    className="btn small danger"
+                    className="icon-btn"
+                    title="Delete"
+                    aria-label={`Delete deploy key ${k.title}`}
                     onClick={async () => {
-                      if (await confirm({ title: `Remove the deploy key “${k.title}”?`, body: "Machines that use it can no longer reach this repository.", action: "Remove key", danger: true }))
+                      if (await confirm({ title: `Delete the deploy key “${k.title}”?`, body: "Machines that use it can no longer reach this repository.", action: "Delete key", danger: true }))
                         del.mutate(k.id);
                     }}
                   >
-                    Remove
+                    <Trash2 size={15} />
                   </button>
                 </div>
               ))}
@@ -1641,18 +1643,20 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
                       {m.enabled ? "Pause" : "Resume"}
                     </button>
                     <button
-                      className="btn small danger"
+                      className="icon-btn"
+                      title="Delete"
+                      aria-label={`Delete mirror ${m.url}`}
                       onClick={async () => {
                         const ok = await confirm({
-                          title: `Remove the ${m.direction} mirror ${m.url}?`,
+                          title: `Delete the ${m.direction} mirror ${m.url}?`,
                           body: m.direction === "pull" ? "The repository stops following its source and can be pushed to again (pausing keeps it read-only)." : "Changes here stop going there.",
-                          action: "Remove mirror",
+                          action: "Delete mirror",
                           danger: true,
                         });
                         if (ok) act.mutate(() => api.del(`${base}/${m.id}`));
                       }}
                     >
-                      Remove
+                      <Trash2 size={15} />
                     </button>
                   </div>
                 </div>

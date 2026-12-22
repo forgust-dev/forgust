@@ -66,9 +66,9 @@ test("removing a webhook, an approval rule or a project from the job token's lis
   await api("post", `/projects/${pid}/job_token_allowlist`, { project: other });
   try {
     await page.goto(`${P}/-/settings/integrations`);
-    await askedFirst(page, section(page, "Webhooks"), url, "Remove", `Remove the webhook ${url}?`, "Remove webhook");
+    await askedFirst(page, section(page, "Webhooks"), url, `Delete webhook ${url}`, `Delete the webhook ${url}?`, "Delete webhook");
     await page.goto(`${P}/-/settings/merge_requests`);
-    await askedFirst(page, section(page, "Merge request approvals"), `e2e rule ${n}`, "Remove", `Remove the approval rule “e2e rule ${n}”?`, "Remove rule");
+    await askedFirst(page, section(page, "Merge request approvals"), `e2e rule ${n}`, `Delete approval rule e2e rule ${n}`, `Delete the approval rule “e2e rule ${n}”?`, "Delete rule");
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await page.goto(`${P}/-/settings/ci_cd`);
     const allowlist = section(page, "Job token access");

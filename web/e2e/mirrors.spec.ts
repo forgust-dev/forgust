@@ -74,7 +74,7 @@ test("a mirror whose first update goes through says what went where", async ({ p
   await remove();
 });
 
-test("a mirror is paused and removed in the repository settings", async ({ page }) => {
+test("a mirror is paused and deleted in the repository settings", async ({ page }) => {
   await page.goto("/");
   const api = await apiCall(page);
   const project = await api("get", `/resolve?path=${SEED.group}/${SEED.other}`);
@@ -90,7 +90,8 @@ test("a mirror is paused and removed in the repository settings", async ({ page 
 
   await row.getByRole("button", { name: "Pause" }).click();
   await expect(row.getByText("Paused")).toBeVisible();
-  await row.getByRole("button", { name: "Remove" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await row.getByRole("button", { name: `Delete mirror ${url}` }).click();
+  await expect(page.getByRole("alertdialog")).toContainText(`Delete the push mirror ${url}?`);
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete mirror" }).click();
   await expect(section.getByText("No mirrors.")).toBeVisible();
 });
