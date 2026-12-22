@@ -19,6 +19,7 @@ import { DecideCard } from "../../../components/decide";
 import { useBranches, useTags } from "../Code";
 import { usePageTitle } from "../../../shell/title";
 import { StateMark, mrLook } from "../../../components/states";
+import { DetailHead } from "../../../components/DetailHead";
 
 export const SOURCE: Record<string, string> = {
   push: "push",
@@ -420,41 +421,49 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
   const first = pickJob(p.jobs);
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div className="row wrap pipeline-head" style={{ gap: 12 }}>
-        <StatusBadge status={p.status} />
-        <h1 className="pipeline-title grow">
-          {p.commit_title || `Pipeline #${p.iid}`} <span className="faint mono">#{p.iid}</span>
-        </h1>
-        {p.merge_request && (
-          <Link
-            className="btn"
-            to={`${ctx.web}/-/merge_requests/${p.merge_request.iid}`}
-            title={p.merge_request.title}
-            aria-label={`Merge request !${p.merge_request.iid}: ${p.merge_request.title}`}
-          >
-            <StateMark look={mrLook(p.merge_request.state)} size={14} /> Merge request !{p.merge_request.iid}
-          </Link>
-        )}
-        {p.can_run && isActive(p.status) && (
-          <button className="btn" onClick={() => act("cancel")}>
-            <Square size={14} /> Cancel
-          </button>
-        )}
-        {p.can_run && failedJobs + canceledJobs > 0 && !isActive(p.status) && (
-          <button className="btn" onClick={() => act("retry")}>
-            <RotateCcw size={14} /> Retry {retryWhat}
-          </button>
-        )}
-      </div>
+      <DetailHead
+        state={
+          <>
+            <StatusBadge status={p.status} />
+            <span>#{p.iid}</span>
+            <span aria-hidden="true">·</span>
+            {/* who and when: what started it, by whom */}
+            <span>
+              {SOURCE[p.source] ?? p.source}
+              {p.username && ` by ${p.username}`}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span title={new Date(p.created_at).toLocaleString()}>{timeAgo(p.created_at)}</span>
+          </>
+        }
+        title={p.commit_title || `Pipeline #${p.iid}`}
+        words={
+          <>
+            {p.can_run && isActive(p.status) && (
+              <button className="btn" onClick={() => act("cancel")}>
+                <Square size={14} /> Cancel
+              </button>
+            )}
+            {p.can_run && failedJobs + canceledJobs > 0 && !isActive(p.status) && (
+              <button className="btn" onClick={() => act("retry")}>
+                <RotateCcw size={14} /> Retry {retryWhat}
+              </button>
+            )}
+            {p.merge_request && (
+              <Link
+                className="btn"
+                to={`${ctx.web}/-/merge_requests/${p.merge_request.iid}`}
+                title={p.merge_request.title}
+                aria-label={`Merge request !${p.merge_request.iid}: ${p.merge_request.title}`}
+              >
+                <StateMark look={mrLook(p.merge_request.state)} size={14} /> Merge request !{p.merge_request.iid}
+              </Link>
+            )}
+          </>
+        }
+      />
       <div className="pipe-summary">
         <dl className="facts-bar">
-          <div>
-            <dt>Trigger</dt>
-            <dd>
-              {SOURCE[p.source] ?? p.source}
-              {p.username && <span className="muted"> by {p.username}</span>}
-            </dd>
-          </div>
           <div>
             <dt>Workflow</dt>
             <dd>
@@ -484,10 +493,6 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
                 </span>
               )}
             </dd>
-          </div>
-          <div>
-            <dt>Created</dt>
-            <dd>{timeAgo(p.created_at)}</dd>
           </div>
           {p.coverage != null && (
             <div>

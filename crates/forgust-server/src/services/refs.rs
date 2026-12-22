@@ -262,6 +262,7 @@ pub async fn on_write(
                     system: true,
                     created_at: None,
                     internal: members_only,
+                    parent_id: None,
                 };
                 if let Err(e) = idb::add_note(&state.db, n).await {
                     tracing::warn!(error = %e, "cross-reference note not added");
@@ -343,6 +344,7 @@ pub async fn close_issues(state: &AppState, p: &Project, actor: &User, mr_iid: i
                 system: true,
                 created_at: None,
                 internal: false,
+                parent_id: None,
             };
             idb::add_note(&mut *tx, n).await?;
             tx.commit().await?;

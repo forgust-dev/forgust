@@ -101,6 +101,58 @@ async fn issues_labels_and_comments(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn issue_comment_threads(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let dev = srv.user("dave", false).await;
+    let guest = srv.user("gina", false).await;
+    let (org, _sub, proj) = org_project(&owner).await;
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "gina", "access_level": "guest" })).await;
+    let base = format!("/api/v1/projects/{proj}");
+    guest.ok_post(&format!("{base}/issues"), json!({ "title": "Crash on start" })).await;
+    owner.ok_post(&format!("{base}/issues"), json!({ "title": "Another one" })).await;
+    let notes = format!("{base}/issues/1/notes");
+    let of = |list: &serde_json::Value, body: &str| list.as_array().unwrap().iter().find(|n| n["body"] == body).cloned();
+
+    // a reply goes under the first comment of a thread
+    let root = guest.ok_post(&notes, json!({ "body": "It crashes" })).await["id"].clone();
+    dev.ok_post(&notes, json!({ "body": "On which version?", "parent_id": root })).await;
+    let list = guest.ok_get(&notes).await;
+    assert_eq!(of(&list, "It crashes").unwrap()["parent_id"], serde_json::Value::Null);
+    let reply = of(&list, "On which version?").unwrap();
+    assert_eq!(reply["parent_id"], root);
+    // not under a reply, a system note, another issue's comment or none
+    assert_eq!(guest.post(&notes, json!({ "body": "x", "parent_id": reply["id"] })).await.0, 400);
+    dev.ok_put(&format!("{base}/issues/1"), json!({ "state_event": "close" })).await;
+    let system = of(&dev.ok_get(&notes).await, "closed").unwrap();
+    assert_eq!(dev.post(&notes, json!({ "body": "x", "parent_id": system["id"] })).await.0, 400);
+    let other = owner.ok_post(&format!("{base}/issues/2/notes"), json!({ "body": "Elsewhere" })).await["id"].clone();
+    assert_eq!(dev.post(&notes, json!({ "body": "x", "parent_id": other })).await.0, 404);
+    assert_eq!(dev.post(&notes, json!({ "body": "x", "parent_id": 999_999 })).await.0, 404);
+
+    // a reply is as internal as its thread; one the guest may not read is not there for them
+    let secret = dev.ok_post(&notes, json!({ "body": "Known crash", "internal": true })).await["id"].clone();
+    assert_eq!(guest.post(&notes, json!({ "body": "x", "parent_id": secret })).await.0, 404);
+    dev.ok_post(&notes, json!({ "body": "Fixed in 2.1", "parent_id": secret })).await;
+    assert_eq!(of(&dev.ok_get(&notes).await, "Fixed in 2.1").unwrap()["internal"], true);
+    assert!(of(&guest.ok_get(&notes).await, "Fixed in 2.1").is_none());
+    let r = dev.post(&notes, json!({ "body": "x", "parent_id": root, "internal": true })).await;
+    assert_eq!(r.0, 400, "{}", r.1);
+
+    // the GitLab-compatible list says which are replies
+    let v4 = dev.ok_get(&format!("/api/v4/projects/{proj}/issues/1/notes")).await;
+    assert_eq!(of(&v4, "On which version?").unwrap()["type"], "DiscussionNote");
+    assert_eq!(of(&v4, "It crashes").unwrap()["type"], serde_json::Value::Null);
+
+    // deleting the first comment deletes its thread
+    assert_eq!(owner.delete(&format!("{notes}/{root}")).await.0, 200);
+    let list = owner.ok_get(&notes).await;
+    assert!(of(&list, "It crashes").is_none() && of(&list, "On which version?").is_none());
+    assert!(of(&list, "Known crash").is_some());
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn merge_request_labels(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
@@ -127,4 +179,10 @@ async fn merge_request_labels(pool: sqlx::PgPool) {
     assert_eq!(owner.put(&format!("{base}/merge_requests/1/labels"), json!({ "labels": ["nope"] })).await.0, 400);
     let labels = owner.ok_get(&format!("{base}/labels")).await;
     assert_eq!(labels[0]["open_merge_requests"], 1);
+
+    // the list and its counts by label
+    assert_eq!(owner.ok_get(&format!("{base}/merge_requests?label=backend")).await.as_array().unwrap().len(), 1);
+    assert!(owner.ok_get(&format!("{base}/merge_requests?label=frontend")).await.as_array().unwrap().is_empty());
+    assert_eq!(owner.ok_get(&format!("{base}/merge_requests_count?label=backend")).await["opened"], 1);
+    assert_eq!(owner.ok_get(&format!("{base}/merge_requests_count?label=frontend")).await["opened"], 0);
 }

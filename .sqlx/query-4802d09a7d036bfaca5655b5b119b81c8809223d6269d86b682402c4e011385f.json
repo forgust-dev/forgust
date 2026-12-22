@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT n.id, n.issue_id, n.author_id, u.username AS \"author_username?\", u.name AS \"author_name?\", n.imported_author,\n                  n.body, n.system, n.created_at, n.updated_at, n.internal\n           FROM issue_notes n LEFT JOIN users u ON u.id = n.author_id\n           WHERE n.issue_id = $1 AND n.id = $2",
+  "query": "SELECT n.id, n.issue_id, n.author_id, u.username AS \"author_username?\", u.name AS \"author_name?\", n.imported_author,\n                  n.body, n.system, n.created_at, n.updated_at, n.internal, n.parent_id\n           FROM issue_notes n LEFT JOIN users u ON u.id = n.author_id\n           WHERE n.issue_id = $1 AND n.id = $2",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "internal"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "parent_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "issue_notes",
+            "name": "parent_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -142,8 +153,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "00d1f2767fcafb554badaad4686cc88aa7445bc13e4efcbee986bb43eb077eda"
+  "hash": "4802d09a7d036bfaca5655b5b119b81c8809223d6269d86b682402c4e011385f"
 }

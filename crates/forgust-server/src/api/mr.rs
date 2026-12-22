@@ -57,6 +57,8 @@ pub struct ListQuery {
     reviewer_id: Option<i64>,
     /// A milestone title, `None` (none set) or `Any`.
     milestone: Option<String>,
+    /// A label's name.
+    label: Option<String>,
 }
 
 fn opened() -> String {
@@ -111,12 +113,13 @@ pub async fn count(
         assignee_id: q.assignee_id,
         reviewer_id: q.reviewer_id,
         milestone_id: crate::services::milestones::filter(&state, p.id, q.milestone.as_deref()).await?,
+        label: q.label.as_deref().map(str::trim).filter(|l| !l.is_empty()),
     };
     let (opened, merged, closed) = mrdb::count_by_state(&state.db, p.id, &q.search, people).await?;
     Ok(Json(MrCount { opened, merged, closed }))
 }
 
-/// The project's merge requests, 20 a page, by state (`opened` by default), search, author, assignee, reviewer or milestone.
+/// The project's merge requests, 20 a page, by state (`opened` by default), search, author, assignee, reviewer, milestone or label.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/merge_requests", responses((status = 200, body = [MrListItem])), tag = "merge_requests")]
 pub async fn list(
     State(state): State<AppState>,
@@ -134,6 +137,7 @@ pub async fn list(
         assignee_id: q.assignee_id,
         reviewer_id: q.reviewer_id,
         milestone_id: crate::services::milestones::filter(&state, p.id, q.milestone.as_deref()).await?,
+        label: q.label.as_deref().map(str::trim).filter(|l| !l.is_empty()),
     };
     let list = mrdb::list(&state.db, p.id, &q.state, &q.search, people, per, offset).await?;
     let ids = list.iter().map(|m| m.id).collect::<Vec<_>>();

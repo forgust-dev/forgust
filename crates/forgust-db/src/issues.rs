@@ -385,6 +385,8 @@ pub struct IssueNote {
     pub updated_at: DateTime<Utc>,
     /// Seen only by the project's Reporters and up.
     pub internal: bool,
+    /// The first comment of the thread this one answers; none for a thread's first comment.
+    pub parent_id: Option<i64>,
 }
 
 pub struct NewIssueNote<'a> {
@@ -395,19 +397,22 @@ pub struct NewIssueNote<'a> {
     pub system: bool,
     pub created_at: Option<DateTime<Utc>>,
     pub internal: bool,
+    /// A reply: the first comment of its thread.
+    pub parent_id: Option<i64>,
 }
 
 pub async fn add_note(e: impl PgExecutor<'_>, n: NewIssueNote<'_>) -> Result<i64> {
     sqlx::query_scalar!(
-        "INSERT INTO issue_notes (issue_id, author_id, imported_author, body, system, created_at, updated_at, internal)
-         VALUES ($1, $2, $3, $4, $5, coalesce($6, now()), coalesce($6, now()), $7) RETURNING id",
+        "INSERT INTO issue_notes (issue_id, author_id, imported_author, body, system, created_at, updated_at, internal, parent_id)
+         VALUES ($1, $2, $3, $4, $5, coalesce($6, now()), coalesce($6, now()), $7, $8) RETURNING id",
         n.issue_id,
         n.author_id,
         n.imported_author,
         n.body,
         n.system,
         n.created_at,
-        n.internal
+        n.internal,
+        n.parent_id
     )
     .fetch_one(e)
     .await
@@ -418,7 +423,7 @@ pub async fn notes(e: impl PgExecutor<'_>, issue_id: i64, with_internal: bool) -
     sqlx::query_as!(
         IssueNote,
         r#"SELECT n.id, n.issue_id, n.author_id, u.username AS "author_username?", u.name AS "author_name?", n.imported_author,
-                  n.body, n.system, n.created_at, n.updated_at, n.internal
+                  n.body, n.system, n.created_at, n.updated_at, n.internal, n.parent_id
            FROM issue_notes n LEFT JOIN users u ON u.id = n.author_id
            WHERE n.issue_id = $1 AND ($2 OR NOT n.internal) ORDER BY n.created_at, n.id"#,
         issue_id,
@@ -432,7 +437,7 @@ pub async fn note(e: impl PgExecutor<'_>, issue_id: i64, id: i64) -> Result<Opti
     sqlx::query_as!(
         IssueNote,
         r#"SELECT n.id, n.issue_id, n.author_id, u.username AS "author_username?", u.name AS "author_name?", n.imported_author,
-                  n.body, n.system, n.created_at, n.updated_at, n.internal
+                  n.body, n.system, n.created_at, n.updated_at, n.internal, n.parent_id
            FROM issue_notes n LEFT JOIN users u ON u.id = n.author_id
            WHERE n.issue_id = $1 AND n.id = $2"#,
         issue_id,

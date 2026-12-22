@@ -2609,7 +2609,7 @@ export interface paths {
         /** List an issue's comments and system notes, rendered; internal ones only for Reporters and above. */
         get: operations["notes"];
         put?: never;
-        /** Comment on an issue (anyone signed in who sees it); an internal comment needs Reporter. */
+        /** Comment on an issue, or reply to a thread (`parent_id`) (anyone signed in who sees it); an internal comment needs Reporter. */
         post: operations["create_note"];
         delete?: never;
         options?: never;
@@ -3010,7 +3010,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's merge requests, 20 a page, by state (`opened` by default), search, author, assignee, reviewer or milestone. */
+        /** The project's merge requests, 20 a page, by state (`opened` by default), search, author, assignee, reviewer, milestone or label. */
         get: operations["list"];
         put?: never;
         /** Open a merge request from a source branch, into the default branch unless another target is given (who may push). */
@@ -8977,6 +8977,11 @@ export interface components {
             internal: boolean;
             /** Format: int64 */
             issue_id: number;
+            /**
+             * Format: int64
+             * @description The first comment of the thread this one answers; none for a thread's first comment.
+             */
+            parent_id?: number | null;
             system: boolean;
             /** Format: date-time */
             updated_at: string;
@@ -10332,6 +10337,12 @@ export interface components {
              *     write one). Not changed by an edit.
              */
             internal?: boolean;
+            /**
+             * Format: int64
+             * @description A reply: the id of its thread's first comment (a reply is as internal as
+             *     its thread). Not changed by an edit.
+             */
+            parent_id?: number | null;
         };
         NoteDto: components["schemas"]["Note"] & {
             /** @description Sanitized HTML of the body (Markdown). */

@@ -412,7 +412,7 @@ async fn run(
     // an answer to an internal comment is internal: it quotes it
     match target {
         Target::Issue(i) => {
-            super::issues::add_note(state, &bot, p, i, &reply, internal).await?;
+            super::issues::add_note(state, &bot, p, i, &reply, None, internal).await?;
         }
         Target::MergeRequest(m) => {
             super::mr::add_note(state, &bot, p, m, &reply, None, None, internal).await?;

@@ -270,15 +270,39 @@ pub fn label_change(added: &[&str], removed: &[&str]) -> Option<String> {
     }
 }
 
-/// A comment; an `internal` one (Reporters and up write and read those).
-pub async fn add_note(state: &AppState, principal: &Principal, p: &Project, issue: &Issue, body: &str, internal: bool) -> ApiResult<i64> {
+/// A comment, or a reply under the first comment of a thread (`parent_id`); an
+/// `internal` one (Reporters and up write and read those).
+pub async fn add_note(
+    state: &AppState,
+    principal: &Principal,
+    p: &Project,
+    issue: &Issue,
+    body: &str,
+    parent_id: Option<i64>,
+    internal: bool,
+) -> ApiResult<i64> {
     require_project(state, principal, ProjectAction::Read, p).await?;
     crate::auth::authz::writable(p)?;
     let user = principal.direct_user().ok_or(ApiError::Unauthorized)?;
     if body.trim().is_empty() {
         return Err(ApiError::bad("the comment is empty"));
     }
-    if internal && !can_project(state, principal, ProjectAction::ReadInternal, p).await? {
+    let members = can_project(state, principal, ProjectAction::ReadInternal, p).await?;
+    let mut internal = internal;
+    if let Some(pid) = parent_id {
+        // one the viewer may not read is not there
+        let parent = idb::note(&state.db, issue.id, pid).await?.filter(|n| members || !n.internal).ok_or(ApiError::NotFound)?;
+        if parent.parent_id.is_some() || parent.system {
+            return Err(ApiError::bad("replies go to the first comment of a thread"));
+        }
+        // a reply is as internal as its thread: an internal one in a public
+        // thread would read as public to everyone around it
+        if internal && !parent.internal {
+            return Err(ApiError::bad("a reply in a public thread cannot be internal: start an internal thread"));
+        }
+        internal = parent.internal;
+    }
+    if internal && !members {
         return Err(ApiError::forbidden("internal comments need at least the Reporter role"));
     }
     let mut tx = state.db.begin().await?;
@@ -292,6 +316,7 @@ pub async fn add_note(state: &AppState, principal: &Principal, p: &Project, issu
             system: false,
             created_at: None,
             internal,
+            parent_id,
         },
     )
     .await?;
@@ -361,6 +386,7 @@ impl SystemNote {
             system: true,
             created_at: None,
             internal: false,
+            parent_id: None,
         }
     }
 }

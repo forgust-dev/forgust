@@ -239,7 +239,7 @@ pub async fn create_note(
     Json(req): Json<super::mrs::NoteBody>,
 ) -> ApiResult<Response> {
     let (p, i) = load(&state, &v, &id, iid).await?;
-    let note_id = svc::add_note(&state, &v, &p, &i, &req.body, req.internal()).await?;
+    let note_id = svc::add_note(&state, &v, &p, &i, &req.body, None, req.internal()).await?;
     let n = idb::note(&state.db, i.id, note_id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(j::issue_note(&state.cfg, &n, i.iid))).into_response())
 }

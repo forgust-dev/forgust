@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { CalendarClock, Check, CircleCheck, Dot, FileWarning, GitCommitHorizontal, GitMerge, Link2, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
+import { Segmented } from "./controls";
 
 /** A time of day, on 24 hours. */
 export const hhmm = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -136,6 +137,37 @@ function mergeRun<T extends Note>(run: T[]): T[] {
 }
 
 export type LogEntry = { at: string; key: string; icon: ReactNode; tone?: string; boxed?: boolean; body: ReactNode };
+
+/** What an activity shows: everything, its comments alone, or its history alone (what changed, its pipelines). */
+export type ActivityShows = "all" | "comments" | "history";
+
+/** An issue's or a merge request's activity head: its title, then what it shows. */
+export function ActivityHead({ shows, onShow }: { shows: ActivityShows; onShow: (v: ActivityShows) => void }) {
+  return (
+    <div className="activity-head">
+      <h2>Activity</h2>
+      <span className="rule" />
+      <Segmented
+        label="Show"
+        value={shows}
+        onChange={onShow}
+        options={[
+          { value: "all", label: "All" },
+          { value: "comments", label: "Comments" },
+          { value: "history", label: "History" },
+        ]}
+      />
+    </div>
+  );
+}
+
+/** The first comments of the threads, and the replies under each (`parent_id`), in their order. */
+export function threadsOf<T extends { id: number; parent_id?: number | null }>(notes: T[]) {
+  const roots = notes.filter((n) => !n.parent_id);
+  const replies = new Map<number, T[]>();
+  for (const n of notes) if (n.parent_id) replies.set(n.parent_id, [...(replies.get(n.parent_id) ?? []), n]);
+  return { roots, replies };
+}
 
 /** Entries by day, each with its time and icon: the activity of a merge request,
  *  an issue or a person, oldest or newest first as given. */

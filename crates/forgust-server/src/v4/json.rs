@@ -269,7 +269,7 @@ pub fn note(cfg: &Config, n: &Note, mr_iid: i64) -> Value {
 pub fn issue_note(cfg: &Config, n: &IssueNote, issue_iid: i64) -> Value {
     json!({
         "id": n.id,
-        "type": null,
+        "type": if n.parent_id.is_some() { json!("DiscussionNote") } else { Value::Null },
         "body": n.body,
         "author": person(cfg, n.author_id, n.author_username.as_deref(), n.author_name.as_deref(), n.imported_author.as_deref()),
         "created_at": ts(&n.created_at),

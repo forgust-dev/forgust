@@ -14,6 +14,7 @@ import { useConfirm } from "../../shell/dialog";
 import type { Ctx } from "./Project";
 import { useTags } from "./Code";
 import { Markdown } from "../../components/Markdown";
+import { DetailHead } from "../../components/DetailHead";
 import { usePageTitle } from "../../shell/title";
 
 /** What a release's link leads to: its icon there (LinkIcon). */
@@ -51,8 +52,8 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
   const date = new Date(r.released_at);
   // its notes, without a first heading that only says its name again
   const notes = useMemo(() => withoutHeading(r.description_html ?? "", r.name), [r.description_html, r.name]);
-  const facts = (
-    <div className="row wrap small muted" style={{ gap: 10 }}>
+  const refs = (
+    <>
       <Link className="ref-chip small" to={refLink(ctx.web, "tree", r.tag_name)} title="The tag">
         <Tag size={11} /> {r.tag_name}
       </Link>
@@ -61,20 +62,29 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
           {r.commit.short_id}
         </Link>
       )}
-      {r.upcoming_release ? (
-        <StateBadge tone="warn" icon={Clock}>
-          Upcoming
-        </StateBadge>
-      ) : null}
-      <span title={date.toLocaleString()}>
-        {r.upcoming_release ? "Releases" : "Released"} {timeAgo(r.released_at)}
-        {r.author_username && (
-          <>
-            {" "}
-            by <AuthorLink x={{ author_username: r.author_username, author_name: r.author_name }} name />
-          </>
-        )}
-      </span>
+    </>
+  );
+  const upcoming = r.upcoming_release ? (
+    <StateBadge tone="warn" icon={Clock}>
+      Upcoming
+    </StateBadge>
+  ) : null;
+  const when = (
+    <span title={date.toLocaleString()}>
+      {r.upcoming_release ? "Releases" : "Released"} {timeAgo(r.released_at)}
+      {r.author_username && (
+        <>
+          {" "}
+          by <AuthorLink x={{ author_username: r.author_username, author_name: r.author_name }} name />
+        </>
+      )}
+    </span>
+  );
+  const facts = (
+    <div className="row wrap small muted" style={{ gap: 10 }}>
+      {refs}
+      {upcoming}
+      {when}
     </div>
   );
   const iconBtn = single ? "icon-btn bordered" : "icon-btn";
@@ -119,16 +129,19 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
   if (single)
     return (
       <>
-        <ListHead
-          title={
-            <span className="row" style={{ gap: 8 }}>
-              <Package size={18} /> {r.name}
-            </span>
+        <DetailHead
+          state={
+            <>
+              {upcoming}
+              {refs}
+              <span aria-hidden="true">·</span>
+              {when}
+            </>
           }
-          sub={facts}
-        >
-          {actions}
-        </ListHead>
+          title={r.name}
+          edit={ctx.p.can_push && { label: `Edit release ${r.name}`, title: "Edit this release", to: `${page}/edit` }}
+          remove={ctx.p.can_push && { label: `Delete release ${r.name}`, title: "Delete this release", onClick: remove }}
+        />
         <article className="card release" aria-label={`Release ${r.name}`}>
           {body}
         </article>

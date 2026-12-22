@@ -4810,6 +4810,28 @@ kbd {
   overflow-wrap: anywhere;
   font-family: var(--display);
 }
+/* the head of a page about one thing (DetailHead): its actions at the title's right, centered on its
+   first line, and under it, from its left, where the row has no room for both */
+.detail-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 16px;
+}
+.detail-title > .mr-title {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+}
+.detail-actions:empty {
+  display: none;
+}
 .icon-btn.bordered {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -5083,6 +5105,19 @@ kbd {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px 12px;
+}
+/* a check with its ways out (Add a workflow, Merge checks) puts them under its words when the card
+   is narrow, its words then on one or two lines rather than squeezed beside them */
+.ready-card .checks li:has(> .check-actions) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding-block: 6px;
+}
+.ready-card .checks li:has(> .check-actions) > .grow {
+  flex: 1 1 12rem;
+}
+.ready-card .checks li > .check-actions {
+  margin-left: 26px;
 }
 .table-scroll {
   overflow-x: auto;
@@ -5428,6 +5463,9 @@ kbd {
   }
   .mr-title {
     font-size: 22px;
+  }
+  .detail-actions {
+    margin-top: 0;
   }
 }
 
@@ -6308,26 +6346,8 @@ a.status-badge:hover {
   align-items: center;
 }
 
-/* ---- pipeline: header shared by the Graph and Jobs views */
+/* ---- pipeline: header shared by the Graph and Jobs views (its head is DetailHead's) */
 
-.pipeline-title {
-  margin: 0;
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-}
-/* on a phone the title takes its own line, under the status and the actions
-   (beside them, it was squeezed into a narrow column) */
-@media (max-width: 600px) {
-  .pipeline-head .pipeline-title {
-    order: 1;
-    flex-basis: 100%;
-    font-size: 25px;
-  }
-  .pipeline-head > .btn:first-of-type {
-    margin-left: auto;
-  }
-}
 .facts-bar {
   display: flex;
   flex-wrap: wrap;
