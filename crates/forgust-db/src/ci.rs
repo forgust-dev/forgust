@@ -1803,11 +1803,18 @@ pub async fn requeue(c: &mut PgConnection, build_id: i64) -> Result<bool> {
     Ok(true)
 }
 
-/// The runner is alive: so are the jobs it runs (for the stale-job sweep).
+/// The runner is alive: so are the jobs it runs (for the stale-job sweep). One
+/// being written to is left for the next time: the runner's connection, which
+/// hands out its jobs, would wait for it.
 pub async fn touch_runner_builds(e: impl PgExecutor<'_>, runner_id: i64) -> Result<()> {
-    sqlx::query!("UPDATE ci_builds SET contacted_at = now() WHERE runner_id = $1 AND status IN ('running', 'canceling')", runner_id)
-        .execute(e)
-        .await?;
+    sqlx::query!(
+        "UPDATE ci_builds SET contacted_at = now()
+         WHERE id IN (SELECT id FROM ci_builds WHERE runner_id = $1 AND status IN ('running', 'canceling')
+                      FOR NO KEY UPDATE SKIP LOCKED)",
+        runner_id
+    )
+    .execute(e)
+    .await?;
     Ok(())
 }
 

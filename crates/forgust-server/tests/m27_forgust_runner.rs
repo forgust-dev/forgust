@@ -1616,7 +1616,8 @@ jobs:
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_log_slow_to_store_holds_back_no_other_job(pool: sqlx::PgPool) {
     use common::scripted_runner::{Outcome, instance_runner, job_settled};
-    let srv = TestServer::start(pool).await;
+    // heartbeats too come while the job is held
+    let srv = TestServer::start_with(pool, |c| c.ci.runner_heartbeat_secs = 1).await;
     let owner = srv.user("alice", true).await;
     let mut runner = instance_runner(&srv, &owner, &[], true).await;
     let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  t: { checkout: false, steps: [{ run: echo }] }\n";
@@ -1649,6 +1650,7 @@ async fn a_log_slow_to_store_holds_back_no_other_job(pool: sqlx::PgPool) {
 
     slow.finish(Outcome::Success);
 
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     // meanwhile another is given to the runner, logs and ends
     push("other").await;
     let other = runner.next().await;
