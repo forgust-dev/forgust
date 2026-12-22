@@ -84,6 +84,40 @@ function GroupField({ value, onChange, shares, here }: { value: string; onChange
   );
 }
 
+/** Where to move a group or a project: a group at any depth, by name or path, as the server finds it
+ *  (`/groups?search=`), and for a project its mover's personal namespace first. `leaveOut`: where it
+ *  is already, and a group's own subgroups (the server refuses them). What is typed stays valid: a
+ *  path the list does not show is looked up on Move. */
+export function PlaceField({ value, onChange, leaveOut, personal }: { value: string; onChange: (v: string) => void; leaveOut: (path: string) => boolean; personal?: { path: string; name: string; avatar: string | null } }) {
+  const found = useFound<S["GroupDto"]>("groups", value);
+  const typed = value.trim().toLowerCase();
+  type Place = { path: string; name: string; avatar?: string | null; personal?: boolean };
+  const places: Place[] = [
+    ...(personal && (personal.path.toLowerCase().includes(typed) || personal.name.toLowerCase().includes(typed)) ? [{ ...personal, personal: true }] : []),
+    ...(found.data ?? []).map((g) => ({ path: g.full_path, name: g.name, avatar: g.avatar_url })),
+  ].filter((x) => !leaveOut(x.path));
+  return (
+    <Suggest
+      value={value}
+      onChange={onChange}
+      items={places}
+      itemValue={(x) => x.path}
+      loading={found.isPending}
+      empty="No group matches"
+      placeholder="Search by name or path"
+      render={(x) => (
+        <>
+          {x.personal ? <Avatar name={x.name} username={x.path} src={x.avatar} /> : <Tile name={x.name} src={x.avatar} group />}
+          <span className="select-text">
+            <span>{x.name}</span>
+            <span className="select-hint">{x.personal ? "Your personal namespace" : x.path}</span>
+          </span>
+        </>
+      )}
+    />
+  );
+}
+
 /** Members and sharing for a group (`/groups/:id`, `path` its full path) or project (`/projects/:id`). */
 export function Members({ base, canManage, kind, path, sub }: { base: string; canManage: boolean; kind: "group" | "project"; path?: string; sub?: string }) {
   const qc = useQueryClient();

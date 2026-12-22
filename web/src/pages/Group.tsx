@@ -11,7 +11,7 @@ import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
 import { VariablesPanel } from "./project/ci/Settings";
 import { RunnersPanel } from "./project/ci/Runners";
-import { Members } from "../components/Members";
+import { Members, PlaceField } from "../components/Members";
 import { AccessTokens, DeployTokens } from "../components/Tokens";
 import { Webhooks } from "../components/Webhooks";
 import { GroupRow, ProjectRow, ProjectStateBadges, Visibility } from "./Dashboard";
@@ -402,8 +402,13 @@ function GroupSettings({ group, children }: { group: S["GroupDetail"]; children?
               nav(`/${moved.full_path}/-/settings`, { replace: true });
             }, "Group moved.")}
           >
-            <Field label="Move to another group" hint="Its path, as in its address: acme/platform. Empty, the group becomes a top-level organization.">
-              <input className="mono" placeholder="acme/platform" value={parent} {...AS_TYPED} onChange={(e) => setParent(e.target.value)} />
+            <Field label="Move to another group" hint="Empty, the group becomes a top-level organization.">
+              {/* not where it is, nor under itself */}
+              <PlaceField
+                value={parent}
+                onChange={setParent}
+                leaveOut={(to) => to === group.full_path || to.startsWith(`${group.full_path}/`) || to === group.full_path.slice(0, Math.max(0, group.full_path.lastIndexOf("/")))}
+              />
             </Field>
             <div>
               <button className="btn">{parent.trim() ? "Move" : "Make it an organization"}</button>
