@@ -18,6 +18,7 @@ import { AdminUserEmails } from "../components/UserEmails";
 import { AdminUserSessions } from "../components/Sessions";
 import { AdminBackups, AdminHealth, AdminJobs, AdminOverview, AdminProjects, AdminStorage } from "./AdminTools";
 import { ADMIN_SETTINGS_PAGES, AiReviewAdmin, DependencyUpdatesAdmin, InstanceSettings, RunnersAdmin, SecurityScanningAdmin, SmartViewAdmin } from "./AdminSettings";
+import { SecretStorageAdmin } from "./AdminSecretStorage";
 import { RunnerPage } from "./RunnerPage";
 
 export function Admin() {
@@ -53,6 +54,7 @@ export function Admin() {
         <Route path="security-scanning" element={<SecurityScanningAdmin />} />
         <Route path="ai-review" element={<AiReviewAdmin />} />
         <Route path="smart-view" element={<SmartViewAdmin />} />
+        <Route path="secret-storage" element={<SecretStorageAdmin />} />
         <Route path="audit" element={<AdminAuditLog />} />
       </Routes>
     </div>

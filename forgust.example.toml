@@ -8,6 +8,9 @@ listen = "0.0.0.0:8080"
 external_url = "http://localhost:8080"
 ssh_listen = "0.0.0.0:2222"
 ssh_external = "localhost:2222"
+# the SSH host key (OpenSSH private key), meant for a secret storage reference (see [secret_storage]);
+# empty: <data_dir>/ssh_host_ed25519_key, made on first start
+ssh_host_key = ""
 data_dir = "./data"
 static_dir = "./web/dist"
 roles = ["api", "worker", "storage"]
@@ -43,6 +46,50 @@ image_proxy = true
 # proxy, imports, OIDC, SMTP, S3, Sentry, the database and its backups. Not for
 # what runs outside the server (CI jobs, Renovate)
 ca_file = ""            # e.g. "/etc/forgust/ca.pem"
+
+# The secret storage: OpenBao or HashiCorp Vault. With an address, Forgust doesn't start
+# when it can't sign in to it. These settings can then point to a KV secret instead of holding it, as
+# "secretref:<mount>/<path>#<field>": database.url, server.ssh_host_key,
+# blobs.s3_access_key_id, blobs.s3_secret_access_key, email.smtp_url,
+# telemetry.metrics_token, telemetry.sentry_dsn, renovate.github_com_token,
+# ai_review.api_key, ai_review.secret_options.*, oidc.*.client_secret
+[secret_storage]
+address = ""               # e.g. "https://bao.example.com:8200"; empty: not used
+namespace = ""
+auth = "approle"           # or "token", for development only
+auth_mount = ""            # where AppRole is mounted; empty: "approle"
+role_id = ""
+secret_id_file = ""        # a file with the secret_id
+token = ""                 # auth = "token" only
+transit_mount = "transit"
+# the transit key that wraps the key the stored secrets are sealed with: without it, they
+# are lost. An instance that has a secret_key or a secret.key moves it there with
+# `forgust admin wrap-key`; `forgust admin rotate-key` changes it, and
+# `forgust admin unwrap-key` brings it back. Empty: the key stays where it is
+transit_key = "forgust"
+# the transit key (ecdsa-p256) that signs CI ID tokens; empty: a key of Forgust's own
+ci_signing_key = "forgust-ci"
+# the transit key (ed25519) that signs the commits Forgust makes (merges, squashes,
+# edits in the browser), shown as verified; empty: they are not signed. Commits it
+# rebases are never signed: nobody checked who their authors are. When the secret
+# storage can't sign, the merge or the edit fails and says so
+commit_signing_key = ""
+# where CI jobs sign in (JWT auth) to read their `secrets:` and the variables that are
+# references, the role of those that name none, and the audience of their token. Any
+# workflow can ask for any path with it: bind the role to `project_path`, and to
+# `ref_protected` for what only protected branches and tags may read
+ci_auth_mount = "jwt"
+ci_role = ""
+ci_audience = "secret-storage"
+# where the tokens and passwords of the admin area (Renovate, AI review) may point to, as
+# "secretref:<path>/...#<field>", e.g. "secret/forgust/admin"; empty: nowhere. Administrators
+# can use whatever is under it: keep the secrets of this file elsewhere
+admin_path = ""
+# the role (JWT auth, as above) projects sign in with to read the references in their
+# settings: tokens of mirrors, secrets of webhooks, Renovate's registries. Bind it to
+# `token_use` = "project", or any job can sign in with it. Empty: projects have none
+project_role = ""
+timeout_secs = 5           # per request
 
 [audit]
 # also record clones, fetches and archive downloads of private and internal

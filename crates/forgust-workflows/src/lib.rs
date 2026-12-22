@@ -73,6 +73,7 @@ mod tests {
             clone_url: "https://f.example/o/r.git".into(),
             actor: "a".into(),
             vars: Default::default(),
+            unread_vars: Default::default(),
             inputs: Default::default(),
             base_ref: None,
             head_ref: None,

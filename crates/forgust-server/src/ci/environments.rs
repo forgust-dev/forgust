@@ -70,10 +70,18 @@ pub struct Deploys<'a> {
     pub environment: Option<&'a EnvSpec>,
     /// Variable name, audiences.
     pub id_tokens: &'a [(String, Vec<String>)],
+    /// What it reads from the secret storage.
+    pub secrets: Vec<crate::ci::secrets::Wanted>,
+}
+
+/// What a job gets from [`Deploys::variables`].
+pub struct Given {
+    pub variables: Vec<crate::ci::variables::Var>,
+    pub secrets: Vec<crate::ci::variables::Var>,
 }
 
 impl Deploys<'_> {
-    pub async fn variables(&self, state: &AppState) -> anyhow::Result<Vec<crate::ci::variables::Var>> {
+    pub async fn variables(&self, state: &AppState) -> anyhow::Result<Given> {
         use crate::ci::variables::Var;
         let mut out = Vec::new();
         let mut environment = None;
@@ -102,10 +110,12 @@ impl Deploys<'_> {
             environment: environment.as_ref().map(|(n, t, p)| (n.as_str(), t.as_str(), *p)),
             timeout_secs: i64::from(self.build.timeout_secs),
         };
-        for (name, jwt) in crate::ci::oidc::tokens(state, &facts, self.id_tokens).await? {
-            out.push(Var { key: name, value: jwt, masked: true, file: false });
-        }
-        Ok(out)
+        let (tokens, secrets) = tokio::try_join!(
+            crate::ci::oidc::tokens(state, &facts, self.id_tokens),
+            crate::ci::secrets::read(state, &facts, &self.secrets),
+        )?;
+        out.extend(tokens.into_iter().map(|(key, value)| Var { key, value, masked: true, file: false }));
+        Ok(Given { variables: out, secrets })
     }
 }
 

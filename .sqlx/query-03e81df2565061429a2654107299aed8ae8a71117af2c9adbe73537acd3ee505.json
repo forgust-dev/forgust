@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT l.build_id) FILTER (WHERE b.status IN ('running', 'canceling')) AS \"held!\",\n                  count(DISTINCT l.build_id) FILTER (WHERE l.ends_at > now()\n                      AND (b.id IS NULL OR (b.status NOT IN ('running', 'canceling') AND b.finished_at < now() - interval '2 minutes'))) AS \"unrevoked!\"\n           FROM ci_job_leases l LEFT JOIN ci_builds b ON b.id = l.build_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "unrevoked!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "03e81df2565061429a2654107299aed8ae8a71117af2c9adbe73537acd3ee505"
+}

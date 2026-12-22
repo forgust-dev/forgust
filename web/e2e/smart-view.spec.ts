@@ -371,7 +371,18 @@ test("the Smart View maps the code into blocks and tells what each needs", async
       const f = await frame.boundingBox();
       return !!w && !!f && f.y + f.height <= w.y + w.height;
     };
-    const tall = isMobile(page) ? 0 : (await frame.boundingBox())!.height;
+    // the map of now is back once it has a block the first one had not
+    await expect(card("core")).toBeVisible();
+    // laid out for the room it has, its frame is a new one: measured once it stays
+    let tall = 0;
+    if (!isMobile(page))
+      await expect(async () => {
+        const height = (await frame.boundingBox())?.height;
+        await page.waitForTimeout(200);
+        expect(height).toBeGreaterThan(0);
+        expect((await frame.boundingBox())?.height).toBe(height);
+        tall = height!;
+      }).toPass({ timeout: 10_000 });
     await tools.getByRole("button", { name: "Full screen" }).click();
     await expect(page.getByRole("dialog", { name: "Smart View" })).toBeVisible();
     expect((await full.boundingBox())!.y).toBeGreaterThan(0);

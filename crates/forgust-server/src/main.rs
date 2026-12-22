@@ -62,6 +62,17 @@ enum Command {
 
 #[derive(Subcommand)]
 enum AdminCommand {
+    /// Have the secret storage wrap the secret key (security.secret_key, or secret.key in
+    /// the data directory). The original is checked against the database and
+    /// left in place: back it up offline, then remove it.
+    WrapKey,
+    /// Seal the stored secrets with a new key: the running servers take it into
+    /// use within minutes, then re-encrypt what is stored. Needs the secret storage.
+    RotateKey,
+    /// Bring the secret key back from the secret storage to secret.key in the data
+    /// directory, to stop using it. Stop the servers first. Lists the references
+    /// left to replace before [secret_storage] is removed.
+    UnwrapKey,
     /// Store one of Trivy's databases from its file, for installs that cannot
     /// reach ghcr.io (`oras pull ghcr.io/aquasecurity/trivy-db:2` on a machine
     /// that can gives `db.tar.gz`). Turn mirroring on in Admin > Security
@@ -113,11 +124,18 @@ fn main() -> anyhow::Result<()> {
         print!("{}", services::audit_events::markdown());
         return Ok(());
     }
-    let cfg = Config::load(cli.config.as_deref())?;
+    let mut cfg = Config::load(cli.config.as_deref())?;
     tls::init(&cfg)?;
+    let mut in_config = Vec::new();
+    // before Sentry, which must start before the server's own runtime; the
+    // configuration is printed, and /health asked, without its secrets
+    if !matches!(cli.command, Command::Config | Command::Health) {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        in_config = rt.block_on(forgust_server::secret_storage::resolve(&mut cfg))?;
+    }
     let sentry = matches!(cli.command, Command::Serve).then(|| telemetry::init_sentry(&cfg.telemetry)).transpose()?.flatten();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let result = rt.block_on(run(cli.command, cfg));
+    let result = rt.block_on(run(cli.command, cfg, in_config));
     // what stops the server (no database, a taken port) is returned, never logged
     if let (Err(e), Some(_)) = (&result, &sentry) {
         let error: &(dyn std::error::Error + 'static) = e.as_ref();
@@ -126,7 +144,17 @@ fn main() -> anyhow::Result<()> {
     result
 }
 
-async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
+/// The secret storage, when there is one, and the database, for a command.
+async fn store_and_db(cfg: &Config) -> anyhow::Result<(Option<forgust_server::secret_storage::SecretStorage>, sqlx::PgPool)> {
+    telemetry::init_cli();
+    let store = forgust_server::secret_storage::SecretStorage::connect(&cfg.secret_storage).await?;
+    let pool = app::connect(cfg).await?;
+    app::migrate(&pool).await?;
+    Ok((store, pool))
+}
+
+/// `in_config`: the settings read from the secret storage.
+async fn run(command: Command, cfg: Config, in_config: Vec<String>) -> anyhow::Result<()> {
     match command {
         Command::Serve => {
             let tel = telemetry::init(&cfg.telemetry)?;
@@ -167,6 +195,46 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             tx.commit().await?;
             println!("created user {} (id {}){}", u.username, u.id, if admin { " as administrator" } else { "" });
         }
+        Command::Admin { command: AdminCommand::WrapKey } => {
+            let (store, pool) = store_and_db(&cfg).await?;
+            let from = services::data_keys::wrap_local(&cfg, &pool, store.as_ref()).await?;
+            println!("The secret storage now wraps the secret key.");
+            println!("Restart the servers, keep an offline copy of {from}, then remove it from here.");
+            println!("From then on, a database backup can't be used without the secret storage's transit key: back that up too.");
+        }
+        Command::Admin { command: AdminCommand::RotateKey } => {
+            let (store, pool) = store_and_db(&cfg).await?;
+            let version = services::data_keys::rotate(&pool, store.as_ref()).await?;
+            println!("data key {version} is stored: the running servers take it into use, then re-encrypt the stored secrets");
+            println!("(the audit log says `data_key_rotated` when it is done)");
+        }
+        Command::Admin { command: AdminCommand::UnwrapKey } => {
+            let (store, pool) = store_and_db(&cfg).await?;
+            services::data_keys::wait_for_servers_to_stop(&pool).await?;
+            let done = services::data_keys::unwrap_to_local(&cfg, &pool, store.as_ref()).await?;
+            println!("The secret key is in {}: back it up, and give it to every server of this instance.", done.key);
+            println!("Database backups made until now still need the secret storage's transit key: keep it as long as you keep them.");
+            if done.rotated {
+                println!("Unsubscribe links in emails already sent stop working.");
+            }
+            if done.unreadable > 0 {
+                println!("{} stored value(s) could not be opened by any key and were left as they are.", done.unreadable);
+            }
+            // the key is local now: nothing is asked of the secret storage
+            let secrets = services::data_keys::load(&cfg, &pool, None).await?;
+            let mut left: Vec<String> = in_config.iter().map(|n| format!("Configuration: {n}")).collect();
+            left.extend(services::data_keys::references(&pool, &secrets).await?);
+            if left.is_empty() {
+                println!("No setting refers to the secret storage.");
+            } else {
+                println!("These settings still refer to the secret storage. Start the servers, replace them, then go on:");
+                for l in left {
+                    println!("  {l}");
+                }
+            }
+            println!("Workflows that read `secrets:` from it need CI/CD variables instead.");
+            println!("Then remove [secret_storage] from the configuration and restart the servers.");
+        }
         Command::Admin { command: AdminCommand::LocalSignIn { state } } => {
             telemetry::init_cli();
             let pool = app::connect(&cfg).await?;
@@ -191,6 +259,11 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             let storage = app::storage_for(&cfg);
             let dir = backup::backup(&cfg, storage.as_ref(), &pool, &output).await?;
             println!("backup written to {}", dir.display());
+            if !forgust_db::data_keys::all(&pool).await?.is_empty() {
+                println!(
+                    "its secrets are sealed with a key the secret storage wraps: a restore needs its transit key, so back that up too"
+                );
+            }
         }
         Command::Restore { input } => {
             telemetry::init_cli();
@@ -210,35 +283,18 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
 }
 
 fn toml_like(cfg: &Config) -> String {
-    let mut v = serde_json::to_value(cfg).unwrap_or_default();
-    for path in ["/security/secret_key", "/blobs/s3_secret_access_key"] {
-        if let Some(s) = v.pointer_mut(path) {
-            *s = serde_json::Value::String("<redacted>".into());
+    let mut cfg = cfg.clone();
+    let hide = |s: &mut String| {
+        // a reference to the secret storage is no secret, and says where the secret is
+        if !s.trim().is_empty() && !s.starts_with(forgust_server::secret_storage::REFERENCE) {
+            *s = "<redacted>".into();
         }
-    }
-    for path in [
-        "/database/url",
-        "/email/smtp_url",
-        "/telemetry/sentry_dsn",
-        "/telemetry/metrics_token",
-        "/renovate/github_com_token",
-        "/ai_review/api_key",
-    ] {
-        if let Some(s) = v.pointer_mut(path).filter(|s| s.as_str().is_some_and(|d| !d.trim().is_empty())) {
-            *s = serde_json::Value::String("<redacted>".into());
-        }
-    }
-    if let Some(oidc) = v.get_mut("oidc").and_then(|o| o.as_object_mut()) {
-        for p in oidc.values_mut() {
-            if let Some(s) = p.get_mut("client_secret").filter(|s| s.as_str().is_some_and(|d| !d.trim().is_empty())) {
-                *s = serde_json::Value::String("<redacted>".into());
-            }
-        }
-    }
-    if let Some(serde_json::Value::Object(m)) = v.pointer_mut("/ai_review/secret_options") {
-        m.values_mut().for_each(|x| *x = serde_json::Value::String("<redacted>".into()));
-    }
-    serde_json::to_string_pretty(&v).unwrap_or_default()
+    };
+    cfg.secrets_mut().into_iter().for_each(|(_, s)| hide(s));
+    // these can't be references
+    hide(&mut cfg.security.secret_key);
+    hide(&mut cfg.secret_storage.token);
+    serde_json::to_string_pretty(&cfg).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -266,5 +322,12 @@ mod tests {
         for s in ["db-secret", "smtp-secret", "metrics-secret", "ghp_renovate_secret", "oidc-secret"] {
             assert!(!out.contains(s), "leaked {s} in {out}");
         }
+        // where a secret is in the secret storage is no secret
+        cfg.database.url = "secretref:secret/forgust/db#url".into();
+        cfg.secret_storage.token = "root-token".into();
+        cfg.server.ssh_host_key = "PRIVATE KEY".into();
+        let out = toml_like(&cfg);
+        assert!(out.contains("secretref:secret/forgust/db#url"), "{out}");
+        assert!(!out.contains("root-token") && !out.contains("PRIVATE KEY") && !out.contains("smtp-secret"), "{out}");
     }
 }

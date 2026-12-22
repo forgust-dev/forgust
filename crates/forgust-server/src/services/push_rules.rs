@@ -111,6 +111,7 @@ pub async fn check(
                 "This push adds more than {MAX_COMMITS} commits: push them in smaller parts so the push rules can check them."
             )));
         }
+        let ours = crate::services::signatures::ForgustKeys::load(state).await;
         for chunk in shas.chunks(500) {
             for (sha, raw) in state.storage.raw_commits(project_id, quarantine, chunk).await? {
                 let short = &sha[..sha.len().min(8)];
@@ -139,7 +140,7 @@ pub async fn check(
                     }
                 }
                 if rules.reject_unsigned_commits {
-                    match crate::services::signatures::verify(state, &raw).await {
+                    match crate::services::signatures::verify(state, &ours, &raw).await {
                         Some(v) if v.verified() && v.key_expired => {
                             return Ok(Some(format!(
                                 "Commit {short} is signed with an SSH key that has expired. Only commits signed with a key that has not expired can be pushed: if the commit is yours, sign it again with a key on your profile; if not, its author has to sign it again."

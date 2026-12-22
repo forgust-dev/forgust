@@ -59,6 +59,51 @@ pub struct LocalStorage {
     formats: Mutex<LruCache<i64, ObjectFormat>>,
     /// The storage root, resolved, where git runs outside any repository.
     outside_dir: tokio::sync::OnceCell<PathBuf>,
+    signer: std::sync::OnceLock<std::sync::Arc<dyn crate::CommitSigner>>,
+}
+
+/// A name or an address as `git commit-tree` writes it: without the characters
+/// that end it, nor punctuation around it.
+fn ident_part(s: &str) -> String {
+    let crud = |c: char| c <= ' ' || matches!(c, ',' | ':' | ';' | '<' | '>' | '"' | '\\' | '\'');
+    s.trim_matches(crud).chars().filter(|c| !matches!(c, '\n' | '<' | '>')).collect()
+}
+
+/// A commit object as `git commit-tree` makes it, in two parts: its headers
+/// (a signature is one more) and the rest.
+fn commit_object(
+    tree: &str,
+    parents: &[String],
+    message: &str,
+    author: &Identity,
+    committer: &Identity,
+    time: &str,
+) -> Result<(String, String)> {
+    let ident = |i: &Identity| {
+        let (name, email) = (ident_part(&i.name), ident_part(&i.email));
+        if name.is_empty() || name.contains('\0') || email.contains('\0') {
+            return Err(StorageError::Invalid("a commit's author needs a name".into()));
+        }
+        Ok(format!("{name} <{email}> {time}"))
+    };
+    if message.contains('\0') {
+        return Err(StorageError::Invalid("a commit message can't have a NUL character".into()));
+    }
+    let mut headers = format!("tree {tree}\n");
+    for (i, p) in parents.iter().enumerate() {
+        if !parents[..i].contains(p) {
+            headers += &format!("parent {p}\n");
+        }
+    }
+    headers += &format!("author {}\ncommitter {}\n", ident(author)?, ident(committer)?);
+    let end = if message.is_empty() || message.ends_with('\n') { "" } else { "\n" };
+    Ok((headers, format!("\n{message}{end}")))
+}
+
+/// The header of a signature, for the repository's hash.
+fn signature_header(signature: &str, sha256: bool) -> String {
+    let lines: Vec<&str> = signature.trim_end().lines().collect();
+    format!("{} {}\n", if sha256 { "gpgsig-sha256" } else { "gpgsig" }, lines.join("\n "))
 }
 
 /// git for another server (mirrors, imports): http(s) only (no file://,
@@ -181,7 +226,98 @@ impl LocalStorage {
             gix: Mutex::new(LruCache::new(cap)),
             formats: Mutex::new(LruCache::new(cap)),
             outside_dir: Default::default(),
+            signer: Default::default(),
         }
+    }
+
+    /// Sign every commit made from now on; set once.
+    pub fn sign_commits(&self, signer: std::sync::Arc<dyn crate::CommitSigner>) {
+        let _ = self.signer.set(signer);
+    }
+
+    /// Rebase with `git replay`; None when it can't (conflicts, an older git).
+    async fn replay(
+        &self,
+        repo: i64,
+        onto: &str,
+        upstream: &str,
+        tip: &str,
+        commits: &[String],
+        committer: &Identity,
+    ) -> Result<Option<String>> {
+        // fast path: `git replay` (experimental in git; we pin the version). It needs
+        // a branch (refs/heads/) as the tip and prints the update instead of applying
+        // it; the temporary branch is hidden from clients and refused on push.
+        let tmp = format!(
+            "{REBASE_PREFIX}{}-{}",
+            commits.last().unwrap(),
+            std::process::id() as u64 * 1_000_000 + REBASE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let tip_oid = self.resolve(repo, tip).await?.ok_or_else(|| StorageError::RevisionNotFound(tip.into()))?;
+        self.update_ref(repo, &tmp, &tip_oid, None).await?;
+        let mut c = self.git(repo);
+        c.env("GIT_COMMITTER_NAME", &committer.name).env("GIT_COMMITTER_EMAIL", &committer.email);
+        c.args(["replay", "--onto", onto]).arg(format!("{upstream}..{tmp}"));
+        let replayed = cli::run_raw(c, 1 << 20, LONG).await;
+        // git < 2.52 prints `update <ref> <new> <old>`; newer git moves the
+        // ref itself and prints nothing (`--ref-action=update` by default)
+        let mut new_tip = None;
+        if let Ok((0, out, _)) = &replayed {
+            let text = String::from_utf8_lossy(out);
+            new_tip = text
+                .lines()
+                .find_map(|l| l.strip_prefix("update ").and_then(|r| r.split_whitespace().nth(1)))
+                .filter(|o| is_valid_oid(o))
+                .map(str::to_string);
+            if new_tip.is_none() {
+                new_tip = self.resolve(repo, &tmp).await.ok().flatten().filter(|o| *o != tip_oid);
+            }
+        }
+        let _ = self.delete_ref(repo, &tmp, None).await;
+        if let Some(new) = new_tip {
+            tracing::debug!(repo, "rebased with git replay");
+            REPLAY_REBASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok(Some(new));
+        }
+        tracing::debug!(repo, "git replay unavailable or failed");
+        Ok(None)
+    }
+
+    /// A commit signed by `signer`, written once: git is only asked to store it.
+    async fn commit_signed(
+        &self,
+        repo: i64,
+        tree: &str,
+        parents: &[String],
+        message: &str,
+        (author, committer): (&Identity, &Identity),
+        signer: &dyn crate::CommitSigner,
+    ) -> Result<String> {
+        let path = self.ensure(repo).await?;
+        // as commit-tree does: what it names is there
+        for (oid, kind) in std::iter::once((tree, "tree")).chain(parents.iter().map(|p| (p.as_str(), "commit"))) {
+            if !is_valid_oid(oid) {
+                return Err(StorageError::Invalid("bad object id".into()));
+            }
+            let spec = oid.to_string();
+            let found = self.catfile.with(&path, |cf| {
+                let spec = spec.clone();
+                Box::pin(async move { cf.info(&spec).await })
+            });
+            if found.await?.is_none_or(|h| h.kind != kind) {
+                return Err(StorageError::Git(format!("{oid} is not a {kind} of this repository")));
+            }
+        }
+        let time = gix::date::Time::now_local_or_utc().to_string();
+        let (headers, rest) = commit_object(tree, parents, message, author, committer, &time)?;
+        let signature = signer.sign(format!("{headers}{rest}").as_bytes()).await.map_err(StorageError::Signing)?;
+        let commit = format!("{headers}{}{rest}", signature_header(&signature, tree.len() == 64));
+        let mut c = self.git(repo);
+        // it checks the format of what it writes
+        c.args(["hash-object", "-t", "commit", "-w", "--stdin"]);
+        let out = cli::run_input(c, commit.into_bytes(), 1024, SHORT).await?;
+        let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if is_valid_oid(&oid) { Ok(oid) } else { Err(StorageError::Git(format!("hash-object returned {oid:?}"))) }
     }
 
     pub fn config(&self) -> &LocalStorageConfig {
@@ -1348,7 +1484,10 @@ impl Storage for LocalStorage {
         author: &Identity,
         committer: &Identity,
     ) -> Result<String> {
-        self.commit_tree_dated(repo, tree, parents, message, author, None, committer).await
+        match self.signer.get() {
+            Some(signer) => self.commit_signed(repo, tree, parents, message, (author, committer), signer.as_ref()).await,
+            None => self.commit_tree_dated(repo, tree, parents, message, author, None, committer).await,
+        }
     }
 
     async fn tag_object(&self, repo: i64, name: &str, target: &str, message: &str, tagger: &Identity) -> Result<String> {
@@ -1690,42 +1829,12 @@ impl Storage for LocalStorage {
         if commits.is_empty() {
             return self.resolve(repo, onto).await?.ok_or_else(|| StorageError::RevisionNotFound(onto.into()));
         }
-        // fast path: `git replay` (experimental in git; we pin the version). It needs
-        // a branch (refs/heads/) as the tip and prints the update instead of applying
-        // it; the temporary branch is hidden from clients and refused on push.
-        let tmp = format!(
-            "{REBASE_PREFIX}{}-{}",
-            commits.last().unwrap(),
-            std::process::id() as u64 * 1_000_000 + REBASE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        let tip_oid = self.resolve(repo, tip).await?.ok_or_else(|| StorageError::RevisionNotFound(tip.into()))?;
-        self.update_ref(repo, &tmp, &tip_oid, None).await?;
-        let mut c = self.git(repo);
-        c.env("GIT_COMMITTER_NAME", &committer.name).env("GIT_COMMITTER_EMAIL", &committer.email);
-        c.args(["replay", "--onto", onto]).arg(format!("{upstream}..{tmp}"));
-        let replayed = cli::run_raw(c, 1 << 20, LONG).await;
-        // git < 2.52 prints `update <ref> <new> <old>`; newer git moves the
-        // ref itself and prints nothing (`--ref-action=update` by default)
-        let mut new_tip = None;
-        if let Ok((0, out, _)) = &replayed {
-            let text = String::from_utf8_lossy(out);
-            new_tip = text
-                .lines()
-                .find_map(|l| l.strip_prefix("update ").and_then(|r| r.split_whitespace().nth(1)))
-                .filter(|o| is_valid_oid(o))
-                .map(str::to_string);
-            if new_tip.is_none() {
-                new_tip = self.resolve(repo, &tmp).await.ok().flatten().filter(|o| *o != tip_oid);
-            }
-        }
-        let _ = self.delete_ref(repo, &tmp, None).await;
-        if let Some(new) = new_tip {
-            tracing::debug!(repo, "rebased with git replay");
-            REPLAY_REBASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Never signed: the authors are whoever the pushed commits name, which nobody
+        // checked, and a signature would show them as verified.
+        if let Some(new) = self.replay(repo, onto, upstream, tip, &commits, committer).await? {
             return Ok(new);
         }
-        // on conflicts (or no replay), the per-commit path below reports the paths
-        tracing::debug!(repo, "git replay unavailable or failed; rebasing commit by commit");
+        // commit by commit: on conflicts it reports the paths
         let mut current = self.resolve(repo, onto).await?.ok_or_else(|| StorageError::RevisionNotFound(onto.into()))?;
         for commit in commits {
             let meta = self.commit_meta(repo, &commit).await?;

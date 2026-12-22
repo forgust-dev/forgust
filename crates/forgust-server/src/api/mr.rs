@@ -10,6 +10,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use std::collections::HashMap;
 
 use crate::services::stack::{StackBadge, StackView};
+use crate::services::stored_secrets::{self, Owner};
 use forgust_db::issues::{self as idb, Label};
 use forgust_db::merge_requests::{self as mrdb, ApprovalRule, MergeRequest, MrDiff, Note};
 use forgust_db::people::{Reviewer, UserBrief};
@@ -823,7 +824,10 @@ pub async fn create_hook(
         return Err(ApiError::bad(format!("format must be one of {}", crate::services::chat::FORMATS.join(", "))));
     }
     let sealed = match req.secret.as_deref().filter(|s| !s.is_empty()) {
-        Some(s) => Some(state.secrets.encrypt(s.as_bytes())?),
+        Some(s) => {
+            let owner = pid.map_or(Owner::Group, Owner::Project);
+            Some(stored_secrets::seal(&state, owner, s).await?)
+        }
         None => None,
     };
     forgust_db::webhooks::create(&state.db, pid, nid, &req.url, sealed.as_deref(), &req.events, format).await?;
@@ -900,6 +904,7 @@ pub async fn events(
     // removed from a project stops hearing about it
     let me = v.direct_user().map(|u| u.id);
     let checked = std::sync::Arc::new(tokio::sync::Mutex::new((allowed, std::time::Instant::now())));
+    let stopping = state.stopping.clone();
     let stream = futures::StreamExt::filter_map(BroadcastStream::new(state.events.subscribe()), move |ev| {
         let (state, v, checked) = (state.clone(), v.clone(), checked.clone());
         async move {
@@ -930,7 +935,10 @@ pub async fn events(
             Some(Ok(SseEvent::default().json_data(&ev).unwrap_or_default()))
         }
     });
-    let stream = futures::StreamExt::take_until(stream, tokio::time::sleep(EVENTS_LIFETIME));
+    // or until the server stops: the tab then asks again, and finds it back or another one
+    let stream = futures::StreamExt::take_until(stream, async move {
+        let _ = tokio::time::timeout(EVENTS_LIFETIME, stopping.cancelled()).await;
+    });
     Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))))
 }
 

@@ -57,7 +57,10 @@ fn is_sha1_rsa(alg: &Algorithm) -> bool {
 const NOT_FOUND: &str = "The project you were looking for could not be found or you don't have permission to view it.";
 
 pub async fn serve(state: AppState, listener: tokio::net::TcpListener) -> anyhow::Result<()> {
-    let key = load_or_create_host_key(&state.cfg.server.data_dir.join("ssh_host_ed25519_key"))?;
+    let key = match state.cfg.server.ssh_host_key.trim() {
+        "" => load_or_create_host_key(&state.cfg.server.data_dir.join("ssh_host_ed25519_key"))?,
+        pem => PrivateKey::from_openssh(pem).map_err(|e| anyhow::anyhow!("server.ssh_host_key: {e}"))?,
+    };
     let config = Arc::new(russh::server::Config {
         keys: vec![key],
         auth_rejection_time: Duration::from_millis(500),

@@ -25,6 +25,8 @@ pub struct Verification {
     pub key_fingerprint: Option<String>,
     /// The key owner's username, when the key is registered.
     pub signer: Option<String>,
+    /// Forgust made the commit (a merge, an edit in the browser) and signed it.
+    pub by_forgust: bool,
     /// The SSH key has expired. What it signed stays verified, but a push rule
     /// requiring signed commits no longer takes it: an SSH signature carries no
     /// trusted time that would tell the commits signed before from those after.
@@ -112,19 +114,30 @@ async fn owns_email(state: &AppState, user: Option<&User>, email: &str) -> bool 
     }
 }
 
+/// The keys Forgust signed commits with, read once for all the commits to check.
+pub struct ForgustKeys(std::collections::HashSet<String>);
+
+impl ForgustKeys {
+    pub async fn load(state: &AppState) -> ForgustKeys {
+        // unsure (the database did not answer): none
+        ForgustKeys(forgust_db::commit_signing_keys::all(&state.db).await.unwrap_or_default().into_iter().collect())
+    }
+}
+
 /// Check a raw commit's signature. None: the commit is not signed.
-pub async fn verify(state: &AppState, raw: &[u8]) -> Option<Verification> {
+pub async fn verify(state: &AppState, ours: &ForgustKeys, raw: &[u8]) -> Option<Verification> {
     let s = split(raw)?;
     let mut v = Verification {
         signature_type: s.kind.to_string(),
         verification_status: "bad_signature".into(),
         key_fingerprint: None,
         signer: None,
+        by_forgust: false,
         key_expired: false,
     };
     match s.kind {
         "PGP" => verify_pgp(state, &s, &mut v).await,
-        "SSH" => verify_ssh(state, &s, &mut v).await,
+        "SSH" => verify_ssh(state, ours, &s, &mut v).await,
         _ => v.verification_status = "unsupported".into(),
     }
     Some(v)
@@ -167,13 +180,19 @@ async fn verify_pgp(state: &AppState, s: &Signed, v: &mut Verification) {
     }
 }
 
-async fn verify_ssh(state: &AppState, s: &Signed, v: &mut Verification) {
+async fn verify_ssh(state: &AppState, ours: &ForgustKeys, s: &Signed, v: &mut Verification) {
     use russh::keys::ssh_key::{HashAlg, PublicKey, SshSig};
     let Ok(sig) = SshSig::from_pem(s.signature.trim()) else { return };
     let key = PublicKey::from(sig.public_key().clone());
     let fp = key.fingerprint(HashAlg::Sha256).to_string();
     v.key_fingerprint = Some(fp.clone());
-    if key.verify("git", &s.payload, &sig).is_err() {
+    if key.verify(super::commit_signing::NAMESPACE, &s.payload, &sig).is_err() {
+        return;
+    }
+    // before the users' keys: nobody takes Forgust's for theirs by adding it to their profile
+    if ours.0.contains(&fp) {
+        v.by_forgust = true;
+        v.verification_status = "verified".into();
         return;
     }
     let row = forgust_db::ssh_keys::find_including_expired(&state.db, &fp).await.ok().flatten().filter(|k| k.for_signing());

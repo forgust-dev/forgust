@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (DELETE FROM data_key_readers WHERE seen_at < now() - interval '1 day' AND process <> $1)\n         INSERT INTO data_key_readers (process, loaded, sealing) VALUES ($1, $2, $3)\n         ON CONFLICT (process) DO UPDATE SET loaded = $2, sealing = $3, seen_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "251663cac5a70022c7418ceabffc1be6c18511c3f5c9c17845e0d29af9e4129d"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO data_keys (version, wrapped)\n         SELECT max(version) + 1, $1 FROM data_keys HAVING count(*) > 0 AND bool_and(resealed_at IS NOT NULL)\n         ON CONFLICT DO NOTHING\n         RETURNING version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "data_keys",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "99d2eababa15c76b401f9f0a223367342b2a626d920f2f928b864e0ec3788f9a"
+}

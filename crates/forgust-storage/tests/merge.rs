@@ -213,3 +213,65 @@ async fn ahead_behind_skips_odd_names_and_counts_against_the_branch() {
     let names = ["-wip", "topic"].map(String::from);
     assert_eq!(st.ahead_behind(1, "main", &names).await.unwrap(), vec![("topic".to_string(), 20, 2)]);
 }
+
+struct Stamp;
+
+#[async_trait::async_trait]
+impl CommitSigner for Stamp {
+    async fn sign(&self, _: &[u8]) -> std::result::Result<String, String> {
+        Ok("-----BEGIN SSH SIGNATURE-----\nabc\n-----END SSH SIGNATURE-----\n".into())
+    }
+}
+
+/// A signed commit is built here, not by `git commit-tree`: but for its signature, it is the same.
+#[tokio::test]
+async fn a_signed_commit_is_what_git_makes() {
+    for format in FORMATS {
+        let (r, _w, plain) = setup(format).await;
+        let signing = LocalStorage::new(LocalStorageConfig::new(r.path()));
+        signing.sign_commits(std::sync::Arc::new(Stamp));
+        let dir = plain.repo_path(1);
+        let main = plain.resolve(1, "main").await.unwrap().unwrap();
+        let topic = plain.resolve(1, "topic").await.unwrap().unwrap();
+        let tree = plain.merge_tree(1, "main", "topic", None).await.unwrap().tree;
+        let id = |name: &str, email: &str| Identity { name: name.into(), email: email.into() };
+        let cases = [
+            (vec![main.clone(), topic.clone()], "Merge\n\nbody", bot()),
+            (vec![main.clone()], "ends\n\n\n", id(" ,Ada <L>, \"", " <ada@example.com>; ")),
+            (vec![main.clone(), main.clone()], "  é ünï", id("Zoë \n O'Neil'", "")),
+            (vec![], "", bot()),
+        ];
+        for (parents, message, author) in cases {
+            let mut made = Vec::new();
+            for st in [&plain, &signing] {
+                let oid = st.commit_tree(1, &tree, &parents, message, &author, &bot()).await.unwrap();
+                git(&dir, &["fsck", "--strict", &oid]);
+                let raw = Command::new("git").current_dir(&dir).args(["cat-file", "commit", &oid]).output().unwrap().stdout;
+                made.push(String::from_utf8(raw).unwrap());
+            }
+            let header = if format == ObjectFormat::Sha256 { "gpgsig-sha256" } else { "gpgsig" };
+            let signature = format!("{header} -----BEGIN SSH SIGNATURE-----\n abc\n -----END SSH SIGNATURE-----\n");
+            assert!(made[1].contains(&signature), "{}", made[1]);
+            // the seconds may differ, not the time zone
+            let timeless = |c: &str| {
+                let mut out = String::new();
+                for l in c.replace(&signature, "").split('\n') {
+                    let ident = l.starts_with("author ") || l.starts_with("committer ");
+                    let mut words: Vec<&str> = l.split(' ').collect();
+                    if ident {
+                        words.remove(words.len() - 2);
+                    }
+                    out += &format!("{}\n", words.join(" "));
+                }
+                out
+            };
+            assert_eq!(timeless(&made[0]), timeless(&made[1]));
+        }
+        // what git refuses too
+        for (tree, parents, author) in [(&main, vec![], bot()), (&tree, vec![tree.clone()], bot()), (&tree, vec![], id(" <> ", "x"))] {
+            for st in [&plain, &signing] {
+                assert!(st.commit_tree(1, tree, &parents, "x", &author, &bot()).await.is_err());
+            }
+        }
+    }
+}
