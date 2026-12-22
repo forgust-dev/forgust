@@ -140,9 +140,8 @@ pub struct Docker {
     pub memory_mb: Option<u64>,
     /// Containers are made and started ahead for the images jobs used in
     /// this many seconds (as many as ran at once, up to `slots`), so the
-    /// next jobs of those images start at once; 0 turns that off. Only
-    /// where jobs share the runner's network: not on Podman, nor with
-    /// `network_mode`.
+    /// next jobs of those images start at once; 0 turns that off. Not on
+    /// Podman.
     #[serde(default = "default_warm_idle_secs")]
     pub warm_idle_secs: u64,
 }

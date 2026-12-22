@@ -132,10 +132,10 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   that stalls for a minute gives up, and the job fetches by itself. Past
   `mirror_max_size_mb`, the least recently used mirrors go, and so does a
   mirror unused for `mirror_max_age_days`.
-- **Warm containers:** a job (not with `network_mode`, not on Podman) may
-  start in a container the runner made and started ahead for its image, its
-  agent waiting on the network of the jobs without services; for a job with
-  services, it's moved to the job's own first. There are as many per
+- **Warm containers:** a job (not on Podman) may start in a container the
+  runner made and started ahead for its image, its agent waiting on the
+  network of the jobs without services (or on `network_mode`'s); for a job
+  with a network of its own, it's moved there first. There are as many per
   image as its jobs ran at once in the last `warm_idle_secs`, at most
   `slots` in all, made after a job of the image ran and again as jobs take
   them. One serves a single job, and goes with it; one made of another
