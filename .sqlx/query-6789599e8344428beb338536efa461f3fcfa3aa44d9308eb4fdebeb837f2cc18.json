@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE instance_keys SET retired_at = CASE WHEN $2 THEN now() END WHERE name = $1 AND (retired_at IS NULL) = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6789599e8344428beb338536efa461f3fcfa3aa44d9308eb4fdebeb837f2cc18"
+}

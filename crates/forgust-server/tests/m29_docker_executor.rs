@@ -16,6 +16,7 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::openbao::env;
 use common::*;
 use forgust_runner::config::{Config as RunnerConfig, PullPolicy};
 use forgust_server::ci::pipeline::is_complete;
@@ -36,12 +37,8 @@ fn enabled() -> bool {
     on
 }
 
-fn env_or(name: &str, default: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| default.to_string())
-}
-
 fn cli() -> String {
-    env_or("FORGUST_TEST_ENGINE_CLI", "docker")
+    env("FORGUST_TEST_ENGINE_CLI", "docker")
 }
 
 /// `service` with a user that isn't root, as many images have.
@@ -136,8 +133,8 @@ async fn jobs_run_in_docker(pool: sqlx::PgPool) {
     .await;
 
     let port = free_port();
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
-    let service_image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let service_image = env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
     let non_root = non_root_image(&service_image).await;
     let workflow = format!(
         r#"on: push
@@ -407,7 +404,7 @@ delegate: shout
     })
     .await;
 
-    let non_root = non_root_image(&env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine")).await;
+    let non_root = non_root_image(&env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine")).await;
     let workflow = format!(
         r#"on: push
 jobs:
@@ -528,7 +525,7 @@ runs:
     .await;
 
     // two jobs side by side, the same action
-    let non_root = non_root_image(&env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine")).await;
+    let non_root = non_root_image(&env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine")).await;
     let workflow = format!(
         r#"on: push
 jobs:
@@ -639,7 +636,7 @@ async fn jobs_without_services_share_a_network_where_they_cant_reach_each_other(
     })
     .await;
 
-    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let image = env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
     let workflow = format!(
         r#"on: push
 defaults: {{ image: "{image}" }}
@@ -744,7 +741,7 @@ async fn job_outputs_go_to_the_jobs_that_need_them(pool: sqlx::PgPool) {
         .ok_post(&format!("/api/v1/projects/{project}/variables"), json!({ "key": "SECRET", "value": "s3cr3t-value-123", "masked": true }))
         .await;
     let _runner = DockerRunner::start(&srv, runner_id, &token).await;
-    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let image = env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
     let workflow = format!(
         r#"on: push
 defaults: {{ image: "{image}" }}
@@ -780,6 +777,62 @@ jobs:
     assert!(!log.contains("s3cr3t-value-123"));
 }
 
+/// Secrets read from the secret storage reach a real job (a step's `env`, a file
+/// variable) and are masked in what it prints, a key's lines one by one too.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn secrets_from_secret_storage_reach_the_job_masked(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let Some(bao) = common::openbao::Bao::start().await else { return };
+    let srv = TestServer::start_with(pool, |c| bao.config(c)).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    bao.trust(&srv, json!({ "project_path": "alice/app" })).await;
+    let key = "-----BEGIN KEY-----\nMIIBVgIBADANBg\nkqhkiG9w0BAQEF\n-----END KEY-----\n";
+    bao.put("app", json!({ "password": "from-the-vault", "key": key })).await;
+    let id = &bao.id;
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/variables"),
+            json!({ "key": "KEY_FILE", "value": format!("secret/{id}/app#key"), "source": "reference", "variable_type": "file" }),
+        )
+        .await;
+
+    let _runner = DockerRunner::start(&srv, runner_id, &token).await;
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        r#"on: push
+defaults: {{ image: "{git_image}" }}
+jobs:
+  t:
+    secrets:
+      DB_PASSWORD: {{ path: secret/{id}/app, field: password }}
+      KEY: {{ path: secret/{id}/app, field: key }}
+    steps:
+      - run: |
+          test "$PASSWORD" = "$(printf 'from-%s-vault' the)" && echo "the step has it"
+          echo "password: $PASSWORD"
+          printf '%s\n' "$KEY" | sed 's/^/  indented /'
+          test "$(sed -n 2p "$KEY_FILE" | wc -c)" = 15 && echo "the file has it"
+          tail -n 2 "$KEY_FILE"
+        env: {{ PASSWORD: "${{{{ secrets.DB_PASSWORD }}}}" }}
+"#
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    push_files(&srv, &work, "alice", "alice/app", "main", &[(".forgust/workflows/ci.yml", &workflow)], "ci").await;
+    let (status, log) = only_job_log(&srv, &owner, project).await;
+    assert_eq!(status, "success", "{log}");
+    for said in ["the step has it", "password: [MASKED]", "indented [MASKED]", "the file has it"] {
+        assert!(log.contains(said), "{said}: {log}");
+    }
+    for secret in ["from-the-vault", "MIIBVgIBADANBg", "kqhkiG9w0BAQEF", "BEGIN KEY", "END KEY"] {
+        assert!(!log.contains(secret), "{secret}: {log}");
+    }
+}
+
 /// `checkout: { submodules: true }`: a submodule on this forge, by a
 /// relative URL, is checked out too.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -800,7 +853,7 @@ async fn submodules_are_checked_out(pool: sqlx::PgPool) {
     let lib_head = must(git(&lib, &["rev-parse", "HEAD"]).await).trim().to_string();
 
     let _runner = DockerRunner::start(&srv, runner_id, &token).await;
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let workflow = format!(
         "on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    checkout: {{ submodules: true }}\n    steps: [{{ run: cat lib/README }}]\n"
     );
@@ -829,7 +882,7 @@ async fn a_sha256_project_is_checked_out(pool: sqlx::PgPool) {
     let (project, path, work) = sha256_project(&srv, &owner, "sha").await;
     let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "docker", "run_untagged": true })).await;
     let _runner = DockerRunner::start(&srv, r["id"].as_i64().unwrap(), r["token"].as_str().unwrap()).await;
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let workflow = format!(
         "on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    steps: [{{ run: 'git rev-parse --show-object-format HEAD; echo \"$CI_COMMIT_SHA\"' }}]\n"
     );
@@ -854,7 +907,7 @@ async fn a_deleted_branch_still_checks_out(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("alice", false).await;
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let workflow =
         format!("on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    steps: [{{ run: git log -1 --format=%s }}]\n");
     let work = srv.work_dir("app");
@@ -895,7 +948,7 @@ async fn lfs_files_are_checked_out(pool: sqlx::PgPool) {
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     let context = srv.work_dir("lfs-image");
     std::fs::copy(&git_lfs, context.join("git-lfs")).unwrap();
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     std::fs::write(context.join("Dockerfile"), format!("FROM {git_image}\nCOPY git-lfs /usr/local/bin/git-lfs\n")).unwrap();
     let image = "forgust-test-git-lfs:latest";
     let built = tokio::process::Command::new(cli()).args(["build", "-q", "-t", image]).arg(&context).status().await.unwrap();
@@ -1036,8 +1089,8 @@ async fn javascript_actions_run_in_docker(pool: sqlx::PgPool) {
     hello_action(&srv, &owner).await;
     let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir), true).await;
 
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
-    let alpine = env_or("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let alpine = env("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
     let mut images = vec![("glibc", git_image)];
     if musl {
         assert!(engine(&["pull", "-q", &alpine]).await.0, "pulling {alpine}");
@@ -1109,7 +1162,7 @@ async fn the_node_volume_is_made_again_or_left_out(pool: sqlx::PgPool) {
     let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir), true).await;
     let volume = format!("forgust-node-{runner_id}-{}", &node.digest[..16]);
 
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let workflow = format!(
         "on: push\njobs:\n  t:\n    image: \"{git_image}\"\n    checkout: false\n    steps:\n      - run: echo plain step ok\n      - uses: actions/hello@v1\n"
     );
@@ -1163,7 +1216,7 @@ async fn the_node_volume_is_made_again_or_left_out(pool: sqlx::PgPool) {
 /// (`alpine@sha256:…`, or Podman's `docker.io/library/alpine@sha256:…`), and
 /// that digest; with them, a pipeline pins and a runner pulls nothing.
 async fn pinned_alpine() -> (String, String, String) {
-    let alpine = env_or("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
+    let alpine = env("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
     assert!(engine(&["pull", "-q", &alpine]).await.0, "pulling {alpine}");
     let (ok, pinned) = engine(&["image", "inspect", "--format", "{{index .RepoDigests 0}}", &alpine]).await;
     assert!(ok && pinned.contains("@sha256:"), "{pinned}");
@@ -1269,7 +1322,7 @@ async fn docker_actions_are_built_from_their_dockerfile(pool: sqlx::PgPool) {
     let dir = tempfile::tempdir().unwrap();
     let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
     let (alpine, pinned, digest) = pinned_alpine().await;
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let kept = format!("label=dev.forgust.action.runner={runner_id}");
     for old in engine(&["images", "-q", "--filter", &kept]).await.1.lines() {
         engine(&["rmi", "-f", old]).await;
@@ -1412,7 +1465,7 @@ async fn checkouts_come_from_the_runners_mirror(pool: sqlx::PgPool) {
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     let dir = tempfile::tempdir().unwrap();
     let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
-    let git_image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let git_image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let workflow = format!(
         "on: push\ndefaults: {{ image: \"{git_image}\" }}\njobs:\n  t:\n    checkout: {{ depth: 2 }}\n    steps:\n      - run: |\n          echo \"head=$(git rev-parse HEAD) commits=$(git rev-list --count HEAD) dirty=$(git status --porcelain | wc -l)\"\n          echo \"origin=$(git remote get-url origin)\"\n          test ! -e .forgust-seed.git && echo no-seed-left\n"
     );
@@ -1463,7 +1516,7 @@ async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
     let dir = tempfile::tempdir().unwrap();
     let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, false).await;
 
-    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let image = env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
     let workflow = format!(
         "on: push\ndefaults: {{ image: \"{image}\" }}\njobs:\n  t:\n    checkout: false\n    steps: [{{ run: echo ran in $(hostname) }}]\n"
     );
@@ -1579,7 +1632,7 @@ async fn jobs_start_in_warm_containers_on_the_configured_network(pool: sqlx::PgP
     let dir = tempfile::tempdir().unwrap();
     let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
 
-    let image = env_or("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
+    let image = env("FORGUST_TEST_SERVICE_IMAGE", "valkey/valkey:9.2.0-alpine");
     let workflow = format!(
         "on: push\ndefaults: {{ image: \"{image}\" }}\njobs:\n  t:\n    checkout: false\n    steps: [{{ run: wget -qO- {}/health }}]\n",
         srv.base
@@ -1651,7 +1704,7 @@ async fn the_shell_executor_runs_jobs_as_its_user(pool: sqlx::PgPool) {
     cfg.shell.agent = Some("/opt/forgust/forgust-runner-agent".into());
     cfg.cache.dir = Some("/var/cache/forgust-runner".into());
     cfg.save(&cfg_path).unwrap();
-    let image = env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
     let start = "useradd --system --create-home --shell /usr/sbin/nologin forgust-ci && exec /opt/forgust/forgust-runner --config /etc/forgust-runner/config.toml run";
     // the runner in a container named `name`, root, its files read-only, `extra` before the image
     let run = |name: &str, extra: &[&str]| {
@@ -1766,7 +1819,7 @@ async fn a_machine_becomes_a_runner_in_one_command(pool: sqlx::PgPool) {
     ] {
         args.extend(["-v".into(), format!("{}:{to}:ro", from.display())]);
     }
-    args.push(env_or("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm"));
+    args.push(env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm"));
     args.extend(["sh", "-c", "mkdir -p /run/systemd/system && exec sleep infinity"].map(String::from));
     let (ok, out) = engine(&args.iter().map(String::as_str).collect::<Vec<_>>()).await;
     assert!(ok, "{out}");

@@ -36,6 +36,7 @@ use crate::ci::variables::Var;
 use crate::config::AiReviewConfig;
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
+use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 
 pub const SOURCE: &str = "ai_review";
@@ -111,20 +112,25 @@ async fn usable_config(state: &AppState) -> ApiResult<AiReviewConfig> {
 pub async fn secrets(state: &AppState) -> anyhow::Result<(Option<String>, BTreeMap<String, String>)> {
     let i = forgust_db::ai_review::instance(&state.db).await?;
     let options = match &i.secret_options_enc {
-        Some(sealed) => state.secrets.decrypt_json(sealed)?,
+        Some(sealed) => {
+            let stored: BTreeMap<String, String> = state.secrets.decrypt_json(sealed)?;
+            let read =
+                stored.into_iter().map(|(k, v)| async move { anyhow::Ok((k, stored_secrets::resolve(state, Owner::Instance, v).await?)) });
+            futures::future::try_join_all(read).await?.into_iter().collect()
+        }
         None => state.cfg.ai_review.secret_options.clone(),
     };
-    Ok((key_of(state, &i)?, options))
+    Ok((key_of(state, &i).await?, options))
 }
 
 /// The endpoint's key in effect, as [`secrets`] has it, without decrypting the options.
 pub async fn api_key(state: &AppState) -> anyhow::Result<Option<String>> {
-    key_of(state, &forgust_db::ai_review::instance(&state.db).await?)
+    key_of(state, &forgust_db::ai_review::instance(&state.db).await?).await
 }
 
-fn key_of(state: &AppState, i: &forgust_db::ai_review::Instance) -> anyhow::Result<Option<String>> {
+async fn key_of(state: &AppState, i: &forgust_db::ai_review::Instance) -> anyhow::Result<Option<String>> {
     let key = match &i.api_key_enc {
-        Some(sealed) => Some(state.secrets.decrypt_str(sealed)?),
+        Some(sealed) => Some(stored_secrets::open(state, Owner::Instance, sealed).await?),
         None => state.cfg.ai_review.api_key.clone(),
     };
     Ok(key.filter(|k| !k.is_empty()))

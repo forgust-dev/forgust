@@ -100,11 +100,20 @@ pub async fn check_password(password: &str, hash: Option<String>) -> bool {
     .unwrap_or(false)
 }
 
+/// Seals what is stored encrypted. Clones share their keys: one added to a
+/// clone (a rotation, ADR-0033) is known to all.
 #[derive(Clone)]
 pub struct SecretBox {
-    cipher: Aes256Gcm,
-    /// For signed links (unsubscribe): derived from the secret key, never the key itself.
+    ring: std::sync::Arc<std::sync::RwLock<Ring>>,
+    /// For signed links (unsubscribe): derived from the first secret key, never the
+    /// key itself. A rotation leaves it, or links already sent would stop working.
     mac_key: [u8; 32],
+}
+
+struct Ring {
+    keys: std::collections::BTreeMap<i32, Aes256Gcm>,
+    /// The version new values are sealed with.
+    active: i32,
 }
 
 impl std::fmt::Debug for SecretBox {
@@ -113,12 +122,56 @@ impl std::fmt::Debug for SecretBox {
     }
 }
 
+/// The version of the key that sealed a value, and the rest: `v2:…`, or no
+/// prefix for version 1 (base64 has no `:`).
+fn sealed_with(sealed: &str) -> anyhow::Result<(i32, &str)> {
+    match sealed.split_once(':') {
+        None => Ok((1, sealed)),
+        Some((v, rest)) => {
+            let v = v.strip_prefix('v').and_then(|v| v.parse().ok()).ok_or_else(|| anyhow::anyhow!("not a sealed value"))?;
+            Ok((v, rest))
+        }
+    }
+}
+
 impl SecretBox {
     pub fn from_base64(key: &str) -> anyhow::Result<Self> {
         let raw = STANDARD.decode(key.trim())?;
         anyhow::ensure!(raw.len() == 32, "security.secret_key must be 32 bytes (base64)");
         let mac_key: [u8; 32] = Sha256::new().chain_update(b"forgust signed links v1\0").chain_update(&raw).finalize().into();
-        Ok(SecretBox { cipher: Aes256Gcm::new_from_slice(&raw).map_err(|e| anyhow::anyhow!("{e}"))?, mac_key })
+        let cipher = Aes256Gcm::new_from_slice(&raw).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let ring = Ring { keys: [(1, cipher)].into(), active: 1 };
+        Ok(SecretBox { ring: std::sync::Arc::new(std::sync::RwLock::new(ring)), mac_key })
+    }
+
+    fn ring(&self) -> std::sync::RwLockReadGuard<'_, Ring> {
+        self.ring.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A later key, to open what it sealed; not used to seal yet.
+    pub fn add_key(&self, version: i32, key: &str) -> anyhow::Result<()> {
+        let raw = STANDARD.decode(key.trim())?;
+        let cipher = Aes256Gcm::new_from_slice(&raw).map_err(|_| anyhow::anyhow!("data key {version} is not 32 bytes"))?;
+        self.ring.write().unwrap_or_else(|e| e.into_inner()).keys.entry(version).or_insert(cipher);
+        Ok(())
+    }
+
+    /// Seal with this key from now on (one it has, never an older one).
+    pub fn activate(&self, version: i32) {
+        let mut ring = self.ring.write().unwrap_or_else(|e| e.into_inner());
+        if version > ring.active && ring.keys.contains_key(&version) {
+            ring.active = version;
+        }
+    }
+
+    pub fn has_key(&self, version: i32) -> bool {
+        self.ring().keys.contains_key(&version)
+    }
+
+    /// The newest key it has, and the one it seals with.
+    pub fn versions(&self) -> (i32, i32) {
+        let ring = self.ring();
+        (ring.keys.keys().next_back().copied().unwrap_or(ring.active), ring.active)
     }
 
     /// A signature of `msg` for a link (HMAC-SHA256, URL-safe).
@@ -139,22 +192,29 @@ impl SecretBox {
         STANDARD.encode(k)
     }
 
-    /// AES-256-GCM; output is base64(nonce || ciphertext).
+    /// AES-256-GCM; output is base64(nonce || ciphertext), after the key's
+    /// version when it is not the first.
     pub fn encrypt(&self, plaintext: &[u8]) -> anyhow::Result<String> {
+        let ring = self.ring();
+        let cipher = ring.keys.get(&ring.active).ok_or_else(|| anyhow::anyhow!("no data key"))?;
         // a fresh random nonce for every message, from the OS
         let nonce = Nonce::<Aes256Gcm>::generate();
-        let ct = self.cipher.encrypt(&nonce, plaintext).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let ct = cipher.encrypt(&nonce, plaintext).map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut out = nonce.to_vec();
         out.extend(ct);
-        Ok(STANDARD.encode(out))
+        let out = STANDARD.encode(out);
+        Ok(if ring.active == 1 { out } else { format!("v{}:{out}", ring.active) })
     }
 
     pub fn decrypt(&self, sealed: &str) -> anyhow::Result<Vec<u8>> {
+        let (version, sealed) = sealed_with(sealed)?;
         let raw = STANDARD.decode(sealed)?;
         anyhow::ensure!(raw.len() > 12, "sealed value too short");
         let (nonce, ct) = raw.split_at(12);
         let nonce = Nonce::<Aes256Gcm>::try_from(nonce).map_err(|e| anyhow::anyhow!("{e}"))?;
-        self.cipher.decrypt(&nonce, ct).map_err(|e| anyhow::anyhow!("{e}"))
+        let ring = self.ring();
+        let cipher = ring.keys.get(&version).ok_or_else(|| anyhow::anyhow!("sealed with data key {version}, which is not loaded"))?;
+        cipher.decrypt(&nonce, ct).map_err(|e| anyhow::anyhow!("{e}"))
     }
 
     pub fn decrypt_str(&self, sealed: &str) -> anyhow::Result<String> {
@@ -208,6 +268,30 @@ mod tests {
         // a new nonce each time: the same secret never seals the same way twice
         assert_ne!(b.encrypt(b"JBSWY3DPEHPK3PXP").unwrap(), sealed);
         assert!(SecretBox::from_base64(&SecretBox::generate_key()).unwrap().decrypt(&sealed).is_err());
+    }
+
+    #[test]
+    fn a_rotated_key_opens_old_values_and_seals_new_ones() {
+        let b = SecretBox::from_base64(&SecretBox::generate_key()).unwrap();
+        let (clone, link) = (b.clone(), b.sign("unsubscribe:1"));
+        let old = b.encrypt(b"old").unwrap();
+        b.add_key(2, &SecretBox::generate_key()).unwrap();
+        // loaded, not used yet
+        assert_eq!(b.versions(), (2, 1));
+        assert!(!b.encrypt(b"x").unwrap().contains(':'));
+        b.activate(2);
+        let new = clone.encrypt(b"new").unwrap();
+        assert!(new.starts_with("v2:"));
+        assert_eq!(b.decrypt(&new).unwrap(), b"new");
+        assert_eq!(b.decrypt(&old).unwrap(), b"old");
+        // never back, never one it does not have; links sent before still work
+        b.activate(1);
+        b.activate(3);
+        assert_eq!(b.versions(), (2, 2));
+        assert!(b.verify("unsubscribe:1", &link));
+        let e = b.decrypt(&new.replace("v2:", "v3:")).unwrap_err().to_string();
+        assert!(e.contains("data key 3"), "{e}");
+        assert!(b.decrypt("zz:abcd").is_err());
     }
 
     // Values produced by the previous versions of argon2, aes-gcm and hmac:

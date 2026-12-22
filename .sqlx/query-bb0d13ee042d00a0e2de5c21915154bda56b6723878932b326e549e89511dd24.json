@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE data_keys SET resealed_at = now() WHERE version = $1 AND resealed_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bb0d13ee042d00a0e2de5c21915154bda56b6723878932b326e549e89511dd24"
+}

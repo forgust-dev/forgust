@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.path AS \"path?\", t.what AS \"what!\", t.sealed AS \"sealed!\", t.is_reference AS \"is_reference!\"\n           FROM (\n               SELECT project_id, group_id AS namespace_id, 'CI/CD variable ' || key AS what, value_enc AS sealed, true AS is_reference\n               FROM ci_variables WHERE source = 'reference'\n               UNION ALL SELECT project_id, NULL, 'mirror ' || url, token_enc, false FROM project_mirrors\n               UNION ALL SELECT project_id, namespace_id, 'webhook ' || url, secret_enc, false FROM webhooks\n               UNION ALL SELECT project_id, NULL, 'Renovate registry ' || match_host, password_enc, false FROM renovate_host_rules\n               UNION ALL SELECT NULL, NULL, 'Renovate''s github.com token', github_com_token_enc, false FROM renovate_instance\n               UNION ALL SELECT NULL, NULL, 'Renovate''s image password', image_pull_password_enc, false FROM renovate_instance\n               UNION ALL SELECT NULL, NULL, 'AI review''s API key', api_key_enc, false FROM ai_review_instance\n               UNION ALL SELECT NULL, NULL, 'AI review''s secret options', secret_options_enc, false FROM ai_review_instance\n           ) t\n           LEFT JOIN routes r ON r.source_id = coalesce(t.project_id, t.namespace_id)\n                             AND r.source_type = CASE WHEN t.project_id IS NULL THEN 'namespace' ELSE 'project' END\n           WHERE t.sealed IS NOT NULL\n           ORDER BY r.path NULLS FIRST, t.what",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routes",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "what!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "sealed!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "is_reference!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b48379d1baafceb5ec779e49cdb8099fa0cd9d42c1b1f5396c8861230dd56317"
+}

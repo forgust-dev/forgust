@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE data_keys k SET activated_at = now()\n         WHERE k.activated_at IS NULL\n           AND EXISTS (SELECT 1 FROM data_key_readers r WHERE r.seen_at > now() - make_interval(secs => $1))\n           AND NOT EXISTS (SELECT 1 FROM data_key_readers r\n                           WHERE r.seen_at > now() - make_interval(secs => $1) AND r.loaded < k.version)\n         RETURNING k.version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "data_keys",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "41d3ae1953895f76d0df9bf9b6fc06b6ebb167276a00e7dcd0cb98acb88232bd"
+}

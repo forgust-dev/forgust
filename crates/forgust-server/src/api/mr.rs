@@ -10,6 +10,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use std::collections::HashMap;
 
 use crate::services::stack::{StackBadge, StackView};
+use crate::services::stored_secrets::{self, Owner};
 use forgust_db::issues::{self as idb, Label};
 use forgust_db::merge_requests::{self as mrdb, ApprovalRule, MergeRequest, MrDiff, Note};
 use forgust_db::people::{Reviewer, UserBrief};
@@ -823,7 +824,10 @@ pub async fn create_hook(
         return Err(ApiError::bad(format!("format must be one of {}", crate::services::chat::FORMATS.join(", "))));
     }
     let sealed = match req.secret.as_deref().filter(|s| !s.is_empty()) {
-        Some(s) => Some(state.secrets.encrypt(s.as_bytes())?),
+        Some(s) => {
+            let owner = pid.map_or(Owner::Group, Owner::Project);
+            Some(stored_secrets::seal(&state, owner, s).await?)
+        }
         None => None,
     };
     forgust_db::webhooks::create(&state.db, pid, nid, &req.url, sealed.as_deref(), &req.events, format).await?;

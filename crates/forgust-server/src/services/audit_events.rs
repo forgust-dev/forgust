@@ -243,6 +243,13 @@ pub const EVENTS: &[EventType] = &[
         "A Renovate host rule (credentials for a registry) was added, for a project or (no target) the instance.",
     ),
     e("renovate_host_rule_removed", ADMIN, P, &["id"], "A Renovate host rule was removed, from a project or (no target) the instance."),
+    e(
+        "data_key_rotated",
+        ADMIN,
+        NONE,
+        &["version", "values", "unreadable"],
+        "The stored secrets were re-encrypted with a new data key (principal `system`; `values`: how many, `unreadable`: those no key opens).",
+    ),
     e("security_scanning_settings", ADMIN, NONE, &[], "Security scanning settings changed."),
     e(
         "vulnerability_db_stored",
