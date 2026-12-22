@@ -148,6 +148,10 @@ checked, then refused: it comes in a later version.
 
 A service with `health: { cmd, interval, timeout, retries, start-period }`
 must report healthy before the first step; the job fails if it doesn't.
+While it starts, the runner checks it more often than its `interval`
+(100 ms after the first check, then less and less often), so the steps
+start as soon as it's ready; `retries` still counts one failure an
+interval.
 
 ### Artifacts and caches
 
