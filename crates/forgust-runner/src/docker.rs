@@ -50,7 +50,7 @@ use bollard::query_parameters::{
     WaitContainerOptions,
 };
 use forgust_runner_protocol::agent::{self, AgentJob, ContainerImage, ContainerRun, ToAgent};
-use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, StepKind};
+use forgust_runner_protocol::job::{HealthCheck, Image, Job, JobId, Service, StepKind};
 use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Phase};
 use futures::{StreamExt, TryFutureExt};
 use tracing::{debug, info, warn};
@@ -124,9 +124,15 @@ struct Inner {
     pool: Option<std::sync::Mutex<Pool<Warm>>>,
     /// Warm containers made so far: their names' end.
     warm_made: std::sync::atomic::AtomicU64,
-    /// The jobs counted for an image's demand: the image, and the label of
-    /// the warm container they took. Ended and removed with them.
-    warm_jobs: std::sync::Mutex<HashMap<forgust_runner_protocol::job::JobId, (String, Option<String>)>>,
+    warm_jobs: std::sync::Mutex<HashMap<JobId, WarmJob>>,
+}
+
+/// What a job has of the warm containers.
+struct WarmJob {
+    /// Its image, while the job counts for its demand: until it ends.
+    image: Option<String>,
+    /// The label of the warm container it took, removed with it.
+    label: Option<String>,
 }
 
 /// A job's container, started, its agent waiting for its job.
@@ -355,18 +361,12 @@ impl Executor for DockerExecutor {
         Box::pin(async move {
             let label = format!("{LABEL_JOB}={}", job.id);
             let result = bounded(&job, &log, inner.job(&job, &log, cancel)).await;
-            // done with its image, before its result goes out: a job that
-            // follows it at once (its pipeline's next) isn't one more of the
-            // image running beside it, which the pool would keep ready for
-            let warm = inner.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id);
-            if let (Some(pool), Some((image, _))) = (&inner.pool, &warm) {
-                pool.lock().unwrap_or_else(|e| e.into_inner()).ended(image, std::time::Instant::now());
-            }
-            // the result goes out now, and the slot is free once nothing of
-            // the job runs: removing a big workspace takes seconds, and so
-            // does sending a shared cache
-            log.finished(result.clone());
-            let taken = warm.and_then(|(_, taken)| taken);
+            // the result goes out now, if it didn't before its caches were
+            // saved, and the slot is free once nothing of the job runs:
+            // removing a big workspace takes seconds, and so does sending a
+            // shared cache
+            inner.finished(job.id, &result, &log);
+            let taken = inner.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id).and_then(|w| w.label);
             let labels: Vec<&str> = std::iter::once(label.as_str()).chain(taken.as_deref()).collect();
             futures::future::join_all(labels.iter().map(|l| inner.remove_containers(l))).await;
             log.slot_free();
@@ -444,6 +444,10 @@ impl Place for DockerPlace<'_> {
         if let Some(r) = self.running.as_ref().filter(|r| r.id == id) {
             let _ = r.stop.send(true);
         }
+    }
+
+    fn finished(&self, result: &JobResult, log: &Log) {
+        self.inner.finished(self.job.id, result, log);
     }
 
     async fn kill(&self) {
@@ -619,6 +623,18 @@ impl Inner {
         Ok((name, true))
     }
 
+    /// The job ended as `result`, which goes out.
+    fn finished(&self, job: JobId, result: &JobResult, log: &Log) {
+        // done with its image, before its result goes out: a job that
+        // follows it at once (its pipeline's next) isn't one more of the
+        // image running beside it, which the pool would keep ready for
+        let image = self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&job).and_then(|w| w.image.take());
+        if let (Some(pool), Some(image)) = (&self.pool, image) {
+            pool.lock().unwrap_or_else(|e| e.into_inner()).ended(&image, std::time::Instant::now());
+        }
+        log.finished(result.clone());
+    }
+
     /// The warm container `w`, taken by the job as `name`, moved from the
     /// shared network to `network`, the job's own: it's then on that one alone, as
     /// one made for the job. None when it can't be: the job makes its own.
@@ -641,8 +657,8 @@ impl Inner {
 
     /// The job makes its own container after all: `w`, taken for it, goes.
     async fn give_up_warm(&self, job: &Job, w: Warm) {
-        if let Some((_, label)) = self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&job.id) {
-            *label = None;
+        if let Some(w) = self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&job.id) {
+            w.label = None;
         }
         self.remove_warm(w).await;
     }
@@ -658,7 +674,7 @@ impl Inner {
         let (taken, stale) =
             pool.lock().unwrap_or_else(|e| e.into_inner()).start(&image, std::time::Instant::now(), |w| id.as_ref() == Some(&w.image_id));
         let taken_label = taken.as_ref().map(|w| w.label.clone());
-        self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.id, (image, taken_label));
+        self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.id, WarmJob { image: Some(image), label: taken_label });
         if !stale.is_empty() {
             let inner = self.clone();
             tokio::spawn(async move { futures::future::join_all(stale.into_iter().map(|w| inner.remove_warm(w))).await });

@@ -67,6 +67,8 @@ fn main() {
     let mut agent = Agent::new(*job, out.clone(), events, rx);
     let done = agent.run();
     out.event(&done);
+    agent.save_late();
+    out.event(&FromAgent::Saved);
 }
 
 enum Ev {
@@ -341,6 +343,12 @@ struct Agent {
     /// The caches a step may save though they came under their own key
     /// (`actions/cache` doesn't then).
     saves: Vec<Cache>,
+    /// Only the job's own ends are left to run: its caches to save, its
+    /// artifacts to upload.
+    ending: bool,
+    /// The caches to save once the job's result is out, by step: nothing
+    /// waits for them, nor fails with them.
+    late: Vec<(String, StepKind)>,
 }
 
 impl Agent {
@@ -405,6 +413,8 @@ impl Agent {
             containers: 0,
             saves: vec![],
             restored: vec![],
+            ending: false,
+            late: vec![],
         }
     }
 
@@ -510,6 +520,7 @@ impl Agent {
         for (n, step) in steps.iter().enumerate() {
             if n == posts_at {
                 self.run_posts(&steps);
+                self.ending = true;
             }
             // a cancel that came between steps
             while let Ok(ev) = self.rx.try_recv() {
@@ -529,16 +540,31 @@ impl Agent {
         }
         self.run_posts(&steps);
         self.failed = self.failed.or(self.posts_failed);
-        let done = match (self.canceled, self.failed) {
-            (true, _) => return FromAgent::canceled(),
+        let mut done = match (self.canceled, self.failed) {
+            (true, _) => FromAgent::canceled(),
             (false, Some(code)) => FromAgent::failed(FailureReason::ScriptFailure, code),
             (false, None) => FromAgent::success(),
         };
-        match done {
-            FromAgent::Done { outcome, failure_reason, exit_code, .. } => {
-                FromAgent::Done { outcome, failure_reason, exit_code, outputs: self.job_outputs() }
+        if let FromAgent::Done { outputs, saves, .. } = &mut done {
+            if !self.canceled {
+                *outputs = self.job_outputs();
             }
-            other => other,
+            *saves = self.late.iter().map(|(id, _)| id.clone()).collect();
+        }
+        done
+    }
+
+    /// Save the caches left for after the job's result: each as a step
+    /// again for the runner, whose log is closed.
+    fn save_late(&mut self) {
+        for (id, kind) in std::mem::take(&mut self.late) {
+            self.out.event(&FromAgent::StepStarted { id: id.clone() });
+            let (ran, _) = self.move_files(&id, &kind);
+            let (outcome, exit_code) = self.ended(&format!("Step `{id}`"), ran);
+            self.out.event(&FromAgent::StepEnded { id, outcome, exit_code });
+            if outcome == Outcome::Canceled {
+                return;
+            }
         }
     }
 
@@ -789,15 +815,21 @@ impl Agent {
     /// A transfer step's file side, and its outputs: a cache restore's
     /// `cache-hit` (`true` when its own key's cache was there and unpacked)
     /// and `cache-matched-key` (the key of the one unpacked, a fallback's
-    /// included), as `actions/cache` has them.
+    /// included), as `actions/cache` has them. A changed cache saved as the
+    /// job ends is left for after its result.
     fn transfer(&mut self, id: &str, kind: &StepKind) -> (Ran, Vec<(String, String)>) {
-        if let StepKind::SaveCache(c) = kind
-            && self.unchanged(c)
-        {
-            self.line(&format!("Cache {} hasn't changed since it was restored: nothing to save", c.key));
-            self.out.event(&FromAgent::Unchanged { id: id.to_owned() });
-            let ran = self.verdict().map_or(Ran::Canceled, |_| Ran::Transfer(true));
-            return (ran, vec![]);
+        if let StepKind::SaveCache(c) = kind {
+            if self.unchanged(c) {
+                self.line(&format!("Cache {} hasn't changed since it was restored: nothing to save", c.key));
+                self.out.event(&FromAgent::Unchanged { id: id.to_owned() });
+                let ran = self.verdict().map_or(Ran::Canceled, |_| Ran::Transfer(true));
+                return (ran, vec![]);
+            }
+            if self.ending {
+                self.line(&format!("Saving cache {} after the job's result", c.key));
+                self.late.push((id.to_owned(), kind.clone()));
+                return (Ran::Transfer(true), vec![]);
+            }
         }
         let (ran, came) = self.move_files(id, kind);
         let outputs = match kind {

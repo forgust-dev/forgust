@@ -96,8 +96,9 @@ async fn stop_jobs(jobs: &mut Jobs) {
     if left.is_empty() {
         return;
     }
-    for r in jobs.running.values() {
-        let _ = r.cancel.send(true);
+    // also one whose result is out already: its caches may take longer than the grace
+    for h in jobs.holding.values() {
+        let _ = h.cancel.send(true);
     }
     let grace = jobs.executors.iter().map(|e| e.stop_grace()).max().unwrap_or(Duration::ZERO);
     info!(jobs = left.len(), "stopping: waiting up to {}s for the jobs to end and clean up", grace.as_secs());
@@ -133,6 +134,8 @@ struct Jobs {
 }
 
 struct Holding {
+    /// Kept as long as its `run`: once dropped, it cancels too.
+    cancel: watch::Sender<bool>,
     /// The index of its executor.
     executor: usize,
     /// Whether it still has its slot: until its `run` resolves, unless the
@@ -429,9 +432,14 @@ async fn session(
                         }
                     }
                     JobEvent::Transfer(job, report) => {
-                        if let Some(r) = jobs.running.get_mut(&job) {
-                            r.reports.push(RunnerMsg::Transfer { job, report });
-                            send_reports(&mut tx, r).await?;
+                        let report = RunnerMsg::Transfer { job, report };
+                        match jobs.running.get_mut(&job) {
+                            Some(r) => {
+                                r.reports.push(report);
+                                send_reports(&mut tx, r).await?;
+                            }
+                            // of a cache saved after the job's result, recorded already
+                            None => tx.send(send(report)).await.context("sending a transfer")?,
                         }
                     }
                     JobEvent::Pinned(job, reference, digest) => {
@@ -512,7 +520,7 @@ async fn session(
                                     let result = run.await;
                                     let _ = done.send(JobEvent::Freed(id, result));
                                 });
-                                jobs.holding.insert(id, Holding { executor: at, slot: true });
+                                jobs.holding.insert(id, Holding { cancel: cancel.clone(), executor: at, slot: true });
                                 jobs.running.insert(id, Running { cancel, log: Vec::new(), sent: 0, result: None, reports: Vec::new(), reports_sent: 0, abandoned: false });
                                 tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
                             }

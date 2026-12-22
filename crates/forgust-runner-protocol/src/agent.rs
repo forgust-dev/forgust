@@ -284,7 +284,8 @@ pub enum FromAgent {
     StopContainer {
         id: u32,
     },
-    /// The last message: how the job ended.
+    /// How the job ended: the last message, unless caches are still to be
+    /// saved.
     Done {
         outcome: Outcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -294,20 +295,30 @@ pub enum FromAgent {
         /// The job's outputs, evaluated.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         outputs: std::collections::BTreeMap<String, String>,
+        /// The steps whose caches the agent saves now, the job over: each as
+        /// a step again, then `Saved`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        saves: Vec<String>,
     },
+    /// The last message, after `Done`: its `saves` are over.
+    Saved,
 }
 
 impl FromAgent {
     pub fn success() -> Self {
-        Self::Done { outcome: Outcome::Success, failure_reason: None, exit_code: None, outputs: Default::default() }
+        Self::ended(Outcome::Success, None, None)
     }
 
     pub fn failed(reason: FailureReason, exit_code: Option<i32>) -> Self {
-        Self::Done { outcome: Outcome::Failed, failure_reason: Some(reason), exit_code, outputs: Default::default() }
+        Self::ended(Outcome::Failed, Some(reason), exit_code)
     }
 
     pub fn canceled() -> Self {
-        Self::Done { outcome: Outcome::Canceled, failure_reason: None, exit_code: None, outputs: Default::default() }
+        Self::ended(Outcome::Canceled, None, None)
+    }
+
+    fn ended(outcome: Outcome, failure_reason: Option<FailureReason>, exit_code: Option<i32>) -> Self {
+        Self::Done { outcome, failure_reason, exit_code, outputs: Default::default(), saves: vec![] }
     }
 }
 
@@ -423,6 +434,7 @@ mod tests {
             failure_reason: Some(FailureReason::ScriptFailure),
             exit_code: Some(2),
             outputs: Default::default(),
+            saves: vec![],
         };
         assert_eq!(
             serde_json::to_value(&done).unwrap(),

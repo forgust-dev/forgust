@@ -23,7 +23,7 @@ struct Ran {
 
 impl Ran {
     fn done(&self) -> &FromAgent {
-        self.events.last().expect("a last event")
+        self.events.iter().rev().find(|e| matches!(e, FromAgent::Done { .. })).expect("the job's end")
     }
 
     fn ended(&self, id: &str) -> Outcome {
@@ -276,7 +276,8 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
                         }
                         // an outgoing tar: kept
                         FromAgent::Packed { .. } | FromAgent::Unchanged { .. } => {
-                            tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key: None })).unwrap()
+                            // a runner that is gone doesn't answer
+                            let _ = tx.send(Out::Line(ToAgent::TransferDone { ok: true, matched_key: None }));
                         }
                         FromAgent::Container(run) => {
                             let containers = setup.containers.as_mut().expect("a runner that runs containers");
@@ -309,7 +310,7 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
                         }
                         _ => {}
                     }
-                    let last = matches!(e, FromAgent::Done { .. });
+                    let last = e == FromAgent::Saved;
                     ran.events.push(e);
                     if last {
                         break 'read;
@@ -856,6 +857,11 @@ fn save_after_hit(id: &str) -> Step {
     }
 }
 
+/// `s`, whatever happened before it.
+fn always(s: Step) -> Step {
+    Step { condition: None, when: When::Always, ..s }
+}
+
 #[test]
 fn a_cache_found_under_its_own_key_is_not_saved_again() {
     // (what the runner restored, None: a miss; whether the save packs)
@@ -873,7 +879,7 @@ fn a_cache_found_under_its_own_key_is_not_saved_again() {
             }
         }
         let ran = run_with(dir.path(), setup);
-        assert_eq!(ran.done(), &FromAgent::success(), "{came:?}: {}", ran.log);
+        assert!(matches!(ran.done(), FromAgent::Done { outcome: Outcome::Success, .. }), "{came:?}: {}", ran.log);
         let packed = ran.events.iter().any(|e| matches!(e, FromAgent::Packed { id, .. } if id == "deps-save"));
         assert_eq!(packed, packs, "{came:?}: {}", ran.log);
     }
@@ -883,7 +889,6 @@ fn a_cache_found_under_its_own_key_is_not_saved_again() {
 /// the job left its files as they were.
 #[test]
 fn a_cache_left_as_it_came_is_not_packed_again() {
-    let save = || Step { condition: None, when: When::Always, ..save_after_hit("deps-save") };
     // (the key that came, what the job does, whether the save packs)
     for (key, script, packs) in [
         ("deps", "cat deps/x", false),
@@ -894,7 +899,7 @@ fn a_cache_left_as_it_came_is_not_packed_again() {
         ("deps-older", "cat deps/x", true),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let mut setup = Setup::new(vec![restore("deps"), run_step("build", script), save()]);
+        let mut setup = Setup::new(vec![restore("deps"), run_step("build", script), always(save_after_hit("deps-save"))]);
         // as a save packs it: the folder, then what's in it
         let mut cache = tar::Builder::new(Vec::new());
         let mut folder = tar::Header::new_gnu();
@@ -909,7 +914,7 @@ fn a_cache_left_as_it_came_is_not_packed_again() {
         setup.caches.insert("deps".into(), Some(cache.into_inner().unwrap()));
         setup.cache_keys.insert("deps".into(), key.into());
         let ran = run_with(dir.path(), setup);
-        assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+        assert!(matches!(ran.done(), FromAgent::Done { outcome: Outcome::Success, .. }), "{}", ran.log);
         assert_eq!(ran.ended("deps-save"), Outcome::Success);
         let packed = ran.events.iter().any(|e| matches!(e, FromAgent::Packed { id, .. } if id == "deps-save"));
         assert_eq!(packed, packs, "{key}, `{script}`: {}", ran.log);
@@ -918,6 +923,50 @@ fn a_cache_left_as_it_came_is_not_packed_again() {
         assert_eq!(told, !packs, "{key}, `{script}`: {}", ran.log);
         assert_eq!(ran.log.contains("nothing to save"), !packs, "{}", ran.log);
     }
+}
+
+/// A changed cache is packed once the job's result is out, artifacts
+/// uploaded: neither waits for it. One saved in the middle of the job is
+/// packed there.
+#[test]
+fn a_cache_is_saved_after_the_jobs_result() {
+    use forgust_runner_protocol::job::{Artifacts, Paths};
+    let upload = StepKind::UploadArtifacts(Artifacts {
+        archive: Some(Paths { paths: vec!["deps".into()], exclude: vec![] }),
+        reports: vec![],
+        expire_in: None,
+    });
+    for (script, ended) in [("mkdir deps && echo new > deps/x", Outcome::Success), ("mkdir deps; exit 3", Outcome::Failed)] {
+        let dir = tempfile::tempdir().unwrap();
+        let steps = vec![
+            always(save_after_hit("early")),
+            run_step("build", script),
+            always(save_after_hit("late")),
+            always(step("upload", upload.clone())),
+        ];
+        let ran = run_with(dir.path(), Setup::new(steps));
+        assert_eq!(ran.ended("late"), Outcome::Success, "{}", ran.log);
+        assert!(ran.log.contains("Saving cache deps-non_protected after the job's result"), "{}", ran.log);
+        let at = |what: &str, found: &dyn Fn(&FromAgent) -> bool| {
+            ran.events.iter().position(found).unwrap_or_else(|| panic!("{what}: {:?}", ran.events))
+        };
+        let packed = |step: &'static str| at(step, &move |e| matches!(e, FromAgent::Packed { id, .. } if id == step));
+        let done = at("done", &|e| matches!(e, FromAgent::Done { outcome, saves, .. } if *outcome == ended && *saves == ["late"]));
+        assert!(packed("early") < done && packed("upload") < done && done < packed("late"), "{:?}", ran.events);
+        assert_eq!(ran.events.last(), Some(&FromAgent::Saved));
+    }
+}
+
+/// A canceled job saves its `when: always` caches all the same.
+#[test]
+fn a_canceled_job_still_saves_its_caches() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("ws/deps/x"), "new\n");
+    // ended by the cancel alone
+    let steps = vec![run_step("build", "sleep 60"), always(save_after_hit("late"))];
+    let ran = run_with(dir.path(), Setup { gone: true, ..Setup::new(steps) });
+    assert!(matches!(ran.done(), FromAgent::Done { outcome: Outcome::Canceled, saves, .. } if *saves == ["late"]), "{:?}", ran.events);
+    assert!(ran.events.iter().any(|e| matches!(e, FromAgent::Packed { id, files: 1, .. } if id == "late")), "{:?}", ran.events);
 }
 
 #[test]

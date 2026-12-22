@@ -14,7 +14,7 @@ use std::time::Duration;
 use anyhow::Result;
 use bytes::Bytes;
 use forgust_runner_protocol::agent::{AgentFrame, AgentJob, ContainerRun, Decoder, FetchKind, FromAgent, ToAgent};
-use forgust_runner_protocol::job::{Job, Step, Transfer};
+use forgust_runner_protocol::job::{Job, Step, StepKind, Transfer};
 use forgust_runner_protocol::message::{FailureReason, Outcome, Phase};
 use futures::StreamExt;
 use futures::future::BoxFuture;
@@ -25,7 +25,7 @@ use tracing::{debug, warn};
 use crate::executor::{Cancel, JobResult, Log};
 use crate::functions::{Functions, JobPulls};
 use crate::mirror::{Mirrors, Seed};
-use crate::transfer::{JobRef, Outgoing, Transfers};
+use crate::transfer::{JobRef, Outgoing, Transfers, Turn};
 use forgust_runner_protocol::job::MAX_FUNCTIONS;
 
 /// After a cancel, how long the agent has to run `when: always` steps.
@@ -186,6 +186,12 @@ pub(crate) trait Place: Send {
         async {}
     }
 
+    /// The job ended as `result`, which goes out: its caches may still be
+    /// saved.
+    fn finished(&self, result: &JobResult, log: &Log) {
+        log.finished(result.clone());
+    }
+
     /// The agent ended without its word: what is known of why.
     fn ended(&mut self) -> impl Future<Output = Failure> + Send;
 }
@@ -221,7 +227,7 @@ impl Shared {
     pub(crate) async fn seed(&self, job: &Job, log: &Log) -> Option<Seed> {
         let mirrors = self.mirrors.as_ref()?;
         let c = job.steps.iter().find_map(|s| match &s.kind {
-            forgust_runner_protocol::job::StepKind::Checkout(c) => Some(c),
+            StepKind::Checkout(c) => Some(c),
             _ => None,
         })?;
         mirrors.seed(c, &job.token, log).await
@@ -255,9 +261,11 @@ impl Shared {
         let mut pulls = JobPulls::default();
         let mut decoder = Decoder::default();
         let mut canceled_at: Option<tokio::time::Instant> = None;
-        let mut done: Option<FromAgent> = None;
+        let mut done: Option<JobResult> = None;
+        // the turns of the caches still to save after the job's result, by step
+        let mut saving: HashMap<String, Turn> = HashMap::new();
         let job_actions = SharedActions::default();
-        loop {
+        'session: loop {
             let grace_over = async {
                 match canceled_at {
                     Some(at) => tokio::time::sleep_until(at + CANCEL_GRACE).await,
@@ -297,7 +305,8 @@ impl Shared {
                                         Some((step, out)) => {
                                             // the agent's file: read out first
                                             let read = in_file.then(|| place.read_out(out.sender()));
-                                            transfers.push(self.save(&job_ref, step, out, read, files, bytes, to_agent.clone(), log.clone()));
+                                            let turn = saving.remove(&step.id);
+                                            transfers.push(self.save(&job_ref, step, out, read, turn, files, bytes, to_agent.clone(), log.clone()));
                                         }
                                         // nothing to keep: the step fails (an artifact) or warns (a cache)
                                         _ => {
@@ -320,8 +329,30 @@ impl Shared {
                                 }
                                 Ok(Some(AgentFrame::Event(FromAgent::StopContainer { id }))) => place.stop_container(id),
                                 // a transfer the agent couldn't pack: what it sent is dropped
-                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => outgoing = None,
-                                Ok(Some(AgentFrame::Event(d @ FromAgent::Done { .. }))) => done = Some(d),
+                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { id, .. }))) => {
+                                    outgoing = None;
+                                    saving.remove(&id);
+                                }
+                                Ok(Some(AgentFrame::Event(FromAgent::Done { outcome, failure_reason, exit_code, outputs, saves }))) => {
+                                    let result = match outcome {
+                                        Outcome::Success => JobResult { outputs, ..JobResult::success() },
+                                        Outcome::Canceled => JobResult::canceled(),
+                                        Outcome::Failed => JobResult {
+                                            outputs,
+                                            ..JobResult::failed(failure_reason.unwrap_or(FailureReason::ScriptFailure), exit_code)
+                                        },
+                                    };
+                                    let saves = saves.into_iter().filter_map(|id| {
+                                        let step = job.steps.iter().find(|s| s.id == id)?;
+                                        if let StepKind::SaveCache(c) = &step.kind { Some((id, c.key.clone())) } else { None }
+                                    });
+                                    let (ids, keys): (Vec<_>, Vec<_>) = saves.unzip();
+                                    // before the result goes out: a job that follows and restores one waits for it
+                                    saving = ids.into_iter().zip(self.transfers.saving(job.project.id, keys.into_iter())).collect();
+                                    place.finished(&result, log);
+                                    done = Some(result);
+                                }
+                                Ok(Some(AgentFrame::Event(FromAgent::Saved))) => break 'session,
                                 Ok(None) => break,
                                 Err(e) => return Err(system(format!("the step agent sent something unreadable: {e}"))),
                             }
@@ -338,6 +369,10 @@ impl Shared {
                     None => break,
                 },
                 () = cancel.cancelled(), if canceled_at.is_none() => {
+                    if done.is_some() {
+                        // its result is out: only its caches are given up
+                        break;
+                    }
                     canceled_at = Some(tokio::time::Instant::now());
                     for t in &transfers {
                         t.abort();
@@ -351,9 +386,6 @@ impl Shared {
                     return Ok(JobResult::canceled());
                 }
             }
-            if done.is_some() {
-                break;
-            }
         }
         for t in &transfers {
             t.abort();
@@ -361,13 +393,9 @@ impl Shared {
         drop(to_agent);
         let _ = tokio::time::timeout(Duration::from_secs(5), writer).await;
         match done {
-            Some(FromAgent::Done { outcome: Outcome::Success, outputs, .. }) => Ok(JobResult { outputs, ..JobResult::success() }),
-            Some(FromAgent::Done { outcome: Outcome::Canceled, .. }) => Ok(JobResult::canceled()),
-            Some(FromAgent::Done { outcome: Outcome::Failed, failure_reason, exit_code, outputs }) => {
-                Ok(JobResult { outputs, ..JobResult::failed(failure_reason.unwrap_or(FailureReason::ScriptFailure), exit_code) })
-            }
-            _ if canceled_at.is_some() => Ok(JobResult::canceled()),
-            _ => Err(place.ended().await),
+            Some(result) => Ok(result),
+            None if canceled_at.is_some() => Ok(JobResult::canceled()),
+            None => Err(place.ended().await),
         }
     }
 
@@ -492,7 +520,7 @@ impl Shared {
 
     /// An outgoing transfer's tar, kept or uploaded; then the verdict.
     /// `read`: what reads the agent's out file into it, else it came as
-    /// data frames.
+    /// data frames. `turn`: the one a cache already has.
     #[allow(clippy::too_many_arguments)]
     fn save(
         &self,
@@ -500,6 +528,7 @@ impl Shared {
         step: Step,
         out: Outgoing,
         read: Option<BoxFuture<'static, Result<()>>>,
+        turn: Option<Turn>,
         files: u64,
         bytes: u64,
         to_agent: mpsc::Sender<ToStdin>,
@@ -512,12 +541,12 @@ impl Shared {
                 Some(r) => r.await,
             };
             let ok = match read {
-                Ok(()) => transfers.save(&job, &step, out, files, bytes, &log).await,
+                Ok(()) => transfers.save(&job, &step, out, turn, files, bytes, &log).await,
                 Err(e) => {
                     log.line(&format!("\x1b[31;1mThe step's files were not read out of the job: {e:#}\x1b[0m"));
                     drop(out);
                     // only artifacts fail the job, as a broken stream would
-                    !matches!(step.kind, forgust_runner_protocol::job::StepKind::UploadArtifacts(_))
+                    !matches!(step.kind, StepKind::UploadArtifacts(_))
                 }
             };
             let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok, matched_key: None })).await;
@@ -537,5 +566,129 @@ pub(crate) fn refused(job: &Job, pulls: &mut JobPulls, reference: &str, source: 
             Some(format!("The {what} {reference} isn't from a source this instance allows (`ci.action_sources`)"))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::JobEvent;
+    use forgust_runner_protocol::agent::encode_event;
+    use tokio::io::{AsyncBufReadExt, BufReader, DuplexStream};
+    use tokio::sync::watch;
+
+    struct Nowhere;
+
+    impl Place for Nowhere {
+        fn read_out(&self, _: mpsc::Sender<Bytes>) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        async fn container(&mut self, _: ContainerRun, _: &mut JobPulls, _: &SharedActions, _: &mpsc::Sender<ToStdin>, _: &Log) {}
+
+        async fn ended(&mut self) -> Failure {
+            system("the agent is gone")
+        }
+    }
+
+    /// A job's session, its agent played by the test.
+    struct Session {
+        shared: Shared,
+        says: mpsc::UnboundedSender<Vec<u8>>,
+        hears: tokio::io::Lines<BufReader<DuplexStream>>,
+        cancel: watch::Sender<bool>,
+        events: mpsc::UnboundedReceiver<JobEvent>,
+        run: tokio::task::JoinHandle<Result<JobResult, Failure>>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Session {
+        /// Of a job that saves a cache under each of `keys`, in steps named
+        /// `0`, `1`….
+        fn start(keys: &[&str]) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let cfg = format!(
+                "url = \"http://127.0.0.1:1\"\nrunner_id = 1\nkey_file = \"k\"\nname = \"r\"\n[cache]\nshared = false\ndir = {:?}\n",
+                dir.path().join("cache")
+            );
+            let shared = Shared::new(&toml::from_str(&cfg).unwrap()).unwrap();
+            let step = |(i, key): (usize, &&str)| serde_json::json!({ "id": i.to_string(), "name": "save", "kind": "save_cache", "key": key, "files": { "paths": ["deps"] } });
+            let job: Job = serde_json::from_value(serde_json::json!({
+                "id": 1, "name": "j", "pipeline_id": 1, "token": "t", "timeout_secs": 60,
+                "project": { "id": 7, "path": "a/b" },
+                "steps": keys.iter().enumerate().map(step).collect::<Vec<_>>(),
+            }))
+            .unwrap();
+            let (says, output) = mpsc::unbounded_channel::<Vec<u8>>();
+            let output = futures::stream::unfold(output, |mut o| async { o.recv().await.map(|b| (Ok(AgentOut::Stdout(b.into())), o)) });
+            let (input, hears) = tokio::io::duplex(1 << 20);
+            let (cancel, canceled) = watch::channel(false);
+            let (tx, events) = mpsc::unbounded_channel();
+            let session = shared.clone();
+            let run = tokio::spawn(async move {
+                let (log, mut cancel) = (Log::new(job.id, tx), Cancel(canceled));
+                let start = agent_job(&job, "/w".into(), false);
+                session.run(&job, start, Box::pin(output), input, &mut Nowhere, &log, &mut cancel).await
+            });
+            Self { shared, says, hears: BufReader::new(hears).lines(), cancel, events, run, _dir: dir }
+        }
+
+        fn say(&self, e: FromAgent) {
+            self.says.send(encode_event(&e)).unwrap();
+        }
+
+        /// The agent saves the cache of step `id`: once the runner kept it.
+        async fn save(&mut self, id: &str) {
+            self.say(FromAgent::StepStarted { id: id.into() });
+            self.say(FromAgent::Packed { id: id.into(), files: 1, bytes: 1, in_file: false });
+            while !self.hears.next_line().await.unwrap().unwrap().contains("transfer_done") {}
+            self.say(FromAgent::StepEnded { id: id.into(), outcome: Outcome::Success, exit_code: None });
+        }
+
+        /// The agent says the job ended, and saves the caches of `saves` next.
+        async fn done(&mut self, saves: &[&str]) {
+            let saves = saves.iter().map(|s| s.to_string()).collect();
+            self.say(FromAgent::Done {
+                outcome: Outcome::Success,
+                failure_reason: None,
+                exit_code: None,
+                outputs: Default::default(),
+                saves,
+            });
+            while !matches!(self.events.recv().await, Some(JobEvent::Done(..))) {}
+        }
+    }
+
+    async fn soon<T>(what: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(5), what).await.expect("it hangs")
+    }
+
+    #[tokio::test]
+    async fn a_job_saves_two_caches_of_one_key_after_its_result() {
+        let mut s = Session::start(&["deps", "deps"]);
+        soon(s.done(&["0", "1"])).await;
+        soon(s.save("0")).await;
+        soon(s.save("1")).await;
+        s.say(FromAgent::Saved);
+        assert_eq!(soon(s.run).await.unwrap().ok(), Some(JobResult::success()));
+    }
+
+    /// Also a save in the middle of a job: an older cache never replaces it.
+    #[tokio::test]
+    async fn a_save_takes_its_turn_after_an_earlier_jobs() {
+        let mut s = Session::start(&["deps"]);
+        let earlier = s.shared.transfers.saving(7, ["deps".to_owned()].into_iter());
+        let mut save = Box::pin(s.save("0"));
+        assert!(tokio::time::timeout(Duration::from_millis(100), &mut save).await.is_err());
+        drop(earlier);
+        soon(save).await;
+    }
+
+    #[tokio::test]
+    async fn stopping_the_runner_gives_up_the_caches_not_the_result() {
+        let mut s = Session::start(&["deps"]);
+        soon(s.done(&["0"])).await;
+        s.cancel.send(true).unwrap();
+        assert_eq!(soon(s.run).await.unwrap().ok(), Some(JobResult::success()));
     }
 }

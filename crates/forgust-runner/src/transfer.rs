@@ -34,7 +34,7 @@ use forgust_runner_protocol::transfer::{
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, watch};
 
 use crate::config;
 use crate::executor::Log;
@@ -65,10 +65,65 @@ pub struct Transfers {
     tmp: PathBuf,
     /// Uploads of shared caches still going after their job's result, by job.
     late: std::sync::Mutex<std::collections::HashMap<JobId, Vec<tokio::task::JoinHandle<()>>>>,
-    /// By cache (its file), what tells that its last upload is over: the next
-    /// job may save the same key meanwhile, and the server keeps the last
-    /// that came.
-    sending: std::sync::Mutex<std::collections::HashMap<PathBuf, oneshot::Receiver<()>>>,
+    /// The caches being saved on this host: the last saved stays, and a job
+    /// that restores one meanwhile waits for it.
+    saving: Turns,
+    /// The caches going up to the server, which keeps the last that came.
+    sending: Turns,
+}
+
+/// Caches that several jobs may write at once: they take turns.
+#[derive(Default)]
+struct Turns(std::sync::Mutex<std::collections::HashMap<(i64, String), Over>>);
+
+/// Tells that a turn is over: its [`Turn`] is gone.
+type Over = watch::Receiver<()>;
+
+/// A job's turn to write a cache, until dropped.
+pub(crate) struct Turn {
+    _over: watch::Sender<()>,
+    /// The turn before it, on the same cache.
+    before: Option<Over>,
+}
+
+impl Turns {
+    /// A turn on the cache `key` of `project`, after those taken already.
+    fn take(&self, project: i64, key: &str) -> Turn {
+        self.take_all(project, std::iter::once(key.to_owned())).remove(0)
+    }
+
+    /// A turn on each of `keys` at once, so that two jobs which write
+    /// several never wait for each other.
+    fn take_all(&self, project: i64, keys: impl Iterator<Item = String>) -> Vec<Turn> {
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        last.retain(|_, turn| turn.has_changed().is_ok());
+        keys.map(|key| {
+            let (tx, rx) = watch::channel(());
+            Turn { _over: tx, before: last.insert((project, key), rx) }
+        })
+        .collect()
+    }
+
+    /// The caches of `project` being written whose key `wants` accepts.
+    fn on(&self, project: i64, wants: impl Fn(&str) -> bool) -> Vec<(String, Over)> {
+        let last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let on = last.iter().filter(|((p, key), turn)| *p == project && wants(key) && turn.has_changed().is_ok());
+        on.map(|((_, key), turn)| (key.clone(), turn.clone())).collect()
+    }
+}
+
+impl Turn {
+    /// Wait until the turn before it is over.
+    async fn come(&self) {
+        if let Some(before) = &self.before {
+            over(before.clone()).await;
+        }
+    }
+}
+
+async fn over(mut turn: Over) {
+    // nothing is ever sent: it ends with its sender
+    while turn.changed().await.is_ok() {}
 }
 
 impl Transfers {
@@ -89,7 +144,16 @@ impl Transfers {
             Arc::new(LocalCache::new(dir, cfg.cache.max_size_mb << 20, Duration::from_secs(u64::from(cfg.cache.max_age_days) * 86400)));
         // what aged while the runner was down, and the usage to report
         cache.evict(None);
-        Ok(Self { http, base, cache, shared: cfg.cache.shared, tmp, late: Default::default(), sending: Default::default() })
+        Ok(Self {
+            http,
+            base,
+            cache,
+            shared: cfg.cache.shared,
+            tmp,
+            late: Default::default(),
+            sending: Default::default(),
+            saving: Default::default(),
+        })
     }
 
     /// [`LocalCache::evict`], off the async threads: it lists every cache.
@@ -129,7 +193,18 @@ impl Transfers {
 
     /// Keep what the agent packed for an outgoing step (`files` of `bytes`):
     /// whether the step succeeded. What it kept is reported to the server.
-    pub async fn save(self: &Arc<Self>, job: &JobRef, step: &Step, out: Outgoing, files: u64, bytes: u64, log: &Log) -> bool {
+    /// `turn`: the one a cache already has ([`Self::saving`]), if any.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn save(
+        self: &Arc<Self>,
+        job: &JobRef,
+        step: &Step,
+        out: Outgoing,
+        turn: Option<Turn>,
+        files: u64,
+        bytes: u64,
+        log: &Log,
+    ) -> bool {
         let spooled = match out.finish().await {
             Ok(s) => s,
             Err(e) => {
@@ -140,13 +215,17 @@ impl Transfers {
             }
         };
         let (ok, moved) = match &step.kind {
-            StepKind::SaveCache(c) => match self.save_cache(job, c, spooled, files, bytes, log).await {
-                Ok(m) => (true, m),
-                Err(e) => {
-                    log.line(&format!("\x1b[33;1mCache {} not saved: {e:#}\x1b[0m", c.key));
-                    (true, Moved::failed())
+            StepKind::SaveCache(c) => {
+                let turn = turn.unwrap_or_else(|| self.saving.take(job.project_id, &c.key));
+                turn.come().await;
+                match self.save_cache(job, c, spooled, files, bytes, log).await {
+                    Ok(m) => (true, m),
+                    Err(e) => {
+                        log.line(&format!("\x1b[33;1mCache {} not saved: {e:#}\x1b[0m", c.key));
+                        (true, Moved::failed())
+                    }
                 }
-            },
+            }
             StepKind::UploadArtifacts(a) => match self.upload_artifacts(job, a, spooled.path, log).await {
                 Ok(m) => (true, m),
                 Err(e) => {
@@ -158,6 +237,21 @@ impl Transfers {
         };
         report(step, moved, log);
         ok
+    }
+
+    /// The turns to save the caches `keys` of `project`, one after the
+    /// other: to take before the result of their job goes out, so that a job
+    /// that follows waits for them.
+    pub(crate) fn saving(&self, project: i64, keys: impl Iterator<Item = String>) -> Vec<Turn> {
+        self.saving.take_all(project, keys)
+    }
+
+    /// Wait for the saves of `project`'s caches whose key `wants` accepts.
+    async fn saved(&self, project: i64, wants: impl Fn(&str) -> bool, log: &Log) {
+        for (key, save) in self.saving.on(project, wants) {
+            log.line(&format!("Waiting for cache {key}, which an earlier job still saves"));
+            over(save).await;
+        }
     }
 
     /// `out`: the tar.zst, compressed as it came.
@@ -202,15 +296,10 @@ impl Transfers {
         if !self.shared {
             return Ok(());
         }
-        let (over, is_over) = oneshot::channel::<()>();
-        let before = {
-            let mut sending = self.sending.lock().unwrap_or_else(|e| e.into_inner());
-            sending.retain(|_, over| over.try_recv() == Err(oneshot::error::TryRecvError::Empty));
-            sending.insert(kept.clone(), is_over)
-        };
+        let turn = self.sending.take(job.project_id, &c.key);
         // the same key still goes up for another job: only then is it known
         // what the server has
-        let started = match &before {
+        let started = match &turn.before {
             Some(_) => None,
             None => match self.start_sharing(job, &c.key, &kept).await? {
                 Started::Skipped => {
@@ -227,9 +316,7 @@ impl Transfers {
         log.line(&format!("Sharing cache {} through the server, after the job", c.key));
         let (me, job_ref, key) = (self.clone(), job.clone(), c.key.clone());
         let upload = tokio::spawn(async move {
-            if let Some(before) = before {
-                let _ = before.await;
-            }
+            turn.come().await;
             let at = Instant::now();
             let sent = async {
                 let ticket = match started {
@@ -247,7 +334,7 @@ impl Transfers {
                     tracing::warn!(job = %job_ref.id, cache = %key, error = %format!("{e:#}"), "cache not shared through the server")
                 }
             }
-            drop(over);
+            drop(turn);
         });
         self.late.lock().unwrap_or_else(|e| e.into_inner()).entry(job.id).or_default().push(upload);
         Ok(())
@@ -350,7 +437,7 @@ impl Transfers {
     /// came (scoped), or None for a miss.
     async fn restore_cache(&self, job: &JobRef, c: &Cache, tx: mpsc::Sender<Bytes>, log: &Log) -> Result<(Moved, Option<String>)> {
         let started = Instant::now();
-        let Some((key, path, from, outcome)) = self.find_cache(job, c).await? else {
+        let Some((key, path, from, outcome)) = self.find_cache(job, c, log).await? else {
             let place = if self.shared { "" } else { " on this host" };
             log.line(&format!("No cache {}{place} yet", c.key));
             return Ok((Moved { outcome: TransferOutcome::Miss, bytes: 0, files: 0 }, None));
@@ -368,7 +455,8 @@ impl Transfers {
 
     /// Where the cache `c` restores from: (the key that matched, its file,
     /// where it came from, the outcome); None: nowhere has it.
-    async fn find_cache(&self, job: &JobRef, c: &Cache) -> Result<Option<(String, PathBuf, &'static str, TransferOutcome)>> {
+    async fn find_cache(&self, job: &JobRef, c: &Cache, log: &Log) -> Result<Option<(String, PathBuf, &'static str, TransferOutcome)>> {
+        self.saved(job.project_id, |key| key == c.key, log).await;
         if let Some(p) = self.cache.hit(job.project_id, &c.key) {
             return Ok(Some((c.key.clone(), p, "this host", TransferOutcome::HitHost)));
         }
@@ -394,6 +482,7 @@ impl Transfers {
             }
         }
         let (Some(scope), false) = (scope, c.fallback_keys.is_empty()) else { return Ok(None) };
+        self.saved(job.project_id, |key| c.fallback_keys.iter().any(|p| cache_key_falls_back(key, p, scope)), log).await;
         let (cache, project, prefixes) = (self.cache.clone(), job.project_id, c.fallback_keys.clone());
         let scope = scope.to_owned();
         let found = tokio::task::spawn_blocking(move || cache.fallback(project, &prefixes, &scope)).await?;
@@ -1307,7 +1396,7 @@ mod tests {
     async fn save(t: &Arc<Transfers>, job: &JobRef, step: &Step, body: &str, log: &Log) {
         let out = t.outgoing(step).unwrap();
         out.write(tar_of(&[("deps/x", body)]).into()).await;
-        assert!(t.save(job, step, out, 1, body.len() as u64, log).await);
+        assert!(t.save(job, step, out, None, 1, body.len() as u64, log).await);
     }
 
     #[tokio::test]
@@ -1331,6 +1420,40 @@ mod tests {
         t.unchanged(&job, &step, &log).await;
         t.late_uploads(job.id).await;
         assert_eq!(held(), 1);
+    }
+
+    /// A job that restores a cache an earlier one still saves waits for it,
+    /// by its key or a fallback; not for another project's, nor another key.
+    #[tokio::test]
+    async fn a_restore_waits_for_the_cache_still_being_saved() {
+        let (dir, server) = (tempfile::tempdir().unwrap(), Arc::new(Server::default()));
+        let (mut t, job, log, _) = saving(&server, dir.path()).await;
+        Arc::get_mut(&mut t).unwrap().shared = false;
+        let other = JobRef { project_id: job.project_id + 1, ..job.clone() };
+        let waits = async |job: &JobRef, key: &str, fallbacks: &[&str]| {
+            let c = Cache {
+                key: key.into(),
+                files: Paths { paths: vec!["deps".into()], exclude: vec![] },
+                fallback_keys: fallbacks.iter().map(|k| k.to_string()).collect(),
+            };
+            tokio::time::timeout(Duration::from_millis(250), t.find_cache(job, &c, &log)).await.is_err()
+        };
+        let saved = "deps-a-non_protected";
+        let first = t.saving.take(job.project_id, saved);
+        assert!(waits(&job, saved, &[]).await);
+        assert!(waits(&job, "deps-b-non_protected", &["deps-"]).await);
+        assert!(!waits(&job, "deps-b-non_protected", &[]).await);
+        assert!(!waits(&job, "deps-b-protected", &["deps-"]).await, "another scope");
+        assert!(!waits(&other, saved, &[]).await);
+        // a second save of the key takes its turn after the first, and is the
+        // one to wait for
+        let second = t.saving.take(job.project_id, saved);
+        let comes = async |turn: &Turn| tokio::time::timeout(Duration::from_millis(50), turn.come()).await.is_ok();
+        assert!(comes(&first).await && !comes(&second).await);
+        drop(first);
+        assert!(comes(&second).await && waits(&job, saved, &[]).await);
+        drop(second);
+        assert!(!waits(&job, saved, &[]).await);
     }
 
     /// A job starts while the last one's cache is still going up: when both
