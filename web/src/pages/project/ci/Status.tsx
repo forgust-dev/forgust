@@ -14,6 +14,9 @@ export const statusWord = inWords();
 /** In English, for the sentences of the pages not translated yet; goes with the last of them. */
 export const statusLabel = inWords("en");
 
+/** What started a pipeline; one not in the catalogs reads as-is. */
+export const sourceWord = (source: string) => i18next.t(`source.${source as "push"}`, { defaultValue: source });
+
 /** One icon per CI status; color comes from `.st-<status>`. */
 export function StatusIcon({ status, size = 16, allowFailure }: { status: string; size?: number; allowFailure?: boolean }) {
   useTranslation(); // statusWord, again as the language changes

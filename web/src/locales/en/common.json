@@ -200,5 +200,16 @@
     "no_due": "removed due date",
     "mentioned": "mentioned in {{ref}}"
   },
-  "and": "{{list}} and {{last}}"
+  "and": "{{list}} and {{last}}",
+  "source": {
+    "push": "push",
+    "web": "run manually",
+    "api": "API",
+    "schedule": "scheduled",
+    "merge_request_event": "merge request",
+    "renovate": "dependency updates",
+    "security": "security scanning",
+    "ai_review": "AI review",
+    "sbom": "SBOM"
+  }
 }

@@ -14,24 +14,12 @@ import { BrokenCard, brokenBy } from "../broken";
 import type { Ctx } from "../Project";
 import { PipelineTests } from "./Tests";
 import { PipeTimeline } from "./Timeline";
-import { Lasted, MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, isActive } from "./Status";
+import { Lasted, MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, isActive, sourceWord } from "./Status";
 import { DecideCard } from "../../../components/decide";
 import { useBranches, useTags } from "../Code";
 import { usePageTitle } from "../../../shell/title";
 import { StateMark, mrLook } from "../../../components/states";
 import { DetailHead } from "../../../components/DetailHead";
-
-export const SOURCE: Record<string, string> = {
-  push: "push",
-  web: "run manually",
-  api: "API",
-  schedule: "scheduled",
-  merge_request_event: "merge request",
-  renovate: "dependency updates",
-  security: "security scanning",
-  ai_review: "AI review",
-  sbom: "SBOM",
-};
 
 /** Forgust's own pipelines (the server's `is_system_source`): they run on a
  *  merge request's commit, but are not its CI. */
@@ -68,7 +56,7 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
           </Link>
           {/* two pipelines of one push differ by it */}
           {workflow && p.workflow && <span title={p.workflow_file || undefined}>{p.workflow}</span>}
-          <span>{SOURCE[p.source] ?? p.source}</span>
+          <span>{sourceWord(p.source)}</span>
           {p.username && <span>by {p.username}</span>}
           <span>{timeAgo(p.created_at)}</span>
         </div>
@@ -429,7 +417,7 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
             <span aria-hidden="true">·</span>
             {/* who and when: what started it, by whom */}
             <span>
-              {SOURCE[p.source] ?? p.source}
+              {sourceWord(p.source)}
               {p.username && ` by ${p.username}`}
             </span>
             <span aria-hidden="true">·</span>

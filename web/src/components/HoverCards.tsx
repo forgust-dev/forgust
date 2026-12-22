@@ -6,8 +6,7 @@ import { api, isFullSha, timeAgo, type S } from "../api/client";
 import { fetchers, keys } from "../prefetch";
 import { Avatar } from "./ui";
 import { LabelList } from "./labels";
-import { Lasted, StatusIcon, isActive, statusLabel } from "../pages/project/ci/Status";
-import { SOURCE } from "../pages/project/ci/Pipelines";
+import { Lasted, StatusIcon, isActive, sourceWord, statusLabel } from "../pages/project/ci/Status";
 import { signatureText } from "../pages/project/Signatures";
 import { StateMark, StateOf, issueLook, mrLook } from "./states";
 
@@ -362,7 +361,7 @@ function CiCard({ t }: { t: Item }) {
           })}
         </div>
         <div className="hover-card-meta faint small">
-          {SOURCE[p.source] ?? p.source} by {p.username ?? "someone"} {timeAgo(p.created_at)} · {live.length} job{live.length === 1 ? "" : "s"}
+          {sourceWord(p.source)} by {p.username ?? "someone"} {timeAgo(p.created_at)} · {live.length} job{live.length === 1 ? "" : "s"}
           {p.duration != null && (
             <>
               {" "}
