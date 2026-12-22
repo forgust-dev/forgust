@@ -9072,6 +9072,29 @@
         }
       }
     },
+    "/api/v1/runners/{id}/running_jobs": {
+      "get": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "The jobs running on a runner now, the oldest first (who may manage it).",
+        "operationId": "runner_running_jobs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunningJobDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/search": {
       "get": {
         "tags": [
@@ -16079,6 +16102,17 @@
             "type": "string",
             "description": "`docker`, `micro_vm`, `kubernetes` or `host`."
           },
+          "limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobLimits",
+                "description": "The most each of its jobs may use; missing: a runner that doesn't say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "slots_free": {
             "type": "integer",
             "format": "int64"
@@ -17178,21 +17212,149 @@
         "required": [
           "bytes",
           "entries",
+          "max_bytes",
+          "projects"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "max_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Past this, the least recently used go.",
+            "minimum": 0
+          },
+          "mirrors": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostMirrors",
+                "description": "The projects' git mirrors, which have a limit of their own; missing\nwhen they're off, or not measured yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostCacheParts",
+                "description": "What they are made of; missing: a runner that doesn't say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostProjectCaches"
+            },
+            "description": "The projects whose jobs' caches are the biggest, that one first (none\nfor who can't manage the runner)."
+          }
+        }
+      },
+      "HostCachePart": {
+        "type": "object",
+        "required": [
+          "bytes",
+          "entries"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "HostCacheParts": {
+        "type": "object",
+        "required": [
+          "jobs",
+          "functions",
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "$ref": "#/components/schemas/HostCachePart"
+          },
+          "functions": {
+            "$ref": "#/components/schemas/HostCachePart"
+          },
+          "jobs": {
+            "$ref": "#/components/schemas/HostCachePart",
+            "description": "The caches jobs restore and save."
+          }
+        }
+      },
+      "HostMirrors": {
+        "type": "object",
+        "required": [
+          "bytes",
+          "entries",
           "max_bytes"
         ],
         "properties": {
           "bytes": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "minimum": 0
           },
           "entries": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "minimum": 0
           },
           "max_bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "Past this, the least recently used go."
+            "minimum": 0
+          }
+        }
+      },
+      "HostProjectCaches": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "bytes",
+          "entries"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "project_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`group/project`, on the runner's own page; missing for a project that\nis gone, or that the viewer can't see."
           }
         }
       },
@@ -18680,6 +18842,29 @@
           }
         }
       },
+      "JobLimits": {
+        "type": "object",
+        "properties": {
+          "cpu_millis": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Thousandths of a CPU; missing: no limit.",
+            "minimum": 0
+          },
+          "memory_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Missing: no limit.",
+            "minimum": 0
+          }
+        }
+      },
       "JobStats": {
         "type": "object",
         "description": "A job, by name, over the period.",
@@ -19238,6 +19423,33 @@
           }
         }
       },
+      "MachineDisk": {
+        "type": "object",
+        "required": [
+          "holds",
+          "total_bytes",
+          "free_bytes"
+        ],
+        "properties": {
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "holds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`jobs` (images, containers and volumes, or the jobs' directories), `caches`."
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "MachineDto": {
         "allOf": [
           {
@@ -19246,16 +19458,67 @@
           {
             "type": "object",
             "required": [
-              "connected"
+              "connected",
+              "release"
             ],
             "properties": {
               "connected": {
                 "type": "boolean",
                 "description": "Connected now."
+              },
+              "release": {
+                "$ref": "#/components/schemas/RunnerRelease",
+                "description": "How its runner's release stands next to the server's."
               }
             }
           }
         ]
+      },
+      "MachineResources": {
+        "type": "object",
+        "description": "The machine a Forgust runner's jobs run on and how much of it is used, by\nwhatever runs there, as its last heartbeat said.",
+        "required": [
+          "cpus",
+          "memory_bytes",
+          "disks"
+        ],
+        "properties": {
+          "cpu_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Of all its CPUs together, over the last seconds; missing until\nmeasured, or for a container engine on another machine.",
+            "minimum": 0
+          },
+          "cpus": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MachineDisk"
+            },
+            "description": "The disks the runner and its jobs write to, each once."
+          },
+          "memory_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Missing for a container engine on another machine.",
+            "minimum": 0
+          }
+        }
       },
       "MainPart": {
         "type": "object",
@@ -25644,6 +25907,17 @@
           "platform": {
             "type": "string"
           },
+          "resources": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MachineResources",
+                "description": "Its CPUs, memory and disks; missing: a runner that doesn't say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runner_id": {
             "type": "integer",
             "format": "int64"
@@ -25652,6 +25926,47 @@
             "type": "string"
           }
         }
+      },
+      "RunnerRelease": {
+        "type": "string",
+        "description": "How a runner's release stands next to this server's.",
+        "enum": [
+          "current",
+          "older",
+          "expiring",
+          "unsupported"
+        ]
+      },
+      "RunningJobDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RunnerJob"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "phase": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PhaseDto",
+                    "description": "The phase it is in; missing until its runner says one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "step_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What the phase's step is called."
+              }
+            }
+          }
+        ],
+        "description": "A job running on a runner, and where it is."
       },
       "RunsWith": {
         "type": "object",

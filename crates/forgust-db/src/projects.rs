@@ -93,6 +93,22 @@ pub async fn find(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Project>> {
     .await
 }
 
+/// The projects of these ids that exist.
+pub async fn find_many(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec<Project>> {
+    sqlx::query_as!(
+        Project,
+        r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
+                  p.default_branch, p.ref_format, p.object_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+           FROM projects p
+           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
+           JOIN namespaces n ON n.id = p.namespace_id
+           WHERE p.id = ANY($1)"#,
+        ids
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// The projects a person starred, the latest first (at most `limit`), in one query: whether
 /// they may still read each is the caller's to check.
 pub async fn starred_by(e: impl PgExecutor<'_>, user_id: i64, limit: i64) -> Result<Vec<Project>> {

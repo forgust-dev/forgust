@@ -16,6 +16,7 @@ mod context;
 pub mod docker;
 pub mod executor;
 pub mod functions;
+mod host;
 pub mod install;
 pub mod key;
 mod mirror;

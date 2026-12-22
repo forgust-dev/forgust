@@ -114,15 +114,91 @@ pub struct ExecutorSlots {
     pub kind: String,
     pub slots_total: i64,
     pub slots_free: i64,
+    /// The most each of its jobs may use; missing: a runner that doesn't say.
+    pub limits: Option<JobLimits>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct JobLimits {
+    /// Thousandths of a CPU; missing: no limit.
+    pub cpu_millis: Option<u64>,
+    /// Missing: no limit.
+    pub memory_bytes: Option<u64>,
 }
 
 /// A Forgust runner host's own caches, as its last heartbeat said.
-#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct HostCache {
-    pub bytes: i64,
-    pub entries: i64,
+    pub bytes: u64,
+    pub entries: u64,
     /// Past this, the least recently used go.
-    pub max_bytes: i64,
+    pub max_bytes: u64,
+    /// What they are made of; missing: a runner that doesn't say.
+    pub parts: Option<HostCacheParts>,
+    /// The projects' git mirrors, which have a limit of their own; missing
+    /// when they're off, or not measured yet.
+    pub mirrors: Option<HostMirrors>,
+    /// The projects whose jobs' caches are the biggest, that one first (none
+    /// for who can't manage the runner).
+    #[serde(default)]
+    #[schema(required = true)]
+    pub projects: Vec<HostProjectCaches>,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct HostCacheParts {
+    /// The caches jobs restore and save.
+    pub jobs: HostCachePart,
+    pub functions: HostCachePart,
+    pub actions: HostCachePart,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct HostCachePart {
+    pub bytes: u64,
+    pub entries: u64,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct HostMirrors {
+    pub bytes: u64,
+    pub entries: u64,
+    pub max_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct HostProjectCaches {
+    pub project_id: i64,
+    /// `group/project`, on the runner's own page; missing for a project that
+    /// is gone, or that the viewer can't see.
+    pub project_path: Option<String>,
+    pub bytes: u64,
+    pub entries: u64,
+}
+
+/// The machine a Forgust runner's jobs run on and how much of it is used, by
+/// whatever runs there, as its last heartbeat said.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct MachineResources {
+    pub cpus: u32,
+    /// Of all its CPUs together, over the last seconds; missing until
+    /// measured, or for a container engine on another machine.
+    pub cpu_percent: Option<u8>,
+    pub memory_bytes: u64,
+    /// Missing for a container engine on another machine.
+    pub memory_used_bytes: Option<u64>,
+    /// The disks the runner and its jobs write to, each once.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub disks: Vec<MachineDisk>,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct MachineDisk {
+    /// `jobs` (images, containers and volumes, or the jobs' directories), `caches`.
+    pub holds: Vec<String>,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
 }
 
 pub struct NewRunner<'a> {
@@ -292,6 +368,9 @@ pub struct RunnerMachine {
     /// The caches its host keeps for jobs, as it last said.
     #[schema(value_type = Option<HostCache>)]
     pub cache: Option<sqlx::types::Json<HostCache>>,
+    /// Its CPUs, memory and disks; missing: a runner that doesn't say.
+    #[schema(value_type = Option<MachineResources>)]
+    pub resources: Option<sqlx::types::Json<MachineResources>>,
 }
 
 #[derive(Default)]
@@ -303,12 +382,14 @@ pub struct MachineInfo<'a> {
     pub ip_address: &'a str,
 }
 
-/// A connected runner was heard from: it and its machine.
-pub async fn runner_heard(e: impl PgExecutor<'_>, runner_id: i64) -> Result<()> {
+/// A connected runner was heard from: it and its machine, whose `resources`
+/// stay as they were when it doesn't say them.
+pub async fn runner_heard(e: impl PgExecutor<'_>, runner_id: i64, resources: Option<&serde_json::Value>) -> Result<()> {
     sqlx::query!(
         "WITH r AS (UPDATE ci_runners SET contacted_at = now() WHERE id = $1)
-         UPDATE ci_runner_machines SET contacted_at = now() WHERE runner_id = $1",
-        runner_id
+         UPDATE ci_runner_machines SET contacted_at = now(), resources = coalesce($2, resources) WHERE runner_id = $1",
+        runner_id,
+        resources
     )
     .execute(e)
     .await?;
@@ -345,7 +426,8 @@ pub async fn machine(e: impl PgExecutor<'_>, runner_id: i64) -> Result<Option<Ru
         RunnerMachine,
         "SELECT runner_id, version, platform, architecture, executor, ip_address, created_at, contacted_at,
                 name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,
-                cache AS \"cache: sqlx::types::Json<HostCache>\"
+                cache AS \"cache: sqlx::types::Json<HostCache>\",
+                resources AS \"resources: sqlx::types::Json<MachineResources>\"
          FROM ci_runner_machines WHERE runner_id = $1",
         runner_id
     )
@@ -359,7 +441,8 @@ pub async fn machines_of(e: impl PgExecutor<'_>, runner_ids: &[i64]) -> Result<V
         RunnerMachine,
         "SELECT runner_id, version, platform, architecture, executor, ip_address, created_at, contacted_at,
                 name, executors AS \"executors: sqlx::types::Json<Vec<ExecutorSlots>>\", connected_at, disconnected_at,
-                cache AS \"cache: sqlx::types::Json<HostCache>\"
+                cache AS \"cache: sqlx::types::Json<HostCache>\",
+                resources AS \"resources: sqlx::types::Json<MachineResources>\"
          FROM ci_runner_machines WHERE runner_id = ANY($1)",
         runner_ids
     )
@@ -367,25 +450,31 @@ pub async fn machines_of(e: impl PgExecutor<'_>, runner_ids: &[i64]) -> Result<V
     .await
 }
 
-/// A runner's machine connected: its name and executors. Returns when, which
-/// names this connection for [`machine_disconnected`].
-pub async fn machine_connected(e: impl PgExecutor<'_>, runner_id: i64, name: &str, executors: &serde_json::Value) -> Result<DateTime<Utc>> {
+/// A runner's machine connected: its name, executors and resources. Returns
+/// when, which names this connection for [`machine_disconnected`].
+pub async fn machine_connected(
+    e: impl PgExecutor<'_>,
+    runner_id: i64,
+    name: &str,
+    executors: &serde_json::Value,
+    resources: Option<&serde_json::Value>,
+) -> Result<DateTime<Utc>> {
     sqlx::query_scalar!(
-        r#"UPDATE ci_runner_machines SET name = $2, executors = $3, connected_at = clock_timestamp(), disconnected_at = NULL
+        r#"UPDATE ci_runner_machines SET name = $2, executors = $3, resources = $4, connected_at = clock_timestamp(),
+                                         disconnected_at = NULL
            WHERE runner_id = $1 RETURNING connected_at AS "connected_at!""#,
         runner_id,
         name,
-        executors
+        executors,
+        resources
     )
     .fetch_one(e)
     .await
 }
 
 /// Its host's caches, from a heartbeat.
-pub async fn machine_cache(e: impl PgExecutor<'_>, runner_id: i64, cache: &HostCache) -> Result<()> {
-    sqlx::query!("UPDATE ci_runner_machines SET cache = $2 WHERE runner_id = $1", runner_id, sqlx::types::Json(cache) as _)
-        .execute(e)
-        .await?;
+pub async fn machine_cache(e: impl PgExecutor<'_>, runner_id: i64, cache: &serde_json::Value) -> Result<()> {
+    sqlx::query!("UPDATE ci_runner_machines SET cache = $2 WHERE runner_id = $1", runner_id, cache).execute(e).await?;
     Ok(())
 }
 
@@ -456,6 +545,52 @@ pub async fn runner_jobs(e: impl PgExecutor<'_>, runner_id: i64, before: Option<
     )
     .fetch_all(e)
     .await
+}
+
+/// A job a runner runs now, with what says where it is.
+pub struct RunningJob {
+    pub job: RunnerJob,
+    /// See `add_build_phase`.
+    pub phases: Option<serde_json::Value>,
+    pub spec: serde_json::Value,
+}
+
+/// The jobs running (or being canceled) on a runner, the oldest first.
+pub async fn running_jobs(e: impl PgExecutor<'_>, runner_id: i64) -> Result<Vec<RunningJob>> {
+    let rows = sqlx::query!(
+        r#"SELECT b.id, b.name, b.status, b.failure_reason, b.allow_failure, b.project_id, r.path AS project_path,
+                  pl.iid AS pipeline_iid, pl.ref AS git_ref, b.created_at, b.started_at, b.finished_at, b.phases,
+                  coalesce(b.spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id)) AS "spec!"
+           FROM ci_builds b
+           JOIN ci_pipelines pl ON pl.id = b.pipeline_id
+           JOIN routes r ON r.source_type = 'project' AND r.source_id = b.project_id
+           WHERE b.runner_id = $1 AND b.status IN ('running', 'canceling')
+           ORDER BY b.started_at, b.id"#,
+        runner_id
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| RunningJob {
+            job: RunnerJob {
+                id: r.id,
+                name: r.name,
+                status: r.status,
+                failure_reason: r.failure_reason,
+                allow_failure: r.allow_failure,
+                project_id: r.project_id,
+                project_path: r.project_path,
+                pipeline_iid: r.pipeline_iid,
+                git_ref: r.git_ref,
+                created_at: r.created_at,
+                started_at: r.started_at,
+                finished_at: r.finished_at,
+            },
+            phases: r.phases,
+            spec: r.spec,
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------- Forgust runners

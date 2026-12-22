@@ -24,7 +24,9 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use forgust_db::ci::{Build, Registration, Runner};
 use forgust_runner_protocol::auth::{KeyAlg, NONCE_LEN, challenge_payload};
 use forgust_runner_protocol::job::JobId;
-use forgust_runner_protocol::message::{FailureReason, Finished, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome};
+use forgust_runner_protocol::message::{
+    FailureReason, Finished, HostUsage, MAX_CACHE_PROJECTS, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome,
+};
 use forgust_runner_protocol::register::{RegisterError, RegisterRequest, RegisterResponse};
 use forgust_runner_protocol::{PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
 use tokio::sync::mpsc;
@@ -188,9 +190,10 @@ struct Admitted {
     runner: i64,
     /// Free slots its `Hello` announced.
     free: Free,
-    /// Its name and executors, for the runner pages.
+    /// Its name, executors and machine, for the runner pages.
     name: String,
     executors: serde_json::Value,
+    resources: Option<serde_json::Value>,
 }
 
 /// A runner's answer to `Assign` must come within this.
@@ -244,6 +247,17 @@ struct Session {
     logs: Logs,
 }
 
+/// Most disks a runner's machine is shown with (they're the runner's own words).
+const MAX_DISKS: usize = 8;
+
+/// The runner's machine, as the database stores it (`MachineResources`).
+fn resources(host: Option<HostUsage>) -> Option<serde_json::Value> {
+    let mut host = host?;
+    host.disks.truncate(MAX_DISKS);
+    host.disks.iter_mut().for_each(|d| d.holds.truncate(MAX_DISKS));
+    serde_json::to_value(host).ok()
+}
+
 /// A count from the runner, as the database stores it.
 fn db_count(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
@@ -264,7 +278,8 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let conn = state.forgust_runners.insert(runner, tx);
     tracing::info!(runner, %ip, free = admitted.free.image, free_host = admitted.free.host, "Forgust runner connected");
     // what the runner pages show; this connection's start names it for its end
-    let since = match forgust_db::ci::machine_connected(&state.db, runner, &admitted.name, &admitted.executors).await {
+    let machine = forgust_db::ci::machine_connected(&state.db, runner, &admitted.name, &admitted.executors, admitted.resources.as_ref());
+    let since = match machine.await {
         Ok(t) => Some(t),
         Err(e) => {
             tracing::warn!(runner, error = %e, "recording a Forgust runner's connection");
@@ -501,20 +516,19 @@ impl Session {
     async fn handle(&mut self, msg: RunnerMsg) -> Vec<ServerMsg> {
         let db = &self.state.db;
         match msg {
-            RunnerMsg::Heartbeat { cache } => {
-                if let Err(e) = forgust_db::ci::runner_heard(db, self.runner).await {
+            RunnerMsg::Heartbeat { cache, host } => {
+                if let Err(e) = forgust_db::ci::runner_heard(db, self.runner, resources(host).as_ref()).await {
                     tracing::warn!(error = %e, runner = self.runner, "recording a heartbeat");
                 }
                 if let Err(e) = forgust_db::ci::touch_runner_builds(db, self.runner).await {
                     tracing::warn!(error = %e, runner = self.runner, "keeping a runner's jobs alive");
                 }
-                if let Some(c) = cache.filter(|c| self.cache != Some(*c)) {
-                    let host = forgust_db::ci::HostCache {
-                        bytes: db_count(c.bytes),
-                        entries: db_count(c.entries),
-                        max_bytes: db_count(c.max_bytes),
-                    };
-                    match forgust_db::ci::machine_cache(db, self.runner, &host).await {
+                if let Some(mut c) = cache {
+                    c.projects.truncate(MAX_CACHE_PROJECTS);
+                    if self.cache.as_ref() == Some(&c) {
+                        return vec![];
+                    }
+                    match forgust_db::ci::machine_cache(db, self.runner, &serde_json::to_value(&c).unwrap_or_default()).await {
                         Ok(()) => self.cache = Some(c),
                         Err(e) => tracing::warn!(error = %e, runner = self.runner, "recording a runner's caches"),
                     }
@@ -725,7 +739,7 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result
     if hello.protocol != PROTOCOL_VERSION {
         return Err((RefuseReason::UnsupportedVersion, format!("this server speaks protocol {PROTOCOL_VERSION}")));
     }
-    if !version_supported(&hello.runner_version, VERSION) {
+    if RunnerRelease::of(&hello.runner_version) == RunnerRelease::Unsupported {
         return Err((
             RefuseReason::UnsupportedVersion,
             format!("runner {} is not supported by Forgust {}: use the runner of the same release", hello.runner_version, VERSION),
@@ -775,7 +789,7 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result
     send(socket, &ServerMsg::Welcome(welcome)).await.map_err(|_| protocol("send failed"))?;
     let free = Free::of(&hello.executors, std::iter::empty());
     let executors = serde_json::to_value(&hello.executors).unwrap_or_default();
-    Ok(Admitted { runner: hello.runner_id, free, name: hello.name, executors })
+    Ok(Admitted { runner: hello.runner_id, free, name: hello.name, executors, resources: resources(hello.host) })
 }
 
 /// Whether the signature answers the challenge for one of the URLs this
@@ -791,13 +805,42 @@ fn verify<'a>(urls: impl Iterator<Item = &'a str>, runner: i64, nonce: &[u8], ke
     { urls }.any(|url| key.verify_strict(&challenge_payload(url, runner, nonce), &sig).is_ok())
 }
 
-/// The support window: runners of this server's minor release
-/// and of the one before.
-fn version_supported(runner: &str, server: &str) -> bool {
-    let (Ok(r), Ok(s)) = (semver::Version::parse(runner), semver::Version::parse(server)) else {
-        return false;
-    };
-    r.major == s.major && (r.minor == s.minor || r.minor + 1 == s.minor)
+/// How a runner's release stands next to this server's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunnerRelease {
+    /// The server's, or a later patch of it.
+    Current,
+    /// An earlier patch of the server's minor release.
+    Older,
+    /// Of the minor release before: the server's next one refuses it.
+    Expiring,
+    /// The server refuses it.
+    Unsupported,
+}
+
+impl RunnerRelease {
+    /// Of a runner of `version`.
+    pub fn of(version: &str) -> Self {
+        Self::next_to(version, VERSION)
+    }
+
+    /// The support window: runners of the server's minor release and of the
+    /// one before.
+    fn next_to(runner: &str, server: &str) -> Self {
+        let (Ok(r), Ok(s)) = (semver::Version::parse(runner), semver::Version::parse(server)) else {
+            return Self::Unsupported;
+        };
+        if r.major != s.major {
+            Self::Unsupported
+        } else if r.minor == s.minor {
+            if r.cmp_precedence(&s).is_lt() { Self::Older } else { Self::Current }
+        } else if r.minor + 1 == s.minor {
+            Self::Expiring
+        } else {
+            Self::Unsupported
+        }
+    }
 }
 
 fn executor_name(kind: forgust_runner_protocol::message::ExecutorKind) -> &'static str {
@@ -911,7 +954,7 @@ mod tests {
     #[test]
     fn free_slots_are_counted_by_what_jobs_need() {
         use forgust_runner_protocol::message::{ExecutorInfo, ExecutorKind};
-        let e = |kind, slots_free| ExecutorInfo { kind, slots_total: 4, slots_free };
+        let e = |kind, slots_free| ExecutorInfo { kind, slots_total: 4, slots_free, limits: None };
         let executors = [e(ExecutorKind::Docker, 3), e(ExecutorKind::Host, 1)];
         assert_eq!(Free::of(&executors, std::iter::empty()), Free { image: 3, host: 1 });
         // two image jobs and a host job offered since: never below zero
@@ -923,12 +966,14 @@ mod tests {
 
     #[test]
     fn support_window() {
-        assert!(version_supported("0.11.0", "0.11.2"));
-        assert!(version_supported("0.10.4", "0.11.0"));
-        assert!(!version_supported("0.9.0", "0.11.0"));
-        assert!(!version_supported("0.12.0", "0.11.0"));
-        assert!(!version_supported("1.11.0", "0.11.0"));
-        assert!(!version_supported("garbage", "0.11.0"));
+        use RunnerRelease as R;
+        assert_eq!(R::next_to("0.11.2", "0.11.2"), R::Current);
+        assert_eq!(R::next_to("0.11.3", "0.11.2"), R::Current);
+        assert_eq!(R::next_to("0.11.0", "0.11.2"), R::Older);
+        assert_eq!(R::next_to("0.10.4", "0.11.0"), R::Expiring);
+        for refused in ["0.9.0", "0.12.0", "1.11.0", "garbage"] {
+            assert_eq!(R::next_to(refused, "0.11.0"), R::Unsupported, "{refused}");
+        }
     }
 
     #[test]

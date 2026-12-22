@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use forgust_runner_protocol::job::{Job, JobId};
-use forgust_runner_protocol::message::{CacheUsage, ExecutorKind, FailureReason, Outcome, Phase, TransferReport};
+use forgust_runner_protocol::message::{CacheUsage, ExecutorKind, FailureReason, HostUsage, JobLimits, Outcome, Phase, TransferReport};
 use tokio::sync::{mpsc, watch};
 
 /// How a job ended.
@@ -54,8 +54,16 @@ pub trait Executor: Send + Sync + 'static {
     fn stop_grace(&self) -> Duration {
         Duration::from_secs(30)
     }
+    /// The most each job may use.
+    fn limits(&self) -> JobLimits {
+        JobLimits::default()
+    }
     /// The caches it keeps on this host, if any (Admin > Runners).
     fn cache_usage(&self) -> Option<CacheUsage> {
+        None
+    }
+    /// The machine its jobs run on, when it's known.
+    fn host_usage(&self) -> Option<HostUsage> {
         None
     }
     /// The server recorded `job`'s end: its pipeline has moved on.

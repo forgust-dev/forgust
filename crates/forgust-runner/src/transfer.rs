@@ -25,7 +25,9 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use forgust_runner_protocol::job::{Artifacts, Cache, JobId, Step, StepKind};
-use forgust_runner_protocol::message::{CacheUsage, TransferKind, TransferOutcome, TransferReport};
+use forgust_runner_protocol::message::{
+    CachePart, CacheParts, CacheUsage, MAX_CACHE_PROJECTS, ProjectCaches, TransferKind, TransferOutcome, TransferReport,
+};
 use forgust_runner_protocol::paths::Selection;
 use forgust_runner_protocol::transfer::{
     CACHE_KEY_HEADER, CACHE_LOCAL_HEADER, JOB_TOKEN_HEADER, MAX_FALLBACK_KEYS, ResolveAction, ResolvedAction, UploadRequest, UploadTicket,
@@ -177,7 +179,7 @@ impl Transfers {
 
     /// This host's caches, as of the last eviction.
     pub fn usage(&self) -> CacheUsage {
-        *self.cache.usage.lock().unwrap_or_else(|e| e.into_inner())
+        self.cache.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// A file to spool into, removed when dropped.
@@ -997,6 +999,17 @@ const IN_USE: Duration = Duration::from_secs(600);
 /// Caches on this host: `<dir>/<project>/<key>.tar.zst`, used ones touched;
 /// with the functions and actions kept under `<dir>/.functions` and
 /// `<dir>/.actions`, which share their size and age limits.
+/// What [`LocalCache`] keeps in one file or folder.
+#[derive(Clone, Copy)]
+enum Kept {
+    /// A project's jobs'.
+    Cache {
+        project: i64,
+    },
+    Function,
+    Action,
+}
+
 struct LocalCache {
     dir: PathBuf,
     max_bytes: u64,
@@ -1087,17 +1100,22 @@ impl LocalCache {
     /// eviction drops it), and so do functions and actions used in the last
     /// [`IN_USE`].
     fn evict(&self, keep: Option<&Path>) {
-        // (last use, bytes, path, a function's or action's folder)
-        let mut all: Vec<(SystemTime, u64, PathBuf, bool)> = Vec::new();
+        // (last use, bytes, path, what it is)
+        let mut all: Vec<(SystemTime, u64, PathBuf, Kept)> = Vec::new();
         let Ok(projects) = std::fs::read_dir(&self.dir) else { return };
         for p in projects.flatten() {
             let name = p.file_name().to_string_lossy().into_owned();
-            if [crate::functions::FUNCTIONS, crate::functions::ACTIONS].contains(&name.as_str()) {
+            let folders = match name.as_str() {
+                crate::functions::FUNCTIONS => Some(Kept::Function),
+                crate::functions::ACTIONS => Some(Kept::Action),
+                _ => None,
+            };
+            if let Some(what) = folders {
                 let Ok(kept) = std::fs::read_dir(p.path()) else { continue };
                 // what's still unpacking has no marker yet: not counted
                 all.extend(kept.flatten().filter_map(|d| {
                     let (used, size) = crate::functions::kept(&d.path())?;
-                    Some((used, size, d.path(), true))
+                    Some((used, size, d.path(), what))
                 }));
                 continue;
             }
@@ -1105,16 +1123,19 @@ impl LocalCache {
                 continue;
             }
             let Ok(files) = std::fs::read_dir(p.path()) else { continue };
+            let project = name.parse().unwrap_or_default();
             for f in files.flatten() {
                 if let Ok(m) = f.metadata() {
-                    all.push((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), f.path(), false));
+                    all.push((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), f.path(), Kept::Cache { project }));
                 }
             }
         }
         all.sort_by_key(|f| std::cmp::Reverse(f.0));
         let now = SystemTime::now();
         let (mut seen, mut left) = (0u64, CacheUsage { max_bytes: self.max_bytes, ..CacheUsage::default() });
-        for (at, size, path, folder) in all {
+        let (mut parts, mut projects) = (CacheParts::default(), std::collections::HashMap::<i64, CachePart>::new());
+        for (at, size, path, what) in all {
+            let folder = !matches!(what, Kept::Cache { .. });
             let unused = now.duration_since(at).unwrap_or_default();
             let old = unused > self.max_age;
             seen += size;
@@ -1123,7 +1144,7 @@ impl LocalCache {
                 let removed = if folder { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
                 if removed.is_ok() {
                     self.sums.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
-                    if folder && path.parent().and_then(Path::file_name).is_some_and(|n| n == crate::functions::ACTIONS) {
+                    if matches!(what, Kept::Action) {
                         self.actions_removed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                     continue;
@@ -1131,7 +1152,20 @@ impl LocalCache {
             }
             left.bytes += size;
             left.entries += 1;
+            match what {
+                Kept::Function => parts.functions.add(size),
+                Kept::Action => parts.actions.add(size),
+                Kept::Cache { project } => {
+                    parts.jobs.add(size);
+                    projects.entry(project).or_default().add(size);
+                }
+            }
         }
+        left.parts = Some(parts);
+        left.projects =
+            projects.into_iter().map(|(project_id, p)| ProjectCaches { project_id, bytes: p.bytes, entries: p.entries }).collect();
+        left.projects.sort_by_key(|p| (std::cmp::Reverse(p.bytes), p.project_id));
+        left.projects.truncate(MAX_CACHE_PROJECTS);
         *self.usage.lock().unwrap_or_else(|e| e.into_inner()) = left;
     }
 }
@@ -1304,7 +1338,16 @@ mod tests {
         cache.evict(None);
         assert!(cache.hit(7, "new").is_some());
         assert!(cache.hit(7, "old").is_none(), "12 bytes is past 10: the least recently used goes");
-        assert_eq!(*cache.usage.lock().unwrap(), CacheUsage { bytes: 6, entries: 1, max_bytes: 10 });
+        let own = CachePart { bytes: 6, entries: 1 };
+        let usage = CacheUsage {
+            bytes: 6,
+            entries: 1,
+            max_bytes: 10,
+            parts: Some(CacheParts { jobs: own, ..CacheParts::default() }),
+            mirrors: None,
+            projects: vec![ProjectCaches { project_id: 7, bytes: 6, entries: 1 }],
+        };
+        assert_eq!(*cache.usage.lock().unwrap(), usage);
         // one past the size on its own stays while its job sends it
         let f = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         std::fs::write(f.path(), "x".repeat(20)).unwrap();
@@ -1377,7 +1420,11 @@ mod tests {
         cache.evict(None);
         assert!(busy_action.exists() && c.exists() && unpacking.exists());
         assert!(!function.exists() && !old_action.exists());
-        assert_eq!(*cache.usage.lock().unwrap(), CacheUsage { bytes: 80, entries: 2, max_bytes: 100 });
+        let usage = cache.usage.lock().unwrap().clone();
+        assert_eq!((usage.bytes, usage.entries, usage.max_bytes), (80, 2, 100));
+        let part = |bytes, entries| CachePart { bytes, entries };
+        assert_eq!(usage.parts, Some(CacheParts { jobs: part(30, 1), functions: part(0, 0), actions: part(50, 1) }));
+        assert_eq!(usage.projects, [ProjectCaches { project_id: 7, bytes: 30, entries: 1 }], "actions are no project's");
 
         // used moments ago, an action stays even past the size (a job may be
         // sending it); a cache doesn't

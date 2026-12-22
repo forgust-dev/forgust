@@ -56,6 +56,12 @@ fn checkouts(steps: &mut [forgust_runner_protocol::job::Step]) -> impl Iterator<
     })
 }
 
+/// What the step `id` of a job of this spec is called.
+pub fn step_name<'a>(spec: &'a serde_json::Value, id: &str) -> Option<&'a str> {
+    let steps = spec.get(SPEC_KEY)?.get("steps")?.as_array()?;
+    steps.iter().find(|s| s.get("id").and_then(|i| i.as_str()) == Some(id))?.get("name")?.as_str()
+}
+
 /// One field of a build's planned job, read without the rest (job lists
 /// read a few fields of every job).
 pub fn planned_field<'a>(b: &'a Build, field: &str) -> Option<&'a serde_json::Value> {

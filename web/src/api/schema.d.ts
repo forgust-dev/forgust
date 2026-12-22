@@ -5271,6 +5271,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runners/{id}/running_jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The jobs running on a runner now, the oldest first (who may manage it). */
+        get: operations["runner_running_jobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/search": {
         parameters: {
             query?: never;
@@ -8253,6 +8270,7 @@ export interface components {
         ExecutorSlots: {
             /** @description `docker`, `micro_vm`, `kubernetes` or `host`. */
             kind: string;
+            limits?: components["schemas"]["JobLimits"] | null;
             /** Format: int64 */
             slots_free: number;
             /** Format: int64 */
@@ -8601,6 +8619,46 @@ export interface components {
              * @description Past this, the least recently used go.
              */
             max_bytes: number;
+            mirrors?: components["schemas"]["HostMirrors"] | null;
+            parts?: components["schemas"]["HostCacheParts"] | null;
+            /**
+             * @description The projects whose jobs' caches are the biggest, that one first (none
+             *     for who can't manage the runner).
+             */
+            projects: components["schemas"]["HostProjectCaches"][];
+        };
+        HostCachePart: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            entries: number;
+        };
+        HostCacheParts: {
+            actions: components["schemas"]["HostCachePart"];
+            functions: components["schemas"]["HostCachePart"];
+            /** @description The caches jobs restore and save. */
+            jobs: components["schemas"]["HostCachePart"];
+        };
+        HostMirrors: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            entries: number;
+            /** Format: int64 */
+            max_bytes: number;
+        };
+        HostProjectCaches: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            entries: number;
+            /** Format: int64 */
+            project_id: number;
+            /**
+             * @description `group/project`, on the runner's own page; missing for a project that
+             *     is gone, or that the viewer can't see.
+             */
+            project_path?: string | null;
         };
         HostRule: {
             /** Format: date-time */
@@ -9128,6 +9186,18 @@ export interface components {
             name: string;
             url?: string | null;
         };
+        JobLimits: {
+            /**
+             * Format: int64
+             * @description Thousandths of a CPU; missing: no limit.
+             */
+            cpu_millis?: number | null;
+            /**
+             * Format: int64
+             * @description Missing: no limit.
+             */
+            memory_bytes?: number | null;
+        };
         /** @description A job, by name, over the period. */
         JobStats: {
             /**
@@ -9309,9 +9379,42 @@ export interface components {
             token?: string;
             url: string;
         };
+        MachineDisk: {
+            /** Format: int64 */
+            free_bytes: number;
+            /** @description `jobs` (images, containers and volumes, or the jobs' directories), `caches`. */
+            holds: string[];
+            /** Format: int64 */
+            total_bytes: number;
+        };
         MachineDto: components["schemas"]["RunnerMachine"] & {
             /** @description Connected now. */
             connected: boolean;
+            /** @description How its runner's release stands next to the server's. */
+            release: components["schemas"]["RunnerRelease"];
+        };
+        /**
+         * @description The machine a Forgust runner's jobs run on and how much of it is used, by
+         *     whatever runs there, as its last heartbeat said.
+         */
+        MachineResources: {
+            /**
+             * Format: int32
+             * @description Of all its CPUs together, over the last seconds; missing until
+             *     measured, or for a container engine on another machine.
+             */
+            cpu_percent?: number | null;
+            /** Format: int32 */
+            cpus: number;
+            /** @description The disks the runner and its jobs write to, each once. */
+            disks: components["schemas"]["MachineDisk"][];
+            /** Format: int64 */
+            memory_bytes: number;
+            /**
+             * Format: int64
+             * @description Missing for a container engine on another machine.
+             */
+            memory_used_bytes?: number | null;
         };
         /** @description A main part: a block of code, with the blocks folded into it. */
         MainPart: {
@@ -11587,9 +11690,21 @@ export interface components {
             /** @description The name in its config (the host's by default). */
             name: string;
             platform: string;
+            resources?: components["schemas"]["MachineResources"] | null;
             /** Format: int64 */
             runner_id: number;
             version: string;
+        };
+        /**
+         * @description How a runner's release stands next to this server's.
+         * @enum {string}
+         */
+        RunnerRelease: "current" | "older" | "expiring" | "unsupported";
+        /** @description A job running on a runner, and where it is. */
+        RunningJobDto: components["schemas"]["RunnerJob"] & {
+            phase?: components["schemas"]["PhaseDto"] | null;
+            /** @description What the phase's step is called. */
+            step_name?: string | null;
         };
         /** @description A product the code runs with, from its compose files. */
         RunsWith: {
@@ -20603,6 +20718,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NewRunnerToken"];
+                };
+            };
+        };
+    };
+    runner_running_jobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunningJobDto"][];
                 };
             };
         };

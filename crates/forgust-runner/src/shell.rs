@@ -26,7 +26,7 @@ use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use forgust_runner_protocol::agent::{self, AgentJob, ContainerRun, ToAgent};
 use forgust_runner_protocol::job::Job;
-use forgust_runner_protocol::message::{ExecutorKind, FailureReason};
+use forgust_runner_protocol::message::{CacheUsage, DiskUse, ExecutorKind, FailureReason, HostUsage};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use tokio::sync::mpsc;
@@ -86,6 +86,7 @@ impl ShellExecutor {
         let dir = cfg.shell.dir.clone().unwrap_or_else(|| PathBuf::from("builds"));
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         crate::remove_in_background(leftovers(&dir)?);
+        shared.host.add(DiskUse::Jobs, dir.clone());
         let agent = match &cfg.shell.agent {
             Some(p) => p.clone(),
             None => std::env::current_exe().context("finding this binary")?.with_file_name("forgust-runner-agent"),
@@ -112,8 +113,12 @@ impl Executor for ShellExecutor {
         CANCEL_GRACE + Duration::from_secs(15)
     }
 
-    fn cache_usage(&self) -> Option<forgust_runner_protocol::message::CacheUsage> {
-        Some(self.inner.shared.transfers.usage())
+    fn cache_usage(&self) -> Option<CacheUsage> {
+        Some(self.inner.shared.cache_usage())
+    }
+
+    fn host_usage(&self) -> Option<HostUsage> {
+        self.inner.shared.host.usage()
     }
 
     fn run(&self, job: Job, log: Log, cancel: Cancel) -> Pin<Box<dyn Future<Output = JobResult> + Send>> {

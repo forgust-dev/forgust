@@ -118,6 +118,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Reusable functions (`func.yml`) from the repository or a registry, pinned to their digest
 - GitHub composite, JavaScript and Docker actions (`uses: owner/repo@ref`, `docker://image`) from GitHub, a mirror on the instance or any forge, pinned to a commit or digest; JavaScript ones run on a Node the runner ships, Docker ones beside the job, built by the runner from their Dockerfile
 - Jobs start in containers the runner started ahead for their image, and check out from its mirror of the repository
+- A runner's page shows its machine's processors, memory and disks, what its caches are and whose, the step of each job it runs, and what to look at (a disk nearly full, an old release)
 - Jobs without an image run on the machine itself, where there is no Docker: one command makes it a runner
 - Live logs, artifacts, caches, test and coverage reports
 - Where the time went: a job's, step by step, and a pipeline's jobs on one clock

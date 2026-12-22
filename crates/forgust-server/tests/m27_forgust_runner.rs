@@ -60,7 +60,7 @@ async fn register_then_connect(pool: sqlx::PgPool) {
     // no executor yet (`run` without one): advertised with no free slot
     assert_eq!(
         m["executors"],
-        json!([{ "kind": "docker", "slots_total": RunnerConfig::load(&cfg_path).unwrap().docker.slots, "slots_free": 0 }])
+        json!([{ "kind": "docker", "slots_total": RunnerConfig::load(&cfg_path).unwrap().docker.slots, "slots_free": 0, "limits": null }])
     );
 
     stop.send(()).unwrap();
@@ -231,6 +231,116 @@ jobs:
     steps: [{ run: sleep forever }]
 "#;
 
+/// What the runner page says of a machine: what its runner sends, each project of its caches
+/// named only to who manages the runner and may see the project.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_machine_and_its_caches(pool: sqlx::PgPool) {
+    use forgust_runner_protocol::message::{
+        CachePart, CacheParts, CacheUsage, DiskUsage, DiskUse, ExecutorKind, HostUsage, JobLimits, MirrorsUsage, ProjectCaches,
+    };
+
+    /// An executor that only says what it has.
+    struct Machine(CacheUsage, HostUsage);
+    impl forgust_runner::executor::Executor for Machine {
+        fn kind(&self) -> ExecutorKind {
+            ExecutorKind::Docker
+        }
+        fn slots(&self) -> u32 {
+            4
+        }
+        fn limits(&self) -> JobLimits {
+            JobLimits { cpu_millis: Some(1500), memory_bytes: Some(4 << 30) }
+        }
+        fn cache_usage(&self) -> Option<CacheUsage> {
+            Some(self.0.clone())
+        }
+        fn host_usage(&self) -> Option<HostUsage> {
+            Some(self.1.clone())
+        }
+        fn run(
+            &self,
+            _: forgust_runner_protocol::job::Job,
+            _: forgust_runner::executor::Log,
+            _: forgust_runner::executor::Cancel,
+        ) -> std::pin::Pin<Box<dyn Future<Output = forgust_runner::executor::JobResult> + Send>> {
+            unreachable!("no job is sent to it")
+        }
+    }
+
+    let srv = TestServer::start_with(pool, |c| c.ci.runner_heartbeat_secs = 1).await;
+    let (admin, owner, bob) = (srv.user("root", true).await, srv.user("alice", false).await, srv.user("bob", false).await);
+    let mut ids = vec![];
+    for (who, name) in [(&owner, "app"), (&bob, "secret")] {
+        ids.push(who.ok_post("/api/v1/projects", json!({ "name": name })).await["id"].as_i64().unwrap());
+    }
+    let (mine, hidden, gone) = (ids[0], ids[1], 987_654);
+    let caches = |project_id, bytes| ProjectCaches { project_id, bytes, entries: 1 };
+    let machine = || {
+        let usage = CacheUsage {
+            bytes: 60,
+            entries: 4,
+            max_bytes: 100,
+            parts: Some(CacheParts {
+                jobs: CachePart { bytes: 50, entries: 3 },
+                actions: CachePart { bytes: 10, entries: 1 },
+                ..CacheParts::default()
+            }),
+            mirrors: Some(MirrorsUsage { bytes: 7, entries: 1, max_bytes: 70 }),
+            projects: vec![caches(mine, 30), caches(hidden, 15), caches(gone, 5)],
+        };
+        let host = HostUsage {
+            cpus: 8,
+            cpu_percent: Some(12),
+            memory_bytes: 16 << 30,
+            memory_used_bytes: Some(4 << 30),
+            disks: vec![DiskUsage { holds: vec![DiskUse::Jobs, DiskUse::Caches], total_bytes: 1000, free_bytes: 250 }],
+        };
+        std::sync::Arc::new(Machine(usage, host))
+    };
+
+    // an instance runner, and one of alice's project, whose runner says it kept bob's caches too
+    let instance = admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await;
+    let own = owner.ok_post(&format!("/api/v1/projects/{mine}/runners"), json!({ "description": "own" })).await;
+    let mut dirs = vec![];
+    for r in [&instance, &own] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        forgust_runner::register::register(&path, &srv.base, r["token"].as_str().unwrap(), None).await.unwrap();
+        tokio::spawn(forgust_runner::connection::run_with(RunnerConfig::load(&path).unwrap(), Some(machine()), std::future::pending()));
+        dirs.push(dir);
+    }
+    let page = async |who: &Client, r: &serde_json::Value| {
+        let one = format!("/api/v1/runners/{}", r["id"]);
+        eventually("the runner's caches", Duration::from_secs(10), || async {
+            Some(who.ok_get(&one).await).filter(|r| !r["machine"]["cache"].is_null())
+        })
+        .await["machine"]
+            .clone()
+    };
+    let named = |m: &serde_json::Value| -> Vec<(i64, Option<String>)> {
+        let of = |p: &serde_json::Value| (p["project_id"].as_i64().unwrap(), p["project_path"].as_str().map(str::to_owned));
+        m["cache"]["projects"].as_array().unwrap().iter().map(of).collect()
+    };
+
+    let m = page(&admin, &instance).await;
+    assert_eq!(m["resources"], serde_json::to_value(&machine().1).unwrap());
+    assert_eq!(m["executors"][0]["limits"], json!({ "cpu_millis": 1500, "memory_bytes": 4u64 << 30 }));
+    assert_eq!(m["release"], "current");
+    assert_eq!(m["cache"]["parts"], serde_json::to_value(machine().0.parts).unwrap());
+    assert_eq!(m["cache"]["mirrors"], serde_json::to_value(machine().0.mirrors).unwrap());
+    let all = [(mine, Some("alice/app".to_owned())), (hidden, Some("bob/secret".to_owned())), (gone, None)];
+    assert_eq!(named(&m), all, "{m}");
+    // its runner can't make the server tell alice what bob's project is called
+    let m = page(&owner, &own).await;
+    assert_eq!(named(&m), [(mine, Some("alice/app".to_owned())), (hidden, None), (gone, None)], "{m}");
+
+    // the instance's in a project's list: its machine, not for which projects it works
+    let list = owner.ok_get(&format!("/api/v1/projects/{mine}/runners")).await;
+    let shared = list.as_array().unwrap().iter().find(|r| r["id"] == instance["id"]).unwrap();
+    assert_eq!(shared["can_manage"], false);
+    assert_eq!((shared["machine"]["cache"]["bytes"].as_i64(), named(&shared["machine"])), (Some(60), vec![]), "{shared}");
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn runs_workflow_jobs(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
@@ -306,10 +416,21 @@ async fn runs_workflow_jobs(pool: sqlx::PgPool) {
     );
     let older = owner.ok_get(&format!("/api/v1/runners/{runner_id}/jobs?before={}", jobs[1]["id"])).await;
     assert_eq!(older.as_array().unwrap().len(), 1, "{older}");
+    // what it runs now, and where that is
+    let now = eventually("the running job's step", Duration::from_secs(10), || async {
+        let running = owner.ok_get(&format!("/api/v1/runners/{runner_id}/running_jobs")).await;
+        assert_eq!(running.as_array().unwrap().len(), 1, "{running}");
+        Some(running[0].clone()).filter(|j| j["phase"]["kind"] == "step")
+    })
+    .await;
+    assert_eq!((now["id"].as_i64(), now["project_path"].as_str()), (Some(wait.id), Some("alice/app")), "{now}");
+    assert_eq!(now["step_name"], "Run sleep forever", "{now}");
     // someone who can't manage the runner doesn't see them
     let bob = srv.user("bob", false).await;
-    let (status, _) = bob.get(&format!("/api/v1/runners/{runner_id}/jobs")).await;
-    assert_eq!(status, 404);
+    for list in ["jobs", "running_jobs"] {
+        let (status, _) = bob.get(&format!("/api/v1/runners/{runner_id}/{list}")).await;
+        assert_eq!(status, 404, "{list}");
+    }
 
     // what the runner received
     {

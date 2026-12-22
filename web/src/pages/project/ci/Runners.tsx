@@ -2,11 +2,12 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Lock, Pencil, Plus, Server, Trash2, TriangleAlert } from "lucide-react";
-import { api, bytes, timeAgo, type S } from "../../../api/client";
+import { api, bytes, plural, timeAgo, type S } from "../../../api/client";
 import { AS_TYPED, Commands, Section, ErrorBox, Field, FieldGroup, Q, StateBadge, levelName } from "../../../components/ui";
 import { Choices } from "../../../components/controls";
 import { EmptyRow } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
+import { careInShort } from "./runnerCare";
 import { useToast } from "../../../shell/toast";
 import { useConfirm } from "../../../shell/dialog";
 
@@ -44,21 +45,24 @@ export function slotsOf(m: S["MachineDto"]) {
   return { used: total - free, total, kinds: ex.map((e) => e.kind).join(", ") };
 }
 
-/** A runner's machine, on a line. */
 /** A runner's page: in the admin area's frame from its list, else on its own. */
 const runnerPath = (from: string, id: number) => (/^\/admin(\/|$)/.test(from) ? `/admin/runners/${id}` : `/-/runners/${id}`);
 
-export function MachineLine({ m }: { m: S["MachineDto"] }) {
+export const cores = (n: number) => plural(n, "core");
+
+/** A runner's machine, on a line; `brief` where its size and its caches are shown apart. */
+export function MachineLine({ m, brief }: { m: S["MachineDto"]; brief?: boolean }) {
   const slots = slotsOf(m);
   return (
     <>
       {m.name || m.ip_address || "machine"} · {m.version || "?"} {m.platform && `· ${m.platform}/${m.architecture}`}
+      {!brief && m.resources && ` · ${cores(m.resources.cpus)}, ${bytes(m.resources.memory_bytes)}`}
       {m.connected ? (
         <>
           {" "}
           · connected{m.connected_at && ` ${timeAgo(m.connected_at)}`}
           {slots && ` · ${slots.kinds} ${slots.used}/${slots.total} slots busy`}
-          {m.cache && ` · caches ${bytes(m.cache.bytes)} of ${bytes(m.cache.max_bytes)}`}
+          {!brief && m.cache && ` · caches ${bytes(m.cache.bytes)} of ${bytes(m.cache.max_bytes)}`}
         </>
       ) : (
         <> · disconnected{m.disconnected_at ? ` ${timeAgo(m.disconnected_at)}` : `, seen ${timeAgo(m.contacted_at)}`}</>
@@ -589,6 +593,13 @@ export function RunnersPanel({
                           <MachineLine m={r.machine} />
                         </span>
                       )}
+                      {/* for who can do something about it; its page says more */}
+                      {r.can_manage &&
+                        careInShort(r).map((c) => (
+                          <span key={c.short} className="small warn-text" title={c.long}>
+                            <TriangleAlert size={12} aria-hidden /> {c.short}
+                          </span>
+                        ))}
                     </div>
                     {r.can_manage && (
                       <div className="row">

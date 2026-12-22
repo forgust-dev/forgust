@@ -51,7 +51,7 @@ use bollard::query_parameters::{
 };
 use forgust_runner_protocol::agent::{self, AgentJob, ContainerImage, ContainerRun, ToAgent};
 use forgust_runner_protocol::job::{HealthCheck, Image, Job, JobId, Service, StepKind};
-use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Phase};
+use forgust_runner_protocol::message::{CacheUsage, DiskUse, ExecutorKind, FailureReason, HostUsage, JobLimits, Phase};
 use futures::{StreamExt, TryFutureExt};
 use tracing::{debug, info, warn};
 
@@ -93,8 +93,16 @@ pub struct DockerExecutor {
     inner: Arc<Inner>,
 }
 
+/// The machine the engine runs its jobs on.
+enum EngineHost {
+    Here,
+    /// Reached over TCP: its size alone, when the engine says it.
+    Remote(Option<HostUsage>),
+}
+
 struct Inner {
     docker: Docker,
+    host: EngineHost,
     /// The engine can turn off traffic between a network's containers
     /// (Docker; not Podman), so jobs without services can share one.
     isolates: bool,
@@ -235,8 +243,10 @@ impl DockerExecutor {
             Some(n) => info!(version = %n.version, dir = %n.dir.display(), "Node for JavaScript actions"),
             None => warn!("no Node for JavaScript actions (`node_dir`): jobs that use one fail"),
         }
+        let host = engine_host(&docker, d.host.as_deref(), &shared).await;
         let inner = Inner {
             docker,
+            host,
             isolates: !podman,
             shared_net: Default::default(),
             cfg: d.clone(),
@@ -265,6 +275,31 @@ impl DockerExecutor {
         }
         Ok(Self { inner })
     }
+}
+
+/// Where the engine's jobs run. On this machine: the disk they fill is
+/// watched from now on.
+async fn engine_host(docker: &Docker, address: Option<&str>, shared: &Shared) -> EngineHost {
+    let info = docker
+        .info()
+        .await
+        .inspect_err(|e| warn!(error = %e, "the engine doesn't describe its machine: the runner page won't say how full its disk is"))
+        .ok();
+    // over TCP it may be on any machine, one just like this one included
+    if address.is_some_and(|a| !a.starts_with("unix://")) {
+        return EngineHost::Remote(info.and_then(|i| {
+            let (cpus, memory_bytes) = (u32::try_from(i.ncpu?).ok()?, u64::try_from(i.mem_total?).ok()?);
+            Some(HostUsage { cpus, memory_bytes, ..HostUsage::default() })
+        }));
+    }
+    let Some(info) = info else { return EngineHost::Here };
+    // in a container the engine's folder isn't there, but the container's own
+    // files are in it
+    let root = info.docker_root_dir.map(PathBuf::from).filter(|r| r.is_dir());
+    if let Some(folder) = root.or_else(|| crate::host::in_container().then(|| "/".into())) {
+        shared.host.add(DiskUse::Jobs, folder);
+    }
+    EngineHost::Here
 }
 
 /// Every [`WARM_SWEEP`], while the executor lives: warm containers no
@@ -347,8 +382,22 @@ impl Executor for DockerExecutor {
         CANCEL_GRACE + Duration::from_secs(15)
     }
 
-    fn cache_usage(&self) -> Option<forgust_runner_protocol::message::CacheUsage> {
-        Some(self.inner.shared.transfers.usage())
+    fn cache_usage(&self) -> Option<CacheUsage> {
+        Some(self.inner.shared.cache_usage())
+    }
+
+    fn limits(&self) -> JobLimits {
+        JobLimits {
+            cpu_millis: self.inner.nano_cpus.and_then(|n| u32::try_from(n / 1_000_000).ok()),
+            memory_bytes: self.inner.memory.and_then(|m| u64::try_from(m).ok()),
+        }
+    }
+
+    fn host_usage(&self) -> Option<HostUsage> {
+        match &self.inner.host {
+            EngineHost::Here => self.inner.shared.host.usage(),
+            EngineHost::Remote(size) => size.clone(),
+        }
     }
 
     fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
