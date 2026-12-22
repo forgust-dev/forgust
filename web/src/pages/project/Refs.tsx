@@ -163,6 +163,7 @@ export function Branches({ ctx }: { ctx: Ctx }) {
                       </Link>
                     )}
                   </span>
+                  <span className="ref-acts">
                   <span className="ref-request">
                     {b.merge_request ? (
                       <Link className="ref-request-link" to={`${ctx.web}/-/merge_requests/${b.merge_request.iid}`} title={b.merge_request.title}>
@@ -192,6 +193,7 @@ export function Branches({ ctx }: { ctx: Ctx }) {
                         <Trash2 size={15} />
                       </button>
                     )}
+                  </span>
                   </span>
                   </span>
                 </div>
@@ -324,6 +326,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                   </div>
                   <span className="ref-cells">
                   <Tip ctx={ctx} c={t.commit} />
+                  <span className="ref-acts">
                   <span className="ref-release">
                     {!t.release && ctx.p.can_push && (
                       <Link className="btn small" to={`${ctx.web}/-/releases/new?tag=${encodeURIComponent(t.name)}`} aria-label="Create release" title="Create a release on this tag">
@@ -345,6 +348,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                         <Trash2 size={15} />
                       </button>
                     )}
+                  </span>
                   </span>
                   </span>
                 </div>

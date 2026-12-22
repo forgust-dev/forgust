@@ -9042,6 +9042,11 @@ a.row-title:hover,
 .ref-cells {
   display: contents;
 }
+/* what acts on a branch or tag (its merge request or release, archives, Compare, Delete): cells
+   of their own here, one group at the row's end on a phone */
+.ref-acts {
+  display: contents;
+}
 .ref-slot {
   display: inline-flex;
   flex: none;
@@ -9068,9 +9073,22 @@ a.row-title:hover,
   .ref-cells {
     display: flex;
     flex-basis: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding-left: 28px;
+  }
+  /* no column to keep: an empty cell takes no room */
+  .ref-cells > :empty:not(.ref-slot),
+  .ref-acts > :empty:not(.ref-slot) {
+    display: none;
+  }
+  /* what acts on the row ends it, together, under the rest where long words take its room */
+  .ref-acts {
+    display: inline-flex;
     align-items: center;
     gap: 10px;
-    padding-left: 28px;
+    margin-left: auto;
   }
   .ref-release,
   .ref-request {
@@ -9079,6 +9097,13 @@ a.row-title:hover,
   .ref-distance {
     width: auto;
     text-align: left;
+  }
+}
+@media (max-width: 600px) {
+  /* Compare is left out where the narrow leave things out (.hide-narrow, which .ref-slot's display
+     overrode): the row's Merge request and Delete keep their room */
+  .ref-slot.hide-narrow {
+    display: none;
   }
 }
 .row-title .pill {
