@@ -900,6 +900,7 @@ pub async fn events(
     // removed from a project stops hearing about it
     let me = v.direct_user().map(|u| u.id);
     let checked = std::sync::Arc::new(tokio::sync::Mutex::new((allowed, std::time::Instant::now())));
+    let stopping = state.stopping.clone();
     let stream = futures::StreamExt::filter_map(BroadcastStream::new(state.events.subscribe()), move |ev| {
         let (state, v, checked) = (state.clone(), v.clone(), checked.clone());
         async move {
@@ -930,7 +931,10 @@ pub async fn events(
             Some(Ok(SseEvent::default().json_data(&ev).unwrap_or_default()))
         }
     });
-    let stream = futures::StreamExt::take_until(stream, tokio::time::sleep(EVENTS_LIFETIME));
+    // or until the server stops: the tab then asks again, and finds it back or another one
+    let stream = futures::StreamExt::take_until(stream, async move {
+        let _ = tokio::time::timeout(EVENTS_LIFETIME, stopping.cancelled()).await;
+    });
     Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))))
 }
 

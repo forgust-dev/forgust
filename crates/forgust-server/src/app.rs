@@ -182,6 +182,7 @@ pub async fn build_state(
         anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute.max(1), Duration::from_secs(60)),
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
         forgust_runners: Default::default(),
+        stopping: Default::default(),
         cfg,
     })))
 }
@@ -381,6 +382,7 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
     prepare_setup(&state).await?;
     let addr = listener.local_addr()?;
     tracing::info!(%addr, url = %state.cfg.server.external_url, "HTTP listening");
+    let stopping = state.stopping.clone();
     let app = router(state);
     // small answers in a row (to a runner, or of a page's requests) don't wait
     // for the acknowledgement of the one before
@@ -390,11 +392,12 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
         }
     });
     let http = tokio::spawn(async move {
-        let shutdown = async {
+        let shutdown = async move {
             let ctrl_c = tokio::signal::ctrl_c();
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
-            tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {} }
+            tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {}, _ = stopping.cancelled() => {} }
             tracing::info!("shutting down");
+            stopping.cancel();
         };
         if let Err(e) =
             axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(shutdown).await

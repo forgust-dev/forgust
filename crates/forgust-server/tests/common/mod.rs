@@ -23,6 +23,8 @@ pub struct TestServer {
     pub base: String,
     pub ssh_port: u16,
     pub tmp: tempfile::TempDir,
+    /// The HTTP server: ends once `state.stopping` is canceled and its answers are over.
+    pub http: tokio::task::JoinHandle<()>,
 }
 
 fn free_port() -> u16 {
@@ -66,7 +68,7 @@ impl TestServer {
             match app::start(state.clone()).await {
                 Ok(running) => {
                     let ssh_port = running.ssh_addr.map(|a| a.port()).unwrap_or(0);
-                    return TestServer { base: format!("http://{}", running.addr), state, ssh_port, tmp };
+                    return TestServer { base: format!("http://{}", running.addr), state, ssh_port, tmp, http: running.http };
                 }
                 Err(e) if attempt < 5 && format!("{e:#}").contains("in use") => continue,
                 Err(e) => panic!("test server did not start: {e:#}"),
