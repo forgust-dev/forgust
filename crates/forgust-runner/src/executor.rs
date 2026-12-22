@@ -42,9 +42,11 @@ pub trait Executor: Send + Sync + 'static {
     /// How many jobs it runs at once.
     fn slots(&self) -> u32;
     /// Run `job` to its end, its environment removed. Stop soon after
-    /// `cancel` fires, and return [`JobResult::canceled`] then. The job holds
-    /// its slot until this resolves; its result may go out before, with
-    /// [`Log::finished`], while what it left behind is being removed.
+    /// `cancel` fires, and return [`JobResult::canceled`] then. Its result may
+    /// go out before this resolves, with [`Log::finished`], and its slot be
+    /// free, with [`Log::slot_free`], while what it left behind is being
+    /// removed; the runner doesn't stop, nor takes the same job again, until
+    /// this resolves.
     fn run(&self, job: Job, log: Log, cancel: Cancel) -> Pin<Box<dyn Future<Output = JobResult> + Send>>;
     /// How long a canceled job may take to stop and clean up after itself:
     /// a stopping runner waits this long for its jobs.
@@ -75,7 +77,10 @@ pub(crate) enum JobEvent {
     Pinned(JobId, String, String),
     /// The job's result, sent early by its executor ([`Log::finished`]).
     Done(JobId, JobResult),
-    /// The job's `run` resolved, with its result: its slot is free.
+    /// Nothing of the job runs any more, sent early by its executor
+    /// ([`Log::slot_free`]): another may run in its slot.
+    SlotFree(JobId),
+    /// The job's `run` resolved, with its result: nothing is left of it.
     Freed(JobId, JobResult),
 }
 
@@ -87,6 +92,7 @@ impl JobEvent {
             | JobEvent::Transfer(job, _)
             | JobEvent::Pinned(job, ..)
             | JobEvent::Done(job, _)
+            | JobEvent::SlotFree(job)
             | JobEvent::Freed(job, _) => *job,
         }
     }
@@ -115,6 +121,12 @@ impl Log {
     /// The job's result, to report before its environment is removed.
     pub fn finished(&self, result: JobResult) {
         let _ = self.tx.send(JobEvent::Done(self.job, result));
+    }
+
+    /// Nothing of the job runs any more (its processes, its services): its
+    /// slot may go to another while its files are removed and its caches sent.
+    pub fn slot_free(&self) {
+        let _ = self.tx.send(JobEvent::SlotFree(self.job));
     }
 
     /// Output of the job (its stdout).

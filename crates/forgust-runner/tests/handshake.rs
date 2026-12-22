@@ -273,6 +273,8 @@ async fn an_abandoned_job_holds_its_id_until_it_has_cleaned_up() {
 #[derive(Default)]
 struct SlowCleanup {
     release: Arc<tokio::sync::Notify>,
+    /// Gives the job's slot back before it cleans up.
+    slot_first: bool,
 }
 
 impl Executor for SlowCleanup {
@@ -285,9 +287,12 @@ impl Executor for SlowCleanup {
     }
 
     fn run(&self, _job: Job, log: Log, _cancel: Cancel) -> std::pin::Pin<Box<dyn Future<Output = JobResult> + Send>> {
-        let release = self.release.clone();
+        let (release, slot_first) = (self.release.clone(), self.slot_first);
         Box::pin(async move {
             log.finished(JobResult::success());
+            if slot_first {
+                log.slot_free();
+            }
             release.notified().await;
             JobResult::success()
         })
@@ -324,6 +329,48 @@ async fn a_job_reported_before_its_cleanup_holds_its_slot_and_id_until_then() {
     executor.release.notify_one();
     assert_eq!(free_slots(&mut ws).await, 2);
     send(&mut ws, &ServerMsg::Drain).await;
+    tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// The slot goes to another job while the first is cleaned up after, whose
+/// id is still taken; no more than a slot's worth each wait for that, and a
+/// drained runner stops once all are done.
+#[tokio::test]
+async fn a_slot_given_back_early_runs_another_job_during_the_cleanup() {
+    let s = setup().await;
+    let executor = Arc::new(SlowCleanup { slot_first: true, ..Default::default() });
+    let mut runner = tokio::spawn(forgust_runner::connection::run_with(s.cfg.clone(), Some(executor.clone()), std::future::pending()));
+
+    let mut ws = accept(&s).await;
+    send(&mut ws, &welcome()).await;
+    // two slots: a third job and a fourth run while the first are cleaned up after
+    for (id, free) in [(7, 2), (8, 2), (9, 1), (10, 0)] {
+        send(&mut ws, &ServerMsg::Assign { job: Box::new(job(id)) }).await;
+        assert_eq!(recv_next(&mut ws).await, RunnerMsg::Accept { job: JobId(id) });
+        let (mut reported, mut slots) = (false, None);
+        while !reported || slots != Some(free) {
+            match recv(&mut ws).await {
+                RunnerMsg::Capacity { executors } => slots = Some(executors[0].slots_free),
+                RunnerMsg::Finished(f) => reported = f.job == JobId(id),
+                other => panic!("{other:?}"),
+            }
+        }
+        send(&mut ws, &ServerMsg::Recorded { job: JobId(id) }).await;
+    }
+    for id in [7, 11] {
+        send(&mut ws, &ServerMsg::Assign { job: Box::new(job(id)) }).await;
+        assert!(matches!(recv_next(&mut ws).await, RunnerMsg::Reject { job, .. } if job == JobId(id)));
+    }
+    executor.release.notify_one();
+    assert_eq!(free_slots(&mut ws).await, 1);
+    // told again though as many are free: a rejected job may come back
+    executor.release.notify_one();
+    assert_eq!(free_slots(&mut ws).await, 2);
+    executor.release.notify_one();
+    assert_eq!(free_slots(&mut ws).await, 2);
+    send(&mut ws, &ServerMsg::Drain).await;
+    assert!(tokio::time::timeout(Duration::from_millis(300), &mut runner).await.is_err(), "one is still being cleaned up after");
+    executor.release.notify_waiters();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }
 

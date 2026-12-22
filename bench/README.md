@@ -110,7 +110,8 @@ each runner does around a job.
   API (about 1.6 GB/s): 9.2 s → 1.1 s for the warm `build` cache (630 MB, 155 MB
   compressed).
 - **Removing a job's container and workspace** (up to 2.7 s for a big workspace)
-  happens after its result is reported, its slot held until it is done. When the
+  happens after its result is reported; since these runs, its slot is free once its
+  containers are gone, not once its workspace is. When the
   database shares the disk with Docker, as here, the next job's claim can wait on
   that removal: a few warm `cache` and `build` pick-ups took 0.1–0.4 s.
 - **A cache stays on its runner** when no other runner could take the project's

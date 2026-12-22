@@ -129,6 +129,9 @@ impl Executor for ShellExecutor {
             if let Some(&sid) = session.get() {
                 let _ = tokio::task::spawn_blocking(move || kill_session(sid)).await;
             }
+            // nothing of it runs any more: removing its directory and sending
+            // its shared caches don't hold back the next job
+            log.slot_free();
             if let Err(e) = remove(dir.clone()).await {
                 warn!(job = %job.id, dir = %dir.display(), error = %e, "couldn't remove a job's directory");
             }

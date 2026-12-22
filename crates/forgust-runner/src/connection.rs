@@ -123,14 +123,21 @@ async fn stop_jobs(jobs: &mut Jobs) {
 struct Jobs {
     executors: Vec<Arc<dyn Executor>>,
     running: HashMap<JobId, Running>,
-    /// Jobs holding a slot, and of which executor (its index): accepted,
-    /// their `run` not resolved yet (one may be reported and still
-    /// removing its environment).
-    holding: HashMap<JobId, usize>,
+    /// Jobs accepted whose `run` hasn't resolved yet (one may be reported and
+    /// still removing its environment).
+    holding: HashMap<JobId, Holding>,
     tx: mpsc::UnboundedSender<JobEvent>,
     events: mpsc::UnboundedReceiver<JobEvent>,
     /// The server asked for no more jobs: stop once these are done.
     draining: bool,
+}
+
+struct Holding {
+    /// The index of its executor.
+    executor: usize,
+    /// Whether it still has its slot: until its `run` resolves, unless the
+    /// executor gave it back before ([`Log::slot_free`]).
+    slot: bool,
 }
 
 struct Running {
@@ -177,7 +184,7 @@ impl Jobs {
         }
     }
 
-    /// Nothing to report, nothing holding a slot: a draining runner may stop.
+    /// Nothing to report, nothing left to remove: a draining runner may stop.
     fn idle(&self) -> bool {
         self.running.is_empty() && self.holding.is_empty()
     }
@@ -202,10 +209,21 @@ impl Jobs {
 
     /// The free slots of executor `i`.
     fn free(&self, i: usize) -> u32 {
-        // a finished job waiting for `Recorded` holds no slot, one whose
-        // environment is still being removed does
-        let busy = self.holding.values().filter(|h| **h == i).count() as u32;
-        if self.draining { 0 } else { self.executors[i].slots().saturating_sub(busy) }
+        // a finished job waiting for `Recorded` holds no slot, nor one with
+        // only files left to remove or send; but no more than a slot's worth
+        // each of those: past that, jobs would end faster than they are
+        // cleaned up after, and fill the disk
+        let held = self.holding.values().filter(|h| h.executor == i);
+        let (with_slot, all) = held.fold((0, 0), |(s, n): (u32, u32), h| (s + u32::from(h.slot), n + 1));
+        let slots = self.executors[i].slots();
+        if self.draining { 0 } else { slots.saturating_sub(with_slot).min((2 * slots).saturating_sub(all)) }
+    }
+
+    /// The executor of `job` gave its slot back.
+    fn slot_free(&mut self, job: JobId) {
+        if let Some(h) = self.holding.get_mut(&job) {
+            h.slot = false;
+        }
     }
 
     /// A job event while the server can't be told: kept for later.
@@ -234,6 +252,7 @@ impl Jobs {
             JobEvent::Done(job, result) => {
                 self.ended(job, result);
             }
+            JobEvent::SlotFree(job) => self.slot_free(job),
             JobEvent::Freed(job, result) => {
                 self.freed(job, result);
             }
@@ -386,7 +405,7 @@ async fn session(
             Some(ev) = jobs.events.recv() => {
                 let abandoned = jobs.running.get(&ev.job()).is_some_and(|r| r.abandoned);
                 if abandoned || resuming.contains(&ev.job()) {
-                    let freed = matches!(ev, JobEvent::Freed(..));
+                    let freed = matches!(ev, JobEvent::SlotFree(_) | JobEvent::Freed(..));
                     jobs.apply(ev);
                     if freed && let Some(end) = slot_freed(&mut tx, jobs, &resuming).await? {
                         return Ok(end);
@@ -442,6 +461,12 @@ async fn session(
                             return Ok(end);
                         }
                     }
+                    JobEvent::SlotFree(job) => {
+                        jobs.slot_free(job);
+                        if let Some(end) = slot_freed(&mut tx, jobs, &resuming).await? {
+                            return Ok(end);
+                        }
+                    }
                 }
             }
             msg = rx.next() => {
@@ -487,7 +512,7 @@ async fn session(
                                     let result = run.await;
                                     let _ = done.send(JobEvent::Freed(id, result));
                                 });
-                                jobs.holding.insert(id, at);
+                                jobs.holding.insert(id, Holding { executor: at, slot: true });
                                 jobs.running.insert(id, Running { cancel, log: Vec::new(), sent: 0, result: None, reports: Vec::new(), reports_sent: 0, abandoned: false });
                                 tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
                             }
@@ -615,8 +640,9 @@ async fn report(tx: &mut Sink, job: JobId, r: &Running) -> Result<(), SessionErr
     Ok(())
 }
 
-/// A slot is free again: a draining runner with nothing left stops, any
-/// other tells the server (once resumed: it hears it then otherwise).
+/// A slot may be free again, or a job's last trace gone: a draining runner
+/// with nothing left stops, any other tells the server, which gives nothing
+/// after a rejection until told (once resumed: it hears it then otherwise).
 async fn slot_freed(tx: &mut Sink, jobs: &Jobs, resuming: &HashSet<JobId>) -> Result<Option<End>, SessionError> {
     if jobs.draining && jobs.idle() {
         return Ok(Some(End::Drained));
