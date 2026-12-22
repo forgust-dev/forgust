@@ -5,6 +5,7 @@ import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, ListHead, Se
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
+import { DetailHead } from "../components/DetailHead";
 import { LabelChip } from "../components/labels";
 import { Select, Suggest } from "../components/controls";
 import { DecideCard, Ring } from "../components/decide";
@@ -644,6 +645,27 @@ export function UiKit() {
 
       <Section title="Where time went" description="One job's, on one line at the foot of its facts (TimeStrip): each part in its place and as wide as it lasted, then what it adds up to in words, and the one step to know: the longest, the one going on in blue, the one that failed in red. A step leads to its place in the log, which says its time too. Several jobs', on one clock (JobsClock: a pipeline's Timeline, Analytics' critical path): a row each, hatched while it waited for a runner; those that made the pipeline last in the strong tone, each tied to the one it waited for; an earlier try pale; a long while when nothing ran is cut short, and said.">
         <TimesDemo />
+      </Section>
+
+      <Section title="A page's head" description="A page about one thing (an issue, a merge request, a milestone, a release, an environment, a pipeline and its jobs, a runner) starts the same (DetailHead): its state line (the state's pill, its number, who, when), its title at one size, and its actions at the title's right in one order: the words, those that change its state first, then the pencil, then the trash. Its facts come after.">
+        <DetailHead
+          state={
+            <>
+              <StateOf look={issueLook("opened")} />
+              <span>#12</span>
+              <span aria-hidden="true">·</span>
+              <span>alice opened 2 days ago</span>
+            </>
+          }
+          title="The cart forgets its items on Safari"
+          words={
+            <button type="button" className="btn">
+              <CircleCheck size={14} /> Close issue
+            </button>
+          }
+          edit={{ label: "Edit title and description", onClick: () => {} }}
+          remove={{ label: "Delete", onClick: () => {} }}
+        />
       </Section>
 
       <Section title="Containers" description="A card holds content; a list is a card of rows; the dark panel says what waits for you, one per page at most, at the top. A banner is the whole page's state, an alert a form's result.">

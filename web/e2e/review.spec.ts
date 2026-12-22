@@ -77,16 +77,19 @@ test("details panel collapses; actions confirm with a toast", async ({ page }) =
   await page.goto(MR);
   const panel = page.getByRole("complementary", { name: "Merge request details" });
   await expect(panel).toBeVisible();
-  await panel.getByRole("button", { name: "Close merge request" }).click();
+  // closed and reopened from its head, as an issue is; the panel holds no Close
+  const head = page.locator(".detail-head");
+  await expect(panel.getByRole("button", { name: "Close merge request" })).toHaveCount(0);
+  await head.getByRole("button", { name: "Close merge request" }).click();
   await expect(page.locator(".toast.ok")).toContainText("closed");
-  await panel.getByRole("button", { name: "Reopen merge request" }).click();
+  await head.getByRole("button", { name: "Reopen merge request" }).click();
   await expect(page.locator(".toast.ok").last()).toContainText("reopened");
   // the comment box closes and reopens it too, as an issue's does
   const activity = page.getByRole("region", { name: "Activity" });
   await activity.getByRole("button", { name: "Close merge request" }).click();
-  await expect(panel.getByRole("button", { name: "Reopen merge request" })).toBeVisible();
+  await expect(head.getByRole("button", { name: "Reopen merge request" })).toBeVisible();
   await activity.getByRole("button", { name: "Reopen merge request" }).click();
-  await expect(panel.getByRole("button", { name: "Close merge request" })).toBeVisible();
+  await expect(head.getByRole("button", { name: "Close merge request" })).toBeVisible();
   // on a phone they are under the rest, always: no button folds them
   if (isMobile(page)) {
     await expect(page.getByRole("button", { name: "Toggle details panel" })).toHaveCount(0);

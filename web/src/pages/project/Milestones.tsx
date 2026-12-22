@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, CalendarDays, CheckCircle2, CircleDot, GitMerge, Milestone as MilestoneIcon, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, CalendarDays, CheckCircle2, CircleDot, GitMerge, Milestone as MilestoneIcon, Plus, RotateCcw } from "lucide-react";
 import { api, plural, qs, type S } from "../../api/client";
 import { closable, daysUntil, localIso, nextDue } from "../../dates";
 import { ConfidentialMark, Empty, Field, FilterTabs, ListHead, Q, StateBadge, useNamed } from "../../components/ui";
@@ -13,7 +13,8 @@ import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import type { Ctx } from "./Project";
 import { Markdown } from "../../components/Markdown";
-import { StateMark, issueLook, mrLook } from "../../components/states";
+import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
+import { DetailHead } from "../../components/DetailHead";
 import { usePageTitle } from "../../shell/title";
 
 type M = S["Milestone"];
@@ -350,8 +351,8 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
   };
   const remove = async (m: M) => {
     const ok = await confirm({
-      title: `Delete the milestone ${m.title}?`,
-      body: "Its issues and merge requests stay, without a milestone.",
+      title: `Delete the milestone “${m.title}”?`,
+      body: "Its dates and description go; its issues and merge requests stay, without a milestone.",
       action: "Delete milestone",
       danger: true,
     });
@@ -369,36 +370,27 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
     <Q q={q}>
       {(m) => (
         <div className="stack list-page">
-          <ListHead
-            title={
-              <span className="row" style={{ gap: 8 }}>
-                <MilestoneIcon size={18} /> {m.title}{" "}
-                {m.state === "closed" && (
-                  <StateBadge tone="neutral" icon={CheckCircle2}>
-                    Closed
-                  </StateBadge>
-                )}
-              </span>
+          <DetailHead
+            state={
+              <>
+                <StateOf look={issueLook(m.state === "closed" ? "closed" : "opened")} />
+                <Dates m={m} />
+              </>
             }
-            sub={<Dates m={m} />}
-          >
-            {ctx.p.can_push && (
-              <div className="row" style={{ gap: 6 }}>
-                {/* once everything is done, closing it is the card's action */}
-                {!complete(m) && (
-                  <button className="btn" onClick={() => setState(m.state === "active" ? "closed" : "active")}>
-                    {m.state === "active" ? "Close milestone" : "Reopen milestone"}
-                  </button>
-                )}
-                <Link className="icon-btn bordered" to={`${ctx.web}/-/milestones/${m.id}/edit`} title="Edit" aria-label={`Edit milestone ${m.title}`}>
-                  <Pencil size={15} />
-                </Link>
-                <button className="icon-btn bordered" title="Delete" aria-label={`Delete milestone ${m.title}`} onClick={() => remove(m)}>
-                  <Trash2 size={15} />
+            title={m.title}
+            words={
+              // once everything is done, closing it is the card's action
+              ctx.p.can_push &&
+              !complete(m) && (
+                <button className="btn" onClick={() => setState(m.state === "active" ? "closed" : "active")}>
+                  {m.state === "active" ? <CheckCircle2 size={14} /> : <RotateCcw size={14} />}
+                  {m.state === "active" ? "Close milestone" : "Reopen milestone"}
                 </button>
-              </div>
-            )}
-          </ListHead>
+              )
+            }
+            edit={ctx.p.can_push && { label: `Edit milestone ${m.title}`, title: "Edit", to: `${ctx.web}/-/milestones/${m.id}/edit` }}
+            remove={ctx.p.can_push && { label: `Delete milestone ${m.title}`, title: "Delete", onClick: () => remove(m) }}
+          />
           <MilestoneDecision ctx={ctx} m={m} onClose={() => setState("closed")} />
           <Progress m={m} />
           {m.description && <Markdown className="markdown" html={m.description_html} />}

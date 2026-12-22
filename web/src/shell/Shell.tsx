@@ -936,7 +936,7 @@ function CollapseButton({ collapsed, setCollapsed }: { collapsed: boolean; setCo
 function Breadcrumbs() {
   const nav = useNav();
   const { pathname } = useLocation();
-  let items = nav.kind === "project" || nav.kind === "group" ? (nav.crumbs ?? []) : [];
+  let items = nav.kind === "pending" ? [] : (nav.crumbs ?? []);
   if (nav.kind === "project" && items.length) {
     const { section, tab } = sectionOf(projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main"), pathname);
     if (section && items.every((c) => c.label === section.label || c.label === tab?.label)) items = [];

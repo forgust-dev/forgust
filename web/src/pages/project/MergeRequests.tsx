@@ -7,10 +7,11 @@ import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
+import { DetailHead } from "../../components/DetailHead";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, Ticked, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, Plus, RotateCcw, XCircle } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Plus, RotateCcw, XCircle } from "lucide-react";
 import { attentionQuery, fetchers, keys, usePrefetch } from "../../prefetch";
 import { Lasted, StatusIcon, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
@@ -414,6 +415,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const [panel, setPanel] = usePref("mr.panel", true);
   const narrow = useNarrow();
   const [editing, setEditing] = useState(false);
+  const act = useMrAct(ctx, iid);
   return (
     <Q q={q}>
       {(m) => {
@@ -429,38 +431,48 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
         const card = <SmartCard ctx={ctx} m={m} said={under && m.state === "opened"} aside={aside} />;
         return (
           <div className="stack" style={{ gap: 0 }}>
-            <header className="mr-head">
-              <div className="mr-status">
-                <StateOf look={mrLook(m.state, m.draft)} />
-                <span>!{m.iid}</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  <AuthorLink x={m} /> opened {timeAgo(m.created_at)}
-                </span>
-                {m.updated_at !== m.created_at && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>updated {timeAgo(m.updated_at)}</span>
-                  </>
-                )}
-              </div>
-              <div className="row" style={{ alignItems: "flex-start" }}>
-                <h1 className="mr-title grow">{m.title}</h1>
-                {canEdit && !editing && (
-                  <button
-                    className="icon-btn bordered"
-                    aria-label="Edit title and description"
-                    title="Edit title and description"
-                    onClick={() => {
-                      setEditing(true);
-                      // through the router: the overview, where the form is, shows
-                      if (tab !== "overview") nav(base);
-                    }}
-                  >
-                    <Pencil size={15} />
+            <DetailHead
+              state={
+                <>
+                  <StateOf look={mrLook(m.state, m.draft)} />
+                  <span>!{m.iid}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    <AuthorLink x={m} /> opened {timeAgo(m.created_at)}
+                  </span>
+                  {m.updated_at !== m.created_at && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>updated {timeAgo(m.updated_at)}</span>
+                    </>
+                  )}
+                </>
+              }
+              title={m.title}
+              words={
+                canEdit &&
+                (m.state === "opened" ? (
+                  <button className="btn" onClick={() => act(() => api.post(`${path}/close`), "Merge request closed")}>
+                    <GitPullRequestClosed size={14} /> Close merge request
                   </button>
-                )}
-              </div>
+                ) : (
+                  <button className="btn" onClick={() => act(() => api.post(`${path}/reopen`), "Merge request reopened")}>
+                    <RotateCcw size={14} /> Reopen merge request
+                  </button>
+                ))
+              }
+              edit={
+                canEdit &&
+                !editing && {
+                  label: "Edit title and description",
+                  onClick: () => {
+                    setEditing(true);
+                    // through the router: the overview, where the form is, shows
+                    if (tab !== "overview") nav(base);
+                  },
+                }
+              }
+            >
               <div className="mr-route">
                 <Link className="ref-chip" to={refLink(ctx.web, "tree", m.source_branch)}>
                   <GitBranch size={13} />
@@ -476,7 +488,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
                   {m.target_branch}
                 </Link>
               </div>
-            </header>
+            </DetailHead>
             <nav className="tabs mr-tabs">
               <Link to={base} className={tab === "overview" ? "active" : ""}>
                 Overview
@@ -725,19 +737,6 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
             <ImportedMark x={m} />
           </div>
         </div>
-        {m.can_edit && m.state !== "merged" && (
-          <div className="fact">
-            {m.state === "opened" ? (
-              <button className="btn small" onClick={() => act(() => api.post(`${path}/close`), "Merge request closed")}>
-                <GitPullRequestClosed size={14} /> Close merge request
-              </button>
-            ) : (
-              <button className="btn small" onClick={() => act(() => api.post(`${path}/reopen`), "Merge request reopened")}>
-                <RotateCcw size={14} /> Reopen merge request
-              </button>
-            )}
-          </div>
-        )}
       </section>
     </aside>
   );

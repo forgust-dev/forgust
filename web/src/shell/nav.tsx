@@ -7,7 +7,8 @@ import type { S } from "../api/client";
  * the sidebar shows no menu until it comes, rather than the main menu first.
  */
 export type Nav =
-  | { kind: "global" }
+  // `crumbs`: where a page that is no project's or group's sits (a runner's, under the list it came from)
+  | { kind: "global"; crumbs?: { label: string; to?: string }[] }
   // `keep`: what the sidebar went on showing while this page loads (KeepNav); the rest
   // (breadcrumbs, the New menu, the palette) has no context meanwhile
   | { kind: "pending"; keep?: SideView }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CalendarDays, ChevronDown, ChevronRight, Clock3, ExternalLink, Folder, GitBranch, Layers, Rocket, Server, ShieldCheck, Square, Tag, Timer, Trash2, CircleCheck, Radio, type LucideIcon } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronDown, ChevronRight, Clock3, ExternalLink, Folder, GitBranch, Layers, Rocket, Server, ShieldCheck, Square, Tag, Timer, CircleCheck, Radio, type LucideIcon } from "lucide-react";
 import { api, refLink, timeAgo, timeUntil, type S } from "../../../api/client";
 import { Empty, ListHead, Q, Tabs, StateBadge, type Tone } from "../../../components/ui";
 import { useConfirm } from "../../../shell/dialog";
@@ -11,6 +11,7 @@ import type { Ctx } from "../Project";
 import { StatusIcon, duration, statusLabel } from "./Status";
 import { DecisionCard, useDeployDecision } from "../decisions";
 import { StateMark, mrLook } from "../../../components/states";
+import { DetailHead } from "../../../components/DetailHead";
 import { usePageTitle } from "../../../shell/title";
 
 type Env = S["Environment"];
@@ -215,7 +216,7 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
   const state = STATE[e.state] ?? { label: e.state, tone: "neutral", icon: Square };
   const remove = async () => {
     const ok = await confirm({
-      title: `Delete ${e.name}?`,
+      title: `Delete the environment ${e.name}?`,
       body: "Its deployment history goes with it. A job with this environment makes it again.",
       action: "Delete environment",
       danger: true,
@@ -232,39 +233,39 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
   };
   return (
     <div className="stack env-page">
-      <header className="mr-head">
-        <div className="mr-status">
-          <StateBadge tone={state.tone} icon={state.icon} className="mr-state">
-            {state.label}
-          </StateBadge>
-          {e.tier !== e.name && (
-            <>
-              <span>{e.tier}</span>
-              <span aria-hidden="true">·</span>
-            </>
-          )}
-          <span>created {timeAgo(e.created_at)}</span>
-        </div>
-        <div className="row wrap" style={{ alignItems: "flex-start", gap: 8 }}>
-          <h1 className="mr-title grow">{e.name}</h1>
-          {site && (
-            <a className="btn" href={site} target="_blank" rel="noreferrer noopener">
-              <ExternalLink size={14} /> Open
-            </a>
-          )}
-          {e.state === "available" && e.can_stop && (
-            <button className="btn" onClick={() => stop(e)}>
-              <Square size={13} /> Stop
-            </button>
-          )}
-          {/* deleting history is a maintainer's, as the API has it */}
-          {e.state === "stopped" && ctx.p.can_admin && (
-            <button className="btn danger" onClick={remove}>
-              <Trash2 size={14} /> Delete
-            </button>
-          )}
-        </div>
-      </header>
+      <DetailHead
+        state={
+          <>
+            <StateBadge tone={state.tone} icon={state.icon} className="mr-state">
+              {state.label}
+            </StateBadge>
+            {e.tier !== e.name && (
+              <>
+                <span>{e.tier}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <span>created {timeAgo(e.created_at)}</span>
+          </>
+        }
+        title={e.name}
+        words={
+          <>
+            {e.state === "available" && e.can_stop && (
+              <button className="btn" onClick={() => stop(e)}>
+                <Square size={13} /> Stop
+              </button>
+            )}
+            {site && (
+              <a className="btn" href={site} target="_blank" rel="noreferrer noopener">
+                <ExternalLink size={14} /> Open
+              </a>
+            )}
+          </>
+        }
+        // deleting history is a maintainer's, as the API has it
+        remove={e.state === "stopped" && ctx.p.can_admin && { label: `Delete environment ${e.name}`, title: "Delete this environment", onClick: remove }}
+      />
       {last && e.state === "available" && <DeployDecision ctx={ctx} e={e} d={last} />}
       <div className="repo-layout env-layout">
         <section className="repo-main stack" style={{ gap: 8 }} aria-label="Deployments">

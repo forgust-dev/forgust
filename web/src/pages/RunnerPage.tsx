@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, KeyRound, Pencil, Trash2 } from "lucide-react";
+import { KeyRound, Pause, Play } from "lucide-react";
 import { api, qs, timeAgo, type S } from "../api/client";
-import { Empty, ListHead, Q, Section } from "../components/ui";
+import { Empty, Q, Section } from "../components/ui";
+import { DetailHead } from "../components/DetailHead";
+import { useSetNav } from "../shell/nav";
+import { usePageTitle } from "../shell/title";
 import { span } from "../components/numbers";
 import { AddRunner, EditRunnerDialog, MachineLine, RUNNER_REFRESH, RunnerStatus, runnerName, useRunnerActions } from "./project/ci/Runners";
 import { Lasted, StatusBadge, isActive } from "./project/ci/Status";
@@ -30,48 +33,53 @@ export function RunnerPage() {
     qc.invalidateQueries({ queryKey: ["runners"] });
     navigate(from ?? "/", { replace: true });
   });
+  // where it sits, in the top bar as on every page: under the list it came from
+  useSetNav({ kind: "global", crumbs: [{ label: "Runners", to: from }, { label: `#${id}` }] }, [from, id]);
+  usePageTitle(q.data && (runnerName(q.data) ? `${runnerName(q.data)} · Runner #${q.data.id}` : `Runner #${q.data.id}`));
   return (
     <div className="page stack list-page">
-      {from && (
-        <Link to={from} className="small muted row" style={{ gap: 4 }}>
-          <ArrowLeft size={13} /> Runners
-        </Link>
-      )}
       <Q q={q}>
         {(r) => (
           <>
-            <ListHead
-              title={`Runner #${r.id}${runnerName(r) ? ` · ${runnerName(r)}` : ""}`}
-              sub={
-                <span className="row wrap" style={{ gap: 6 }}>
-                  <RunnerStatus r={r} /> <span className="badge">{r.kind}</span> created {timeAgo(r.created_at)}
-                  {r.contacted_at && ` · seen ${timeAgo(r.contacted_at)}`}
-                </span>
-              }
-            >
-              {r.can_manage && (
+            <DetailHead
+              state={
                 <>
-                  <button className="btn" onClick={() => pause(r)}>
-                    {r.paused ? "Resume" : "Pause"}
-                  </button>
-                  <button className="btn" onClick={() => setEditing(true)}>
-                    <Pencil size={14} /> Edit
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={async () => {
-                      const token = await resetToken(r);
-                      if (token) setReset({ token, open: true });
-                    }}
-                  >
-                    <KeyRound size={14} /> Reset token
-                  </button>
-                  <button className="btn danger" onClick={() => remove(r)}>
-                    <Trash2 size={14} /> Delete
-                  </button>
+                  <RunnerStatus r={r} />
+                  <span>#{r.id}</span>
+                  <span className="badge">{r.kind}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>created {timeAgo(r.created_at)}</span>
+                  {r.contacted_at && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>seen {timeAgo(r.contacted_at)}</span>
+                    </>
+                  )}
                 </>
-              )}
-            </ListHead>
+              }
+              title={runnerName(r) || `Runner #${r.id}`}
+              words={
+                r.can_manage && (
+                  <>
+                    <button className="btn" onClick={() => pause(r)}>
+                      {r.paused ? <Play size={14} /> : <Pause size={14} />}
+                      {r.paused ? "Resume" : "Pause"}
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={async () => {
+                        const token = await resetToken(r);
+                        if (token) setReset({ token, open: true });
+                      }}
+                    >
+                      <KeyRound size={14} /> Reset token
+                    </button>
+                  </>
+                )
+              }
+              edit={r.can_manage && { label: `Edit runner #${r.id}`, title: "Edit", onClick: () => setEditing(true) }}
+              remove={r.can_manage && { label: `Delete runner #${r.id}`, title: "Delete", onClick: () => remove(r) }}
+            />
             <EditRunnerDialog r={editing ? r : null} onClose={() => setEditing(false)} onSaved={refresh} />
             {reset && (
               <AddRunner

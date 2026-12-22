@@ -18,6 +18,7 @@ import { DueDateFact, MilestoneFact, day, overdue, useMilestones } from "./Miles
 import { ReactionBar } from "../../components/Reactions";
 import { Markdown } from "../../components/Markdown";
 import { StateMark, StateOf, issueLook } from "../../components/states";
+import { DetailHead } from "../../components/DetailHead";
 import { FormDialog, useJustAdded } from "../../components/FormDialog";
 import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
 import { usePageTitle } from "../../shell/title";
@@ -268,31 +269,39 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
     <Q q={q}>
       {(i) => (
         <div className="stack">
-          <header className="mr-head">
-            <div className="mr-status">
-              <StateOf look={issueLook(i.state)} />
-              {i.confidential && <ConfidentialMark />}
-              <span>#{i.iid}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                <AuthorLink x={i} /> opened {timeAgo(i.created_at)}
-              </span>
-              {i.updated_at !== i.created_at && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>updated {timeAgo(i.updated_at)}</span>
-                </>
-              )}
-            </div>
-            <div className="row" style={{ alignItems: "flex-start" }}>
-              <h1 className="mr-title grow">{i.title}</h1>
-              {i.can_edit && !editing && (
-                <button className="icon-btn bordered" aria-label="Edit title and description" title="Edit title and description" onClick={() => setEditing(true)}>
-                  <Pencil size={15} />
+          <DetailHead
+            state={
+              <>
+                <StateOf look={issueLook(i.state)} />
+                {i.confidential && <ConfidentialMark />}
+                <span>#{i.iid}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <AuthorLink x={i} /> opened {timeAgo(i.created_at)}
+                </span>
+                {i.updated_at !== i.created_at && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>updated {timeAgo(i.updated_at)}</span>
+                  </>
+                )}
+              </>
+            }
+            title={i.title}
+            words={
+              i.can_edit &&
+              (i.state === "opened" ? (
+                <button className="btn" onClick={() => update({ state_event: "close" }, "Issue closed")}>
+                  <CheckCircle2 size={14} /> Close issue
                 </button>
-              )}
-            </div>
-          </header>
+              ) : (
+                <button className="btn" onClick={() => update({ state_event: "reopen" }, "Issue reopened")}>
+                  <RotateCcw size={14} /> Reopen issue
+                </button>
+              ))
+            }
+            edit={i.can_edit && !editing && { label: "Edit title and description", onClick: () => setEditing(true) }}
+          />
           <div className="mr-layout with-panel issue-layout">
             <div className="mr-main">
               <div className="stack" style={{ gap: 28 }}>
@@ -379,19 +388,6 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                     {new Date(i.created_at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}
                   </div>
                 </div>
-                {i.can_edit && (
-                  <div className="fact">
-                    {i.state === "opened" ? (
-                      <button className="btn small" onClick={() => update({ state_event: "close" }, "Issue closed")}>
-                        <CheckCircle2 size={14} /> Close issue
-                      </button>
-                    ) : (
-                      <button className="btn small" onClick={() => update({ state_event: "reopen" }, "Issue reopened")}>
-                        <RotateCcw size={14} /> Reopen issue
-                      </button>
-                    )}
-                  </div>
-                )}
               </section>
             </aside>
           </div>
