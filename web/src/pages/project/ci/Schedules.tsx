@@ -416,7 +416,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
           <p className="small muted" style={{ margin: 0 }}>
             {theirs ? `It runs as ${form.owner} today. Saving makes it yours: its pipelines will run as you.` : "Its pipelines run as you, with your access."}
           </p>
-          <FormActions label="Save schedule" onCancel={close} />
+          <FormActions label={form.id ? "Save" : "Add schedule"} onCancel={close} />
         </form>
         )}
       </FormDialog>

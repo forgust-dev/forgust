@@ -185,7 +185,7 @@ function Users() {
               Administrator
             </label>
           </div>
-          <FormActions label="Create user" disabled={!form.username.trim() || !form.email.trim()} busy={create.isPending} onCancel={close} />
+          <FormActions label="Add user" disabled={!form.username.trim() || !form.email.trim()} busy={create.isPending} onCancel={close} />
         </form>
       </FormDialog>
       <div className="list-toolbar">

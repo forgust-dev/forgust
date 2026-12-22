@@ -264,7 +264,7 @@ test("schedules", async ({ page }) => {
   await page.getByRole("combobox", { name: "Repeat" }).click();
   await page.getByRole("option", { name: /^Every weekday/ }).click();
   await expect(page.getByText("Runs every weekday at 03:00")).toBeVisible();
-  await page.getByRole("button", { name: "Save schedule" }).click();
+  await page.getByRole("button", { name: "Add schedule" }).click();
   // a row, in words; its cron line in the sentence's title
   const row = page.getByRole("article", { name: "Schedule Nightly e2e" }).first();
   await expect(row).toContainText("Every weekday at 03:00");
