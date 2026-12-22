@@ -441,6 +441,24 @@ test("tips go with a click, and do not come back when a popover closes", async (
   await expect(tip).toHaveCount(0);
 });
 
+test("Back opens no card by itself: it leaves the pointer on the row that was clicked", async ({ page }) => {
+  test.skip(isMobile(page), "hover needs a pointer");
+  await page.goto(`${P}/-/merge_requests`);
+  const row = page.getByRole("link", { name: "Checkout with discounts" });
+  const card = page.locator(".hover-card");
+  await row.hover();
+  await expect(card).toContainText("Checkout with discounts");
+  await row.click();
+  await expect(page.locator(".mr-title")).toHaveText("Checkout with discounts");
+  await page.goBack();
+  await expect(row).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(card).toHaveCount(0);
+  // the pointer moves, on the same row: its card comes
+  await row.hover({ position: { x: 6, y: 6 } });
+  await expect(card).toContainText("Checkout with discounts");
+});
+
 test("a window's tips are over it, and go with it", async ({ page }) => {
   test.skip(isMobile(page), "hover needs a pointer");
   await page.goto("/profile/security");
