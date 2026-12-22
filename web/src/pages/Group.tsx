@@ -1,14 +1,16 @@
-import { Suspense, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Suspense, useState, type FormEvent } from "react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Plus, Users } from "lucide-react";
 import { fetchers, keys } from "../prefetch";
 import { api, bytes, plural, timeAgo, type S } from "../api/client";
 import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun } from "../components/ui";
 import { AS_TYPED, Select } from "../components/controls";
-import { SaveRow, SettingSwitch, useSaved } from "../components/settings";
+import { SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
+import { useTopOnSwitch } from "../shell/scroll";
+import { groupSettingsPages, groupSettingsSections } from "./project/settingsPages";
 import { VariablesPanel } from "./project/ci/Settings";
 import { RunnersPanel } from "./project/ci/Runners";
 import { Members, PlaceField } from "../components/Members";
@@ -33,7 +35,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
           const [tab, ...more] = rest.split("/");
           return (
             <>
-              <GroupNav group={group} tab={tab} />
+              <GroupNav group={group} tab={tab} more={more} />
               {tab === "" && (
                 // as a project's page: the name, what it is under it, its facts in cards beside the list
                 <div className="page-head repo-head">
@@ -75,27 +77,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                   sub={`Who can reach ${group.name} and its projects, and what they can do.`}
                 />
               )}
-              {tab === "settings" &&
-                (group.can_admin ? (
-                  <div className="stack settings-page">
-                    {/* its runners and variables before where it lives and the Danger zone, which ends the page */}
-                    <GroupSettings group={group}>
-                      {group.kind === "group" && (
-                        <>
-                          <RunnersPanel
-                            title="Group runners"
-                            list={`/groups/${group.id}/runners`}
-                            create={`/groups/${group.id}/runners`}
-                            note="Runners shared by every project in this group and its subgroups."
-                          />
-                          <VariablesPanel base={`/groups/${group.id}`} />
-                        </>
-                      )}
-                    </GroupSettings>
-                  </div>
-                ) : (
-                  <NotFound />
-                ))}
+              {tab === "settings" && (group.can_admin && more.length <= 1 ? <GroupSettings group={group} page={more[0] ?? ""} /> : <NotFound />)}
             </>
           );
         }}
@@ -104,9 +86,15 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
   );
 }
 
-function GroupNav({ group, tab }: { group: S["GroupDetail"]; tab: string }) {
-  const crumbs = tab === "members" ? [{ label: "Members" }] : tab === "settings" ? [{ label: "Settings" }] : tab === "analytics" ? [{ label: "Analytics" }] : [];
-  useSetNav({ kind: "group", group, crumbs }, [group, tab]);
+function GroupNav({ group, tab, more }: { group: S["GroupDetail"]; tab: string; more: string[] }) {
+  const crumbs: { label: string; to?: string }[] = tab === "members" ? [{ label: "Members" }] : tab === "analytics" ? [{ label: "Analytics" }] : [];
+  if (tab === "settings") {
+    // its pages under Settings, as a project's
+    const page = more.length === 1 ? groupSettingsPages(group).find((s) => s.slug === more[0]) : undefined;
+    crumbs.push({ label: "Settings", to: `/${group.full_path}/-/settings` });
+    if (page) crumbs.push({ label: page.label });
+  }
+  useSetNav({ kind: "group", group, crumbs }, [group, tab, more.join("/")]);
   return null;
 }
 
@@ -250,41 +238,98 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
   );
 }
 
-/** `children`: sections that go before Path and place and the Danger zone (runners, variables). */
-function GroupSettings({ group, children }: { group: S["GroupDetail"]; children?: ReactNode }) {
+/**
+ * A settings page of a group, as a project's: `settings` (general) or `settings/<page>`
+ * (`groupSettingsPages`). An old link to a section of the single page they were
+ * (`settings#webhooks`) leads to the page holding it now.
+ */
+function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string }) {
+  useTopOnSwitch(page);
+  useHashSection();
+  const { hash } = useLocation();
+  const found = groupSettingsPages(group).find((s) => s.slug === page);
+  const moved = page === "" ? groupSettingsSections(group).find((s) => s.slug !== "" && `#${s.id}` === hash) : undefined;
+  if (moved) return <Navigate to={`/${group.full_path}/-/settings/${moved.slug}${hash}`} replace />;
+  if (!found) return <NotFound />;
+  switch (found.slug) {
+    case "":
+      return <GroupGeneralSettings group={group} />;
+    case "organization":
+      return <GroupOrganizationSettings group={group} />;
+    case "ci_cd":
+      return (
+        <div className="stack settings-page">
+          <ListHead title="CI/CD settings" sub="Runners and variables of this group, for its projects and subgroups." />
+          <RunnersPanel list={`/groups/${group.id}/runners`} create={`/groups/${group.id}/runners`} note="Runners shared by every project in this group and its subgroups." />
+          <VariablesPanel base={`/groups/${group.id}`} />
+        </div>
+      );
+    case "automation":
+      return (
+        <div className="stack settings-page">
+          <ListHead title="Automation settings" sub="Dependency updates and security scanning for the group's projects." />
+          <Section
+            id="dependency-updates"
+            title="Dependency updates"
+            description="Turn on Renovate for the group's projects: every project that never chose, and every new one. Each project can still turn it off."
+          >
+            <GroupDependencyUpdates groupId={group.id} />
+          </Section>
+          <Section
+            id="security-scanning"
+            title="Security scanning"
+            description="Turn on the built-in scanners for the group's projects: every project that never chose, and every new one. Each project can still turn them off."
+          >
+            <GroupSecurityScanning groupId={group.id} />
+          </Section>
+        </div>
+      );
+    case "integrations":
+      return (
+        <div className="stack settings-page">
+          <ListHead title="Integration settings" sub="Webhooks and tokens for scripts and other services, across the group's projects." />
+          <Webhooks base={`/groups/${group.id}`} title="Webhooks" description="Call a URL when something happens in any project of the group." />
+          <AccessTokens base={`/groups/${group.id}`} title="Access tokens" description="Tokens for scripts and integrations, acting as a bot member of this group." />
+          <DeployTokens base={`/groups/${group.id}`} title="Deploy tokens" description="Credentials to clone the group's repositories without a user account." />
+        </div>
+      );
+  }
+}
+
+/** A form's Save on a settings page: "Saved" beside it, its button grey again; what went wrong above the page's sections. */
+function useSave() {
   const qc = useQueryClient();
-  const nav = useNavigate();
-  const prompt = usePrompt();
-  // each form's Save stays grey until something in it changes
-  const general = useSaved({ name: group.name, description: group.description, visibility: group.visibility });
-  const policy = useSaved({
-    max_visibility: group.policy?.max_visibility ?? "",
-    require_two_factor: group.policy?.require_two_factor ?? false,
-    project_creation_level: group.policy?.project_creation_level ?? "maintainer",
-    subgroup_creation_level: group.policy?.subgroup_creation_level ?? "owner",
-  });
-  const g = general.value;
-  const pol = policy.value;
-  const [path, setPath] = useState(group.path);
-  const [parent, setParent] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<unknown>(null);
-  const { run, msg, error } = useFormRun(() => qc.invalidateQueries());
-  // a form's Save: "Saved" beside it, its button grey again
+  const [error, setError] = useState<unknown>(null);
   const save = (which: string, send: () => Promise<unknown>, done: () => void) => async (e: FormEvent) => {
     e.preventDefault();
     setBusy(which);
-    setSaveError(null);
+    setError(null);
     try {
       await send();
       done();
       void qc.invalidateQueries();
     } catch (err) {
-      setSaveError(err);
+      setError(err);
     } finally {
       setBusy(null);
     }
   };
+  return { busy, error, save };
+}
+
+/** Its picture, name and visibility, where it lives, and the Danger zone, which ends the page. */
+function GroupGeneralSettings({ group }: { group: S["GroupDetail"] }) {
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const prompt = usePrompt();
+  // the form's Save stays grey until something in it changes
+  const general = useSaved({ name: group.name, description: group.description, visibility: group.visibility });
+  const g = general.value;
+  const [path, setPath] = useState(group.path);
+  const [parent, setParent] = useState("");
+  const { busy, error: saveError, save } = useSave();
+  const { run, msg, error } = useFormRun(() => qc.invalidateQueries());
   const remove = async () => {
     const typed = await prompt({
       title: `Delete ${group.full_path}?`,
@@ -302,10 +347,10 @@ function GroupSettings({ group, children }: { group: S["GroupDetail"]; children?
 
   return (
     <div className="stack settings-page">
-      <ListHead title="Settings" sub={`Settings of the ${group.name} group and what it applies to its projects.`} />
+      <ListHead title="General settings" sub={`Name, picture and place of the ${group.name} group.`} />
       <ErrorBox error={error ?? saveError} />
       {msg && <div className="alert ok">{msg}</div>}
-      <Section title="Picture" description="The group's picture in lists and on its page.">
+      <Section id="picture" title="Picture" description="The group's picture in lists and on its page.">
         <AvatarUpload
           preview={<Tile name={group.name} src={group.avatar_url} group big />}
           path={`/groups/${group.id}/avatar`}
@@ -314,7 +359,7 @@ function GroupSettings({ group, children }: { group: S["GroupDetail"]; children?
           what="in lists and on the group's page"
         />
       </Section>
-      <Section title="General" description="Name, description and who can see the group.">
+      <Section id="general" title="General" description="Name, description and who can see the group.">
         <form className="stack" onSubmit={save("general", () => api.put(`/groups/${group.id}`, g), () => general.done())}>
           <Field label="Name">
             <input value={g.name} onChange={(e) => general.set({ ...g, name: e.target.value })} />
@@ -328,54 +373,7 @@ function GroupSettings({ group, children }: { group: S["GroupDetail"]; children?
           <SaveRow dirty={general.dirty} busy={busy === "general"} saved={general.saved} />
         </form>
       </Section>
-      {group.is_org && (
-        <Section title="Organization policy" description="Rules for every subgroup and project of the organization.">
-          <form className="stack" onSubmit={save("policy", () => api.put(`/groups/${group.id}/policy`, { ...pol, max_visibility: pol.max_visibility || null }), () => policy.done())}>
-            <Field label="Maximum visibility" hint="Applies to every subgroup and project in the organization.">
-              <Select
-                value={pol.max_visibility}
-                onChange={(v) => policy.set({ ...pol, max_visibility: v })}
-                options={[{ value: "", label: "No limit" }, ...VISIBILITY_OPTIONS.map(({ value, label }) => ({ value, label }))]}
-              />
-            </Field>
-            <label className="check">
-              <input type="checkbox" checked={pol.require_two_factor} onChange={(e) => policy.set({ ...pol, require_two_factor: e.target.checked })} />
-              Require two-factor authentication for all members
-            </label>
-            <div className="grid2">
-              <Field label="Who can create projects">
-                <LevelSelect value={pol.project_creation_level} onChange={(v) => policy.set({ ...pol, project_creation_level: v })} levels={["developer", "maintainer", "owner"]} />
-              </Field>
-              <Field label="Who can create subgroups">
-                <LevelSelect value={pol.subgroup_creation_level} onChange={(v) => policy.set({ ...pol, subgroup_creation_level: v })} levels={["maintainer", "owner"]} />
-              </Field>
-            </div>
-            <SaveRow dirty={policy.dirty} busy={busy === "policy"} saved={policy.saved} label="Save policy" />
-          </form>
-        </Section>
-      )}
-      {group.is_org && (
-        <Section title="Storage" description="What the organization's projects keep (repositories, LFS, CI artifacts and logs, images, uploads), against its storage quota.">
-          <GroupStorage groupId={group.id} />
-        </Section>
-      )}
-      <Section
-        title="Dependency updates"
-        description="Turn on Renovate for the group's projects: every project that never chose, and every new one. Each project can still turn it off."
-      >
-        <GroupDependencyUpdates groupId={group.id} />
-      </Section>
-      <Section
-        title="Security scanning"
-        description="Turn on the built-in scanners for the group's projects: every project that never chose, and every new one. Each project can still turn them off."
-      >
-        <GroupSecurityScanning groupId={group.id} />
-      </Section>
-      <Webhooks base={`/groups/${group.id}`} title="Webhooks" description="Call a URL when something happens in any project of the group." />
-      <AccessTokens base={`/groups/${group.id}`} title="Access tokens" description="Tokens for scripts and integrations, acting as a bot member of this group." />
-      <DeployTokens base={`/groups/${group.id}`} title="Deploy tokens" description="Credentials to clone the group's repositories without a user account." />
-      {children}
-      <Section title="Path and place" description="Where the group lives: its address, and the group it sits in.">
+      <Section id="path" title="Path and place" description="Where the group lives: its address, and the group it sits in.">
         <div className="stack">
           <form
             className="stack"
@@ -428,6 +426,52 @@ function GroupSettings({ group, children }: { group: S["GroupDetail"]; children?
             </button>
           </div>
         </div>
+      </Section>
+    </div>
+  );
+}
+
+/** An organization's rules for everything in it, and what its projects keep. */
+function GroupOrganizationSettings({ group }: { group: S["GroupDetail"] }) {
+  // the form's Save stays grey until something in it changes
+  const policy = useSaved({
+    max_visibility: group.policy?.max_visibility ?? "",
+    require_two_factor: group.policy?.require_two_factor ?? false,
+    project_creation_level: group.policy?.project_creation_level ?? "maintainer",
+    subgroup_creation_level: group.policy?.subgroup_creation_level ?? "owner",
+  });
+  const pol = policy.value;
+  const { busy, error, save } = useSave();
+  return (
+    <div className="stack settings-page">
+      <ListHead title="Organization settings" sub="The policy of every subgroup and project of the organization, and the storage they share." />
+      <ErrorBox error={error} />
+      <Section id="policy" title="Organization policy" description="Rules for every subgroup and project of the organization.">
+        <form className="stack" onSubmit={save("policy", () => api.put(`/groups/${group.id}/policy`, { ...pol, max_visibility: pol.max_visibility || null }), () => policy.done())}>
+          <Field label="Maximum visibility" hint="Applies to every subgroup and project in the organization.">
+            <Select
+              value={pol.max_visibility}
+              onChange={(v) => policy.set({ ...pol, max_visibility: v })}
+              options={[{ value: "", label: "No limit" }, ...VISIBILITY_OPTIONS.map(({ value, label }) => ({ value, label }))]}
+            />
+          </Field>
+          <label className="check">
+            <input type="checkbox" checked={pol.require_two_factor} onChange={(e) => policy.set({ ...pol, require_two_factor: e.target.checked })} />
+            Require two-factor authentication for all members
+          </label>
+          <div className="grid2">
+            <Field label="Who can create projects">
+              <LevelSelect value={pol.project_creation_level} onChange={(v) => policy.set({ ...pol, project_creation_level: v })} levels={["developer", "maintainer", "owner"]} />
+            </Field>
+            <Field label="Who can create subgroups">
+              <LevelSelect value={pol.subgroup_creation_level} onChange={(v) => policy.set({ ...pol, subgroup_creation_level: v })} levels={["maintainer", "owner"]} />
+            </Field>
+          </div>
+          <SaveRow dirty={policy.dirty} busy={busy === "policy"} saved={policy.saved} label="Save policy" />
+        </form>
+      </Section>
+      <Section id="storage" title="Storage" description="What the organization's projects keep (repositories, LFS, CI artifacts and logs, images, uploads), against its storage quota.">
+        <GroupStorage groupId={group.id} />
       </Section>
     </div>
   );

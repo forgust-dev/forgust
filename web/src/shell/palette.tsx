@@ -9,7 +9,7 @@ import { useSession } from "../session";
 import { useNav } from "./nav";
 import { fetchers, keys, useGroups, useMyProjects } from "../prefetch";
 import { useRecentProjects } from "./recent";
-import { globalPages, groupItems, newItems, projectPages, type Item } from "./navItems";
+import { globalPages, groupPages, newItems, projectPages, type Item } from "./navItems";
 import { IS_MAC, MOD, composing } from "./platform";
 import { useMedia } from "./media";
 
@@ -236,8 +236,8 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
       return { title: nav.project.name, top, all: [...all, ...newItems(nav).filter((i) => i.here)] };
     }
     if (nav.kind === "group") {
-      const pages = groupItems(nav.group);
-      return { title: nav.group.name, top: pages, all: [...pages, ...newItems(nav).filter((i) => i.here)] };
+      const { top, all } = groupPages(nav.group);
+      return { title: nav.group.name, top, all: [...all, ...newItems(nav).filter((i) => i.here)] };
     }
     return null;
   }, [nav, ref]);

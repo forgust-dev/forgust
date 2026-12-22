@@ -182,14 +182,20 @@ function levelOf(nav: Nav, area: Area | null, sub?: string): { key: string; dept
     const scope = `project-${nav.project.id}`;
     return { key: sub ? `${scope}-${sub}` : scope, depth: sub ? base + 1 : base, scope, base };
   }
-  if (nav.kind === "group") return at(`group-${nav.group.id}`, 1 + nav.group.ancestors.length);
+  if (nav.kind === "group") {
+    // its settings' pages, one deeper, as a project's section's
+    const base = 1 + nav.group.ancestors.length;
+    const scope = `group-${nav.group.id}`;
+    return { key: sub ? `${scope}-${sub}` : scope, depth: sub ? base + 1 : base, scope, base };
+  }
   if (area) return at(area, 1);
   if (nav.kind === "pending") return at("pending", 0);
   return at("global", 0);
 }
 
 /**
- * Which section's own pages the sidebar shows (a sub-menu), in a project. It is kept, not
+ * Which section's own pages the sidebar shows (a sub-menu), in a project, or in a group (its
+ * settings' pages, the same way). It is kept, not
  * read from the address: a project's home is also Code's Files page, and it shows the
  * project's menu when the project is opened, Code's once Code is chosen. So:
  * - choosing a section with pages of its own (`openSub`) opens its first one and its menu;
@@ -202,24 +208,27 @@ function levelOf(nav: Nav, area: Area | null, sub?: string): { key: string; dept
 function useSubMenu(nav: Nav) {
   const { pathname } = useLocation();
   const p = nav.kind === "project" ? nav.project : null;
+  const g = nav.kind === "group" ? nav.group : null;
   const ref = nav.kind === "project" ? (nav.ref ?? nav.project.default_branch ?? "main") : "main";
-  const items = useMemo(() => (p ? projectItems(p, ref) : []), [p, ref]);
-  const web = p ? `/${p.full_path}` : "";
-  const inside = !!p && (pathname === web || pathname.startsWith(`${web}/`));
+  const items = useMemo(() => (p ? projectItems(p, ref) : g ? groupItems(g) : []), [p, g, ref]);
+  const owner = p ? `project-${p.id}` : g ? `group-${g.id}` : "";
+  const web = p ? `/${p.full_path}` : g ? `/${g.full_path}` : "";
+  // a group's own pages are under its `-/`: the rest of its address is its projects' and subgroups'
+  const inside = !!owner && (pathname === web || pathname.startsWith(p ? `${web}/` : `${web}/-/`));
   const route = inside ? items.find((it) => isCurrent(it, pathname)) : undefined;
-  const key = `${p?.id ?? 0}:${pathname}`;
-  const [st, setSt] = useState<{ key: string; project: number; open: string | null }>({ key: "", project: 0, open: null });
-  if (p && inside && st.key !== key) {
+  const key = `${owner}:${pathname}`;
+  const [st, setSt] = useState<{ key: string; owner: string; open: string | null }>({ key: "", owner: "", open: null });
+  if (owner && inside && st.key !== key) {
     // the project's own address is its Overview, which has no pages of its own: the project's menu
-    const keep = st.project === p.id && st.open != null && route?.label === st.open;
-    setSt({ key, project: p.id, open: keep ? st.open : hasSubMenu(route) ? route!.label : null });
+    const keep = st.owner === owner && st.open != null && route?.label === st.open;
+    setSt({ key, owner, open: keep ? st.open : hasSubMenu(route) ? route!.label : null });
   }
-  const find = (label: string | null) => (p && st.project === p.id && label ? (items.find((it) => it.label === label && hasSubMenu(it)) ?? null) : null);
+  const find = (label: string | null) => (owner && st.owner === owner && label ? (items.find((it) => it.label === label && hasSubMenu(it)) ?? null) : null);
   return {
     route,
     open: find(st.open),
     openSub: (label: string) => {
-      if (p) setSt({ key, project: p.id, open: label });
+      if (owner) setSt({ key, owner, open: label });
     },
   };
 }
@@ -660,6 +669,7 @@ function useFrameNames(sub: SubMenu, folded: boolean, narrow: boolean): string[]
   if (words) {
     const pages = sub.open;
     if (nav.kind === "project") names = pages ? [pages.label, pages.children?.find((c) => isCurrent(c, pathname))?.label] : [sub.route?.label];
+    else if (nav.kind === "group" && pages) names = [pages.label, pages.children?.find((c) => isCurrent(c, pathname))?.label];
     else names = [frameItems(nav, area).find((it) => isCurrent(it, pathname))?.label];
   }
   const key = names.filter(Boolean).join("\n");
@@ -741,7 +751,7 @@ function Sidebar({
   const parent = nav.kind === "project" ? nav.project.ancestors.at(-1) : nav.kind === "group" ? nav.group.ancestors.at(-1) : undefined;
   const up = parent && !personal ? parent : undefined;
   const back = global || pending ? null : up ? { to: `/${up.full_path}`, label: up.name, title: `Back to ${up.name}` } : { to: "/", label: "Home", title: "Back to Home" };
-  const open = nav.kind === "project" ? sub.open : null;
+  const open = nav.kind === "project" || nav.kind === "group" ? sub.open : null;
   // back to home: its page and the main menu's lists, so the menu slides in whole
   const backPf = usePrefetch(up ? { kind: "group", id: up.id, path: up.full_path } : back ? { kind: "home" } : null);
 
@@ -781,7 +791,9 @@ function Sidebar({
   } else if (nav.kind === "project") {
     items = sections;
   } else if (nav.kind === "group") {
-    items = groupItems(nav.group);
+    // its settings' pages under their name, as a project's section's
+    const entries = groupItems(nav.group);
+    items = open ? (entries.find((it) => it.label === open.label)?.children ?? []).map((c) => ({ ...c, group: open.label })) : entries;
   } else if (area === "admin") {
     items = areaItems("/admin", ADMIN_PAGES, ADMIN_ICONS);
   } else if (area === "settings" && user) {
@@ -802,13 +814,19 @@ function Sidebar({
   // the project's own management (Analytics, Members, Settings) at the bottom of its menu, and
   // of a section's too: a click away from any page of the project (the open one's pages are
   // the menu itself)
-  const low = nav.kind === "project" ? sections.filter((it) => it.bottom && it.label !== open?.label) : [];
+  const low =
+    nav.kind === "project"
+      ? sections.filter((it) => it.bottom && it.label !== open?.label)
+      : // a group's settings keep its other pages at the bottom the same way (its Overview is Back)
+        nav.kind === "group" && open
+        ? groupItems(nav.group).filter((it) => !it.end && it.label !== open.label)
+        : [];
   const high = nav.kind === "project" && !open ? items.filter((it) => !it.bottom) : items;
 
   // `top`: one of the project's sections (its menu's, or the bottom of a section's)
   const link = (it: Item, top = !open) => {
     // a section with pages of its own: its first one, and its pages in the menu
-    const deeper = nav.kind === "project" && top && hasSubMenu(it);
+    const deeper = (nav.kind === "project" || nav.kind === "group") && top && hasSubMenu(it);
     const choose = (e: React.MouseEvent) => {
       // opened in another tab (a modified click): this one's menu stays
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -824,21 +842,23 @@ function Sidebar({
     const note = nav.kind !== "project" ? undefined : top ? sectionNote(it, notes) : notes[it.to];
     return <SideLink key={it.to + it.label} item={it} collapsed={c} onNavigate={deeper ? choose : closeMobile} note={note} />;
   };
+  // what a sub-menu's Back leads to: the project's or the group's Overview (a user's namespace: its projects)
+  const home = nav.kind === "project" ? { name: nav.project.name, path: nav.project.full_path, label: "Overview" } : nav.kind === "group" ? { name: nav.group.name, path: nav.group.full_path, label: nav.group.kind === "user" ? "Projects" : "Overview" } : null;
   const backLink =
-    nav.kind === "project" && open ? (
-      // back to the project: its Overview, whose menu is the project's (useSubMenu)
+    home && open ? (
+      // back to the project or group: its Overview, whose menu is its own (useSubMenu)
       <Link
-        to={`/${nav.project.full_path}`}
+        to={`/${home.path}`}
         className="side-link back"
         onClick={() => {
           focusIn.current = true;
           closeMobile();
         }}
-        title={`Back to ${nav.project.name}'s Overview`}
-        aria-label={`Back to ${nav.project.name}'s Overview`}
+        title={`Back to ${home.name}'s ${home.label}`}
+        aria-label={`Back to ${home.name}'s ${home.label}`}
       >
         <ChevronLeft size={16} />
-        <span className="side-label grow">Overview</span>
+        <span className="side-label grow">{home.label}</span>
       </Link>
     ) : (
       back && (
@@ -941,8 +961,8 @@ function Breadcrumbs() {
     const { section, tab } = sectionOf(projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main"), pathname);
     if (section && items.every((c) => c.label === section.label || c.label === tab?.label)) items = [];
   } else if (nav.kind === "group" && items.length) {
-    const entry = groupItems(nav.group).find((it) => isCurrent(it, pathname));
-    if (entry && items.every((c) => c.label === entry.label)) items = [];
+    const { section, tab } = sectionOf(groupItems(nav.group), pathname);
+    if (section && items.every((c) => c.label === section.label || c.label === tab?.label)) items = [];
   }
   if (items.length === 0) return <div className="grow" />;
   return (

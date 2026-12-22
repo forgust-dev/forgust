@@ -494,6 +494,7 @@ const TAB_TITLES: Record<string, string> = {
   "general settings": "general",
   "repository settings": "repository",
   "merge request settings": "merge requests",
+  "organization settings": "organization",
   "ci/cd settings": "ci/cd",
   "automation settings": "automation",
   "integration settings": "integrations",

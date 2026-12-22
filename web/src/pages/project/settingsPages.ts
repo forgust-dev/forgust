@@ -56,3 +56,51 @@ export const SETTINGS_SECTIONS: { slug: SettingsSlug; id: string; label: string;
   { slug: "integrations", id: "access-tokens", label: "Access tokens", words: "tokens api bot" },
   { slug: "integrations", id: "prometheus-metrics", label: "Prometheus metrics", words: "metrics prometheus grafana analytics monitoring" },
 ];
+
+/**
+ * The pages of a group's settings, as a project's: `settings` (general) and `settings/<slug>`.
+ * `org`: an organization's only (a top-level group); `group`: not a user's namespace's. The
+ * sidebar, the breadcrumbs and the routing all read this; `pages/Group.tsx` maps each slug to
+ * its page.
+ */
+export const GROUP_SETTINGS_PAGES = [
+  { slug: "", label: "General" },
+  { slug: "organization", label: "Organization", org: true },
+  { slug: "ci_cd", label: "CI/CD", group: true },
+  { slug: "automation", label: "Automation" },
+  { slug: "integrations", label: "Integrations" },
+] as const;
+
+export type GroupSettingsSlug = (typeof GROUP_SETTINGS_PAGES)[number]["slug"];
+
+/** The settings pages a group has: Organization for an organization, CI/CD for a group (not a user's namespace). */
+export function groupSettingsPages(g: { is_org: boolean; kind: string }) {
+  return GROUP_SETTINGS_PAGES.filter((s) => (!("org" in s) || g.is_org) && (!("group" in s) || g.kind === "group"));
+}
+
+/**
+ * Every section of a group's settings pages, by page, as `SETTINGS_SECTIONS`: for the Ctrl+K
+ * palette, and for an old link to the single page it was (`settings#<id>`), which leads to the
+ * page that holds it now.
+ */
+export const GROUP_SETTINGS_SECTIONS: { slug: GroupSettingsSlug; id: string; label: string; words?: string }[] = [
+  { slug: "", id: "picture", label: "Picture", words: "avatar image logo" },
+  { slug: "", id: "general", label: "Name and visibility", words: "description private public internal" },
+  { slug: "", id: "path", label: "Path and place", words: "rename move transfer address url parent organization" },
+  { slug: "", id: "danger-zone", label: "Danger zone", words: "delete remove" },
+  { slug: "organization", id: "policy", label: "Organization policy", words: "two-factor 2fa maximum visibility create projects subgroups" },
+  { slug: "organization", id: "storage", label: "Storage", words: "quota size disk usage" },
+  { slug: "ci_cd", id: "runners", label: "Runners", words: "group runners" },
+  { slug: "ci_cd", id: "variables", label: "CI/CD variables", words: "variables secrets environment" },
+  { slug: "automation", id: "dependency-updates", label: "Dependency updates", words: "renovate" },
+  { slug: "automation", id: "security-scanning", label: "Security scanning", words: "sast secrets dependencies sbom trivy semgrep" },
+  { slug: "integrations", id: "webhooks", label: "Webhooks", words: "hooks slack discord teams matrix mattermost" },
+  { slug: "integrations", id: "access-tokens", label: "Access tokens", words: "tokens api bot" },
+  { slug: "integrations", id: "deploy-tokens", label: "Deploy tokens", words: "clone credentials" },
+];
+
+/** The sections of the settings pages this group has. */
+export function groupSettingsSections(g: { is_org: boolean; kind: string }) {
+  const pages = new Set<string>(groupSettingsPages(g).map((s) => s.slug));
+  return GROUP_SETTINGS_SECTIONS.filter((s) => pages.has(s.slug));
+}
