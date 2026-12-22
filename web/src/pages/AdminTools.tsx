@@ -3,12 +3,13 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { api, bytes, plural, qs, timeAgo, type S } from "../api/client";
-import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
+import { Card, ErrorBox, Field, FilterTabs, Q, SearchField, Stat, useDebounced } from "../components/ui";
 import { ColumnChart, QueueTimes, day } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
-import { Segmented, Select } from "../components/controls";
+import { RowActions, Select } from "../components/controls";
+import { VisibilityBadge } from "../components/visibility";
 import { EmptyRow } from "../components/settings";
 import { useAct, useToast } from "../shell/toast";
 import { useSession } from "../session";
@@ -283,7 +284,7 @@ export function AdminStorage() {
                   {s.scan.error && <span className="error-text"> {s.scan.error}</span>}
                 </p>
                 {s.scan.prefixes.length > 0 && (
-                  <table className="table small">
+                  <table className="table small phone-rows">
                     <thead>
                       <tr>
                         <th>Prefix</th>
@@ -295,8 +296,12 @@ export function AdminStorage() {
                       {s.scan.prefixes.map((p) => (
                         <tr key={p.prefix}>
                           <td className="mono">{p.prefix || "(root)"}/</td>
-                          <td className="num">{p.objects.toLocaleString()}</td>
-                          <td className="num">{bytes(p.bytes)}</td>
+                          <td className="num" data-label="Objects">
+                            {p.objects.toLocaleString()}
+                          </td>
+                          <td className="num" data-label="Size">
+                            {bytes(p.bytes)}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -309,7 +314,7 @@ export function AdminStorage() {
 
           <Card title="Largest projects">
             <div className="table-scroll">
-            <table className="table small">
+            <table className="table small phone-rows">
               <thead>
                 <tr>
                   <th>Project</th>
@@ -331,13 +336,25 @@ export function AdminStorage() {
                     <td>
                       <Link to={`/${p.full_path}/-/settings`}>{p.full_path}</Link>
                     </td>
-                    <td className="num">{bytes(p.repository)}</td>
-                    <td className="num">{bytes(p.lfs)}</td>
-                    <td className="num">{bytes(p.artifacts)}</td>
-                    <td className="num">{bytes(p.registry)}</td>
-                    <td className="num">{bytes(p.uploads)}</td>
-                    <td className="num strong">{bytes(p.total)}</td>
-                    <td className="num">
+                    <td className="num" data-label="Repository">
+                      {bytes(p.repository)}
+                    </td>
+                    <td className="num" data-label="LFS">
+                      {bytes(p.lfs)}
+                    </td>
+                    <td className="num" data-label="CI files">
+                      {bytes(p.artifacts)}
+                    </td>
+                    <td className="num" data-label="Registry">
+                      {bytes(p.registry)}
+                    </td>
+                    <td className="num" data-label="Uploads">
+                      {bytes(p.uploads)}
+                    </td>
+                    <td className="num strong" data-label="Total">
+                      {bytes(p.total)}
+                    </td>
+                    <td className="num" data-label="Quota">
                       <QuotaCell label={`Quota of ${p.full_path}`} value={p.quota ?? null} used={p.total} path={`/admin/projects/${p.project_id}/quota`} />
                     </td>
                   </tr>
@@ -352,7 +369,7 @@ export function AdminStorage() {
           </Card>
 
           <Card title="Largest groups and users">
-            <table className="table small">
+            <table className="table small phone-rows">
               <thead>
                 <tr>
                   <th>Namespace</th>
@@ -367,9 +384,13 @@ export function AdminStorage() {
                     <td>
                       <Link to={`/${n.full_path}`}>{n.full_path}</Link> <span className="faint">{n.kind === "group" ? "group" : "user"}</span>
                     </td>
-                    <td className="num">{n.projects}</td>
-                    <td className="num strong">{bytes(n.total)}</td>
-                    <td className="num">
+                    <td className="num" data-label="Projects">
+                      {n.projects}
+                    </td>
+                    <td className="num strong" data-label="Total">
+                      {bytes(n.total)}
+                    </td>
+                    <td className="num" data-label="Quota">
                       <QuotaCell
                         label={`Quota of ${n.full_path}`}
                         value={n.own_quota ?? null}
@@ -583,8 +604,6 @@ function TestEmail() {
   );
 }
 
-const VIS: Record<number, string> = { 0: "private", 10: "internal", 20: "public" };
-
 /** Every project or group: what they keep, how busy they are; links to act on them. */
 export function AdminProjects() {
   const toast = useToast();
@@ -613,7 +632,7 @@ export function AdminProjects() {
   return (
     <div className="stack">
       <div className="list-toolbar">
-        <Segmented
+        <FilterTabs
           label="Show"
           value={kind}
           onChange={setKind}
@@ -660,8 +679,10 @@ export function AdminProjects() {
                     <td>
                       <Link to={`/${p.full_path}`}>{p.full_path}</Link>
                     </td>
-                    <td className="muted">{VIS[p.visibility] ?? p.visibility}</td>
-                    <td className="num" title={`repository ${bytes(p.repository)}`}>
+                    <td>
+                      <VisibilityBadge v={p.visibility} />
+                    </td>
+                    <td className="num" data-label="Size" title={`repository ${bytes(p.repository)}`}>
                       {bytes(p.total)}
                     </td>
                     <td className="num hide-narrow">{p.open_merge_requests}</td>
@@ -669,13 +690,14 @@ export function AdminProjects() {
                     <td className="muted nowrap hide-narrow" title={new Date(p.last_activity_at).toLocaleString()}>
                       {timeAgo(p.last_activity_at)}
                     </td>
-                    <td className="nowrap actions" style={{ textAlign: "right" }}>
-                      <button className="btn small" onClick={() => repack(p)} title="Full git maintenance now (queued after its pushes)">
-                        Repack
-                      </button>{" "}
-                      <Link className="btn small" to={`/${p.full_path}/-/settings`} title="Transfer, rename or delete it in its settings">
-                        Settings
-                      </Link>
+                    <td className="actions" style={{ textAlign: "right" }}>
+                      <RowActions
+                        name={p.full_path}
+                        items={[
+                          { label: "Repack", onSelect: () => void repack(p) },
+                          { label: "Settings", to: `/${p.full_path}/-/settings` },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -704,7 +726,9 @@ export function AdminProjects() {
                     <td>
                       <Link to={`/${g.full_path}`}>{g.full_path}</Link>
                     </td>
-                    <td className="muted">{VIS[g.visibility] ?? g.visibility}</td>
+                    <td>
+                      <VisibilityBadge v={g.visibility} />
+                    </td>
                     <td className="num" data-label="Projects">
                       {g.projects}
                     </td>
@@ -716,9 +740,7 @@ export function AdminProjects() {
                     </td>
                     <td className="muted nowrap hide-narrow">{timeAgo(g.created_at)}</td>
                     <td className="actions" style={{ textAlign: "right" }}>
-                      <Link className="btn small" to={`/${g.full_path}/-/settings`}>
-                        Settings
-                      </Link>
+                      <RowActions name={g.full_path} items={[{ label: "Settings", to: `/${g.full_path}/-/settings` }]} />
                     </td>
                   </tr>
                 ))}

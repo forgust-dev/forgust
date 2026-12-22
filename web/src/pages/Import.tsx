@@ -6,6 +6,7 @@ import { api, bytes, plural, timeAgo, type S } from "../api/client";
 import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, SearchField, Section, StateBadge } from "../components/ui";
 import { Choices, Segmented, Select } from "../components/controls";
 import { Steps } from "../components/FormDialog";
+import { VisibilityBadge } from "../components/visibility";
 import { useSession } from "../session";
 import { useAct } from "../shell/toast";
 import { useConfirm } from "../shell/dialog";
@@ -310,7 +311,7 @@ function ProjectLine({ p }: { p: S["SourceProject"] }) {
     <div className="grow" style={{ minWidth: 0 }}>
       <div className="row-title wrap">
         <span className="import-name">{p.full_path}</span>
-        <span className="pill">{p.visibility}</span>
+        <VisibilityBadge v={p.visibility} />
         {p.archived && (
           <StateBadge tone="neutral" icon={Archive}>
             Archived

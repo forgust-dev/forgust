@@ -28,7 +28,7 @@ test("admin: overview, storage, jobs and health", async ({ page }) => {
   await page.getByRole("combobox", { name: "Sort by" }).click();
   await page.getByRole("option", { name: "Largest first" }).click();
   await expect(page.getByRole("link", { name: P.slice(1), exact: true })).toBeVisible();
-  await page.getByRole("radio", { name: "Groups" }).click();
+  await page.getByRole("navigation", { name: "Show" }).getByRole("button", { name: "Groups", exact: true }).click();
   await expect(page.getByRole("table").getByRole("link", { name: P.slice(1).split("/")[0], exact: true })).toBeVisible();
 
   await adminNav(page, "Jobs");

@@ -1,29 +1,15 @@
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, GitMerge, Globe, Lock, Plus, Shield, Star } from "lucide-react";
+import { Archive, GitMerge, Plus, Star } from "lucide-react";
 import { api, plural, qs, timeAgo, type S } from "../api/client";
 import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
+import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
 import { useSession } from "../session";
 import { usePref } from "../shell/theme";
 import { StatusIcon, statusLabel } from "./project/ci/Status";
-
-const VIS_ICON: Record<string, ReactElement> = {
-  private: <Lock size={12} />,
-  internal: <Shield size={12} />,
-  public: <Globe size={12} />,
-};
-
-export function Visibility({ v }: { v: string }) {
-  return (
-    <span className="vis" title={`${v[0].toUpperCase()}${v.slice(1)}`}>
-      {VIS_ICON[v]}
-      {v}
-    </span>
-  );
-}
 
 export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: string; aside?: ReactNode }) {
   const pf = usePrefetch({ kind: "project", id: p.id, path: p.full_path });

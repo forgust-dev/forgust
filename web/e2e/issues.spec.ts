@@ -7,7 +7,7 @@ test("open an issue, label it, comment and close it", async ({ page }) => {
   await page.getByRole("button", { name: "Add a label" }).click();
   const window = page.getByRole("dialog", { name: "Add a label" });
   await window.getByLabel("Name").fill(name);
-  await window.getByRole("button", { name: "Create label" }).click();
+  await window.getByRole("button", { name: "Add label" }).click();
   await expect(page.locator(".label-row", { hasText: name })).toBeVisible();
 
   // a new issue with that label

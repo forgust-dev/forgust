@@ -732,7 +732,7 @@ function LabelForm({ ctx, label, onSaved, onCancel }: { ctx: Ctx; label?: S["Lab
           Cancel
         </button>
         <button className="btn primary" disabled={!name.trim()}>
-          {label ? "Save" : "Create label"}
+          {label ? "Save" : "Add label"}
         </button>
       </div>
     </form>

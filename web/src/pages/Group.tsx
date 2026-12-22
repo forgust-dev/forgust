@@ -14,7 +14,8 @@ import { RunnersPanel } from "./project/ci/Runners";
 import { Members } from "../components/Members";
 import { AccessTokens, DeployTokens } from "../components/Tokens";
 import { Webhooks } from "../components/Webhooks";
-import { GroupRow, ProjectRow, ProjectStateBadges, Visibility } from "./Dashboard";
+import { GroupRow, ProjectRow, ProjectStateBadges } from "./Dashboard";
+import { VisibilityBadge } from "../components/visibility";
 import { AvatarUpload } from "../components/AvatarUpload";
 import { chunk } from "../lazy";
 
@@ -40,9 +41,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                   <div className="row wrap" style={{ gap: 12 }}>
                     <Tile name={group.name} src={group.avatar_url} group big />
                     <h1 style={{ margin: 0 }}>{group.name}</h1>
-                    <span className="pill">
-                      <Visibility v={group.visibility} />
-                    </span>
+                    <VisibilityBadge v={group.visibility} />
                     {group.is_org && <span className="pill">Organization</span>}
                     <span className="grow" />
                     {group.access_level !== "none" && <Badge>{group.access_level}</Badge>}

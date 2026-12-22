@@ -251,7 +251,7 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
           options={["reporter", "developer", "maintainer", "owner"].map((l) => ({ value: l, label: `${levelName(l)}s and above` }))}
         />
         </div>
-        <FormActions label="Save rule" busy={save.isPending} onCancel={close} />
+        <FormActions label="Add rule" busy={save.isPending} onCancel={close} />
       </form>
       }
     >

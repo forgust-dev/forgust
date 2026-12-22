@@ -9042,6 +9042,11 @@ a.row-title:hover,
 .ref-cells {
   display: contents;
 }
+/* what acts on a branch or tag (its merge request or release, archives, Compare, Delete): cells
+   of their own here, one group at the row's end on a phone */
+.ref-acts {
+  display: contents;
+}
 .ref-slot {
   display: inline-flex;
   flex: none;
@@ -9068,9 +9073,22 @@ a.row-title:hover,
   .ref-cells {
     display: flex;
     flex-basis: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding-left: 28px;
+  }
+  /* no column to keep: an empty cell takes no room */
+  .ref-cells > :empty:not(.ref-slot),
+  .ref-acts > :empty:not(.ref-slot) {
+    display: none;
+  }
+  /* what acts on the row ends it, together, under the rest where long words take its room */
+  .ref-acts {
+    display: inline-flex;
     align-items: center;
     gap: 10px;
-    padding-left: 28px;
+    margin-left: auto;
   }
   .ref-release,
   .ref-request {
@@ -9079,6 +9097,13 @@ a.row-title:hover,
   .ref-distance {
     width: auto;
     text-align: left;
+  }
+}
+@media (max-width: 600px) {
+  /* Compare is left out where the narrow leave things out (.hide-narrow, which .ref-slot's display
+     overrode): the row's Merge request and Delete keep their room */
+  .ref-slot.hide-narrow {
+    display: none;
   }
 }
 .row-title .pill {
@@ -9381,7 +9406,6 @@ a.row-title:hover,
   color: var(--text-faint);
   font-size: 12px;
   font-weight: 400;
-  text-transform: capitalize;
 }
 a.item.group-row {
   color: var(--text);
@@ -11993,8 +12017,8 @@ button.test-case-row:hover {
   margin: 0;
 }
 /* on a phone, a table of things (projects, tasks) as a list's rows: its first cell is the row's
-   title, the others a line of facts under it, each named by its column (`data-label`), its actions
-   (`.actions`) at the end of that line */
+   title, the others a line of facts under it, each named by its column (`data-label`); its actions
+   (`.actions`, a ⋯) on the title's line, at its end, so the facts keep their line whole */
 @media (max-width: 600px) {
   .table.phone-rows,
   .table.phone-rows tbody {
@@ -12031,7 +12055,12 @@ button.test-case-row:hover {
     font-weight: 400;
   }
   .table.phone-rows td.actions {
+    order: -1;
     margin-left: auto;
+  }
+  .table.phone-rows tr:has(> td.actions) > td:first-child {
+    order: -1;
+    flex-basis: calc(100% - var(--control-h) - 14px);
   }
 }
 /* the health checks: their names in a column; on a phone, a check's name and time on a line,
