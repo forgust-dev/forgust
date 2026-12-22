@@ -268,6 +268,7 @@ pub async fn set_issue(state: &AppState, principal: &Principal, p: &Project, i: 
                 system: true,
                 created_at: None,
                 internal: false,
+                parent_id: None,
             },
         )
         .await?;

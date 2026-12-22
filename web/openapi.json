@@ -4653,7 +4653,7 @@
         "tags": [
           "issues"
         ],
-        "summary": "Comment on an issue (anyone signed in who sees it); an internal comment needs Reporter.",
+        "summary": "Comment on an issue, or reply to a thread (`parent_id`) (anyone signed in who sees it); an internal comment needs Reporter.",
         "operationId": "create_note",
         "requestBody": {
           "content": {
@@ -5239,7 +5239,7 @@
         "tags": [
           "merge_requests"
         ],
-        "summary": "The project's merge requests, 20 a page, by state (`opened` by default), search, author, assignee, reviewer or milestone.",
+        "summary": "The project's merge requests, 20 a page, by state (`opened` by default), search, author, assignee, reviewer, milestone or label.",
         "operationId": "list",
         "responses": {
           "200": {
@@ -18248,6 +18248,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The first comment of the thread this one answers; none for a thread's first comment."
+          },
           "system": {
             "type": "boolean"
           },
@@ -22290,6 +22298,14 @@
           "internal": {
             "type": "boolean",
             "description": "A new comment seen only by the project's Reporters and up (who alone may\nwrite one). Not changed by an edit."
+          },
+          "parent_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A reply: the id of its thread's first comment (a reply is as internal as\nits thread). Not changed by an edit."
           }
         }
       },

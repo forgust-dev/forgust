@@ -1255,7 +1255,7 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
                 let notes = call_api(api::issues::notes(st(c), viewer(c), Path((id, iid))).await).await?;
                 out["notes"] = each(
                     &notes,
-                    |n| json!({ "id": n["id"], "author": n["author_username"], "body": n["body"], "system": n["system"], "created_at": n["created_at"] }),
+                    |n| json!({ "id": n["id"], "author": n["author_username"], "body": n["body"], "system": n["system"], "created_at": n["created_at"], "reply_to": n["parent_id"] }),
                 );
             }
             Ok(out)
@@ -1536,8 +1536,8 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
                 return call_api(api::mr::create_note(st(c), signed(c), Path((id, iid)), j(note)?).await).await;
             }
             let iid = iid_arg(a, "issue_iid", "issues")?;
-            call_api(api::issues::create_note(st(c), signed(c), Path((id, iid)), j(json!({ "body": body, "internal": internal }))?).await)
-                .await
+            let note = json!({ "body": body, "internal": internal, "parent_id": i(a, "reply_to_id") });
+            call_api(api::issues::create_note(st(c), signed(c), Path((id, iid)), j(note)?).await).await
         }
         "save_merge_request_review" => {
             let id = project_arg(a)?;

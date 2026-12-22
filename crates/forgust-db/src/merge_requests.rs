@@ -151,7 +151,7 @@ pub async fn list(
     project_id: i64,
     state: &str,
     search: &str,
-    people: PeopleFilter,
+    people: PeopleFilter<'_>,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<MergeRequest>> {
@@ -170,6 +170,8 @@ pub async fn list(
              AND ($7::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_assignees a WHERE a.merge_request_id = m.id AND a.user_id = $7))
              AND ($8::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_reviewers r WHERE r.merge_request_id = m.id AND r.user_id = $8))
              AND ($9::bigint IS NULL OR ($9 = 0 AND m.milestone_id IS NULL) OR m.milestone_id = $9)
+             AND ($10::text IS NULL OR EXISTS (SELECT 1 FROM merge_request_labels ml JOIN labels l ON l.id = ml.label_id
+                                               WHERE ml.merge_request_id = m.id AND l.name = $10))
            ORDER BY m.updated_at DESC LIMIT $4 OFFSET $5"#,
         project_id,
         state,
@@ -179,20 +181,23 @@ pub async fn list(
         people.author_id,
         people.assignee_id,
         people.reviewer_id,
-        people.milestone_id
+        people.milestone_id,
+        people.label
     )
     .fetch_all(e)
     .await
 }
 
-/// Filters on the people of an MR; `None` matches anyone.
+/// Filters on the people of an MR, its milestone and its labels; `None` matches anyone.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct PeopleFilter {
+pub struct PeopleFilter<'a> {
     pub author_id: Option<i64>,
     pub assignee_id: Option<i64>,
     pub reviewer_id: Option<i64>,
     /// On this milestone (`Some(0)`: on none).
     pub milestone_id: Option<i64>,
+    /// With this label (its name).
+    pub label: Option<&'a str>,
 }
 
 /// Open MRs whose source branch is `branch` (to add a version after a push).
@@ -1068,7 +1073,7 @@ pub async fn user_notes_counts(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result
 
 /// Open merge requests of a project (the sidebar's count).
 /// Merge requests per state (opened, merged, closed) with `list`'s filters.
-pub async fn count_by_state(e: impl PgExecutor<'_>, project_id: i64, search: &str, people: PeopleFilter) -> Result<(i64, i64, i64)> {
+pub async fn count_by_state(e: impl PgExecutor<'_>, project_id: i64, search: &str, people: PeopleFilter<'_>) -> Result<(i64, i64, i64)> {
     let r = sqlx::query!(
         r#"SELECT count(*) FILTER (WHERE m.state = 'opened') AS "opened!",
                   count(*) FILTER (WHERE m.state = 'merged') AS "merged!",
@@ -1080,13 +1085,16 @@ pub async fn count_by_state(e: impl PgExecutor<'_>, project_id: i64, search: &st
              AND ($3::bigint IS NULL OR m.author_id = $3)
              AND ($4::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_assignees a WHERE a.merge_request_id = m.id AND a.user_id = $4))
              AND ($5::bigint IS NULL OR EXISTS (SELECT 1 FROM merge_request_reviewers r WHERE r.merge_request_id = m.id AND r.user_id = $5))
-             AND ($6::bigint IS NULL OR ($6 = 0 AND m.milestone_id IS NULL) OR m.milestone_id = $6)"#,
+             AND ($6::bigint IS NULL OR ($6 = 0 AND m.milestone_id IS NULL) OR m.milestone_id = $6)
+             AND ($7::text IS NULL OR EXISTS (SELECT 1 FROM merge_request_labels ml JOIN labels l ON l.id = ml.label_id
+                                              WHERE ml.merge_request_id = m.id AND l.name = $7))"#,
         project_id,
         search,
         people.author_id,
         people.assignee_id,
         people.reviewer_id,
-        people.milestone_id
+        people.milestone_id,
+        people.label
     )
     .fetch_one(e)
     .await?;

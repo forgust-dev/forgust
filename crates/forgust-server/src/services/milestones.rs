@@ -146,6 +146,7 @@ fn issue_note<'a>(issue_id: i64, author: i64, body: &'a str) -> forgust_db::issu
         system: true,
         created_at: None,
         internal: false,
+        parent_id: None,
     }
 }
 

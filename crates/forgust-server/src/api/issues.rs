@@ -363,9 +363,13 @@ pub struct NoteBody {
     /// write one). Not changed by an edit.
     #[serde(default)]
     pub internal: bool,
+    /// A reply: the id of its thread's first comment (a reply is as internal as
+    /// its thread). Not changed by an edit.
+    #[serde(default)]
+    pub parent_id: Option<i64>,
 }
 
-/// Comment on an issue (anyone signed in who sees it); an internal comment needs Reporter.
+/// Comment on an issue, or reply to a thread (`parent_id`) (anyone signed in who sees it); an internal comment needs Reporter.
 #[utoipa::path(post, path = "/api/v1/projects/{id}/issues/{iid}/notes", request_body = NoteBody, responses((status = 200)), tag = "issues")]
 pub async fn create_note(
     State(state): State<AppState>,
@@ -374,7 +378,7 @@ pub async fn create_note(
     Json(req): Json<NoteBody>,
 ) -> ApiResult<Json<Value>> {
     let (p, i) = load(&state, &p0, &id, iid).await?;
-    let note_id = issues::add_note(&state, &p0, &p, &i, &req.body, req.internal).await?;
+    let note_id = issues::add_note(&state, &p0, &p, &i, &req.body, req.parent_id, req.internal).await?;
     Ok(Json(json!({ "id": note_id })))
 }
 

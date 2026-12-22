@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO issue_notes (issue_id, author_id, imported_author, body, system, created_at, updated_at, internal)\n         VALUES ($1, $2, $3, $4, $5, coalesce($6, now()), coalesce($6, now()), $7) RETURNING id",
+  "query": "INSERT INTO issue_notes (issue_id, author_id, imported_author, body, system, created_at, updated_at, internal, parent_id)\n         VALUES ($1, $2, $3, $4, $5, coalesce($6, now()), coalesce($6, now()), $7, $8) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -23,12 +23,13 @@
         "Text",
         "Bool",
         "Timestamptz",
-        "Bool"
+        "Bool",
+        "Int8"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "b4cb62d6c827c3c3cb1ca76b52271308f24bebf9beb30c787b191c2673ccf438"
+  "hash": "5f458634cb2db5952dd8741adf6fcdf115038e7dbb014b7f1ae38a94f121379b"
 }
