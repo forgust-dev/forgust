@@ -283,7 +283,7 @@ export function AdminStorage() {
                   {s.scan.error && <span className="error-text"> {s.scan.error}</span>}
                 </p>
                 {s.scan.prefixes.length > 0 && (
-                  <table className="table small">
+                  <table className="table small phone-rows">
                     <thead>
                       <tr>
                         <th>Prefix</th>
@@ -295,8 +295,12 @@ export function AdminStorage() {
                       {s.scan.prefixes.map((p) => (
                         <tr key={p.prefix}>
                           <td className="mono">{p.prefix || "(root)"}/</td>
-                          <td className="num">{p.objects.toLocaleString()}</td>
-                          <td className="num">{bytes(p.bytes)}</td>
+                          <td className="num" data-label="Objects">
+                            {p.objects.toLocaleString()}
+                          </td>
+                          <td className="num" data-label="Size">
+                            {bytes(p.bytes)}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -309,7 +313,7 @@ export function AdminStorage() {
 
           <Card title="Largest projects">
             <div className="table-scroll">
-            <table className="table small">
+            <table className="table small phone-rows">
               <thead>
                 <tr>
                   <th>Project</th>
@@ -331,13 +335,25 @@ export function AdminStorage() {
                     <td>
                       <Link to={`/${p.full_path}/-/settings`}>{p.full_path}</Link>
                     </td>
-                    <td className="num">{bytes(p.repository)}</td>
-                    <td className="num">{bytes(p.lfs)}</td>
-                    <td className="num">{bytes(p.artifacts)}</td>
-                    <td className="num">{bytes(p.registry)}</td>
-                    <td className="num">{bytes(p.uploads)}</td>
-                    <td className="num strong">{bytes(p.total)}</td>
-                    <td className="num">
+                    <td className="num" data-label="Repository">
+                      {bytes(p.repository)}
+                    </td>
+                    <td className="num" data-label="LFS">
+                      {bytes(p.lfs)}
+                    </td>
+                    <td className="num" data-label="CI files">
+                      {bytes(p.artifacts)}
+                    </td>
+                    <td className="num" data-label="Registry">
+                      {bytes(p.registry)}
+                    </td>
+                    <td className="num" data-label="Uploads">
+                      {bytes(p.uploads)}
+                    </td>
+                    <td className="num strong" data-label="Total">
+                      {bytes(p.total)}
+                    </td>
+                    <td className="num" data-label="Quota">
                       <QuotaCell label={`Quota of ${p.full_path}`} value={p.quota ?? null} used={p.total} path={`/admin/projects/${p.project_id}/quota`} />
                     </td>
                   </tr>
@@ -352,7 +368,7 @@ export function AdminStorage() {
           </Card>
 
           <Card title="Largest groups and users">
-            <table className="table small">
+            <table className="table small phone-rows">
               <thead>
                 <tr>
                   <th>Namespace</th>
@@ -367,9 +383,13 @@ export function AdminStorage() {
                     <td>
                       <Link to={`/${n.full_path}`}>{n.full_path}</Link> <span className="faint">{n.kind === "group" ? "group" : "user"}</span>
                     </td>
-                    <td className="num">{n.projects}</td>
-                    <td className="num strong">{bytes(n.total)}</td>
-                    <td className="num">
+                    <td className="num" data-label="Projects">
+                      {n.projects}
+                    </td>
+                    <td className="num strong" data-label="Total">
+                      {bytes(n.total)}
+                    </td>
+                    <td className="num" data-label="Quota">
                       <QuotaCell
                         label={`Quota of ${n.full_path}`}
                         value={n.own_quota ?? null}
