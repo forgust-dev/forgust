@@ -10,7 +10,7 @@ import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, Ticked, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
-import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, Plus, XCircle } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Pencil, Plus, RotateCcw, XCircle } from "lucide-react";
 import { attentionQuery, fetchers, keys, usePrefetch } from "../../prefetch";
 import { Lasted, StatusIcon, isActive, statusLabel } from "./ci/Status";
 import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
@@ -700,11 +700,11 @@ function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode
           <div className="fact">
             {m.state === "opened" ? (
               <button className="btn small" onClick={() => act(() => api.post(`${path}/close`), "Merge request closed")}>
-                Close merge request
+                <GitPullRequestClosed size={14} /> Close merge request
               </button>
             ) : (
               <button className="btn small" onClick={() => act(() => api.post(`${path}/reopen`), "Merge request reopened")}>
-                Reopen
+                <RotateCcw size={14} /> Reopen merge request
               </button>
             )}
           </div>
@@ -1419,15 +1419,19 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
   const labels = useLabels(ctx.p.id);
   const milestones = useMilestones(ctx.p.id, "all");
   const { roots, replies } = threadsOf(notes);
-  const send = async (e: FormEvent) => {
-    e.preventDefault();
+  // `close`: closes it (true) or reopens it (false) after the comment, if any, as an issue's box does
+  const send = async (close?: boolean) => {
+    const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
     try {
-      await api.post(`/projects/${ctx.p.id}/merge_requests/${m.iid}/notes`, { body, internal });
+      if (body.trim()) await api.post(`${path}/notes`, { body, internal });
+      if (close != null) await api.post(`${path}/${close ? "close" : "reopen"}`);
       setBody("");
       setInternal(false);
+      setError(null);
       // History hides comments: back to everything, so the new one shows
-      if (filter === "history") setFilter("all");
+      if (filter === "history" && body.trim()) setFilter("all");
       qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+      if (close != null) qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
       // a reviewer's comment counts as their review (what waits for them changes)
       qc.invalidateQueries({ queryKey: ["work"] });
     } catch (err) {
@@ -1502,11 +1506,22 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
         />
       </div>
       <Timeline entries={entries} />
-      <form className="composer" onSubmit={send}>
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
         <ErrorBox error={error} />
         <MarkdownEditor projectId={ctx.p.id} rows={3} placeholder={internal ? "Leave an internal comment" : "Leave a comment"} value={body} onChange={setBody} label="Comment" commands="merge_request" />
         <div className="row wrap" style={{ justifyContent: "flex-end" }}>
           {m.can_comment_internal && <InternalToggle grow checked={internal} onChange={setInternal} />}
+          {m.can_edit && m.state !== "merged" && (
+            <button type="button" className="btn" onClick={() => send(m.state === "opened")}>
+              {m.state === "opened" ? (body.trim() ? "Close with comment" : "Close merge request") : body.trim() ? "Reopen with comment" : "Reopen merge request"}
+            </button>
+          )}
           <button className="btn primary" disabled={!body.trim()}>
             Comment
           </button>
