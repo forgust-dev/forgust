@@ -526,3 +526,18 @@ async fn a_token_describes_itself_and_says_why_it_was_refused(pool: sqlx::PgPool
     assert_eq!(resp.status(), 401);
     assert!(resp.headers().get("www-authenticate").is_none());
 }
+
+/// A server that stops does not wait for the open tabs: each holds a stream of
+/// events, which would end minutes later.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_open_tab_does_not_hold_a_stopping_server(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let ana = srv.user("ana", false).await;
+    let tab = ana.http.get(format!("{}/api/v1/events", srv.base)).header("cookie", ana.cookie.clone().unwrap()).send().await.unwrap();
+    assert_eq!(tab.headers()["content-type"], "text/event-stream");
+    srv.state.stopping.cancel();
+    let limit = std::time::Duration::from_secs(5);
+    // the tab's stream ends as an answer does, not cut
+    tokio::time::timeout(limit, tab.bytes()).await.expect("the stream goes on").unwrap();
+    tokio::time::timeout(limit, srv.http).await.expect("the server still waits").unwrap();
+}

@@ -65,6 +65,9 @@ pub struct Inner {
     pub oidc_key: tokio::sync::OnceCell<std::sync::Arc<crate::ci::oidc::SigningKey>>,
     /// Forgust runners connected to this process.
     pub forgust_runners: crate::ci::forgust_runner::Connected,
+    /// Canceled when the server stops: answers without an end (a page's events)
+    /// end with it, else it would wait for them.
+    pub stopping: tokio_util::sync::CancellationToken,
 }
 
 /// Fixed-window limiter for sign-in attempts, per key (IP + login).
