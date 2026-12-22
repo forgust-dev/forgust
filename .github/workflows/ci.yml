@@ -294,6 +294,8 @@ jobs:
         run: npm run licenses
       - name: Translations keep their placeholders and tags
         run: npm run locales
+      - name: Translated files have their words in the catalogs
+        run: npm run words
       - name: Types from OpenAPI are committed
         run: npm run gen:api && git diff --exit-code src/api/schema.d.ts
       - run: npm run build

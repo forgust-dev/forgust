@@ -9,6 +9,7 @@ import common from "./locales/en/common.json";
 import home from "./locales/en/home.json";
 import nav from "./locales/en/nav.json";
 import shell from "./locales/en/shell.json";
+import { PSEUDO, pseudo } from "./pseudo";
 import { readPref, writePref } from "./shell/theme";
 
 const en = { auth, common, home, nav, shell };
@@ -30,7 +31,11 @@ export type Language = (typeof LANGUAGES)[number]["value"];
 
 const catalogs = import.meta.glob<Record<string, unknown>>(["./locales/*/*.json", "!./locales/en/*.json"], { import: "default" });
 
-async function load(lng: Language) {
+async function load(lng: Language | typeof PSEUDO) {
+  if (lng === PSEUDO) {
+    for (const [ns, words] of Object.entries(en)) i18next.addResourceBundle(lng, ns, pseudo(words));
+    return;
+  }
   await Promise.all(
     Object.entries(catalogs).map(async ([path, read]) => {
       const [, of, ns] = /\/([^/]+)\/([^/]+)\.json$/.exec(path)!;
@@ -55,8 +60,8 @@ i18next.on("languageChanged", (lng) => {
   document.documentElement.lang = lng;
 });
 
-let asked: Language = "en";
-async function show(lng: Language) {
+let asked: Language | typeof PSEUDO = "en";
+async function show(lng: Language | typeof PSEUDO) {
   asked = lng;
   await load(lng);
   // another one chosen while this one loaded: that one shows
@@ -73,6 +78,6 @@ export async function setLanguage(lng: Language) {
  *  chosen, whatever the browser asks for: most pages are not translated yet. */
 export const languageReady = (() => {
   const kept = readPref<string>("language", "en");
-  const lng = LANGUAGES.find((l) => l.value === kept)?.value;
+  const lng = kept === PSEUDO ? PSEUDO : LANGUAGES.find((l) => l.value === kept)?.value;
   return lng && lng !== "en" ? show(lng).catch(() => {}) : Promise.resolve();
 })();

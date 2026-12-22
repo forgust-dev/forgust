@@ -152,7 +152,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                       t.undo?.();
                     }}
                   >
-                    Undo
+                    {tr("undo")}
                   </button>
                 )}
                 <button className="icon-btn" title={tr("dismiss")} aria-label={tr("dismiss")} onClick={() => dismiss(t.id)}>

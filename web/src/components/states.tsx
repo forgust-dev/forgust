@@ -2,23 +2,23 @@ import { CircleCheck, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed,
 import { useTranslation } from "react-i18next";
 import { StateBadge, type Tone } from "./ui";
 
-/** How a state shows (the UI convention): its word, its tone, its icon, and the class styles and
- *  tests key on (`mr-state opened`). */
-export type StateLook = { cls: "opened" | "draft" | "merged" | "closed"; label: string; tone: Tone; icon: LucideIcon };
+/** How a state shows (the UI convention): its tone, its icon, and the class styles and
+ *  tests key on (`mr-state opened`), which names its word too (`state.*` in the catalogs). */
+export type StateLook = { cls: "opened" | "draft" | "merged" | "closed"; tone: Tone; icon: LucideIcon };
 
 /** A merge request's state: open in green, a draft or a closed one in grey, merged in violet. */
 export function mrLook(state: string, draft = false): StateLook {
-  if (state === "merged") return { cls: "merged", label: "Merged", tone: "merged", icon: GitMerge };
-  if (state === "closed" || state === "locked") return { cls: "closed", label: "Closed", tone: "neutral", icon: GitPullRequestClosed };
-  if (draft) return { cls: "draft", label: "Draft", tone: "neutral", icon: GitPullRequestDraft };
-  return { cls: "opened", label: "Open", tone: "ok", icon: GitPullRequest };
+  if (state === "merged") return { cls: "merged", tone: "merged", icon: GitMerge };
+  if (state === "closed" || state === "locked") return { cls: "closed", tone: "neutral", icon: GitPullRequestClosed };
+  if (draft) return { cls: "draft", tone: "neutral", icon: GitPullRequestDraft };
+  return { cls: "opened", tone: "ok", icon: GitPullRequest };
 }
 
 /** An issue's state: open in green, closed in grey. */
 export function issueLook(state: string): StateLook {
   return state === "closed"
-    ? { cls: "closed", label: "Closed", tone: "neutral", icon: CircleCheck }
-    : { cls: "opened", label: "Open", tone: "ok", icon: CircleDot };
+    ? { cls: "closed", tone: "neutral", icon: CircleCheck }
+    : { cls: "opened", tone: "ok", icon: CircleDot };
 }
 
 /** The class of a state's icon alone, in a dense list: the color of its pill. */
