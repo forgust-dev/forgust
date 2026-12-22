@@ -46,14 +46,27 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const [search, setSearch] = useState("");
   // a request once typing pauses, not per key
   const term = useDebounced(search, 250);
+  // the label and the milestone are in the address, as the issues'
+  const [params, setParams] = useSearchParams();
+  const label = params.get("label") ?? "";
+  const milestone = params.get("milestone") ?? "";
+  const set = (k: string, v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v);
+    else next.delete(k);
+    setParams(next, { replace: true });
+  };
+  const labels = useLabels(ctx.p.id);
+  const milestones = useMilestones(ctx.p.id, "all");
   const q = useQuery({
-    queryKey: ["mrs", ctx.p.id, state, term],
-    queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ state, search: term, per_page: 100 })}`),
+    queryKey: ["mrs", ctx.p.id, state, term, label, milestone],
+    queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ state, search: term, label, milestone, per_page: 100 })}`),
   });
   const counts = useQuery({
-    queryKey: ["mrs", ctx.p.id, "count", term],
-    queryFn: () => api.get<S["MrCount"]>(`/projects/${ctx.p.id}/merge_requests_count${qs({ search: term })}`),
+    queryKey: ["mrs", ctx.p.id, "count", term, label, milestone],
+    queryFn: () => api.get<S["MrCount"]>(`/projects/${ctx.p.id}/merge_requests_count${qs({ search: term, label, milestone })}`),
   });
+  const labelTo = (l: S["Label"]) => `${ctx.web}/-/merge_requests?label=${encodeURIComponent(l.name)}`;
   const c = counts.data;
   const { lines, waiting } = useMrLines(ctx, q.data);
   // the branches you just pushed stand above the list, which waits for their line
@@ -82,6 +95,24 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         />
         {/* the search and the button keep together as the row wraps */}
         <div className="toolbar-end">
+          {(labels.data?.length ?? 0) > 0 && (
+            <Select
+              label="Label"
+              value={label}
+              onChange={(v) => set("label", v)}
+              options={[{ value: "", label: "Any label" }, ...(labels.data ?? []).map((l) => ({ value: l.name, label: l.name }))]}
+              style={{ width: 170 }}
+            />
+          )}
+          {(milestones.data?.length ?? 0) > 0 && (
+            <Select
+              label="Milestone"
+              value={milestone}
+              onChange={(v) => set("milestone", v)}
+              options={[{ value: "", label: "Any milestone" }, { value: "None", label: "No milestone" }, ...(milestones.data ?? []).map((m) => ({ value: m.title, label: m.title }))]}
+              style={{ width: 170 }}
+            />
+          )}
           <SearchField value={search} onChange={setSearch} placeholder="Filter by title or branch" />
           {named && newMr}
         </div>
@@ -91,7 +122,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         {(list) =>
           list.length === 0 ? (
             <Empty>
-              {search ? <>No merge request matches “{search}”.</> : state === "opened" ? <>No open merge requests. Push a branch and open one to start a review.</> : <>No {state === "all" ? "" : `${state} `}merge requests.</>}
+              {search ? <>No merge request matches “{search}”.</> : label || milestone ? <>No merge request matches.</> : state === "opened" ? <>No open merge requests. Push a branch and open one to start a review.</> : <>No {state === "all" ? "" : `${state} `}merge requests.</>}
             </Empty>
           ) : (
             <div className="list rows">
@@ -102,7 +133,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
                     <div className="row-title wrap">
                       <MrLink ctx={ctx} m={m} />
                       <StackChip stack={m.stack} />
-                      <LabelList labels={m.labels} />
+                      <LabelList labels={m.labels} to={labelTo} />
                     </div>
                     <div className="row-meta">
                       <span>!{m.iid}</span>
