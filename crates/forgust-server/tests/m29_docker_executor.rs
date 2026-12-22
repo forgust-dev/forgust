@@ -1445,7 +1445,7 @@ async fn checkouts_come_from_the_runners_mirror(pool: sqlx::PgPool) {
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }
 
-/// Jobs without services start in a container made ahead for their image:
+/// Jobs start in a container made ahead for their image, with services too:
 /// the first job of an image starts as before, the next in a warm one,
 /// which goes with it (its volumes too) and is made again; the runner's
 /// end removes them all.
@@ -1518,6 +1518,43 @@ async fn jobs_start_in_warm_containers(pool: sqlx::PgPool) {
         (volumes().await.lines().count() == 2).then_some(())
     })
     .await;
+
+    // a job with a service takes one too, moved to the job's own network: it
+    // finds the service by name there, and is on no other
+    let workflow = format!(
+        r#"on: push
+defaults: {{ image: "{image}" }}
+jobs:
+  t:
+    checkout: false
+    services:
+      db:
+        image: "{image}"
+        health: {{ cmd: valkey-cli ping, interval: 1s, retries: 30 }}
+    steps:
+      - run: valkey-cli -h db ping
+      - run: echo "networks=$(ls /sys/class/net | grep -vc '^lo$') routes=$(ip route | grep -c '^default')"
+      - run: sleep 5
+"#
+    );
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "a service").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let shared = format!("forgust-runner-{runner_id}-jobs");
+    let nets = eventually("the job on its own network", Duration::from_secs(60), || async {
+        let id: i64 =
+            sqlx::query_scalar("SELECT id FROM ci_builds WHERE status = 'running'").fetch_optional(&srv.state.db).await.unwrap()?;
+        let main = format!("forgust-job-{id}-main");
+        let (_, nets) = engine(&["inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", &main]).await;
+        nets.contains("-net").then_some((id, nets))
+    })
+    .await;
+    assert_eq!(nets.1, format!("forgust-job-{}-net", nets.0), "not on {shared} too");
+    let third = pipeline_ended(&srv, project, 3, 1).await;
+    let log = job_log(&owner, project, third[0].id).await;
+    assert_eq!(third[0].status, "success", "{log}");
+    for said in ["Using a container started ahead", "PONG", "networks=1 routes=1"] {
+        assert!(log.contains(said), "{said}: {log}");
+    }
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();

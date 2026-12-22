@@ -19,12 +19,12 @@
 //! removed by label when the job ends (and at start-up, for what a crash left,
 //! the shared network included).
 //!
-//! Jobs without services on the shared network may start in a warm
-//! container ([`crate::pool`]): made and started ahead, its agent waiting
-//! for a job, labelled with the runner and a label of its own. A job takes
-//! it (renamed as the job's), and removes it and its volumes by that label
-//! when it ends. A job that
-//! checks out gets its commit from the runner's git mirror
+//! Where jobs share a network, one may start in a warm container
+//! ([`crate::pool`]): made and started ahead on that network, its agent
+//! waiting for a job, labelled with the runner and a label of its own. A job
+//! takes it (renamed as the job's, and moved to the job's network when it has
+//! services), and removes it and its volumes by that label when it ends. A
+//! job that checks out gets its commit from the runner's git mirror
 //! ([`crate::mirror`]) into the workspace before its agent starts.
 
 use std::collections::{HashMap, HashSet};
@@ -39,8 +39,8 @@ use bollard::Docker;
 use bollard::auth::DockerCredentials;
 use bollard::container::LogOutput;
 use bollard::models::{
-    ContainerCreateBody, EndpointSettings, ExecConfig, HostConfig, Mount, MountType, NetworkCreateRequest, NetworkingConfig,
-    VolumeCreateRequest,
+    ContainerCreateBody, EndpointSettings, ExecConfig, HostConfig, Mount, MountType, NetworkConnectRequest, NetworkCreateRequest,
+    NetworkDisconnectRequest, NetworkingConfig, VolumeCreateRequest,
 };
 use bollard::query_parameters::{
     AttachContainerOptions, CreateContainerOptions, CreateImageOptions, DownloadFromContainerOptions, InspectContainerOptions,
@@ -522,70 +522,102 @@ impl Inner {
         let name = format!("{prefix}-main");
         // what Docker actions see in `/github`: only an action step may run one
         let actions = job.steps.iter().any(|s| matches!(s.kind, StepKind::Action(_)));
-        let shared = self.cfg.network_mode.is_none() && job.services.is_empty() && self.isolates;
-        let warm = match shared {
-            true => self.take_warm(job, image, &name).await,
-            false => None,
-        };
-        let (at, main) = match warm {
-            Some(w) => {
-                log.phase(Phase::ContainerStart);
-                log.line("Using a container started ahead for this image");
-                let github = actions.then_some(w.github);
-                (JobPlace { prefix, network: self.shared_network_name(), workspace: w.workspace, github }, w.main)
+        let (warm, network) = futures::join!(self.take_warm(job, image, &name), self.job_network(job, &prefix));
+        let (network, own_network) = network?;
+        let place = async {
+            // a warm container waits on the shared network: on to the job's own,
+            // where its services are
+            let warm = match warm {
+                Some(w) if own_network => self.move_warm(job, w, &name, &network).await,
+                w => w,
+            };
+            if let Some(w) = warm {
+                return Ok((w.workspace, actions.then_some(w.github), Some(w.main)));
             }
-            None => {
-                // no service to reach by alias: the shared network spares creating and
-                // removing one
-                let shared = if shared { self.shared_network().await? } else { None };
-                let (network, own_network) = match (&self.cfg.network_mode, shared) {
-                    (Some(mode), _) => (mode.clone(), false),
-                    (None, Some(name)) => (name, false),
-                    (None, None) => {
-                        let name = format!("{prefix}-net");
-                        self.docker
-                            .create_network(NetworkCreateRequest {
-                                name: name.clone(),
-                                labels: Some(self.labels(job)),
-                                ..Default::default()
-                            })
-                            .await
-                            .map_err(|e| system(format!("creating the job's network: {e}")))?;
-                        (name, true)
-                    }
-                };
-                let volume = format!("{prefix}-workspace");
-                let github = actions.then(|| format!("{prefix}-github"));
-                futures::future::try_join_all(std::iter::once(&volume).chain(&github).map(|v| async move {
-                    self.docker
-                        .create_volume(VolumeCreateRequest { name: Some(v.clone()), labels: Some(self.labels(job)), ..Default::default() })
-                        .await
-                        .map_err(|e| system(format!("creating the job's volume {v}: {e}")))
-                }))
-                .await?;
-
-                if !job.services.is_empty() {
-                    log.phase(Phase::Services);
-                    futures::future::try_join_all(
-                        job.services.iter().map(|s| self.start_service(job, s, &prefix, &network, own_network, log)),
-                    )
-                    .await?;
-                    for s in &job.services {
-                        if let Some(h) = &s.health {
-                            tokio::select! {
-                                r = self.wait_healthy(s, h, &prefix, log) => r?,
-                                () = cancel.cancelled() => return Ok(JobResult::canceled()),
-                            }
-                        }
-                    }
+            let volume = format!("{prefix}-workspace");
+            let github = actions.then(|| format!("{prefix}-github"));
+            futures::future::try_join_all(std::iter::once(&volume).chain(&github).map(|v| async move {
+                self.docker
+                    .create_volume(VolumeCreateRequest { name: Some(v.clone()), labels: Some(self.labels(job)), ..Default::default() })
+                    .await
+                    .map_err(|e| system(format!("creating the job's volume {v}: {e}")))
+            }))
+            .await?;
+            Ok((volume, github, None))
+        };
+        if !job.services.is_empty() {
+            log.phase(Phase::Services);
+        }
+        let services = job.services.iter().map(|s| self.start_service(job, s, &prefix, &network, own_network, log));
+        let ((workspace, github, main), _) = futures::future::try_join(place, futures::future::try_join_all(services)).await?;
+        for s in &job.services {
+            if let Some(h) = &s.health {
+                tokio::select! {
+                    r = self.wait_healthy(s, h, &prefix, log) => r?,
+                    () = cancel.cancelled() => return Ok(JobResult::canceled()),
                 }
-
-                log.phase(Phase::ContainerStart);
-                let main = self.make_main(&name, &image.name, &network, &volume, github.as_deref(), self.labels(job), Some(log)).await?;
-                (JobPlace { prefix, network, workspace: volume, github }, main)
             }
+        }
+
+        log.phase(Phase::ContainerStart);
+        let main = match main {
+            Some(warm) => {
+                log.line("Using a container started ahead for this image");
+                warm
+            }
+            None => self.make_main(&name, &image.name, &network, &workspace, github.as_deref(), self.labels(job), Some(log)).await?,
         };
+        let at = JobPlace { prefix, network, workspace, github };
         self.run_agent(job, &at, log, &mut cancel, main, seed).await
+    }
+
+    /// The network of the job's containers, and whether it's its own: the
+    /// configured one; without services to reach by alias, the shared one,
+    /// which spares creating and removing one; else one made for it.
+    async fn job_network(&self, job: &Job, prefix: &str) -> Result<(String, bool), Failure> {
+        if let Some(mode) = &self.cfg.network_mode {
+            return Ok((mode.clone(), false));
+        }
+        if job.services.is_empty()
+            && self.isolates
+            && let Some(name) = self.shared_network().await?
+        {
+            return Ok((name, false));
+        }
+        let name = format!("{prefix}-net");
+        self.docker
+            .create_network(NetworkCreateRequest { name: name.clone(), labels: Some(self.labels(job)), ..Default::default() })
+            .await
+            .map_err(|e| system(format!("creating the job's network: {e}")))?;
+        Ok((name, true))
+    }
+
+    /// The warm container `w`, taken by the job as `name`, moved from the
+    /// shared network to `network`, the job's own: it's then on that one alone, as
+    /// one made for the job. None when it can't be: the job makes its own.
+    async fn move_warm(&self, job: &Job, w: Warm, name: &str, network: &str) -> Option<Warm> {
+        let connect = NetworkConnectRequest { container: name.to_owned(), ..Default::default() };
+        let leave = NetworkDisconnectRequest { container: name.to_owned(), force: None };
+        let moved = async {
+            self.docker.disconnect_network(&self.shared_network_name(), leave).await?;
+            self.docker.connect_network(network, connect).await
+        };
+        match moved.await {
+            Ok(()) => Some(w),
+            Err(e) => {
+                warn!(job = %job.id, error = %e, "a warm container can't join the job's network");
+                self.give_up_warm(job, w).await;
+                None
+            }
+        }
+    }
+
+    /// The job makes its own container after all: `w`, taken for it, goes.
+    async fn give_up_warm(&self, job: &Job, w: Warm) {
+        if let Some((_, label)) = self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&job.id) {
+            *label = None;
+        }
+        self.remove_warm(w).await;
     }
 
     /// A warm container of the job's image (as pulled for it), renamed
@@ -614,10 +646,7 @@ impl Inner {
             warn!(container = %w.name, error = %e, "a warm container can't be used");
         }
         if renamed.is_err() || !self.running(name).await {
-            if let Some((_, label)) = self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&job.id) {
-                *label = None;
-            }
-            self.remove_warm(w).await;
+            self.give_up_warm(job, w).await;
             return None;
         }
         Some(w)
