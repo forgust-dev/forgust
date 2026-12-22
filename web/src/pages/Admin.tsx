@@ -2,7 +2,7 @@ import { AuditEvents } from "../components/AuditEvents";
 import { useState, type FormEvent } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "../api/query";
 import { api, ApiError, enc, qs, type S } from "../api/client";
 import { ago, moment } from "../words";
 import { useLocalSignIn, useProviders } from "../prefetch";

@@ -3,14 +3,15 @@ import "@fontsource-variable/bricolage-grotesque";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
-import { StrictMode, Suspense, useEffect, useState } from "react";
+import { StrictMode, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, createRoutesFromElements, matchRoutes, useLocation, useRoutes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { chunk } from "./lazy";
+import { chunk, pageCode } from "./lazy";
 import { languageReady, soon, withWords } from "./i18n";
 import { PathRoute, pathCode } from "./pages/PathRoute";
 import { ApiError, setOnMineChanged, setOnProjectWrite } from "./api/client";
+import { justFailed } from "./api/query";
 import { prefetchSignIn, refreshMine } from "./prefetch";
 import { SessionProvider, useSession, wasSignedIn } from "./session";
 import { PageErrorBoundary, Spinner } from "./components/ui";
@@ -23,7 +24,10 @@ import { Work } from "./pages/Work";
 import { NewGroup, NewProject } from "./pages/New";
 import { Shell, ShellFrame } from "./shell/Shell";
 import { KeepNav, NavProvider } from "./shell/nav";
-import { usePageTop } from "./shell/scroll";
+import { InPage, useArrived, Whole } from "./shell/arrive";
+import { useGoing } from "./shell/heading";
+import { whenIdle } from "./shell/platform";
+import { PageTop } from "./shell/scroll";
 import { TitleProvider } from "./shell/title";
 import { PaletteHost } from "./shell/palette";
 import { ThemeProvider } from "./shell/theme";
@@ -52,6 +56,8 @@ const queryClient = new QueryClient({
       staleTime: 30_000,
       retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2,
       refetchOnWindowFocus: false,
+      // what a page waited for and did not get is said as it shows, not asked again as it mounts
+      retryOnMount: ({ state }) => !justFailed(state),
     },
   },
 });
@@ -111,16 +117,39 @@ const routes = createRoutesFromElements(
 // page on the way (the path's, the project's, its section's) showed a Suspense fallback,
 // and React holds what replaces a fallback for 300 ms: 600 to 900 ms before a page asked
 // for its data. A failure here is the page's to report, when it asks again.
-const routeCode = Promise.resolve((matchRoutes(routes, location.pathname)?.at(-1)?.route.handle as RouteCode | undefined)?.(queryClient, location.pathname)).catch(() => {});
+const routeCode = (pathname: string) => Promise.resolve((matchRoutes(routes, pathname)?.at(-1)?.route.handle as RouteCode | undefined)?.(queryClient, pathname)).catch(() => {});
+pageCode.ask = routeCode;
+const firstCode = routeCode(location.pathname);
+
+/** While a navigation is on its way, the page left still on screen: asks at once for what a full load
+ *  of its address does (above), and once it has lasted shows a line under the top bar. */
+function OnTheWay() {
+  const going = useGoing();
+  const to = going?.another ? going.pathname : undefined;
+  useLayoutEffect(() => {
+    if (to) void routeCode(to);
+  }, [to]);
+  useEffect(() => {
+    if (!to) return;
+    // a double click goes there once: the router, still on the page left, would keep it twice in the history
+    const twice = (e: MouseEvent) => {
+      const link = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (link?.href === window.location.href && !link.target && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) e.preventDefault();
+    };
+    document.addEventListener("click", twice, true);
+    return () => document.removeEventListener("click", twice, true);
+  }, [to]);
+  return to ? <Spinner page /> : null;
+}
 
 function App() {
   const { loading } = useSession();
   const loc = useLocation();
   const pages = useRoutes(routes);
-  usePageTop();
+  useArrived();
   const [coded, setCoded] = useState(false);
   useEffect(() => {
-    void routeCode.then(() => setCoded(true));
+    void firstCode.then(() => setCoded(true));
   }, []);
   // the frame, where the page will be, while we learn who is signed in
   if (loading) return <ShellFrame />;
@@ -134,20 +163,27 @@ function App() {
   return (
     <Shell>
       <PaletteHost />
+      <OnTheWay />
       <PageErrorBoundary resetKey={loc.pathname}>
         {/* not a Suspense fallback on a full load: React would hold the page that replaces it */}
-        {coded ? <Suspense fallback={waiting}>{pages}</Suspense> : waiting}
+        {coded ? (
+          <InPage value={true}>
+            <Suspense fallback={waiting}>
+              <PageTop />
+              {pages}
+            </Suspense>
+          </InPage>
+        ) : (
+          waiting
+        )}
+        <Whole />
       </PageErrorBoundary>
     </Shell>
   );
 }
 
 /** The code font once the page has come and the browser is idle: the first path, sha or command shown is in it at once. */
-function codeFont() {
-  const load = () => [400, 500, 600].forEach((weight) => void document.fonts.load(`${weight} 13px "JetBrains Mono"`).catch(() => {}));
-  if ("requestIdleCallback" in window) window.requestIdleCallback(load, { timeout: 2000 });
-  else setTimeout(load, 1000);
-}
+const codeFont = () => whenIdle(() => [400, 500, 600].forEach((weight) => void document.fonts.load(`${weight} 13px "JetBrains Mono"`).catch(() => {})));
 
 // the first frame in the app's own fonts rather than swapping into them: they load
 // meanwhile (a few ms from the cache), 100 ms at most, then the fallback shows as before

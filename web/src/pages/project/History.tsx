@@ -1,12 +1,12 @@
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useAhead, useQuery } from "../../api/query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
 import { api, encPath, qs, refName, type S } from "../../api/client";
 import { ago, inLocale } from "../../words";
 import { Avatar, Empty, GitPerson, ListHead, Q, ShaCopy, Pager, StateBadge } from "../../components/ui";
-import { PagedDiff } from "./Diff";
+import { PagedDiff, firstOf } from "./Diff";
 import { iso, PathCrumbs, RefPicker, useResolved } from "./Code";
 import type { Ctx } from "./Project";
 import { useCiLive } from "../../shell/live";
@@ -22,6 +22,8 @@ export function useCommitStatuses(ctx: Ctx, shas: string[]) {
     queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: shas.join(",") })}`),
     enabled: shas.length > 0 && ctx.p.can_read_code,
     staleTime: 10_000,
+    // a mark at the end of a row: its page does not wait for it
+    meta: { later: true },
   });
   return new Map((q.data ?? []).map((s) => [s.sha, s]));
 }
@@ -200,8 +202,12 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
   const { t } = useTranslation("code");
   const c = useQuery({ queryKey: ["commit", ctx.p.id, sha], queryFn: () => api.get<S["CommitInfo"]>(`${ctx.base}/commits/${sha}`) });
   usePageTitle(c.data && t("commit.page_title", { subject: c.data.subject, sha: c.data.id.slice(0, 8) }));
-  const statuses = useCommitStatuses(ctx, c.data ? [c.data.id] : []);
-  const signatures = useSignatures(ctx, c.data ? [c.data.id] : []);
+  // most links name it whole: what is said of it, and what it changes, asked with it
+  const id = c.data?.id ?? (/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(sha) ? sha : undefined);
+  const statuses = useCommitStatuses(ctx, id ? [id] : []);
+  const signatures = useSignatures(ctx, id ? [id] : []);
+  const diff = (offset: number) => `${ctx.base}/commits/${id}/diff${qs({ offset })}`;
+  useAhead(!!id && firstOf(diff));
   return (
     <Q q={c}>
       {(commit) => {
@@ -254,7 +260,7 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
               </div>
             </header>
             <PagedDiff
-              url={(offset) => `${ctx.base}/commits/${commit.id}/diff${qs({ offset })}`}
+              url={diff}
               web={ctx.web}
               empty={t(commit.parents.length > 1 ? "commit.empty_merge" : "commit.empty")}
             />

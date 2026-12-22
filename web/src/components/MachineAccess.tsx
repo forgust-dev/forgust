@@ -2,7 +2,7 @@
 // deploy keys and access tokens. The form asks what the machine does; the credential follows.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { Trans, useTranslation } from "react-i18next";
 import { Ban, Clock, Hourglass } from "lucide-react";
 import { api, LEVELS, type S } from "../api/client";

@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../../api/query";
 import { api, type S } from "../../api/client";
 import { NotFound, UserLink, levelName } from "../../components/ui";
 import { useSession } from "../../session";

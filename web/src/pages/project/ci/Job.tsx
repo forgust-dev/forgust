@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, queryOptions, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "../../../api/query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownToLine, ChevronDown, ChevronRight, Download, FileText, Play, RotateCcw, Square, FolderOpen } from "lucide-react";
+import { SPINNER_DELAY, useArriving } from "../../../shell/arrive";
 import { api, type S } from "../../../api/client";
 import { ago, inLocale, moment, size, until } from "../../../words";
-import { Q, SPINNER_DELAY, useWaiting } from "../../../components/ui";
+import { Q, useWaiting } from "../../../components/ui";
 import { useProjectEvents } from "../../../shell/live";
-import { topbarHeight } from "../../../shell/scroll";
+import { topbarHeight, windowStart } from "../../../shell/scroll";
 import { useAct } from "../../../shell/toast";
 import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
@@ -28,22 +29,21 @@ const logStartQuery = (pid: number, jobId: number) =>
   queryOptions({ queryKey: ["job-log", pid, jobId], queryFn: () => api.get<S["TraceChunk"]>(`/projects/${pid}/jobs/${jobId}/trace?offset=0`), staleTime: Infinity, gcTime: 60_000 });
 
 /**
- * The page being left (a pipeline, another job) stays on screen until this job, the start of its
- * log and its pipeline are here, and the job's page comes whole, at once: it used to go blank for
- * a frame, then say "This job has no log." until its log came. A navigation is a transition, which
- * waits for what suspends. It waits as long as a loader waits before it shows, no longer: past
- * that, the page comes with its own loader.
+ * What a job's page comes with (shell/arrive.ts), as one thing to wait for: the job and its pipeline as
+ * they are now (a job that ran on since it was last seen), what it broke, and the start of its log.
+ * Opened by its address, with no page to stay meanwhile, it holds for them itself (`true`): as long as a
+ * loader waits before it shows, no longer.
  */
 function useJobReady(pid: number, jobId: number) {
   const qc = useQueryClient();
   // once per visit (each navigation has its own key): what it waits for has its own cache
   const visit = useLocation().key;
-  useSuspenseQuery({
+  const opening = useRef(!useArriving());
+  const ready = useQuery({
     queryKey: ["job-ready", pid, jobId, visit],
     queryFn: async () => {
       const ready = (async () => {
-        // the job and its pipeline as they are now (a job that ran on since it was last seen),
-        // and its log's start: kept when it is the whole log, read again when it may have grown
+        // its log's start: kept when it is the whole log, read again when it may have grown
         const kept = qc.getQueryData(logStartQuery(pid, jobId).queryKey);
         const start = kept?.complete && !kept.more ? kept : qc.fetchQuery({ ...logStartQuery(pid, jobId), staleTime: 0 }).catch(() => null);
         // the pipeline as soon as the job names it, not after the log
@@ -56,8 +56,11 @@ function useJobReady(pid: number, jobId: number) {
       return true;
     },
     staleTime: Infinity,
-    gcTime: 0,
   });
+  useEffect(() => {
+    if (!ready.isLoading) opening.current = false;
+  });
+  return opening.current && ready.isLoading;
 }
 
 /**
@@ -202,7 +205,7 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
   }, [parsed, open]);
 
   const virtual = visible.length > 1500;
-  const v = useWindowVirtualizer({ count: visible.length, estimateSize: () => 20, overscan: 50, scrollMargin: ref.current?.offsetTop ?? 0 });
+  const v = useWindowVirtualizer({ initialOffset: windowStart, count: visible.length, estimateSize: () => 20, overscan: 50, scrollMargin: ref.current?.offsetTop ?? 0 });
 
   // a step chosen in the job's times: open, under the top bar, the keyboard on it
   useEffect(() => {
@@ -366,7 +369,7 @@ function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; curren
 
 export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   const { t } = useTranslation(["ci", "common"]);
-  useJobReady(ctx.p.id, jobId);
+  const opening = useJobReady(ctx.p.id, jobId);
   const qc = useQueryClient();
   const confirmRun = useConfirmRun();
   const nav = useNavigate();
@@ -385,12 +388,15 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   });
   // a step chosen in its times
   const [to, setTo] = useState<{ job: number; section: string } | null>(null);
-  // a job opened from further down: its pane starts at its top, as a page of its own would
+  // a job opened from further down: its pane starts at its top, as a page of its own would (Back
+  // finds the place it was read at)
   const pane = useRef<HTMLElement>(null);
   const shown = useRef(trace.job);
+  const how = useNavigationType();
   useEffect(() => {
     if (shown.current === trace.job) return;
     shown.current = trace.job;
+    if (how === "POP") return;
     const top = pane.current?.getBoundingClientRect().top;
     const bar = topbarHeight();
     if (top != null && top < bar) window.scrollTo({ top: window.scrollY + top - bar - 16 });
@@ -410,7 +416,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   };
   const failed = (reason: string, allowed: boolean) => t(allowed ? "job.failed_allowed" : "job.failed", { reason: whyFailed(reason) });
   return (
-    <Q q={q} hold={waiting}>
+    <Q q={q} hold={waiting || opening}>
       {(j) => {
         const live = isActive(j.status);
         // the log under the job's own header: another job's, while this one's start comes, says it loads

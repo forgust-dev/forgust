@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { BellOff } from "lucide-react";
 import { api, ApiError, type S } from "../api/client";
 import { ErrorBox, Q } from "../components/ui";

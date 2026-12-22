@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { api, enc, type S } from "../api/client";
 import { ago, inLocale, moment, until } from "../words";
 import { useSession } from "../session";

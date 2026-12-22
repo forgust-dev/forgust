@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { CalendarDays, Clock3, FolderGit2, Pencil } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, inLocale, moment } from "../words";

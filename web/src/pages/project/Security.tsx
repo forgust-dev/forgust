@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, keepPreviousData, useQuery, useQueryClient } from "../../api/query";
 import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, qs, refLink, type S } from "../../api/client";
 import { ago, listed, until } from "../../words";
@@ -375,15 +375,18 @@ export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
   );
 }
 
+/** What a merge request's scanners found, asked with it (MergeRequestPage), for its developers. */
+export const mrSecurity = (ctx: Ctx, iid: number) =>
+  queryOptions({
+    queryKey: ["mr-security", ctx.p.id, iid],
+    queryFn: () => api.get<S["MrSecurity"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/security`),
+    enabled: ctx.p.can_push || ctx.p.can_admin || ["developer", "maintainer", "owner"].includes(ctx.p.access_level),
+  });
+
 /** A merge request's findings against the default branch: new and fixed ones. */
 export function MrSecurity({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const { t } = useTranslation(["security", "nav"]);
-  const developer = ctx.p.can_push || ctx.p.can_admin || ["developer", "maintainer", "owner"].includes(ctx.p.access_level);
-  const q = useQuery({
-    queryKey: ["mr-security", ctx.p.id, iid],
-    queryFn: () => api.get<S["MrSecurity"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/security`),
-    enabled: developer,
-  });
+  const q = useQuery(mrSecurity(ctx, iid));
   const [open, setOpen] = useState<number | null>(null);
   const s = q.data;
   if (!s?.head_pipeline_iid) return null;

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "../api/query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, inLocale, moment, size } from "../words";

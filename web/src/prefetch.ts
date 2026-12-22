@@ -1,7 +1,8 @@
-import { keepPreviousData, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient, type QueryClient, keepPreviousData } from "./api/query";
 import { useRef } from "react";
 import i18next from "i18next";
 import { ApiError, api, qs, type S } from "./api/client";
+import { pageCode } from "./lazy";
 import { useSession } from "./session";
 
 // Query keys and fetchers shared by pages and hover prefetching, so a prefetch
@@ -193,19 +194,24 @@ export function prefetch(qc: QueryClient, t: PrefetchTarget) {
 
 /**
  * Handlers for a link: prefetch after the pointer rests ~80 ms (or on keyboard
- * focus), so navigation usually finds its data already loaded.
+ * focus), so navigation usually finds its data already loaded; and the code of its page, `to`.
+ * Not once it is clicked: the page it leads to asks by itself.
  */
-export function usePrefetch(target: PrefetchTarget | null) {
+export function usePrefetch(target: PrefetchTarget | null, to?: string) {
   const qc = useQueryClient();
   const timer = useRef<number | null>(null);
-  if (!target) return {};
+  if (!target && !to) return {};
+  const ask = () => {
+    if (target) prefetch(qc, target);
+    if (to) void pageCode.ask(to.split(/[?#]/)[0]);
+  };
   const start = () => {
     if (timer.current) return;
-    timer.current = window.setTimeout(() => prefetch(qc, target), 80);
+    timer.current = window.setTimeout(ask, 80);
   };
   const cancel = () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
   };
-  return { onMouseEnter: start, onMouseLeave: cancel, onFocus: () => prefetch(qc, target) };
+  return { onMouseEnter: start, onMouseLeave: cancel, onMouseDown: cancel, onFocus: ask };
 }

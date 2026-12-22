@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../api/query";
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, size as sizeOf } from "../words";

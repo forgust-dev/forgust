@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useNavigationType, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "../../api/query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
@@ -44,21 +44,14 @@ export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ct
 
   // the folders open: those above what is read (and a folder itself), and those opened by hand,
   // until the ref changes (another ref, not a new commit of the same one: a push while reading)
-  const [open, setOpen] = useState<Set<string>>(() => new Set(res ? opening(res.path, folder) : []));
-  const lastRef = useRef(res?.ref);
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [read, setRead] = useState<{ ref: string; path: string; folder: boolean }>();
   // the address's own answer: the last one, kept while it comes, may be a file's (a file's path
-  // opened as a folder is a request for nothing)
-  const settled = !!res && !r.isPlaceholderData;
-  useEffect(() => {
-    if (!res || !settled) return;
-    const changedRef = lastRef.current !== undefined && lastRef.current !== res.ref;
-    lastRef.current = res.ref;
-    setOpen((prev) => {
-      const add = opening(res.path, folder);
-      if (!changedRef && add.every((p) => prev.has(p))) return prev;
-      return new Set([...(changedRef ? [] : prev), ...add]);
-    });
-  }, [res?.ref, res?.path, folder, settled]);
+  // opened as a folder is a request for nothing). As the page is drawn: it comes with what they hold
+  if (res && !r.isPlaceholderData && (read?.ref !== res.ref || read.path !== res.path || read.folder !== folder)) {
+    setRead({ ref: res.ref, path: res.path, folder });
+    setOpen(new Set([...(read && read.ref !== res.ref ? [] : open), ...opening(res.path, folder)]));
+  }
   const toggle = useCallback(
     (p: string) =>
       setOpen((prev) => {

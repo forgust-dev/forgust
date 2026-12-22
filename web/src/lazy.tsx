@@ -1,4 +1,9 @@
 import { lazy, useEffect, useState, type ComponentType } from "react";
+import { useAsk } from "./shell/arrive";
+
+/** Asks for what an address needs before its page can render, its code first (main.tsx, which knows the
+ *  routes): from a link the pointer rests on, or as a navigation starts. */
+export const pageCode = { ask: (_pathname: string): Promise<unknown> => Promise.resolve() };
 
 /**
  * A part of the app's code that loads with its first use, and can be asked for before
@@ -36,6 +41,9 @@ export function chunk<M>(load: () => Promise<M>) {
     return function Page(props: P) {
       // chosen as it mounts and kept: changing it later would mount the page again
       const [Loaded] = useState<ComponentType<P>>(() => (mod ? pick(mod) : Lazy));
+      // a page on its way waits for its code as for its data (shell/arrive.ts)
+      const ask = useAsk();
+      if (ask && !mod) ask(preload());
       return <Loaded {...props} />;
     };
   }
@@ -49,6 +57,8 @@ export function chunk<M>(load: () => Promise<M>) {
  */
 export function useChunk<M>(c: { preload: () => Promise<M>; loaded: () => M | undefined }): M | null | undefined {
   const [m, setM] = useState<M | null | undefined>(c.loaded);
+  const ask = useAsk();
+  if (ask && m === undefined) ask(c.preload());
   useEffect(() => {
     if (m !== undefined) return;
     let on = true;

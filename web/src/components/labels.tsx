@@ -1,7 +1,7 @@
 import { Fragment, forwardRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { Check, Milestone, Settings2, Tag } from "lucide-react";
 import { api, type S } from "../api/client";
 import { Popover } from "./controls";

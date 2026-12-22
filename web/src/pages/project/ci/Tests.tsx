@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import i18next, { type TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "../../../api/query";
 import { CheckCircle2, ChevronDown, ChevronRight, CircleSlash, FlaskConical, Gauge, XCircle } from "lucide-react";
 import { api, type S } from "../../../api/client";
 import type { Ctx } from "../Project";
@@ -63,7 +63,7 @@ export function TestCaseList({ ctx, iid, label }: { ctx: Ctx; iid: number; label
     queryFn: () => api.get<S["JobTestCases"][]>(`/projects/${ctx.p.id}/pipelines/${iid}/test_cases`),
     enabled: open,
   });
-  const report = useQuery({ queryKey: ["tests", ctx.p.id, iid], queryFn: () => api.get<S["PipelineTests"]>(`/projects/${ctx.p.id}/pipelines/${iid}/test_report`), enabled: open });
+  const report = useQuery({ ...testsOf(ctx, iid), enabled: open });
   const failureOf = (job: number, c: S["TestCaseBrief"]) =>
     ((report.data?.jobs.find((j) => j.build_id === job)?.failures as unknown as Case[]) ?? []).find((f) => f.classname === c.classname && f.name === c.name);
   const q = search.trim().toLowerCase();
@@ -162,7 +162,7 @@ function CaseRowView({ c, failure }: { c: S["TestCaseBrief"]; failure?: Case }) 
 /** A pipeline's test results (jobs with a JUnit report). */
 export function PipelineTests({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const { t } = useTranslation("ci");
-  const q = useQuery({ queryKey: ["tests", ctx.p.id, iid], queryFn: () => api.get<S["PipelineTests"]>(`/projects/${ctx.p.id}/pipelines/${iid}/test_report`) });
+  const q = useQuery(testsOf(ctx, iid));
   const r = q.data;
   if (!r || r.jobs.length === 0) return null;
   return (
@@ -218,10 +218,19 @@ function PipelineLinks({ ctx, iids }: { ctx: Ctx; iids: number[] }) {
   );
 }
 
+/** What a merge request's jobs found, asked with it (MergeRequestPage). */
+export const mrTests = (ctx: Ctx, iid: number) =>
+  queryOptions({ queryKey: ["mr-tests", ctx.p.id, iid], queryFn: () => api.get<S["MrTests"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/test_summary`) });
+export const mrCoverage = (ctx: Ctx, iid: number) =>
+  queryOptions({ queryKey: ["mr-coverage-change", ctx.p.id, iid], queryFn: () => api.get<S["MrCoverageChange"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/coverage_change`) });
+/** A pipeline's test results, asked with it (PipelinePage). */
+export const testsOf = (ctx: Ctx, iid: number) =>
+  queryOptions({ queryKey: ["tests", ctx.p.id, iid], queryFn: () => api.get<S["PipelineTests"]>(`/projects/${ctx.p.id}/pipelines/${iid}/test_report`) });
+
 /** A merge request's tests, compared with the target branch. */
 export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const { t } = useTranslation("ci");
-  const q = useQuery({ queryKey: ["mr-tests", ctx.p.id, iid], queryFn: () => api.get<S["MrTests"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/test_summary`) });
+  const q = useQuery(mrTests(ctx, iid));
   const s = q.data;
   if (!s?.head) return null;
   const failing = s.new_failures.length + s.existing_failures.length;
@@ -294,10 +303,7 @@ function points(t: TFunction<"ci">, d: number) {
 /** A merge request's coverage (read from its jobs' logs), against the target branch's. */
 export function MrCoverage({ ctx, iid, target }: { ctx: Ctx; iid: number; target: string }) {
   const { t } = useTranslation("ci");
-  const q = useQuery({
-    queryKey: ["mr-coverage-change", ctx.p.id, iid],
-    queryFn: () => api.get<S["MrCoverageChange"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/coverage_change`),
-  });
+  const q = useQuery(mrCoverage(ctx, iid));
   const c = q.data;
   if (!c?.head) return null;
   return (

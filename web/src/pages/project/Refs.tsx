@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "../../api/query";
 import { ArrowLeftRight, ArrowRight, Download, GitBranch, GitMerge, Package, Plus, Tag, Trash2, Shield, Star } from "lucide-react";
 import { api, qs, type S, encPath, filesLink } from "../../api/client";
 import { StatusIcon, statusWord } from "./ci/Status";
@@ -378,8 +378,8 @@ export function Tags({ ctx }: { ctx: Ctx }) {
 
 /** Branch and tag names, offered while typing a ref. */
 function RefOptions({ ctx, id }: { ctx: Ctx; id: string }) {
-  const branches = useBranches(ctx);
-  const tags = useTags(ctx);
+  const branches = useBranches(ctx, { later: true });
+  const tags = useTags(ctx, { later: true });
   return (
     <datalist id={id}>
       {(branches.data ?? []).map((b) => (

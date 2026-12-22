@@ -1,5 +1,5 @@
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { CircleCheck, CircleSlash, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, moment } from "../words";

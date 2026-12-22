@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
+import { useQuery, useQueryClient } from "../../api/query";
 import { GitBranch } from "lucide-react";
 import { api, ApiError, qs, type S } from "../../api/client";
 import { useSession } from "../../session";

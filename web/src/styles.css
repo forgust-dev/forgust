@@ -1114,7 +1114,6 @@ a.milestone-chip:hover {
   color: var(--text-muted);
   font-weight: 500;
   white-space: nowrap;
-  transition: color 120ms ease, border-color 120ms ease;
 }
 .tabs a:hover {
   color: var(--text);
@@ -2622,7 +2621,7 @@ details[open] > summary:not(.markdown *)::before {
   text-align: left;
   cursor: pointer;
   clip-path: inset(-3px -3px -3px -3px round calc(var(--radius) + 3px));
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, clip-path 240ms var(--ease-in-out), width 0s;
+  transition: clip-path 240ms var(--ease-in-out), width 0s;
 }
 .side-link svg {
   flex: none;
@@ -2803,7 +2802,7 @@ details[open] > summary:not(.markdown *)::before {
   width: 36px;
   clip-path: inset(-3px calc(100% - 36px) -3px -3px round var(--radius));
   /* the box narrows once the fold has played, so a click lands on the rail */
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, clip-path 240ms var(--ease-in-out), width 0s linear 240ms;
+  transition: clip-path 240ms var(--ease-in-out), width 0s linear 240ms;
 }
 .sidebar.collapsed .side-link.active {
   box-shadow: none;
@@ -5023,6 +5022,9 @@ details[open] > summary:not(.markdown *)::before {
   width: 24px;
   height: 1px;
   background: var(--border-strong);
+}
+.pipeline-tabs {
+  margin-bottom: 4px;
 }
 .mr-tabs {
   gap: 22px;

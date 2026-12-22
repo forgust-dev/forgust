@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "../api/query";
 import { fetchers, keys, prefetch } from "../prefetch";
 import { NotFound, Spinner } from "../components/ui";
 import { chunk } from "../lazy";
@@ -65,7 +65,7 @@ export async function pathCode(qc: QueryClient, pathname: string): Promise<void>
     await userProfile.preload();
   } else {
     prefetch(qc, { kind: "group", id, path });
-    await group.preload();
+    await group.preload().then((m) => m.sectionCode(rest));
   }
 }
 

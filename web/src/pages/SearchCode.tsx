@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "../api/query";
 import { CaseSensitive, FileCode, Regex, X } from "lucide-react";
 import { api, qs, refLink, type S } from "../api/client";
 import { Empty, ErrorBox, Spinner, useDebounced } from "../components/ui";
 import { Combobox } from "../components/controls";
+import { unlessLeft } from "../shell/arrive";
 
 const PER_PAGE = 20;
 
@@ -50,7 +51,7 @@ function FilterInput({ value, onChange, placeholder, width }: { value: string; o
   useEffect(() => setText(value), [value]);
   const settled = useDebounced(text.trim(), 300);
   useEffect(() => {
-    if (settled !== value) onChange(settled);
+    if (settled !== value) return unlessLeft(() => onChange(settled));
   }, [settled]);
   return <input type="search" value={text} placeholder={placeholder} aria-label={placeholder} style={{ width }} onChange={(e) => setText(e.target.value)} />;
 }

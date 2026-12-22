@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import i18next, { type TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "../api/query";
 import { CircleAlert, Pencil } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, inLocale, moment } from "../words";

@@ -11,6 +11,7 @@
     "licenses": "node scripts/licenses.mjs",
     "locales": "node scripts/locales.mjs",
     "words": "node scripts/words.mjs",
+    "imports": "node scripts/imports.mjs",
     "gen:api": "npm ci --prefix tools/gen-api --no-audit --no-fund --silent && tools/gen-api/node_modules/.bin/openapi-typescript openapi.json -o src/api/schema.d.ts",
     "e2e": "playwright test"
   },

@@ -1,6 +1,6 @@
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../../api/query";
 import { api, type S } from "../../api/client";
 import type { Ctx } from "./Project";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
@@ -12,6 +12,8 @@ export function useSignatures(ctx: Ctx, shas: string[]) {
     queryFn: () => api.post<Record<string, S["Verification"]>>(`/projects/${ctx.p.id}/repository/signatures`, { shas }),
     enabled: shas.length > 0 && ctx.p.can_read_code,
     staleTime: 60_000,
+    // a mark at the end of a row: its page does not wait for it
+    meta: { later: true },
   });
   return q.data ?? {};
 }

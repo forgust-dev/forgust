@@ -1,6 +1,6 @@
 import { memo, useMemo, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../../../api/query";
 import { ChevronDown, ChevronRight, FilePlus2, Pencil, Trash2, Undo2 } from "lucide-react";
 import { FileIcon } from "../../../components/FileIcon";
 import { fetchers, keys } from "../../../prefetch";

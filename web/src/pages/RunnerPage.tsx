@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "../api/query";
 import { KeyRound, Pause, Play, TriangleAlert } from "lucide-react";
 import { api, qs, refLink, type S } from "../api/client";
 import { ago, moment, size } from "../words";

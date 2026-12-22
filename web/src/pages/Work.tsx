@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "../api/query";
 import { ArrowRight, AtSign, Check, CircleDot, CircleX, Eye, UserCheck, CircleCheck, Clock } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";

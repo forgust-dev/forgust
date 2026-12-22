@@ -1,8 +1,8 @@
-import { Fragment, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type Ref } from "react";
 import { Menu as BMenu } from "@base-ui/react/menu";
-import { Link, NavLink, matchPath, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { Link, matchPath, useLocation } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
+import { useQuery } from "../api/query";
 import {
   AlertTriangle,
   Check,
@@ -39,6 +39,7 @@ import { usePref, useTheme } from "./theme";
 import { LANGUAGES, setLanguage, type Language } from "../i18n";
 import { openPalette } from "./palette";
 import { useNav, useSettleNav, useSideView, type Area, type Nav } from "./nav";
+import { useHeading } from "./heading";
 import { HoverCards } from "../components/HoverCards";
 import { Avatar, FrameNames, Spinner, Tile } from "../components/ui";
 import { ResendLink } from "../components/ResendLink";
@@ -89,20 +90,24 @@ function useNoteMotion(note: SideNote | undefined): { shown?: SideNote; motion?:
 /** An entry of the menu. A section with pages of its own (hasSubMenu) slides the menu to
  *  them as it opens the first one (useSubMenu). `note`: what matters there now
  *  (useSideNotes), a line under its name, and on the folded rail a dot on its icon. */
-function SideLink({ item, collapsed, onNavigate, note: asked }: { item: Item; collapsed: boolean; onNavigate: (e: React.MouseEvent) => void; note?: SideNote }) {
-  const loc = useLocation();
-  const active = item.match ? item.match.test(loc.pathname) : undefined;
-  const pf = usePrefetch(item.prefetch ?? null);
+function SideLink(entry: SideEntryProps) {
+  // a click draws again the two entries it changes, not the whole menu
+  return <SideEntry {...entry} on={isCurrent(entry.item, useHeading())} />;
+}
+type SideEntryProps = { item: Item; collapsed: boolean; onNavigate: (e: React.MouseEvent) => void; note?: SideNote };
+
+const SideEntry = memo(function SideEntry({ item, collapsed, onNavigate, note: asked, on }: SideEntryProps & { on: boolean }) {
+  const pf = usePrefetch(item.prefetch ?? null, item.to);
   const name = item.title ?? item.label;
   const { shown: note, motion } = useNoteMotion(asked);
   return (
-    <NavLink
+    <Link
       to={item.to}
-      end={item.end}
+      aria-current={on ? "page" : undefined}
       {...pf}
       onClick={onNavigate}
       title={collapsed ? (note ? `${name}: ${note.text}` : name) : item.title}
-      className={({ isActive }) => `side-link${note ? " has-note" : ""}${motion ? ` note-${motion}` : ""} ${(active ?? isActive) ? "active" : ""}`}
+      className={`side-link${note ? " has-note" : ""}${motion ? ` note-${motion}` : ""}${on ? " active" : ""}`}
     >
       {item.icon}
       {note && <span className={`side-dot ${note.tone ?? "info"}`} aria-hidden="true" />}
@@ -121,9 +126,9 @@ function SideLink({ item, collapsed, onNavigate, note: asked }: { item: Item; co
         </span>
       )}
       {item.count != null && item.count > 0 && <span className="side-label count">{item.count}</span>}
-    </NavLink>
+    </Link>
   );
-}
+});
 
 /** A titled run of entries under the main ones (recent projects, organizations);
  *  folded, its title becomes a short rule above its tiles. */
@@ -264,7 +269,7 @@ function useShellView() {
 
 /** A destination in the switcher: prefetched when it is pointed at or reached by keyboard. */
 function SwitchLink({ to, icon, label, owner, title, prefetch, onNavigate }: { to: string; icon: ReactNode; label: string; owner?: string; title?: string; prefetch?: PrefetchTarget; onNavigate: () => void }) {
-  const pf = usePrefetch(prefetch ?? null);
+  const pf = usePrefetch(prefetch ?? null, to);
   return (
     <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={to} />} title={title} {...pf} onClick={onNavigate}>
       {icon}
@@ -364,7 +369,7 @@ function ContextSwitcher({
 
 /** The top bar's card (ContextSwitcher) for the project or group the page is in, kept
  *  while the next page loads, as the sidebar keeps its menu. */
-function TopContext({ onNavigate }: { onNavigate: () => void }) {
+const TopContext = memo(function TopContext({ onNavigate }: { onNavigate: () => void }) {
   const { t } = useTranslation("nav");
   const { user } = useSession();
   const { nav, area } = useShellView();
@@ -379,7 +384,7 @@ function TopContext({ onNavigate }: { onNavigate: () => void }) {
   if (area === "admin") return <AreaCard tile={<span className="tile area-tile"><Shield size={13} /></span>} name={t("menu.admin_area")} short={t("area.admin_short")} title={t("area.admin_hint")} />;
   if (area === "settings" && user) return <AreaCard tile={<Avatar name={user.name || user.username} username={user.username} src={user.avatar_url ?? null} />} name={t("your_settings")} short={t("area.settings_short")} title={`@${user.username}`} />;
   return null;
-}
+});
 
 /** The admin area's or your settings' card in the top bar: what you are in, not a switcher;
  *  on a phone, its name is `short`, for it to fit. */
@@ -416,9 +421,9 @@ function BarDot({ note }: { note?: SideNote }) {
 }
 
 function BarLink({ item, onPages, note }: { item: Item; onPages: (item: Item) => void; note?: SideNote }) {
-  const { pathname } = useLocation();
-  const pf = usePrefetch(item.prefetch ?? null);
-  const on = isCurrent(item, pathname);
+  const here = isCurrent(item, useLocation().pathname);
+  const on = isCurrent(item, useHeading());
+  const pf = usePrefetch(item.prefetch ?? null, item.to);
   return (
     <Link
       to={item.to}
@@ -427,7 +432,7 @@ function BarLink({ item, onPages, note }: { item: Item; onPages: (item: Item) =>
       aria-current={on ? "page" : undefined}
       onClick={(e) => {
         // the section you are in, tapped again: its own pages, in the drawer
-        if (!on || !hasSubMenu(item)) return;
+        if (!here || !hasSubMenu(item)) return;
         e.preventDefault();
         onPages(item);
       }}
@@ -508,26 +513,26 @@ function BottomBar({
         {shown.map((it) => (
           <BarLink key={it.to + it.label} item={it} onPages={onPages} note={sectionNote(it, notes)} />
         ))}
-        {rest.length > 0 && (
-          <button
-            ref={moreBtn}
-            type="button"
-            // lit while the page is one of the sections it holds, or its sheet is open
-            className={`bottom-bar-item${more || rest.some((it) => isCurrent(it, pathname)) ? " active" : ""}`}
-            aria-expanded={more}
-            aria-controls="more-sheet"
-            onClick={() => setMore(!more)}
-          >
-            <span className="bottom-bar-icon">
-              <Ellipsis size={16} aria-hidden />
-              <BarDot note={restNote} />
-            </span>
-            <span className="bottom-bar-label">{t("more")}</span>
-            {restNote && <span className="visually-hidden">: {restNote.text}</span>}
-          </button>
-        )}
+        {rest.length > 0 && <MoreButton ref={moreBtn} holds={rest} note={restNote} open={more} onClick={() => setMore(!more)} />}
       </nav>
     </>
+  );
+}
+
+/** The bar's More, lit while the page is one of the sections it holds, or its sheet is open. */
+function MoreButton({ ref, holds, note, open, onClick }: { ref: Ref<HTMLButtonElement>; holds: Item[]; note?: SideNote; open: boolean; onClick: () => void }) {
+  const { t } = useTranslation("nav");
+  const heading = useHeading();
+  const on = open || holds.some((it) => isCurrent(it, heading));
+  return (
+    <button ref={ref} type="button" className={`bottom-bar-item${on ? " active" : ""}`} aria-expanded={open} aria-controls="more-sheet" onClick={onClick}>
+      <span className="bottom-bar-icon">
+        <Ellipsis size={16} aria-hidden />
+        <BarDot note={note} />
+      </span>
+      <span className="bottom-bar-label">{t("more")}</span>
+      {note && <span className="visually-hidden">: {note.text}</span>}
+    </button>
   );
 }
 
@@ -842,11 +847,9 @@ function Sidebar({
       // opened in another tab (a modified click): this one's menu stays
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       focusIn.current = true;
-      // with the navigation (a transition): the menu changes as the next page shows,
-      // not while the page being left still does
-      startTransition(() => {
-        sub.openSub(nameOf(it));
-      });
+      // its first page on screen already: the menu alone changes. Else it does as that page comes
+      // (useSubMenu), not while the one being left still shows
+      if (it.to === pathname) sub.openSub(nameOf(it));
       // the drawer stays open on its pages
       if (mobileOpen) openMobile(it.to !== pathname);
     };
@@ -1337,13 +1340,66 @@ function NewMenu() {
 }
 
 
-/** The app frame: sidebar, slim top bar with breadcrumbs, and the page. */
+/** What the top bar holds on every page: not drawn again with a page on its way, which is as often as
+ *  its answers come (shell/arrive.ts). */
+const TopActions = memo(function TopActions() {
+  const { t } = useTranslation("nav");
+  const { user } = useSession();
+  if (!user) {
+    return (
+      <>
+        <ThemeButton />
+        <Link to="/login" className="btn small">
+          {t("sign_in")}
+        </Link>
+      </>
+    );
+  }
+  return (
+    <>
+      <button className="search-btn" onClick={() => openPalette()} aria-label={t("search_keys", { keys: MOD })}>
+        <Search size={15} />
+        <span className="search-label">{t("search")}</span>
+        <kbd>{IS_MAC ? "⌘K" : "Ctrl K"}</kbd>
+      </button>
+      <NewMenu />
+      <InboxBell />
+      {/* on a phone, in the avatar's menu */}
+      <span className="hide-narrow">
+        <ThemeButton />
+      </span>
+      <UserMenu />
+    </>
+  );
+});
+
+/** What stands above any page when there is something to say, not drawn again with it either. */
+const Banners = memo(function Banners() {
+  return (
+    <>
+      <ImpersonationBanner />
+      <UpdateNotice />
+      <SiteBanner />
+      <EmailBanner />
+    </>
+  );
+});
+
 /** Pages a signed-out visitor reaches to get in: they replace the top bar with their own frame. */
 const AUTH_PATHS = ["/login", "/users/sign_up", "/setup", "/forgot-password", "/reset-password", "/verify-email"];
 
 /** The id of the page's slide as the sidebar folds or unfolds, among its other animations. */
 const SLIDE = "sidebar-slide";
 
+/** Says that a page was chosen, as the click is made. By itself: the frame is not drawn again for it. */
+function OnChosen({ then }: { then: () => void }) {
+  const heading = useHeading();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(then, [heading]);
+  return null;
+}
+
+/** The app frame: sidebar, slim top bar with breadcrumbs, and the page. */
 export function Shell({ children }: { children: ReactNode }) {
   const { t } = useTranslation("nav");
   const { user } = useSession();
@@ -1351,13 +1407,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const loc = useLocation();
   useSettleNav();
-  // the drawer closes as the page changes, but once after a section chosen in it: it shows
-  // that section's pages
+  // the drawer closes as a page is chosen (not once it is here: the drawer may be open again), but
+  // once after a section chosen in it: it shows that section's pages
   const keepDrawer = useRef(false);
-  useEffect(() => {
+  const chosen = () => {
     if (keepDrawer.current) keepDrawer.current = false;
     else setMobileOpen(false);
-  }, [loc.pathname]);
+  };
   const openMobile = (keep = false) => {
     keepDrawer.current = keep;
     setMobileOpen(true);
@@ -1366,6 +1422,7 @@ export function Shell({ children }: { children: ReactNode }) {
     keepDrawer.current = false;
     setMobileOpen(false);
   };
+  const hideDrawer = useCallback(() => setMobileOpen(false), []);
   const { nav: shownNav } = useShellView();
   const sub = useSubMenu(shownNav);
   const narrow = useNarrow();
@@ -1419,6 +1476,7 @@ export function Shell({ children }: { children: ReactNode }) {
   // signed out, the same frame: what is public (Explore, a public project's sections and pages)
   return (
     <div className={`app ${collapsed ? "side-collapsed" : ""}`}>
+      <OnChosen then={chosen} />
       <header className="topbar">
         <button className="icon-btn mobile-only" onClick={() => setMobileOpen(!mobileOpen)} aria-label={t("open_navigation")}>
           <Menu size={18} />
@@ -1427,39 +1485,14 @@ export function Shell({ children }: { children: ReactNode }) {
           <Logo size={24} />
           <span className="brand-name">Forgust</span>
         </Link>
-        <TopContext onNavigate={() => setMobileOpen(false)} />
+        <TopContext onNavigate={hideDrawer} />
         <Breadcrumbs />
-        {user ? (
-          <>
-            <button className="search-btn" onClick={() => openPalette()} aria-label={t("search_keys", { keys: MOD })}>
-              <Search size={15} />
-              <span className="search-label">{t("search")}</span>
-              <kbd>{IS_MAC ? "⌘K" : "Ctrl K"}</kbd>
-            </button>
-            <NewMenu />
-            <InboxBell />
-            {/* on a phone, in the avatar's menu */}
-            <span className="hide-narrow">
-              <ThemeButton />
-            </span>
-            <UserMenu />
-          </>
-        ) : (
-          <>
-            <ThemeButton />
-            <Link to="/login" className="btn small">
-              {t("sign_in")}
-            </Link>
-          </>
-        )}
+        <TopActions />
       </header>
       <div className={`scrim${mobileOpen ? " open" : ""}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
       <Sidebar collapsed={collapsed} setCollapsed={setCollapsed} mobileOpen={mobileOpen} closeMobile={closeMobile} openMobile={openMobile} sub={sub} />
       <main className="main" ref={mainRef}>
-        <ImpersonationBanner />
-        <UpdateNotice />
-        <SiteBanner />
-        <EmailBanner />
+        <Banners />
         <FrameNames.Provider value={names}>{children}</FrameNames.Provider>
       </main>
       <HoverCards />

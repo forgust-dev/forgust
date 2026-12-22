@@ -1,7 +1,7 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "../../../api/query";
 import { Eye, FileDiff, FilePlus2, FolderTree, GitBranch, Search, TriangleAlert, X } from "lucide-react";
 import { ancestors, api, ApiError, nameOf, parentOf, qs, refLink, type S } from "../../../api/client";
 import { size } from "../../../words";
