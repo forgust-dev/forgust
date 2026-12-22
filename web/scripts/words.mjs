@@ -26,7 +26,7 @@ const DONE = [
 const SAME = new Set(["Forgust", "Ctrl K", "ghost"]);
 
 /** What a page is found by in Ctrl+K besides its name, in English too: never shown. */
-const FOUND_BY = /^shell\/navItems\.tsx$/;
+const FOUND_BY = /^(shell\/navItems\.tsx|pages\/project\/settingsPages\.ts)$/;
 
 /** Never shown to people: the catalogs, the API's types, the page of the components themselves,
  *  the endings of file names; and the names of products. */
@@ -40,11 +40,10 @@ const SHOWN_ATTR = /^(title|aria-label|aria-description|aria-roledescription|ari
 const SHOWN_PROP = /^(label|title|text|hint|sub|why|cta|confirm|body|says|short|heading|description|detail|message|empty|desc|what|note|lead)$/;
 const SHOWN_CALL = /^(plural|usePageTitle|confirm|toast|(.*\.)?(ok|notice|error|announce)|setErr(or)?|setMsg|setMessage|Error|ApiError|listAnd|act)$/;
 // …and where it never is
-const HIDDEN_ATTR =
-  /^(className|cls|to|href|id|name|type|key|autoComplete|inputMode|d|viewBox|style|rel|target|src|htmlFor|role|side|align|value|method|kind|tone|variant|size|as|fill|path|lang|language|accept|i18nKey|components|form|pattern|transform|points|dir|loading|decoding|sandbox|allow|enterKeyHint|stroke\w*|aria-(hidden|live|current|haspopup|labelledby|controls|describedby|modal|orientation|autocomplete|activedescendant|expanded|pressed|checked|selected|sort|busy|relevant)|data-(?!label|tip$).*)$/;
-const HIDDEN_PROP = /^(className|cls|to|href|id|type|key|path|kind|tone|queryKey|event|behavior|block|inline|slug|i18nKey|method|credentials|mode|headers|transform|transition|easing|fontFamily|fontVariantLigatures|position|display|color|background|border\w*|icon|to_path|weight|width|height|lang|ns|lng|cache|redirect|Accept|"?Content-Type"?)$/;
-const HIDDEN_CALL =
-  /^(t|tr|i18next\.\w+|i18n\.\w+|(.*\.)?t|useTranslation|named|qs|useMedia|matchMedia|usePref|readPref|writePref|chunk|useChunk|import|require|RegExp|URL|URLSearchParams|Worker|Event|CustomEvent|Intl\.\w+|refLink|filesLink|navigate|nav|at|sec|encodeURIComponent|decodeURIComponent|fetch|createContext|(api|console|document|window|localStorage|sessionStorage|location|history|navigator|performance|crypto|CSS|fetchers|keys|params|url|searchParams)(\.\w+)+|.*\.(startsWith|endsWith|includes|indexOf|lastIndexOf|split|join|test|exec|match|matchAll|search|replace|replaceAll|closest|matches|querySelector\w*|getItem|setItem|addEventListener|removeEventListener|setProperty|getPropertyValue|removeProperty|setAttribute|getAttribute|hasAttribute|removeAttribute|toggleAttribute|invalidateQueries|localeCompare|has|delete|createElement\w*|toggle|contains|getContext|postMessage|dispatchEvent|searchParams\.\w+|assign|trimEnd|padStart|padEnd))$/;
+// (only what would be taken for words: add one when it is)
+const HIDDEN_ATTR = /^(className|value|rel)$/;
+const HIDDEN_PROP = /^(key|cache|transform)$/;
+const HIDDEN_CALL = /^(useMedia|matchMedia|(document|window)(\.\w+)+|.*\.(startsWith|includes|split|closest|matches|querySelector\w*))$/;
 
 const LETTERS = /\p{L}{2}/u;
 /** An address, a path, a file, a selector, a constant, a token: read by machines. */
@@ -99,7 +98,6 @@ function shown(node, up, file) {
       case "ExportAllDeclaration":
       case "ImportExpression":
       case "Directive":
-        return "no";
       case "ExpressionStatement":
         return "no";
       case "ReturnStatement":

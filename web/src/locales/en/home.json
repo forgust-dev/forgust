@@ -61,16 +61,15 @@
     "requested_changes": "You requested changes",
     "approved": "You approved"
   },
+  "by": "by <who/>",
   "mrs": {
     "title": "Your merge requests",
     "by_you": "opened by you",
-    "by": "by <who/>",
     "assigned": "assigned to you",
     "updated": "updated {{when}}"
   },
   "issues": {
-    "title": "Issues assigned to you",
-    "by": "by <who/>"
+    "title": "Issues assigned to you"
   },
   "projects": {
     "title": "Your projects",
@@ -119,7 +118,6 @@
     "users_other": "{{count}} users",
     "version": "Version",
     "newer": "Forgust {{version}} is out",
-    "release_notes": "Release notes",
-    "admin": "Admin area"
+    "release_notes": "Release notes"
   }
 }

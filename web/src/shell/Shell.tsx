@@ -701,7 +701,7 @@ function Sidebar({
   openMobile: (keep?: boolean) => void;
   sub: SubMenu;
 }) {
-  const { t } = useTranslation("nav");
+  const { t } = useTranslation(["nav", "common"]);
   const { user } = useSession();
   const { pathname } = useLocation();
   // while a page loads, the sidebar keeps what it showed (its context and area)
@@ -760,7 +760,7 @@ function Sidebar({
   const personal = !!top && (top.full_path === user?.username || topKind.data?.kind === "user");
   const parent = nav.kind === "project" ? nav.project.ancestors.at(-1) : nav.kind === "group" ? nav.group.ancestors.at(-1) : undefined;
   const up = parent && !personal ? parent : undefined;
-  const back = global || pending ? null : up ? { to: `/${up.full_path}`, label: up.name, title: t("back_to", { name: up.name }) } : { to: "/", label: t("menu.home"), title: t("back_to_home") };
+  const back = global || pending ? null : up ? { to: `/${up.full_path}`, label: up.name, title: t("back_to", { name: up.name }) } : { to: "/", label: t("menu.home"), title: t("common:back_to_home") };
   const open = nav.kind === "project" || nav.kind === "group" ? sub.open : null;
   // back to home: its page and the main menu's lists, so the menu slides in whole
   const backPf = usePrefetch(up ? { kind: "group", id: up.id, path: up.full_path } : back ? { kind: "home" } : null);
@@ -970,16 +970,9 @@ function Breadcrumbs() {
   const { pathname } = useLocation();
   let items = nav.kind === "pending" ? [] : (nav.crumbs ?? []);
   // a page names its section in English: compared so, then said as the menu says it
-  let menu: Item[] = [];
-  if (nav.kind === "project" && items.length) {
-    menu = projectItems(nav.project, nav.ref ?? nav.project.default_branch ?? "main");
-    const { section, tab } = sectionOf(menu, pathname);
-    if (section && items.every((c) => c.label === nameOf(section) || (!!tab && c.label === nameOf(tab)))) items = [];
-  } else if (nav.kind === "group" && items.length) {
-    menu = groupItems(nav.group);
-    const { section, tab } = sectionOf(menu, pathname);
-    if (section && items.every((c) => c.label === nameOf(section) || (!!tab && c.label === nameOf(tab)))) items = [];
-  }
+  const menu = items.length ? frameItems(nav, null) : [];
+  const { section, tab } = sectionOf(menu, pathname);
+  if (section && items.every((c) => [section, tab].some((it) => it && nameOf(it) === c.label))) items = [];
   if (items.length === 0) return <div className="grow" />;
   // a crumb that leads to a page of the menu, or that a section's own page is under; never one in
   // people's own words (a milestone's title)
@@ -1119,7 +1112,7 @@ function MenuChoice<T extends string>({ label, options, value, onChange }: { lab
 }
 
 function UserMenu() {
-  const { t } = useTranslation("shell");
+  const { t } = useTranslation(["shell", "nav"]);
   const { user, logout } = useSession();
   // a phone: the theme is in this menu (styles.css: the top bar's button goes at 600 px)
   const phone = useMedia("(max-width: 600px)");
@@ -1138,7 +1131,7 @@ function UserMenu() {
         <span className="faint small ellipsis">@{user.username}</span>
       </div>
       <MenuLink to={`/${user.username}`}>
-        <User size={15} /> {t("user_menu.profile")}
+        <User size={15} /> {t("nav:your_profile")}
       </MenuLink>
       <MenuLink to="/profile">
         <Settings size={15} /> {t("user_menu.settings")}

@@ -16,7 +16,6 @@
     }
   },
   "user_menu": {
-    "profile": "Votre profil",
     "settings": "Paramètres",
     "ssh_keys": "Clés SSH",
     "sign_out": "Se déconnecter"

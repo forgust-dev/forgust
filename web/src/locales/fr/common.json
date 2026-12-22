@@ -11,9 +11,9 @@
   "just_now": "à l’instant",
   "not_found": {
     "title": "Page introuvable",
-    "text": "Cette page n’existe pas, ou vous n’y avez pas accès.",
-    "home": "Retour à l’accueil"
+    "text": "Cette page n’existe pas, ou vous n’y avez pas accès."
   },
+  "back_to_home": "Retour à l’accueil",
   "page_failed": "Cette page n’a pas pu s’afficher",
   "visibility": {
     "private": "Privé",

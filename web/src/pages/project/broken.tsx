@@ -1,6 +1,5 @@
 import { Fragment } from "react";
 import { queryOptions } from "@tanstack/react-query";
-import i18next from "i18next";
 import { CircleX } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, plural, qs, type S } from "../../api/client";
@@ -30,8 +29,7 @@ export const yourBroken = queryOptions({ queryKey: ["your-broken"], queryFn: () 
 export const whatFails = (b: Broken) => (b.tests ? `${plural(b.tests, "test")} ${b.tests === 1 ? "fails" : "fail"}` : `${b.job} failed`);
 
 /** The same away from its project's pages: with the pipeline that tells it. */
-export const whatFailed = (b: Broken) =>
-  b.tests ? i18next.t("home:waiting.tests_failed", { count: b.tests, pipeline: b.pipeline_iid }) : i18next.t("home:waiting.job_failed", { job: b.job, pipeline: b.pipeline_iid });
+export const whatFailed = (b: Broken) => `${b.tests ? plural(b.tests, "test") : b.job} failed in pipeline #${b.pipeline_iid}, its last run`;
 
 /** Where to read why: the tests with what they say, else the job's log. */
 export const whyFailed = (web: string, b: Broken) => `${web}/-/${b.tests ? `pipelines/${b.pipeline_iid}` : `jobs/${b.job_id}`}`;

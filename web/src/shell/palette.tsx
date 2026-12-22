@@ -138,8 +138,8 @@ function ranked<T>(items: readonly T[], term: string, hay: (t: T) => string, cap
 }
 
 
-/** Lower case, without accents. */
-const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+/** Lower case, without accents, its apostrophes those of a keyboard. */
+const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("’", "'");
 
 /** How well `term` (lower case) names a page: at the start of a word of its name, the
  *  earlier the better ("re" finds Releases, not Explore), else one of its other names

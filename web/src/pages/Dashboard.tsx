@@ -10,7 +10,7 @@ import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
 import { useSession } from "../session";
 import { usePref } from "../shell/theme";
-import { StatusIcon, statusLabel } from "./project/ci/Status";
+import { StatusIcon, statusWord } from "./project/ci/Status";
 
 export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: string; aside?: ReactNode }) {
   const pf = usePrefetch({ kind: "project", id: p.id, path: p.full_path });
@@ -90,7 +90,7 @@ export function ProjectStateBadges({ p, st, plain }: { p: S["ProjectDto"]; st?: 
         </StatePart>
       )}
       {pipe && (
-        <StatePart plain={plain} className={`st-${pipe.status}`} to={`/${p.full_path}/-/pipelines/${pipe.iid}`} title={t("projects.pipeline", { pipeline: pipe.iid, branch: pipe.ref, status: statusLabel(pipe.status) })}>
+        <StatePart plain={plain} className={`st-${pipe.status}`} to={`/${p.full_path}/-/pipelines/${pipe.iid}`} title={t("projects.pipeline", { pipeline: pipe.iid, branch: pipe.ref, status: statusWord(pipe.status) })}>
           <StatusIcon status={pipe.status} size={15} />
         </StatePart>
       )}

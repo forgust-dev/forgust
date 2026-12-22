@@ -16,7 +16,6 @@
     }
   },
   "user_menu": {
-    "profile": "Your profile",
     "settings": "Settings",
     "ssh_keys": "SSH keys",
     "sign_out": "Sign out"

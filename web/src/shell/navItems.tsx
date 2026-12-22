@@ -100,12 +100,9 @@ const named = (key: keyof typeof en.menu) => ({ name: en.menu[key], label: t(`me
 /** What an entry goes by: its English name, else (a project, a group) its own. */
 export const nameOf = (it: Item) => it.name ?? it.label;
 
-// every page of the settings and of the areas has its words: the typecheck finds one that has not
-type Slugs<P extends string, Index extends string> = Record<Exclude<P, ""> | Index, string>;
-const SETTINGS_NAMES: Slugs<SettingsSlug | GroupSettingsSlug, "general"> = en.settings;
-const AREA_NAMES: { admin: Slugs<AdminPath, "overview">; profile: Slugs<ProfilePath, "profile"> } = en;
-
-const settingsNames = (slug: SettingsSlug | GroupSettingsSlug) => ({ name: SETTINGS_NAMES[slug || "general"], label: t(`settings.${slug || "general"}`) });
+/** The same of what the "+" menu makes, and of a settings page. */
+const namedNew = (key: keyof typeof en.new) => ({ name: en.new[key], label: t(`new.${key}`) });
+const namedSettings = (p: { slug: SettingsSlug | GroupSettingsSlug; label: string }) => ({ name: p.label, label: t(`settings.${p.slug || "general"}`) });
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
 const SETTINGS_WORDS: Partial<Record<SettingsSlug, string>> = {
@@ -266,9 +263,10 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
             match: sec("settings"),
             bottom: true,
             // only the page's own path: deeper ones are not found
-            children: SETTINGS_PAGES.map(({ slug }) => {
+            children: SETTINGS_PAGES.map((page) => {
+              const { slug } = page;
               const path = slug ? `settings/${slug}` : "settings";
-              return { to: `${web}/-/${path}`, ...settingsNames(slug), icon: SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: SETTINGS_WORDS[slug] };
+              return { to: `${web}/-/${path}`, ...namedSettings(page), icon: SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: SETTINGS_WORDS[slug] };
             }),
           },
         ]
@@ -337,9 +335,10 @@ export function groupItems(g: S["GroupDetail"]): Item[] {
             icon: <Settings size={16} />,
             match: new RegExp(`^/${esc}/-/settings(/|$)`),
             // only the page's own path: deeper ones are not found
-            children: groupSettingsPages(g).map(({ slug }) => {
+            children: groupSettingsPages(g).map((page) => {
+              const { slug } = page;
               const path = slug ? `settings/${slug}` : "settings";
-              return { to: `${web}/-/${path}`, ...settingsNames(slug), icon: GROUP_SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: GROUP_SETTINGS_WORDS[slug] };
+              return { to: `${web}/-/${path}`, ...namedSettings(page), icon: GROUP_SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: GROUP_SETTINGS_WORDS[slug] };
             }),
           },
         ]
@@ -403,26 +402,24 @@ const AREA_WORDS: Record<string, string> = {
   "/profile/notifications": "email",
 };
 
-/** The admin area's headings. */
-const ADMIN_GROUPS = { "Accounts and projects": "accounts", Automation: "automation", Instance: "instance" } as const;
-
-/** An area's pages as entries: `base` is its path ("/admin"), each page's under it. */
-function areaItems<P extends string>(base: string, pages: readonly { path: P }[], icons: Record<P, ReactNode>, names: (path: P) => Pick<Item, "name" | "label" | "group">): Item[] {
-  return pages.map(({ path }) => {
+/** An area's pages as entries: `base` is its path ("/admin"), each page's under it; `says`: in the language chosen. */
+function areaItems<P extends { path: string; label: string }>(base: string, pages: readonly P[], icons: Record<P["path"], ReactNode>, says: (page: P) => Pick<Item, "label" | "group">): Item[] {
+  return pages.map((page) => {
+    const path: P["path"] = page.path;
     const to = path ? `${base}/${path}` : base;
-    return { to, ...names(path), icon: icons[path], match: path ? new RegExp(`^${base}/${path}(/|$)`) : new RegExp(`^${base}/?$`), words: AREA_WORDS[to] };
+    return { to, name: page.label, ...says(page), icon: icons[path], match: path ? new RegExp(`^${base}/${path}(/|$)`) : new RegExp(`^${base}/?$`), words: AREA_WORDS[to] };
   });
 }
 
 /** The admin area's pages, each under its heading. */
 export const adminItems = () =>
-  areaItems("/admin", ADMIN_PAGES, ADMIN_ICONS, (path) => {
-    const page = ADMIN_PAGES.find((p) => p.path === path)!;
-    return { name: AREA_NAMES.admin[path || "overview"], label: t(`admin.${path || "overview"}`), group: "group" in page ? t(`admin_groups.${ADMIN_GROUPS[page.group]}`) : undefined };
-  });
+  areaItems("/admin", ADMIN_PAGES, ADMIN_ICONS, (page) => ({
+    label: t(`admin.${page.path || "overview"}`),
+    group: "group" in page ? t(`admin_groups.${page.group}`) : undefined,
+  }));
 
 /** Your settings' pages. */
-export const profileItems = () => areaItems("/profile", PROFILE_PAGES, PROFILE_ICONS, (path) => ({ name: AREA_NAMES.profile[path || "profile"], label: t(`profile.${path || "profile"}`) }));
+export const profileItems = () => areaItems("/profile", PROFILE_PAGES, PROFILE_ICONS, (page) => ({ label: t(`profile.${page.path || "profile"}`) }));
 
 /** The pages that are no project's or group's, for the palette: the main menu's, your
  *  settings' and (for administrators) the admin area's. */
@@ -444,16 +441,16 @@ export function newItems(nav: Nav): (Item & { here?: boolean })[] {
   const out: (Item & { here?: boolean })[] = [];
   if (nav.kind === "project") {
     const web = `/${nav.project.full_path}/-`;
-    out.push({ to: `${web}/issues/new`, name: en.new.issue, label: t("new.issue"), icon: <Plus size={16} />, here: true });
-    if (nav.project.can_push) out.push({ to: `${web}/merge_requests/new`, name: en.new.merge_request, label: t("new.merge_request"), icon: <Plus size={16} />, here: true, words: "mr pr pull" });
+    out.push({ to: `${web}/issues/new`, ...namedNew("issue"), icon: <Plus size={16} />, here: true });
+    if (nav.project.can_push) out.push({ to: `${web}/merge_requests/new`, ...namedNew("merge_request"), icon: <Plus size={16} />, here: true, words: "mr pr pull" });
   }
   if (nav.kind === "group" && nav.group.can_create_project)
-    out.push({ to: `/new/project?namespace=${encodeURIComponent(nav.group.full_path)}`, name: en.new.project_here, label: t("new.project_here"), icon: <Plus size={16} />, here: true });
-  if (nav.kind === "group" && nav.group.can_create_subgroup) out.push({ to: `/new/group?parent=${nav.group.id}`, name: en.new.subgroup, label: t("new.subgroup"), icon: <Plus size={16} />, here: true });
+    out.push({ to: `/new/project?namespace=${encodeURIComponent(nav.group.full_path)}`, ...namedNew("project_here"), icon: <Plus size={16} />, here: true });
+  if (nav.kind === "group" && nav.group.can_create_subgroup) out.push({ to: `/new/group?parent=${nav.group.id}`, ...namedNew("subgroup"), icon: <Plus size={16} />, here: true });
   out.push(
-    { to: "/new/project", name: en.new.project, label: t("new.project"), icon: <Plus size={16} />, words: "create repository" },
-    { to: "/new/group", name: en.new.organization, label: t("new.organization"), icon: <Plus size={16} />, words: "create group" },
-    { to: "/import", name: en.new.import, label: t("new.import"), icon: <Import size={16} />, words: "migrate gitlab github" },
+    { to: "/new/project", ...namedNew("project"), icon: <Plus size={16} />, words: "create repository" },
+    { to: "/new/group", ...namedNew("organization"), icon: <Plus size={16} />, words: "create group" },
+    { to: "/import", ...namedNew("import"), icon: <Import size={16} />, words: "migrate gitlab github" },
   );
   return out;
 }

@@ -11,9 +11,9 @@
   "just_now": "just now",
   "not_found": {
     "title": "Not found",
-    "text": "This page does not exist, or you do not have access to it.",
-    "home": "Back to Home"
+    "text": "This page does not exist, or you do not have access to it."
   },
+  "back_to_home": "Back to Home",
   "page_failed": "This page could not be shown",
   "visibility": {
     "private": "Private",

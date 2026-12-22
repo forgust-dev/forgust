@@ -61,16 +61,15 @@
     "requested_changes": "Vous avez demandé des modifications",
     "approved": "Vous avez approuvé"
   },
+  "by": "par <who/>",
   "mrs": {
     "title": "Vos merge requests",
     "by_you": "ouverte par vous",
-    "by": "par <who/>",
     "assigned": "assignée à vous",
     "updated": "mise à jour {{when}}"
   },
   "issues": {
-    "title": "Tickets assignés à vous",
-    "by": "par <who/>"
+    "title": "Tickets assignés à vous"
   },
   "projects": {
     "title": "Vos projets",
@@ -119,7 +118,6 @@
     "users_other": "{{count}} utilisateurs",
     "version": "Version",
     "newer": "Forgust {{version}} est sorti",
-    "release_notes": "Notes de version",
-    "admin": "Administration"
+    "release_notes": "Notes de version"
   }
 }

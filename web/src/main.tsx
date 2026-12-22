@@ -147,8 +147,10 @@ const fonts = Promise.race([
   new Promise((done) => setTimeout(done, 100)),
 ]).catch(() => {});
 
-// and in the language chosen, rather than in English first
-void Promise.all([fonts, languageReady]).then(() =>
+// and in the language chosen, rather than in English first; its words late (a connection that
+// stalls), English shows, until they come
+const words = Promise.race([languageReady, new Promise((done) => setTimeout(done, 1500))]);
+void Promise.all([fonts, words]).then(() =>
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

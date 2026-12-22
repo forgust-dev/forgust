@@ -5,7 +5,7 @@ import i18next from "i18next";
 import { bytes } from "./api/client";
 
 /** The reader's own form of the language chosen (en-GB, fr-CA), when their browser names one. */
-export function locale(): string {
+function locale(): string {
   const lng = i18next.language;
   return navigator.languages.find((l) => l === lng || l.startsWith(`${lng}-`)) ?? lng;
 }

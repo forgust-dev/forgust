@@ -26,7 +26,7 @@ export function Fact({ label, value, hint, to }: { label: string; value: ReactNo
  * overview's requests (the checks too: kept 5 minutes, as there).
  */
 export function InstanceCard() {
-  const { t } = useTranslation("home");
+  const { t } = useTranslation(["home", "nav"]);
   const o = useQuery({ queryKey: ["admin-overview"], queryFn: () => api.get<S["Overview"]>("/admin/overview"), staleTime: 60_000 });
   const health = useQuery({ queryKey: ["admin-health"], queryFn: () => api.get<S["Health"]>("/admin/health"), staleTime: 300_000 });
   const storage = useQuery({ queryKey: ["admin-storage"], queryFn: () => api.get<S["StorageOverview"]>("/admin/storage"), staleTime: 300_000 });
@@ -91,7 +91,7 @@ export function InstanceCard() {
         )}
       </dl>
       <Link className="side-more" to="/admin">
-        {t("instance.admin")} <ArrowRight size={14} />
+        {t("nav:menu.admin_area")} <ArrowRight size={14} />
       </Link>
     </section>
   );

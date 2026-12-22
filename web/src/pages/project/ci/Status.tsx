@@ -5,16 +5,19 @@ import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { serverNow } from "../../../api/client";
 
-// a status not in the catalogs reads as-is
+// one not in the catalogs reads as-is
+const inWords = (lng?: string) => (status: string, allowFailure?: boolean) =>
+  i18next.t(`status.${(status === "failed" && allowFailure ? "failed_allowed" : status) as "success"}`, { lng, defaultValue: status });
 
-export function statusLabel(status: string, allowFailure?: boolean) {
-  if (status === "failed" && allowFailure) return i18next.t("status.failed_allowed");
-  return i18next.t(`status.${status as "success"}`, { defaultValue: status });
-}
+/** A status in the language chosen: by itself (an icon's, a badge's), and on the pages translated. */
+export const statusWord = inWords();
+/** In English, for the sentences of the pages not translated yet; goes with the last of them. */
+export const statusLabel = inWords("en");
 
 /** One icon per CI status; color comes from `.st-<status>`. */
 export function StatusIcon({ status, size = 16, allowFailure }: { status: string; size?: number; allowFailure?: boolean }) {
-  useTranslation(); // statusLabel, again as the language changes
+  useTranslation(); // statusWord, again as the language changes
+  const word = statusWord(status, allowFailure);
   const p = { size, "aria-hidden": true } as const;
   const icon = (() => {
     switch (status) {
@@ -43,7 +46,7 @@ export function StatusIcon({ status, size = 16, allowFailure }: { status: string
   })();
   const cls = status === "failed" && allowFailure ? "warn" : status;
   return (
-    <span className={`st st-${cls}`} title={statusLabel(status, allowFailure)} role="img" aria-label={statusLabel(status, allowFailure)}>
+    <span className={`st st-${cls}`} title={word} role="img" aria-label={word}>
       {icon}
     </span>
   );
@@ -51,7 +54,7 @@ export function StatusIcon({ status, size = 16, allowFailure }: { status: string
 
 export function StatusBadge({ status, to }: { status: string; to?: string }) {
   useTranslation();
-  const label = statusLabel(status);
+  const label = statusWord(status);
   const inner = (
     <>
       <StatusIcon status={status} size={13} />
@@ -75,11 +78,11 @@ export function MiniPipeline({ columns, to }: { columns: string[]; to?: string }
         <span key={i} className="row" style={{ gap: 2 }}>
           {i > 0 && <span className="mini-sep" />}
           {to ? (
-            <Link to={to} className="mini-column" title={statusLabel(st)}>
+            <Link to={to} className="mini-column" title={statusWord(st)}>
               <StatusIcon status={st} size={17} />
             </Link>
           ) : (
-            <span className="mini-column" title={statusLabel(st)}>
+            <span className="mini-column" title={statusWord(st)}>
               <StatusIcon status={st} size={17} />
             </span>
           )}

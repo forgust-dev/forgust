@@ -146,7 +146,7 @@ export function NotFound() {
     <div className="empty">
       <h2>{t("not_found.title")}</h2>
       <p>{t("not_found.text")}</p>
-      <Link to="/">{t("not_found.home")}</Link>
+      <Link to="/">{t("back_to_home")}</Link>
     </div>
   );
 }
@@ -181,7 +181,7 @@ export class PageErrorBoundary extends Component<{ resetKey: string; children: R
       <div className="empty">
         <h2>{i18next.t("page_failed")}</h2>
         <p>{this.state.error instanceof Error ? this.state.error.message : String(this.state.error)}</p>
-        <Link to="/">{i18next.t("not_found.home")}</Link>
+        <Link to="/">{i18next.t("back_to_home")}</Link>
       </div>
     );
   }

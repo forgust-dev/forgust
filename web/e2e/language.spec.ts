@@ -52,6 +52,26 @@ test.describe("in French", () => {
     await expect(page.locator("main")).not.toContainText(/ ago\b|Waiting for|opened by|updated |Your |No to-do/);
   });
 
+  test("a page not translated yet keeps its sentences in English", async ({ page }) => {
+    await page.goto("/e2e/shop");
+    const pipeline = page.locator("main").getByText(/^\s*Pipeline #\d+ /).first();
+    await expect(pipeline).toHaveText(/Pipeline #\d+ (passed|failed|running|pending|canceled)/);
+  });
+
+  test("its words late, English shows until they come", async ({ page }) => {
+    let send = () => {};
+    const late = new Promise<void>((done) => (send = done));
+    // English is in the main bundle: only the French words have a file of this name
+    await page.route(/\/assets\/nav-[^/]*\.js$/, async (r) => {
+      await late;
+      await r.continue();
+    });
+    await page.goto("/", { waitUntil: "commit" });
+    await expect(page.getByRole("heading", { name: "Your projects" })).toBeVisible();
+    send();
+    await expect(page.getByRole("heading", { name: "Vos projets" })).toBeVisible();
+  });
+
   test("a section's menu opens on its pages, and the page is named once", async ({ page }) => {
     test.skip(isMobile(page), "the sidebar is a desktop's");
     await page.goto("/e2e/shop");
@@ -80,7 +100,8 @@ test.describe("in French", () => {
     await expect(page.locator(".sidebar").getByRole("link", { name: "Tickets" })).toBeVisible();
     await page.keyboard.press("Control+k");
     const box = page.getByRole("dialog", { name: "Search" }).locator("input");
-    await box.fill("vue d’en");
+    // as a keyboard types it
+    await box.fill("vue d'en");
     await expect(page.getByRole("option", { name: "Vue d’ensemble" }).first()).toBeVisible();
     await box.fill("deploiement");
     await expect(page.getByRole("option", { name: /Déploiement/ }).first()).toBeVisible();
