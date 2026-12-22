@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type S } from "../api/client";
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { AS_TYPED, ErrorBox, Field, PasswordInput, Q } from "./ui";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
 import { ListSection } from "./settings";
+import { useConfirm } from "../shell/dialog";
 
 /** Credentials Renovate uses for private registries; passwords are write-only. Inside a
  *  section (a project's dependency updates), or one of their own with `section`. */
@@ -20,6 +21,7 @@ export function HostRules({
   section?: { id: string; description: ReactNode };
 }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["renovate-host-rules", base];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<S["HostRule"][]>(base) });
   const empty = { match_host: "", host_type: "", username: "", password: "" };
@@ -57,8 +59,22 @@ export function HostRules({
                     {h.host_type || "any type"}
                     {h.username && ` · ${h.username}`}
                   </span>
-                  <button type="button" className="btn small danger" aria-label={`Delete ${h.match_host}`} onClick={() => del.mutate(h.id)}>
-                    Delete
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Delete"
+                    aria-label={`Delete ${h.match_host}`}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Delete the registry ${h.match_host}?`,
+                        body: "Dependency updates no longer sign in to it: what it holds privately is no longer updated.",
+                        action: "Delete registry",
+                        danger: true,
+                      });
+                      if (ok) del.mutate(h.id);
+                    }}
+                  >
+                    <Trash2 size={15} />
                   </button>
                 </div>
               ))}

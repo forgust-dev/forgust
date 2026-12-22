@@ -5,7 +5,8 @@ import { AS_TYPED, ErrorBox, Field, levelName, PasswordInput, Q, StateBadge } fr
 import { Select } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
-import { CircleCheck, CircleX, Clock } from "lucide-react";
+import { useConfirm } from "../shell/dialog";
+import { CircleCheck, CircleX, Clock, Trash2 } from "lucide-react";
 
 const EVENTS = ["push", "merge_request", "issue", "confidential_issue", "note", "confidential_note", "release", "pipeline", "build"];
 
@@ -35,6 +36,7 @@ const EVENT_WORDS: Record<string, string> = {
 /** Webhooks of a project (`/projects/:id`) or group (`/groups/:id`). */
 export function Webhooks({ base, title, description }: { base: string; title: string; description: ReactNode }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["hooks", base];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["Webhook"][]>(`${base}/hooks`) });
   const [url, setUrl] = useState("");
@@ -131,8 +133,21 @@ export function Webhooks({ base, title, description }: { base: string; title: st
                       <button className="btn small" onClick={() => setOpen(open === h.id ? null : h.id)}>
                         Deliveries
                       </button>
-                      <button className="btn small danger" onClick={() => del.mutate(h.id)}>
-                        Remove
+                      <button
+                        className="icon-btn"
+                        title="Delete"
+                        aria-label={`Delete webhook ${h.url}`}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: `Delete the webhook ${h.url}?`,
+                            body: "Nothing is sent there any more, and the list of its deliveries goes with it.",
+                            action: "Delete webhook",
+                            danger: true,
+                          });
+                          if (ok) del.mutate(h.id);
+                        }}
+                      >
+                        <Trash2 size={15} />
                       </button>
                     </div>
                   </div>
@@ -197,6 +212,7 @@ function Deliveries({ base, id }: { base: string; id: number }) {
 /** Approval rules: N approvals from users with at least a role. */
 export function ApprovalRules({ projectId }: { projectId: number }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["rules", projectId];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["ApprovalRule"][]>(`/projects/${projectId}/approval_rules`) });
   const [name, setName] = useState("Maintainers");
@@ -262,13 +278,29 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
           ) : (
             <div className="list">
               {rules.map((r) => (
-                <div className={"item" + fresh.fresh(r.name)} key={r.id}>
+                // on a phone, what it asks goes under its name rather than over it
+                <div className={"item wrap" + fresh.fresh(r.name)} key={r.id}>
                   <strong className="grow">{r.name}</strong>
                   <span className="small muted">
                     {r.approvals_required} approval{r.approvals_required === 1 ? "" : "s"} from {levelName(names[r.min_access_level] ?? "maintainer")}s and above
                   </span>
-                  <button className="btn small danger" onClick={() => del.mutate(r.id)}>
-                    Remove
+                  <button
+                    className="icon-btn"
+                    // ends the row on a phone too, where it wraps under the name
+                    style={{ marginLeft: "auto" }}
+                    title="Delete"
+                    aria-label={`Delete approval rule ${r.name}`}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Delete the approval rule “${r.name}”?`,
+                        body: `Merge requests no longer wait for its ${r.approvals_required} approval${r.approvals_required === 1 ? "" : "s"}.`,
+                        action: "Delete rule",
+                        danger: true,
+                      });
+                      if (ok) del.mutate(r.id);
+                    }}
+                  >
+                    <Trash2 size={15} />
                   </button>
                 </div>
               ))}

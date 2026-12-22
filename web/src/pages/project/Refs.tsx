@@ -256,7 +256,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
   const remove = async (t: S["TagDto"]) => {
     const ok = await confirm({
       title: `Delete the tag ${t.name}?`,
-      body: t.release ? `Its release “${t.release}” is deleted too.` : undefined,
+      body: t.release ? `Its release “${t.release}” is deleted too; the commit stays.` : "The commit it names stays.",
       action: "Delete tag",
       danger: true,
     });

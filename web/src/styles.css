@@ -10372,6 +10372,7 @@ a.item.import-row:hover {
 }
 .mirror-actions {
   display: flex;
+  align-items: center;
   gap: 6px;
 }
 @media (max-width: 760px) {

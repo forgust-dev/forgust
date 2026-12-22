@@ -42,6 +42,7 @@ import { TONE_ICON } from "../../components/states";
 import { useSession } from "../../session";
 import { usePref } from "../../shell/theme";
 import { useToast } from "../../shell/toast";
+import { useConfirm } from "../../shell/dialog";
 import { attentionQuery, keys } from "../../prefetch";
 import { StatusIcon, statusLabel } from "./ci/Status";
 import { Ask, brokenNow, whatFailed, whyFailed, type Broken } from "./broken";
@@ -807,18 +808,26 @@ function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void
   );
 }
 
-/** Remove a package added by hand from the card. */
+/** Remove a package added by hand from the card, asked first. */
 function RemoveButton({ pkg, onAdd }: { pkg: Package & { command: string }; onAdd: SetAdded }) {
   const toast = useToast();
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   return (
     <button
       type="button"
-      className="link-btn small"
+      className="link-btn small danger"
       aria-label={`Remove ${pkg.command} from the card`}
       aria-busy={busy || undefined}
       disabled={busy}
       onClick={async () => {
+        const ok = await confirm({
+          title: `Remove the package ${pkg.name}?`,
+          body: "Its command leaves the card; Add a package brings it back.",
+          action: "Remove package",
+          danger: true,
+        });
+        if (!ok) return;
         setBusy(true);
         try {
           await onAdd({ ecosystem: pkg.ecosystem, name: pkg.name, usage: pkg.usage }, false);

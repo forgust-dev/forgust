@@ -4,6 +4,7 @@ import { CircleCheck, Clock } from "lucide-react";
 import { api, timeAgo, type S } from "../api/client";
 import { useSession } from "../session";
 import { useAct } from "../shell/toast";
+import { useConfirm } from "../shell/dialog";
 import { ResendLink } from "./ResendLink";
 import { useCrudList } from "./Tokens";
 import { ErrorBox, Field, PasswordInput, Q, StateBadge } from "./ui";
@@ -35,6 +36,7 @@ function State({ e }: { e: S["UserEmail"] }) {
  *  confirmed one show as yours. */
 export function OtherEmails() {
   const { emailEnabled } = useSession();
+  const confirm = useConfirm();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -139,7 +141,15 @@ export function OtherEmails() {
                   <button
                     type="button"
                     className="btn small danger"
-                    onClick={() => remove.mutate(e.id)}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Remove the address ${e.email}?`,
+                        body: "Commits made with it no longer show as yours.",
+                        action: "Remove address",
+                        danger: true,
+                      });
+                      if (ok) remove.mutate(e.id);
+                    }}
                   >
                     Remove
                   </button>
@@ -158,6 +168,7 @@ export function AdminUserEmails({ user }: { user: S["AdminUser"] }) {
   const qc = useQueryClient();
   const key = ["admin-user-emails", user.id];
   const path = `/admin/users/${user.id}/emails`;
+  const confirm = useConfirm();
   const list = useQuery({
     queryKey: key,
     queryFn: () => api.get<S["UserEmail"][]>(path),
@@ -205,12 +216,19 @@ export function AdminUserEmails({ user }: { user: S["AdminUser"] }) {
                   <button
                     type="button"
                     className="btn small danger"
-                    onClick={() =>
-                      act(
-                        () => api.del(`${path}/${e.id}`),
-                        `${e.email} removed`,
-                      )
-                    }
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Remove the address ${e.email}?`,
+                        body: `Commits made with it no longer show as ${user.username}'s.`,
+                        action: "Remove address",
+                        danger: true,
+                      });
+                      if (ok)
+                        act(
+                          () => api.del(`${path}/${e.id}`),
+                          `${e.email} removed`,
+                        );
+                    }}
                   >
                     Remove
                   </button>

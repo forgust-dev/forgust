@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, CircleX, Loader2 } from "lucide-react";
+import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
 import { api, plural, timeAgo, type S, bytes } from "../../api/client";
 import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
@@ -605,6 +605,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
 
 function ProtectedBranches({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["protected", ctx.p.id];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["ProtectedBranchDto"][]>(`/projects/${ctx.p.id}/protected_branches`) });
   const blank = {
@@ -713,7 +714,19 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
                         .join(" · ")}
                     </div>
                   </div>
-                  <button className="btn small danger" onClick={() => del.mutate(r.id)} aria-label={`Unprotect ${r.name}`}>
+                  <button
+                    className="btn small danger"
+                    aria-label={`Unprotect ${r.name}`}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Unprotect the ${r.name.includes("*") ? "branches" : "branch"} ${r.name}?`,
+                        body: "Its rule goes: whoever can push to the project can push to it and force push.",
+                        action: "Unprotect",
+                        danger: true,
+                      });
+                      if (ok) del.mutate(r.id);
+                    }}
+                  >
                     Unprotect
                   </button>
                 </div>
@@ -1036,6 +1049,7 @@ function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
 
 function LockedFiles({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["lfs-locks", ctx.p.id];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<S["LfsLock"][]>(`/projects/${ctx.p.id}/lfs_locks`) });
   const [error, setError] = useState<unknown>(null);
@@ -1063,7 +1077,19 @@ function LockedFiles({ ctx }: { ctx: Ctx }) {
                 <span className="small faint">
                   @{l.owner_username}, {timeAgo(l.created_at)}
                 </span>
-                <button className="btn small danger" onClick={() => unlock.mutate(l.id)}>
+                <button
+                  className="btn small danger"
+                  aria-label={`Unlock ${l.path}`}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `Unlock the file ${l.path}?`,
+                      body: `@${l.owner_username}'s lock goes: others can push changes to it again.`,
+                      action: "Unlock",
+                      danger: true,
+                    });
+                    if (ok) unlock.mutate(l.id);
+                  }}
+                >
                   Unlock
                 </button>
               </div>
@@ -1147,6 +1173,7 @@ function StorageUse({ ctx }: { ctx: Ctx }) {
 
 function ProtectedTags({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["protected-tags", ctx.p.id];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["ProtectedTagDto"][]>(`/projects/${ctx.p.id}/protected_tags`) });
   const blank = { name: "", create_access_level: "maintainer" };
@@ -1210,7 +1237,19 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
                   <code>{r.name}</code>
                   <div className="small muted">{whoCan(r.create_access_level)} can create matching tags</div>
                 </div>
-                <button className="btn small danger" onClick={() => del.mutate(r.id)} aria-label={`Unprotect ${r.name}`}>
+                <button
+                  className="btn small danger"
+                  aria-label={`Unprotect ${r.name}`}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `Unprotect the ${r.name.includes("*") ? "tags" : "tag"} ${r.name}?`,
+                      body: "Its rule goes: whoever can push to the project can create and delete matching tags.",
+                      action: "Unprotect",
+                      danger: true,
+                    });
+                    if (ok) del.mutate(r.id);
+                  }}
+                >
                   Unprotect
                 </button>
               </div>
@@ -1224,6 +1263,7 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
 
 function DeployKeys({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const key = ["deploy-keys", ctx.p.id];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["DeployKey"][]>(`/projects/${ctx.p.id}/deploy_keys`) });
   const blank = { title: "", key: "", can_push: false };
@@ -1295,8 +1335,16 @@ function DeployKeys({ ctx }: { ctx: Ctx }) {
                       </span>
                     </div>
                   </div>
-                  <button className="btn small danger" onClick={() => del.mutate(k.id)}>
-                    Remove
+                  <button
+                    className="icon-btn"
+                    title="Delete"
+                    aria-label={`Delete deploy key ${k.title}`}
+                    onClick={async () => {
+                      if (await confirm({ title: `Delete the deploy key “${k.title}”?`, body: "Machines that use it can no longer reach this repository.", action: "Delete key", danger: true }))
+                        del.mutate(k.id);
+                    }}
+                  >
+                    <Trash2 size={15} />
                   </button>
                 </div>
               ))}
@@ -1595,18 +1643,20 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
                       {m.enabled ? "Pause" : "Resume"}
                     </button>
                     <button
-                      className="btn small danger"
+                      className="icon-btn"
+                      title="Delete"
+                      aria-label={`Delete mirror ${m.url}`}
                       onClick={async () => {
                         const ok = await confirm({
-                          title: "Remove this mirror?",
+                          title: `Delete the ${m.direction} mirror ${m.url}?`,
                           body: m.direction === "pull" ? "The repository stops following its source and can be pushed to again (pausing keeps it read-only)." : "Changes here stop going there.",
-                          action: "Remove",
+                          action: "Delete mirror",
                           danger: true,
                         });
                         if (ok) act.mutate(() => api.del(`${base}/${m.id}`));
                       }}
                     >
-                      Remove
+                      <Trash2 size={15} />
                     </button>
                   </div>
                 </div>

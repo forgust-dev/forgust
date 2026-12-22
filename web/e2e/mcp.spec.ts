@@ -69,6 +69,7 @@ test("MCP sign-in: the consent page", async ({ page }) => {
   await page.goto("/profile/assistants");
   // disconnecting it revokes its token: it calls no more
   await row.getByRole("button", { name: "Disconnect" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Disconnect" }).click();
   await expect(row).toHaveCount(0);
   expect((await mcp({ method: "tools/list" })).status()).toBe(401);
 });

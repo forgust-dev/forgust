@@ -353,7 +353,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. One that names people goes on a second line rather than out of its box (wrap). Commands to run elsewhere are in one box, with Copy in its corner (Commands). Three heights: large for a creation page's submit and its Cancel, and Merge; the usual one, a page head's New and Add buttons included; small in rows.">
+      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Taking something away: in a list or a page's head, Delete is a trash (its tooltip says Delete) and any other verb a red word, outlined (Remove, Revoke, Unprotect…), as a Danger zone's button is; both ask first, and the confirmation's button is solid; in a line of text, a red word. An icon alone has its tooltip. One that names people goes on a second line rather than out of its box (wrap). Commands to run elsewhere are in one box, with Copy in its corner (Commands). Three heights: large for a creation page's submit and its Cancel, and Merge; the usual one, a page head's New and Add buttons included; small in rows.">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <button type="button" className="btn primary large">
@@ -374,7 +374,7 @@ export function UiKit() {
               Show done
             </button>
             <button type="button" className="btn danger">
-              <Trash2 size={14} /> Delete branch
+              Delete project
             </button>
             <button type="button" className="icon-btn" title="Edit this file" aria-label="Edit this file">
               <Pencil size={16} />
@@ -394,10 +394,13 @@ export function UiKit() {
               Mark all read
             </button>
             <button type="button" className="btn small danger">
-              Remove
+              Revoke
+            </button>
+            <button type="button" className="icon-btn" title="Delete" aria-label="Delete the label bug">
+              <Trash2 size={15} />
             </button>
             <button type="button" className="btn small danger solid">
-              Delete
+              Delete label
             </button>
             <button type="button" className="icon-btn" title="Copy" aria-label="Copy">
               <Copy size={14} />

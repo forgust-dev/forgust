@@ -122,7 +122,7 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
   };
   const askUnshare = async (s: S["ShareDto"]) => {
     const ok = await confirm({
-      title: `Stop sharing with ${s.group_full_path}?`,
+      title: `Unshare the group ${s.group_full_path}?`,
       body: `Its members lose the access this share gave them (up to ${s.max_access_level}). Their own memberships stay.`,
       action: "Unshare",
       danger: true,

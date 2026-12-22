@@ -7,6 +7,7 @@ import { Badge, Commands, CopyField, FieldGroup, Q, Section } from "../component
 import { Segmented, Select } from "../components/controls";
 import { EmptyRow } from "../components/settings";
 import { useAct } from "../shell/toast";
+import { useConfirm } from "../shell/dialog";
 
 type How = "browser" | "token";
 
@@ -178,12 +179,18 @@ function AgentFacts({ a }: { a: S["McpAgent"] }) {
 /** Disconnect: revokes the assistant's token (and with it an OAuth client's refresh). */
 function useDisconnect(then?: () => void) {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const act = useAct(() => {
     qc.invalidateQueries({ queryKey: ["mcp-agents"] });
     qc.invalidateQueries({ queryKey: ["pats"] });
     then?.();
   });
-  return (a: S["McpAgent"]) => act(() => api.del(`/user/tokens/${a.id}`), `${a.client ?? a.name} disconnected`);
+  // its token is revoked: taking access away asks first
+  return async (a: S["McpAgent"]) => {
+    const name = a.client ?? a.name;
+    if (await confirm({ title: `Disconnect ${name}?`, body: "It loses access at once: its token is revoked.", action: "Disconnect", danger: true }))
+      await act(() => api.del(`/user/tokens/${a.id}`), `${name} disconnected`);
+  };
 }
 
 /** Calls, one a line: when, the tool, the project and what it was about. */

@@ -22,7 +22,8 @@ import { AssistantActivity, Assistants } from "./Assistants";
 import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { useLocalSignIn } from "../prefetch";
-import { Ban, CircleCheck, Download, Link2, Plus, ShieldCheck, ShieldOff, Smartphone, Unlink } from "lucide-react";
+import { useConfirm } from "../shell/dialog";
+import { Ban, CircleCheck, Download, Link2, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink } from "lucide-react";
 
 /** Where you are signed in: each browser, and signing one out. */
 function Sessions() {
@@ -164,6 +165,7 @@ function GpgKeys() {
   const [key, setKey] = useState("");
   const [adding, setAdding] = useState(false);
   const fresh = useJustAdded();
+  const confirm = useConfirm();
   const { list, add, remove: del, error, setError } = useCrudList<S["GpgKey"], S["GpgKey"]>(["gpg-keys"], "/user/gpg_keys", (k) => {
     fresh.mark(k.id);
     close();
@@ -212,8 +214,21 @@ function GpgKeys() {
                         <div className="small faint">{k.emails.length ? k.emails.join(", ") : "no email in the key"}</div>
                       </div>
                       <span className="small faint">added {timeAgo(k.created_at)}</span>
-                      <button className="btn small danger" onClick={() => del.mutate(k.id)}>
-                        Delete
+                      <button
+                        className="icon-btn"
+                        title="Delete"
+                        aria-label={`Delete GPG key ${k.fingerprint.slice(-16)}`}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: `Delete the GPG key ${k.fingerprint.slice(-16)}?`,
+                            body: "Commits signed with it no longer show as verified.",
+                            action: "Delete key",
+                            danger: true,
+                          });
+                          if (ok) del.mutate(k.id);
+                        }}
+                      >
+                        <Trash2 size={15} />
                       </button>
                     </div>
                   ))}
@@ -257,6 +272,7 @@ function SshKeys() {
   const [usage, setUsage] = useState<S["KeyUsage"]>("auth_and_signing");
   const [adding, setAdding] = useState(false);
   const fresh = useJustAdded();
+  const confirm = useConfirm();
   const { list, add, remove: del, error, setError } = useCrudList<S["SshKey"], S["SshKey"]>(["ssh-keys"], "/user/keys", (k) => {
     fresh.mark(k.id);
     close();
@@ -337,8 +353,20 @@ function SshKeys() {
                         {/* signing in is the use we see: verifying commits does not count */}
                         {k.usage_type !== "signing" && <div className="small faint">{k.last_used_at ? `last used ${timeAgo(k.last_used_at)}` : "never used"}</div>}
                       </div>
-                      <button className="btn small danger" onClick={() => del.mutate(k.id)}>
-                        Delete
+                      <button
+                        className="icon-btn"
+                        title="Delete"
+                        aria-label={`Delete SSH key ${k.title}`}
+                        onClick={async () => {
+                          const body = {
+                            auth: "Machines that use it can no longer pull or push over SSH.",
+                            signing: "Commits signed with it no longer show as verified.",
+                            auth_and_signing: "Machines that use it can no longer pull or push over SSH, and commits signed with it no longer show as verified.",
+                          }[k.usage_type];
+                          if (await confirm({ title: `Delete the SSH key “${k.title}”?`, body, action: "Delete key", danger: true })) del.mutate(k.id);
+                        }}
+                      >
+                        <Trash2 size={15} />
                       </button>
                     </div>
                   ))}
@@ -361,6 +389,7 @@ function Tokens() {
   const fresh = useJustAdded();
   // the new token is shown once: in the window, in place of its form, until Done
   const { list, add: create, remove: revoke, refresh, error, setError } = useCrudList<S["AccessToken"], S["NewToken"]>(["pats"], "/user/tokens", setCreated);
+  const confirm = useConfirm();
   // revoked or expired: deleted by its owner only (the audit log keeps its name and prefix)
   const del = useMutation({ mutationFn: (id: number) => api.post(`/user/tokens/${id}/remove`, {}), onSuccess: refresh, onError: setError });
   const close = () => {
@@ -446,13 +475,28 @@ function Tokens() {
                   {action}
                 </div>
               );
+              // gone already: deleting it takes it off the list, the audit log keeps it
               const gone = (t: S["AccessToken"], label: string) => (
                 <>
                   <StateBadge tone="neutral" icon={Ban}>
                     {t.revoked ? "Revoked" : "Expired"}
                   </StateBadge>
-                  <button className="btn small" disabled={del.isPending} onClick={() => del.mutate(t.id)}>
-                    {label}
+                  <button
+                    className="icon-btn"
+                    title={label}
+                    aria-label={`Delete ${t.name}`}
+                    disabled={del.isPending}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `Delete the token “${t.name}”?`,
+                        body: "It leaves this list; the audit log keeps its name and prefix.",
+                        action: "Delete token",
+                        danger: true,
+                      });
+                      if (ok) del.mutate(t.id);
+                    }}
+                  >
+                    <Trash2 size={15} />
                   </button>
                 </>
               );
@@ -466,7 +510,13 @@ function Tokens() {
                         row(
                           t,
                           null,
-                          <button className="btn small danger" onClick={() => revoke.mutate(t.id)}>
+                          <button
+                            className="btn small danger"
+                            onClick={async () => {
+                              if (await confirm({ title: `Revoke the token “${t.name}”?`, body: "Scripts and tools that use it lose access at once.", action: "Revoke token", danger: true }))
+                                revoke.mutate(t.id);
+                            }}
+                          >
                             Revoke
                           </button>,
                         ),

@@ -143,6 +143,7 @@ export function VariablesPanel({ base }: { base: string }) {
                     )}
                     <button
                       className="icon-btn"
+                      title="Edit"
                       aria-label={`Edit ${v.key}`}
                       onClick={() => {
                         setEditing(true);
@@ -151,7 +152,7 @@ export function VariablesPanel({ base }: { base: string }) {
                     >
                       <Pencil size={15} />
                     </button>
-                    <button className="icon-btn" aria-label={`Delete ${v.key}`} onClick={() => remove(v.key)}>
+                    <button className="icon-btn" title="Delete" aria-label={`Delete ${v.key}`} onClick={() => remove(v.key)}>
                       <Trash2 size={15} />
                     </button>
                   </div>
@@ -202,6 +203,7 @@ function SharedRunners({ ctx }: { ctx: Ctx }) {
 function JobTokenAllowlist({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const q = useQuery({ queryKey: ["allowlist", ctx.p.id], queryFn: () => api.get<S["AllowedProject"][]>(`/projects/${ctx.p.id}/job_token_allowlist`) });
   const [path, setPath] = useState("");
   const [adding, setAdding] = useState(false);
@@ -221,9 +223,16 @@ function JobTokenAllowlist({ ctx }: { ctx: Ctx }) {
       toast.error(err);
     }
   };
-  const remove = async (id: number) => {
+  const remove = async (a: S["AllowedProject"]) => {
+    const ok = await confirm({
+      title: `Remove the project ${a.full_path}?`,
+      body: "Its jobs can no longer read this project with their CI_JOB_TOKEN.",
+      action: "Remove project",
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await api.del(`/projects/${ctx.p.id}/job_token_allowlist/${id}`);
+      await api.del(`/projects/${ctx.p.id}/job_token_allowlist/${a.project_id}`);
       qc.invalidateQueries({ queryKey: ["allowlist", ctx.p.id] });
     } catch (err) {
       toast.error(err);
@@ -265,8 +274,8 @@ function JobTokenAllowlist({ ctx }: { ctx: Ctx }) {
                 {list.map((a) => (
                   <div className={"item" + fresh.fresh(a.full_path)} key={a.project_id}>
                     <span className="grow">{a.full_path}</span>
-                    <button className="icon-btn" aria-label={`Remove ${a.full_path}`} onClick={() => remove(a.project_id)}>
-                      <Trash2 size={15} />
+                    <button className="btn small danger" aria-label={`Remove ${a.full_path}`} onClick={() => void remove(a)}>
+                      Remove
                     </button>
                   </div>
                 ))}
@@ -344,6 +353,7 @@ function CoverageBadge({ ctx }: { ctx: Ctx }) {
 function ProtectedEnvironments({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const key = ["protected-envs", ctx.p.id];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<S["ProtectedEnvironment"][]>(`/projects/${ctx.p.id}/protected_environments`) });
   const [name, setName] = useState("");
@@ -367,9 +377,16 @@ function ProtectedEnvironments({ ctx }: { ctx: Ctx }) {
       setError(err);
     }
   };
-  const del = async (id: number) => {
+  const del = async (pe: S["ProtectedEnvironment"]) => {
+    const ok = await confirm({
+      title: `Unprotect the ${pe.name.includes("*") ? "environments" : "environment"} ${pe.name}?`,
+      body: "Its rule goes: whoever can run the project's pipelines can deploy to it and stop it.",
+      action: "Unprotect",
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await api.del(`/projects/${ctx.p.id}/protected_environments/${id}`);
+      await api.del(`/projects/${ctx.p.id}/protected_environments/${pe.id}`);
       qc.invalidateQueries({ queryKey: key });
     } catch (err) {
       toast.error(err);
@@ -418,7 +435,7 @@ function ProtectedEnvironments({ ctx }: { ctx: Ctx }) {
                   <code>{pe.name}</code>
                   <div className="small muted">Only {levelName(pe.deploy_access_level)} can deploy to it or stop it</div>
                 </div>
-                <button className="btn small danger" onClick={() => del(pe.id)}>
+                <button className="btn small danger" aria-label={`Unprotect ${pe.name}`} onClick={() => void del(pe)}>
                   Unprotect
                 </button>
               </div>

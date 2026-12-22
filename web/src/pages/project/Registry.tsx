@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Container } from "lucide-react";
+import { Container, Trash2 } from "lucide-react";
 import { api, bytes, timeAgo, type S } from "../../api/client";
 import { AS_TYPED, Badge, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
 import type { Ctx } from "./Project";
@@ -92,12 +92,14 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
         <span className="small faint">{bytes(repo.size)}</span>
         {ctx.p.can_admin && (
           <button
-            className="btn small danger"
+            className="icon-btn"
+            title="Delete image"
+            aria-label={`Delete image ${repo.location}`}
             onClick={async () => {
-              if (await confirm({ title: `Delete ${repo.location}?`, body: "The image goes with all its tags.", action: "Delete image", danger: true })) delRepo.mutate();
+              if (await confirm({ title: `Delete the image ${repo.location}?`, body: "It goes with all its tags.", action: "Delete image", danger: true })) delRepo.mutate();
             }}
           >
-            Delete image
+            <Trash2 size={15} />
           </button>
         )}
       </div>
@@ -118,8 +120,21 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
                     <span className="small faint">{bytes(t.total_size)}</span>
                     <span className="small faint">{timeAgo(t.updated_at)}</span>
                     {ctx.p.can_push && (
-                      <button className="btn small danger" onClick={() => delTag.mutate(t.name)}>
-                        Delete
+                      <button
+                        className="icon-btn"
+                        title="Delete"
+                        aria-label={`Delete tag ${t.name}`}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: `Delete the tag ${t.name}?`,
+                            body: `${repo.location}:${t.name} can no longer be pulled.`,
+                            action: "Delete tag",
+                            danger: true,
+                          });
+                          if (ok) delTag.mutate(t.name);
+                        }}
+                      >
+                        <Trash2 size={15} />
                       </button>
                     )}
                   </div>

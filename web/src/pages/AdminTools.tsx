@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
 import { api, bytes, plural, qs, timeAgo, type S } from "../api/client";
 import { Card, ErrorBox, Field, FilterTabs, Q, SearchField, Stat, useDebounced } from "../components/ui";
 import { ColumnChart, QueueTimes, day } from "../components/charts";
@@ -516,7 +516,7 @@ export function AdminJobs() {
                           className="btn small danger"
                           onClick={async () => {
                             const ok = await confirm({
-                              title: one ? `Drop this ${g.task} job?` : `Drop the ${g.count} failed ${g.task} jobs?`,
+                              title: one ? `Drop the failed ${g.task} job?` : `Drop the ${g.count} failed ${g.task} jobs?`,
                               body: one ? "Whatever it was doing will not happen." : "Whatever they were doing will not happen.",
                               action: one ? "Drop job" : "Drop all",
                               danger: true,
@@ -790,13 +790,15 @@ export function AdminBackups() {
                   <span className="mono">{bytes(x.bytes)}</span>
                   {x.created_at && <span className="faint nowrap">{timeAgo(x.created_at)}</span>}
                   <button
-                    className="btn small danger"
+                    className="icon-btn"
+                    title="Delete"
+                    aria-label={`Delete backup ${x.name}`}
                     onClick={async () => {
                       const ok = await confirm({ title: `Delete the backup ${x.name}?`, body: "Its files are removed from the server.", action: "Delete backup", danger: true });
                       if (ok) act(() => api.del(`/admin/backups/${x.name}`), "Backup deleted");
                     }}
                   >
-                    Delete
+                    <Trash2 size={15} />
                   </button>
                 </div>
               ))}
