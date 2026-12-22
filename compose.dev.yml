@@ -1,8 +1,8 @@
 # Backing services for development and tests:
 #   docker compose -f compose.dev.yml up -d
 # Postgres for the server and `cargo test`; S3 (maxio), SMTP (mailpit) and OpenBao
-# (in memory, root token `root`) for the tests in crates/forgust-server/tests/services.rs, and to try the S3 blob
-# backend or read sent email (http://localhost:8026) by hand.
+# (in memory, root token `root`) for the tests in
+# crates/forgust-server/tests/services.rs, and to try the S3 blob backend or read sent email (http://localhost:8026) by hand.
 # Host ports avoid the usual ones (5432, 9000, 1025, 8025) so other projects'
 # services can run alongside.
 name: forgust-dev

@@ -412,7 +412,7 @@ pub async fn job_variables(
         rules.push(json!({ "matchHost": crate::registry::host(state), "hostType": "docker", "username": bot.username, "password": token }));
     }
     let everyones = forgust_db::renovate::host_rules(&state.db, None).await?.into_iter().map(|r| (r, Owner::Instance));
-    let own = forgust_db::renovate::host_rules(&state.db, Some(project.id)).await?.into_iter().map(|r| (r, Owner::Project(project)));
+    let own = forgust_db::renovate::host_rules(&state.db, Some(project.id)).await?.into_iter().map(|r| (r, Owner::Project(project.id)));
     let read = everyones.chain(own).map(|(r, owner)| async move {
         let password = open(state, owner, &r.password_enc).await.map_err(problem)?;
         anyhow::Ok((r, password))

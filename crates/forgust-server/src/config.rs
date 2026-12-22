@@ -453,7 +453,7 @@ pub struct ServerConfig {
     pub ssh_listen: String,
     /// `host` or `host:port` shown in SSH clone URLs.
     pub ssh_external: String,
-    /// The SSH host key (OpenSSH private key), meant for an `secretref:` reference.
+    /// The SSH host key (OpenSSH private key), meant for a `secretref:` reference.
     /// Empty: `<data_dir>/ssh_host_ed25519_key`, made on first start.
     pub ssh_host_key: String,
     pub data_dir: PathBuf,
@@ -576,6 +576,26 @@ pub struct SecretStorageConfig {
 impl SecretStorageConfig {
     pub fn enabled(&self) -> bool {
         !self.address.trim().is_empty()
+    }
+
+    /// The folder the admin area's references are under; None: it can't have any.
+    pub fn admin_folder(&self) -> Option<&str> {
+        Some(self.admin_path.trim_matches('/')).filter(|p| !p.is_empty())
+    }
+
+    /// Whether anyone can sign in with an ID token: jobs, projects.
+    pub fn takes_id_tokens(&self) -> bool {
+        !self.ci_auth_mount.trim_matches('/').is_empty()
+    }
+
+    /// The role of the jobs that name none, and of CI variables.
+    pub fn default_job_role(&self) -> Option<&str> {
+        Some(self.ci_role.as_str()).filter(|r| self.takes_id_tokens() && !r.is_empty())
+    }
+
+    /// The role projects read their references with; None: they can't have any.
+    pub fn project_role(&self) -> Option<&str> {
+        Some(self.project_role.as_str()).filter(|r| self.takes_id_tokens() && !r.is_empty())
     }
 }
 

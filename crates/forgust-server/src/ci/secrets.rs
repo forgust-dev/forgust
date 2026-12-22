@@ -3,14 +3,13 @@
 //! signed in as the job (its ID token), so the secret storage's roles decide who reads what.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use forgust_workflows::PlannedJob;
 
 use crate::ci::oidc::JobFacts;
 use crate::ci::variables::Var;
 use crate::ci::workflows::JobProblem;
-use crate::secret_storage::{SecretRef, SecretStorage, SecretStorageError};
+use crate::secret_storage::{SecretRef, SecretStorageError};
 use crate::state::AppState;
 
 /// A variable whose value is in the secret storage.
@@ -40,17 +39,21 @@ pub fn of_job(job: &PlannedJob) -> Vec<Wanted> {
 pub enum Problem {
     #[error("this instance has no secret storage (`[secret_storage]` in its configuration)")]
     NoSecretStorage,
+    #[error("jobs can't sign in to the secret storage here (`secret_storage.ci_auth_mount` is empty)")]
+    NoMount,
     #[error("no role to sign in to the secret storage with: the instance has no default (`secret_storage.ci_role`)")]
     NoRole,
     #[error("`{0}`: {1}")]
     Reference(String, &'static str),
 }
 
-/// The secret storage, and the role a job signs in with: the one it names or the default.
-fn role_of<'a>(state: &'a AppState, role: Option<&'a str>) -> Result<(&'a SecretStorage, &'a str), Problem> {
-    let store = state.secret_storage.as_ref().ok_or(Problem::NoSecretStorage)?;
-    let role = role.unwrap_or(&store.config().ci_role);
-    if role.is_empty() { Err(Problem::NoRole) } else { Ok((store, role)) }
+/// The role a job signs in with: the one it names or the default.
+fn role_of<'a>(state: &'a AppState, role: Option<&'a str>) -> Result<&'a str, Problem> {
+    let cfg = state.secret_storage.as_ref().ok_or(Problem::NoSecretStorage)?.config();
+    if !cfg.takes_id_tokens() {
+        return Err(Problem::NoMount);
+    }
+    role.or(cfg.default_job_role()).ok_or(Problem::NoRole)
 }
 
 /// Whether CI variables, which name no role, can be references.
@@ -60,7 +63,7 @@ pub fn variables_can_refer(state: &AppState) -> bool {
 
 /// Where a reference is, and the role to read it with.
 pub fn target<'a>(state: &'a AppState, reference: &str, role: Option<&'a str>) -> Result<(&'a str, SecretRef), Problem> {
-    let (_, role) = role_of(state, role)?;
+    let role = role_of(state, role)?;
     let at = SecretRef::parse(reference).map_err(|e| Problem::Reference(reference.into(), e))?;
     Ok((role, at))
 }
@@ -105,8 +108,9 @@ pub async fn read(state: &AppState, job: &JobFacts<'_>, wanted: &[Wanted]) -> an
         });
         anyhow::Ok(futures::future::try_join_all(read).await?.concat())
     };
-    let limit = Duration::from_secs(store.config().timeout_secs.max(1) * 2);
-    tokio::time::timeout(limit, reading)
-        .await
-        .map_err(|_| JobProblem(SecretStorageError::Unreachable("no answer in time".into()).to_string()))?
+    store.in_time(reading).await.map_err(|e: anyhow::Error| match e.downcast::<SecretStorageError>() {
+        // the job's log says it
+        Ok(e) => JobProblem(e.to_string()).into(),
+        Err(e) => e,
+    })
 }

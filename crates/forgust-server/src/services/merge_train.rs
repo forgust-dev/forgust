@@ -8,6 +8,7 @@
 use forgust_db::merge_requests::{self as mrdb, MergeRequest, Position};
 use forgust_db::merge_trains::{self as tdb, Car};
 use forgust_db::projects::Project;
+use forgust_storage::StorageError;
 use serde_json::json;
 
 use super::mr::{self, MergeMethod, MergeOptions};
@@ -196,10 +197,12 @@ pub async fn refresh(state: &AppState, p: &Project, target: &str) -> anyhow::Res
                     match upstream {
                         Some(u) => match state.storage.rebase(p.id, &base, &u, &head, &mr::committer(state)).await {
                             Ok(c) => c,
-                            Err(e) => {
+                            // only its own commits' fault sends it off: anything else is tried again
+                            Err(e @ (StorageError::Conflict(_) | StorageError::Invalid(_))) => {
                                 to_leave.push((car, format!("removed this merge request from the merge train: it does not rebase onto the merge requests ahead of it ({e})")));
                                 continue;
                             }
+                            Err(e) => return Err(e.into()),
                         },
                         None => {
                             to_leave

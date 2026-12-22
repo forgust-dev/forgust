@@ -10,6 +10,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use std::collections::HashMap;
 
 use crate::services::stack::{StackBadge, StackView};
+use crate::services::stored_secrets::{self, Owner};
 use forgust_db::issues::{self as idb, Label};
 use forgust_db::merge_requests::{self as mrdb, ApprovalRule, MergeRequest, MrDiff, Note};
 use forgust_db::people::{Reviewer, UserBrief};
@@ -824,13 +825,8 @@ pub async fn create_hook(
     }
     let sealed = match req.secret.as_deref().filter(|s| !s.is_empty()) {
         Some(s) => {
-            let project = match pid {
-                Some(id) => Some(forgust_db::projects::find(&state.db, id).await?.ok_or(ApiError::NotFound)?),
-                None => None,
-            };
-            let owner =
-                project.as_ref().map_or(crate::services::stored_secrets::Owner::Group, crate::services::stored_secrets::Owner::Project);
-            Some(crate::services::stored_secrets::seal(&state, owner, s).await?)
+            let owner = pid.map_or(Owner::Group, Owner::Project);
+            Some(stored_secrets::seal(&state, owner, s).await?)
         }
         None => None,
     };

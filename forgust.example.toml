@@ -70,8 +70,9 @@ transit_key = "forgust"
 # the transit key (ecdsa-p256) that signs CI ID tokens; empty: a key of Forgust's own
 ci_signing_key = "forgust-ci"
 # the transit key (ed25519) that signs the commits Forgust makes (merges, squashes,
-# rebases, edits in the browser), shown as verified; empty: they are not signed. When
-# the secret storage can't sign, the merge or the edit fails and says so
+# edits in the browser), shown as verified; empty: they are not signed. Commits it
+# rebases are never signed: nobody checked who their authors are. When the secret
+# storage can't sign, the merge or the edit fails and says so
 commit_signing_key = ""
 # where CI jobs sign in (JWT auth) to read their `secrets:` and the variables that are
 # references, the role of those that name none, and the audience of their token. Any

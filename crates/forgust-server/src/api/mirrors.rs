@@ -14,6 +14,7 @@ use crate::auth::authz::ProjectAction;
 use crate::auth::{Principal, SignedIn};
 use crate::error::{ApiError, ApiResult};
 use crate::services::repo_mirrors::{self, MAX_PUSH_MIRRORS, MirrorUpdate};
+use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 
 #[derive(Serialize, ToSchema)]
@@ -105,7 +106,7 @@ pub async fn create(
     }
     let sealed = match req.token.trim() {
         "" => None,
-        t => Some(crate::services::stored_secrets::seal(&state, crate::services::stored_secrets::Owner::Project(&p), t).await?),
+        t => Some(stored_secrets::seal(&state, Owner::Project(p.id), t).await?),
     };
     let mirror_id = repo_mirrors::add(
         &state,
@@ -160,7 +161,7 @@ pub async fn update(
     let sealed = match req.token.as_deref().map(str::trim) {
         None => m.token_enc.clone(),
         Some("") => None,
-        Some(t) => Some(crate::services::stored_secrets::seal(&state, crate::services::stored_secrets::Owner::Project(&p), t).await?),
+        Some(t) => Some(stored_secrets::seal(&state, Owner::Project(p.id), t).await?),
     };
     let mut tx = state.db.begin().await?;
     mdb::update(&mut *tx, m.id, &change).await?;

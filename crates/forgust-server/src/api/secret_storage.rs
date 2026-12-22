@@ -11,7 +11,6 @@ use utoipa::ToSchema;
 
 use crate::auth::Admin;
 use crate::error::ApiResult;
-use crate::secret_storage::SecretStorage;
 use crate::state::AppState;
 
 #[derive(Serialize, ToSchema)]
@@ -86,22 +85,6 @@ pub struct SecretStorageRootKey {
     pub resealing: bool,
 }
 
-fn shown_address(address: &str) -> String {
-    let Ok(mut url) = url::Url::parse(address.trim()) else { return String::new() };
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url.set_query(None);
-    url.as_str().trim_end_matches('/').into()
-}
-
-/// Why the transit key `key` can't be used to sign.
-async fn signing_error(store: &SecretStorage, key: &str, kind: &str) -> Option<String> {
-    if key.is_empty() {
-        return None;
-    }
-    store.signing_key(key, kind).await.err().map(|e| e.to_string())
-}
-
 /// Whether the secret storage is set up and answers, and what it is used for. Asks it now.
 #[utoipa::path(get, path = "/api/v1/admin/secret_storage", responses((status = 200, body = SecretStorageStatus)), tag = "admin")]
 pub async fn status(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<SecretStorageStatus>> {
@@ -126,6 +109,11 @@ pub fn health(s: &SecretStorageStatus) -> Option<(&'static str, String)> {
     Some(("ok", format!("{}: signed in, its keys can be used · {on} of {} uses on", c.address, s.uses.len())))
 }
 
+/// A transit key that is set.
+fn named(key: &str) -> Option<&str> {
+    Some(key).filter(|k| !k.is_empty())
+}
+
 pub async fn examine(state: &AppState) -> ApiResult<SecretStorageStatus> {
     let Some(store) = state.secret_storage.as_deref() else {
         return Ok(SecretStorageStatus { connection: None, uses: Vec::new(), root_key: None, jobs_holding: 0, jobs_unrevoked: 0 });
@@ -147,23 +135,29 @@ pub async fn examine(state: &AppState) -> ApiResult<SecretStorageStatus> {
                 None => None,
             }
         };
-        tokio::join!(root, signing_error(store, &c.ci_signing_key, "ecdsa-p256"), signing_error(store, &c.commit_signing_key, "ed25519"))
+        let id_tokens = async {
+            named(&c.ci_signing_key)?;
+            store.ci_signing_versions().await.err().map(|e| e.to_string())
+        };
+        let commits = async {
+            named(&c.commit_signing_key)?;
+            store.commit_signing_versions().await.err().map(|e| e.to_string())
+        };
+        tokio::join!(root, id_tokens, commits)
     };
 
     use SecretStoragePurposeKind::*;
-    let purpose = |kind, uses: &str, error| {
-        let uses = uses.trim_matches('/');
-        SecretStoragePurpose { kind, on: !uses.is_empty(), uses: (!uses.is_empty()).then(|| uses.into()), error }
-    };
-    let mut root = purpose(RootKey, &c.transit_key, root);
+    let purpose =
+        |kind, uses: Option<&str>, error| SecretStoragePurpose { kind, on: uses.is_some(), uses: uses.map(str::to_string), error };
+    let mut root = purpose(RootKey, named(&c.transit_key), root);
     // named, but the key is still the local one
     root.on = key.is_some();
-    let mut jobs_read = purpose(JobSecrets, &c.ci_role, None);
+    let mut jobs_read = purpose(JobSecrets, c.default_job_role(), None);
     // without a default role, each secret of a workflow names its own
-    jobs_read.on = !c.ci_auth_mount.is_empty();
+    jobs_read.on = c.takes_id_tokens();
     Ok(SecretStorageStatus {
         connection: Some(SecretStorageConnection {
-            address: shown_address(&c.address),
+            address: c.address.trim().trim_end_matches('/').into(),
             namespace: c.namespace.clone(),
             auth: c.auth.clone(),
             error,
@@ -171,22 +165,14 @@ pub async fn examine(state: &AppState) -> ApiResult<SecretStorageStatus> {
         }),
         uses: vec![
             root,
-            purpose(IdTokens, &c.ci_signing_key, id_tokens),
-            purpose(Commits, &c.commit_signing_key, commits),
+            purpose(IdTokens, named(&c.ci_signing_key), id_tokens),
+            purpose(Commits, named(&c.commit_signing_key), commits),
             jobs_read,
-            purpose(AdminTokens, &c.admin_path, None),
-            purpose(ProjectTokens, &c.project_role, None),
+            purpose(AdminTokens, c.admin_folder(), None),
+            purpose(ProjectTokens, c.project_role(), None),
         ],
         root_key: key.map(|k| SecretStorageRootKey { version: k.version, since: k.since, loading: k.loading, resealing: k.resealing }),
         jobs_holding: jobs.held,
         jobs_unrevoked: jobs.unrevoked,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn an_address_shows_no_password() {
-        assert_eq!(super::shown_address("https://me:secret@bao.example.com:8200/?a=b"), "https://bao.example.com:8200");
-    }
 }

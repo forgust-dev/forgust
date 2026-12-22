@@ -1,4 +1,4 @@
-//! The commits Forgust makes (merges, squashes, rebases, edits in the browser),
+//! The commits Forgust makes (merges, squashes, edits in the browser; not those it rebases),
 //! signed as SSH signatures by an ed25519 key that stays in the secret storage (ADR-0033).
 
 use std::sync::Arc;
@@ -31,7 +31,7 @@ pub struct Signer {
 impl Signer {
     /// Checks that the key is there; None when commits are not signed.
     pub async fn new(db: &sqlx::PgPool, store: Option<&Arc<SecretStorage>>) -> anyhow::Result<Option<Signer>> {
-        let Some(store) = store.filter(|b| !b.config().commit_signing_key.is_empty()) else { return Ok(None) };
+        let Some(store) = store.filter(|s| !s.config().commit_signing_key.is_empty()) else { return Ok(None) };
         let signer = Signer { db: db.clone(), store: store.clone(), key: Default::default() };
         signer.key().await.with_context(|| {
             format!(
@@ -50,7 +50,7 @@ impl Signer {
         {
             return Ok(key.clone());
         }
-        let versions = self.store.signing_key(&self.store.config().commit_signing_key, "ed25519").await?;
+        let versions = self.store.commit_signing_versions().await?;
         let newest = versions.last().context("the key has no version")?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(&newest.public_key).context("the secret storage's public key")?;
         let bytes: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("the secret storage's public key is not 32 bytes"))?;

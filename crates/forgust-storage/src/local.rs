@@ -475,10 +475,7 @@ impl LocalStorage {
         if !is_valid_oid(&oid) {
             return Err(StorageError::Git(format!("commit-tree returned {oid:?}")));
         }
-        match self.signer.get() {
-            Some(signer) => self.signed(repo, oid, signer.as_ref()).await,
-            None => Ok(oid),
-        }
+        Ok(oid)
     }
 
     async fn commit_meta(&self, repo: i64, commit: &str) -> Result<CommitMeta> {
@@ -1440,7 +1437,11 @@ impl Storage for LocalStorage {
         author: &Identity,
         committer: &Identity,
     ) -> Result<String> {
-        self.commit_tree_dated(repo, tree, parents, message, author, None, committer).await
+        let oid = self.commit_tree_dated(repo, tree, parents, message, author, None, committer).await?;
+        match self.signer.get() {
+            Some(signer) => self.signed(repo, oid, signer.as_ref()).await,
+            None => Ok(oid),
+        }
     }
 
     async fn tag_object(&self, repo: i64, name: &str, target: &str, message: &str, tagger: &Identity) -> Result<String> {
@@ -1782,13 +1783,12 @@ impl Storage for LocalStorage {
         if commits.is_empty() {
             return self.resolve(repo, onto).await?.ok_or_else(|| StorageError::RevisionNotFound(onto.into()));
         }
-        // `git replay` can't sign what it makes
-        if self.signer.get().is_none()
-            && let Some(new) = self.replay(repo, onto, upstream, tip, &commits, committer).await?
-        {
+        // Never signed: the authors are whoever the pushed commits name, which nobody
+        // checked, and a signature would show them as verified.
+        if let Some(new) = self.replay(repo, onto, upstream, tip, &commits, committer).await? {
             return Ok(new);
         }
-        // commit by commit: it signs, and on conflicts reports the paths
+        // commit by commit: on conflicts it reports the paths
         let mut current = self.resolve(repo, onto).await?.ok_or_else(|| StorageError::RevisionNotFound(onto.into()))?;
         for commit in commits {
             let meta = self.commit_meta(repo, &commit).await?;

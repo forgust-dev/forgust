@@ -108,7 +108,7 @@ pub async fn commit_signature(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let full = state.storage.resolve(p.id, &sha).await?.ok_or(ApiError::NotFound)?;
     let raw = state.storage.raw_commits(p.id, None, &[full]).await?.into_iter().next().ok_or(ApiError::NotFound)?;
-    signatures::verify(&state, &raw.1).await.map(Json).ok_or(ApiError::NotFound)
+    signatures::verify(&state, &signatures::ForgustKeys::load(&state).await, &raw.1).await.map(Json).ok_or(ApiError::NotFound)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -131,9 +131,10 @@ pub async fn signatures(
         return Err(ApiError::bad("at most 100 commits at a time"));
     }
     let shas: Vec<String> = q.shas.into_iter().filter(|s| s.len() >= 40 && s.bytes().all(|b| b.is_ascii_hexdigit())).collect();
+    let ours = signatures::ForgustKeys::load(&state).await;
     let mut out = BTreeMap::new();
     for (sha, raw) in state.storage.raw_commits(p.id, None, &shas).await? {
-        if let Some(v) = signatures::verify(&state, &raw).await {
+        if let Some(v) = signatures::verify(&state, &ours, &raw).await {
             out.insert(sha, v);
         }
     }

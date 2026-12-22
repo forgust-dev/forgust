@@ -67,7 +67,7 @@ pub async fn list(e: impl PgExecutor<'_>, project_id: Option<i64>, group_id: Opt
 pub struct VariableInput<'a> {
     pub key: &'a str,
     pub value_enc: &'a str,
-    /// `value` or `secret_storage`.
+    /// `value` or `reference`.
     pub source: &'a str,
     pub variable_type: &'a str,
     pub protected: bool,

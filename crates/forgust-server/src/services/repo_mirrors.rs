@@ -20,6 +20,7 @@ use crate::auth::Principal;
 use crate::auth::authz::{ProjectAction, require_project};
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::{JobRequest, PostReceive, RefUpdate};
+use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 
 /// Push mirrors a project may have.
@@ -74,9 +75,7 @@ pub async fn checked(state: &AppState, raw: &str) -> Result<url::Url, String> {
 async fn remote(state: &AppState, p: &Project, m: &Mirror) -> Result<(url::Url, Vec<(String, String)>), String> {
     let mut auth = Vec::new();
     if let Some(sealed) = &m.token_enc {
-        let token = crate::services::stored_secrets::open(state, crate::services::stored_secrets::Owner::Project(p), sealed)
-            .await
-            .map_err(|e| format!("token: {e:#}"))?;
+        let token = stored_secrets::open(state, Owner::Project(p.id), sealed).await.map_err(|e| format!("token: {e:#}"))?;
         auth.push(crate::import::client::basic_auth(if m.username.is_empty() { "oauth2" } else { &m.username }, &token));
     }
     crate::import::client::git_remote(&m.url, state.cfg.features.imports_allow_local, auth).await.map_err(|e| e.to_string())

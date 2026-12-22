@@ -36,6 +36,7 @@ use crate::ci::variables::Var;
 use crate::config::AiReviewConfig;
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
+use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 
 pub const SOURCE: &str = "ai_review";
@@ -113,9 +114,8 @@ pub async fn secrets(state: &AppState) -> anyhow::Result<(Option<String>, BTreeM
     let options = match &i.secret_options_enc {
         Some(sealed) => {
             let stored: BTreeMap<String, String> = state.secrets.decrypt_json(sealed)?;
-            let read = stored.into_iter().map(|(k, v)| async move {
-                anyhow::Ok((k, crate::services::stored_secrets::resolve(state, crate::services::stored_secrets::Owner::Instance, v).await?))
-            });
+            let read =
+                stored.into_iter().map(|(k, v)| async move { anyhow::Ok((k, stored_secrets::resolve(state, Owner::Instance, v).await?)) });
             futures::future::try_join_all(read).await?.into_iter().collect()
         }
         None => state.cfg.ai_review.secret_options.clone(),
@@ -130,7 +130,7 @@ pub async fn api_key(state: &AppState) -> anyhow::Result<Option<String>> {
 
 async fn key_of(state: &AppState, i: &forgust_db::ai_review::Instance) -> anyhow::Result<Option<String>> {
     let key = match &i.api_key_enc {
-        Some(sealed) => Some(crate::services::stored_secrets::open(state, crate::services::stored_secrets::Owner::Instance, sealed).await?),
+        Some(sealed) => Some(stored_secrets::open(state, Owner::Instance, sealed).await?),
         None => state.cfg.ai_review.api_key.clone(),
     };
     Ok(key.filter(|k| !k.is_empty()))
@@ -458,7 +458,7 @@ pub async fn job_variables(state: &AppState, project: &Project, pipeline_id: i64
         public("AI_REVIEW_MAX_COMMENTS", cfg.max_comments.to_string()),
     ]);
     // the reviewer's options: passed on, not read; never over what is set above
-    let (key, secret_options) = secrets(state).await.map_err(crate::services::stored_secrets::problem)?;
+    let (key, secret_options) = secrets(state).await.map_err(stored_secrets::problem)?;
     for (k, value) in cfg.options.iter().filter(|(k, _)| option_name_ok(k)) {
         v.push(public(&format!("AI_REVIEW_{k}"), value.clone()));
     }

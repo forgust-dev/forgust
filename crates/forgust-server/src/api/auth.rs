@@ -52,12 +52,11 @@ pub struct SecretStorageUse {
 
 impl SecretStorageUse {
     fn of(state: &AppState) -> Self {
-        let set =
-            |s: fn(&crate::config::SecretStorageConfig) -> &str| state.secret_storage.as_ref().is_some_and(|b| !s(b.config()).is_empty());
+        let cfg = state.secret_storage.as_ref().map(|s| s.config());
         SecretStorageUse {
             variables: crate::ci::secrets::variables_can_refer(state),
-            admin: set(|c| c.admin_path.trim_matches('/')),
-            projects: set(|c| &c.project_role),
+            admin: cfg.is_some_and(|c| c.admin_folder().is_some()),
+            projects: cfg.is_some_and(|c| c.project_role().is_some()),
         }
     }
 }

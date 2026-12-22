@@ -9,8 +9,6 @@ pub async fn add(e: impl PgExecutor<'_>, fingerprint: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn is_ours(e: impl PgExecutor<'_>, fingerprint: &str) -> Result<bool> {
-    sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM commit_signing_keys WHERE fingerprint = $1) AS "ours!""#, fingerprint)
-        .fetch_one(e)
-        .await
+pub async fn all(e: impl PgExecutor<'_>) -> Result<Vec<String>> {
+    sqlx::query_scalar!("SELECT fingerprint FROM commit_signing_keys").fetch_all(e).await
 }

@@ -1601,6 +1601,8 @@ impl Reader {
                     self.err(v.pos, &at, "can't be empty");
                 } else if s.contains("${{") {
                     self.err(v.pos, &at, "is written as it is: `${{ }}` is not read here");
+                } else if key == "path" && s.contains('#') {
+                    self.err(v.pos, &at, "has no `#`: name the field in `field:`");
                 } else {
                     return Some(s.trim().to_owned());
                 }

@@ -1,6 +1,6 @@
 //! Against real backing services (compose.dev.yml): S3 for the blob store
-//! (maxio), SMTP for email (mailpit) and the secret storage. Each test skips when its service is
-//! not reachable, except in CI (`CI` set), where that is a failure.
+//! (maxio), SMTP for email (mailpit) and the secret storage (OpenBao). Each test
+//! skips when its service is not reachable, except in CI (`CI` set), where that is a failure.
 //!
 //! | Variable | Default |
 //! | --- | --- |
@@ -280,7 +280,7 @@ async fn secret_key_in_secret_storage(pool: sqlx::PgPool) {
         sqlx::query_scalar::<_, String>("SELECT value_enc FROM ci_variables WHERE key = 'TOKEN'").fetch_one(&pool).await.unwrap()
     };
 
-    // The secret storage is there, the key not in it yet
+    // the secret storage is there, the key not in it yet
     let first = TestServer::start_with(pool.clone(), |c| {
         bao.config(c);
         c.security.secret_key = local.clone();
@@ -683,11 +683,11 @@ async fn commits_signed_by_secret_storage(pool: sqlx::PgPool) {
                 "actions": [{ "action": "create", "file_path": path, "content": "x\n" }] })
     };
     owner.ok_post(&format!("{base}/repository/commits"), edit("c.txt")).await;
-    // rebased commit by commit, then merged
+    // a squash is Forgust's
     owner.ok_post(&format!("{base}/merge_requests"), json!({ "source_branch": "topic", "title": "Topic" })).await;
     let mr = format!("{base}/merge_requests/1");
     let head = owner.ok_get(&format!("{mr}/merge_status")).await["head_sha"].clone();
-    owner.ok_post(&format!("{mr}/merge"), json!({ "method": "rebase", "sha": head })).await;
+    owner.ok_post(&format!("{mr}/merge"), json!({ "method": "squash", "sha": head, "message": "two\n\nbody" })).await;
 
     let url = srv.http_url("alice", "alice/app");
     must(git(&work, &["fetch", "-q", &url, "main"]).await);
@@ -703,14 +703,30 @@ async fn commits_signed_by_secret_storage(pool: sqlx::PgPool) {
         assert_eq!((&v["verification_status"], &v["by_forgust"], &v["signer"]), (&json!("verified"), &json!(true), &Value::Null), "{v}");
     }
 
-    // The secret storage can't sign: no commit, and why
+    // a rebase signs nothing: the commit names an author nobody checked
+    must(git(&work, &["checkout", "-q", "-B", "forged", "FETCH_HEAD~1"]).await);
+    std::fs::write(work.join("e.txt"), "e\n").unwrap();
+    must(git(&work, &["add", "-A"]).await);
+    must(git(&work, &["commit", "-q", "--author=Root <root@example.com>", "-m", "forged"]).await);
+    must(git(&work, &["push", "-q", &url, "forged"]).await);
+    owner.ok_post(&format!("{base}/merge_requests"), json!({ "source_branch": "forged", "title": "Forged" })).await;
+    let mr = format!("{base}/merge_requests/2");
+    let head = owner.ok_get(&format!("{mr}/merge_status")).await["head_sha"].clone();
+    owner.ok_post(&format!("{mr}/merge"), json!({ "method": "rebase", "sha": head })).await;
+    must(git(&work, &["fetch", "-q", &url, "main"]).await);
+    let rebased = must(git(&work, &["rev-parse", "FETCH_HEAD"]).await).trim().to_string();
+    assert_ne!(json!(rebased), head);
+    assert_eq!(must(git(&work, &["log", "-1", "--format=%ae", "FETCH_HEAD"]).await).trim(), "root@example.com");
+    assert_eq!(owner.get(&format!("{base}/repository/commits/{rebased}/signature")).await.0, 404, "a forged author shown as verified");
+
+    // the secret storage can't sign: no commit, and why
     let policy = format!(r#"path "transit-{id}/keys/*" {{ capabilities = ["read"] }}"#);
     bao.call("POST", &format!("sys/policies/acl/forgust-{id}"), json!({ "policy": policy })).await;
     let (status, why) = owner.post(&format!("{base}/repository/commits"), edit("d.txt")).await;
     assert_eq!(status, 503, "{why}");
     assert!(why.to_string().contains("could not be signed"), "{why}");
     must(git(&work, &["fetch", "-q", &url, "main"]).await);
-    assert_eq!(must(git(&work, &["rev-parse", "FETCH_HEAD"]).await).trim(), shas[0]);
+    assert_eq!(must(git(&work, &["rev-parse", "FETCH_HEAD"]).await).trim(), rebased);
 }
 
 /// A database account made for a job works while it runs, is renewed, and is
@@ -750,6 +766,17 @@ async fn temporary_credentials_end_with_the_job(pool: sqlx::PgPool) {
     forgust_server::ci::leases::sweep(&srv.state).await.unwrap();
     let left: f64 = sqlx::query_scalar(ends).fetch_one(db).await.unwrap();
     assert!((50.0..=60.0).contains(&left), "{left}");
+
+    // one that can't be renewed any more is given up alone
+    sqlx::query("UPDATE ci_job_leases SET leases = array_append(leases, 'gone/creds/x/1'), renew_at = now(), ends_at = now() + interval '5 seconds'")
+        .execute(db)
+        .await
+        .unwrap();
+    forgust_server::ci::leases::sweep(&srv.state).await.unwrap();
+    let left: f64 = sqlx::query_scalar(ends).fetch_one(db).await.unwrap();
+    assert!((50.0..=60.0).contains(&left), "{left}");
+    let kept: Vec<String> = sqlx::query_scalar("SELECT unnest(leases) FROM ci_job_leases").fetch_all(db).await.unwrap();
+    assert!(kept.len() == 1 && kept[0].starts_with(&format!("database-{id}/")), "{kept:?}");
 
     let exists = || async {
         sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)").bind(&user).fetch_one(db).await.unwrap()
@@ -844,6 +871,9 @@ async fn stored_tokens_from_secret_storage(pool: sqlx::PgPool) {
     assert_eq!(admin.post(rules, rule("admin/registry#nope")).await.0, 400);
     admin.ok_post(rules, rule("admin/registry#password")).await;
     let sealed: String = sqlx::query_scalar("SELECT password_enc FROM renovate_host_rules").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(open(&srv.state, Owner::Instance, &sealed).await.unwrap(), "for-every-project");
+    // Forgust's own session revoked: it signs in again
+    bao.call("POST", &format!("sys/leases/revoke-prefix/auth/approle-{id}/login"), json!({})).await;
     assert_eq!(open(&srv.state, Owner::Instance, &sealed).await.unwrap(), "for-every-project");
 
     // a project's: its own only, and what is sent is signed with it

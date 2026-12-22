@@ -56,10 +56,12 @@ pub async fn due(e: impl PgExecutor<'_>, max: i64) -> Result<Vec<JobLease>> {
     .await
 }
 
-pub async fn renewed(e: impl PgExecutor<'_>, id: i64, renew_secs: f64, lasts_secs: f64) -> Result<()> {
+pub async fn renewed(e: impl PgExecutor<'_>, id: i64, leases: &[String], renew_secs: f64, lasts_secs: f64) -> Result<()> {
     sqlx::query!(
-        "UPDATE ci_job_leases SET renew_at = now() + make_interval(secs => $2), ends_at = now() + make_interval(secs => $3) WHERE id = $1",
+        "UPDATE ci_job_leases SET leases = $2, renew_at = now() + make_interval(secs => $3), ends_at = now() + make_interval(secs => $4)
+         WHERE id = $1",
         id,
+        leases,
         renew_secs,
         lasts_secs
     )

@@ -102,7 +102,7 @@ pub struct Signer {
 
 /// The secret storage, when it signs.
 fn remote_signer(store: Option<&SecretStorage>) -> Option<&SecretStorage> {
-    store.filter(|b| !b.config().ci_signing_key.is_empty())
+    store.filter(|s| !s.config().ci_signing_key.is_empty())
 }
 
 impl Signer {
@@ -131,13 +131,13 @@ impl Signer {
         {
             return Ok(keys.clone());
         }
-        let read = match store.signing_key(&store.config().ci_signing_key, "ecdsa-p256").await {
+        let read = match store.ci_signing_versions().await {
             Ok(v) => v.into_iter().map(Remote::of).collect::<anyhow::Result<Vec<_>>>(),
             Err(e) => Err(e.into()),
         };
         let keys = match (read, held.as_ref()) {
             (Ok(keys), _) => Arc::new(keys),
-            // The secret storage is away: what it published still checks the tokens out there
+            // the secret storage is away: what it published still checks the tokens out there
             (Err(e), Some((_, keys))) => {
                 tracing::warn!(error = format!("{e:#}"), "the secret storage's signing key not read again");
                 keys.clone()

@@ -48,7 +48,7 @@ fn create_local_key(cfg: &Config) -> anyhow::Result<String> {
 
 /// The secret storage, when it wraps the keys.
 fn wrapper(store: Option<&SecretStorage>) -> Option<&SecretStorage> {
-    store.filter(|b| !b.config().transit_key.is_empty())
+    store.filter(|s| !s.config().transit_key.is_empty())
 }
 
 /// What seals secrets: the keys the secret storage wraps when there are, else the local one

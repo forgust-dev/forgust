@@ -1299,6 +1299,7 @@ jobs:
     assert!(refused("{ A: { field: x } }").contains("add `path:`"));
     assert!(refused("{ A: { path: secret/x } }").contains("add `field:`"));
     assert!(refused("{ A: { path: 'secret/${{ ref }}', field: x } }").contains("not read here"));
+    assert!(refused("{ A: { path: 'secret/x#y', field: x } }").contains("no `#`"));
     assert!(refused("{ 1A: { path: secret/x, field: x } }").contains("a variable name"));
     assert!(refused("{ GITHUB_TOKEN: { path: secret/x, field: x } }").contains("job token"));
     assert!(refused("{ A: { path: secret/x, field: x, engine: kv } }").contains("engine"));

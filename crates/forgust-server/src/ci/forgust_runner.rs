@@ -203,6 +203,12 @@ const LOOK_EVERY_TICKS: u32 = 10;
 /// on: preparing one may wait for the secret storage.
 const DISPATCH_FOR: Duration = Duration::from_secs(2);
 
+/// When an offer made at `at` counts as made, once nothing the runner said
+/// between `began` and `now` was read.
+fn unread_since(at: Instant, began: Instant, now: Instant) -> Instant {
+    at + (now - at.max(began))
+}
+
 /// A job sent to the runner, not accepted yet.
 struct Offered {
     at: Instant,
@@ -291,8 +297,13 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
             if let Err(e) = s.dispatch(&mut socket).await {
                 break e;
             }
-            // what the runner said meanwhile is still unread: it was not silent
-            heard += began.elapsed();
+            // what the runner said meanwhile is still unread: it was not silent,
+            // and may have accepted what it was sent
+            let now = Instant::now();
+            heard += now - began;
+            for o in s.offered.values_mut() {
+                o.at = unread_since(o.at, began, now);
+            }
         }
         tokio::select! {
             out = rx.recv() => match out {
@@ -886,6 +897,16 @@ async fn started(state: &AppState, build: &Build) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offer_does_not_age_while_its_answer_waits_unread() {
+        use std::time::{Duration, Instant};
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        // made 3 seconds before, and 1 second into a dispatch of 12
+        assert_eq!(super::unread_since(at(0), at(3), at(15)), at(12));
+        assert_eq!(super::unread_since(at(4), at(3), at(15)), at(15));
+    }
 
     #[test]
     fn free_slots_are_counted_by_what_jobs_need() {

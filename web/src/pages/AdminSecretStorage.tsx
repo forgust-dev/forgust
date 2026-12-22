@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CircleCheck, CircleSlash, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
-import { api, timeAgo, type S } from "../api/client";
-import { Q, Section, StateBadge } from "../components/ui";
+import { api, plural, timeAgo, type S } from "../api/client";
+import { Empty, Q, Section, StateBadge } from "../components/ui";
 import { SettingsPage } from "./AdminSettings";
 
 // What the secret storage is used for and whether it answers. Nothing is set here: the server needs it
@@ -25,7 +25,7 @@ export function SecretStorageAdmin() {
     <SettingsPage
       sub={
         <>
-          Keeps keys and secrets outside Forgust, in OpenBao or HashiCorp Vault. It is set up in the config file&apos;s <code>[secret_storage]</code>, then a restart.{" "}
+          Keeps keys and secrets outside Forgust, in OpenBao or HashiCorp Vault. Set it up in the config file&apos;s <code>[secret_storage]</code>, then restart Forgust.{" "}
           <a href={DOCS} target="_blank" rel="noreferrer">
             How to set it up
           </a>
@@ -37,12 +37,12 @@ export function SecretStorageAdmin() {
           s.connection ? (
             <Status s={s} c={s.connection} checking={q.isFetching} again={() => void q.refetch()} />
           ) : (
-            <div className="empty">
+            <Empty>
               <h2>No secret storage is set up</h2>
               <p>
                 Secrets are encrypted with the key of this server. To keep that key in OpenBao or HashiCorp Vault, add <code>[secret_storage]</code> to the config file.
               </p>
-            </div>
+            </Empty>
           )
         }
       </Q>
@@ -180,16 +180,16 @@ function Status({ s, c, checking, again }: { s: S["SecretStorageStatus"]; c: S["
         </Section>
       )}
 
-      <Section id="credentials" title="Temporary credentials" description="Accounts it makes for one job, revoked when it ends.">
+      <Section id="credentials" title="Temporary credentials" description="Accounts the secret storage makes for one job, revoked when the job ends.">
         <div className="stack">
           <dl className="facts-bar">
             <div>
               <dt>Held by running jobs</dt>
-              <dd>{s.jobs_holding === 1 ? "1 job" : `${s.jobs_holding} jobs`}</dd>
+              <dd>{plural(s.jobs_holding, "job")}</dd>
             </div>
             <div>
               <dt>Not revoked yet</dt>
-              <dd>{s.jobs_unrevoked === 1 ? "1 ended job" : `${s.jobs_unrevoked} ended jobs`}</dd>
+              <dd>{plural(s.jobs_unrevoked, "ended job")}</dd>
             </div>
           </dl>
           {s.jobs_unrevoked > 0 && <div className="alert warn">Forgust tries again every minute; they end by themselves otherwise. The server&apos;s log says why.</div>}

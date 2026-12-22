@@ -1,7 +1,7 @@
 //! The secret storage, OpenBao or HashiCorp Vault, whose API is the same
-//! (`[secret_storage]`, optional, ADR-0033): a small
-//! client for what Forgust asks of it. Signing in, transit (wrapping data keys,
-//! signing CI ID tokens) and reading KV secrets, as Forgust or as a CI job.
+//! (`[secret_storage]`, optional, ADR-0033): a small client for what Forgust asks
+//! of it. Signing in, transit (wrapping data keys, signing CI ID tokens and
+//! commits) and reading secrets, as Forgust, a project or a CI job.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -109,6 +109,16 @@ pub struct SecretStorage {
     cfg: SecretStorageConfig,
     api: Api,
     token: Mutex<Option<Token>>,
+    /// Mounts seen, without their `/`s.
+    mounts: std::sync::Mutex<BTreeMap<String, (Kind, Instant)>>,
+}
+
+/// A job's session, renewed.
+pub struct Renewed {
+    pub lasts: Duration,
+    pub renew_in: Duration,
+    /// The leases that can still be renewed.
+    pub leases: Vec<String>,
 }
 
 /// What a path holds, and the lease of what was made for this reading
@@ -186,7 +196,7 @@ impl Api {
         };
         let resp = req.send().await.map_err(unreachable)?;
         let status = resp.status();
-        let bytes = resp.bytes().await.map_err(unreachable)?;
+        let bytes = crate::services::webhooks::read_capped(resp, MAX_ANSWER).await.map_err(SecretStorageError::Unreachable)?;
         if status.is_success() {
             if bytes.is_empty() {
                 return Ok(Value::Null);
@@ -210,6 +220,16 @@ impl Api {
     }
 }
 
+/// The longest answer read.
+const MAX_ANSWER: usize = 4 << 20;
+
+/// How long Forgust waits after it could not renew its token, or sign in again,
+/// before it tries once more: meanwhile the one it has still does.
+const RENEWAL_WAITS: Duration = Duration::from_secs(30);
+
+/// How long the kind of a mount is remembered.
+const MOUNT_FRESH: Duration = Duration::from_secs(300);
+
 /// When to renew what lasts this long.
 fn renewal(lasts: Duration) -> Duration {
     lasts / 2
@@ -223,9 +243,13 @@ impl SecretStorage {
         }
         let url = url::Url::parse(cfg.address.trim()).context("secret_storage.address")?;
         anyhow::ensure!(matches!(url.scheme(), "http" | "https"), "secret_storage.address: an http or https URL");
+        anyhow::ensure!(
+            url.username().is_empty() && url.password().is_none(),
+            "secret_storage.address: without a user or a password (it is shown to administrators and in the log)"
+        );
         let http = crate::tls::http_client().timeout(Duration::from_secs(cfg.timeout_secs.max(1))).build()?;
         let api = Api { base: format!("{}/v1", url.as_str().trim_end_matches('/')), namespace: cfg.namespace.clone(), http };
-        let store = SecretStorage { cfg: cfg.clone(), api, token: Mutex::new(None) };
+        let store = SecretStorage { cfg: cfg.clone(), api, token: Mutex::new(None), mounts: Default::default() };
         store.keep_signed_in().await.with_context(|| format!("signing in to the secret storage at {}", cfg.address))?;
         if cfg.auth == "token" {
             tracing::warn!("secret_storage.auth is `token`: for development only, use approle");
@@ -289,10 +313,16 @@ impl SecretStorage {
                 Ok(value)
             }
             // the one it has may still do
-            Err(e) => match held.as_ref() {
-                Some(t) if refused.is_none() && t.until.is_some_and(|(_, end)| Instant::now() < end) => Ok(t.value.clone()),
-                _ => Err(e),
-            },
+            Err(e) => {
+                let now = Instant::now();
+                match held.as_mut().and_then(|t| Some((t.until.as_mut()?, &t.value))) {
+                    Some(((renew, end), value)) if refused.is_none() && now < *end => {
+                        *renew = (now + RENEWAL_WAITS).min(*end);
+                        Ok(value.clone())
+                    }
+                    _ => Err(e),
+                }
+            }
         }
     }
 
@@ -341,8 +371,27 @@ impl SecretStorage {
         v["data"]["plaintext"].as_str().map(str::to_string).ok_or_else(|| SecretStorageError::Other("transit gave no plaintext".into()))
     }
 
+    /// The versions of the key that signs CI ID tokens, oldest first.
+    pub async fn ci_signing_versions(&self) -> StoreResult<Vec<SigningVersion>> {
+        self.signing_key(&self.cfg.ci_signing_key, "ecdsa-p256").await
+    }
+
+    /// The versions of the key that signs commits, oldest first.
+    pub async fn commit_signing_versions(&self) -> StoreResult<Vec<SigningVersion>> {
+        self.signing_key(&self.cfg.commit_signing_key, "ed25519").await
+    }
+
+    /// `reading`, given up once it took too long overall: someone waits for it.
+    pub async fn in_time<T, E: From<SecretStorageError>>(&self, reading: impl Future<Output = Result<T, E>>) -> Result<T, E> {
+        let limit = Duration::from_secs(self.cfg.timeout_secs.max(1) * 2);
+        match tokio::time::timeout(limit, reading).await {
+            Ok(r) => r,
+            Err(_) => Err(SecretStorageError::Unreachable("no answer in time".into()).into()),
+        }
+    }
+
     /// The versions of the transit key `key`, which must be of type `needed`, oldest first.
-    pub async fn signing_key(&self, key: &str, needed: &str) -> StoreResult<Vec<SigningVersion>> {
+    async fn signing_key(&self, key: &str, needed: &str) -> StoreResult<Vec<SigningVersion>> {
         let v = self.call(Method::GET, &self.transit("keys", key), None).await?;
         let kind = v["data"]["type"].as_str().unwrap_or_default();
         if kind != needed {
@@ -390,6 +439,18 @@ impl SecretStorage {
     /// Where the API reads `path`, and which kind of mount it is in: version 2
     /// of KV puts `data/` after the mount.
     async fn locate(&self, path: &str, token: &str) -> StoreResult<(String, Kind)> {
+        let at = |mount: &str, rest: &str, kind: Kind| {
+            (format!("{}/{}{}", encode(mount), if kind == Kind::Kv2 { "data/" } else { "" }, encode(rest)), kind)
+        };
+        {
+            // no mount is inside another: at most one fits
+            let mut mounts = self.mounts.lock().unwrap_or_else(|e| e.into_inner());
+            mounts.retain(|_, (_, seen)| seen.elapsed() < MOUNT_FRESH);
+            let known = mounts.iter().find_map(|(m, (kind, _))| Some(at(m, path.strip_prefix(m.as_str())?.strip_prefix('/')?, *kind)));
+            if let Some(known) = known {
+                return Ok(known);
+            }
+        }
         let v = self.api.send(Method::GET, &format!("sys/internal/ui/mounts/{}", encode(path)), None, Some(token)).await?;
         let d = &v["data"];
         let mount = d["path"].as_str().unwrap_or_default().trim_matches('/');
@@ -400,7 +461,8 @@ impl SecretStorage {
             ("kv" | "generic", _) => Kind::Kv1,
             _ => Kind::Other,
         };
-        Ok((format!("{}/{}{}", encode(mount), if engine == Kind::Kv2 { "data/" } else { "" }, encode(rest)), engine))
+        self.mounts.lock().unwrap_or_else(|e| e.into_inner()).insert(mount.into(), (engine, Instant::now()));
+        Ok(at(mount, rest, engine))
     }
 
     /// What is at `path`; `stored`: only in KV, where reading makes nothing.
@@ -413,6 +475,8 @@ impl SecretStorage {
         }
         let mut v = match self.api.send(Method::GET, &at, None, Some(token)).await {
             Err(SecretStorageError::Refused(404, _)) => {
+                // or its mount was replaced by another kind: looked up again next time
+                self.mounts.lock().unwrap_or_else(|e| e.into_inner()).retain(|m, _| !path.starts_with(&format!("{m}/")));
                 return Err(SecretStorageError::Other(format!("the secret storage has no secret at `{path}`")));
             }
             v => v?,
@@ -439,7 +503,15 @@ impl SecretStorage {
     /// A secret Forgust itself may read (its configuration's).
     pub async fn read(&self, r: &SecretRef) -> StoreResult<String> {
         let token = self.token(None).await?;
-        Self::field(&self.secret(&r.path, &token, true).await?.fields, r)
+        let secret = match self.secret(&r.path, &token, true).await {
+            // as `call` does: the token may have been revoked
+            Err(SecretStorageError::Refused(403, _)) if self.cfg.auth != "token" => {
+                let token = self.token(Some(&token)).await?;
+                self.secret(&r.path, &token, true).await?
+            }
+            s => s?,
+        };
+        Self::field(&secret.fields, r)
     }
 
     async fn sign_in_with(&self, role: &str, jwt: &str) -> StoreResult<JobSession> {
@@ -453,8 +525,8 @@ impl SecretStorage {
     }
 
     /// A stored secret as a project: signed in with a token that says which.
-    pub async fn read_as_project(&self, jwt: &str, r: &SecretRef) -> StoreResult<String> {
-        let session = self.sign_in_with(&self.cfg.project_role, jwt).await?;
+    pub async fn read_as_project(&self, role: &str, jwt: &str, r: &SecretRef) -> StoreResult<String> {
+        let session = self.sign_in_with(role, jwt).await?;
         Self::field(&self.secret(&r.path, session.token(), true).await?.fields, r)
     }
 
@@ -486,17 +558,30 @@ impl SecretStorage {
         Ok((values, leased.then_some(session)))
     }
 
-    /// Renews a job's session and what it was lent: (how long the session
-    /// lasts, when to renew again).
-    pub async fn renew_job(&self, token: &str, leases: &[String]) -> StoreResult<(Duration, Duration)> {
+    /// Renews a job's session and what it was lent. A lease that is refused (it
+    /// reached its longest life) is given up; the others and the session go on.
+    pub async fn renew_job(&self, token: &str, leases: Vec<String>) -> StoreResult<Renewed> {
         let v = self.api.send(Method::POST, "auth/token/renew-self", Some(&json!({})), Some(token)).await?;
         let secs = |v: &Value| Duration::from_secs(v["lease_duration"].as_u64().unwrap_or(0));
         let lasts = secs(&v["auth"]);
-        let renew = leases.iter().map(|id| async move {
-            self.api.send(Method::POST, "sys/leases/renew", Some(&json!({ "lease_id": id })), Some(token)).await.map(|v| secs(&v))
+        let renew = leases.into_iter().map(|id| async move {
+            let r = self.api.send(Method::POST, "sys/leases/renew", Some(&json!({ "lease_id": id })), Some(token)).await;
+            (id, r.map(|v| secs(&v)))
         });
-        let shortest = futures::future::try_join_all(renew).await?.into_iter().fold(lasts, Duration::min);
-        Ok((lasts, renewal(shortest)))
+        let mut out = Renewed { lasts, renew_in: renewal(lasts), leases: Vec::new() };
+        for (id, renewed) in futures::future::join_all(renew).await {
+            match renewed {
+                Ok(lasts) => out.renew_in = out.renew_in.min(renewal(lasts)),
+                Err(SecretStorageError::Refused(400..=499, why)) => {
+                    tracing::warn!(why, "a job's temporary credentials can't be renewed any more: they end before it");
+                    continue;
+                }
+                // it didn't answer: at the next turn
+                Err(_) => out.renew_in = Duration::ZERO,
+            }
+            out.leases.push(id);
+        }
+        Ok(out)
     }
 
     /// Ends a job's session, and what it was lent; fine when it ended already.

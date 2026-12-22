@@ -42,8 +42,8 @@ async fn tend(state: &AppState, store: Option<&SecretStorage>, lease: forgust_db
     let Some(store) = store else { anyhow::bail!("this server has no [secret_storage]") };
     let token = state.secrets.decrypt_str(&lease.token_enc)?;
     if lease.held {
-        let (lasts, renew) = store.renew_job(&token, &lease.leases).await?;
-        forgust_db::ci_job_leases::renewed(&state.db, lease.id, renew.as_secs_f64(), lasts.as_secs_f64()).await?;
+        let r = store.renew_job(&token, lease.leases).await?;
+        forgust_db::ci_job_leases::renewed(&state.db, lease.id, &r.leases, r.renew_in.as_secs_f64(), r.lasts.as_secs_f64()).await?;
     } else {
         store.revoke_job(&token).await?;
         forgust_db::ci_job_leases::delete(&state.db, lease.id).await?;
