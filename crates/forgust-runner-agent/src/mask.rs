@@ -6,7 +6,42 @@ pub const MASKED: &[u8] = b"[MASKED]";
 /// The values to mask, longest first, so a secret containing another is
 /// masked whole.
 #[derive(Debug, Clone, Default)]
-pub struct Secrets(Vec<Vec<u8>>);
+pub struct Secrets {
+    values: Vec<Vec<u8>>,
+    starts: Starts,
+}
+
+/// The two bytes secrets start with, a bit for each pair: nearly all of a
+/// log is passed over on this alone, however many secrets there are.
+#[derive(Debug, Clone)]
+struct Starts(Box<[u64; 1024]>);
+
+impl Default for Starts {
+    fn default() -> Self {
+        Self(Box::new([0; 1024]))
+    }
+}
+
+impl Starts {
+    fn add(&mut self, secret: &[u8]) {
+        match *secret {
+            [a, b, ..] => self.set(a, b),
+            // whatever follows it
+            [a] => (0..=255).for_each(|b| self.set(a, b)),
+            [] => {}
+        }
+    }
+
+    fn set(&mut self, a: u8, b: u8) {
+        let pair = usize::from(u16::from_be_bytes([a, b]));
+        self.0[pair / 64] |= 1 << (pair % 64);
+    }
+
+    fn has(&self, a: u8, b: u8) -> bool {
+        let pair = usize::from(u16::from_be_bytes([a, b]));
+        self.0[pair / 64] & (1 << (pair % 64)) != 0
+    }
+}
 
 impl Secrets {
     pub fn new(values: impl IntoIterator<Item = String>) -> Self {
@@ -20,11 +55,12 @@ impl Secrets {
     /// Masked from now on; an empty value is ignored.
     pub fn add(&mut self, value: String) {
         let v = value.into_bytes();
-        if v.is_empty() || self.0.contains(&v) {
+        if v.is_empty() || self.values.contains(&v) {
             return;
         }
-        let at = self.0.partition_point(|s| s.len() >= v.len());
-        self.0.insert(at, v);
+        self.starts.add(&v);
+        let at = self.values.partition_point(|s| s.len() >= v.len());
+        self.values.insert(at, v);
     }
 }
 
@@ -57,23 +93,31 @@ impl Masker {
 
     fn scan(&mut self, end: bool) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.held.len());
-        let mut i = 0;
-        'scan: while i < self.held.len() {
+        // what is shown goes to `out` in runs: `held[shown..i]` is still to
+        let (mut shown, mut i) = (0, 0);
+        while i < self.held.len() {
             let rest = &self.held[i..];
+            if let [a, b, ..] = *rest
+                && !self.secrets.starts.has(a, b)
+            {
+                i += 1;
+                continue;
+            }
             // more output may complete a longer secret: wait for it
-            if !end && self.secrets.0.iter().any(|s| s.len() > rest.len() && s.starts_with(rest)) {
+            if !end && self.secrets.values.iter().take_while(|s| s.len() > rest.len()).any(|s| s.starts_with(rest)) {
                 break;
             }
-            for s in self.secrets.0.iter() {
-                if rest.starts_with(s) {
+            match self.secrets.values.iter().find(|s| rest.starts_with(s)) {
+                Some(s) => {
+                    out.extend_from_slice(&self.held[shown..i]);
                     out.extend_from_slice(MASKED);
                     i += s.len();
-                    continue 'scan;
+                    shown = i;
                 }
+                None => i += 1,
             }
-            out.push(self.held[i]);
-            i += 1;
         }
+        out.extend_from_slice(&self.held[shown..i]);
         self.held.drain(..i);
         out
     }
@@ -103,5 +147,53 @@ mod tests {
         out.extend(m.push(b"tok-1 tok-1-longer"));
         out.extend(m.finish());
         assert_eq!(String::from_utf8(out).unwrap(), "tok-1 [MASKED] [MASKED]");
+    }
+
+    /// What masking means, a byte and a secret at a time.
+    fn plainly(secrets: &[&str], text: &[u8]) -> Vec<u8> {
+        let mut secrets: Vec<&[u8]> = secrets.iter().map(|s| s.as_bytes()).filter(|s| !s.is_empty()).collect();
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        let (mut out, mut i) = (Vec::new(), 0);
+        while i < text.len() {
+            match secrets.iter().find(|s| text[i..].starts_with(s)) {
+                Some(s) => {
+                    out.extend_from_slice(MASKED);
+                    i += s.len();
+                }
+                None => {
+                    out.push(text[i]);
+                    i += 1;
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn however_the_output_is_cut_the_same_is_masked() {
+        // xorshift: the same cases every time
+        let mut x = 0x2545_f491_4f6c_dd1d_u64;
+        let mut below = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 32) as usize % n
+        };
+        // few letters, so secrets start, contain and follow each other
+        let sets: [&[&str]; 6] =
+            [&["a"], &["ab", "abab", "ba"], &["aab", "ab", "b"], &["abcabcab", "bca", "ca"], &["c", "cc", "ccc"], &["", "abc\nab", "é"]];
+        for _ in 0..4000 {
+            let secrets = sets[below(sets.len())];
+            let text: Vec<u8> = (0..below(60)).flat_map(|_| ["a", "b", "c", "\n", "é"][below(5)].bytes()).collect();
+            let mut m = Masker::new(Secrets::new(secrets.iter().map(ToString::to_string)));
+            let (mut out, mut rest) = (Vec::new(), &text[..]);
+            while !rest.is_empty() {
+                let (piece, after) = rest.split_at(1 + below(rest.len()));
+                out.extend(m.push(piece));
+                rest = after;
+            }
+            out.extend(m.finish());
+            assert_eq!(out, plainly(secrets, &text), "{secrets:?} in {:?}", String::from_utf8_lossy(&text));
+        }
     }
 }
