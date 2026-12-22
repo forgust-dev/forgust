@@ -82,7 +82,7 @@ aes-gcm = "0.11"
 # kex-sntrup: the post-quantum key exchange OpenSSH 9.0-9.8 offers (10.0 offers ML-KEM, in the defaults)
 russh = { version = "0.66", features = ["kex-sntrup"] }
 # OpenPGP signatures on commits; no bzip2: signatures are not compressed
-pgp = { version = "0.22", default-features = false }
+pgp = { version = "0.23", default-features = false }
 # ES256 keys and signatures for CI `id_tokens` (constant-time; already in the tree via rustls)
 ring = "0.17"
 # Forgust runner keys; the version russh already brings
@@ -131,7 +131,7 @@ tree-sitter-go = "0.25"
 tree-sitter-java = "0.23"
 tree-sitter-c = "0.24"
 tree-sitter-cpp = "0.23"
-tree-sitter-c-sharp = "0.24"
+tree-sitter-c-sharp = "0.25"
 tree-sitter-ruby = "0.23"
 tree-sitter-php = "0.25"
 # the MCP server's code mode: a sandbox for the scripts an assistant writes
