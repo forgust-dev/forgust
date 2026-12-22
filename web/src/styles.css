@@ -5084,6 +5084,19 @@ kbd {
   flex-wrap: wrap;
   gap: 4px 12px;
 }
+/* a check with its ways out (Add a workflow, Merge checks) puts them under its words when the card
+   is narrow, its words then on one or two lines rather than squeezed beside them */
+.ready-card .checks li:has(> .check-actions) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding-block: 6px;
+}
+.ready-card .checks li:has(> .check-actions) > .grow {
+  flex: 1 1 12rem;
+}
+.ready-card .checks li > .check-actions {
+  margin-left: 26px;
+}
 .table-scroll {
   overflow-x: auto;
 }
