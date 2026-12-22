@@ -11,7 +11,7 @@ import { chunk } from "./lazy";
 import { languageReady, soon, withWords } from "./i18n";
 import { PathRoute, pathCode } from "./pages/PathRoute";
 import { ApiError, setOnMineChanged, setOnProjectWrite } from "./api/client";
-import { refreshMine } from "./prefetch";
+import { prefetchSignIn, refreshMine } from "./prefetch";
 import { SessionProvider, useSession, wasSignedIn } from "./session";
 import { PageErrorBoundary, Spinner } from "./components/ui";
 import { RequireUser } from "./components/RequireUser";
@@ -79,10 +79,10 @@ const mine = (c: { preload: () => Promise<unknown> }): RouteCode => async () => 
 
 const routes = createRoutesFromElements(
   <>
-    <Route path="/login" element={<Login />} />
+    <Route path="/login" handle={prefetchSignIn} element={<Login />} />
     <Route path="/setup" element={<Setup />} />
     {/* GitLab's address: "users" is a reserved name, so no account or group hides behind it */}
-    <Route path="/users/sign_up" element={<SignUp />} />
+    <Route path="/users/sign_up" handle={prefetchSignIn} element={<SignUp />} />
     <Route path="/forgot-password" element={<ForgotPassword />} />
     <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/verify-email" element={<VerifyEmail />} />

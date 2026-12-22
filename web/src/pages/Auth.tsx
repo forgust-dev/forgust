@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { startTransition, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError, type S } from "../api/client";
@@ -17,6 +17,17 @@ export function safeNext(next: string | null): string {
   return next;
 }
 
+/** Lets someone in: their session and the page it opens come in one change. One after the other,
+ *  the app's frame showed first, around what was left of this page. */
+function useEnter() {
+  const { setSession } = useSession();
+  const nav = useNavigate();
+  return (session: S["SessionInfo"] | null | undefined, to: string) =>
+    startTransition(() => {
+      if (session) setSession(session);
+      nav(to, { replace: true });
+    });
+}
 
 /** The frame of the pages that let someone in: the mark, a title and the form
  *  on a card, over paper that glows like a forge. Signed in (a confirmation
@@ -71,8 +82,7 @@ function ProviderLinks({ providers, primary }: { providers: S["Provider"][]; pri
 
 export function Login() {
   const { t, i18n } = useTranslation("auth");
-  const { setSession } = useSession();
-  const nav = useNavigate();
+  const enter = useEnter();
   const [params] = useSearchParams();
   const next = safeNext(params.get("next"));
   const [login, setLogin] = useState("");
@@ -115,15 +125,14 @@ export function Login() {
     api.post<S["SecondFactors"]>("/auth/login/second_factor", { challenge }).then(setFactors, (err) => (expired(err) ? restart(EXPIRED) : setError(err)));
   }, [challenge]);
 
+  /** Whether they are in, and this page about to go. */
   const finish = (r: S["LoginResponse"]) => {
     if (r.two_factor_required) {
       setChallenge(r.challenge ?? null);
-      return;
+      return false;
     }
-    if (r.session) {
-      setSession(r.session);
-      nav(next, { replace: true });
-    }
+    if (r.session) enter(r.session, next);
+    return !!r.session;
   };
 
   // `rejected`: what to say when the server answers its generic 401
@@ -131,15 +140,15 @@ export function Login() {
     setBusy(true);
     setError(null);
     try {
-      finish(await f());
+      // in: the form stays as it is until the page it opens is there
+      if (finish(await f())) return;
     } catch (err) {
-      if (cancelled(err)) return;
+      if (cancelled(err)) return setBusy(false);
       if (expired(err)) restart(EXPIRED);
       else if (rejected && err instanceof ApiError && err.status === 401) setError(rejected);
       else setError(err);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   const submit = (e: FormEvent) => {
@@ -317,8 +326,8 @@ export function Login() {
  *  address. A confirmation link goes to the address when the instance sends email. */
 export function SignUp() {
   const { t } = useTranslation("auth");
-  const { user, setSession } = useSession();
-  const nav = useNavigate();
+  const { user } = useSession();
+  const enter = useEnter();
   const toast = useToast();
   const setup = useSetup();
   const [form, setForm] = useState({ username: "", name: "", email: "", password: "" });
@@ -333,8 +342,7 @@ export function SignUp() {
     try {
       const r = await api.post<S["LoginResponse"]>("/auth/register", form);
       if (setup.data?.email_enabled) toast.ok(t("sign_up.link_sent", { email: form.email }));
-      if (r.session) setSession(r.session);
-      nav("/", { replace: true });
+      enter(r.session, "/");
     } catch (err) {
       setError(err);
       setBusy(false);
@@ -378,8 +386,7 @@ export function SignUp() {
 
 export function Setup() {
   const { t } = useTranslation("auth");
-  const { setSession } = useSession();
-  const nav = useNavigate();
+  const enter = useEnter();
   const [params] = useSearchParams();
   const [form, setForm] = useState({ token: params.get("token") ?? "", username: "", email: "", password: "" });
   const [error, setError] = useState<unknown>(null);
@@ -401,8 +408,7 @@ export function Setup() {
     e.preventDefault();
     try {
       const r = await api.post<S["LoginResponse"]>("/setup", form);
-      if (r.session) setSession(r.session);
-      nav("/", { replace: true });
+      enter(r.session, "/");
     } catch (err) {
       setError(err);
     }
