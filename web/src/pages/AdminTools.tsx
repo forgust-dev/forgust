@@ -12,6 +12,7 @@ import { Segmented, Select } from "../components/controls";
 import { EmptyRow } from "../components/settings";
 import { useAct, useToast } from "../shell/toast";
 import { useSession } from "../session";
+import { SaveRow, useSaved } from "../components/settings";
 
 // Admin > Overview, Storage, Jobs and Health: read-only views.
 
@@ -841,16 +842,22 @@ function parseGb(v: string): number | null {
 /** The instance's default quota for top-level groups and personal namespaces. */
 function DefaultQuota({ value }: { value: number | null }) {
   const qc = useQueryClient();
-  const toast = useToast();
-  const [v, setV] = useState(value ? String(+(value / GB).toFixed(2)) : "");
+  // saved as every setting is: Save greys until the field changes, "Saved" beside it after
+  const form = useSaved(value ? String(+(value / GB).toFixed(2)) : "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const save = async (e: FormEvent) => {
     e.preventDefault();
+    setSaving(true);
+    setError(null);
     try {
-      await api.put("/admin/storage/quota", { bytes: parseGb(v) });
-      toast.ok("Saved");
+      await api.put("/admin/storage/quota", { bytes: parseGb(form.value) });
+      form.done();
       qc.invalidateQueries({ queryKey: ["admin-storage"] });
     } catch (err) {
-      toast.error(err);
+      setError(err);
+    } finally {
+      setSaving(false);
     }
   };
   return (
@@ -859,12 +866,11 @@ function DefaultQuota({ value }: { value: number | null }) {
         Each top-level group and personal namespace gets this quota for all its projects, unless it has its own (below). A project can also have its own. Once a quota is full, new
         pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; Owners get an email at 80% and 100%.
       </p>
-      <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
-        <Field label="Default quota (GB)">
-          <input inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} placeholder="No quota" style={{ maxWidth: 160 }} />
-        </Field>
-        <button className="btn">Save</button>
-      </div>
+      <ErrorBox error={error} />
+      <Field label="Default quota (GB)">
+        <input inputMode="decimal" value={form.value} onChange={(e) => form.set(e.target.value)} placeholder="No quota" style={{ maxWidth: 160 }} />
+      </Field>
+      <SaveRow dirty={form.dirty} busy={saving} saved={form.saved} />
     </form>
   );
 }
