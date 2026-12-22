@@ -276,7 +276,8 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
           ) : (
             <div className="list">
               {rules.map((r) => (
-                <div className={"item" + fresh.fresh(r.name)} key={r.id}>
+                // on a phone, what it asks goes under its name rather than over it
+                <div className={"item wrap" + fresh.fresh(r.name)} key={r.id}>
                   <strong className="grow">{r.name}</strong>
                   <span className="small muted">
                     {r.approvals_required} approval{r.approvals_required === 1 ? "" : "s"} from {levelName(names[r.min_access_level] ?? "maintainer")}s and above
