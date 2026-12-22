@@ -33,7 +33,7 @@ import { useBranches } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
 import { readinessChecks, readinessScore } from "../../components/readiness";
-import { Timeline, mergeRuns, systemEvent, type LogEntry } from "../../components/timeline";
+import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
 import { BlockFaces, ChipName } from "./blockMark";
 import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
 import { SmartLine, StillRead } from "./MrSmartLine";
@@ -1329,7 +1329,10 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                     className="link-btn small danger"
                     aria-label="Delete comment"
                     onClick={async () => {
-                      if (!(await confirm({ title: "Delete this comment?", action: "Delete comment", danger: true }))) return;
+                      // the first one goes with its replies
+                      const more = n.id === root.id ? replies.length : 0;
+                      const body = more ? `${more === 1 ? "Its reply goes" : `Its ${more} replies go`} with it.` : undefined;
+                      if (!(await confirm({ title: "Delete this comment?", body, action: "Delete comment", danger: true }))) return;
                       await api.del(`${path}/notes/${n.id}`).catch(setError);
                       refresh();
                     }}
@@ -1430,19 +1433,12 @@ function hasSuggestion(body: string) {
   return /^\s*```suggestion(:-\d+\+\d+)?\s*$/m.test(body);
 }
 
-function threadsOf(notes: S["NoteDto"][]) {
-  const roots = notes.filter((n) => !n.parent_id);
-  const replies = new Map<number, S["NoteDto"][]>();
-  for (const n of notes) if (n.parent_id) replies.set(n.parent_id, [...(replies.get(n.parent_id) ?? []), n]);
-  return { roots, replies };
-}
-
 function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["NoteDto"][] }) {
   const qc = useQueryClient();
   const [body, setBody] = useState("");
   const [internal, setInternal] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [filter, setFilter] = usePref<"all" | "comments" | "history">("mr.activity", "all");
+  const [filter, setFilter] = usePref<ActivityShows>("mr.activity", "all");
   const pipelines = useMrPipelines(ctx, m);
   const labels = useLabels(ctx.p.id);
   const milestones = useMilestones(ctx.p.id, "all");
@@ -1519,20 +1515,7 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
 
   return (
     <section className="activity" aria-label="Activity">
-      <div className="activity-head">
-        <h2>Activity</h2>
-        <span className="rule" />
-        <Segmented
-          label="Show"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: "all", label: "All" },
-            { value: "comments", label: "Comments" },
-            { value: "history", label: "History" },
-          ]}
-        />
-      </div>
+      <ActivityHead shows={filter} onShow={setFilter} />
       <Timeline entries={entries} />
       <form
         className="composer"

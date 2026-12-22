@@ -12,7 +12,8 @@ import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker } from "../..
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
-import { Timeline, mergeRuns, systemEvent, type LogEntry } from "../../components/timeline";
+import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
+import { usePref } from "../../shell/theme";
 import type { Ctx } from "./Project";
 import { DueDateFact, MilestoneFact, day, overdue, useMilestones } from "./Milestones";
 import { ReactionBar } from "../../components/Reactions";
@@ -440,11 +441,14 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
   const [body, setBody] = useState("");
   const [internal, setInternal] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [shows, setShows] = usePref<ActivityShows>("issue.activity", "all");
   const path = `/projects/${ctx.p.id}/issues/${i.iid}`;
   const send = async (close?: boolean) => {
     try {
       if (body.trim()) await api.post(`${path}/notes`, { body, internal });
       if (close != null) await api.put(path, { state_event: close ? "close" : "reopen" });
+      // History hides comments: back to everything, so the new one shows
+      if (shows === "history" && body.trim()) setShows("all");
       setBody("");
       setInternal(false);
       setError(null);
@@ -453,11 +457,14 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
       setError(err);
     }
   };
+  const { roots, replies } = threadsOf(notes);
+  const entries: LogEntry[] = [];
   // one person's changes within a minute: a line for each list they changed (mergeRuns)
-  const entries: LogEntry[] = mergeRuns(notes).map((n) => {
+  for (const n of mergeRuns(roots)) {
     if (n.system) {
+      if (shows === "comments") continue;
       const ev = systemEvent(n.body, "issue");
-      return {
+      entries.push({
         at: n.created_at,
         key: `n${n.id}`,
         icon: ev.icon,
@@ -470,16 +477,21 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
             <SystemText body={n.body} web={ctx.web} labels={labels} milestones={milestones.data} />
           </span>
         ),
-      };
+      });
+      continue;
     }
-    return { at: n.created_at, key: `n${n.id}`, icon: <Avatar name={authorOf(n)} username={n.author_username} />, tone: "avatar", body: <IssueComment ctx={ctx} i={i} n={n} refresh={refresh} toast={toast} /> };
-  });
+    if (shows === "history") continue;
+    entries.push({
+      at: n.created_at,
+      key: `n${n.id}`,
+      icon: <Avatar name={authorOf(n)} username={n.author_username} />,
+      tone: "avatar",
+      body: <IssueThread ctx={ctx} i={i} root={n} replies={replies.get(n.id) ?? []} refresh={refresh} toast={toast} />,
+    });
+  }
   return (
     <section className="activity" aria-label="Activity">
-      <div className="activity-head">
-        <h2>Activity</h2>
-        <span className="rule" />
-      </div>
+      <ActivityHead shows={shows} onShow={setShows} />
       <Timeline entries={entries} />
       {user ? (
         <form
@@ -512,7 +524,61 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
   );
 }
 
-function IssueComment({ ctx, i, n, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; refresh: () => void; toast: ReturnType<typeof useToast> }) {
+/**
+ * A comment with the replies under it, as a merge request's: Reply opens a box under the last;
+ * a reply is as internal as its thread.
+ */
+function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; root: S["IssueNoteDto"]; replies: S["IssueNoteDto"][]; refresh: () => void; toast: ReturnType<typeof useToast> }) {
+  const { user } = useSession();
+  const [reply, setReply] = useState("");
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await api.post(`/projects/${ctx.p.id}/issues/${i.iid}/notes`, { body: reply, parent_id: root.id });
+      setReply("");
+      setOpen(false);
+      setError(null);
+      refresh();
+    } catch (err) {
+      setError(err);
+    }
+  };
+  return (
+    <div id={`note_${root.id}`} className={`thread plain ${root.internal ? "internal" : ""}`}>
+      <div className="thread-notes">
+        {[root, ...replies].map((n) => (
+          <IssueComment key={n.id} ctx={ctx} i={i} n={n} root={root} replies={n.id === root.id ? replies.length : 0} refresh={refresh} toast={toast} />
+        ))}
+        <ErrorBox error={error} />
+        {user &&
+          (open ? (
+            <form className="stack" style={{ gap: 6 }} onSubmit={send}>
+              <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={reply} onChange={setReply} placeholder={root.internal ? "Reply internally…" : "Reply…"} label="Reply" commands="issue" />
+              <div className="row">
+                <button className="btn primary small" disabled={!reply.trim()}>
+                  Reply
+                </button>
+                <button type="button" className="btn small" onClick={() => setOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div>
+              <button className="link-btn small" onClick={() => setOpen(true)}>
+                Reply
+              </button>
+            </div>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+/** One comment of a thread: its author edits it; they, or a Maintainer, delete it (the first one with its replies). */
+function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; root: S["IssueNoteDto"]; replies: number; refresh: () => void; toast: ReturnType<typeof useToast> }) {
   const { user } = useSession();
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
@@ -520,64 +586,70 @@ function IssueComment({ ctx, i, n, refresh, toast }: { ctx: Ctx; i: S["IssueDeta
   const path = `/projects/${ctx.p.id}/issues/${i.iid}/notes/${n.id}`;
   const own = user?.id === n.author_id;
   return (
-    <div className={`thread plain ${n.internal ? "internal" : ""}`}>
-      <div className="note-meta">
-        <strong>
-          <AuthorLink x={n} />
-        </strong>{" "}
-        <span className="faint">{timeAgo(n.created_at)}</span>
-        {n.internal && <InternalMark />}
-        <ImportedMark x={n} />
-        {own && !editing && (
-          <button className="link-btn small" onClick={() => setEditing(true)}>
-            Edit
-          </button>
-        )}
-        {(own || ctx.p.can_admin) && (
-          <button
-            className="link-btn small danger"
-            aria-label="Delete comment"
-            onClick={async () => {
-              if (!(await confirm({ title: "Delete this comment?", action: "Delete comment", danger: true }))) return;
-              await api.del(path).catch(toast.error);
-              refresh();
+    <div className="note">
+      {/* the first one's face is the timeline's */}
+      {n.id !== root.id && <Avatar name={authorOf(n)} username={n.author_username} />}
+      <div className="grow" style={{ minWidth: 0 }}>
+        <div className="note-meta">
+          <strong>
+            <AuthorLink x={n} />
+          </strong>{" "}
+          <span className="faint">{timeAgo(n.created_at)}</span>
+          {/* replies to an internal thread are internal too: its tint says so */}
+          {n.internal && (n.id === root.id || !root.internal) && <InternalMark />}
+          <ImportedMark x={n} />
+          {own && !editing && (
+            <button className="link-btn small" onClick={() => setEditing(true)}>
+              Edit
+            </button>
+          )}
+          {(own || ctx.p.can_admin) && (
+            <button
+              className="link-btn small danger"
+              aria-label="Delete comment"
+              onClick={async () => {
+                const body = replies ? `${replies === 1 ? "Its reply goes" : `Its ${replies} replies go`} with it.` : undefined;
+                if (!(await confirm({ title: "Delete this comment?", body, action: "Delete comment", danger: true }))) return;
+                await api.del(path).catch(toast.error);
+                refresh();
+              }}
+            >
+              Delete
+            </button>
+          )}
+        </div>
+        {editing ? (
+          <form
+            className="stack"
+            style={{ gap: 6 }}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await api.put(path, { body });
+                setEditing(false);
+                refresh();
+              } catch (err) {
+                toast.error(err);
+              }
             }}
           >
-            Delete
-          </button>
+            <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={body} onChange={setBody} label="Edit comment" />
+            <div className="row">
+              <button className="btn primary small" disabled={!body.trim()}>
+                Save
+              </button>
+              <button type="button" className="btn small" onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <Markdown className="markdown" html={n.body_html} />
+            <ReactionBar base={`/projects/${ctx.p.id}/issues/${i.iid}`} noteId={n.id} />
+          </>
         )}
       </div>
-      {editing ? (
-        <form
-          className="stack"
-          style={{ gap: 6 }}
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              await api.put(path, { body });
-              setEditing(false);
-              refresh();
-            } catch (err) {
-              toast.error(err);
-            }
-          }}
-        >
-          <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={body} onChange={setBody} label="Edit comment" />
-          <div className="row">
-            <button className="btn primary small" disabled={!body.trim()}>
-              Save
-            </button>
-            <button type="button" className="btn small" onClick={() => setEditing(false)}>
-              Cancel
-            </button>
-          </div>
-        </form>
-      ) : (
-        <>
-          <Markdown className="markdown" html={n.body_html} />
-          <ReactionBar base={`/projects/${ctx.p.id}/issues/${i.iid}`} noteId={n.id} />
-        </>
-      )}
     </div>
   );
 }
