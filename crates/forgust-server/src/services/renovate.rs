@@ -13,6 +13,7 @@ use crate::ci::variables::Var;
 use crate::config::RenovateConfig;
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
+use crate::services::stored_secrets::{Owner, open, problem, resolve};
 use crate::state::AppState;
 
 const DEVELOPER: i16 = 30;
@@ -401,7 +402,8 @@ pub async fn job_variables(
         v.push(plain("RENOVATE_ONBOARDING_CONFIG", c.clone()));
     }
     if let Some(t) = &cfg.github_com_token {
-        v.push(secret("RENOVATE_GITHUB_COM_TOKEN", t.clone()));
+        let t = resolve(state, Owner::Instance, t.clone()).await.map_err(problem)?;
+        v.push(secret("RENOVATE_GITHUB_COM_TOKEN", t));
     }
     // credentials for registries: this instance's (the same token), the ones
     // set for every project, then the project's own (later rules win for a host)
@@ -409,10 +411,15 @@ pub async fn job_variables(
     if state.cfg.registry.enabled {
         rules.push(json!({ "matchHost": crate::registry::host(state), "hostType": "docker", "username": bot.username, "password": token }));
     }
-    let mut host_rules = forgust_db::renovate::host_rules(&state.db, None).await?;
-    host_rules.extend(forgust_db::renovate::host_rules(&state.db, Some(project.id)).await?);
-    for r in host_rules {
-        let mut rule = json!({ "matchHost": r.match_host, "password": state.secrets.decrypt_str(&r.password_enc)? });
+    let everyones = forgust_db::renovate::host_rules(&state.db, None).await?.into_iter().map(|r| (r, Owner::Instance));
+    let own = forgust_db::renovate::host_rules(&state.db, Some(project.id)).await?.into_iter().map(|r| (r, Owner::Project(project)));
+    let read = everyones.chain(own).map(|(r, owner)| async move {
+        let password = open(state, owner, &r.password_enc).await.map_err(problem)?;
+        anyhow::Ok((r, password))
+    });
+    // together: a runner waits for the job
+    for (r, password) in futures::future::try_join_all(read).await? {
+        let mut rule = json!({ "matchHost": r.match_host, "password": password });
         if !r.username.is_empty() {
             rule["username"] = json!(r.username);
         }
@@ -426,7 +433,7 @@ pub async fn job_variables(
     }
     // the runner reads DOCKER_AUTH_CONFIG to pull the job's image
     if let Some((user, sealed)) = forgust_db::renovate::image_pull(&state.db).await? {
-        let password = state.secrets.decrypt_str(&sealed)?;
+        let password = open(state, Owner::Instance, &sealed).await.map_err(problem)?;
         v.push(secret("DOCKER_AUTH_CONFIG", docker_auth_config(&cfg.image, &user, &password)));
     }
     for (k, val) in &cfg.extra_env {

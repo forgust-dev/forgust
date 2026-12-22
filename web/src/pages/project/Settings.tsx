@@ -13,7 +13,7 @@ import { HostRules } from "../../components/HostRules";
 import { useBranches } from "./Code";
 import { fetchers } from "../../prefetch";
 import { PlaceField } from "../../components/Members";
-import { useSession } from "../../session";
+import { useReferenceHint, useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
 import { settingsPage, type SettingsSlug } from "./settingsPages";
@@ -1442,6 +1442,7 @@ function FirstUpdate({ m, form, empty, onClose, onAgain, onBack }: { m?: S["Mirr
 }
 
 function Mirrors({ ctx }: { ctx: Ctx }) {
+  const reference = useReferenceHint("projects");
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["mirrors", ctx.p.id];
@@ -1573,7 +1574,7 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
           <Field label="Username" hint="Optional: GitLab, GitHub, Gitea and Forgejo take any name with a token.">
             <input value={form.username} autoComplete="off" {...AS_TYPED} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           </Field>
-          <Field label="Token or password" hint={form.direction === "push" ? "With write access to the repository. Kept encrypted." : "Optional for a public repository. Kept encrypted."}>
+          <Field label="Token or password" hint={`${form.direction === "push" ? "With write access to the repository." : "Optional for a public repository."} Kept encrypted.${reference}`}>
             <PasswordInput autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
           </Field>
         </div>

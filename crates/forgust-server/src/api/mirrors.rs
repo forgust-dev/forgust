@@ -105,7 +105,7 @@ pub async fn create(
     }
     let sealed = match req.token.trim() {
         "" => None,
-        t => Some(state.secrets.encrypt(t.as_bytes()).map_err(ApiError::Internal)?),
+        t => Some(crate::services::stored_secrets::seal(&state, crate::services::stored_secrets::Owner::Project(&p), t).await?),
     };
     let mirror_id = repo_mirrors::add(
         &state,
@@ -156,6 +156,12 @@ pub async fn update(
         trigger_pipelines: !push && req.trigger_pipelines.unwrap_or(m.trigger_pipelines),
         interval_minutes: interval(req.interval_minutes.or(Some(m.interval_minutes)))?,
     };
+    // before the transaction: a reference is read from OpenBao
+    let sealed = match req.token.as_deref().map(str::trim) {
+        None => m.token_enc.clone(),
+        Some("") => None,
+        Some(t) => Some(crate::services::stored_secrets::seal(&state, crate::services::stored_secrets::Owner::Project(&p), t).await?),
+    };
     let mut tx = state.db.begin().await?;
     mdb::update(&mut *tx, m.id, &change).await?;
     // pipelines run as whoever turns them on, never as someone else
@@ -165,11 +171,6 @@ pub async fn update(
     }
     let credentials = req.token.is_some() || req.username.is_some();
     if credentials {
-        let sealed = match req.token.as_deref().map(str::trim) {
-            None => m.token_enc.clone(),
-            Some("") => None,
-            Some(t) => Some(state.secrets.encrypt(t.as_bytes()).map_err(ApiError::Internal)?),
-        };
         let username = req.username.as_deref().map(str::trim).unwrap_or(&m.username);
         mdb::set_credentials(&mut *tx, m.id, username, sealed.as_deref()).await?;
     }

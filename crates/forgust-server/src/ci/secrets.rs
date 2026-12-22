@@ -93,10 +93,13 @@ pub async fn read(state: &AppState, job: &JobFacts<'_>, wanted: &[Wanted]) -> an
         let jwt = &job.token_for(state, &bao.config().ci_audience).await?;
         let read = by_role.into_iter().map(|(role, wanted)| async move {
             let refs: Vec<&SecretRef> = wanted.iter().map(|(_, r)| r).collect();
-            let values = bao.read_as_job(role, jwt, &refs).await.map_err(|e| {
+            let (values, session) = bao.read_as_job(role, jwt, &refs).await.map_err(|e| {
                 let names: Vec<&str> = wanted.iter().map(|(w, _)| w.name.as_str()).collect();
                 JobProblem(format!("reading {} from OpenBao with the role `{role}`: {e}", names.join(", ")))
             })?;
+            if let Some(session) = session {
+                crate::ci::leases::keep(state, job.job_id, session).await?;
+            }
             let var = |((w, _), value): (&(&Wanted, SecretRef), String)| Var { key: w.name.clone(), value, masked: true, file: w.file };
             anyhow::Ok(wanted.iter().zip(values).map(var).collect::<Vec<_>>())
         });

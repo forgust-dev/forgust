@@ -29,7 +29,7 @@ export function VariablesPanel({ base }: { base: string }) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [shown, setShown] = useState<Record<string, boolean>>({});
-  const { openbaoVariables: openbao } = useSession();
+  const openbao = useSession().openbao.variables;
   const fresh = useJustAdded();
   const close = () => {
     setForm(null);

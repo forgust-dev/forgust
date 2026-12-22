@@ -644,3 +644,197 @@ async fn a_stuck_openbao_leaves_runners_connected(pool: sqlx::PgPool) {
     job.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(connected().await, since, "the runner was disconnected");
 }
+
+/// The commits Forgust makes are signed by a key that stays in OpenBao: git
+/// agrees, they show as verified, and nobody else can claim the key. Without a signature there is no commit.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn commits_signed_by_openbao(pool: sqlx::PgPool) {
+    use base64::Engine;
+    let Some(bao) = Bao::start().await else { return };
+    let id = bao.id.clone();
+    let srv = TestServer::start_with(pool, |c| {
+        bao.config(c);
+        c.openbao.commit_signing_key = "forgust-commits".into();
+    })
+    .await;
+    let owner = srv.user("alice", false).await;
+    let project = owner.ok_post("/api/v1/projects", json!({ "name": "app", "path": "app" })).await["id"].as_i64().unwrap();
+    let base = format!("/api/v1/projects/{project}");
+    let public = |version: &'static str| {
+        let (bao, id) = (&bao, &id);
+        async move {
+            let key = bao.call("GET", &format!("transit-{id}/keys/forgust-commits"), json!({})).await;
+            let raw = key["data"]["keys"][version]["public_key"].as_str().unwrap().to_string();
+            let raw = base64::engine::general_purpose::STANDARD.decode(raw).unwrap();
+            let blob = [&[0, 0, 0, 11][..], b"ssh-ed25519", &[0, 0, 0, 32], &raw].concat();
+            format!("ssh-ed25519 {}", base64::engine::general_purpose::STANDARD.encode(blob))
+        }
+    };
+    // on someone's profile, Forgust's key makes them the author of nothing
+    let key = public("1").await;
+    owner.post("/api/v1/user/keys", json!({ "title": "x", "key": key, "usage_type": "auth_and_signing" })).await;
+
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    push_files(&srv, &work, "alice", "alice/app", "main", &[("a.txt", "a\n")], "one").await;
+    push_files(&srv, &work, "alice", "alice/app", "topic", &[("b.txt", "b\n")], "two\n\nbody").await;
+    let edit = |path: &str| {
+        json!({ "branch": "main", "commit_message": format!("edit {path}"),
+                "actions": [{ "action": "create", "file_path": path, "content": "x\n" }] })
+    };
+    owner.ok_post(&format!("{base}/repository/commits"), edit("c.txt")).await;
+    // rebased commit by commit, then merged
+    owner.ok_post(&format!("{base}/merge_requests"), json!({ "source_branch": "topic", "title": "Topic" })).await;
+    let mr = format!("{base}/merge_requests/1");
+    let head = owner.ok_get(&format!("{mr}/merge_status")).await["head_sha"].clone();
+    owner.ok_post(&format!("{mr}/merge"), json!({ "method": "rebase", "sha": head })).await;
+
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["fetch", "-q", &url, "main"]).await);
+    let signers = work.join("../signers");
+    std::fs::write(&signers, format!("* {key}\n")).unwrap();
+    let allowed = format!("gpg.ssh.allowedSignersFile={}", signers.display());
+    let shas = must(git(&work, &["rev-list", "-n", "2", "FETCH_HEAD"]).await);
+    let shas: Vec<String> = shas.split_whitespace().map(str::to_string).collect();
+    assert_eq!(must(git(&work, &["log", "-1", "--format=%B", "FETCH_HEAD"]).await).trim(), "two\n\nbody");
+    for sha in &shas {
+        must(git(&work, &["-c", &allowed, "verify-commit", sha]).await);
+        let v = owner.ok_get(&format!("{base}/repository/commits/{sha}/signature")).await;
+        assert_eq!((&v["verification_status"], &v["by_forgust"], &v["signer"]), (&json!("verified"), &json!(true), &Value::Null), "{v}");
+    }
+
+    // OpenBao can't sign: no commit, and why
+    let policy = format!(r#"path "transit-{id}/keys/*" {{ capabilities = ["read"] }}"#);
+    bao.call("POST", &format!("sys/policies/acl/forgust-{id}"), json!({ "policy": policy })).await;
+    let (status, why) = owner.post(&format!("{base}/repository/commits"), edit("d.txt")).await;
+    assert_eq!(status, 503, "{why}");
+    assert!(why.to_string().contains("could not be signed"), "{why}");
+    must(git(&work, &["fetch", "-q", &url, "main"]).await);
+    assert_eq!(must(git(&work, &["rev-parse", "FETCH_HEAD"]).await).trim(), shas[0]);
+}
+
+/// A database account made for a job works while it runs, is renewed, and is
+/// gone once the job ended.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn temporary_credentials_end_with_the_job(pool: sqlx::PgPool) {
+    use common::scripted_runner::ScriptedRunner;
+    let Some(bao) = Bao::start().await else { return };
+    let id = bao.id.clone();
+    let srv = TestServer::start_with(pool, |c| bao.config(c)).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    bao.trust(&srv, json!({ "project_path": "alice/app" })).await;
+    bao.database().await;
+
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = format!(
+        "on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    secrets:\n      DB_USER: {{ path: database-{id}/creds/app, field: username }}\n      DB_PASSWORD: {{ path: database-{id}/creds/app, field: password }}\n    steps: [{{ run: ./t }}]\n"
+    );
+    push_files(&srv, &work, "alice", "alice/app", "main", &[(".forgust/workflows/ci.yml", &ci)], "ci").await;
+    let job = runner.next().await;
+    let user = job.value("DB_USER").unwrap().to_string();
+    assert!(job.masked("DB_USER") && job.masked("DB_PASSWORD"));
+    let db = &srv.state.db;
+    // of one reading: the password is that user's
+    let mut at = url::Url::parse(&std::env::var("DATABASE_URL").unwrap()).unwrap();
+    at.set_username(&user).unwrap();
+    at.set_password(Some(job.value("DB_PASSWORD").unwrap())).unwrap();
+    use sqlx::Connection;
+    sqlx::PgConnection::connect(at.as_str()).await.unwrap().close().await.unwrap();
+
+    // renewed when due; the token lives a minute, the account ten
+    let ends = "SELECT extract(epoch FROM ends_at - now())::float8 FROM ci_job_leases";
+    sqlx::query("UPDATE ci_job_leases SET renew_at = now(), ends_at = now() + interval '5 seconds'").execute(db).await.unwrap();
+    forgust_server::ci::leases::sweep(&srv.state).await.unwrap();
+    let left: f64 = sqlx::query_scalar(ends).fetch_one(db).await.unwrap();
+    assert!((50.0..=60.0).contains(&left), "{left}");
+
+    let exists = || async {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)").bind(&user).fetch_one(db).await.unwrap()
+    };
+    assert!(exists().await);
+    job.complete(&srv, &[], common::scripted_runner::Outcome::Success).await;
+    eventually("the account to be gone", Duration::from_secs(20), || async { (!exists().await).then_some(()) }).await;
+    eventually("the session to be forgotten", Duration::from_secs(20), || async {
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM ci_job_leases").fetch_one(db).await.unwrap();
+        (n == 0).then_some(())
+    })
+    .await;
+}
+
+/// Tokens in settings can be references: the admin area's under one folder
+/// only, a project's read as that project, which a job can't pass for.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn stored_tokens_from_openbao(pool: sqlx::PgPool) {
+    use forgust_server::services::stored_secrets::{Owner, open};
+    let Some(bao) = Bao::start().await else { return };
+    let id = bao.id.clone();
+    let srv = TestServer::start_with(pool, |c| {
+        bao.config(c);
+        c.openbao.admin_path = format!("secret/{}/admin", bao.id);
+        c.openbao.project_role = "projects".into();
+        c.features.webhooks_allow_local = true;
+    })
+    .await;
+    let (admin, owner) = (srv.user("root", true).await, srv.user("alice", false).await);
+    bao.trust(&srv, json!({ "project_path": "alice/app" })).await;
+    bao.trust_projects().await;
+    let mut projects = Vec::new();
+    for path in ["app", "other"] {
+        projects.push(owner.ok_post("/api/v1/projects", json!({ "name": path, "path": path })).await["id"].as_i64().unwrap());
+    }
+    bao.put("forgust", json!({ "db": "the-database-password" })).await;
+    bao.put("admin/registry", json!({ "password": "for-every-project" })).await;
+    for p in &projects {
+        bao.put(&format!("projects/{p}/hook"), json!({ "secret": format!("of-{p}") })).await;
+    }
+
+    // the admin area: under its folder, not what else Forgust can read
+    let rules = "/api/v1/admin/renovate/host_rules";
+    let rule = |at: &str| json!({ "match_host": "npm.example.com", "password": format!("openbao:secret/{id}/{at}") });
+    let (status, why) = admin.post(rules, rule("forgust#db")).await;
+    assert_eq!(status, 400, "{why}");
+    assert!(why.to_string().contains("admin_path") && !why.to_string().contains("the-database-password"), "{why}");
+    assert_eq!(admin.post(rules, rule("admin/registry#nope")).await.0, 400);
+    admin.ok_post(rules, rule("admin/registry#password")).await;
+    let sealed: String = sqlx::query_scalar("SELECT password_enc FROM renovate_host_rules").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(open(&srv.state, Owner::Instance, &sealed).await.unwrap(), "for-every-project");
+
+    // a project's: its own only, and what is sent is signed with it
+    let (tx, mut got) = tokio::sync::mpsc::unbounded_channel::<(String, Bytes)>();
+    let app = axum::Router::new().fallback(move |h: axum::http::HeaderMap, body: Bytes| {
+        let _ = tx.send((h["x-forgust-signature"].to_str().unwrap().into(), body));
+        async {}
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let to = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let hooks = format!("/api/v1/projects/{}/hooks", projects[0]);
+    let hook = |of: i64| json!({ "url": to, "events": ["push"], "secret": format!("openbao:secret/{id}/projects/{of}/hook#secret") });
+    let (status, why) = owner.post(&hooks, hook(projects[1])).await;
+    assert_eq!(status, 400, "{why}");
+    assert!(why.to_string().contains("403"), "{why}");
+    owner.ok_post(&hooks, hook(projects[0])).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    push_files(&srv, &work, "alice", "alice/app", "main", &[("a.txt", "a\n")], "one").await;
+    let (signature, body) = tokio::time::timeout(Duration::from_secs(20), got.recv()).await.unwrap().unwrap();
+    assert_eq!(signature, forgust_server::services::webhooks::sign(&format!("of-{}", projects[0]), &body));
+
+    // a job's token has the audience and the project, but is no project's
+    let login = |role: &'static str, jwt: String| {
+        let url = format!("{}/v1/auth/jwt-{id}/login", env("FORGUST_TEST_OPENBAO", "http://127.0.0.1:8210"));
+        async move { reqwest::Client::new().post(url).json(&json!({ "role": role, "jwt": jwt })).send().await.unwrap().status().as_u16() }
+    };
+    let project = forgust_db::projects::find(&srv.state.db, projects[0]).await.unwrap().unwrap();
+    let own = forgust_server::ci::oidc::project_token(&srv.state, &project, "openbao").await.unwrap();
+    assert_eq!(login("projects", own).await, 200);
+    let mut runner = common::scripted_runner::project_runner_of(&srv, &owner, projects[0], &[], true).await;
+    let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    id-tokens: { BAO: { aud: openbao } }\n    steps: [{ run: x }]\n";
+    push_files(&srv, &work, "alice", "alice/app", "main", &[(".forgust/workflows/ci.yml", ci)], "ci").await;
+    let jwt = runner.next().await.value("BAO").unwrap().to_string();
+    assert_eq!(login("jobs", jwt.clone()).await, 200);
+    assert_eq!(login("projects", jwt).await, 400);
+}

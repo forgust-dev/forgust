@@ -823,7 +823,15 @@ pub async fn create_hook(
         return Err(ApiError::bad(format!("format must be one of {}", crate::services::chat::FORMATS.join(", "))));
     }
     let sealed = match req.secret.as_deref().filter(|s| !s.is_empty()) {
-        Some(s) => Some(state.secrets.encrypt(s.as_bytes())?),
+        Some(s) => {
+            let project = match pid {
+                Some(id) => Some(forgust_db::projects::find(&state.db, id).await?.ok_or(ApiError::NotFound)?),
+                None => None,
+            };
+            let owner =
+                project.as_ref().map_or(crate::services::stored_secrets::Owner::Group, crate::services::stored_secrets::Owner::Project);
+            Some(crate::services::stored_secrets::seal(&state, owner, s).await?)
+        }
         None => None,
     };
     forgust_db::webhooks::create(&state.db, pid, nid, &req.url, sealed.as_deref(), &req.events, format).await?;

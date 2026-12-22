@@ -8,6 +8,7 @@ pub mod environments;
 pub mod forgust_runner;
 pub mod hooks;
 pub mod keywords;
+pub mod leases;
 pub mod oidc;
 pub mod pipeline;
 pub mod reports;

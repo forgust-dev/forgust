@@ -6,6 +6,7 @@ import { Select } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
 import { useConfirm } from "../shell/dialog";
+import { useReferenceHint } from "../session";
 import { CircleCheck, CircleX, Clock, Trash2 } from "lucide-react";
 
 const EVENTS = ["push", "merge_request", "issue", "confidential_issue", "note", "confidential_note", "release", "pipeline", "build"];
@@ -41,6 +42,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["Webhook"][]>(`${base}/hooks`) });
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
+  const reference = useReferenceHint("projects");
   const [events, setEvents] = useState<string[]>(["push", "merge_request"]);
   const [format, setFormat] = useState("generic");
   const [open, setOpen] = useState<number | null>(null);
@@ -86,7 +88,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
           <Field label="URL" hint="Private and loopback addresses are refused">
             <input inputMode="url" {...AS_TYPED} placeholder="https://ci.example.com/hooks/forgust" value={url} onChange={(e) => setUrl(e.target.value)} />
           </Field>
-          <Field label="Secret" hint="Signs each delivery: X-Forgust-Signature: sha256=HMAC(secret, body)">
+          <Field label="Secret" hint={`Signs each delivery: X-Forgust-Signature: sha256=HMAC(secret, body).${base.startsWith("/projects/") ? reference : ""}`}>
             <PasswordInput autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
           </Field>
         </div>

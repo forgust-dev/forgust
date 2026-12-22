@@ -10407,6 +10407,15 @@ export interface components {
              */
             year: number;
         };
+        /** @description Which secrets can be references to OpenBao on this instance. */
+        OpenBaoUse: {
+            /** @description The tokens of the admin area (`openbao:mount/path#field`). */
+            admin: boolean;
+            /** @description The tokens of a project's settings (`openbao:mount/path#field`). */
+            projects: boolean;
+            /** @description CI variables. */
+            variables: boolean;
+        };
         /**
          * @description What an import brings besides the repository (all on by default, but the mirror and the
          *     Smart View: the import page turns the Smart View on).
@@ -11827,8 +11836,7 @@ export interface components {
              */
             email_enabled: boolean;
             impersonator?: components["schemas"]["UserDto"] | null;
-            /** @description Whether CI variables can be references to OpenBao. */
-            openbao_variables: boolean;
+            openbao: components["schemas"]["OpenBaoUse"];
             user: components["schemas"]["UserDto"];
         };
         SetQuota: {
@@ -12583,6 +12591,8 @@ export interface components {
         };
         /** @description What a commit's signature says. */
         Verification: {
+            /** @description Forgust made the commit (a merge, an edit in the browser) and signed it. */
+            by_forgust: boolean;
             /** @description The key's fingerprint (OpenPGP: primary key, hex; SSH: `SHA256:...`). */
             key_fingerprint?: string | null;
             /** @description `PGP`, `SSH` or `X509`. */

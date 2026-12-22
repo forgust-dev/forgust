@@ -169,6 +169,11 @@ OpenBao, set in the project's or the group's settings: it is read the same way,
 with the instance's role, so `vars.NAME` has no value when the pipeline is
 created and is an error.
 
+`path` can also be one where OpenBao makes credentials when it is read
+(`database/creds/my-app`, a cloud's): the job gets an account of its own, all
+the fields it names from the same one. The server renews it while the job runs
+and has OpenBao revoke it once the job ended.
+
 A service with `health: { cmd, interval, timeout, retries, start-period }`
 must report healthy before the first step; the job fails if it doesn't.
 While it starts, the runner checks it more often than its `interval`

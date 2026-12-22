@@ -163,7 +163,7 @@ pub async fn tick(state: &AppState) -> anyhow::Result<()> {
     if keys.is_empty() {
         return outcome;
     }
-    let Some(bao) = wrapper(state.openbao.as_ref()) else {
+    let Some(bao) = wrapper(state.openbao.as_deref()) else {
         let (loaded, sealing) = state.secrets.versions();
         forgust_db::data_keys::seen(db, &state.process, loaded, sealing).await?;
         if keys.iter().any(|k| !k.active) {

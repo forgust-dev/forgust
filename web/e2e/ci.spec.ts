@@ -254,7 +254,7 @@ test("CI/CD settings: a variable that is a reference to OpenBao", async ({ page 
   // the scratch server has no OpenBao: the page is told it has, and what it saves is answered here
   await page.route("**/api/v1/session", async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), openbao_variables: true } });
+    await route.fulfill({ response, json: { ...(await response.json()), openbao: { variables: true, admin: false, projects: false } } });
   });
   const saved: Record<string, unknown>[] = [];
   await page.route("**/api/v1/projects/*/variables", async (route) => {

@@ -621,6 +621,9 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
         forgust_db::ci::set_allow_failure(&mut *tx, id, true).await?;
     }
     forgust_db::ci::expire_build_tokens(&mut *tx, id).await?;
+    if state.openbao.is_some() && forgust_db::ci_job_leases::any_of(&mut *tx, id).await? {
+        state.jobs.enqueue(&mut tx, crate::ci::leases::JobLeases::request()).await?;
+    }
     tx.commit().await?;
     crate::ci::hooks::announce(state, &b, status).await;
     metrics::counter!("forgust_ci_jobs_finished_total", "status" => status.to_string()).increment(1);

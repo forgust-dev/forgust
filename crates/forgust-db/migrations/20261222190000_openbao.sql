@@ -27,5 +27,27 @@ CREATE TABLE data_key_readers (
 -- published for as long as a token it signed can live.
 ALTER TABLE instance_keys ADD COLUMN retired_at timestamptz;
 
+-- The keys (SHA256:… of an SSH key) Forgust signed commits with: what they
+-- signed stays verified after the key changed.
+CREATE TABLE commit_signing_keys (
+    fingerprint text        PRIMARY KEY,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- OpenBao sessions of running jobs that were lent temporary credentials:
+-- renewed while the job runs, revoked once it ended.
+CREATE TABLE ci_job_leases (
+    id         bigserial   PRIMARY KEY,
+    -- no reference: the job can be deleted before its session is revoked
+    build_id   bigint      NOT NULL,
+    token_enc  text        NOT NULL,
+    -- the leases that can be renewed; revoking the token ends all of them
+    leases     text[]      NOT NULL,
+    renew_at   timestamptz NOT NULL,
+    -- when the session ends by itself unless renewed
+    ends_at    timestamptz NOT NULL
+);
+CREATE INDEX ci_job_leases_build_idx ON ci_job_leases (build_id);
+
 -- 'openbao': the sealed value is a reference (`mount/path#field`), read when a job starts.
 ALTER TABLE ci_variables ADD COLUMN source text NOT NULL DEFAULT 'value' CHECK (source IN ('value', 'openbao'));

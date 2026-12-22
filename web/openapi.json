@@ -22458,6 +22458,29 @@
           }
         }
       },
+      "OpenBaoUse": {
+        "type": "object",
+        "description": "Which secrets can be references to OpenBao on this instance.",
+        "required": [
+          "variables",
+          "admin",
+          "projects"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "The tokens of the admin area (`openbao:mount/path#field`)."
+          },
+          "projects": {
+            "type": "boolean",
+            "description": "The tokens of a project's settings (`openbao:mount/path#field`)."
+          },
+          "variables": {
+            "type": "boolean",
+            "description": "CI variables."
+          }
+        }
+      },
       "Options": {
         "type": "object",
         "description": "What an import brings besides the repository (all on by default, but the mirror and the\nSmart View: the import page turns the Smart View on).",
@@ -26291,7 +26314,7 @@
           "user",
           "csrf_token",
           "email_enabled",
-          "openbao_variables"
+          "openbao"
         ],
         "properties": {
           "csrf_token": {
@@ -26313,9 +26336,8 @@
               }
             ]
           },
-          "openbao_variables": {
-            "type": "boolean",
-            "description": "Whether CI variables can be references to OpenBao."
+          "openbao": {
+            "$ref": "#/components/schemas/OpenBaoUse"
           },
           "user": {
             "$ref": "#/components/schemas/UserDto"
@@ -28368,9 +28390,14 @@
         "description": "What a commit's signature says.",
         "required": [
           "signature_type",
-          "verification_status"
+          "verification_status",
+          "by_forgust"
         ],
         "properties": {
+          "by_forgust": {
+            "type": "boolean",
+            "description": "Forgust made the commit (a merge, an edit in the browser) and signed it."
+          },
           "key_fingerprint": {
             "type": [
               "string",

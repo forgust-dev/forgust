@@ -6,6 +6,7 @@ import { AS_TYPED, ErrorBox, Field, PasswordInput, Q } from "./ui";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
 import { ListSection } from "./settings";
 import { useConfirm } from "../shell/dialog";
+import { useReferenceHint } from "../session";
 
 /** Credentials Renovate uses for private registries; passwords are write-only. Inside a
  *  section (a project's dependency updates), or one of their own with `section`. */
@@ -24,6 +25,7 @@ export function HostRules({
   const confirm = useConfirm();
   const key = ["renovate-host-rules", base];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<S["HostRule"][]>(base) });
+  const reference = useReferenceHint(base.startsWith("/admin/") ? "admin" : "projects");
   const empty = { match_host: "", host_type: "", username: "", password: "" };
   const [r, setR] = useState(empty);
   const [adding, setAdding] = useState(false);
@@ -104,7 +106,7 @@ export function HostRules({
           <Field label="Username">
             <input value={r.username} autoComplete="off" {...AS_TYPED} onChange={(e) => setR({ ...r, username: e.target.value })} />
           </Field>
-          <Field label="Password or token" hint="Stored encrypted, never shown again">
+          <Field label="Password or token" hint={`Stored encrypted, never shown again.${reference}`}>
             <PasswordInput value={r.password} autoComplete="new-password" onChange={(e) => setR({ ...r, password: e.target.value })} />
           </Field>
         </div>

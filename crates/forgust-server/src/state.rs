@@ -34,7 +34,7 @@ pub struct Inner {
     /// This server, among those that share the database.
     pub process: String,
     /// OpenBao, signed in (None: no `[openbao]`).
-    pub openbao: Option<crate::openbao::OpenBao>,
+    pub openbao: Option<Arc<crate::openbao::OpenBao>>,
     pub secrets: SecretBox,
     pub repo_locks: RepoLocks,
     pub hooks: HookConfig,

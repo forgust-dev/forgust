@@ -112,6 +112,8 @@ jobs:
       FORGUST_TEST_SMTP_URL: smtp://127.0.0.1:1025
       FORGUST_TEST_MAILPIT_API: http://127.0.0.1:8025/api/v1
       FORGUST_TEST_OPENBAO: http://127.0.0.1:8200
+      # as OpenBao reaches it
+      FORGUST_TEST_OPENBAO_PG: postgres:5432
       FORGUST_TEST_PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
       FORGUST_TEST_PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
       FORGUST_TEST_PG_URL: postgres://forgust:forgust@127.0.0.1:5432

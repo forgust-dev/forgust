@@ -318,7 +318,13 @@ pub async fn deliver(state: &AppState, delivery_id: i64) -> anyhow::Result<()> {
             .header("x-gitlab-event", gitlab_event(&event))
             .header("x-forgust-delivery", delivery_id.to_string());
         if let Some(sealed) = &hook.secret_enc {
-            let secret = String::from_utf8(state.secrets.decrypt(sealed).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let project = match hook.project_id {
+                Some(id) => forgust_db::projects::find(&state.db, id).await.map_err(|e| e.to_string())?,
+                None => None,
+            };
+            let owner =
+                project.as_ref().map_or(crate::services::stored_secrets::Owner::Group, crate::services::stored_secrets::Owner::Project);
+            let secret = crate::services::stored_secrets::open(state, owner, sealed).await.map_err(|e| format!("secret: {e:#}"))?;
             req = req.header("x-forgust-signature", sign(&secret, &body));
         }
         let resp = req.body(body.clone()).send().await.map_err(|e| e.to_string())?;

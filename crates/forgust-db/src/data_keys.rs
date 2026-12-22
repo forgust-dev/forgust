@@ -111,6 +111,7 @@ pub async fn resealed(e: impl PgExecutor<'_>, version: i32) -> Result<bool> {
 pub const SEALED: &[(&str, &str)] = &[
     ("ai_review_instance", "api_key_enc"),
     ("ai_review_instance", "secret_options_enc"),
+    ("ci_job_leases", "token_enc"),
     ("ci_pipeline_schedules", "variables_enc"),
     ("ci_pipelines", "variables_enc"),
     ("ci_variables", "value_enc"),

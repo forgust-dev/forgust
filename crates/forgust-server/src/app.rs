@@ -117,11 +117,14 @@ pub async fn build_state(
     check_git_version(&cfg.storage.git_bin)?;
     forgust_db::settings::seed_session_lifetime(&pool, cfg.security.session_ttl_hours).await?;
     let blobs = ObjectStoreBlobs::from_config(&cfg)?;
-    let openbao = crate::openbao::OpenBao::connect(&cfg.openbao).await?;
-    let secrets = crate::services::data_keys::load(&cfg, &pool, openbao.as_ref()).await?;
+    let openbao = crate::openbao::OpenBao::connect(&cfg.openbao).await?.map(Arc::new);
+    let secrets = crate::services::data_keys::load(&cfg, &pool, openbao.as_deref()).await?;
     let images = cfg.security.image_proxy.then(|| crate::render::ImageProxy::new(secrets.clone(), &cfg.server.external_url));
     let oidc = OidcClients::new(cfg.oidc.clone())?;
     let storage = storage_for(&cfg);
+    if let Some(signer) = crate::services::commit_signing::Signer::new(&pool, openbao.as_ref()).await? {
+        storage.sign_commits(Arc::new(signer));
+    }
     let webauthn = match crate::auth::webauthn::build(&cfg) {
         Ok(w) => Some(Arc::new(w)),
         Err(why) => {
@@ -138,7 +141,7 @@ pub async fn build_state(
     } else {
         Arc::new(crate::services::notify::SmtpMailer::new(&cfg.email.smtp_url, &cfg.email.from)?)
     };
-    let ci_signer = crate::ci::oidc::Signer::new(&pool, openbao.as_ref()).await?;
+    let ci_signer = crate::ci::oidc::Signer::new(&pool, openbao.as_deref()).await?;
     Ok(AppState(Arc::new(Inner {
         db: pool,
         process: crate::crypto::random_urlsafe(12),

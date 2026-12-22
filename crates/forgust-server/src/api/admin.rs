@@ -427,6 +427,7 @@ pub async fn drop_job(State(state): State<AppState>, Admin(_, p): Admin, Path(id
 
 /// The scheduled tasks an administrator may run now.
 const RUNNABLE: &[(&str, &str)] = &[
+    ("job_leases", "Temporary credentials OpenBao made for jobs: renewed while they run, revoked once they ended"),
     ("ci_sweep", "CI housekeeping: stuck jobs, log archiving, expired artifacts, registry cleanup and garbage collection"),
     ("maintenance_sweep", "Repository maintenance (full repack of repositories pushed to) and repository sizes"),
     ("cleanup", "Expired sessions and tokens, idle git processes"),

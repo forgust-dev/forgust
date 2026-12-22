@@ -558,11 +558,18 @@ pub struct OpenBaoConfig {
     pub transit_key: String,
     /// The transit key (ecdsa-p256) that signs CI ID tokens; empty: Forgust's own.
     pub ci_signing_key: String,
+    /// The transit key (ed25519) that signs the commits Forgust makes; empty: they are not signed.
+    pub commit_signing_key: String,
     /// Where jobs sign in (JWT auth) to read their secrets, the role of those
     /// that name none, and the audience of the token they sign in with.
     pub ci_auth_mount: String,
     pub ci_role: String,
     pub ci_audience: String,
+    /// The only place references in the admin area may point to (`secret/forgust/admin`);
+    /// empty: they can't be references.
+    pub admin_path: String,
+    /// The role projects sign in with for the references in their settings; empty: none.
+    pub project_role: String,
     pub timeout_secs: u64,
 }
 
@@ -591,9 +598,12 @@ impl Default for OpenBaoConfig {
             transit_mount: "transit".into(),
             transit_key: "forgust".into(),
             ci_signing_key: "forgust-ci".into(),
+            commit_signing_key: String::new(),
             ci_auth_mount: "jwt".into(),
             ci_role: String::new(),
             ci_audience: "openbao".into(),
+            admin_path: String::new(),
+            project_role: String::new(),
             timeout_secs: 5,
         }
     }

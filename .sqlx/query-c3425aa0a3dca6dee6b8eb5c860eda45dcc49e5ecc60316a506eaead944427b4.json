@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_job_leases SET renew_at = now() + make_interval(secs => $2), ends_at = now() + make_interval(secs => $3) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c3425aa0a3dca6dee6b8eb5c860eda45dcc49e5ecc60316a506eaead944427b4"
+}

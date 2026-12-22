@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { api, bytes, timeAgo, type S } from "../api/client";
-import { useSession } from "../session";
+import { useReferenceHint, useSession } from "../session";
 import { Card, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, Section } from "../components/ui";
 import { Combobox, Select } from "../components/controls";
 import { DateTimeField } from "../components/DateField";
@@ -401,6 +401,7 @@ export function DependencyUpdatesAdmin() {
 }
 
 function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
+  const reference = useReferenceHint("admin");
   const put = usePartSave<S["AdminRenovateStatus"]>(["admin-renovate"], "/admin/renovate");
   const runs = useSectionForm({ image: s.image, tags: s.tags.join(", "), max_concurrent: s.max_concurrent, timeout_secs: s.timeout_secs }, async (v) => {
     const r = await put({ ...v, tags: splitTags(v.tags) });
@@ -453,7 +454,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
           <Field label="Username">
             <input value={pull.value.image_pull_username} autoComplete="off" onChange={(e) => pull.set({ ...pull.value, image_pull_username: e.target.value })} />
           </Field>
-          <Field label="Password" hint={s.image_pull_password_set ? "Set. Type a new one to replace it." : undefined}>
+          <Field label="Password" hint={`${s.image_pull_password_set ? "Set. Type a new one to replace it." : ""}${reference}`.trim() || undefined}>
             <PasswordInput value={pull.value.image_pull_password} autoComplete="new-password" onChange={(e) => pull.set({ ...pull.value, image_pull_password: e.target.value })} />
           </Field>
           <SaveRow dirty={pull.dirty} busy={pull.busy} saved={pull.saved}>
@@ -474,7 +475,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
           <Field label="More variables" hint="One NAME=value per line, given to every run and shown in its job: no secrets">
             <textarea className="mono" rows={3} value={config.value.extra_env} onChange={(e) => config.set({ ...config.value, extra_env: e.target.value })} />
           </Field>
-          <Field label="github.com token" hint={s.github_com_token_set ? "Set. Type a new one to replace it." : "For changelogs. Use a token with no scopes: every run has it."}>
+          <Field label="github.com token" hint={`${s.github_com_token_set ? "Set. Type a new one to replace it." : "For changelogs. Use a token with no scopes: every run has it."}${reference}`}>
             <PasswordInput value={config.value.github_com_token} autoComplete="new-password" onChange={(e) => config.set({ ...config.value, github_com_token: e.target.value })} />
           </Field>
           <SaveRow dirty={config.dirty} busy={config.busy} saved={config.saved}>
@@ -678,6 +679,7 @@ export function AiReviewAdmin() {
 }
 
 function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
+  const reference = useReferenceHint("admin");
   const put = usePartSave<S["AdminAiReviewStatus"]>(["admin-ai-review"], "/admin/ai_review");
   const modelOf = (r: S["AdminAiReviewStatus"]) => ({ provider: r.provider, base_url: r.base_url, api_key: "", model: r.model, ca_pem: r.ca_pem ?? "" });
   const model = useSectionForm(modelOf(s), async (v) =>
@@ -753,7 +755,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
           <Field label="Endpoint" hint="The API's base, reached from the runners: https://api.openai.com/v1, http://vllm:8000/v1">
             <input className="mono" value={mv.base_url} placeholder="https://api.openai.com/v1" onChange={(e) => model.set({ ...mv, base_url: e.target.value })} />
           </Field>
-          <Field label="API key" hint={s.api_key_set ? "Set. Type a new one to replace it." : "Sent as a bearer token, masked in the job; none for a local model"}>
+          <Field label="API key" hint={`${s.api_key_set ? "Set. Type a new one to replace it." : "Sent as a bearer token, masked in the job; none for a local model."}${reference}`}>
             <PasswordInput value={mv.api_key} autoComplete="new-password" onChange={(e) => model.set({ ...mv, api_key: e.target.value })} />
           </Field>
           <Field label="Model">

@@ -64,12 +64,16 @@ impl Bao {
         bao.call("POST", &format!("sys/auth/approle-{id}"), json!({ "type": "approle" })).await;
         bao.call("POST", &format!("transit-{id}/keys/forgust"), json!({})).await;
         bao.call("POST", &format!("transit-{id}/keys/forgust-ci"), json!({ "type": "ecdsa-p256" })).await;
+        bao.call("POST", &format!("transit-{id}/keys/forgust-commits"), json!({ "type": "ed25519" })).await;
         let policy = format!(
             r#"path "transit-{id}/encrypt/forgust" {{ capabilities = ["update"] }}
 path "transit-{id}/decrypt/forgust" {{ capabilities = ["update"] }}
 path "transit-{id}/keys/forgust-ci" {{ capabilities = ["read"] }}
 path "transit-{id}/sign/forgust-ci/*" {{ capabilities = ["update"] }}
-path "secret/data/{id}/forgust" {{ capabilities = ["read"] }}"#
+path "transit-{id}/keys/forgust-commits" {{ capabilities = ["read"] }}
+path "transit-{id}/sign/forgust-commits" {{ capabilities = ["update"] }}
+path "secret/data/{id}/forgust" {{ capabilities = ["read"] }}
+path "secret/data/{id}/admin/*" {{ capabilities = ["read"] }}"#
         );
         bao.call("POST", &format!("sys/policies/acl/forgust-{id}"), json!({ "policy": policy })).await;
         let role = format!("auth/approle-{id}/role/forgust");
@@ -100,12 +104,48 @@ path "secret/data/{id}/forgust" {{ capabilities = ["read"] }}"#
         let key = self.call("GET", &format!("transit-{id}/keys/forgust-ci"), json!({})).await;
         let pem = &key["data"]["keys"]["1"]["public_key"];
         self.call("POST", &format!("auth/jwt-{id}/config"), json!({ "jwt_validation_pubkeys": [pem], "bound_issuer": srv.base })).await;
-        let policy = format!(r#"path "secret/data/{id}/app" {{ capabilities = ["read"] }}"#);
+        let policy = format!(
+            r#"path "secret/data/{id}/app" {{ capabilities = ["read"] }}
+path "database-{id}/creds/*" {{ capabilities = ["read"] }}"#
+        );
         self.call("POST", &format!("sys/policies/acl/jobs-{id}"), json!({ "policy": policy })).await;
         let role = json!({
             "role_type": "jwt", "user_claim": "project_path", "bound_audiences": ["openbao"], "token_ttl": "1m",
             "bound_claims": claims, "token_policies": [format!("jobs-{id}")],
         });
         self.call("POST", &format!("auth/jwt-{id}/role/jobs"), role).await;
+    }
+
+    /// The role `projects`: each project reads what is under its own id. After [`Bao::trust`].
+    pub async fn trust_projects(&self) {
+        let id = &self.id;
+        let mounts = self.call("GET", "sys/auth", json!({})).await;
+        let accessor = mounts["data"][format!("jwt-{id}/")]["accessor"].as_str().unwrap().to_string();
+        let policy =
+            format!(r#"path "secret/data/{id}/projects/{{{{identity.entity.aliases.{accessor}.name}}}}/*" {{ capabilities = ["read"] }}"#);
+        self.call("POST", &format!("sys/policies/acl/projects-{id}"), json!({ "policy": policy })).await;
+        let role = json!({
+            "role_type": "jwt", "user_claim": "project_id", "bound_audiences": ["openbao"], "token_ttl": "1m",
+            "bound_claims": { "token_use": "project" }, "token_policies": [format!("projects-{id}")],
+        });
+        self.call("POST", &format!("auth/jwt-{id}/role/projects"), role).await;
+    }
+
+    /// `database-<id>/creds/app` makes accounts on the test's Postgres, which
+    /// OpenBao reaches as `FORGUST_TEST_OPENBAO_PG`.
+    pub async fn database(&self) {
+        let id = &self.id;
+        let at = env("FORGUST_TEST_OPENBAO_PG", "db:5432");
+        self.call("POST", &format!("sys/mounts/database-{id}"), json!({ "type": "database" })).await;
+        let config = json!({
+            "plugin_name": "postgresql-database-plugin", "allowed_roles": ["app"], "username": "forgust", "password": "forgust",
+            "connection_url": format!("postgresql://{{{{username}}}}:{{{{password}}}}@{at}/postgres?sslmode=disable"),
+        });
+        self.call("POST", &format!("database-{id}/config/pg"), config).await;
+        let role = json!({
+            "db_name": "pg", "default_ttl": "10m", "max_ttl": "1h",
+            "creation_statements": ["CREATE ROLE \"{{name}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}'"],
+        });
+        self.call("POST", &format!("database-{id}/roles/app"), role).await;
     }
 }

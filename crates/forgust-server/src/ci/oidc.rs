@@ -77,7 +77,7 @@ struct Remote {
 impl Remote {
     fn of(v: SigningVersion) -> anyhow::Result<Remote> {
         use rustls_pki_types::pem::PemObject;
-        let der = rustls_pki_types::SubjectPublicKeyInfoDer::from_pem_slice(v.public_pem.as_bytes())
+        let der = rustls_pki_types::SubjectPublicKeyInfoDer::from_pem_slice(v.public_key.as_bytes())
             .map_err(|e| anyhow::anyhow!("OpenBao's public key: {e}"))?;
         // a P-256 key's description ends with its uncompressed point
         let point = der.as_ref().len().checked_sub(65).map(|at| &der.as_ref()[at..]).filter(|p| p[0] == 4);
@@ -128,7 +128,7 @@ impl Signer {
         {
             return Ok(keys.clone());
         }
-        let read = match bao.signing_key().await {
+        let read = match bao.signing_key(&bao.config().ci_signing_key, "ecdsa-p256").await {
             Ok(v) => v.into_iter().map(Remote::of).collect::<anyhow::Result<Vec<_>>>(),
             Err(e) => Err(e.into()),
         };
@@ -146,7 +146,7 @@ impl Signer {
     }
 
     async fn sign(&self, state: &AppState, claims: &Value) -> anyhow::Result<String> {
-        let Some(bao) = remote_signer(state.openbao.as_ref()) else { return key(state).await?.sign(claims) };
+        let Some(bao) = remote_signer(state.openbao.as_deref()) else { return key(state).await?.sign(claims) };
         // the job's log says why it has no token
         self.sign_remotely(bao, claims).await.map_err(|e| JobProblem(format!("the job's ID token was not signed: {e:#}")).into())
     }
@@ -157,12 +157,12 @@ impl Signer {
         let k = keys.iter().rev().find(|k| now - k.created_at > NEW_VERSION_WAITS).or(keys.first());
         let k = k.ok_or_else(|| anyhow::anyhow!("OpenBao's signing key has no version"))?;
         let input = signing_input(&k.kid, claims)?;
-        let sig = bao.sign(k.version, input.as_bytes()).await?;
+        let sig = bao.sign_jws(k.version, input.as_bytes()).await?;
         Ok(format!("{input}.{sig}"))
     }
 
     async fn published(&self, state: &AppState) -> anyhow::Result<Vec<Value>> {
-        let Some(bao) = remote_signer(state.openbao.as_ref()) else { return Ok(vec![key(state).await?.jwk()]) };
+        let Some(bao) = remote_signer(state.openbao.as_deref()) else { return Ok(vec![key(state).await?.jwk()]) };
         let mut out: Vec<Value> = self.remote_keys(bao).await?.iter().rev().map(|k| k.jwk.clone()).collect();
         if forgust_db::ci::instance_key_retired_since(&state.db, KEY_NAME, MAX_LIFETIME_SECS as f64).await? {
             out.push(key(state).await?.jwk());
@@ -212,7 +212,7 @@ async fn discovery(State(state): State<AppState>) -> Response {
             "sub", "aud", "exp", "iat", "iss", "jti", "nbf", "namespace_id", "namespace_path", "project_id",
             "project_path", "user_id", "user_login", "user_email", "pipeline_id", "pipeline_source", "job_id",
             "ref", "ref_type", "ref_path", "ref_protected", "environment", "environment_protected",
-            "deployment_tier", "runner_id", "runner_environment", "sha", "project_visibility",
+            "deployment_tier", "runner_id", "runner_environment", "sha", "project_visibility", "token_use",
         ],
     }))
     .into_response()
@@ -248,6 +248,25 @@ impl JobFacts<'_> {
     }
 }
 
+/// The token a project signs in to OpenBao with, for the secrets of its
+/// settings (mirrors, webhooks). `token_use` tells it from a job's: a job
+/// chooses its token's audience, never its claims.
+pub async fn project_token(state: &AppState, p: &forgust_db::projects::Project, audience: &str) -> anyhow::Result<String> {
+    let now = chrono::Utc::now().timestamp();
+    let claims = json!({
+        "iss": state.cfg.server.external_url,
+        "sub": format!("project_path:{}", p.full_path),
+        "aud": audience,
+        "iat": now, "nbf": now - 5, "exp": now + 300,
+        "jti": crate::crypto::random_urlsafe(16),
+        "token_use": "project",
+        "namespace_id": p.namespace_id.to_string(),
+        "project_id": p.id.to_string(),
+        "project_path": p.full_path,
+    });
+    state.ci_signer.sign(state, &claims).await
+}
+
 /// One token per `id_tokens` entry: (variable name, JWT).
 pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<String>)]) -> anyhow::Result<Vec<(String, String)>> {
     let now = chrono::Utc::now().timestamp();
@@ -269,6 +288,7 @@ pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<S
             "namespace_path": f.namespace_path,
             "project_id": f.project.id.to_string(),
             "project_path": f.project.full_path,
+            "token_use": "job",
             "project_visibility": visibility,
             "pipeline_id": f.pipeline.id.to_string(),
             "pipeline_source": f.pipeline.source,

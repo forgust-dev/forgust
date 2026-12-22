@@ -69,6 +69,10 @@ transit_mount = "transit"
 transit_key = "forgust"
 # the transit key (ecdsa-p256) that signs CI ID tokens; empty: a key of Forgust's own
 ci_signing_key = "forgust-ci"
+# the transit key (ed25519) that signs the commits Forgust makes (merges, squashes,
+# rebases, edits in the browser), shown as verified; empty: they are not signed. When
+# OpenBao can't sign, the merge or the edit fails and says so
+commit_signing_key = ""
 # where CI jobs sign in (JWT auth) to read their `secrets:` and the variables that are
 # references, the role of those that name none, and the audience of their token. Any
 # workflow can ask for any path with it: bind the role to `project_path`, and to
@@ -76,6 +80,14 @@ ci_signing_key = "forgust-ci"
 ci_auth_mount = "jwt"
 ci_role = ""
 ci_audience = "openbao"
+# where the tokens and passwords of the admin area (Renovate, AI review) may point to, as
+# "openbao:<path>/...#<field>", e.g. "secret/forgust/admin"; empty: nowhere. Administrators
+# can use whatever is under it: keep the secrets of this file elsewhere
+admin_path = ""
+# the role (JWT auth, as above) projects sign in with to read the references in their
+# settings: tokens of mirrors, secrets of webhooks, Renovate's registries. Bind it to
+# `token_use` = "project", or any job can sign in with it. Empty: projects have none
+project_role = ""
 timeout_secs = 5           # per request
 
 [audit]

@@ -71,10 +71,12 @@ pub async fn checked(state: &AppState, raw: &str) -> Result<url::Url, String> {
 
 /// The mirror's address, checked again, and git's settings for it (its
 /// credentials, the pinned addresses, the CA bundle).
-async fn remote(state: &AppState, m: &Mirror) -> Result<(url::Url, Vec<(String, String)>), String> {
+async fn remote(state: &AppState, p: &Project, m: &Mirror) -> Result<(url::Url, Vec<(String, String)>), String> {
     let mut auth = Vec::new();
     if let Some(sealed) = &m.token_enc {
-        let token = state.secrets.decrypt_str(sealed).map_err(|e| format!("token: {e}"))?;
+        let token = crate::services::stored_secrets::open(state, crate::services::stored_secrets::Owner::Project(p), sealed)
+            .await
+            .map_err(|e| format!("token: {e:#}"))?;
         auth.push(crate::import::client::basic_auth(if m.username.is_empty() { "oauth2" } else { &m.username }, &token));
     }
     crate::import::client::git_remote(&m.url, state.cfg.features.imports_allow_local, auth).await.map_err(|e| e.to_string())
@@ -135,7 +137,7 @@ pub async fn pull(state: &AppState, p: &Project, m: &Mirror) -> (Vec<RefUpdate>,
 async fn apply_pull(state: &AppState, p: &Project, m: &Mirror) -> Result<(), String> {
     let err = |e: StorageError| e.to_string();
     crate::services::quotas::check_write(state, p.id, 0).await.map_err(|e| e.to_string())?;
-    let (url, cfg) = remote(state, m).await?;
+    let (url, cfg) = remote(state, p, m).await?;
     let st = &state.storage;
     // a writer like a push: maintenance (repack, prune) waits, or the fetched
     // objects could go before the refs point at them
@@ -216,7 +218,7 @@ async fn follow_default_branch(state: &AppState, p: &Project, url: &url::Url, cf
 /// (forced, and those gone here deleted there), or the protected ones only
 /// (forced, nothing deleted).
 pub async fn push(state: &AppState, p: &Project, m: &Mirror) -> Result<(), String> {
-    let (url, cfg) = remote(state, m).await?;
+    let (url, cfg) = remote(state, p, m).await?;
     let mut refspecs = vec!["+refs/tags/*:refs/tags/*".to_string()];
     if m.only_protected {
         let rules = forgust_db::protected_branches::list(&state.db, p.id).await.map_err(|e| e.to_string())?;
