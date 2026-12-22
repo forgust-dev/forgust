@@ -335,6 +335,7 @@ pub struct Running {
 
 /// Start the roles this process runs. Returns once listeners are bound.
 pub async fn start(state: AppState) -> anyhow::Result<Running> {
+    use axum::serve::ListenerExt;
     // its ports first: a server that cannot have them starts nothing, above all no worker that
     // would take jobs
     let listener = tokio::net::TcpListener::bind(&state.cfg.server.listen).await?;
@@ -381,6 +382,13 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
     let addr = listener.local_addr()?;
     tracing::info!(%addr, url = %state.cfg.server.external_url, "HTTP listening");
     let app = router(state);
+    // small answers in a row (to a runner, or of a page's requests) don't wait
+    // for the acknowledgement of the one before
+    let listener = listener.tap_io(|conn| {
+        if let Err(e) = conn.set_nodelay(true) {
+            tracing::debug!(error = %e, "TCP_NODELAY not set");
+        }
+    });
     let http = tokio::spawn(async move {
         let shutdown = async {
             let ctrl_c = tokio::signal::ctrl_c();

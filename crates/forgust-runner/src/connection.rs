@@ -311,7 +311,10 @@ async fn session(
     jobs: &mut Jobs,
     drain: &mut (impl FusedFuture<Output = ()> + Unpin),
 ) -> Result<End, SessionError> {
-    let (ws, _) = tokio::time::timeout(HANDSHAKE_TIMEOUT, tokio_tungstenite::connect_async(url))
+    // no Nagle: a small message (a job's end, what a step just printed)
+    // doesn't wait for the acknowledgement of the one before
+    let connect = tokio_tungstenite::connect_async_with_config(url, None, true);
+    let (ws, _) = tokio::time::timeout(HANDSHAKE_TIMEOUT, connect)
         .await
         .map_err(|_| SessionError::Protocol(format!("no answer from {url}")))?
         .with_context(|| format!("connecting to {url}"))?;
