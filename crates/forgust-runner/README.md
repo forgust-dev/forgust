@@ -160,7 +160,8 @@ names. On Podman, which can't turn that traffic off, every job gets its own.
   leaves the container.
 - **Artifacts and caches:** packed and unpacked inside the container as the
   steps' user; the runner sends them to the server over HTTP, straight to
-  object storage when the server uses S3. Artifacts are a zip, caches a
+  object storage when the server uses S3. Artifacts are a zip (big files that
+  don't compress are stored in it as they are), caches a
   tar.zst kept in `[cache] dir`. Each transfer is timed on the job page; cache
   hits and sizes go to CI analytics, and the host's cache usage to its runner
   page.

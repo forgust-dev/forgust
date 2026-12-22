@@ -49,6 +49,13 @@ const COMPRESSED: &[&str] = &[
     "webp", "avif", "mp3", "mp4", "webm", "woff", "woff2", "br",
 ];
 
+/// A file this big is compressed in a zip only if samples of it shrink:
+/// deflating what doesn't is slow (about 80 MB/s) and makes it larger.
+const SAMPLED_FROM: u64 = 1 << 20;
+/// Its samples: how many, spread over the file, and how long.
+const SAMPLES: u64 = 8;
+const SAMPLE: usize = 16 * 1024;
+
 /// The job a transfer belongs to.
 #[derive(Clone)]
 pub struct JobRef {
@@ -792,7 +799,8 @@ fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Out
     let mut zip: Option<(zip::ZipWriter<io::BufWriter<std::fs::File>>, tempfile::TempPath, u64)> = None;
     let mut gz: Vec<Option<(io::BufWriter<std::fs::File>, tempfile::TempPath, u64)>> = reports.iter().map(|_| None).collect();
 
-    let mut t = tar::Archive::new(io::BufReader::new(std::fs::File::open(tar_path)?));
+    let file = std::fs::File::open(tar_path)?;
+    let mut t = tar::Archive::new(io::BufReader::new(&file));
     for entry in t.entries()? {
         let mut e = entry?;
         let name = e.path()?.to_string_lossy().trim_end_matches('/').to_string();
@@ -833,7 +841,8 @@ fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Out
             } else if regular {
                 let size = h.size()?;
                 let ext = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
-                let opts = if COMPRESSED.contains(&ext.as_str()) {
+                let stored = COMPRESSED.contains(&ext.as_str()) || (size >= SAMPLED_FROM && !shrinks(&file, e.raw_file_position(), size)?);
+                let opts = if stored {
                     opts.compression_method(zip::CompressionMethod::Stored)
                 } else {
                     opts.compression_method(zip::CompressionMethod::Deflated).compression_level(Some(1))
@@ -880,6 +889,23 @@ fn split_artifacts(tar_path: &Path, a: &Artifacts, tmp: &Path) -> Result<Vec<Out
         }
     }
     Ok(out)
+}
+
+/// Whether deflate makes the `size` bytes at `start` of `file` smaller by a
+/// twentieth or more, going by samples of them.
+fn shrinks(file: &std::fs::File, start: u64, size: u64) -> io::Result<bool> {
+    use std::os::unix::fs::FileExt;
+    let mut sampled = Vec::with_capacity(SAMPLES as usize * SAMPLE);
+    let mut sample = [0; SAMPLE];
+    for i in 0..SAMPLES {
+        // the first at its start, the last at its end
+        let at = (size - SAMPLE as u64) / (SAMPLES - 1) * i;
+        file.read_exact_at(&mut sample, start + at)?;
+        sampled.extend_from_slice(&sample);
+    }
+    let mut deflated = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+    deflated.write_all(&sampled)?;
+    Ok(deflated.finish()?.len() < sampled.len() / 20 * 19)
 }
 
 fn zip_time(unix: i64) -> Option<zip::DateTime> {
@@ -1135,16 +1161,55 @@ mod tests {
     use super::*;
     use forgust_runner_protocol::job::{Paths, Report};
 
-    fn tar_of(files: &[(&str, &str)]) -> Vec<u8> {
+    fn tar_of(files: &[(&str, impl AsRef<[u8]>)]) -> Vec<u8> {
         let mut b = tar::Builder::new(Vec::new());
         for (name, body) in files {
+            let body = body.as_ref();
             let mut h = tar::Header::new_gnu();
             h.set_size(body.len() as u64);
             h.set_mode(0o644);
             h.set_mtime(1_700_000_000);
-            b.append_data(&mut h, name, body.as_bytes()).unwrap();
+            b.append_data(&mut h, name, body).unwrap();
         }
         b.into_inner().unwrap()
+    }
+
+    /// Bytes that don't compress.
+    fn noise(len: usize) -> Vec<u8> {
+        let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x.to_le_bytes()
+        };
+        std::iter::repeat_with(&mut next).flatten().take(len).collect()
+    }
+
+    /// A big file that doesn't compress is stored in the archive, whatever its
+    /// name; one that does in part isn't, nor a small one.
+    #[test]
+    fn a_big_file_that_does_not_compress_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("in.tar");
+        let half: Vec<u8> = noise(1 << 20).into_iter().chain(std::iter::repeat_n(b'a', 1 << 20)).collect();
+        let files = [("out/noise", noise(2 << 20)), ("out/half", half), ("out/small", noise(1 << 10)), ("out/text", vec![b'a'; 2 << 20])];
+        std::fs::write(&path, tar_of(&files)).unwrap();
+        // one read for a report too, as its archive's copy comes from a spool
+        let a = Artifacts {
+            archive: Some(Paths { paths: vec!["out".into()], exclude: vec![] }),
+            reports: vec![Report { file_type: "junit".into(), paths: vec!["out/noise".into()] }],
+            expire_in: None,
+        };
+        let out = split_artifacts(&path, &a, dir.path()).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&out[0].path).unwrap()).unwrap();
+        for (name, body) in &files {
+            let mut f = z.by_name(name).unwrap();
+            assert_eq!(f.compression() == zip::CompressionMethod::Stored, *name == "out/noise", "{name}");
+            let mut got = Vec::new();
+            f.read_to_end(&mut got).unwrap();
+            assert!(got == *body, "{name}");
+        }
     }
 
     #[test]
