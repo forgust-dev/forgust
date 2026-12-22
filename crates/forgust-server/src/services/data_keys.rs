@@ -16,7 +16,7 @@ use sqlx::PgPool;
 
 use crate::config::Config;
 use crate::crypto::SecretBox;
-use crate::secret_storage::SecretStorage;
+use crate::secret_storage::{REFERENCE, SecretStorage, TransitKey};
 use crate::state::AppState;
 
 fn key_file(cfg: &Config) -> PathBuf {
@@ -35,20 +35,30 @@ fn local_key(cfg: &Config) -> anyhow::Result<Option<String>> {
     Ok(Some(std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?))
 }
 
-fn create_local_key(cfg: &Config) -> anyhow::Result<String> {
+/// Write `<data_dir>/secret.key`, which must not be there yet.
+fn write_local_key(cfg: &Config, key: &str) -> anyhow::Result<PathBuf> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let path = key_file(cfg);
     std::fs::create_dir_all(&cfg.server.data_dir)?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+    file.write_all(key.as_bytes())?;
+    file.sync_all()?;
+    // its name too: soon nothing else has the key
+    std::fs::File::open(&cfg.server.data_dir)?.sync_all()?;
+    Ok(path)
+}
+
+fn create_local_key(cfg: &Config) -> anyhow::Result<String> {
     let key = SecretBox::generate_key();
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?.write_all(key.as_bytes())?;
+    let path = write_local_key(cfg, &key)?;
     tracing::warn!(path = %path.display(), "generated security.secret_key; back this file up with the database");
     Ok(key)
 }
 
 /// The secret storage, when it wraps the keys.
 fn wrapper(store: Option<&SecretStorage>) -> Option<&SecretStorage> {
-    store.filter(|s| !s.config().transit_key.is_empty())
+    store.filter(|s| s.key_name(TransitKey::Root).is_some())
 }
 
 /// What seals secrets: the keys the secret storage wraps when there are, else the local one
@@ -93,15 +103,7 @@ pub async fn load(cfg: &Config, pool: &PgPool, store: Option<&SecretStorage>) ->
         // two processes at once: whoever wrote first wins
         keys = forgust_db::data_keys::all(pool).await?;
     }
-    let (first, later) = keys.split_first().context("no data key")?;
-    anyhow::ensure!(first.version == 1, "data key 1 is missing");
-    let secrets = SecretBox::from_base64(&unwrap_key(store, first).await?)?;
-    for k in later {
-        secrets.add_key(k.version, &unwrap_key(store, k).await?)?;
-        if k.active {
-            secrets.activate(k.version);
-        }
-    }
+    let (secrets, _) = unwrap_all(store, &keys).await?;
     if local.is_some() {
         tracing::warn!(
             "the secret storage wraps the secret key: once it is backed up, remove security.secret_key and {}",
@@ -109,6 +111,23 @@ pub async fn load(cfg: &Config, pool: &PgPool, store: Option<&SecretStorage>) ->
         );
     }
     Ok(secrets)
+}
+
+/// What the wrapped keys open and seal, and the one in use.
+async fn unwrap_all(store: &SecretStorage, keys: &[DataKey]) -> anyhow::Result<(SecretBox, String)> {
+    let (first, later) = keys.split_first().context("no data key")?;
+    anyhow::ensure!(first.version == 1, "data key 1 is missing");
+    let mut current = unwrap_key(store, first).await?;
+    let secrets = SecretBox::from_base64(&current)?;
+    for k in later {
+        let key = unwrap_key(store, k).await?;
+        secrets.add_key(k.version, &key)?;
+        if k.active {
+            secrets.activate(k.version);
+            current = key;
+        }
+    }
+    Ok((secrets, current))
 }
 
 async fn unwrap_key(store: &SecretStorage, k: &DataKey) -> anyhow::Result<String> {
@@ -152,6 +171,87 @@ pub async fn rotate(pool: &PgPool, store: Option<&SecretStorage>) -> anyhow::Res
     anyhow::ensure!(!forgust_db::data_keys::all(pool).await?.is_empty(), "run `forgust admin wrap-key` first");
     let wrapped = store.wrap(&SecretBox::generate_key()).await?;
     forgust_db::data_keys::insert_next(pool, &wrapped).await?.context("the last rotation is not over: its key is being taken into use")
+}
+
+/// What [`unwrap_to_local`] did.
+pub struct Unwrapped {
+    /// Where the key is now.
+    pub key: String,
+    /// Stored values no key opens, left as they are.
+    pub unreadable: u64,
+    /// The key was changed since the first one: links in emails already sent stop working.
+    pub rotated: bool,
+}
+
+/// `forgust admin unwrap-key`: the key in use comes back to `secret.key`, and
+/// Forgust can do without the secret storage. No server may run meanwhile: it
+/// would go on sealing with a key that is gone.
+pub async fn unwrap_to_local(cfg: &Config, pool: &PgPool, store: Option<&SecretStorage>) -> anyhow::Result<Unwrapped> {
+    let store =
+        wrapper(store).context("the key is read from the secret storage: keep [secret_storage] and its transit_key until it is back")?;
+    let keys = forgust_db::data_keys::all(pool).await?;
+    anyhow::ensure!(!keys.is_empty(), "the secret storage does not wrap this database's key: there is nothing to bring back");
+    let (secrets, key) = unwrap_all(store, &keys).await?;
+    let (_, version) = secrets.versions();
+    check_opens(pool, &secrets).await?;
+    let local = local_key(cfg)?;
+    if let Some(local) = &local
+        && local.trim() != key
+    {
+        let at = if cfg.security.secret_key.is_empty() { key_file(cfg).display().to_string() } else { "security.secret_key".into() };
+        anyhow::bail!("{at} holds another key than the one in use: move it away first (keep a copy, older backups may need it)");
+    }
+    // what older keys sealed, if a rotation was not over
+    let sealed = if version > 1 { reseal_all(pool, &secrets, version).await? } else { Pass::default() };
+
+    let mut tx = pool.begin().await?;
+    forgust_db::data_keys::lock(&mut tx).await?;
+    anyhow::ensure!(!recently(&forgust_db::data_keys::last_seen(&mut *tx).await?), "a Forgust server is running: stop them all first");
+    forgust_db::data_keys::unwrapped(&mut tx, version).await?;
+    let at = match local {
+        Some(_) if !cfg.security.secret_key.is_empty() => "security.secret_key".into(),
+        Some(_) => key_file(cfg).display().to_string(),
+        // before the wrapped copy goes; run again, it is found there
+        None => write_local_key(cfg, &key)?.display().to_string(),
+    };
+    tx.commit().await?;
+    Ok(Unwrapped { key: at, unreadable: sealed.unreadable, rotated: version > 1 })
+}
+
+fn recently(seen: &Option<(chrono::DateTime<chrono::Utc>, f64)>) -> bool {
+    seen.is_some_and(|(_, ago)| ago < forgust_db::data_keys::READER_GONE_SECS)
+}
+
+/// Wait until servers stopped lately count as stopped; an error as soon as one shows that it runs.
+pub async fn wait_for_servers_to_stop(pool: &PgPool) -> anyhow::Result<()> {
+    let mut before = None;
+    loop {
+        let seen = forgust_db::data_keys::last_seen(pool).await?;
+        let Some((at, _)) = seen.filter(|_| recently(&seen)) else { return Ok(()) };
+        match before {
+            None => println!("Making sure that no Forgust server runs: up to two minutes after the last one stopped…"),
+            Some(before) => anyhow::ensure!(at <= before, "a Forgust server is running: stop them all first"),
+        }
+        before = Some(at);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
+/// Every stored setting that is a reference to the secret storage, in words.
+pub async fn references(pool: &PgPool, secrets: &SecretBox) -> anyhow::Result<Vec<String>> {
+    let mut out = Vec::new();
+    for t in forgust_db::data_keys::stored_tokens(pool).await? {
+        let is = t.is_reference
+            || secrets.decrypt_str(&t.sealed).is_ok_and(|v| {
+                // AI review's options are a JSON object
+                let options = serde_json::from_str::<std::collections::BTreeMap<String, String>>(&v);
+                v.starts_with(REFERENCE) || options.is_ok_and(|o| o.values().any(|v| v.starts_with(REFERENCE)))
+            });
+        if is {
+            out.push(format!("{}: {}", t.path.as_deref().unwrap_or("Admin area"), t.what));
+        }
+    }
+    Ok(out)
 }
 
 pub const TICK: Duration = Duration::from_secs(30);
@@ -217,13 +317,26 @@ pub async fn reseal(state: &AppState, version: i32) -> anyhow::Result<()> {
     state.secrets.activate(version);
     let (_, sealing) = state.secrets.versions();
     anyhow::ensure!(sealing >= version, "data key {version} is not loaded");
-    let (mut count, mut unreadable) = (0, 0);
+    let all = reseal_all(db, &state.secrets, sealing).await?;
+    if !forgust_db::data_keys::resealed(db, version).await? {
+        // another run of the job ended first
+        return Ok(());
+    }
+    let details = serde_json::json!({ "version": version, "values": all.replaced, "unreadable": all.unreadable });
+    crate::services::write_audit(state, "system", None, "data_key_rotated", None, details, None).await;
+    tracing::info!(version, values = all.replaced, "secrets re-encrypted with the new data key");
+    Ok(())
+}
+
+/// Re-encrypt what other keys than `sealing`, the one `secrets` seals with, sealed.
+async fn reseal_all(db: &PgPool, secrets: &SecretBox, sealing: i32) -> anyhow::Result<Pass> {
+    let mut all = Pass::default();
     for column in forgust_db::data_keys::SEALED {
-        forgust_db::data_keys::resealing(db, version).await?;
+        forgust_db::data_keys::resealing(db, sealing).await?;
         // a value that changes while it is replaced is met again in the next pass
         for _ in 0..5 {
-            let pass = reseal_pass(state, *column, sealing).await?;
-            count += pass.replaced;
+            let pass = reseal_pass(db, secrets, *column, sealing).await?;
+            all.replaced += pass.replaced;
             if !pass.changed {
                 if pass.unreadable > 0 {
                     tracing::warn!(
@@ -233,19 +346,12 @@ pub async fn reseal(state: &AppState, version: i32) -> anyhow::Result<()> {
                         "sealed values no key opens: left as they are"
                     );
                 }
-                unreadable += pass.unreadable;
+                all.unreadable += pass.unreadable;
                 break;
             }
         }
     }
-    if !forgust_db::data_keys::resealed(db, version).await? {
-        // another run of the job ended first
-        return Ok(());
-    }
-    let details = serde_json::json!({ "version": version, "values": count, "unreadable": unreadable });
-    crate::services::write_audit(state, "system", None, "data_key_rotated", None, details, None).await;
-    tracing::info!(version, values = count, "secrets re-encrypted with the new data key");
-    Ok(())
+    Ok(all)
 }
 
 #[derive(Default)]
@@ -258,8 +364,7 @@ struct Pass {
 }
 
 /// Once through a column, re-encrypting what another key than `sealing` sealed.
-async fn reseal_pass(state: &AppState, column: (&'static str, &'static str), sealing: i32) -> anyhow::Result<Pass> {
-    let db = &state.db;
+async fn reseal_pass(db: &PgPool, secrets: &SecretBox, column: (&'static str, &'static str), sealing: i32) -> anyhow::Result<Pass> {
     let mut pass = Pass::default();
     let pages = forgust_db::data_keys::pages(db, column.0).await?;
     for from in (0..pages).step_by(PAGES) {
@@ -269,11 +374,11 @@ async fn reseal_pass(state: &AppState, column: (&'static str, &'static str), sea
         }
         let mut tx = db.begin().await?;
         for (row, old) in rows {
-            let Ok(plain) = state.secrets.decrypt(&old) else {
+            let Ok(plain) = secrets.decrypt(&old) else {
                 pass.unreadable += 1;
                 continue;
             };
-            if forgust_db::data_keys::replace_sealed(&mut *tx, column, &row, &old, &state.secrets.encrypt(&plain)?).await? {
+            if forgust_db::data_keys::replace_sealed(&mut *tx, column, &row, &old, &secrets.encrypt(&plain)?).await? {
                 pass.replaced += 1;
             } else {
                 pass.changed = true;

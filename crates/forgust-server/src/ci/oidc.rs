@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sha2::Digest;
 
 use crate::ci::workflows::JobProblem;
-use crate::secret_storage::{SecretStorage, SigningVersion};
+use crate::secret_storage::{SecretStorage, SigningVersion, TransitKey};
 use crate::state::AppState;
 
 const KEY_NAME: &str = "ci_id_tokens_es256";
@@ -102,7 +102,7 @@ pub struct Signer {
 
 /// The secret storage, when it signs.
 fn remote_signer(store: Option<&SecretStorage>) -> Option<&SecretStorage> {
-    store.filter(|s| !s.config().ci_signing_key.is_empty())
+    store.filter(|s| s.key_name(TransitKey::IdTokens).is_some())
 }
 
 impl Signer {
@@ -113,12 +113,7 @@ impl Signer {
         let signer = Signer { local: Default::default(), remote: Default::default() };
         let store = remote_signer(store);
         if let Some(store) = store {
-            signer.remote_keys(store).await.with_context(|| {
-                format!(
-                    "reading the transit key secret_storage.ci_signing_key names (`{}`, of type ecdsa-p256)",
-                    store.config().ci_signing_key
-                )
-            })?;
+            signer.remote_keys(store).await.with_context(|| store.reading(TransitKey::IdTokens))?;
         }
         forgust_db::ci::retire_instance_key(db, KEY_NAME, store.is_some()).await?;
         Ok(signer)
@@ -131,7 +126,7 @@ impl Signer {
         {
             return Ok(keys.clone());
         }
-        let read = match store.ci_signing_versions().await {
+        let read = match store.versions(TransitKey::IdTokens).await {
             Ok(v) => v.into_iter().map(Remote::of).collect::<anyhow::Result<Vec<_>>>(),
             Err(e) => Err(e.into()),
         };

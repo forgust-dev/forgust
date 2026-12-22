@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
 import { api, plural, timeAgo, type S, bytes } from "../../api/client";
-import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
+import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, Tile, QuotaBar, useFormRun } from "../../components/ui";
+import { SecretField } from "../../components/SecretField";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select } from "../../components/controls";
 import { AccessTokens, DeployTokens } from "../../components/Tokens";
@@ -13,7 +14,7 @@ import { HostRules } from "../../components/HostRules";
 import { useBranches } from "./Code";
 import { fetchers } from "../../prefetch";
 import { PlaceField } from "../../components/Members";
-import { useReferenceHint, useSession } from "../../session";
+import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
 import { settingsPage, type SettingsSlug } from "./settingsPages";
@@ -1442,7 +1443,6 @@ function FirstUpdate({ m, form, empty, onClose, onAgain, onBack }: { m?: S["Mirr
 }
 
 function Mirrors({ ctx }: { ctx: Ctx }) {
-  const reference = useReferenceHint("projects");
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["mirrors", ctx.p.id];
@@ -1574,9 +1574,7 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
           <Field label="Username" hint="Optional: GitLab, GitHub, Gitea and Forgejo take any name with a token.">
             <input value={form.username} autoComplete="off" {...AS_TYPED} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           </Field>
-          <Field label="Token or password" hint={`${form.direction === "push" ? "With write access to the repository." : "Optional for a public repository."} Kept encrypted.${reference}`}>
-            <PasswordInput autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
-          </Field>
+          <SecretField label="Token or password" hint={`${form.direction === "push" ? "With write access to the repository." : "Optional for a public repository."} Kept encrypted.`} whose="projects" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
         </div>
         {form.direction === "pull" ? (
           <div className="row wrap">

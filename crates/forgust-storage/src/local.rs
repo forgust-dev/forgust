@@ -62,19 +62,48 @@ pub struct LocalStorage {
     signer: std::sync::OnceLock<std::sync::Arc<dyn crate::CommitSigner>>,
 }
 
-/// A commit object with its signature as git writes it: the last header, in
-/// the header of the repository's hash.
-fn with_signature(commit: &[u8], signature: &str, sha256: bool) -> Option<Vec<u8>> {
-    let end = commit.windows(2).position(|w| w == b"\n\n")? + 1;
-    let mut out = commit[..end].to_vec();
-    out.extend_from_slice(if sha256 { b"gpgsig-sha256" } else { b"gpgsig" });
-    for line in signature.trim_end().lines() {
-        out.push(b' ');
-        out.extend_from_slice(line.as_bytes());
-        out.push(b'\n');
+/// A name or an address as `git commit-tree` writes it: without the characters
+/// that end it, nor punctuation around it.
+fn ident_part(s: &str) -> String {
+    let crud = |c: char| c <= ' ' || matches!(c, ',' | ':' | ';' | '<' | '>' | '"' | '\\' | '\'');
+    s.trim_matches(crud).chars().filter(|c| !matches!(c, '\n' | '<' | '>')).collect()
+}
+
+/// A commit object as `git commit-tree` makes it, in two parts: its headers
+/// (a signature is one more) and the rest.
+fn commit_object(
+    tree: &str,
+    parents: &[String],
+    message: &str,
+    author: &Identity,
+    committer: &Identity,
+    time: &str,
+) -> Result<(String, String)> {
+    let ident = |i: &Identity| {
+        let (name, email) = (ident_part(&i.name), ident_part(&i.email));
+        if name.is_empty() || name.contains('\0') || email.contains('\0') {
+            return Err(StorageError::Invalid("a commit's author needs a name".into()));
+        }
+        Ok(format!("{name} <{email}> {time}"))
+    };
+    if message.contains('\0') {
+        return Err(StorageError::Invalid("a commit message can't have a NUL character".into()));
     }
-    out.extend_from_slice(&commit[end..]);
-    Some(out)
+    let mut headers = format!("tree {tree}\n");
+    for (i, p) in parents.iter().enumerate() {
+        if !parents[..i].contains(p) {
+            headers += &format!("parent {p}\n");
+        }
+    }
+    headers += &format!("author {}\ncommitter {}\n", ident(author)?, ident(committer)?);
+    let end = if message.is_empty() || message.ends_with('\n') { "" } else { "\n" };
+    Ok((headers, format!("\n{message}{end}")))
+}
+
+/// The header of a signature, for the repository's hash.
+fn signature_header(signature: &str, sha256: bool) -> String {
+    let lines: Vec<&str> = signature.trim_end().lines().collect();
+    format!("{} {}\n", if sha256 { "gpgsig-sha256" } else { "gpgsig" }, lines.join("\n "))
 }
 
 /// git for another server (mirrors, imports): http(s) only (no file://,
@@ -254,21 +283,39 @@ impl LocalStorage {
         Ok(None)
     }
 
-    /// The commit `oid`, written again with a signature.
-    async fn signed(&self, repo: i64, oid: String, signer: &dyn crate::CommitSigner) -> Result<String> {
-        const MAX: usize = 16 << 20;
-        let mut c = self.git(repo);
-        c.args(["cat-file", "commit", &oid]);
-        let commit = cli::run(c, MAX, SHORT).await?;
-        if commit.truncated {
-            return Err(StorageError::Invalid("the commit message is too long".into()));
+    /// A commit signed by `signer`, written once: git is only asked to store it.
+    async fn commit_signed(
+        &self,
+        repo: i64,
+        tree: &str,
+        parents: &[String],
+        message: &str,
+        (author, committer): (&Identity, &Identity),
+        signer: &dyn crate::CommitSigner,
+    ) -> Result<String> {
+        let path = self.ensure(repo).await?;
+        // as commit-tree does: what it names is there
+        for (oid, kind) in std::iter::once((tree, "tree")).chain(parents.iter().map(|p| (p.as_str(), "commit"))) {
+            if !is_valid_oid(oid) {
+                return Err(StorageError::Invalid("bad object id".into()));
+            }
+            let spec = oid.to_string();
+            let found = self.catfile.with(&path, |cf| {
+                let spec = spec.clone();
+                Box::pin(async move { cf.info(&spec).await })
+            });
+            if found.await?.is_none_or(|h| h.kind != kind) {
+                return Err(StorageError::Git(format!("{oid} is not a {kind} of this repository")));
+            }
         }
-        let signature = signer.sign(&commit.stdout).await.map_err(StorageError::Signing)?;
-        let signed = with_signature(&commit.stdout, &signature, oid.len() == 64)
-            .ok_or_else(|| StorageError::Git(format!("{oid} is not a commit")))?;
+        let time = gix::date::Time::now_local_or_utc().to_string();
+        let (headers, rest) = commit_object(tree, parents, message, author, committer, &time)?;
+        let signature = signer.sign(format!("{headers}{rest}").as_bytes()).await.map_err(StorageError::Signing)?;
+        let commit = format!("{headers}{}{rest}", signature_header(&signature, tree.len() == 64));
         let mut c = self.git(repo);
+        // it checks the format of what it writes
         c.args(["hash-object", "-t", "commit", "-w", "--stdin"]);
-        let out = cli::run_input(c, signed, 1024, SHORT).await?;
+        let out = cli::run_input(c, commit.into_bytes(), 1024, SHORT).await?;
         let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if is_valid_oid(&oid) { Ok(oid) } else { Err(StorageError::Git(format!("hash-object returned {oid:?}"))) }
     }
@@ -1437,10 +1484,9 @@ impl Storage for LocalStorage {
         author: &Identity,
         committer: &Identity,
     ) -> Result<String> {
-        let oid = self.commit_tree_dated(repo, tree, parents, message, author, None, committer).await?;
         match self.signer.get() {
-            Some(signer) => self.signed(repo, oid, signer.as_ref()).await,
-            None => Ok(oid),
+            Some(signer) => self.commit_signed(repo, tree, parents, message, (author, committer), signer.as_ref()).await,
+            None => self.commit_tree_dated(repo, tree, parents, message, author, None, committer).await,
         }
     }
 

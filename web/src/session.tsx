@@ -96,8 +96,3 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 }
 
 export const useSession = () => useContext(Ctx);
-
-/** What to add to a token field's hint where it can be a reference to the secret storage. */
-export function useReferenceHint(whose: "admin" | "projects"): string {
-  return useSession().secretStorage[whose] ? " Or in the secret storage: secretref:mount/path#field" : "";
-}

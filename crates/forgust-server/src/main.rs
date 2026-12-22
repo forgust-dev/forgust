@@ -69,6 +69,10 @@ enum AdminCommand {
     /// Seal the stored secrets with a new key: the running servers take it into
     /// use within minutes, then re-encrypt what is stored. Needs the secret storage.
     RotateKey,
+    /// Bring the secret key back from the secret storage to secret.key in the data
+    /// directory, to stop using it. Stop the servers first. Lists the references
+    /// left to replace before [secret_storage] is removed.
+    UnwrapKey,
     /// Store one of Trivy's databases from its file, for installs that cannot
     /// reach ghcr.io (`oras pull ghcr.io/aquasecurity/trivy-db:2` on a machine
     /// that can gives `db.tar.gz`). Turn mirroring on in Admin > Security
@@ -122,15 +126,16 @@ fn main() -> anyhow::Result<()> {
     }
     let mut cfg = Config::load(cli.config.as_deref())?;
     tls::init(&cfg)?;
+    let mut in_config = Vec::new();
     // before Sentry, which must start before the server's own runtime; the
     // configuration is printed, and /health asked, without its secrets
     if !matches!(cli.command, Command::Config | Command::Health) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        rt.block_on(forgust_server::secret_storage::resolve(&mut cfg))?;
+        in_config = rt.block_on(forgust_server::secret_storage::resolve(&mut cfg))?;
     }
     let sentry = matches!(cli.command, Command::Serve).then(|| telemetry::init_sentry(&cfg.telemetry)).transpose()?.flatten();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let result = rt.block_on(run(cli.command, cfg));
+    let result = rt.block_on(run(cli.command, cfg, in_config));
     // what stops the server (no database, a taken port) is returned, never logged
     if let (Err(e), Some(_)) = (&result, &sentry) {
         let error: &(dyn std::error::Error + 'static) = e.as_ref();
@@ -139,7 +144,17 @@ fn main() -> anyhow::Result<()> {
     result
 }
 
-async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
+/// The secret storage, when there is one, and the database, for a command.
+async fn store_and_db(cfg: &Config) -> anyhow::Result<(Option<forgust_server::secret_storage::SecretStorage>, sqlx::PgPool)> {
+    telemetry::init_cli();
+    let store = forgust_server::secret_storage::SecretStorage::connect(&cfg.secret_storage).await?;
+    let pool = app::connect(cfg).await?;
+    app::migrate(&pool).await?;
+    Ok((store, pool))
+}
+
+/// `in_config`: the settings read from the secret storage.
+async fn run(command: Command, cfg: Config, in_config: Vec<String>) -> anyhow::Result<()> {
     match command {
         Command::Serve => {
             let tel = telemetry::init(&cfg.telemetry)?;
@@ -181,23 +196,44 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             println!("created user {} (id {}){}", u.username, u.id, if admin { " as administrator" } else { "" });
         }
         Command::Admin { command: AdminCommand::WrapKey } => {
-            telemetry::init_cli();
-            let store = forgust_server::secret_storage::SecretStorage::connect(&cfg.secret_storage).await?;
-            let pool = app::connect(&cfg).await?;
-            app::migrate(&pool).await?;
+            let (store, pool) = store_and_db(&cfg).await?;
             let from = services::data_keys::wrap_local(&cfg, &pool, store.as_ref()).await?;
             println!("The secret storage now wraps the secret key.");
             println!("Restart the servers, keep an offline copy of {from}, then remove it from here.");
             println!("From then on, a database backup can't be used without the secret storage's transit key: back that up too.");
         }
         Command::Admin { command: AdminCommand::RotateKey } => {
-            telemetry::init_cli();
-            let store = forgust_server::secret_storage::SecretStorage::connect(&cfg.secret_storage).await?;
-            let pool = app::connect(&cfg).await?;
-            app::migrate(&pool).await?;
+            let (store, pool) = store_and_db(&cfg).await?;
             let version = services::data_keys::rotate(&pool, store.as_ref()).await?;
             println!("data key {version} is stored: the running servers take it into use, then re-encrypt the stored secrets");
             println!("(the audit log says `data_key_rotated` when it is done)");
+        }
+        Command::Admin { command: AdminCommand::UnwrapKey } => {
+            let (store, pool) = store_and_db(&cfg).await?;
+            services::data_keys::wait_for_servers_to_stop(&pool).await?;
+            let done = services::data_keys::unwrap_to_local(&cfg, &pool, store.as_ref()).await?;
+            println!("The secret key is in {}: back it up, and give it to every server of this instance.", done.key);
+            println!("Database backups made until now still need the secret storage's transit key: keep it as long as you keep them.");
+            if done.rotated {
+                println!("Unsubscribe links in emails already sent stop working.");
+            }
+            if done.unreadable > 0 {
+                println!("{} stored value(s) could not be opened by any key and were left as they are.", done.unreadable);
+            }
+            // the key is local now: nothing is asked of the secret storage
+            let secrets = services::data_keys::load(&cfg, &pool, None).await?;
+            let mut left: Vec<String> = in_config.iter().map(|n| format!("Configuration: {n}")).collect();
+            left.extend(services::data_keys::references(&pool, &secrets).await?);
+            if left.is_empty() {
+                println!("No setting refers to the secret storage.");
+            } else {
+                println!("These settings still refer to the secret storage. Start the servers, replace them, then go on:");
+                for l in left {
+                    println!("  {l}");
+                }
+            }
+            println!("Workflows that read `secrets:` from it need CI/CD variables instead.");
+            println!("Then remove [secret_storage] from the configuration and restart the servers.");
         }
         Command::Admin { command: AdminCommand::LocalSignIn { state } } => {
             telemetry::init_cli();

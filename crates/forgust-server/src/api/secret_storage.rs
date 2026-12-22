@@ -11,6 +11,7 @@ use utoipa::ToSchema;
 
 use crate::auth::Admin;
 use crate::error::ApiResult;
+use crate::secret_storage::TransitKey;
 use crate::state::AppState;
 
 #[derive(Serialize, ToSchema)]
@@ -109,18 +110,13 @@ pub fn health(s: &SecretStorageStatus) -> Option<(&'static str, String)> {
     Some(("ok", format!("{}: signed in, its keys can be used · {on} of {} uses on", c.address, s.uses.len())))
 }
 
-/// A transit key that is set.
-fn named(key: &str) -> Option<&str> {
-    Some(key).filter(|k| !k.is_empty())
-}
-
 pub async fn examine(state: &AppState) -> ApiResult<SecretStorageStatus> {
     let Some(store) = state.secret_storage.as_deref() else {
         return Ok(SecretStorageStatus { connection: None, uses: Vec::new(), root_key: None, jobs_holding: 0, jobs_unrevoked: 0 });
     };
     let c = store.config();
     let (key, jobs) = tokio::try_join!(forgust_db::data_keys::status(&state.db), forgust_db::ci_job_leases::counts(&state.db))?;
-    let key = key.filter(|_| !c.transit_key.is_empty());
+    let key = key.filter(|_| store.key_name(TransitKey::Root).is_some());
 
     let asked = Instant::now();
     let error = store.check().await.err().map(|e| e.to_string());
@@ -135,21 +131,17 @@ pub async fn examine(state: &AppState) -> ApiResult<SecretStorageStatus> {
                 None => None,
             }
         };
-        let id_tokens = async {
-            named(&c.ci_signing_key)?;
-            store.ci_signing_versions().await.err().map(|e| e.to_string())
+        let signs = async |key| {
+            store.key_name(key)?;
+            store.versions(key).await.err().map(|e| e.to_string())
         };
-        let commits = async {
-            named(&c.commit_signing_key)?;
-            store.commit_signing_versions().await.err().map(|e| e.to_string())
-        };
-        tokio::join!(root, id_tokens, commits)
+        tokio::join!(root, signs(TransitKey::IdTokens), signs(TransitKey::Commits))
     };
 
     use SecretStoragePurposeKind::*;
     let purpose =
         |kind, uses: Option<&str>, error| SecretStoragePurpose { kind, on: uses.is_some(), uses: uses.map(str::to_string), error };
-    let mut root = purpose(RootKey, named(&c.transit_key), root);
+    let mut root = purpose(RootKey, store.key_name(TransitKey::Root), root);
     // named, but the key is still the local one
     root.on = key.is_some();
     let mut jobs_read = purpose(JobSecrets, c.default_job_role(), None);
@@ -165,8 +157,8 @@ pub async fn examine(state: &AppState) -> ApiResult<SecretStorageStatus> {
         }),
         uses: vec![
             root,
-            purpose(IdTokens, named(&c.ci_signing_key), id_tokens),
-            purpose(Commits, named(&c.commit_signing_key), commits),
+            purpose(IdTokens, store.key_name(TransitKey::IdTokens), id_tokens),
+            purpose(Commits, store.key_name(TransitKey::Commits), commits),
             jobs_read,
             purpose(AdminTokens, c.admin_folder(), None),
             purpose(ProjectTokens, c.project_role(), None),

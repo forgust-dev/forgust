@@ -64,8 +64,8 @@ token = ""                 # auth = "token" only
 transit_mount = "transit"
 # the transit key that wraps the key the stored secrets are sealed with: without it, they
 # are lost. An instance that has a secret_key or a secret.key moves it there with
-# `forgust admin wrap-key`; `forgust admin rotate-key` changes it. Empty: the key
-# stays where it is
+# `forgust admin wrap-key`; `forgust admin rotate-key` changes it, and
+# `forgust admin unwrap-key` brings it back. Empty: the key stays where it is
 transit_key = "forgust"
 # the transit key (ecdsa-p256) that signs CI ID tokens; empty: a key of Forgust's own
 ci_signing_key = "forgust-ci"

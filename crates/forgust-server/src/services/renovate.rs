@@ -13,7 +13,7 @@ use crate::ci::variables::Var;
 use crate::config::RenovateConfig;
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
-use crate::services::stored_secrets::{Owner, open, problem, resolve};
+use crate::services::stored_secrets::{Owner, open, resolve};
 use crate::state::AppState;
 
 const DEVELOPER: i16 = 30;
@@ -402,7 +402,7 @@ pub async fn job_variables(
         v.push(plain("RENOVATE_ONBOARDING_CONFIG", c.clone()));
     }
     if let Some(t) = &cfg.github_com_token {
-        let t = resolve(state, Owner::Instance, t.clone()).await.map_err(problem)?;
+        let t = resolve(state, Owner::Instance, t.clone()).await?;
         v.push(secret("RENOVATE_GITHUB_COM_TOKEN", t));
     }
     // credentials for registries: this instance's (the same token), the ones
@@ -414,7 +414,7 @@ pub async fn job_variables(
     let everyones = forgust_db::renovate::host_rules(&state.db, None).await?.into_iter().map(|r| (r, Owner::Instance));
     let own = forgust_db::renovate::host_rules(&state.db, Some(project.id)).await?.into_iter().map(|r| (r, Owner::Project(project.id)));
     let read = everyones.chain(own).map(|(r, owner)| async move {
-        let password = open(state, owner, &r.password_enc).await.map_err(problem)?;
+        let password = open(state, owner, &r.password_enc).await?;
         anyhow::Ok((r, password))
     });
     // together: a runner waits for the job
@@ -433,7 +433,7 @@ pub async fn job_variables(
     }
     // the runner reads DOCKER_AUTH_CONFIG to pull the job's image
     if let Some((user, sealed)) = forgust_db::renovate::image_pull(&state.db).await? {
-        let password = open(state, Owner::Instance, &sealed).await.map_err(problem)?;
+        let password = open(state, Owner::Instance, &sealed).await?;
         v.push(secret("DOCKER_AUTH_CONFIG", docker_auth_config(&cfg.image, &user, &password)));
     }
     for (k, val) in &cfg.extra_env {

@@ -458,7 +458,7 @@ pub async fn job_variables(state: &AppState, project: &Project, pipeline_id: i64
         public("AI_REVIEW_MAX_COMMENTS", cfg.max_comments.to_string()),
     ]);
     // the reviewer's options: passed on, not read; never over what is set above
-    let (key, secret_options) = secrets(state).await.map_err(stored_secrets::problem)?;
+    let (key, secret_options) = secrets(state).await?;
     for (k, value) in cfg.options.iter().filter(|(k, _)| option_name_ok(k)) {
         v.push(public(&format!("AI_REVIEW_{k}"), value.clone()));
     }

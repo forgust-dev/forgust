@@ -389,6 +389,88 @@ async fn secret_key_in_secret_storage(pool: sqlx::PgPool) {
     assert_eq!(again.decrypt_str(&stored().await).unwrap(), "kept-all-along");
 }
 
+/// The secret storage can be left: the key comes back, after a change of key too, and what refers to it is listed.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn secret_storage_can_be_left(pool: sqlx::PgPool) {
+    use forgust_server::secret_storage::SecretStorage;
+    use forgust_server::services::data_keys;
+    let Some(bao) = Bao::start().await else { return };
+    // made with the secret storage: there never was a local key
+    let srv = TestServer::start_with(pool.clone(), |c| {
+        bao.config(c);
+        c.secret_storage.ci_role = "jobs".into();
+    })
+    .await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app", "path": "app" })).await["id"].as_i64().unwrap();
+    let variables = format!("/api/v1/projects/{p}/variables");
+    owner.ok_post(&variables, json!({ "key": "TOKEN", "value": "kept-all-along" })).await;
+    owner.ok_post(&variables, json!({ "key": "FAR", "value": "secret/x#y", "source": "reference" })).await;
+    let options = srv.state.secrets.encrypt_json(&json!({ "K": "secretref:secret/ai#k" })).unwrap();
+    let set = "INSERT INTO ai_review_instance (secret_options_enc) VALUES ($1) ON CONFLICT (id) DO UPDATE SET secret_options_enc = $1";
+    sqlx::query(set).bind(&options).execute(&pool).await.unwrap();
+    let token = || async {
+        sqlx::query_scalar::<_, String>("SELECT value_enc FROM ci_variables WHERE key = 'TOKEN'").fetch_one(&pool).await.unwrap()
+    };
+    let stopped = || async { sqlx::query("UPDATE data_key_readers SET seen_at = now() - interval '1 hour'").execute(&pool).await.unwrap() };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    bao.config(&mut cfg);
+    cfg.server.data_dir = dir.path().into();
+    let file = dir.path().join("secret.key");
+    let client = SecretStorage::connect(&cfg.secret_storage).await.unwrap();
+    let mut without = Config::default();
+    without.server.data_dir = dir.path().into();
+
+    // not while a server runs
+    data_keys::tick(&srv.state).await.unwrap();
+    let e = data_keys::unwrap_to_local(&cfg, &pool, client.as_ref()).await.err().unwrap().to_string();
+    assert!(e.contains("is running") && !file.exists(), "{e}");
+    // nor over another key
+    stopped().await;
+    std::fs::write(&file, forgust_server::crypto::SecretBox::generate_key()).unwrap();
+    let e = data_keys::unwrap_to_local(&cfg, &pool, client.as_ref()).await.err().unwrap().to_string();
+    assert!(e.contains("another key"), "{e}");
+    std::fs::remove_file(&file).unwrap();
+
+    let done = data_keys::unwrap_to_local(&cfg, &pool, client.as_ref()).await.unwrap();
+    assert_eq!((done.key.as_str(), done.unreadable, done.rotated), (file.to_str().unwrap(), 0, false));
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let secrets = data_keys::load(&without, &pool, None).await.unwrap();
+    assert_eq!(secrets.decrypt_str(&token().await).unwrap(), "kept-all-along");
+    let left = data_keys::references(&pool, &secrets).await.unwrap();
+    assert_eq!(left, ["Admin area: AI review's secret options", "alice/app: CI/CD variable FAR"]);
+    assert!(data_keys::unwrap_to_local(&cfg, &pool, client.as_ref()).await.is_err(), "once");
+
+    // wrapped again and changed, but not everything re-encrypted yet
+    data_keys::wrap_local(&cfg, &pool, client.as_ref()).await.unwrap();
+    std::fs::remove_file(&file).unwrap();
+    data_keys::rotate(&pool, client.as_ref()).await.unwrap();
+    sqlx::query("UPDATE data_keys SET activated_at = now()").execute(&pool).await.unwrap();
+    let both = data_keys::load(&cfg, &pool, client.as_ref()).await.unwrap();
+    assert_eq!(both.versions(), (2, 2));
+    let far = both.encrypt(b"secret/new#y").unwrap();
+    sqlx::query("UPDATE ci_variables SET value_enc = $1 WHERE key = 'FAR'").bind(&far).execute(&pool).await.unwrap();
+    assert!(far.starts_with("v2:") && !token().await.contains(':'));
+    stopped().await;
+    let done = data_keys::unwrap_to_local(&cfg, &pool, client.as_ref()).await.unwrap();
+    assert_eq!((done.unreadable, done.rotated), (0, true));
+    let secrets = data_keys::load(&without, &pool, None).await.unwrap();
+    assert_eq!((secrets.versions(), secrets.decrypt_str(&token().await).unwrap().as_str()), ((1, 1), "kept-all-along"));
+    let far: String = sqlx::query_scalar("SELECT value_enc FROM ci_variables WHERE key = 'FAR'").fetch_one(&pool).await.unwrap();
+    assert_eq!(secrets.decrypt_str(&far).unwrap(), "secret/new#y");
+    assert_eq!(data_keys::references(&pool, &secrets).await.unwrap().len(), 2);
+
+    // and a server starts without it
+    let plain = TestServer::start_with(pool.clone(), |c| c.server.data_dir = dir.path().into()).await;
+    let mut c = Client::new(&plain.base);
+    c.login("alice", &password("alice")).await;
+    let all = c.ok_get(&variables).await;
+    assert!(all.as_array().unwrap().iter().any(|v| v["value"] == "kept-all-along"), "{all}");
+}
+
 /// A server that can't sign in to the secret storage any more still runs: a rotation waits for it.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_server_that_lost_secret_storage_is_seen(pool: sqlx::PgPool) {

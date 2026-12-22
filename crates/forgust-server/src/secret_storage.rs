@@ -227,6 +227,28 @@ const MAX_ANSWER: usize = 4 << 20;
 /// before it tries once more: meanwhile the one it has still does.
 const RENEWAL_WAITS: Duration = Duration::from_secs(30);
 
+/// A key of transit Forgust uses, when the configuration names it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TransitKey {
+    /// Wraps the data keys.
+    Root,
+    /// Signs CI ID tokens.
+    IdTokens,
+    /// Signs commits.
+    Commits,
+}
+
+impl TransitKey {
+    /// (its setting, the type it must have, its name)
+    fn of(self, c: &SecretStorageConfig) -> (&'static str, &'static str, &str) {
+        match self {
+            TransitKey::Root => ("transit_key", "aes256-gcm96", &c.transit_key),
+            TransitKey::IdTokens => ("ci_signing_key", "ecdsa-p256", &c.ci_signing_key),
+            TransitKey::Commits => ("commit_signing_key", "ed25519", &c.commit_signing_key),
+        }
+    }
+}
+
 /// How long the kind of a mount is remembered.
 const MOUNT_FRESH: Duration = Duration::from_secs(300);
 
@@ -354,31 +376,32 @@ impl SecretStorage {
         }
     }
 
-    fn transit(&self, op: &str, key: &str) -> String {
-        format!("{}/{op}/{key}", self.cfg.transit_mount.trim_matches('/'))
+    /// The key's name; None: Forgust does without it.
+    pub fn key_name(&self, key: TransitKey) -> Option<&str> {
+        Some(key.of(&self.cfg).2).filter(|k| !k.is_empty())
+    }
+
+    /// What was asked when a signing key can't be read at the start.
+    pub fn reading(&self, key: TransitKey) -> String {
+        let (setting, kind, name) = key.of(&self.cfg);
+        format!("reading the transit key secret_storage.{setting} names (`{name}`, of type {kind})")
+    }
+
+    fn transit(&self, op: &str, key: TransitKey) -> String {
+        format!("{}/{op}/{}", self.cfg.transit_mount.trim_matches('/'), key.of(&self.cfg).2)
     }
 
     /// A data key (base64), encrypted by the transit key.
     pub async fn wrap(&self, key: &str) -> StoreResult<String> {
-        let path = self.transit("encrypt", &self.cfg.transit_key);
+        let path = self.transit("encrypt", TransitKey::Root);
         let v = self.call(Method::POST, &path, Some(&json!({ "plaintext": key }))).await?;
         v["data"]["ciphertext"].as_str().map(str::to_string).ok_or_else(|| SecretStorageError::Other("transit gave no ciphertext".into()))
     }
 
     pub async fn unwrap(&self, wrapped: &str) -> StoreResult<String> {
-        let path = self.transit("decrypt", &self.cfg.transit_key);
+        let path = self.transit("decrypt", TransitKey::Root);
         let v = self.call(Method::POST, &path, Some(&json!({ "ciphertext": wrapped }))).await?;
         v["data"]["plaintext"].as_str().map(str::to_string).ok_or_else(|| SecretStorageError::Other("transit gave no plaintext".into()))
-    }
-
-    /// The versions of the key that signs CI ID tokens, oldest first.
-    pub async fn ci_signing_versions(&self) -> StoreResult<Vec<SigningVersion>> {
-        self.signing_key(&self.cfg.ci_signing_key, "ecdsa-p256").await
-    }
-
-    /// The versions of the key that signs commits, oldest first.
-    pub async fn commit_signing_versions(&self) -> StoreResult<Vec<SigningVersion>> {
-        self.signing_key(&self.cfg.commit_signing_key, "ed25519").await
     }
 
     /// `reading`, given up once it took too long overall: someone waits for it.
@@ -390,12 +413,13 @@ impl SecretStorage {
         }
     }
 
-    /// The versions of the transit key `key`, which must be of type `needed`, oldest first.
-    async fn signing_key(&self, key: &str, needed: &str) -> StoreResult<Vec<SigningVersion>> {
+    /// The versions of a key that signs, which must be of its type, oldest first.
+    pub async fn versions(&self, key: TransitKey) -> StoreResult<Vec<SigningVersion>> {
         let v = self.call(Method::GET, &self.transit("keys", key), None).await?;
         let kind = v["data"]["type"].as_str().unwrap_or_default();
+        let (_, needed, name) = key.of(&self.cfg);
         if kind != needed {
-            return Err(SecretStorageError::Other(format!("the transit key `{key}` is {kind}: it must be {needed}")));
+            return Err(SecretStorageError::Other(format!("the transit key `{name}` is {kind}: it must be {needed}")));
         }
         let mut out: Vec<SigningVersion> = v["data"]["keys"]
             .as_object()
@@ -411,7 +435,7 @@ impl SecretStorage {
             .collect();
         out.sort_by_key(|k| k.version);
         if out.is_empty() {
-            return Err(SecretStorageError::Other(format!("the transit key `{key}` has no version")));
+            return Err(SecretStorageError::Other(format!("the transit key `{name}` has no version")));
         }
         Ok(out)
     }
@@ -426,13 +450,13 @@ impl SecretStorage {
     /// A JWS signature (ES256) of `input` by the key of CI ID tokens, URL-safe base64.
     pub async fn sign_jws(&self, version: u64, input: &[u8]) -> StoreResult<String> {
         let body = json!({ "input": STANDARD.encode(input), "marshaling_algorithm": "jws", "key_version": version });
-        self.sign(&format!("{}/sha2-256", self.transit("sign", &self.cfg.ci_signing_key)), body).await
+        self.sign(&format!("{}/sha2-256", self.transit("sign", TransitKey::IdTokens)), body).await
     }
 
     /// An ed25519 signature of `input` by the key of commits.
     pub async fn sign_commit(&self, version: u64, input: &[u8]) -> StoreResult<Vec<u8>> {
         let body = json!({ "input": STANDARD.encode(input), "key_version": version });
-        let sig = self.sign(&self.transit("sign", &self.cfg.commit_signing_key), body).await?;
+        let sig = self.sign(&self.transit("sign", TransitKey::Commits), body).await?;
         STANDARD.decode(sig).map_err(|_| SecretStorageError::Other("transit's signature is not base64".into()))
     }
 
@@ -605,11 +629,11 @@ fn encode(path: &str) -> String {
     path.split('/').map(crate::blob::encode_segment).collect::<Vec<_>>().join("/")
 }
 
-/// Replace the settings that point to the secret storage with their secrets.
-pub async fn resolve(cfg: &mut Config) -> anyhow::Result<()> {
+/// Replace the settings that point to the secret storage with their secrets; answers which.
+pub async fn resolve(cfg: &mut Config) -> anyhow::Result<Vec<String>> {
     let names: Vec<String> = cfg.secrets_mut().into_iter().filter(|(_, v)| v.starts_with(REFERENCE)).map(|(n, _)| n).collect();
     if names.is_empty() {
-        return Ok(());
+        return Ok(names);
     }
     let Some(store) = SecretStorage::connect(&cfg.secret_storage).await? else {
         anyhow::bail!("{} read from the secret storage, but secret_storage.address is not set", names.join(", "));
@@ -622,7 +646,7 @@ pub async fn resolve(cfg: &mut Config) -> anyhow::Result<()> {
             anyhow::ensure!(!value.trim().is_empty(), "{name}: {r} is empty in the secret storage");
         }
     }
-    Ok(())
+    Ok(names)
 }
 
 #[cfg(test)]

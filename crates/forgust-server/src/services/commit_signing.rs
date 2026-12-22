@@ -9,7 +9,7 @@ use base64::Engine;
 use russh::keys::ssh_key::public::{Ed25519PublicKey, KeyData};
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding, Signature, SshSig};
 
-use crate::secret_storage::SecretStorage;
+use crate::secret_storage::{SecretStorage, TransitKey};
 
 /// How long the key's newest version is remembered.
 const FRESH: Duration = Duration::from_secs(60);
@@ -31,14 +31,9 @@ pub struct Signer {
 impl Signer {
     /// Checks that the key is there; None when commits are not signed.
     pub async fn new(db: &sqlx::PgPool, store: Option<&Arc<SecretStorage>>) -> anyhow::Result<Option<Signer>> {
-        let Some(store) = store.filter(|s| !s.config().commit_signing_key.is_empty()) else { return Ok(None) };
+        let Some(store) = store.filter(|s| s.key_name(TransitKey::Commits).is_some()) else { return Ok(None) };
         let signer = Signer { db: db.clone(), store: store.clone(), key: Default::default() };
-        signer.key().await.with_context(|| {
-            format!(
-                "reading the transit key secret_storage.commit_signing_key names (`{}`, of type ed25519)",
-                store.config().commit_signing_key
-            )
-        })?;
+        signer.key().await.with_context(|| store.reading(TransitKey::Commits))?;
         Ok(Some(signer))
     }
 
@@ -50,7 +45,7 @@ impl Signer {
         {
             return Ok(key.clone());
         }
-        let versions = self.store.commit_signing_versions().await?;
+        let versions = self.store.versions(TransitKey::Commits).await?;
         let newest = versions.last().context("the key has no version")?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(&newest.public_key).context("the secret storage's public key")?;
         let bytes: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("the secret storage's public key is not 32 bytes"))?;

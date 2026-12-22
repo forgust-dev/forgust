@@ -4,6 +4,7 @@
 
 use anyhow::Context;
 
+use crate::ci::workflows::JobProblem;
 use crate::error::{ApiError, ApiResult};
 use crate::secret_storage::{REFERENCE, SecretRef};
 use crate::state::AppState;
@@ -60,7 +61,8 @@ async fn read(state: &AppState, owner: Owner, reference: &str) -> anyhow::Result
 /// The secret: `value`, or what it refers to.
 pub async fn resolve(state: &AppState, owner: Owner, value: String) -> anyhow::Result<String> {
     match value.strip_prefix(REFERENCE) {
-        Some(r) => read(state, owner, r).await.map_err(|e| anyhow::anyhow!("reading a secret from the secret storage: {e:#}")),
+        // a job that needs it says so in its log
+        Some(r) => read(state, owner, r).await.map_err(|e| JobProblem(format!("reading a secret from the secret storage: {e:#}")).into()),
         None => Ok(value),
     }
 }
@@ -68,11 +70,6 @@ pub async fn resolve(state: &AppState, owner: Owner, value: String) -> anyhow::R
 /// The secret a setting holds, sealed.
 pub async fn open(state: &AppState, owner: Owner, sealed: &str) -> anyhow::Result<String> {
     resolve(state, owner, state.secrets.decrypt_str(sealed)?).await
-}
-
-/// The same, told in the log of the job that needed it.
-pub fn problem(e: anyhow::Error) -> anyhow::Error {
-    crate::ci::workflows::JobProblem(format!("{e:#}")).into()
 }
 
 /// Seal a setting's secret; a reference is read once first, so a wrong one is

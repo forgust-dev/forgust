@@ -2,11 +2,11 @@ import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type S } from "../api/client";
 import { Plus, Trash2 } from "lucide-react";
-import { AS_TYPED, ErrorBox, Field, PasswordInput, Q } from "./ui";
+import { AS_TYPED, ErrorBox, Field, Q } from "./ui";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
 import { ListSection } from "./settings";
 import { useConfirm } from "../shell/dialog";
-import { useReferenceHint } from "../session";
+import { SecretField } from "./SecretField";
 
 /** Credentials Renovate uses for private registries; passwords are write-only. Inside a
  *  section (a project's dependency updates), or one of their own with `section`. */
@@ -25,7 +25,6 @@ export function HostRules({
   const confirm = useConfirm();
   const key = ["renovate-host-rules", base];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<S["HostRule"][]>(base) });
-  const reference = useReferenceHint(base.startsWith("/admin/") ? "admin" : "projects");
   const empty = { match_host: "", host_type: "", username: "", password: "" };
   const [r, setR] = useState(empty);
   const [adding, setAdding] = useState(false);
@@ -106,9 +105,7 @@ export function HostRules({
           <Field label="Username">
             <input value={r.username} autoComplete="off" {...AS_TYPED} onChange={(e) => setR({ ...r, username: e.target.value })} />
           </Field>
-          <Field label="Password or token" hint={`Stored encrypted, never shown again.${reference}`}>
-            <PasswordInput value={r.password} autoComplete="new-password" onChange={(e) => setR({ ...r, password: e.target.value })} />
-          </Field>
+          <SecretField label="Password or token" hint="Stored encrypted, never shown again." whose={base.startsWith("/admin/") ? "admin" : "projects"} value={r.password} onChange={(e) => setR({ ...r, password: e.target.value })} />
         </div>
         <FormActions label="Add registry" busy={add.isPending} disabled={!r.match_host || !r.password} onCancel={close} />
         </form>
