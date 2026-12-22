@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, project_id, group_id, key, value_enc, variable_type, protected, masked, environment_scope, description,\n                created_at\n         FROM ci_variables\n         WHERE ($1::bigint IS NOT NULL AND project_id = $1) OR ($2::bigint IS NOT NULL AND group_id = $2)\n         ORDER BY key, environment_scope",
+  "query": "SELECT id, project_id, group_id, key, value_enc, source, variable_type, protected, masked, environment_scope, description,\n                created_at\n         FROM ci_variables\n         WHERE ($1::bigint IS NOT NULL AND project_id = $1) OR ($2::bigint IS NOT NULL AND group_id = $2)\n         ORDER BY key, environment_scope",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_variables",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "variable_type",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "protected",
         "type_info": "Bool",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "masked",
         "type_info": "Bool",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "environment_scope",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "description",
         "type_info": "Text",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -142,8 +153,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "319d272559bda6984e9b182a624ed299e934f762bb9899930ee6dbf3d5ea4959"
+  "hash": "692749de5f03ab3e63769b1e235683863cead422f42e1e017785bb9a56ab1e83"
 }

@@ -8,6 +8,9 @@ listen = "0.0.0.0:8080"
 external_url = "http://localhost:8080"
 ssh_listen = "0.0.0.0:2222"
 ssh_external = "localhost:2222"
+# the SSH host key (OpenSSH private key), meant for an OpenBao reference (see [openbao]);
+# empty: <data_dir>/ssh_host_ed25519_key, made on first start
+ssh_host_key = ""
 data_dir = "./data"
 static_dir = "./web/dist"
 roles = ["api", "worker", "storage"]
@@ -43,6 +46,39 @@ image_proxy = true
 # proxy, imports, OIDC, SMTP, S3, Sentry, the database and its backups. Not for
 # what runs outside the server (CI jobs, Renovate)
 ca_file = ""            # e.g. "/etc/forgust/ca.pem"
+
+# OpenBao as the secrets backend. With an address, Forgust doesn't start when it can't
+# sign in to it. These settings can then point to a KV secret instead of holding it, as
+# "openbao:<mount>/<path>#<field>": database.url, server.ssh_host_key,
+# blobs.s3_access_key_id, blobs.s3_secret_access_key, email.smtp_url,
+# telemetry.metrics_token, telemetry.sentry_dsn, renovate.github_com_token,
+# ai_review.api_key, ai_review.secret_options.*, oidc.*.client_secret
+[openbao]
+address = ""               # e.g. "https://bao.example.com:8200"; empty: not used
+namespace = ""
+auth = "approle"           # or "kubernetes"; "token" for development only
+auth_mount = ""            # where that auth method is mounted; empty: its name
+role_id = ""               # approle
+secret_id_file = ""        # approle: a file with the secret_id
+kubernetes_role = ""       # kubernetes: OpenBao's role for Forgust's service account
+kubernetes_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+token = ""                 # auth = "token" only
+transit_mount = "transit"
+# the transit key that wraps the key the stored secrets are sealed with: without it, they
+# are lost. An instance that has a secret_key or a secret.key moves it there with
+# `forgust admin openbao-wrap-key`; `forgust admin rotate-key` changes it. Empty: the key
+# stays where it is
+transit_key = "forgust"
+# the transit key (ecdsa-p256) that signs CI ID tokens; empty: a key of Forgust's own
+ci_signing_key = "forgust-ci"
+# where CI jobs sign in (JWT auth) to read their `secrets:` and the variables that are
+# references, the role of those that name none, and the audience of their token. Any
+# workflow can ask for any path with it: bind the role to `project_path`, and to
+# `ref_protected` for what only protected branches may read
+ci_auth_mount = "jwt"
+ci_role = ""
+ci_audience = "openbao"
+timeout_secs = 5           # per request
 
 [audit]
 # also record clones, fetches and archive downloads of private and internal

@@ -23,6 +23,7 @@ pub mod languages;
 pub mod lfs;
 pub mod mcp;
 pub mod oauth;
+pub mod openbao;
 pub mod pages;
 pub mod registry;
 pub mod render;

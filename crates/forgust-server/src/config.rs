@@ -17,6 +17,7 @@ pub struct Config {
     pub storage: StorageConfig,
     pub blobs: BlobConfig,
     pub security: SecurityConfig,
+    pub openbao: OpenBaoConfig,
     pub telemetry: TelemetryConfig,
     pub features: Features,
     pub limits: Limits,
@@ -452,6 +453,9 @@ pub struct ServerConfig {
     pub ssh_listen: String,
     /// `host` or `host:port` shown in SSH clone URLs.
     pub ssh_external: String,
+    /// The SSH host key (OpenSSH private key), meant for an `openbao:` reference.
+    /// Empty: `<data_dir>/ssh_host_ed25519_key`, made on first start.
+    pub ssh_host_key: String,
     pub data_dir: PathBuf,
     /// Built frontend (`web/dist`). Empty disables the web UI.
     pub static_dir: PathBuf,
@@ -530,6 +534,74 @@ pub struct SecurityConfig {
     /// OIDC, SMTP, S3, Sentry, the database and its backups. Empty: none. A
     /// webhook or an import can then reach the hosts they vouch for.
     pub ca_file: PathBuf,
+}
+
+/// OpenBao as the secrets backend (ADR-0033). Config section `[openbao]`.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenBaoConfig {
+    /// `https://bao.example.com:8200`; empty: OpenBao is not used.
+    pub address: String,
+    pub namespace: String,
+    /// `approle`, `kubernetes`, or `token` (development only).
+    pub auth: String,
+    /// Where the auth method is mounted; empty: its name.
+    pub auth_mount: String,
+    /// AppRole.
+    pub role_id: String,
+    pub secret_id_file: PathBuf,
+    /// Kubernetes: OpenBao's role, and the service account's token.
+    pub kubernetes_role: String,
+    pub kubernetes_token_file: PathBuf,
+    /// `auth = "token"` only.
+    pub token: String,
+    pub transit_mount: String,
+    /// The transit key that wraps Forgust's data keys; empty: the secret key
+    /// stays in the config or `<data_dir>/secret.key`.
+    pub transit_key: String,
+    /// The transit key (ecdsa-p256) that signs CI ID tokens; empty: Forgust's own.
+    pub ci_signing_key: String,
+    /// Where jobs sign in (JWT auth) to read their secrets, the role of those
+    /// that name none, and the audience of the token they sign in with.
+    pub ci_auth_mount: String,
+    pub ci_role: String,
+    pub ci_audience: String,
+    pub timeout_secs: u64,
+}
+
+impl OpenBaoConfig {
+    pub fn enabled(&self) -> bool {
+        !self.address.trim().is_empty()
+    }
+}
+
+impl std::fmt::Debug for OpenBaoConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "OpenBaoConfig({}, {})", self.address, self.auth)
+    }
+}
+
+impl Default for OpenBaoConfig {
+    fn default() -> Self {
+        OpenBaoConfig {
+            address: String::new(),
+            namespace: String::new(),
+            auth: "approle".into(),
+            auth_mount: String::new(),
+            role_id: String::new(),
+            secret_id_file: PathBuf::new(),
+            kubernetes_role: String::new(),
+            kubernetes_token_file: "/var/run/secrets/kubernetes.io/serviceaccount/token".into(),
+            token: String::new(),
+            transit_mount: "transit".into(),
+            transit_key: "forgust".into(),
+            ci_signing_key: "forgust-ci".into(),
+            ci_auth_mount: "jwt".into(),
+            ci_role: String::new(),
+            ci_audience: "openbao".into(),
+            timeout_secs: 5,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -678,6 +750,7 @@ impl Default for ServerConfig {
             external_url: "http://localhost:8080".into(),
             ssh_listen: "0.0.0.0:2222".into(),
             ssh_external: "localhost:2222".into(),
+            ssh_host_key: String::new(),
             data_dir: PathBuf::from("./data"),
             static_dir: PathBuf::from("./web/dist"),
             roles: vec!["api".into(), "worker".into(), "storage".into()],
@@ -827,6 +900,25 @@ impl Config {
             );
         }
         Ok(())
+    }
+
+    /// The settings that can be a reference to OpenBao (`openbao:mount/path#field`)
+    /// instead of the secret, by name.
+    pub fn secrets_mut(&mut self) -> Vec<(String, &mut String)> {
+        let mut out = vec![
+            ("server.ssh_host_key".to_string(), &mut self.server.ssh_host_key),
+            ("database.url".into(), &mut self.database.url),
+            ("blobs.s3_access_key_id".into(), &mut self.blobs.s3_access_key_id),
+            ("blobs.s3_secret_access_key".into(), &mut self.blobs.s3_secret_access_key),
+            ("email.smtp_url".into(), &mut self.email.smtp_url),
+            ("telemetry.metrics_token".into(), &mut self.telemetry.metrics_token),
+            ("telemetry.sentry_dsn".into(), &mut self.telemetry.sentry_dsn),
+        ];
+        out.extend(self.renovate.github_com_token.as_mut().map(|t| ("renovate.github_com_token".into(), t)));
+        out.extend(self.ai_review.api_key.as_mut().map(|t| ("ai_review.api_key".into(), t)));
+        out.extend(self.ai_review.secret_options.iter_mut().map(|(k, v)| (format!("ai_review.secret_options.{k}"), v)));
+        out.extend(self.oidc.iter_mut().map(|(k, p)| (format!("oidc.{k}.client_secret"), &mut p.client_secret)));
+        out
     }
 
     /// What an instance others reach should not keep from the defaults: plain

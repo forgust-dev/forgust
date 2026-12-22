@@ -3147,6 +3147,30 @@ pub async fn instance_key(e: impl PgExecutor<'_>, name: &str) -> Result<Option<S
     sqlx::query_scalar!("SELECT value_enc FROM instance_keys WHERE name = $1", name).fetch_optional(e).await
 }
 
+/// Another signs from now on (or no longer does): when the key was retired.
+pub async fn retire_instance_key(e: impl PgExecutor<'_>, name: &str, retired: bool) -> Result<()> {
+    sqlx::query!(
+        "UPDATE instance_keys SET retired_at = CASE WHEN $2 THEN now() END WHERE name = $1 AND (retired_at IS NULL) = $2",
+        name,
+        retired
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Whether the key was retired in the last `secs` seconds.
+pub async fn instance_key_retired_since(e: impl PgExecutor<'_>, name: &str, secs: f64) -> Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM instance_keys
+                          WHERE name = $1 AND retired_at > now() - make_interval(secs => $2)) AS "recent!""#,
+        name,
+        secs
+    )
+    .fetch_one(e)
+    .await
+}
+
 /// Store a key unless one exists; returns the one kept.
 pub async fn put_instance_key(e: impl PgExecutor<'_>, name: &str, value_enc: &str) -> Result<String> {
     sqlx::query_scalar!(

@@ -17,7 +17,6 @@ use tower_http::trace::TraceLayer;
 use crate::auth::oidc::OidcClients;
 use crate::blob::ObjectStoreBlobs;
 use crate::config::Config;
-use crate::crypto::SecretBox;
 use crate::events::InProcessBus;
 use crate::jobs::GraphileQueue;
 use crate::state::{AppState, HookConfig, Inner, RateLimiter, RepoLocks, ResponseCache};
@@ -95,22 +94,6 @@ pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The secret key from config, or `<data_dir>/secret.key` (created on first start).
-fn secret_box(cfg: &Config) -> anyhow::Result<SecretBox> {
-    if !cfg.security.secret_key.is_empty() {
-        return SecretBox::from_base64(&cfg.security.secret_key);
-    }
-    let path = cfg.server.data_dir.join("secret.key");
-    if !path.exists() {
-        std::fs::create_dir_all(&cfg.server.data_dir)?;
-        std::fs::write(&path, SecretBox::generate_key())?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        tracing::warn!(path = %path.display(), "generated security.secret_key; back this file up with the database");
-    }
-    SecretBox::from_base64(&std::fs::read_to_string(&path)?)
-}
-
 pub fn storage_for(cfg: &Config) -> Arc<LocalStorage> {
     let mut sc = LocalStorageConfig::new(cfg.repos_dir());
     sc.git_bin = cfg.storage.git_bin.clone();
@@ -134,7 +117,8 @@ pub async fn build_state(
     check_git_version(&cfg.storage.git_bin)?;
     forgust_db::settings::seed_session_lifetime(&pool, cfg.security.session_ttl_hours).await?;
     let blobs = ObjectStoreBlobs::from_config(&cfg)?;
-    let secrets = secret_box(&cfg)?;
+    let openbao = crate::openbao::OpenBao::connect(&cfg.openbao).await?;
+    let secrets = crate::services::data_keys::load(&cfg, &pool, openbao.as_ref()).await?;
     let images = cfg.security.image_proxy.then(|| crate::render::ImageProxy::new(secrets.clone(), &cfg.server.external_url));
     let oidc = OidcClients::new(cfg.oidc.clone())?;
     let storage = storage_for(&cfg);
@@ -154,8 +138,11 @@ pub async fn build_state(
     } else {
         Arc::new(crate::services::notify::SmtpMailer::new(&cfg.email.smtp_url, &cfg.email.from)?)
     };
+    let ci_signer = crate::ci::oidc::Signer::new(&pool, openbao.as_ref()).await?;
     Ok(AppState(Arc::new(Inner {
         db: pool,
+        process: crate::crypto::random_urlsafe(12),
+        openbao,
         storage,
         blobs: Arc::new(blobs),
         events: Arc::new(InProcessBus::new(1024)),
@@ -178,7 +165,7 @@ pub async fn build_state(
         login_failures: RateLimiter::new(20, Duration::from_secs(600)),
         totp_failures: RateLimiter::new(5, Duration::from_secs(600)),
         login_ip_failures: RateLimiter::new(100, Duration::from_secs(600)),
-        oidc_key: tokio::sync::OnceCell::new(),
+        ci_signer,
         anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute.max(1), Duration::from_secs(60)),
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
         forgust_runners: Default::default(),
@@ -355,6 +342,21 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
         loop {
             tick.tick().await;
             crate::services::flush_held_audit(&s).await;
+        }
+    });
+    // OpenBao: its token renewed, a new data key taken into use
+    let s = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(crate::services::data_keys::TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if s.db.is_closed() {
+                return;
+            }
+            if let Err(e) = crate::services::data_keys::tick(&s).await {
+                tracing::warn!(error = format!("{e:#}"), "data keys: will be tried again");
+            }
         }
     });
     // internal API for git hooks (Unix socket)

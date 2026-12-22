@@ -3,6 +3,9 @@
 
 pub const MASKED: &[u8] = b"[MASKED]";
 
+/// The shortest line of a secret masked on its own (what a masked variable needs).
+const MIN_LINE: usize = 8;
+
 /// The values to mask, longest first, so a secret containing another is
 /// masked whole.
 #[derive(Debug, Clone, Default)]
@@ -52,9 +55,19 @@ impl Secrets {
         s
     }
 
-    /// Masked from now on; an empty value is ignored.
+    /// Masked from now on, whole and each of its lines (a key may be printed
+    /// indented, or in part); an empty value is ignored.
     pub fn add(&mut self, value: String) {
-        let v = value.into_bytes();
+        self.add_one(value.trim());
+        if value.trim().contains('\n') {
+            // a shorter line (a brace, a word) would mask what is no secret
+            value.lines().map(str::trim).filter(|l| l.len() >= MIN_LINE).for_each(|l| self.add_one(l));
+        }
+        self.add_one(&value);
+    }
+
+    fn add_one(&mut self, value: &str) {
+        let v = value.as_bytes().to_vec();
         if v.is_empty() || self.values.contains(&v) {
             return;
         }
@@ -147,6 +160,20 @@ mod tests {
         out.extend(m.push(b"tok-1 tok-1-longer"));
         out.extend(m.finish());
         assert_eq!(String::from_utf8(out).unwrap(), "tok-1 [MASKED] [MASKED]");
+    }
+
+    #[test]
+    fn a_secret_of_several_lines_is_masked_in_part_too() {
+        let key = "-----BEGIN KEY-----\nMIIBVgIBADANBg\nkqhkiG9w0BAQEF\n}\n-----END KEY-----\n";
+        let mask = |text: &str| {
+            let mut m = Masker::new(Secrets::new([key.to_string(), "short\n".to_string()]));
+            let mut out = m.push(text.as_bytes());
+            out.extend(m.finish());
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(mask(key), "[MASKED]");
+        assert_eq!(mask("  MIIBVgIBADANBg\r\n  kqhkiG9w0BAQEF\r\n"), "  [MASKED]\r\n  [MASKED]\r\n");
+        assert_eq!(mask("fn x() {} short"), "fn x() {} [MASKED]");
     }
 
     /// What masking means, a byte and a secret at a time.

@@ -1048,6 +1048,32 @@ impl TaskHandler for CiSweep {
     }
 }
 
+/// Re-encrypt the stored secrets with a new data key (a rotation, ADR-0033).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ResealSecrets {
+    pub version: i32,
+}
+
+impl ResealSecrets {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            job_key: Some(Self::IDENTIFIER.into()),
+            ..Default::default()
+        }
+    }
+}
+
+impl TaskHandler for ResealSecrets {
+    const IDENTIFIER: &'static str = "reseal_secrets";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        crate::services::data_keys::reseal(state, self.version).await.map_err(|e| format!("{e:#}"))
+    }
+}
+
 /// Ask GitHub for the latest Forgust release (every 6 hours, at start, when
 /// turned on, or from Admin > Jobs; unless turned off).
 #[derive(Debug, Serialize)]
@@ -1149,6 +1175,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<SendEmail>()
         .define_job::<CiSweep>()
         .define_job::<UpdateCheck>()
+        .define_job::<ResealSecrets>()
         .define_job::<MirrorVulnerabilityDbs>()
         .define_job::<crate::services::sbom::StoreSbom>()
         .define_job::<crate::services::auto_merge::AutoMergeCheck>()

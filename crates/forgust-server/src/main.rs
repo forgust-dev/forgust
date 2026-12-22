@@ -62,6 +62,13 @@ enum Command {
 
 #[derive(Subcommand)]
 enum AdminCommand {
+    /// Have OpenBao wrap the secret key (security.secret_key, or secret.key in
+    /// the data directory). The original is checked against the database and
+    /// left in place: back it up offline, then remove it.
+    OpenbaoWrapKey,
+    /// Seal the stored secrets with a new key: the running servers take it into
+    /// use within minutes, then re-encrypt what is stored. Needs OpenBao.
+    RotateKey,
     /// Store one of Trivy's databases from its file, for installs that cannot
     /// reach ghcr.io (`oras pull ghcr.io/aquasecurity/trivy-db:2` on a machine
     /// that can gives `db.tar.gz`). Turn mirroring on in Admin > Security
@@ -113,8 +120,14 @@ fn main() -> anyhow::Result<()> {
         print!("{}", services::audit_events::markdown());
         return Ok(());
     }
-    let cfg = Config::load(cli.config.as_deref())?;
+    let mut cfg = Config::load(cli.config.as_deref())?;
     tls::init(&cfg)?;
+    // before Sentry, which must start before the server's own runtime; the
+    // configuration is printed, and /health asked, without its secrets
+    if !matches!(cli.command, Command::Config | Command::Health) {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        rt.block_on(forgust_server::openbao::resolve(&mut cfg))?;
+    }
     let sentry = matches!(cli.command, Command::Serve).then(|| telemetry::init_sentry(&cfg.telemetry)).transpose()?.flatten();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let result = rt.block_on(run(cli.command, cfg));
@@ -167,6 +180,25 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             tx.commit().await?;
             println!("created user {} (id {}){}", u.username, u.id, if admin { " as administrator" } else { "" });
         }
+        Command::Admin { command: AdminCommand::OpenbaoWrapKey } => {
+            telemetry::init_cli();
+            let bao = forgust_server::openbao::OpenBao::connect(&cfg.openbao).await?;
+            let pool = app::connect(&cfg).await?;
+            app::migrate(&pool).await?;
+            let from = services::data_keys::wrap_local(&cfg, &pool, bao.as_ref()).await?;
+            println!("OpenBao now wraps the secret key.");
+            println!("Restart the servers, keep an offline copy of {from}, then remove it from here.");
+            println!("From then on, a database backup can't be used without OpenBao's transit key: back OpenBao up too.");
+        }
+        Command::Admin { command: AdminCommand::RotateKey } => {
+            telemetry::init_cli();
+            let bao = forgust_server::openbao::OpenBao::connect(&cfg.openbao).await?;
+            let pool = app::connect(&cfg).await?;
+            app::migrate(&pool).await?;
+            let version = services::data_keys::rotate(&pool, bao.as_ref()).await?;
+            println!("data key {version} is stored: the running servers take it into use, then re-encrypt the stored secrets");
+            println!("(the audit log says `data_key_rotated` when it is done)");
+        }
         Command::Admin { command: AdminCommand::LocalSignIn { state } } => {
             telemetry::init_cli();
             let pool = app::connect(&cfg).await?;
@@ -191,6 +223,9 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
             let storage = app::storage_for(&cfg);
             let dir = backup::backup(&cfg, storage.as_ref(), &pool, &output).await?;
             println!("backup written to {}", dir.display());
+            if !forgust_db::data_keys::all(&pool).await?.is_empty() {
+                println!("its secrets are sealed with a key OpenBao wraps: a restore needs OpenBao's transit key, so back OpenBao up too");
+            }
         }
         Command::Restore { input } => {
             telemetry::init_cli();
@@ -210,35 +245,18 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
 }
 
 fn toml_like(cfg: &Config) -> String {
-    let mut v = serde_json::to_value(cfg).unwrap_or_default();
-    for path in ["/security/secret_key", "/blobs/s3_secret_access_key"] {
-        if let Some(s) = v.pointer_mut(path) {
-            *s = serde_json::Value::String("<redacted>".into());
+    let mut cfg = cfg.clone();
+    let hide = |s: &mut String| {
+        // a reference to OpenBao is no secret, and says where the secret is
+        if !s.trim().is_empty() && !s.starts_with(forgust_server::openbao::REFERENCE) {
+            *s = "<redacted>".into();
         }
-    }
-    for path in [
-        "/database/url",
-        "/email/smtp_url",
-        "/telemetry/sentry_dsn",
-        "/telemetry/metrics_token",
-        "/renovate/github_com_token",
-        "/ai_review/api_key",
-    ] {
-        if let Some(s) = v.pointer_mut(path).filter(|s| s.as_str().is_some_and(|d| !d.trim().is_empty())) {
-            *s = serde_json::Value::String("<redacted>".into());
-        }
-    }
-    if let Some(oidc) = v.get_mut("oidc").and_then(|o| o.as_object_mut()) {
-        for p in oidc.values_mut() {
-            if let Some(s) = p.get_mut("client_secret").filter(|s| s.as_str().is_some_and(|d| !d.trim().is_empty())) {
-                *s = serde_json::Value::String("<redacted>".into());
-            }
-        }
-    }
-    if let Some(serde_json::Value::Object(m)) = v.pointer_mut("/ai_review/secret_options") {
-        m.values_mut().for_each(|x| *x = serde_json::Value::String("<redacted>".into()));
-    }
-    serde_json::to_string_pretty(&v).unwrap_or_default()
+    };
+    cfg.secrets_mut().into_iter().for_each(|(_, s)| hide(s));
+    // these can't be references
+    hide(&mut cfg.security.secret_key);
+    hide(&mut cfg.openbao.token);
+    serde_json::to_string_pretty(&cfg).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -266,5 +284,12 @@ mod tests {
         for s in ["db-secret", "smtp-secret", "metrics-secret", "ghp_renovate_secret", "oidc-secret"] {
             assert!(!out.contains(s), "leaked {s} in {out}");
         }
+        // where a secret is in OpenBao is no secret
+        cfg.database.url = "openbao:secret/forgust/db#url".into();
+        cfg.openbao.token = "root-token".into();
+        cfg.server.ssh_host_key = "PRIVATE KEY".into();
+        let out = toml_like(&cfg);
+        assert!(out.contains("openbao:secret/forgust/db#url"), "{out}");
+        assert!(!out.contains("root-token") && !out.contains("PRIVATE KEY") && !out.contains("smtp-secret"), "{out}");
     }
 }

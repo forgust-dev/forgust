@@ -41,6 +41,9 @@ pub struct Context {
     pub actor: String,
     /// Unmasked CI variables (`vars.X`).
     pub vars: IndexMap<String, String>,
+    /// CI variables whose values are only read when a job starts (from
+    /// OpenBao): naming one in `vars.X` is an error, not an empty value.
+    pub unread_vars: std::collections::BTreeSet<String>,
     /// For a manual run: the inputs given.
     pub inputs: IndexMap<String, String>,
     /// For a merge request: its target and source branches.
@@ -152,6 +155,9 @@ pub struct PlannedJob {
     /// OIDC tokens to sign for it: (variable, audiences).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub id_tokens: Vec<(String, Vec<String>)>,
+    /// What it reads from OpenBao when it starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<crate::model::SecretSpec>,
     /// The folder of its artifacts served as the project's site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<String>,
@@ -336,6 +342,9 @@ impl Scope for PlanScope<'_> {
             ("ref", None) => leaf(ctx.git_ref.short().to_owned()),
             ("sha", None) => leaf(ctx.sha.clone()),
             ("event", None) => leaf(ctx.event.name().to_owned()),
+            ("vars", Some(k)) if ctx.unread_vars.contains(k) => {
+                invalid(format!("`{name}` is read from OpenBao when a job starts: use `secrets.{k}` in its steps"))
+            }
             ("vars", Some(k)) => leaf(ctx.vars.get(k).cloned().unwrap_or_default()),
             ("inputs", Some(k)) => match self.inputs.get(k) {
                 Some(v) => leaf(v.clone()),
@@ -741,6 +750,7 @@ impl Planner<'_> {
             outputs,
             environment,
             id_tokens: job.id_tokens.clone(),
+            secrets: job.secrets.clone(),
             pages: job.pages.clone(),
             release,
             resource_group,
@@ -1278,6 +1288,7 @@ mod tests {
             clone_url: "https://f.example/o/r.git".into(),
             actor: "a".into(),
             vars: IndexMap::new(),
+            unread_vars: Default::default(),
             inputs: IndexMap::new(),
             base_ref: None,
             head_ref: None,

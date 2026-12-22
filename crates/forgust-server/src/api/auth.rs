@@ -36,6 +36,8 @@ pub struct SessionInfo {
     /// Whether the instance sends email: without it, nothing promises or
     /// waits for an emailed link.
     pub email_enabled: bool,
+    /// Whether CI variables can be references to OpenBao.
+    pub openbao_variables: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -78,6 +80,7 @@ async fn start_session(
                 csrf_token: s.csrf,
                 impersonator: None,
                 email_enabled: state.cfg.email.enabled(),
+                openbao_variables: crate::ci::secrets::variables_can_refer(state),
             }),
             two_factor_required: false,
             challenge: None,
@@ -686,7 +689,13 @@ pub async fn session(State(state): State<AppState>, jar: CookieJar, headers: Hea
         Some(id) => forgust_db::users::find(&state.db, id).await?.map(|a| UserDto::from(&a, false)),
         None => None,
     };
-    Ok(Json(SessionInfo { user: UserDto::from(&user, true), csrf_token: csrf, impersonator, email_enabled: state.cfg.email.enabled() }))
+    Ok(Json(SessionInfo {
+        user: UserDto::from(&user, true),
+        csrf_token: csrf,
+        impersonator,
+        email_enabled: state.cfg.email.enabled(),
+        openbao_variables: crate::ci::secrets::variables_can_refer(&state),
+    }))
 }
 
 #[derive(Serialize, ToSchema)]

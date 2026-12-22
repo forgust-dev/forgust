@@ -11827,6 +11827,8 @@ export interface components {
              */
             email_enabled: boolean;
             impersonator?: components["schemas"]["UserDto"] | null;
+            /** @description Whether CI variables can be references to OpenBao. */
+            openbao_variables: boolean;
             user: components["schemas"]["UserDto"];
         };
         SetQuota: {
@@ -12555,6 +12557,12 @@ export interface components {
             masked?: boolean | null;
             /** @description Omit to keep the current setting (false for a new variable). */
             protected?: boolean | null;
+            /**
+             * @description `value`, or `openbao`: the value is a reference, `mount/path#field`, that
+             *     jobs read when they start, always masked. Omit to keep the current one
+             *     (`value` for a new variable).
+             */
+            source?: string | null;
             /** @description Omit to keep the current value (masked variables are write-only). */
             value?: string | null;
             variable_type?: string;
@@ -12564,7 +12572,12 @@ export interface components {
             key: string;
             masked: boolean;
             protected: boolean;
-            /** @description Absent for masked variables: they are write-only. */
+            /** @description `value`, or `openbao`: the value is `mount/path#field`, read when a job starts. */
+            source: string;
+            /**
+             * @description Absent for masked variables: they are write-only. A reference to OpenBao
+             *     (`source`) is no secret and is given.
+             */
             value?: string | null;
             variable_type: string;
         };

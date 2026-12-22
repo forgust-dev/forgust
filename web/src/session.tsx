@@ -8,6 +8,8 @@ type Session = {
   impersonator: S["UserDto"] | null;
   /** Whether the instance sends email: without it no page promises (or waits for) an emailed link. */
   emailEnabled: boolean;
+  /** Whether CI variables can be references to OpenBao. */
+  openbaoVariables: boolean;
   loading: boolean;
   setSession: (s: S["SessionInfo"] | null) => void;
   /** Reload the signed-in user (after a profile change), keeping the caches. */
@@ -15,7 +17,7 @@ type Session = {
   logout: () => Promise<void>;
 };
 
-const Ctx = createContext<Session>({ user: null, impersonator: null, emailEnabled: true, loading: true, setSession: () => {}, refresh: async () => {}, logout: async () => {} });
+const Ctx = createContext<Session>({ user: null, impersonator: null, emailEnabled: true, openbaoVariables: false, loading: true, setSession: () => {}, refresh: async () => {}, logout: async () => {} });
 
 // asked as the app's code loads, while its fonts do (main.tsx), not after the first render
 let firstAsk: Promise<S["SessionInfo"]> | null = api.get<S["SessionInfo"]>("/session");
@@ -46,6 +48,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<S["UserDto"] | null>(null);
   const [impersonator, setImpersonator] = useState<S["UserDto"] | null>(null);
   const [emailEnabled, setEmailEnabled] = useState(true);
+  const [openbaoVariables, setOpenbaoVariables] = useState(false);
   const [loading, setLoading] = useState(true);
   const qc = useQueryClient();
 
@@ -54,6 +57,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setUser(s?.user ?? null);
     setImpersonator(s?.impersonator ?? null);
     setEmailEnabled(s?.email_enabled ?? true);
+    setOpenbaoVariables(s?.openbao_variables ?? false);
     qc.clear();
   };
 
@@ -66,6 +70,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setUser(s.user);
         setImpersonator(s.impersonator ?? null);
         setEmailEnabled(s.email_enabled);
+        setOpenbaoVariables(s.openbao_variables);
       })
       .catch(() => setUser(null))
       .finally(() => setLoading(false));
@@ -85,7 +90,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setSession(null);
   };
 
-  return <Ctx.Provider value={{ user, impersonator, emailEnabled, loading, setSession, refresh, logout }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, impersonator, emailEnabled, openbaoVariables, loading, setSession, refresh, logout }}>{children}</Ctx.Provider>;
 }
 
 export const useSession = () => useContext(Ctx);

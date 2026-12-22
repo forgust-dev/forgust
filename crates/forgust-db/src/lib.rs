@@ -17,6 +17,7 @@ pub mod ci_variables;
 pub mod code_nav;
 pub mod code_search;
 pub mod contributions;
+pub mod data_keys;
 pub mod environments;
 pub mod gpg_keys;
 pub mod imports;

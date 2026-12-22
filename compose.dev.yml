@@ -1,7 +1,7 @@
 # Backing services for development and tests:
 #   docker compose -f compose.dev.yml up -d
-# Postgres for the server and `cargo test`; S3 (maxio) and SMTP (mailpit) for
-# the tests in crates/forgust-server/tests/services.rs, and to try the S3 blob
+# Postgres for the server and `cargo test`; S3 (maxio), SMTP (mailpit) and OpenBao
+# (in memory, root token `root`) for the tests in crates/forgust-server/tests/services.rs, and to try the S3 blob
 # backend or read sent email (http://localhost:8026) by hand.
 # Host ports avoid the usual ones (5432, 9000, 1025, 8025) so other projects'
 # services can run alongside.
@@ -46,6 +46,14 @@ services:
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: "1"
       MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+
+  openbao:
+    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8210:8200"
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: root
 
 volumes:
   db-data:

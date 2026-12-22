@@ -156,6 +156,7 @@ pub(crate) fn planned(yaml: &str) -> Vec<forgust_workflows::PlannedJob> {
         clone_url: "https://f.example/o/r.git".into(),
         actor: "bot".into(),
         vars: Default::default(),
+        unread_vars: Default::default(),
         inputs: Default::default(),
         base_ref: None,
         head_ref: None,

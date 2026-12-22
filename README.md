@@ -131,6 +131,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - An SBOM for each tag
 - OIDC (alone if you want: no passwords), passkeys, two-factor authentication and access tokens
 - Personal tokens describe themselves at `/api/v1/user/tokens/self`; the REST API and MCP identify revoked or expired personal tokens
+- [OpenBao](https://openbao.org) as an optional secrets backend: it wraps the key stored secrets are sealed with (which can then be rotated), holds the configuration's secrets and the CI jobs', and signs CI ID tokens
 - Session policy, strict CSP, rate limits
 
 ### 🛠️ Administration

@@ -26290,7 +26290,8 @@
         "required": [
           "user",
           "csrf_token",
-          "email_enabled"
+          "email_enabled",
+          "openbao_variables"
         ],
         "properties": {
           "csrf_token": {
@@ -26311,6 +26312,10 @@
                 "type": "null"
               }
             ]
+          },
+          "openbao_variables": {
+            "type": "boolean",
+            "description": "Whether CI variables can be references to OpenBao."
           },
           "user": {
             "$ref": "#/components/schemas/UserDto"
@@ -28300,6 +28305,13 @@
             ],
             "description": "Omit to keep the current setting (false for a new variable)."
           },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`value`, or `openbao`: the value is a reference, `mount/path#field`, that\njobs read when they start, always masked. Omit to keep the current one\n(`value` for a new variable)."
+          },
           "value": {
             "type": [
               "string",
@@ -28316,6 +28328,7 @@
         "type": "object",
         "required": [
           "key",
+          "source",
           "variable_type",
           "protected",
           "masked",
@@ -28334,12 +28347,16 @@
           "protected": {
             "type": "boolean"
           },
+          "source": {
+            "type": "string",
+            "description": "`value`, or `openbao`: the value is `mount/path#field`, read when a job starts."
+          },
           "value": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Absent for masked variables: they are write-only."
+            "description": "Absent for masked variables: they are write-only. A reference to OpenBao\n(`source`) is no secret and is given."
           },
           "variable_type": {
             "type": "string"

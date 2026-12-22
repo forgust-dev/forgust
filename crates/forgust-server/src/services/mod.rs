@@ -13,6 +13,7 @@ pub mod builtin;
 pub mod chat;
 pub mod codeowners;
 pub mod contributors;
+pub mod data_keys;
 pub mod edits;
 pub mod emails;
 pub mod groups;

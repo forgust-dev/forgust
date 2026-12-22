@@ -191,6 +191,8 @@ pub struct Job {
     /// `id-tokens:`: OIDC tokens the server signs for the job, by variable
     /// name, each with its audiences.
     pub id_tokens: Vec<(String, Vec<String>)>,
+    /// `secrets:`: read from OpenBao when the job starts.
+    pub secrets: Vec<SecretSpec>,
     /// `pages:`: the folder of its artifacts served as the project's site.
     pub pages: Option<String>,
     /// `release:`: the release the server makes once the job passed.
@@ -221,6 +223,19 @@ pub struct ReleaseLinkSpec {
     pub url: Text,
     pub filepath: Option<Text>,
     pub link_type: Option<String>,
+}
+
+/// A secret of OpenBao's a job gets as a masked variable.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SecretSpec {
+    /// The variable, `secrets.NAME`.
+    pub name: String,
+    /// The mount and the path in it.
+    pub path: String,
+    pub field: String,
+    /// The role the job signs in with; none: the instance's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 /// GitLab's `environment:`, in kebab-case.
