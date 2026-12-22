@@ -295,14 +295,12 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
             </Choice>
           )}
           <Choice label="On merge">
-            <label className="check">
-              <input type="checkbox" checked={removeSource} onChange={(e) => setRemoveSource(e.target.checked)} />
+            <Switch checked={removeSource} onChange={setRemoveSource}>
               Delete the source branch
-            </label>
-            <label className="check">
-              <input type="checkbox" checked={squash} onChange={(e) => setSquash(e.target.checked)} />
+            </Switch>
+            <Switch checked={squash} onChange={setSquash}>
               Squash its commits
-            </label>
+            </Switch>
           </Choice>
           <Choice label="Draft">
             <Switch checked={draft} onChange={setDraft}>
