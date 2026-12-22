@@ -1,7 +1,7 @@
 # Translating Forgust
 
 The web app is written in English and translated into French. It is under way: the
-sign-in pages and the avatar's menu are translated, the other pages are still in English
+sign-in pages, the menus and Home are translated, the other pages are still in English
 only. The language is chosen from the avatar's menu, or from the button at the top of the
 sign-in page.
 

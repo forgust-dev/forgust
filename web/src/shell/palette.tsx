@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot, FileSearch, FileText, FolderGit2, GitMerge, Search, Users, CornerDownLeft } from "lucide-react";
 import { AS_TYPED, useDebounced } from "../components/ui";
@@ -137,16 +138,21 @@ function ranked<T>(items: readonly T[], term: string, hay: (t: T) => string, cap
 }
 
 
+/** Lower case, without accents. */
+const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+
 /** How well `term` (lower case) names a page: at the start of a word of its name, the
  *  earlier the better ("re" finds Releases, not Explore), else one of its other names
  *  ("mr" finds Merge requests; from 3 letters, their start: "webh" finds Integrations);
  *  below 0 when it does not. */
 function pageScore(term: string, it: Item): number {
-  const label = it.label.toLowerCase();
-  const at = label.search(new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(term)}`, "u"));
+  // "parametres" finds Paramètres
+  const label = plain(it.label);
+  const at = label.search(new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(plain(term))}`, "u"));
   if (at >= 0) return 1000 - at - label.length / 100;
   // the start of a word there, or of several ("deploy keys")
-  const words = ` ${it.words ?? ""} `;
+  // its English name too, in another language
+  const words = ` ${it.name?.toLowerCase() ?? ""} ${it.words ?? ""} `;
   return words.includes(` ${term} `) || (term.length >= 3 && words.includes(` ${term}`)) ? 500 - label.length / 100 : -1;
 }
 
@@ -177,6 +183,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   const nav = useNav();
   const navigate = useNavigate();
   const { user } = useSession();
+  const { i18n } = useTranslation();
   // a phone's field holds about forty letters: its words are short
   const phone = useMedia("(max-width: 600px)");
   const [term, setTerm] = useState("");
@@ -240,10 +247,10 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
       return { title: nav.group.name, top, all: [...all, ...newItems(nav).filter((i) => i.here)] };
     }
     return null;
-  }, [nav, ref]);
+  }, [nav, ref, i18n.language]);
   // the rest of the site: the main menu's pages, your settings, the admin area, and
   // what can be made anywhere
-  const pages = useMemo(() => (user ? [...globalPages(user), ...newItems(nav).filter((i) => !i.here)] : []), [user, nav]);
+  const pages = useMemo(() => (user ? [...globalPages(user), ...newItems(nav).filter((i) => !i.here)] : []), [user, nav, i18n.language]);
 
   // the files on their own: a search response must not rank the whole repository again
   // the finder's code rows come after its files, and in view: fewer files then

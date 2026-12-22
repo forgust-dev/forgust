@@ -1,18 +1,20 @@
 import { useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, Clock, Loader2, PauseCircle, PlayCircle, TriangleAlert, XCircle } from "lucide-react";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import { serverNow } from "../../../api/client";
 
-// statuses shown under another word (the rest read as-is)
-const LABEL: Record<string, string> = { success: "passed", waiting_for_resource: "waiting" };
+// a status not in the catalogs reads as-is
 
 export function statusLabel(status: string, allowFailure?: boolean) {
-  if (status === "failed" && allowFailure) return "failed (allowed)";
-  return LABEL[status] ?? status;
+  if (status === "failed" && allowFailure) return i18next.t("status.failed_allowed");
+  return i18next.t(`status.${status as "success"}`, { defaultValue: status });
 }
 
 /** One icon per CI status; color comes from `.st-<status>`. */
 export function StatusIcon({ status, size = 16, allowFailure }: { status: string; size?: number; allowFailure?: boolean }) {
+  useTranslation(); // statusLabel, again as the language changes
   const p = { size, "aria-hidden": true } as const;
   const icon = (() => {
     switch (status) {
@@ -48,6 +50,7 @@ export function StatusIcon({ status, size = 16, allowFailure }: { status: string
 }
 
 export function StatusBadge({ status, to }: { status: string; to?: string }) {
+  useTranslation();
   const label = statusLabel(status);
   const inner = (
     <>

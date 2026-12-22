@@ -3,7 +3,10 @@ import { Link } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, AtSign, Check, CircleDot, CircleX, Eye, UserCheck, CircleCheck, Clock, GitPullRequestDraft } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { api, timeAgo, type S } from "../api/client";
+import { Trans, useTranslation } from "react-i18next";
+import i18next from "i18next";
+import { api, type S } from "../api/client";
+import { ago, moment } from "../words";
 import { Empty, Q, ListHead, Tile, UserLink, StateBadge, useWaiting } from "../components/ui";
 import { ProjectStateBadges, Stars } from "./Dashboard";
 import { Visibility } from "../components/visibility";
@@ -18,18 +21,17 @@ import { BlockTile } from "./project/blockMark";
 import { blockTitle } from "./project/blocks";
 import { whatFailed, whyFailed, yourBroken } from "./project/broken";
 
-const ACTION: Record<string, { icon: ReactElement; text: string }> = {
-  assigned: { icon: <UserCheck size={14} />, text: "assigned you" },
-  review_requested: { icon: <Eye size={14} />, text: "asked you to review" },
-  mentioned: { icon: <AtSign size={14} />, text: "mentioned you" },
+const ACTION: Record<string, { icon: ReactElement; key: "assigned" | "review_requested" | "mentioned" }> = {
+  assigned: { icon: <UserCheck size={14} />, key: "assigned" },
+  review_requested: { icon: <Eye size={14} />, key: "review_requested" },
+  mentioned: { icon: <AtSign size={14} />, key: "mentioned" },
 };
 
-const REVIEW_TEXT: Record<string, string> = {
-  unreviewed: "Waiting for you",
-  reviewed: "You commented",
-  requested_changes: "You requested changes",
-  approved: "You approved",
-};
+/** What someone asked of you ("Alice assigned you"), `who` in the sentence where the language puts it. */
+function Asked({ action, who }: { action: string; who: ReactNode }) {
+  const { t } = useTranslation(["home", "common"]);
+  return <Trans t={t} i18nKey={`asked.${(ACTION[action] ?? ACTION.mentioned).key}`} components={{ who: <>{who}</> }} />;
+}
 
 /** Merge requests whose checks are counted here: each costs a request, as on its page. */
 const STATUS_LIMIT = 12;
@@ -55,6 +57,7 @@ type Next = { key: string; icon: ReactElement; why: ReactNode; title: string; to
  * thing once: a review request is also a to-do, an assignment too.
  */
 function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][]): Next[] {
+  const t = i18next.getFixedT(null, "home");
   const seen = new Set<string>();
   const out: Next[] = [];
   const add = (target: string, n: Next) => {
@@ -68,13 +71,13 @@ function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][
       key: `broken-${name}`,
       icon: <CircleX size={14} />,
       bad: true,
-      why: "You know this part",
+      why: t("waiting.you_know"),
       mark: <BlockTile b={b.block} />,
-      title: `${blockTitle(b.block)} is broken`,
+      title: t("waiting.broken", { name: blockTitle(b.block) }),
       to: whyFailed(`/${project_path}`, b),
       ref: project_path,
       when: whatFailed(b),
-      cta: "See what failed",
+      cta: t("waiting.see_failure"),
     });
   }
   const oldest = <T,>(l: T[], at: (x: T) => string) => [...l].sort((a, b) => at(a).localeCompare(at(b)));
@@ -82,43 +85,38 @@ function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][
     add(`${m.project_id}!${m.iid}`, {
       key: `review-${m.project_id}-${m.iid}`,
       icon: <Eye size={14} />,
-      why: <>Waiting for your review{m.author_username ? ` · opened by ${m.author_username}` : ""}</>,
+      why: m.author_username ? t("waiting.review_by", { author: m.author_username }) : t("waiting.review"),
       title: m.title,
       to: mrUrl(m),
       ref: `${m.project_path}!${m.iid}`,
-      when: timeAgo(m.updated_at),
-      cta: `Review !${m.iid}`,
+      when: ago(m.updated_at),
+      cta: t("waiting.do_review", { ref: `!${m.iid}` }),
     });
   }
-  for (const t of oldest(todos, (t) => t.created_at)) {
-    const sigil = t.target_type === "issue" ? "#" : "!";
-    const a = ACTION[t.action] ?? ACTION.mentioned;
-    add(`${t.project_id}${sigil}${t.target_iid}`, {
-      key: `todo-${t.id}`,
-      icon: a.icon,
-      why: (
-        <>
-          {t.author_name || t.author_username || "Someone"} {a.text}
-        </>
-      ),
-      title: t.target_title,
-      to: targetUrl(t),
-      ref: `${t.project_path}${sigil}${t.target_iid}`,
-      when: timeAgo(t.created_at),
-      cta: `Open ${sigil}${t.target_iid}`,
-      todo: t,
+  for (const todo of oldest(todos, (x) => x.created_at)) {
+    const sigil = todo.target_type === "issue" ? "#" : "!";
+    add(`${todo.project_id}${sigil}${todo.target_iid}`, {
+      key: `todo-${todo.id}`,
+      icon: (ACTION[todo.action] ?? ACTION.mentioned).icon,
+      why: <Asked action={todo.action} who={todo.author_name || todo.author_username || t("asked.someone_first")} />,
+      title: todo.target_title,
+      to: targetUrl(todo),
+      ref: `${todo.project_path}${sigil}${todo.target_iid}`,
+      when: ago(todo.created_at),
+      cta: t("waiting.do_open", { ref: `${sigil}${todo.target_iid}` }),
+      todo,
     });
   }
   for (const i of oldest(d.assigned_issues, (i) => i.updated_at)) {
     add(`${i.project_id}#${i.iid}`, {
       key: `issue-${i.project_id}-${i.iid}`,
       icon: <CircleDot size={14} />,
-      why: "Assigned to you",
+      why: t("waiting.assigned"),
       title: i.title,
       to: `/${i.project_path}/-/issues/${i.iid}`,
       ref: `${i.project_path}#${i.iid}`,
-      when: timeAgo(i.updated_at),
-      cta: `Open #${i.iid}`,
+      when: ago(i.updated_at),
+      cta: t("waiting.do_open", { ref: `#${i.iid}` }),
     });
   }
   return out;
@@ -126,13 +124,14 @@ function queueOf(d: S["Work"], todos: S["Todo"][], broken: S["YourBrokenBlock"][
 
 /** The page's emphasized card: the first thing waiting for you, and what comes after it. */
 function NextCard({ queue, onDone }: { queue: Next[]; onDone: (t: S["Todo"]) => void }) {
+  const { t } = useTranslation(["home", "common"]);
   const [first, ...rest] = queue;
   // all that is broken: no list below has it
   const shown = rest.filter((n, i) => i < 3 || n.bad);
   const more = rest.length - shown.length;
   return (
     <DecideCard
-      label="Waiting for you"
+      label={t("waiting.title")}
       eyebrow={
         <>
           {first.icon} {first.why}
@@ -153,12 +152,12 @@ function NextCard({ queue, onDone }: { queue: Next[]; onDone: (t: S["Todo"]) => 
           </Link>
           {first.todo && (
             <button type="button" className="link-btn" onClick={() => onDone(first.todo!)}>
-              <Check size={14} /> Mark done
+              <Check size={14} /> {t("waiting.mark_done")}
             </button>
           )}
         </>
       }
-      rowsTitle={shown.length > 0 ? "Then" : undefined}
+      rowsTitle={shown.length > 0 ? t("waiting.then") : undefined}
       rows={shown.map((n) => ({
         key: n.key,
         tone: n.bad ? "bad" : "item",
@@ -166,7 +165,7 @@ function NextCard({ queue, onDone }: { queue: Next[]; onDone: (t: S["Todo"]) => 
         text: <Link to={n.to}>{n.title}</Link>,
         aside: n.ref,
       }))}
-      foot={rest.length === 0 ? "Nothing else waits for you." : more > 0 ? `And ${more} more below.` : undefined}
+      foot={rest.length === 0 ? t("waiting.nothing_else") : more > 0 ? t("waiting.more", { count: more }) : undefined}
     />
   );
 }
@@ -190,11 +189,12 @@ function Section({ id, title, count, actions, children }: { id: string; title: s
  *  waiting and the page has other things, so an empty list takes one line;
  *  `clear`: nothing at all waits for you, said once in place of the lists. */
 function Todos({ pending, onDone, quiet, clear }: { pending: S["Todo"][]; onDone: (path: string, msg: string) => void; quiet?: boolean; clear?: boolean }) {
+  const { t } = useTranslation(["home", "common"]);
   const [state, setState] = useState<"pending" | "done">("pending");
   const done = useQuery({ queryKey: ["todos", "done"], queryFn: () => api.get<S["Todo"][]>(`/user/todos?state=done`), enabled: state === "done" });
   const toggle = (
     <button type="button" className="link-btn small" onClick={() => setState(state === "pending" ? "done" : "pending")}>
-      {state === "pending" ? (clear ? "Show done to-dos" : "Show done") : "Show pending"}
+      {state === "pending" ? (clear ? t("todos.show_done_todos") : t("todos.show_done")) : t("todos.show_pending")}
     </button>
   );
   if (clear && state === "pending")
@@ -204,8 +204,8 @@ function Todos({ pending, onDone, quiet, clear }: { pending: S["Todo"][]; onDone
           <Check size={16} />
         </span>
         <div className="grow" style={{ minWidth: 0 }}>
-          <div className="all-clear-title">Nothing is waiting for you</div>
-          <div className="all-clear-sub">Review requests, assignments and mentions show up here as they come.</div>
+          <div className="all-clear-title">{t("todos.clear")}</div>
+          <div className="all-clear-sub">{t("todos.clear_hint")}</div>
         </div>
         {toggle}
       </div>
@@ -214,43 +214,48 @@ function Todos({ pending, onDone, quiet, clear }: { pending: S["Todo"][]; onDone
     list.length === 0 ? (
       quiet && state === "pending" ? (
         <p className="muted small" style={{ margin: 0 }}>
-          No to-do waiting.
+          {t("todos.none_waiting")}
         </p>
       ) : (
-        <Empty>{state === "pending" ? "Nothing to do. Assignments, review requests and mentions show up here." : "No to-do done yet."}</Empty>
+        <Empty>{state === "pending" ? t("todos.none") : t("todos.none_done")}</Empty>
       )
     ) : (
       <div className="list rows">
-        {list.map((t) => {
-          const a = ACTION[t.action] ?? ACTION.mentioned;
+        {list.map((todo) => {
+          const a = ACTION[todo.action] ?? ACTION.mentioned;
           return (
-            <div className="item todo-row" key={t.id}>
+            <div className="item todo-row" key={todo.id}>
               <span className="row-icon faint">{a.icon}</span>
               <div className="grow" style={{ minWidth: 0 }}>
                 <div className="row-title">
-                  <Link to={targetUrl(t)} className="ellipsis">
-                    {t.target_title}
+                  <Link to={targetUrl(todo)} className="ellipsis">
+                    {todo.target_title}
                   </Link>
-                  {t.target_state !== "opened" && (
-                    <StateBadge tone={t.target_state === "merged" ? "merged" : "neutral"}>{t.target_state[0].toUpperCase() + t.target_state.slice(1)}</StateBadge>
+                  {todo.target_state !== "opened" && (
+                    <StateBadge tone={todo.target_state === "merged" ? "merged" : "neutral"}>
+                      {t(`common:state.${todo.target_state as "merged"}`, { defaultValue: todo.target_state[0].toUpperCase() + todo.target_state.slice(1) })}
+                    </StateBadge>
                   )}
                 </div>
                 <div className="row-meta">
                   <span>
-                    {t.project_path}
-                    {t.target_type === "issue" ? "#" : "!"}
-                    {t.target_iid}
+                    {todo.project_path}
+                    {todo.target_type === "issue" ? "#" : "!"}
+                    {todo.target_iid}
                   </span>
                   <span>
-                    {t.author_username ? <UserLink username={t.author_username}>{t.author_name || t.author_username}</UserLink> : "someone"} {a.text}
+                    <Asked
+                      action={todo.action}
+                      who={todo.author_username ? <UserLink username={todo.author_username}>{todo.author_name || todo.author_username}</UserLink> : t("asked.someone")}
+                    />
                     {"\u00a0· "}
-                    {timeAgo(t.created_at)}
+                    {ago(todo.created_at)}
                   </span>
                 </div>
-                {t.body && <div className="row-desc ellipsis">{t.body}</div>}
+                {todo.body && <div className="row-desc ellipsis">{todo.body}</div>}
               </div>
-              {t.state === "pending" && (
-                <button className="icon-btn" title="Done" aria-label={`Mark done: ${t.target_title}`} onClick={() => onDone(`/user/todos/${t.id}/done`, "Done")}>
+              {todo.state === "pending" && (
+                <button className="icon-btn" title={t("todos.done")} aria-label={t("todos.mark_done", { title: todo.target_title })} onClick={() => onDone(`/user/todos/${todo.id}/done`, t("todos.done"))}>
                   <Check size={15} />
                 </button>
               )}
@@ -262,13 +267,13 @@ function Todos({ pending, onDone, quiet, clear }: { pending: S["Todo"][]; onDone
   return (
     <Section
       id="todos"
-      title={state === "pending" ? "To-do" : "Done to-dos"}
+      title={state === "pending" ? t("todos.title") : t("todos.done_title")}
       count={state === "pending" ? pending.length : undefined}
       actions={
         <>
           {state === "pending" && pending.length > 1 && (
-            <button className="btn small" onClick={() => onDone("/user/todos/done", "All to-dos done")}>
-              <Check size={14} /> Mark all done
+            <button className="btn small" onClick={() => onDone("/user/todos/done", t("todos.all_done"))}>
+              <Check size={14} /> {t("todos.mark_all")}
             </button>
           )}
           {toggle}
@@ -282,18 +287,20 @@ function Todos({ pending, onDone, quiet, clear }: { pending: S["Todo"][]; onDone
 
 /** How far a merge request is from its merge: the checks of its page, as a small ring. */
 function MrReady({ s, draft }: { s: S["MergeStatus"]; draft: boolean }) {
+  const { t } = useTranslation(["home", "common"]);
   const { passed, total } = readinessScore(readinessChecks(s));
   const left = total - passed;
-  if (draft) return <StateBadge tone="neutral" icon={GitPullRequestDraft}>Draft</StateBadge>;
-  if (s.can_merge) return <StateBadge tone="ok" icon={CircleCheck}>Ready to merge</StateBadge>;
+  if (draft) return <StateBadge tone="neutral" icon={GitPullRequestDraft}>{t("common:state.draft")}</StateBadge>;
+  if (s.can_merge) return <StateBadge tone="ok" icon={CircleCheck}>{t("ready.yes")}</StateBadge>;
   return (
-    <StateBadge tone="warn" icon={Clock} title={`${passed} of ${total} checks pass`}>
-      {left > 0 ? `${left} check${left === 1 ? "" : "s"} left` : "Not ready"}
+    <StateBadge tone="warn" icon={Clock} title={t("ready.passed", { passed, total })}>
+      {left > 0 ? t("ready.left", { count: left }) : t("ready.no")}
     </StateBadge>
   );
 }
 
 function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: boolean; status?: (m: S["WorkMr"]) => S["MergeStatus"] | undefined; me?: string }) {
+  const { t } = useTranslation(["home", "common"]);
   return (
     <div className="list rows">
       {list.map((m) => {
@@ -304,7 +311,7 @@ function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: bo
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="row-title">
                 <Link to={mrUrl(m)} className="ellipsis">
-                  {m.draft && <span className="draft-tag">Draft</span>}
+                  {m.draft && <span className="draft-tag">{t("common:state.draft")}</span>}
                   {m.title}
                 </Link>
               </div>
@@ -312,10 +319,10 @@ function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: bo
                 <span>
                   {m.project_path}!{m.iid}
                 </span>
-                {me && m.author_username === me ? <span>opened by you</span> : <span>by {m.author_username ? <UserLink username={m.author_username} /> : "ghost"}</span>}
-                {me && m.author_username !== me && <span>assigned to you</span>}
-                {review && m.review_state && <span className={isWaiting(m) ? "warn-text" : ""}>{REVIEW_TEXT[m.review_state] ?? m.review_state}</span>}
-                {status && <span title={new Date(m.updated_at).toLocaleString()}>updated {timeAgo(m.updated_at)}</span>}
+                {me && m.author_username === me ? <span>{t("mrs.by_you")}</span> : <span><Trans t={t} i18nKey="mrs.by" components={{ who: <>{m.author_username ? <UserLink username={m.author_username} /> : "ghost"}</> }} /></span>}
+                {me && m.author_username !== me && <span>{t("mrs.assigned")}</span>}
+                {review && m.review_state && <span className={isWaiting(m) ? "warn-text" : ""}>{t(`reviews.${m.review_state as "unreviewed"}`, { defaultValue: m.review_state })}</span>}
+                {status && <span title={moment(m.updated_at)}>{t("mrs.updated", { when: ago(m.updated_at) })}</span>}
                 {/* on a phone, with the facts: the title keeps the row's width */}
                 {status && s && (
                   <span className="narrow-only">
@@ -331,8 +338,8 @@ function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: bo
                 </span>
               )
             ) : (
-              <span className="row-time" title={new Date(m.updated_at).toLocaleString()}>
-                {timeAgo(m.updated_at)}
+              <span className="row-time" title={moment(m.updated_at)}>
+                {ago(m.updated_at)}
               </span>
             )}
           </div>
@@ -348,6 +355,7 @@ const CARDS = 6;
 /** One of your projects as a card: its picture, where it lives, what it is, how it is
  *  doing (open merge requests, latest pipeline) and how lately it moved. */
 function ProjectCard({ p, st }: { p: S["MyProject"]; st?: S["ProjectState"] }) {
+  const { t } = useTranslation(["home", "common"]);
   const pf = usePrefetch({ kind: "project", id: p.id, path: p.full_path });
   const slash = p.full_path.lastIndexOf("/");
   return (
@@ -359,13 +367,13 @@ function ProjectCard({ p, st }: { p: S["MyProject"]; st?: S["ProjectState"] }) {
           <span className="project-card-ns ellipsis">{p.full_path.slice(0, slash)}</span>
         </span>
       </span>
-      <span className={`project-card-desc${p.description ? "" : " none"}`}>{p.description || "No description"}</span>
+      <span className={`project-card-desc${p.description ? "" : " none"}`}>{p.description || t("projects.no_description")}</span>
       <span className="project-card-foot">
         <Visibility v={p.visibility} />
         <span className="grow" />
         <Stars p={p} />
         <ProjectStateBadges p={p} st={st} plain />
-        <span title={new Date(p.last_activity_at).toLocaleString()}>{timeAgo(p.last_activity_at)}</span>
+        <span title={moment(p.last_activity_at)}>{ago(p.last_activity_at)}</span>
       </span>
     </Link>
   );
@@ -373,6 +381,7 @@ function ProjectCard({ p, st }: { p: S["MyProject"]; st?: S["ProjectState"] }) {
 
 /** Your latest active projects, a click away. */
 function YourProjects({ q }: { q: UseQueryResult<S["MyProject"][]> }) {
+  const { t } = useTranslation(["home", "common"]);
   // the projects page's request
   const states = useMyProjectStates();
   const stateOf = new Map((states.data ?? []).map((s) => [s.project_id, s]));
@@ -381,13 +390,13 @@ function YourProjects({ q }: { q: UseQueryResult<S["MyProject"][]> }) {
   return (
     <Section
       id="projects"
-      title="Your projects"
+      title={t("projects.title")}
       count={total}
       actions={
         total != null &&
         total > 0 && (
           <Link className="link-btn small section-link" to="/dashboard/projects">
-            {total > CARDS ? `All ${total} projects` : "All projects"} <ArrowRight size={13} />
+            {total > CARDS ? t("projects.all_count", { count: total }) : t("projects.all")} <ArrowRight size={13} />
           </Link>
         )
       }
@@ -396,7 +405,7 @@ function YourProjects({ q }: { q: UseQueryResult<S["MyProject"][]> }) {
         {() =>
           !live || live.length === 0 ? (
             <p className="muted small" style={{ margin: 0 }}>
-              No project yet. <Link to="/new/project">Create one</Link>, <Link to="/import">import one</Link> or <Link to="/explore">explore</Link> what others share.
+              <Trans t={t} i18nKey="projects.none" components={{ new: <Link to="/new/project" />, import: <Link to="/import" />, explore: <Link to="/explore" /> }} />
             </p>
           ) : (
             <div className="project-cards">
@@ -414,6 +423,7 @@ function YourProjects({ q }: { q: UseQueryResult<S["MyProject"][]> }) {
 /** Home: what waits for you across projects (the first thing in its own card), then
  *  your projects; an administrator has the instance beside them. */
 export function Work() {
+  const { t } = useTranslation(["home", "common"]);
   const w = useWork();
   const { user } = useSession();
   const qc = useQueryClient();
@@ -464,7 +474,7 @@ export function Work() {
   };
   return (
     <div className="page stack list-page work-page">
-      <ListHead title="Home" sub="What is waiting for you, across your projects." />
+      <ListHead title={t("title")} sub={t("sub")} />
       <div className={`work-layout${admin ? "" : " solo"}`}>
         <div className="stack work-main">
           <Q q={all}>
@@ -478,20 +488,20 @@ export function Work() {
               const todoSection = <Todos pending={todos} onDone={done} quiet={quiet} clear={todos.length === 0 && !others} />;
               return (
                 <>
-                  {queue.length > 0 && <NextCard queue={queue} onDone={(t) => done(`/user/todos/${t.id}/done`, "Done")} />}
+                  {queue.length > 0 && <NextCard queue={queue} onDone={(todo) => done(`/user/todos/${todo.id}/done`, t("todos.done"))} />}
                   {waiting.length > 0 && (
-                    <Section id="reviews" title="Waiting for your review" count={waiting.length}>
+                    <Section id="reviews" title={t("reviews.title")} count={waiting.length}>
                       <MrRows list={waiting} review />
                     </Section>
                   )}
                   {!quiet && todoSection}
                   {mine.length > 0 && (
-                    <Section id="mrs" title="Your merge requests" count={mine.length}>
+                    <Section id="mrs" title={t("mrs.title")} count={mine.length}>
                       <MrRows list={mine} status={statusOf} me={user?.username} />
                     </Section>
                   )}
                   {d.assigned_issues.length > 0 && (
-                    <Section id="issues" title="Issues assigned to you" count={d.assigned_issues.length}>
+                    <Section id="issues" title={t("issues.title")} count={d.assigned_issues.length}>
                       <div className="list rows">
                         {d.assigned_issues.map((i) => (
                           <div className="item" key={`${i.project_id}-${i.iid}`}>
@@ -508,17 +518,19 @@ export function Work() {
                                 <span>
                                   {i.project_path}#{i.iid}
                                 </span>
-                                <span>by {i.author_username ? <UserLink username={i.author_username} /> : "ghost"}</span>
+                                <span>
+                                  <Trans t={t} i18nKey="issues.by" components={{ who: <>{i.author_username ? <UserLink username={i.author_username} /> : "ghost"}</> }} />
+                                </span>
                               </div>
                             </div>
-                            <span className="row-time">{timeAgo(i.updated_at)}</span>
+                            <span className="row-time">{ago(i.updated_at)}</span>
                           </div>
                         ))}
                       </div>
                     </Section>
                   )}
                   {reviewed.length > 0 && (
-                    <Section id="reviewed" title="Reviewed by you" count={reviewed.length}>
+                    <Section id="reviewed" title={t("reviews.done_title")} count={reviewed.length}>
                       <MrRows list={reviewed} review />
                     </Section>
                   )}
@@ -530,7 +542,7 @@ export function Work() {
           </Q>
         </div>
         {admin && (
-          <aside className="repo-about work-side" aria-label="This instance">
+          <aside className="repo-about work-side" aria-label={t("instance.label")}>
             <InstanceCard />
           </aside>
         )}

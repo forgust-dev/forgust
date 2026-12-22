@@ -6,10 +6,12 @@ import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 import auth from "./locales/en/auth.json";
 import common from "./locales/en/common.json";
+import home from "./locales/en/home.json";
+import nav from "./locales/en/nav.json";
 import shell from "./locales/en/shell.json";
 import { readPref, writePref } from "./shell/theme";
 
-const en = { auth, common, shell };
+const en = { auth, common, home, nav, shell };
 
 // `t("…")` only takes keys the English catalogs have: the typecheck finds the others
 declare module "i18next" {

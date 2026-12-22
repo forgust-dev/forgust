@@ -47,6 +47,9 @@ import {
   Milestone,
   Bot,
 } from "lucide-react";
+import i18next from "i18next";
+import "../i18n";
+import en from "../locales/en/nav.json";
 import { refLink, type S, filesLink } from "../api/client";
 import type { PrefetchTarget } from "../prefetch";
 import type { Nav } from "./nav";
@@ -62,6 +65,9 @@ import { PROFILE_PAGES, type ProfilePath } from "../pages/profilePages";
 export type Item = {
   to: string;
   label: string;
+  /** what it is called in English, whatever language `label` is in: which menu is open, and the
+   *  names pages give themselves in the frame (their crumbs, their title), go by it */
+  name?: string;
   icon?: ReactNode;
   end?: boolean;
   count?: number;
@@ -83,6 +89,23 @@ export type Item = {
    *  keeps to the sections, ☰ has it */
   home?: boolean;
 };
+
+// the menus' words, in the language chosen as they are built: what builds them renders again when
+// it changes (useTranslation)
+const t = i18next.getFixedT(null, "nav");
+
+/** An entry's two names (`Item`). */
+const named = (key: keyof typeof en.menu) => ({ name: en.menu[key], label: t(`menu.${key}`) });
+
+/** What an entry goes by: its English name, else (a project, a group) its own. */
+export const nameOf = (it: Item) => it.name ?? it.label;
+
+// every page of the settings and of the areas has its words: the typecheck finds one that has not
+type Slugs<P extends string, Index extends string> = Record<Exclude<P, ""> | Index, string>;
+const SETTINGS_NAMES: Slugs<SettingsSlug | GroupSettingsSlug, "general"> = en.settings;
+const AREA_NAMES: { admin: Slugs<AdminPath, "overview">; profile: Slugs<ProfilePath, "profile"> } = en;
+
+const settingsNames = (slug: SettingsSlug | GroupSettingsSlug) => ({ name: SETTINGS_NAMES[slug || "general"], label: t(`settings.${slug || "general"}`) });
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
 const SETTINGS_WORDS: Partial<Record<SettingsSlug, string>> = {
@@ -142,67 +165,67 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const files = new RegExp(`^/${esc}/-/(tree|blob|blame|raw|edit|new|delete)(/|$)`);
   const code = new RegExp(`${files.source}|${sec("smart_view|commits?|branches|tags|compare|ide").source}`);
   // the web IDE commits: for those who can change the repository (not a pull mirror)
-  const ide = p.can_write_repository ? [{ to: refLink(web, "ide", ref), label: "Web IDE", match: sec("ide"), words: "editor edit files" }] : [];
-  const schedules = p.can_push ? [{ to: `${web}/-/pipeline_schedules`, label: "Schedules", icon: <CalendarClock size={16} />, match: sec("pipeline_schedules") }] : [];
+  const ide = p.can_write_repository ? [{ to: refLink(web, "ide", ref), ...named("web_ide"), match: sec("ide"), words: "editor edit files" }] : [];
+  const schedules = p.can_push ? [{ to: `${web}/-/pipeline_schedules`, ...named("schedules"), icon: <CalendarClock size={16} />, match: sec("pipeline_schedules") }] : [];
   const developer = seesFindings(p);
   // a Guest's: what they may read without the code (READ_WITHOUT_CODE)
   const readsCode = p.can_read_code;
   const ifCode = <T,>(xs: T[]) => (readsCode ? xs : []);
   // the audit log is for Maintainers and above, with the findings
-  const audit = p.can_admin ? [{ to: `${web}/-/audit`, label: "Audit log", icon: <ScrollText size={16} />, match: sec("audit") }] : [];
+  const audit = p.can_admin ? [{ to: `${web}/-/audit`, ...named("audit_log"), icon: <ScrollText size={16} />, match: sec("audit") }] : [];
   const security = developer
     ? [
         {
           to: `${web}/-/security`,
-          label: "Security",
+          ...named("security"),
           icon: <ShieldAlert size={16} />,
           match: sec("security|audit"),
-          children: [{ to: `${web}/-/security`, label: "Findings", icon: <ShieldAlert size={16} />, match: sec("security"), words: "vulnerabilities" }, ...audit],
+          children: [{ to: `${web}/-/security`, ...named("findings"), icon: <ShieldAlert size={16} />, match: sec("security"), words: "vulnerabilities" }, ...audit],
         },
       ]
     : [];
   return [
     // the project's own address: what it is, how it is doing, what waits for you
-    { to: web, label: "Overview", icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", home: true },
+    { to: web, ...named("overview"), icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", home: true },
     ...ifCode([{
       to: filesLink(web, ref),
-      label: "Code",
+      ...named("code"),
       icon: <Code2 size={16} />,
       match: code,
       children: [
-        { to: filesLink(web, ref), label: "Files", icon: <FolderOpen size={16} />, match: files, words: "repository tree" },
+        { to: filesLink(web, ref), ...named("files"), icon: <FolderOpen size={16} />, match: files, words: "repository tree" },
         // a map of the code: with the ways to read it
-        { to: `${web}/-/smart_view`, label: "Smart View", icon: <Boxes size={16} />, match: sec("smart_view"), words: "map blocks architecture dependencies people owners experts" },
-        { to: refLink(web, "commits", ref), label: "Commits", icon: <GitCommitHorizontal size={16} />, match: sec("commits?"), words: "history" },
-        { to: `${web}/-/branches`, label: "Branches", icon: <GitBranch size={16} />, match: sec("branches") },
-        { to: `${web}/-/tags`, label: "Tags", icon: <Tag size={16} />, match: sec("tags") },
+        { to: `${web}/-/smart_view`, ...named("smart_view"), icon: <Boxes size={16} />, match: sec("smart_view"), words: "map blocks architecture dependencies people owners experts" },
+        { to: refLink(web, "commits", ref), ...named("commits"), icon: <GitCommitHorizontal size={16} />, match: sec("commits?"), words: "history" },
+        { to: `${web}/-/branches`, ...named("branches"), icon: <GitBranch size={16} />, match: sec("branches") },
+        { to: `${web}/-/tags`, ...named("tags"), icon: <Tag size={16} />, match: sec("tags") },
       ],
       // opened from what they serve: Compare from a branch, a release or the commits; the web
       // IDE from Clone and from a file's header
-      unlisted: [{ to: `${web}/-/compare`, label: "Compare", match: sec("compare"), words: "diff" }, ...ide],
+      unlisted: [{ to: `${web}/-/compare`, ...named("compare"), match: sec("compare"), words: "diff" }, ...ide],
     }]),
     // milestones and labels gather merge requests too, but are planned with the issues
     {
       to: `${web}/-/issues`,
-      label: "Issues",
+      ...named("issues"),
       icon: <CircleDot size={16} />,
       count: issueCount,
       match: sec("issues|milestones|labels"),
       children: [
-        { to: `${web}/-/issues`, label: "Issues", icon: <CircleDot size={16} />, match: sec("issues") },
-        { to: `${web}/-/milestones`, label: "Milestones", icon: <Milestone size={16} />, match: sec("milestones"), words: "plan" },
-        { to: `${web}/-/labels`, label: "Labels", icon: <Tags size={16} />, match: sec("labels") },
+        { to: `${web}/-/issues`, ...named("issues"), icon: <CircleDot size={16} />, match: sec("issues") },
+        { to: `${web}/-/milestones`, ...named("milestones"), icon: <Milestone size={16} />, match: sec("milestones"), words: "plan" },
+        { to: `${web}/-/labels`, ...named("labels"), icon: <Tags size={16} />, match: sec("labels") },
       ],
     },
     ...ifCode([
-      { to: `${web}/-/merge_requests`, label: "Merge requests", icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
+      { to: `${web}/-/merge_requests`, ...named("merge_requests"), icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
       {
       to: `${web}/-/pipelines`,
-      label: "Pipelines",
+      ...named("pipelines"),
       icon: <Workflow size={16} />,
       match: sec("pipelines|jobs|pipeline_schedules"),
       words: "ci jobs builds",
-      children: [{ to: `${web}/-/pipelines`, label: "Pipelines", icon: <Workflow size={16} />, match: sec("pipelines|jobs") }, ...schedules],
+      children: [{ to: `${web}/-/pipelines`, ...named("pipelines"), icon: <Workflow size={16} />, match: sec("pipelines|jobs") }, ...schedules],
       },
     ]),
     // what the project ships, and where: its releases, its images, its environments; without
@@ -210,48 +233,48 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
     readsCode
       ? {
           to: `${web}/-/releases`,
-          label: "Deploy",
+          ...named("deploy"),
           icon: <Rocket size={16} />,
           match: sec("releases|container_registry|environments"),
           children: [
-            { to: `${web}/-/releases`, label: "Releases", icon: <Rocket size={16} />, match: sec("releases") },
-            { to: `${web}/-/container_registry`, label: "Container registry", icon: <Container size={16} />, match: sec("container_registry"), words: "docker images" },
-            { to: `${web}/-/environments`, label: "Environments", icon: <Globe size={16} />, match: sec("environments") },
+            { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
+            { to: `${web}/-/container_registry`, ...named("container_registry"), icon: <Container size={16} />, match: sec("container_registry"), words: "docker images" },
+            { to: `${web}/-/environments`, ...named("environments"), icon: <Globe size={16} />, match: sec("environments") },
           ],
         }
-      : { to: `${web}/-/releases`, label: "Releases", icon: <Rocket size={16} />, match: sec("releases") },
+      : { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
     ...security,
     // looked at now and then, at the bottom with Members and Settings (after every section, so
     // the More sheet on a phone draws its rule once); its pages are tabs on the page itself
     ...ifCode([
       {
         to: `${web}/-/analytics`,
-        label: "Analytics",
+        ...named("analytics"),
         icon: <ChartColumn size={16} />,
         match: sec("analytics"),
         words: "insights metrics statistics stats health ci coverage pipelines contributors",
         bottom: true,
       },
     ]),
-    { to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, match: sec("members"), words: "people team", bottom: true },
+    { to: `${web}/-/members`, ...named("members"), icon: <Users size={16} />, match: sec("members"), words: "people team", bottom: true },
     ...(p.can_admin
       ? [
           {
             to: `${web}/-/settings`,
-            label: "Settings",
+            ...named("settings"),
             icon: <Settings size={16} />,
             match: sec("settings"),
             bottom: true,
             // only the page's own path: deeper ones are not found
-            children: SETTINGS_PAGES.map(({ slug, label }) => {
+            children: SETTINGS_PAGES.map(({ slug }) => {
               const path = slug ? `settings/${slug}` : "settings";
-              return { to: `${web}/-/${path}`, label, icon: SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: SETTINGS_WORDS[slug] };
+              return { to: `${web}/-/${path}`, ...settingsNames(slug), icon: SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: SETTINGS_WORDS[slug] };
             }),
           },
         ]
       : // archived, its Owner keeps the general page (rename, move, delete, unarchive)
         p.archived && p.can_own
-        ? [{ to: `${web}/-/settings`, label: "Settings", icon: <Settings size={16} />, match: sec("settings"), bottom: true }]
+        ? [{ to: `${web}/-/settings`, ...named("settings"), icon: <Settings size={16} />, match: sec("settings"), bottom: true }]
         : []),
   ];
 }
@@ -266,7 +289,7 @@ export function projectPages(p: S["ProjectDetail"], ref: string): { top: Item[];
     const web = `/${p.full_path}`;
     for (const sec of SETTINGS_SECTIONS) {
       if (sec.own && !p.can_own) continue;
-      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `Settings › ${sec.label}`, icon: <Settings size={16} />, words: sec.words });
+      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `${t("menu.settings")} › ${sec.label}`, icon: <Settings size={16} />, words: sec.words });
     }
   }
   return { top, all };
@@ -279,9 +302,9 @@ function palettePages(items: Item[]): { top: Item[]; all: Item[] } {
   const all: Item[] = [];
   for (const it of items) {
     top.push(it);
-    const kids = [...(it.children ?? []), ...(it.unlisted ?? [])].filter((c) => c.label !== it.label);
+    const kids = [...(it.children ?? []), ...(it.unlisted ?? [])].filter((c) => nameOf(c) !== nameOf(it));
     // "Pipelines" stays itself next to "Pipelines › Schedules"
-    if (!kids.length || it.children?.some((c) => c.label === it.label)) all.push(it);
+    if (!kids.length || it.children?.some((c) => nameOf(c) === nameOf(it))) all.push(it);
     for (const c of kids) all.push({ ...c, label: `${it.label} › ${c.label}`, icon: it.icon });
   }
   return { top, all };
@@ -293,30 +316,30 @@ export function groupItems(g: S["GroupDetail"]): Item[] {
   const web = `/${g.full_path}`;
   const esc = g.full_path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return [
-    { to: web, label: g.kind === "user" ? "Projects" : "Overview", icon: <Boxes size={16} />, end: true },
+    { to: web, ...named(g.kind === "user" ? "projects" : "overview"), icon: <Boxes size={16} />, end: true },
     ...(g.kind === "group"
       ? [
           {
             to: `${web}/-/analytics`,
-            label: "Analytics",
+            ...named("analytics"),
             icon: <ChartColumn size={16} />,
             match: new RegExp(`^${web.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/-/analytics(/|$)`),
             words: "insights metrics statistics stats health ci",
           },
         ]
       : []),
-    ...(g.kind === "group" ? [{ to: `${web}/-/members`, label: "Members", icon: <Users size={16} />, words: "people team" }] : []),
+    ...(g.kind === "group" ? [{ to: `${web}/-/members`, ...named("members"), icon: <Users size={16} />, words: "people team" }] : []),
     ...(g.can_admin
       ? [
           {
             to: `${web}/-/settings`,
-            label: "Settings",
+            ...named("settings"),
             icon: <Settings size={16} />,
             match: new RegExp(`^/${esc}/-/settings(/|$)`),
             // only the page's own path: deeper ones are not found
-            children: groupSettingsPages(g).map(({ slug, label }) => {
+            children: groupSettingsPages(g).map(({ slug }) => {
               const path = slug ? `settings/${slug}` : "settings";
-              return { to: `${web}/-/${path}`, label, icon: GROUP_SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: GROUP_SETTINGS_WORDS[slug] };
+              return { to: `${web}/-/${path}`, ...settingsNames(slug), icon: GROUP_SETTINGS_ICONS[slug], match: new RegExp(`^/${esc}/-/${path}/?$`), words: GROUP_SETTINGS_WORDS[slug] };
             }),
           },
         ]
@@ -331,14 +354,14 @@ export function groupPages(g: S["GroupDetail"]): { top: Item[]; all: Item[] } {
   if (g.can_admin) {
     const web = `/${g.full_path}`;
     for (const sec of groupSettingsSections(g)) {
-      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `Settings › ${sec.label}`, icon: <Settings size={16} />, words: sec.words });
+      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `${t("menu.settings")} › ${sec.label}`, icon: <Settings size={16} />, words: sec.words });
     }
   }
   return { top, all };
 }
 
 // a page without an icon would leave a blank row on the folded rail: the type wants each
-export const ADMIN_ICONS: Record<AdminPath, ReactNode> = {
+const ADMIN_ICONS: Record<AdminPath, ReactNode> = {
   "": <Gauge size={16} />,
   users: <Users size={16} />,
   projects: <FolderGit2 size={16} />,
@@ -355,7 +378,7 @@ export const ADMIN_ICONS: Record<AdminPath, ReactNode> = {
   audit: <ScrollText size={16} />,
 };
 
-export const PROFILE_ICONS: Record<ProfilePath, ReactNode> = {
+const PROFILE_ICONS: Record<ProfilePath, ReactNode> = {
   "": <User size={16} />,
   keys: <KeyRound size={16} />,
   gpg_keys: <FileKey size={16} />,
@@ -380,25 +403,38 @@ const AREA_WORDS: Record<string, string> = {
   "/profile/notifications": "email",
 };
 
+/** The admin area's headings. */
+const ADMIN_GROUPS = { "Accounts and projects": "accounts", Automation: "automation", Instance: "instance" } as const;
+
 /** An area's pages as entries: `base` is its path ("/admin"), each page's under it. */
-export function areaItems<P extends string>(base: string, pages: readonly { path: P; label: string; group?: string }[], icons: Record<P, ReactNode>): Item[] {
-  return pages.map(({ path, label, group }) => {
+function areaItems<P extends string>(base: string, pages: readonly { path: P }[], icons: Record<P, ReactNode>, names: (path: P) => Pick<Item, "name" | "label" | "group">): Item[] {
+  return pages.map(({ path }) => {
     const to = path ? `${base}/${path}` : base;
-    return { to, label, icon: icons[path], match: path ? new RegExp(`^${base}/${path}(/|$)`) : new RegExp(`^${base}/?$`), words: AREA_WORDS[to], group };
+    return { to, ...names(path), icon: icons[path], match: path ? new RegExp(`^${base}/${path}(/|$)`) : new RegExp(`^${base}/?$`), words: AREA_WORDS[to] };
   });
 }
+
+/** The admin area's pages, each under its heading. */
+export const adminItems = () =>
+  areaItems("/admin", ADMIN_PAGES, ADMIN_ICONS, (path) => {
+    const page = ADMIN_PAGES.find((p) => p.path === path)!;
+    return { name: AREA_NAMES.admin[path || "overview"], label: t(`admin.${path || "overview"}`), group: "group" in page ? t(`admin_groups.${ADMIN_GROUPS[page.group]}`) : undefined };
+  });
+
+/** Your settings' pages. */
+export const profileItems = () => areaItems("/profile", PROFILE_PAGES, PROFILE_ICONS, (path) => ({ name: AREA_NAMES.profile[path || "profile"], label: t(`profile.${path || "profile"}`) }));
 
 /** The pages that are no project's or group's, for the palette: the main menu's, your
  *  settings' and (for administrators) the admin area's. */
 export function globalPages(user: { username: string; is_admin?: boolean | null }): Item[] {
   return [
-    { to: "/", label: "Home", icon: <Home size={16} />, words: "work to-dos todos reviews" },
-    { to: "/dashboard/projects", label: "Projects", icon: <FolderGit2 size={16} /> },
-    { to: "/dashboard/groups", label: "Organizations", icon: <Users size={16} />, words: "groups" },
-    { to: "/explore", label: "Explore", icon: <Compass size={16} /> },
-    { to: `/${user.username}`, label: "Your profile", icon: <User size={16} /> },
-    ...areaItems("/profile", PROFILE_PAGES, PROFILE_ICONS).map((it) => ({ ...it, label: `Your settings › ${it.label}` })),
-    ...(user.is_admin ? areaItems("/admin", ADMIN_PAGES, ADMIN_ICONS).map((it) => ({ ...it, label: it.to === "/admin" ? "Admin area" : `Admin area › ${it.label}` })) : []),
+    { to: "/", ...named("home"), icon: <Home size={16} />, words: "work to-dos todos reviews" },
+    { to: "/dashboard/projects", ...named("projects"), icon: <FolderGit2 size={16} /> },
+    { to: "/dashboard/groups", ...named("organizations"), icon: <Users size={16} />, words: "groups" },
+    { to: "/explore", ...named("explore"), icon: <Compass size={16} /> },
+    { to: `/${user.username}`, name: en.your_profile, label: t("your_profile"), icon: <User size={16} /> },
+    ...profileItems().map((it) => ({ ...it, label: `${t("your_settings")} › ${it.label}` })),
+    ...(user.is_admin ? adminItems().map((it) => (it.to === "/admin" ? { ...it, ...named("admin_area") } : { ...it, label: `${t("menu.admin_area")} › ${it.label}` })) : []),
   ];
 }
 
@@ -408,16 +444,16 @@ export function newItems(nav: Nav): (Item & { here?: boolean })[] {
   const out: (Item & { here?: boolean })[] = [];
   if (nav.kind === "project") {
     const web = `/${nav.project.full_path}/-`;
-    out.push({ to: `${web}/issues/new`, label: "New issue", icon: <Plus size={16} />, here: true });
-    if (nav.project.can_push) out.push({ to: `${web}/merge_requests/new`, label: "New merge request", icon: <Plus size={16} />, here: true, words: "mr pr pull" });
+    out.push({ to: `${web}/issues/new`, name: en.new.issue, label: t("new.issue"), icon: <Plus size={16} />, here: true });
+    if (nav.project.can_push) out.push({ to: `${web}/merge_requests/new`, name: en.new.merge_request, label: t("new.merge_request"), icon: <Plus size={16} />, here: true, words: "mr pr pull" });
   }
   if (nav.kind === "group" && nav.group.can_create_project)
-    out.push({ to: `/new/project?namespace=${encodeURIComponent(nav.group.full_path)}`, label: "New project in this group", icon: <Plus size={16} />, here: true });
-  if (nav.kind === "group" && nav.group.can_create_subgroup) out.push({ to: `/new/group?parent=${nav.group.id}`, label: "New subgroup", icon: <Plus size={16} />, here: true });
+    out.push({ to: `/new/project?namespace=${encodeURIComponent(nav.group.full_path)}`, name: en.new.project_here, label: t("new.project_here"), icon: <Plus size={16} />, here: true });
+  if (nav.kind === "group" && nav.group.can_create_subgroup) out.push({ to: `/new/group?parent=${nav.group.id}`, name: en.new.subgroup, label: t("new.subgroup"), icon: <Plus size={16} />, here: true });
   out.push(
-    { to: "/new/project", label: "New project", icon: <Plus size={16} />, words: "create repository" },
-    { to: "/new/group", label: "New organization", icon: <Plus size={16} />, words: "create group" },
-    { to: "/import", label: "Import projects", icon: <Import size={16} />, words: "migrate gitlab github" },
+    { to: "/new/project", name: en.new.project, label: t("new.project"), icon: <Plus size={16} />, words: "create repository" },
+    { to: "/new/group", name: en.new.organization, label: t("new.organization"), icon: <Plus size={16} />, words: "create group" },
+    { to: "/import", name: en.new.import, label: t("new.import"), icon: <Import size={16} />, words: "migrate gitlab github" },
   );
   return out;
 }

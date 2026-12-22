@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { Bell, CheckCircle2, CircleAlert, Info, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { ApiError } from "../api/client";
 
 /** Where a notice leads, and what opening it does (marks it read). */
@@ -35,6 +36,7 @@ const LEAVE_MS = 200;
 const STAY_MS = { done: 3500, read: 6000, other: 7000, after: 2500 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const { t: tr } = useTranslation();
   const [toasts, setToasts] = useState<Toast[]>([]);
   // each toast's going, put off while the pointer is on it (to read it, to undo)
   const timers = useRef(new Map<number, number>());
@@ -102,8 +104,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               </div>
               <button
                 className="icon-btn"
-                title="Dismiss"
-                aria-label="Dismiss"
+                title={tr("dismiss")}
+                aria-label={tr("dismiss")}
                 onClick={() => {
                   withdraw(a.key);
                   a.onDismiss?.();
@@ -153,7 +155,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                     Undo
                   </button>
                 )}
-                <button className="icon-btn" title="Dismiss" aria-label="Dismiss" onClick={() => dismiss(t.id)}>
+                <button className="icon-btn" title={tr("dismiss")} aria-label={tr("dismiss")} onClick={() => dismiss(t.id)}>
                   <X size={14} />
                 </button>
               </div>

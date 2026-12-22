@@ -2,7 +2,9 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, XCircle } from "lucide-react";
-import { api, bytes, type S } from "../api/client";
+import { useTranslation } from "react-i18next";
+import { api, type S } from "../api/client";
+import { size } from "../words";
 
 // Apart from AdminTools: home shows this card, and loads it with the first page, but
 // not the admin area's code.
@@ -24,6 +26,7 @@ export function Fact({ label, value, hint, to }: { label: string; value: ReactNo
  * overview's requests (the checks too: kept 5 minutes, as there).
  */
 export function InstanceCard() {
+  const { t } = useTranslation("home");
   const o = useQuery({ queryKey: ["admin-overview"], queryFn: () => api.get<S["Overview"]>("/admin/overview"), staleTime: 60_000 });
   const health = useQuery({ queryKey: ["admin-health"], queryFn: () => api.get<S["Health"]>("/admin/health"), staleTime: 300_000 });
   const storage = useQuery({ queryKey: ["admin-storage"], queryFn: () => api.get<S["StorageOverview"]>("/admin/storage"), staleTime: 300_000 });
@@ -33,51 +36,51 @@ export function InstanceCard() {
   const warning = checks.filter((c) => c.status === "warn");
   const ci = o.data?.ci;
   return (
-    <section className="side-card instance-card" aria-label="This instance">
-      <h2>Instance</h2>
+    <section className="side-card instance-card" aria-label={t("instance.label")}>
+      <h2>{t("instance.title")}</h2>
       <dl className="side-facts">
         <Fact
-          label="Health"
+          label={t("instance.health")}
           to="/admin/health"
           value={
             !health.data ? (
-              <span className="faint">{health.isError ? "Unavailable" : "Checking…"}</span>
+              <span className="faint">{health.isError ? t("instance.unavailable") : t("instance.checking")}</span>
             ) : failing.length > 0 ? (
               <span className="instance-status bad">
-                <XCircle size={14} aria-hidden /> {failing.length} failing
+                <XCircle size={14} aria-hidden /> {t("instance.failing", { count: failing.length })}
               </span>
             ) : warning.length > 0 ? (
               <span className="instance-status warn">
-                <AlertTriangle size={14} aria-hidden /> {warning.length} warning{warning.length === 1 ? "" : "s"}
+                <AlertTriangle size={14} aria-hidden /> {t("instance.warnings", { count: warning.length })}
               </span>
             ) : (
               <span className="instance-status ok">
-                <CheckCircle2 size={14} aria-hidden /> All {checks.length} checks pass
+                <CheckCircle2 size={14} aria-hidden /> {t("instance.healthy", { count: checks.length })}
               </span>
             )
           }
           hint={[...failing, ...warning].map((c) => c.name).join(" · ") || undefined}
         />
         <Fact
-          label="Runners online"
+          label={t("instance.runners")}
           to="/admin/runners"
-          value={ci ? `${ci.runners_online} / ${ci.runners}` : o.isError ? "Unavailable" : "…"}
-          hint={ci ? `${ci.jobs_queued} job${ci.jobs_queued === 1 ? "" : "s"} waiting · ${ci.jobs_running} running` : undefined}
+          value={ci ? `${ci.runners_online} / ${ci.runners}` : o.isError ? t("instance.unavailable") : "…"}
+          hint={ci ? `${t("instance.jobs_waiting", { count: ci.jobs_queued })} · ${t("instance.jobs_running", { count: ci.jobs_running })}` : undefined}
         />
-        <Fact label="Storage" to="/admin/storage" value={storage.data ? bytes(storage.data.total) : storage.isError ? "Unavailable" : "…"} hint={o.data ? `${o.data.counts.projects} projects · ${o.data.counts.users_active} users` : undefined} />
+        <Fact label={t("instance.storage")} to="/admin/storage" value={storage.data ? size(storage.data.total) : storage.isError ? t("instance.unavailable") : "…"} hint={o.data ? `${t("instance.projects", { count: o.data.counts.projects })} · ${t("instance.users", { count: o.data.counts.users_active })}` : undefined} />
         {update.data && (
           <Fact
-            label="Version"
+            label={t("instance.version")}
             value={<span className="mono">{update.data.current}</span>}
             hint={
               update.data.available ? (
                 <span className="warn-text">
-                  <ArrowUpCircle size={12} aria-hidden /> Forgust {update.data.available} is out
+                  <ArrowUpCircle size={12} aria-hidden /> {t("instance.newer", { version: update.data.available })}
                   {update.data.url && (
                     <>
                       {" · "}
                       <a href={update.data.url} target="_blank" rel="noreferrer">
-                        Release notes
+                        {t("instance.release_notes")}
                       </a>
                     </>
                   )}
@@ -88,7 +91,7 @@ export function InstanceCard() {
         )}
       </dl>
       <Link className="side-more" to="/admin">
-        Admin area <ArrowRight size={14} />
+        {t("instance.admin")} <ArrowRight size={14} />
       </Link>
     </section>
   );

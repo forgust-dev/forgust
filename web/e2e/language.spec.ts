@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect, isMobile } from "./fixtures";
 
 test.describe("signed out", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -40,4 +40,51 @@ test("the avatar's menu changes language", async ({ page }) => {
   await expect(page.getByRole("menuitem", { name: "Votre profil" })).toBeVisible();
   await page.getByRole("menuitemradio", { name: "English" }).click();
   await expect(page.getByRole("menuitem", { name: "Your profile" })).toBeVisible();
+});
+
+test.describe("in French", () => {
+  test.beforeEach(({ page }) => page.addInitScript(() => localStorage.setItem("forgust.language", '"fr"')));
+
+  test("Home speaks it, its sentences whole", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveTitle("Accueil · Forgust");
+    await expect(page.getByRole("heading", { name: "Vos projets" })).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(/ ago\b|Waiting for|opened by|updated |Your |No to-do/);
+  });
+
+  test("a section's menu opens on its pages, and the page is named once", async ({ page }) => {
+    test.skip(isMobile(page), "the sidebar is a desktop's");
+    await page.goto("/e2e/shop");
+    const side = page.locator(".sidebar");
+    await side.getByRole("link", { name: "Tickets" }).click();
+    await expect(page).toHaveURL(/\/-\/issues$/);
+    await expect(side.getByRole("link", { name: "Jalons" })).toBeVisible();
+    // the menu names the page, in French; its own title, in English still, is not said again
+    await expect(page.getByRole("heading", { name: "Issues", level: 1 })).toHaveClass(/visually-hidden/);
+    await side.getByRole("link", { name: "Vue d’ensemble" }).click();
+    await side.getByRole("link", { name: "Paramètres" }).click();
+    await expect(side.getByRole("link", { name: "Dépôt" })).toBeVisible();
+
+    // a page under another: the crumb says its section as the menu does
+    await page.goto("/e2e/shop/-/merge_requests/1");
+    const crumbs = page.getByRole("navigation", { name: "Fil d’Ariane" });
+    await expect(crumbs.getByRole("link", { name: "Merge requests" })).toHaveCount(1);
+    await page.goto("/e2e/shop/-/issues/new");
+    await expect(crumbs.getByRole("link", { name: "Tickets" })).toHaveCount(1);
+    await expect(crumbs).not.toContainText("Issues");
+  });
+
+  test("Ctrl+K finds a page by its French name, without its accents, and by its English one", async ({ page }) => {
+    test.skip(isMobile(page), "no keyboard");
+    await page.goto("/e2e/shop");
+    await expect(page.locator(".sidebar").getByRole("link", { name: "Tickets" })).toBeVisible();
+    await page.keyboard.press("Control+k");
+    const box = page.getByRole("dialog", { name: "Search" }).locator("input");
+    await box.fill("vue d’en");
+    await expect(page.getByRole("option", { name: "Vue d’ensemble" }).first()).toBeVisible();
+    await box.fill("deploiement");
+    await expect(page.getByRole("option", { name: /Déploiement/ }).first()).toBeVisible();
+    await box.fill("milestones");
+    await expect(page.getByRole("option", { name: /Jalons/ }).first()).toBeVisible();
+  });
 });
