@@ -192,7 +192,9 @@ jobs:
   is kept on the runner's host and, unless the runner says otherwise, on
   the server too, so every runner starts warm. Pipelines of protected
   branches and tags never share caches with the others. A cache that can't
-  be restored or saved is a warning, never a failure.
+  be restored or saved is a warning, never a failure. One found under its
+  own key whose files the job left as they were isn't packed again: there is
+  nothing new to save.
 
 ### Steps
 
@@ -351,7 +353,7 @@ the table doesn't name is refused, never ignored:
 | Action | Becomes | Inputs |
 |---|---|---|
 | `actions/checkout` | The job's checkout, at that place (the job then has no other). | `fetch-depth` (1 by default, `0`: the whole history), `lfs`, `submodules` (`true` or `recursive`); `persist-credentials`, `clean`, `show-progress`, `set-safe-directory` change nothing. |
-| `actions/cache`, `actions/cache/restore`, `actions/cache/save` | A cache restored there and, for `actions/cache`, saved after the job's steps when they succeeded, unless it was found under its own key: that save step is then skipped (as on GitHub; a fallback's doesn't count). `actions/cache/save` always saves, as does `cache:`. | `key`: text, values known when the pipeline is created, `runner.os`, and at its end one `hashFiles(…)` of up to 32 workspace paths or patterns (`**/Cargo.lock`, `!` to leave some out); `restore-keys`: one start of an older key a line, as `key` but without `hashFiles`; `path`: workspace paths, `!` to leave one out. Outputs `cache-hit` (the key itself was there) and `cache-matched-key`. |
+| `actions/cache`, `actions/cache/restore`, `actions/cache/save` | A cache restored there and, for `actions/cache`, saved after the job's steps when they succeeded, unless it was found under its own key: that save step is then skipped (as on GitHub; a fallback's doesn't count). `actions/cache/save` always saves, as does `cache:`, unless the files are still as they were restored under that key. | `key`: text, values known when the pipeline is created, `runner.os`, and at its end one `hashFiles(…)` of up to 32 workspace paths or patterns (`**/Cargo.lock`, `!` to leave some out); `restore-keys`: one start of an older key a line, as `key` but without `hashFiles`; `path`: workspace paths, `!` to leave one out. Outputs `cache-hit` (the key itself was there) and `cache-matched-key`. |
 | `actions/upload-artifact` | The paths join the job's artifacts, uploaded when the job ends: a job's uploads share one `if:` (`success()`, `failure()`, `always()`). | `name` (`artifact` by default), `path`, `retention-days`; `compression-level` changes nothing. |
 | `actions/download-artifact` | The artifacts of the jobs it `needs`: those that uploaded `name`, or all. They are unpacked where they were, in the workspace. | `name`, `path` (`.` only). |
 

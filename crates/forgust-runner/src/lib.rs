@@ -23,6 +23,8 @@ pub mod node;
 mod pool;
 pub mod register;
 pub mod shell;
+#[cfg(test)]
+mod test_http;
 pub mod transfer;
 
 /// Remove `paths` (folders, what a crash left) on a thread of their own:
