@@ -1,6 +1,6 @@
 import type { S } from "../../../api/client";
 import type { LogLine, Parsed } from "./log";
-import { PHASE } from "./phases";
+import { phaseLabel } from "./phases";
 import { Lasted, duration, isActive, useNow } from "./Status";
 
 /** Where a job's time goes: it waits for a runner, gets ready, runs its steps, keeps what they made. */
@@ -77,8 +77,7 @@ export function partsOf(j: S["JobDetail"], steps: Steps): Part[] {
       key: `${i}`,
       group: GROUP[p.kind] ?? "after",
       kind: p.kind,
-      label: (p.kind === "step" && name?.replace(/^Run /, "")) || (PHASE[p.kind] ?? p.kind),
-      command: p.kind === "step" && !!name?.startsWith("Run "),
+      ...phaseLabel(p.kind, name),
       secs: p.duration ?? 0,
       since: p.duration == null && isActive(j.status) ? p.started_at : undefined,
       failed: !!step?.failed,

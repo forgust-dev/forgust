@@ -25,6 +25,7 @@ use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use forgust_runner_protocol::agent;
 use forgust_runner_protocol::job::Checkout;
+use forgust_runner_protocol::message::MirrorsUsage;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
@@ -44,6 +45,8 @@ pub(crate) struct Mirrors {
     /// A mirror's locks, by its folder's name.
     locks: Mutex<HashMap<String, Arc<MirrorLock>>>,
     last_evict: Mutex<Option<Instant>>,
+    /// What's kept, as of the last eviction; None before the first.
+    usage: Mutex<Option<MirrorsUsage>>,
 }
 
 /// A mirror's locks: jobs read it at once (their seeds are made side by
@@ -84,14 +87,24 @@ impl Mirrors {
         }
         crate::remove_in_background(std::fs::read_dir(&tmp)?.flatten().map(|e| e.path()).collect());
         info!(git = %git.display(), dir = %dir.display(), "git mirrors");
-        Ok(Some(Arc::new(Self {
+        let mirrors = Arc::new(Self {
             dir,
             git,
             max_bytes: cfg.git.mirror_max_size_mb.saturating_mul(1024 * 1024),
             max_age: Duration::from_secs(u64::from(cfg.git.mirror_max_age_days) * 86_400),
             locks: Default::default(),
             last_evict: Default::default(),
-        })))
+            usage: Default::default(),
+        });
+        // what aged while the runner was down, and the usage to report
+        let this = mirrors.clone();
+        std::thread::spawn(move || this.evict());
+        Ok(Some(mirrors))
+    }
+
+    /// This host's mirrors, as of the last eviction; None until they were measured.
+    pub(crate) fn usage(&self) -> Option<MirrorsUsage> {
+        *self.usage.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn lock_of(&self, name: &str) -> Arc<MirrorLock> {
@@ -301,20 +314,23 @@ impl Mirrors {
             .collect();
         all.sort_by_key(|m| std::cmp::Reverse(m.0));
         let now = SystemTime::now();
-        let mut seen = 0u64;
+        let mut left = MirrorsUsage { max_bytes: self.max_bytes, ..MirrorsUsage::default() };
         for (used, bytes, name) in all {
-            seen += bytes;
+            left.bytes += bytes;
+            left.entries += 1;
             let old = now.duration_since(used).unwrap_or_default() > self.max_age;
-            if !old && seen <= self.max_bytes {
+            if !old && left.bytes <= self.max_bytes {
                 continue;
             }
             let lock = self.lock_of(&name);
             let Ok(_alone) = lock.using.try_write() else { continue };
             debug!(mirror = %name, bytes, old, "removing a git mirror");
             if std::fs::remove_dir_all(self.dir.join(&name)).is_ok() {
-                seen -= bytes;
+                left.bytes -= bytes;
+                left.entries -= 1;
             }
         }
+        *self.usage.lock().unwrap_or_else(|e| e.into_inner()) = Some(left);
     }
 }
 

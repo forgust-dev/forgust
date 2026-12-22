@@ -72,6 +72,9 @@ pub enum RunnerMsg {
         /// This host's caches, when its executor keeps any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cache: Option<CacheUsage>,
+        /// The machine its jobs run on, when the runner can measure it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<HostUsage>,
     },
 }
 
@@ -154,13 +157,103 @@ impl TransferOutcome {
     }
 }
 
-/// A runner host's caches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// A runner host's caches: the jobs', and the functions and actions they use.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CacheUsage {
     pub bytes: u64,
     pub entries: u64,
     /// Past this, the least recently used go.
     pub max_bytes: u64,
+    /// What they are made of. Missing from older runners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<CacheParts>,
+    /// The projects' git mirrors, which have a limit of their own; missing
+    /// when they're off, or not measured yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirrors: Option<MirrorsUsage>,
+    /// The projects whose jobs' caches are the biggest, that one first
+    /// ([`MAX_CACHE_PROJECTS`] at most).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectCaches>,
+}
+
+/// Most projects a [`CacheUsage`] names.
+pub const MAX_CACHE_PROJECTS: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CacheParts {
+    /// The caches jobs restore and save.
+    pub jobs: CachePart,
+    pub functions: CachePart,
+    pub actions: CachePart,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CachePart {
+    pub bytes: u64,
+    pub entries: u64,
+}
+
+impl CachePart {
+    /// One more entry, of `bytes`.
+    pub fn add(&mut self, bytes: u64) {
+        self.bytes += bytes;
+        self.entries += 1;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MirrorsUsage {
+    pub bytes: u64,
+    pub entries: u64,
+    pub max_bytes: u64,
+}
+
+/// A project's caches on a runner's host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCaches {
+    pub project_id: i64,
+    pub bytes: u64,
+    pub entries: u64,
+}
+
+/// The machine a runner's jobs run on, and how loaded it is, by whatever
+/// runs there.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HostUsage {
+    pub cpus: u32,
+    /// Of all its CPUs together, over the last seconds; missing until
+    /// measured, and for an engine on another machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_percent: Option<u8>,
+    pub memory_bytes: u64,
+    /// What couldn't be given to a new program; missing for an engine on
+    /// another machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_used_bytes: Option<u64>,
+    /// The disks the runner and its jobs write to, each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disks: Vec<DiskUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskUsage {
+    pub holds: Vec<DiskUse>,
+    pub total_bytes: u64,
+    /// What's left to a user who isn't root.
+    pub free_bytes: u64,
+}
+
+/// What a runner keeps on a disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiskUse {
+    /// The jobs' files: images, containers and volumes, or directories.
+    Jobs,
+    Caches,
+    /// From a newer runner.
+    #[serde(other)]
+    Other,
 }
 
 /// Server → runner.
@@ -216,6 +309,9 @@ pub struct Hello {
     pub name: String,
     pub platform: Platform,
     pub executors: Vec<ExecutorInfo>,
+    /// The machine its jobs run on, as [`RunnerMsg::Heartbeat`] says it next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostUsage>,
     /// Optional features this runner supports (step kinds, frame kinds…).
     #[serde(default)]
     pub features: Vec<String>,
@@ -244,6 +340,20 @@ pub struct ExecutorInfo {
     pub kind: ExecutorKind,
     pub slots_total: u32,
     pub slots_free: u32,
+    /// Missing from older runners, and for an executor still to come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<JobLimits>,
+}
+
+/// The most each job of an executor may use, as its config says; a missing
+/// one has no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct JobLimits {
+    /// Thousandths of a CPU: 1500 is one and a half.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millis: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -426,7 +536,7 @@ mod tests {
             serde_json::to_value(&m).unwrap(),
             serde_json::json!({"type":"phase","job":5,"phase":{"kind":"step","id":"test"},"at_unix_ms":9})
         );
-        assert_eq!(serde_json::to_string(&RunnerMsg::Heartbeat { cache: None }).unwrap(), r#"{"type":"heartbeat"}"#);
+        assert_eq!(serde_json::to_string(&RunnerMsg::Heartbeat { cache: None, host: None }).unwrap(), r#"{"type":"heartbeat"}"#);
         use TransferKind as K;
         use TransferOutcome as O;
         for k in [K::CacheRestore, K::CacheSave, K::ArtifactsDownload, K::ArtifactsUpload] {
@@ -447,8 +557,14 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(m, ServerMsg::Welcome(Welcome { runner_id: 1, .. })));
+        // what an older runner says of its caches and slots, and a newer one of its disks
+        let c: CacheUsage = serde_json::from_str(r#"{"bytes":5,"entries":1,"max_bytes":10}"#).unwrap();
+        assert_eq!(c, CacheUsage { bytes: 5, entries: 1, max_bytes: 10, ..CacheUsage::default() });
+        let e: ExecutorInfo = serde_json::from_str(r#"{"kind":"docker","slots_total":4,"slots_free":4}"#).unwrap();
+        assert_eq!(e.limits, None);
+        assert_eq!(serde_json::from_str::<DiskUse>(r#""backups""#).unwrap(), DiskUse::Other);
         // a heartbeat without the cache's usage
-        assert_eq!(serde_json::from_str::<RunnerMsg>(r#"{"type":"heartbeat"}"#).unwrap(), RunnerMsg::Heartbeat { cache: None });
+        assert_eq!(serde_json::from_str::<RunnerMsg>(r#"{"type":"heartbeat"}"#).unwrap(), RunnerMsg::Heartbeat { cache: None, host: None });
     }
 
     #[test]
@@ -460,7 +576,13 @@ mod tests {
                 runner_version: "0.10.0".into(),
                 name: "ci-1".into(),
                 platform: Platform::current(),
-                executors: vec![ExecutorInfo { kind: ExecutorKind::Docker, slots_total: 4, slots_free: 4 }],
+                executors: vec![ExecutorInfo {
+                    kind: ExecutorKind::Docker,
+                    slots_total: 4,
+                    slots_free: 4,
+                    limits: Some(JobLimits::default()),
+                }],
+                host: None,
                 features: vec![],
             }),
             RunnerMsg::Finished(Finished {
@@ -483,7 +605,23 @@ mod tests {
                     files: 0,
                 },
             },
-            RunnerMsg::Heartbeat { cache: Some(CacheUsage { bytes: 5, entries: 1, max_bytes: 10 }) },
+            RunnerMsg::Heartbeat {
+                cache: Some(CacheUsage {
+                    bytes: 5,
+                    entries: 1,
+                    max_bytes: 10,
+                    parts: Some(CacheParts { jobs: CachePart { bytes: 5, entries: 1 }, ..CacheParts::default() }),
+                    mirrors: Some(MirrorsUsage { bytes: 2, entries: 1, max_bytes: 20 }),
+                    projects: vec![ProjectCaches { project_id: 7, bytes: 5, entries: 1 }],
+                }),
+                host: Some(HostUsage {
+                    cpus: 8,
+                    cpu_percent: Some(12),
+                    memory_bytes: 100,
+                    memory_used_bytes: Some(40),
+                    disks: vec![DiskUsage { holds: vec![DiskUse::Jobs, DiskUse::Caches], total_bytes: 1000, free_bytes: 10 }],
+                }),
+            },
         ];
         for m in msgs {
             let s = serde_json::to_string(&m).unwrap();

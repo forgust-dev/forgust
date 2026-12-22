@@ -15,7 +15,7 @@ use anyhow::Result;
 use bytes::Bytes;
 use forgust_runner_protocol::agent::{AgentFrame, AgentJob, ContainerRun, Decoder, FetchKind, FromAgent, ToAgent};
 use forgust_runner_protocol::job::{Job, Step, StepKind, Transfer};
-use forgust_runner_protocol::message::{FailureReason, Outcome, Phase};
+use forgust_runner_protocol::message::{CacheUsage, DiskUse, FailureReason, Outcome, Phase};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use tokio::io::AsyncWriteExt;
@@ -24,6 +24,7 @@ use tracing::{debug, warn};
 
 use crate::executor::{Cancel, JobResult, Log};
 use crate::functions::{Functions, JobPulls};
+use crate::host::Host;
 use crate::mirror::{Mirrors, Seed};
 use crate::transfer::{JobRef, Outgoing, Transfers, Turn};
 use forgust_runner_protocol::job::MAX_FUNCTIONS;
@@ -203,6 +204,7 @@ pub struct Shared {
     pub(crate) transfers: Arc<Transfers>,
     pub(crate) functions: Arc<Functions>,
     pub(crate) mirrors: Option<Arc<Mirrors>>,
+    pub(crate) host: Arc<Host>,
 }
 
 impl Shared {
@@ -220,7 +222,13 @@ impl Shared {
             transfers: Arc::new(Transfers::new(cfg).context("preparing the cache directory")?),
             functions: Arc::new(Functions::new(cfg).context("preparing the functions' directory")?),
             mirrors: Mirrors::new(cfg).context("preparing the git mirrors' directory")?,
+            host: Host::watch(vec![(DiskUse::Caches, dir)]),
         })
+    }
+
+    /// What this host keeps for its jobs.
+    pub(crate) fn cache_usage(&self) -> CacheUsage {
+        CacheUsage { mirrors: self.mirrors.as_ref().and_then(|m| m.usage()), ..self.transfers.usage() }
     }
 
     /// The commit of the job's first checkout, from the runner's mirror.

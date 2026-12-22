@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
 import { api, plural, timeAgo, type S, bytes } from "../../api/client";
-import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
+import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, StorageKinds, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select } from "../../components/controls";
 import { AccessTokens, DeployTokens } from "../../components/Tokens";
@@ -1112,7 +1112,7 @@ function StorageUse({ ctx }: { ctx: Ctx }) {
           { name: "Git LFS", few: "Git LFS", bytes: u.lfs_bytes },
           { name: "Container images", few: "container images", bytes: u.registry_bytes },
         ];
-        const held = kinds.filter((k) => k.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+        const held = kinds.filter((k) => k.bytes > 0);
         const empty = kinds.filter((k) => k.bytes <= 0).map((k) => k.few);
         return (
           <div className="stack">
@@ -1127,26 +1127,7 @@ function StorageUse({ ctx }: { ctx: Ctx }) {
                 <p style={{ margin: 0 }}>
                   <strong>{bytes(total)}</strong> <span className="muted">stored</span>
                 </p>
-                <div className="storage-kinds" role="list">
-                  {held.map((k) => {
-                    const share = k.bytes / total;
-                    const pct = share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
-                    return (
-                      <div className="storage-kind" role="listitem" key={k.name}>
-                        <span className="storage-name">{k.name}</span>
-                        <span className="storage-bar" role="meter" aria-label={k.name} aria-valuemin={0} aria-valuemax={total} aria-valuenow={k.bytes} aria-valuetext={`${bytes(k.bytes)}, ${pct} of ${bytes(total)}`}>
-                          {/* a kind that holds something stays visible, however small */}
-                          <span style={{ width: `max(2px, ${(share * 100).toFixed(2)}%)` }} />
-                        </span>
-                        <span className="storage-size">
-                          {bytes(k.bytes)}
-                          {k.note && <span className="muted"> · {k.note}</span>}
-                        </span>
-                        <span className="storage-pct muted">{pct}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                <StorageKinds parts={held} total={total} />
                 {empty.length > 0 && (
                   <p className="small muted" style={{ margin: 0 }}>
                     Nothing in {empty.length === 1 ? empty[0] : `${empty.slice(0, -1).join(", ")} or ${empty[empty.length - 1]}`}.

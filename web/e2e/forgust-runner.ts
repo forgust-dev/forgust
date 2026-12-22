@@ -28,6 +28,9 @@ const REPORT_FILES: Record<string, string> = {
   container_scanning: "container-scanning.json.gz",
 };
 
+/** What a runner says of its machine: its size and use, its caches, the most each job may use. */
+export type Machine = { host?: object; cache?: object; limits?: { cpu_millis?: number; memory_bytes?: number } };
+
 /** The server the specs run against (playwright.config.ts's baseURL). */
 export const E2E_URL = process.env.FORGUST_E2E_URL ?? "http://127.0.0.1:18491";
 
@@ -48,7 +51,7 @@ export class FakeForgustRunner {
   ) {}
 
   /** Register with `token` (Admin > Runners) and connect. */
-  static async start(request: APIRequestContext, base: string, token: string): Promise<FakeForgustRunner> {
+  static async start(request: APIRequestContext, base: string, token: string, machine: Machine = {}): Promise<FakeForgustRunner> {
     base = base.replace(/\/+$/, "");
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const raw = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url").toString("hex");
@@ -73,7 +76,8 @@ export class FakeForgustRunner {
           runner_version: version,
           name: "e2e",
           platform,
-          executors: [{ kind: "docker", slots_total: 1, slots_free: 1 }],
+          executors: [{ kind: "docker", slots_total: 1, slots_free: 1, limits: machine.limits }],
+          host: machine.host,
           features: [],
         });
       r.ws.onmessage = (e) => {
@@ -87,6 +91,7 @@ export class FakeForgustRunner {
           }
           case "welcome":
             r.beat = setInterval(() => send({ type: "heartbeat" }), m.heartbeat_secs * 1000);
+            if (machine.cache) send({ type: "heartbeat", cache: machine.cache, host: machine.host });
             resolve();
             break;
           case "refused":

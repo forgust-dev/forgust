@@ -770,21 +770,50 @@ export function Pager({ page, count, perPage, onPage, labels = ["Previous", "Nex
   );
 }
 
-/** What a storage quota holds: a bar, then "1.2 GB of 2 GB (60%)". */
-export function QuotaBar({ used, quota, label }: { used: number; quota: number; label: string }) {
+/** What a storage quota holds: a bar, then "1.2 GB of 2 GB (60%)", or `says`. One that may well
+ *  be full (a cache, a busy machine) says its `tone` itself. */
+export function QuotaBar({ used, quota, label, says, tone: given }: { used: number; quota: number; label: string; says?: string; tone?: "plain" | "warn" }) {
   const pct = quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 0;
-  const tone = pct >= 100 ? "bad" : pct >= 80 ? "warn" : "ok";
+  const tone = given ?? (pct >= 100 ? "bad" : pct >= 80 ? "warn" : "ok");
   return (
     <div className="quota">
       <div className="quota-head small">
         <span>{label}</span>
         <span className="muted">
-          {bytes(used)} of {bytes(quota)} ({pct}%)
+          {says ?? `${bytes(used)} of ${bytes(quota)} (${pct}%)`}
         </span>
       </div>
-      <div className="quota-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={quota} aria-valuenow={used}>
+      <div className="quota-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={quota} aria-valuenow={used} aria-valuetext={says}>
         <span className={tone} style={{ width: `${pct}%` }} />
       </div>
+    </div>
+  );
+}
+
+/** What takes up `total` bytes, the largest first: a bar per part, of the whole, in one grey. */
+export function StorageKinds({ parts, total }: { parts: { name: string; to?: string; bytes: number; note?: ReactNode }[]; total: number }) {
+  return (
+    <div className="storage-kinds" role="list">
+      {[...parts]
+        .sort((a, b) => b.bytes - a.bytes)
+        .map((k) => {
+          const share = k.bytes / total;
+          const pct = share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
+          return (
+            <div className="storage-kind" role="listitem" key={k.name}>
+              <span className="storage-name">{k.to ? <Link to={k.to}>{k.name}</Link> : k.name}</span>
+              <span className="storage-bar" role="meter" aria-label={k.name} aria-valuemin={0} aria-valuemax={total} aria-valuenow={k.bytes} aria-valuetext={`${bytes(k.bytes)}, ${pct} of ${bytes(total)}`}>
+                {/* a part that holds something stays visible, however small */}
+                <span style={{ width: `max(2px, ${(share * 100).toFixed(2)}%)` }} />
+              </span>
+              <span className="storage-size">
+                {bytes(k.bytes)}
+                {k.note && <span className="muted"> · {k.note}</span>}
+              </span>
+              <span className="storage-pct muted">{pct}</span>
+            </div>
+          );
+        })}
     </div>
   );
 }
