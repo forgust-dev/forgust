@@ -184,6 +184,7 @@ pub async fn build_state(
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
         forgust_runners: Default::default(),
         runner_ca,
+        stopping: Default::default(),
         cfg,
     })))
 }
@@ -382,6 +383,7 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
     prepare_setup(&state).await?;
     let addr = listener.local_addr()?;
     tracing::info!(%addr, url = %state.cfg.server.external_url, "HTTP listening");
+    let stopping = state.stopping.clone();
     let (url, fingerprint) = (state.cfg.runner_tls_url(), state.runner_ca.fingerprint());
     tracing::info!(%url, %fingerprint, "TLS for runners, on the same port");
     for u in state.cfg.ci.runner_urls.iter().filter(|u| u.starts_with("http://")) {
@@ -392,11 +394,12 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
     let listener = crate::runner_tls::Port::new(listener, state.runner_ca.clone(), &state.cfg)?;
     let app = crate::runner_tls::app(router(state.clone()), state);
     let http = tokio::spawn(async move {
-        let shutdown = async {
+        let shutdown = async move {
             let ctrl_c = tokio::signal::ctrl_c();
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
-            tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {} }
+            tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {}, _ = stopping.cancelled() => {} }
             tracing::info!("shutting down");
+            stopping.cancel();
         };
         if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<crate::runner_tls::Peer>())
             .with_graceful_shutdown(shutdown)

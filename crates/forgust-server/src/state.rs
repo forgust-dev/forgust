@@ -67,6 +67,9 @@ pub struct Inner {
     pub forgust_runners: crate::ci::forgust_runner::Connected,
     /// Signs the certificates of the runners' TLS.
     pub runner_ca: std::sync::Arc<crate::runner_tls::Authority>,
+    /// Canceled when the server stops: answers without an end (a page's events)
+    /// end with it, else it would wait for them.
+    pub stopping: tokio_util::sync::CancellationToken,
 }
 
 /// Fixed-window limiter for sign-in attempts, per key (IP + login).
