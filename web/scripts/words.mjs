@@ -1,5 +1,5 @@
 // The words the app shows that are not in the catalogs (src/locales, TRANSLATING.md).
-//   npm run words                   fails on one in a file that is translated (DONE), counts the rest
+//   npm run words                   fails on one, but in the files still to translate (words-left.txt)
 //   npm run words -- --list [path]  lists every one of them, of the files whose path holds `path`
 // It reads the code, not the page: what it is sure of is where words show (between tags, a title, a
 // label, a toast); elsewhere (a constant, what a function returns) what reads like words counts too.
@@ -7,20 +7,11 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { parseSync } from "vite";
 
-/** The files that are translated: add one here once all of its words are in the catalogs. */
-const DONE = [
-  "components/Inbox.tsx",
-  "components/ResendLink.tsx",
-  "components/states.tsx",
-  "components/visibility.tsx",
-  "pages/Auth.tsx",
-  "pages/InstanceCard.tsx",
-  "pages/Work.tsx",
-  "shell/Shell.tsx",
-  "shell/navItems.tsx",
-  "shell/toast.tsx",
-  "words.ts",
-];
+/** The files not translated yet, one a line: a line goes with a file's last word, and none comes. */
+const LEFT = new URL("words-left.txt", import.meta.url);
+
+/** On a line whose words nobody sees, or on the one before, with what they are: `// not words: a query`. */
+const NOT_WORDS = /\/\/ not words: \S/;
 
 /** Said the same in every language: names, a key, the account a deleted person leaves. */
 const SAME = new Set(["Forgust", "Ctrl K", "ghost"]);
@@ -120,6 +111,7 @@ function wordsOf(file, code) {
   if (errors.length) throw new Error(`${file}: ${errors[0].message}`);
   const lines = [0];
   for (let i = 0; i < code.length; i++) if (code[i] === "\n") lines.push(i + 1);
+  const src = code.split("\n");
   const lineAt = (o) => lines.findLastIndex((l) => l <= o) + 1;
   const found = [];
   const english = [];
@@ -128,7 +120,9 @@ function wordsOf(file, code) {
     if (!LETTERS.test(s.replaceAll("{}", " ")) || SAME.has(s.replace(/^[·\s]+|[·\s{}]+$/g, ""))) return;
     const at = n.type === "JSXText" ? "yes" : shown(n, up, file);
     if (at === "no" || (at === "yes" ? machine(s) : machine(s) || !reads(s))) return;
-    found.push({ line: lineAt(n.type === "JSXText" ? n.start + n.value.search(/\S/) : n.start), text: s, sure: at === "yes" });
+    const line = lineAt(n.type === "JSXText" ? n.start + n.value.search(/\S/) : n.start);
+    if (NOT_WORDS.test(src[line - 1]) || NOT_WORDS.test(src[line - 2] ?? "")) return;
+    found.push({ line, text: s, sure: at === "yes" });
   };
   const walk = (n, up) => {
     if (!n || typeof n.type !== "string" || (n.type.startsWith("TS") && !n.expression)) return;
@@ -168,17 +162,25 @@ if (flag === "--list") {
   for (const [f, { found }] of all) if (f.includes(under)) for (const w of found) console.log(`src/${f}:${w.line}\t${w.sure ? "" : "? "}${w.text}`);
   process.exit();
 }
+const waiting = new Set(readFileSync(LEFT, "utf8").split("\n").filter(Boolean));
 const bad = [];
-for (const f of DONE) {
+for (const f of waiting) {
   const it = all.get(f);
-  if (!it) bad.push(`scripts/words.mjs: ${f} is in DONE and does not exist`);
-  for (const w of it?.found ?? []) bad.push(`src/${f}:${w.line}: "${w.text}" is not in the catalogs`);
-  for (const w of it?.english ?? []) bad.push(`src/${f}:${w.line}: ${w.text} speaks English, or the browser's language: see src/words.ts, or a plural string`);
+  if (!it?.found.length && !it?.english.length) bad.push(`scripts/words-left.txt: ${f} ${it ? "has no words left in it" : "does not exist"}: take its line out`);
 }
-const left = [...all].filter(([f]) => !DONE.includes(f)).map(([, w]) => w.found);
-const count = (l) => l.reduce((n, w) => n + w.length, 0);
-console.log(`${DONE.length} files translated; about ${count(left)} strings to go in ${left.filter((w) => w.length).length} others, ${count(left.map((l) => l.filter((w) => !w.sure)))} of them a guess (npm run words -- --list)`);
+let words = 0;
+let guesses = 0;
+for (const [f, { found, english }] of all) {
+  if (waiting.has(f)) {
+    words += found.length;
+    guesses += found.filter((w) => !w.sure).length;
+    continue;
+  }
+  for (const w of found) bad.push(`src/${f}:${w.line}: "${w.text}" is not in the catalogs`);
+  for (const w of english) bad.push(`src/${f}:${w.line}: ${w.text} speaks English, or the browser's language: see src/words.ts, or a plural string`);
+}
+console.log(`about ${words} strings to go in ${waiting.size} files, ${guesses} of them a guess (npm run words -- --list)`);
 if (bad.length) {
-  console.error(bad.join("\n"));
+  console.error(`${bad.join("\n")}\nWords go in src/locales/en, their French may come later: "In the code" in TRANSLATING.md. Not words? End the line with "// not words: what it is".`);
   process.exit(1);
 }

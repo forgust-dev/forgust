@@ -44,11 +44,14 @@ Each file of `web/src/locales/en/` is a namespace in the app and a document in A
   too (`files_one`, `files_many`, `files_other`), as Accent only knows the keys English has.
 - `npm run locales`, in `web/`, checks every catalog and counts what is left. A string not
   translated shows in English.
-- `npm run words` finds the words still written in the code: it fails on one in a file that
-  is translated (`DONE` in `web/scripts/words.mjs`), and `npm run words -- --list pages/project`
-  lists those to go. A page once translated is added there, and to `web/e2e/words.spec.ts`,
-  which reads it in a test language (`en-XA`: every string in accents, so plain letters are
-  words left out; to see it, `localStorage["forgust.language"] = '"en-XA"'`, then reload).
+- `npm run words` fails on words written in the code. A new file has its words in the
+  catalogs from the start, in English at least. The files from before, still to translate,
+  are in `web/scripts/words-left.txt`: take a file's line out with its last word, and add
+  none. `npm run words -- --list pages/project` lists what is left there. Text nobody sees
+  that it takes for words: end the line with `// not words: a query` (what it is).
+- A page once translated is added to `web/e2e/words.spec.ts`, which reads it in a test
+  language (`en-XA`: every string in accents, so plain letters are words left out; to see
+  it, `localStorage["forgust.language"] = '"en-XA"'`, then reload).
 
 To add a language: its revision in Accent, a line in `LANGUAGES` (`web/src/i18n.ts`), and
 its folder, which the next sync fills.

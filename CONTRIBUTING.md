@@ -48,7 +48,7 @@ And when you changed:
   (`cd web && npm run e2e`), at desktop width and 390 px; if a page in the README
   changed, its screenshots too (`node deploy/screenshots.mjs`, see the script for the
   demo it needs);
-- **words of the web app that are translated already:** the English catalog in
+- **words of the web app, in a new file or one translated already:** the English catalog in
   `web/src/locales/en/`, then `(cd web && npm run locales)`; see
   [TRANSLATING.md](TRANSLATING.md);
 - **CI behaviour:** the workflow format reference
