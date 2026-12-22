@@ -19,7 +19,7 @@ paths:
 - Tones (`Tone` in `components/ui.tsx`, tokens in `src/styles.css` with `-soft` and dark values): `ok` green fine, `danger` red broke, `warn` amber waits or needs care, `info` blue runs, `merged` violet, `neutral` grey nothing to say
 - Something copied: its button's icon or word fades into a green check for a moment (`CopyIcon`, `CopyLabel`, `.copy-swap`; Markdown's code blocks the same), the same everywhere; only once the copy went through (`useCopy`, `copyText`: `execCommand` where there is no clipboard API, over plain HTTP); refused, a red cross and "Failed", and the text it held, where the page shows it, selected to copy by hand
 - Commands to run elsewhere, or a file to write, are `Commands` (`components/ui.tsx`): one box, whole, Copy in its corner
-- Taking access away (removing a member, unsharing a group, revoking a token, deleting an SSH or deploy key) asks first (`useConfirm`), saying who loses what
+- Taking access away (removing a member, unsharing a group, revoking a token, disconnecting an assistant, deleting an SSH or deploy key) asks first (`useConfirm`), saying who loses what
 - A select's list takes its box's text size (`useBoxFont`, `components/controls.tsx`)
 - Orange (`--accent`) means interaction only (links, focus, selected, current, unread), never a state, attribute, count, progress or decoration. Exceptions: logo, contribution heatmap, a project tile without a picture, folder icons, the page-loading bar
 - Progress takes the tone of what it counts (green done, blue running)
