@@ -9,7 +9,9 @@ import { test, expect, P, apiCall, at, csrfHeaders, isMobile } from "./fixtures"
 async function head(page: Page) {
   const h = page.locator(".detail-head");
   await expect(h.locator("h1")).toBeVisible();
-  const size = await h.locator("h1").evaluate((e) => getComputedStyle(e).fontSize);
+  // from a page to the next the head is drawn again: one just taken away has no size
+  let size = "";
+  await expect.poll(async () => (size = await h.locator("h1").evaluate((e) => getComputedStyle(e).fontSize))).not.toBe("");
   const actions = await h.locator(".detail-actions > *").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") ?? (e as HTMLElement).innerText.trim()));
   return { h, size, actions };
 }
