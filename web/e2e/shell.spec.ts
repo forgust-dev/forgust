@@ -476,7 +476,7 @@ test("removing a member or a share asks first, and Cancel keeps them", async ({ 
     // a share likewise
     const share = page.locator(".item", { hasText: `share-${project.id}` });
     await share.getByRole("button", { name: "Unshare" }).click();
-    await expect(dialog).toContainText(`Stop sharing with`);
+    await expect(dialog).toContainText(`Unshare the group`);
     await dialog.getByRole("button", { name: "Unshare" }).click();
     await expect(share).toHaveCount(0);
   } finally {
