@@ -2055,10 +2055,15 @@ ul.mcp-calls {
 .brand:hover {
   text-decoration: none;
 }
+/* one line: where the crumbs don't all fit, the first ones go out of sight, whole (they wrap over
+   it), and the last, where one is, stays */
 .breadcrumbs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  align-content: flex-end;
+  gap: 0 2px;
+  height: 26px;
   overflow: hidden;
   white-space: nowrap;
   font-size: 13px;
@@ -2067,7 +2072,9 @@ ul.mcp-calls {
 .breadcrumbs .crumb {
   display: inline-flex;
   align-items: center;
+  height: 26px;
   min-width: 0;
+  max-width: 100%;
 }
 .breadcrumbs .crumb > a,
 .breadcrumbs .crumb > span:last-child {
@@ -2188,7 +2195,8 @@ ul.mcp-calls {
   align-items: center;
   gap: 8px;
   height: 34px;
-  width: 300px;
+  /* narrower in a small window: the project's card and the page's crumbs keep their room */
+  width: clamp(200px, 24vw, 300px);
   padding: 0 8px 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -2206,7 +2214,11 @@ ul.mcp-calls {
 }
 .search-btn .search-label {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 kbd {
   display: inline-block;
@@ -2997,8 +3009,9 @@ details[open] > summary:not(.markdown *)::before {
   .page {
     padding: 16px 16px 48px;
   }
+  /* over any class that says how it is laid out, wherever that class is written */
   .hide-narrow {
-    display: none;
+    display: none !important;
   }
   .breadcrumbs .crumb:not(:last-child),
   .breadcrumbs .crumb:last-child .sep {
@@ -3200,7 +3213,8 @@ details[open] > summary:not(.markdown *)::before {
 }
 
 /* read by assistive tech, not shown: a page's title that the frame already shows (ListHead) */
-.visually-hidden {
+.visually-hidden,
+.settings-section:first-child > .settings-intro > .page-named {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -4387,14 +4401,16 @@ details[open] > summary:not(.markdown *)::before {
 .install-add {
   margin-top: 12px;
 }
-@media (max-width: 900px) {
+/* a page's two columns are one here (useOneColumn): under this, the menu open, the first would
+   be narrower than on a phone */
+@media (max-width: 1000px) {
   .repo-layout {
     grid-template-columns: minmax(0, 1fr);
   }
   .repo-about {
     order: -1;
   }
-  /* on a phone, in one column: what waits on you, how to install it (in the order of the page,
+  /* in one column: what waits on you, how to install it (in the order of the page,
      the first of the side cards), where the project is, whether it lives and what it is (before
      a README that can be long), the code and the README, then the languages,
      which come late, where they push nothing down */
@@ -4496,6 +4512,7 @@ details[open] > summary:not(.markdown *)::before {
   border-color: var(--accent);
 }
 .md-tabs {
+  container: md-tabs / inline-size;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -4519,6 +4536,24 @@ details[open] > summary:not(.markdown *)::before {
   border-bottom-color: var(--bg);
   background: var(--bg);
   color: var(--text);
+}
+/* beside a comment's buttons: whole, on a line of its own where they leave it no room */
+.check.internal-check {
+  min-width: max-content;
+}
+.composer-send {
+  margin-left: auto;
+}
+/* on its line, or not at all (a phone, a narrow column) */
+.md-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container md-tabs (width < 420px) {
+  .md-hint {
+    display: none;
+  }
 }
 .md-editor textarea {
   display: block;
@@ -5599,7 +5634,12 @@ details[open] > summary:not(.markdown *)::before {
   margin: 16px 0 0 96px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
+  .mr-layout.with-panel {
+    gap: 24px;
+  }
+}
+@media (max-width: 1000px) {
   .mr-layout.with-panel {
     display: flex;
     flex-direction: column-reverse;
@@ -5612,6 +5652,8 @@ details[open] > summary:not(.markdown *)::before {
   .mr-aside {
     position: static;
   }
+}
+@media (max-width: 900px) {
   .tl-row {
     grid-template-columns: 24px minmax(0, 1fr);
   }
@@ -7078,6 +7120,13 @@ button.time-part:hover {
   margin-top: auto;
   color: var(--text-faint);
   font-size: 12px;
+  /* its age whole at the right, on a second line where its facts leave it no room */
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.project-card-foot > :last-child {
+  margin-left: auto;
+  white-space: nowrap;
 }
 /* on a phone, two a row: a name and its age, without the description */
 @media (max-width: 600px) {
@@ -7095,15 +7144,6 @@ button.time-part:hover {
     width: 28px;
     height: 28px;
     font-size: 13px;
-  }
-  /* its facts on two lines, its age whole at the right, rather than on three lines */
-  .project-card-foot {
-    flex-wrap: wrap;
-    row-gap: 2px;
-  }
-  .project-card-foot > :last-child {
-    margin-left: auto;
-    white-space: nowrap;
   }
 }
 /* the admin overview: CI in the middle, the instance's numbers beside it, as the
@@ -7165,9 +7205,9 @@ button.time-part:hover {
   color: var(--emph-link);
   font-family: var(--sans);
 }
-/* on a phone, a group's and a person's page show their list first, then the facts
+/* in one column, a group's and a person's page show their list first, then the facts
    (a project's page puts its pipeline card first) */
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .group-layout .repo-about,
   .profile-page .repo-about,
   .work-page .repo-about {
@@ -7858,7 +7898,7 @@ button.time-part:hover {
   color: var(--text-muted);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .jobs-split {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -8959,7 +8999,7 @@ a.row-title:hover,
    facts has its dot halfway up */
 @media (min-width: 601px) {
   .narrow-only {
-    display: none;
+    display: none !important;
   }
 }
 @media (max-width: 600px) {
@@ -9023,12 +9063,20 @@ a.row-title:hover,
   padding: 0 6px;
   font-size: 11.5px;
 }
+.mr-row-route > svg {
+  flex: none;
+}
 .mr-row-route .ref-chip.small {
   display: inline-block;
+  flex: 0 1 auto;
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+/* where it comes from is cut before where it goes, mostly "main" */
+.mr-row-route .ref-chip.small:first-child {
+  flex-shrink: 20;
 }
 /* chips side by side in a line of facts: one height, one size */
 :is(.row-meta, .mr-status, .facts-bar) :is(.ref-chip.small, .sha) {
@@ -9074,11 +9122,6 @@ a.row-title:hover,
   display: inline-flex;
   flex: none;
   width: 96px;
-}
-@media (max-width: 600px) {
-  .runner-job-status {
-    display: none;
-  }
 }
 .pipeline-row-status {
   display: flex;
@@ -9205,20 +9248,33 @@ a.row-title:hover,
 }
 /* a branch or a tag on one line: its name and marks, when it last changed and by whom, its sha;
    a branch also its distance from the default branch, its pipeline and its merge request */
+.ref-list {
+  container: refs / inline-size;
+}
 .ref-row {
   gap: 12px;
 }
+/* its name comes first: its marks go under it before they cut it, and the rest gives way */
 .ref-main {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.ref-main > .ref-name,
+.ref-main > .pill {
+  max-width: 100%;
+}
+.ref-main > .pill > .ellipsis {
   min-width: 0;
 }
 .ref-updated {
-  /* room for the author's whole name: the name column grows into the rest */
-  flex: 0 1 22em;
-  min-width: 0;
+  /* as wide in every row, so the columns line up: the author's whole name where the branch's
+     has its room */
+  flex: none;
+  width: clamp(9.5em, 100cqw - 790px, 22em);
   color: var(--text-muted);
   font-size: 12.5px;
 }
@@ -9294,14 +9350,26 @@ a.row-title:hover,
   justify-content: flex-end;
   width: 9.5em;
 }
-/* on a phone the name has the line; what follows wraps under it */
-@media (max-width: 700px) {
-  .ref-row {
+/* where the columns would leave the name no room (a phone, a small window) it has the line, and
+   what follows stands under it */
+@container refs (width < 860px) {
+  .list.rows > .ref-row {
     flex-wrap: wrap;
     row-gap: 4px;
   }
+  /* on the name's line, when its marks take one more */
+  .ref-row > .row-icon {
+    align-self: flex-start;
+    margin-top: 2px;
+  }
   .ref-main {
     flex-basis: calc(100% - 40px);
+  }
+  .ref-updated {
+    width: auto;
+  }
+  .ref-acts:not(:has(a, button)) {
+    display: none;
   }
   .ref-cells {
     display: flex;
@@ -9330,13 +9398,6 @@ a.row-title:hover,
   .ref-distance {
     width: auto;
     text-align: left;
-  }
-}
-@media (max-width: 600px) {
-  /* Compare is left out where the narrow leave things out (.hide-narrow, which .ref-slot's display
-     overrode): the row's Merge request and Delete keep their room */
-  .ref-slot.hide-narrow {
-    display: none;
   }
 }
 .row-title .pill {
@@ -9381,8 +9442,17 @@ a.row-title:hover,
   gap: 10px;
   color: var(--text-muted);
 }
+/* its button stands beside the title while both fit whole, else under it; the sentence, which
+   wraps, does not count, but for the room it takes to be read */
 .list-head > .grow {
-  flex: 1 1 200px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.list-head:has(.list-sub) > .grow {
+  min-width: min(180px, 100%);
+}
+.list-head .list-sub {
+  contain: inline-size;
 }
 /* the menu names the page: its sentence is the head's one line */
 .list-head:has(h1.visually-hidden) {
@@ -9483,6 +9553,15 @@ a.row-title:hover,
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1.5;
+}
+/* its title is the page's, just above (PageName): its sentence stands there as a page's does */
+.settings-section:first-child > .settings-intro > .page-named + p {
+  margin-top: 0;
+}
+@media (max-width: 900px) {
+  .settings-section:first-child > .settings-intro > .page-named + p {
+    margin-top: -18px;
+  }
 }
 .settings-actions {
   margin-top: 12px;
@@ -10301,8 +10380,20 @@ a.label-chip:hover {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* no wider than the list: where the room is short the search gives way, then the filters */
+  max-width: 100%;
   margin-left: auto;
   margin-bottom: 6px;
+}
+.toolbar-end > .search-field {
+  flex: 0 4 280px;
+  min-width: 140px;
+}
+.toolbar-end > .select {
+  min-width: 120px;
+}
+.toolbar-end > .btn {
+  flex: none;
 }
 /* no tabs' rule to stand on */
 .list-toolbar.plain > .toolbar-end {
@@ -10408,16 +10499,18 @@ a.label-chip:hover {
 }
 /* on a phone a label's description goes under it, the whole width; its buttons stay beside it */
 @media (max-width: 600px) {
-  .label-row {
+  .list.rows > .label-row {
     flex-wrap: wrap;
-    row-gap: 4px;
+    row-gap: 0;
   }
   .label-row > .label-row-name {
     margin-right: auto;
   }
+  /* close to its label: the buttons beside that are taller */
   .label-row > .grow {
     order: 1;
     flex-basis: 100%;
+    margin-top: -4px;
     white-space: normal;
   }
   .label-row > .grow:empty {

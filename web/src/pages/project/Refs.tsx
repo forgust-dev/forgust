@@ -138,7 +138,7 @@ export function Branches({ ctx }: { ctx: Ctx }) {
           list.length === 0 ? (
             <Empty>{search ? t("branches.no_match", { search }) : t("branches.none")}</Empty>
           ) : (
-            <div className="list rows">
+            <div className="list rows ref-list">
               {/* the default branch first, whatever the order */}
               {[...list].sort((a, b) => Number(b.default) - Number(a.default)).map((b) => (
                 <div className={"item ref-row" + (b.default ? " ref-default" : "") + fresh.fresh(b.name)} key={b.name}>
@@ -313,7 +313,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
           return list.length === 0 ? (
             <Empty>{search ? t("tags.no_match", { search }) : t("tags.none")}</Empty>
           ) : (
-            <div className="list rows">
+            <div className="list rows ref-list">
               {list.map((tag) => (
                 <div className={"item ref-row" + fresh.fresh(tag.name)} key={tag.name}>
                   <span className="row-icon faint">
@@ -331,7 +331,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                     )}
                     {tag.release && (
                       <Link className="pill" to={`${ctx.web}/-/releases/${encodeURIComponent(tag.name)}`} title={t("tags.release")}>
-                        <Package size={11} /> {tag.release}
+                        <Package size={11} /> <span className="ellipsis">{tag.release}</span>
                       </Link>
                     )}
                   </div>

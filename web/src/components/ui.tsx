@@ -558,7 +558,7 @@ export function ListHead({ title, sub, children }: { title: ReactNode; sub?: Rea
   if (said && !sub && !actions) return <h1 className="visually-hidden">{title}</h1>;
   return (
     <header className="list-head">
-      <div className="grow" style={{ minWidth: 0 }}>
+      <div className="grow">
         <h1 className={said ? "visually-hidden" : undefined}>{title}</h1>
         {sub && <div className="list-sub">{sub}</div>}
       </div>
@@ -646,15 +646,21 @@ export function ShaCopy({ sha, to }: { sha: string; to?: string }) {
   );
 }
 
+/** The page's title, while it shows (a phone, the menu folded): the section it starts with, when
+ *  it has the same name, leaves it to the page. */
+export const PageName = createContext<string | null>(null);
+
 /**
  * A block of a settings page: what it is about on the left (title and a
  * sentence), its controls on the right; stacked on small screens.
  */
 export function Section({ title, description, actions, danger, id, children }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; danger?: boolean; id?: string; children: ReactNode }) {
+  const page = useContext(PageName);
+  const said = page !== null && title === page;
   return (
     <section id={id} className={`settings-section ${danger ? "danger" : ""}`}>
       <div className="settings-intro">
-        <h2>{title}</h2>
+        <h2 className={said ? "page-named" : undefined}>{title}</h2>
         {description && <p>{description}</p>}
         {actions && <div className="settings-actions">{actions}</div>}
       </div>
@@ -805,7 +811,7 @@ export function InternalMark() {
 export function InternalToggle({ checked, onChange, grow }: { checked: boolean; onChange: (checked: boolean) => void; grow?: boolean }) {
   const { t } = useTranslation();
   return (
-    <label className={grow ? "check grow small" : "check small"} title={t("marks.internal_comment_hint")}>
+    <label className={grow ? "check internal-check grow small" : "check small"} title={t("marks.internal_comment_hint")}>
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       {t("marks.internal_comment")}
     </label>

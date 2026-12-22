@@ -242,7 +242,7 @@ function JobRow({ j }: { j: RowJob }) {
   const at = j.finished_at ?? j.started_at ?? j.created_at;
   return (
     <div className="item">
-      <span className="runner-job-status">
+      <span className="runner-job-status hide-narrow">
         <StatusBadge status={j.status} to={`${web}/jobs/${j.id}`} />
       </span>
       {/* on a phone its icon alone: the job's facts take the width */}

@@ -339,7 +339,7 @@ export function MarkdownEditor({
           {t("editor.preview")}
         </button>
         <span className="grow" />
-        <span className="faint small hide-narrow">
+        <span className="md-hint faint small">
           {t(botCommands.length > 0 ? "editor.hint_commands" : "editor.hint")}
         </span>
         <button type="button" className="icon-btn" title={t("editor.attach_hint")} aria-label={t("editor.attach")} onClick={() => fileInput.current?.click()}>

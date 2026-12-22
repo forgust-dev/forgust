@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { test, expect, P, ADMIN, SEED, apiCall, at, isMobile, freshProject } from "./fixtures";
 
 test("dashboard → project through the sidebar and breadcrumbs", async ({ page }) => {
@@ -581,5 +582,29 @@ test("adding a member or sharing with a group suggests as you type, and keeps th
     await api("delete", `/groups/${team.id}`);
     await api("delete", `/groups/${group.id}`);
     await remove();
+  }
+});
+
+test("in a small window the names stay whole, a list's button within its list, and the crumbs end on the page", async ({ page }) => {
+  test.skip(isMobile(page), "between a phone and a wide screen, the menu open");
+  for (const width of [920, 1024, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    const whole = async (text: Locator, what: string) => {
+      await expect(text).toBeVisible();
+      expect(await text.evaluate((e) => e.scrollWidth - e.clientWidth), `${what} at ${width} px`).toBeLessThanOrEqual(1);
+    };
+    // the default branch, whatever its marks
+    await page.goto(`${P}/-/branches`);
+    await whole(page.locator(".ref-default .ref-name"), "the branch's name");
+    // the filters give way before the button does
+    await page.goto(`${P}/-/merge_requests`);
+    const list = (await page.locator(".list.rows").first().boundingBox())!;
+    const add = (await page.locator(".list-toolbar").getByRole("link", { name: "New merge request" }).boundingBox())!;
+    expect(add.x + add.width, `New merge request at ${width} px`).toBeLessThanOrEqual(list.x + list.width + 1);
+    // where one is, whole; its first column no narrower than on a phone
+    await page.goto(`${P}/-/merge_requests/1`);
+    await whole(page.locator(".breadcrumbs .current"), "the last crumb");
+    const main = (await page.locator(".mr-main").boundingBox())!;
+    expect(main.width, `the merge request's column at ${width} px`).toBeGreaterThan(358);
   }
 });

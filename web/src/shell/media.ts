@@ -12,6 +12,8 @@ export function useMedia(query: string): boolean {
   return on;
 }
 
-/** Whether the sidebar is a drawer, opened by ☰, and a page's columns are one (styles.css: 900 px
- *  and less). */
+/** Whether the sidebar is a drawer, opened by ☰ (styles.css: 900 px and less). */
 export const useNarrow = () => useMedia("(max-width: 900px)");
+
+/** Whether a page's two columns are one (styles.css: 1000 px and less). */
+export const useOneColumn = () => useMedia("(max-width: 1000px)");

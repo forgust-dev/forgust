@@ -311,16 +311,15 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
           ) : (
             <div className="list">
               {rules.map((r) => (
-                // on a phone, what it asks goes under its name rather than over it
-                <div className={"item wrap" + fresh.fresh(r.name)} key={r.id}>
-                  <strong className="grow">{r.name}</strong>
-                  <span className="small muted">
-                    {t("approvals.needs", { count: r.approvals_required, role: levelName(names[r.min_access_level] ?? "maintainer") })}
-                  </span>
+                <div className={"item" + fresh.fresh(r.name)} key={r.id}>
+                  <div className="grow">
+                    <strong>{r.name}</strong>
+                    <div className="small muted">
+                      {t("approvals.needs", { count: r.approvals_required, role: levelName(names[r.min_access_level] ?? "maintainer") })}
+                    </div>
+                  </div>
                   <button
                     className="icon-btn"
-                    // ends the row on a phone too, where it wraps under the name
-                    style={{ marginLeft: "auto" }}
                     title={t("common:actions.delete")}
                     aria-label={t("approvals.delete_name", { name: r.name })}
                     onClick={async () => {

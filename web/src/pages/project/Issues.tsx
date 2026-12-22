@@ -500,14 +500,16 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
           <MarkdownEditor projectId={ctx.p.id} rows={3} placeholder={t(internal ? "comment.leave_internal" : "comment.leave")} value={body} onChange={setBody} label={t("comment.label")} commands="issue" />
           <div className="row wrap" style={{ justifyContent: "flex-end" }}>
             {i.can_comment_internal && <InternalToggle grow checked={internal} onChange={setInternal} />}
-            {i.can_edit && (
-              <button type="button" className="btn" disabled={busy} onClick={() => send(i.state === "opened")}>
-                {t(i.state === "opened" ? (body.trim() ? "close_with" : "close") : body.trim() ? "reopen_with" : "reopen")}
+            <div className="row composer-send">
+              {i.can_edit && (
+                <button type="button" className="btn" disabled={busy} onClick={() => send(i.state === "opened")}>
+                  {t(i.state === "opened" ? (body.trim() ? "close_with" : "close") : body.trim() ? "reopen_with" : "reopen")}
+                </button>
+              )}
+              <button className="btn primary" aria-busy={busy} disabled={busy || !body.trim()}>
+                {t("comment.send")}
               </button>
-            )}
-            <button className="btn primary" aria-busy={busy} disabled={busy || !body.trim()}>
-              {t("comment.send")}
-            </button>
+            </div>
           </div>
         </form>
       ) : (

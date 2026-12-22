@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, type S } from "../api/client";
 import { ago, inLocale, moment, until } from "../words";
 import { useSession } from "../session";
-import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, Spinner, useCopy, useFormRun, StateBadge } from "../components/ui";
+import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PageName, PasswordInput, Q, Section, Spinner, useCopy, useFormRun, useNamed, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { Select } from "../components/controls";
@@ -63,22 +63,26 @@ export function Profile() {
   const at = profilePage(loc.pathname);
   const label = at && t(`nav:profile.${at.path || "profile"}`);
   usePageTitle(label ? t("page_title", { page: label }) : t("nav:your_settings"));
+  const title = label ?? t("nav:your_settings");
+  const named = useNamed(title);
   // the pages are in the sidebar while you are here (shell/Shell.tsx): here, which one this is
   return (
     <div className="page">
-      <ListHead title={label ?? t("nav:your_settings")} />
-      <Routes>
-        <Route index element={<ProfileForm />} />
-        <Route path="keys" element={<SshKeys />} />
-        <Route path="gpg_keys" element={<GpgKeys />} />
-        <Route path="tokens" element={<Tokens />} />
-        <Route path="assistants" element={<Assistants />} />
-        <Route path="assistants/:id" element={<AssistantActivity />} />
-        <Route path="security" element={<Security />} />
-        <Route path="sessions" element={<Sessions />} />
-        <Route path="notifications" element={<NotificationDefaults />} />
-        <Route path="appearance" element={<Appearance />} />
-      </Routes>
+      <ListHead title={title} />
+      <PageName.Provider value={named ? null : title}>
+        <Routes>
+          <Route index element={<ProfileForm />} />
+          <Route path="keys" element={<SshKeys />} />
+          <Route path="gpg_keys" element={<GpgKeys />} />
+          <Route path="tokens" element={<Tokens />} />
+          <Route path="assistants" element={<Assistants />} />
+          <Route path="assistants/:id" element={<AssistantActivity />} />
+          <Route path="security" element={<Security />} />
+          <Route path="sessions" element={<Sessions />} />
+          <Route path="notifications" element={<NotificationDefaults />} />
+          <Route path="appearance" element={<Appearance />} />
+        </Routes>
+      </PageName.Provider>
     </div>
   );
 }

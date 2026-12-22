@@ -21,7 +21,7 @@ import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { useCiLive } from "../../shell/live";
-import { useNarrow } from "../../shell/media";
+import { useOneColumn } from "../../shell/media";
 import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review, type Says } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
@@ -423,7 +423,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);
-  const narrow = useNarrow();
+  const narrow = useOneColumn();
   const [editing, setEditing] = useState(false);
   const act = useMrAct(ctx, iid);
   return (
@@ -1537,14 +1537,16 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
         <MarkdownEditor projectId={ctx.p.id} rows={3} placeholder={internal ? t("activity.leave_internal") : t("activity.leave")} value={body} onChange={setBody} label={t("activity.label")} commands="merge_request" />
         <div className="row wrap" style={{ justifyContent: "flex-end" }}>
           {m.can_comment_internal && <InternalToggle grow checked={internal} onChange={setInternal} />}
-          {m.can_edit && m.state !== "merged" && (
-            <button type="button" className="btn" disabled={busy} onClick={() => send(m.state === "opened")}>
-              {m.state === "opened" ? (body.trim() ? t("activity.close_with") : t("page.close")) : body.trim() ? t("activity.reopen_with") : t("page.reopen")}
+          <div className="row composer-send">
+            {m.can_edit && m.state !== "merged" && (
+              <button type="button" className="btn" disabled={busy} onClick={() => send(m.state === "opened")}>
+                {m.state === "opened" ? (body.trim() ? t("activity.close_with") : t("page.close")) : body.trim() ? t("activity.reopen_with") : t("page.reopen")}
+              </button>
+            )}
+            <button className="btn primary" aria-busy={busy} disabled={busy || !body.trim()}>
+              {t("activity.send")}
             </button>
-          )}
-          <button className="btn primary" aria-busy={busy} disabled={busy || !body.trim()}>
-            {t("activity.send")}
-          </button>
+          </div>
         </div>
       </form>
     </section>
