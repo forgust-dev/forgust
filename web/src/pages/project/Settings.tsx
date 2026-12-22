@@ -21,7 +21,6 @@ import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
 import { movedTo, settingsPage, settingsTitle, SETTINGS_SECTIONS, type SettingsSlug } from "./settingsPages";
-import { useTopOnSwitch } from "../../shell/scroll";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "./ciSettings";
@@ -56,7 +55,6 @@ const PAGES: Record<SettingsSlug, ComponentType<{ ctx: Ctx }>> = {
 
 /** A settings page of a project: `settings` (general) or `settings/<page>`. */
 export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
-  useTopOnSwitch(page);
   useHashSection();
   const { hash } = useLocation();
   // an old link to a section that moved: follow it

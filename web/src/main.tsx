@@ -23,6 +23,7 @@ import { Work } from "./pages/Work";
 import { NewGroup, NewProject } from "./pages/New";
 import { Shell, ShellFrame } from "./shell/Shell";
 import { KeepNav, NavProvider } from "./shell/nav";
+import { usePageTop } from "./shell/scroll";
 import { TitleProvider } from "./shell/title";
 import { PaletteHost } from "./shell/palette";
 import { ThemeProvider } from "./shell/theme";
@@ -116,6 +117,7 @@ function App() {
   const { loading } = useSession();
   const loc = useLocation();
   const pages = useRoutes(routes);
+  usePageTop();
   const [coded, setCoded] = useState(false);
   useEffect(() => {
     void routeCode.then(() => setCoded(true));

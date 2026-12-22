@@ -21,7 +21,6 @@ import { MySessions } from "../components/Sessions";
 import { cancelled, createCredential, webauthnSupported } from "../api/webauthn";
 import { profilePage } from "./profilePages";
 import { AssistantActivity, Assistants } from "./Assistants";
-import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { useLocalSignIn } from "../prefetch";
 import { useConfirm } from "../shell/dialog";
@@ -61,7 +60,6 @@ function Appearance() {
 export function Profile() {
   const { t } = useTranslation(["account", "nav"]);
   const loc = useLocation();
-  useTopOnSwitch(loc.pathname);
   const at = profilePage(loc.pathname);
   const label = at && t(`nav:profile.${at.path || "profile"}`);
   usePageTitle(label ? t("page_title", { page: label }) : t("nav:your_settings"));

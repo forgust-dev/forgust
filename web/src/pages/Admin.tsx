@@ -9,7 +9,6 @@ import { useLocalSignIn, useProviders } from "../prefetch";
 import { useSession } from "../session";
 import { AS_TYPED, Avatar, Badge, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, StateBadge } from "../components/ui";
 import { adminPage, adminTitle } from "./adminPages";
-import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { Menu, type MenuItem } from "../components/controls";
 import { MoreHorizontal, Ban, Plus, ShieldCheck } from "lucide-react";
@@ -27,7 +26,6 @@ export function Admin() {
   const { t } = useTranslation("nav");
   const { user } = useSession();
   const loc = useLocation();
-  useTopOnSwitch(loc.pathname);
   const area = t("menu.admin_area");
   usePageTitle(!user?.is_admin ? null : adminPage(loc.pathname) ? `${adminTitle(loc.pathname)} · ${area}` : area);
   if (!user?.is_admin) return <NotFound />;

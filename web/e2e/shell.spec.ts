@@ -188,6 +188,33 @@ test("the user menu works from the keyboard", async ({ page }) => {
   await expect(page.locator(".avatar-btn")).toBeFocused();
 });
 
+test("a page opens at its top, even one already loaded; Back finds the list where it was", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "place", { "README.md": "# Place\n" });
+  try {
+    for (let i = 1; i <= 20; i++) await api("post", `/projects/${project.id}/issues`, { title: `Issue number ${i}`, description: "Some words.\n\n".repeat(30) });
+    await page.goto(`${web}/-/issues`);
+    const y = () => page.evaluate(() => Math.round(window.scrollY));
+    // the first one made is the last of the list
+    const issue = page.locator(".issue-row").getByRole("link", { name: "Issue number 1", exact: true });
+    // read once: its data is here, its page takes the list's place in a single frame
+    await issue.click();
+    await expect(page.locator(".mr-title")).toBeVisible();
+    await page.goBack();
+    await issue.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const left = await y();
+    expect(left).toBeGreaterThan(100);
+    await issue.click();
+    await expect(page.locator(".mr-title")).toBeVisible();
+    expect(await y()).toBe(0);
+    await page.goBack();
+    await expect(issue).toBeVisible();
+    await expect.poll(y).toBe(left);
+  } finally {
+    await remove();
+  }
+});
+
 test("tree keyboard navigation and hover prefetch", async ({ page }) => {
   await page.goto(`${P}/-/tree/main`);
   const requests: string[] = [];

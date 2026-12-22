@@ -144,6 +144,7 @@ paths:
 - What moves: a menu, a select, a popover grows from its button (150 ms, `.dropdown`, `.select-menu`, `.popover`: a new popup is one of the three); a window and its veil fade in and out (150 ms); the chosen segment's pill slides (180 ms), never as the page comes; the sidebar folds and its menus slide one level; on a phone the drawer and the More sheet slide, their veil fading both ways; an added row, a copy that went through, a menu's note
 - What never does: what is used all day (the palette, tabs, the file tree, a diff), going from a page to another, a button pressed, a chart
 - Bringing a part of the page into view is `glideTo` (`shell/scroll.ts`), at once for whoever asked for less motion
+- A page opens at its top, however far down the one before was read (`usePageTop`, `shell/scroll.ts`, once for all pages: none scrolls to its top by itself); a page's tabs with addresses of their own keep their place (`TABBED` there), as do the files beside their tree and a job beside its pipeline's others (`OWN_PLACE`); Back and an #anchor bring theirs
 - Signing in and out are one change each: the form stays as it is until the page it opens is there (`useEnter`, `pages/Auth.tsx`), and the sign-in card comes whole (`prefetchSignIn`, `prefetch.ts`)
 - A picture that was seen once comes with the page (`Photo`, `components/ui.tsx`), not after its letter
 

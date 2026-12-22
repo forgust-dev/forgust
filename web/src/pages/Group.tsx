@@ -12,7 +12,6 @@ import { AS_TYPED, Select } from "../components/controls";
 import { SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
-import { useTopOnSwitch } from "../shell/scroll";
 import { groupSettingsPages, groupSettingsSections, movedTo, settingsTitle } from "./project/settingsPages";
 import { VariablesPanel } from "./project/ci/Settings";
 import { RunnersPanel } from "./project/ci/Runners";
@@ -253,7 +252,6 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
  */
 function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string }) {
   const { t } = useTranslation(["group", "nav", "settings"]);
-  useTopOnSwitch(page);
   useHashSection();
   const { hash } = useLocation();
   const found = groupSettingsPages(group).find((s) => s.slug === page);

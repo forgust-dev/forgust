@@ -124,10 +124,7 @@ export function ImportPage() {
     setConnected(null);
     window.scrollTo(0, 0);
   };
-  const started = (id: number) => {
-    nav(`/import/${id}`);
-    window.scrollTo(0, 0);
-  };
+  const started = (id: number) => nav(`/import/${id}`);
 
   return (
     <div className="page stack list-page import-page">
