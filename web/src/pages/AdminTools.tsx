@@ -3,12 +3,13 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
 import { api, bytes, plural, qs, timeAgo, type S } from "../api/client";
-import { Card, ErrorBox, Field, Q, SearchField, Stat, useDebounced } from "../components/ui";
+import { Card, ErrorBox, Field, FilterTabs, Q, SearchField, Stat, useDebounced } from "../components/ui";
 import { ColumnChart, QueueTimes, day } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
-import { Segmented, Select } from "../components/controls";
+import { RowActions, Select } from "../components/controls";
+import { VisibilityBadge } from "../components/visibility";
 import { EmptyRow } from "../components/settings";
 import { useAct, useToast } from "../shell/toast";
 import { useSession } from "../session";
@@ -603,8 +604,6 @@ function TestEmail() {
   );
 }
 
-const VIS: Record<number, string> = { 0: "private", 10: "internal", 20: "public" };
-
 /** Every project or group: what they keep, how busy they are; links to act on them. */
 export function AdminProjects() {
   const toast = useToast();
@@ -633,7 +632,7 @@ export function AdminProjects() {
   return (
     <div className="stack">
       <div className="list-toolbar">
-        <Segmented
+        <FilterTabs
           label="Show"
           value={kind}
           onChange={setKind}
@@ -680,8 +679,10 @@ export function AdminProjects() {
                     <td>
                       <Link to={`/${p.full_path}`}>{p.full_path}</Link>
                     </td>
-                    <td className="muted">{VIS[p.visibility] ?? p.visibility}</td>
-                    <td className="num" title={`repository ${bytes(p.repository)}`}>
+                    <td>
+                      <VisibilityBadge v={p.visibility} />
+                    </td>
+                    <td className="num" data-label="Size" title={`repository ${bytes(p.repository)}`}>
                       {bytes(p.total)}
                     </td>
                     <td className="num hide-narrow">{p.open_merge_requests}</td>
@@ -689,13 +690,14 @@ export function AdminProjects() {
                     <td className="muted nowrap hide-narrow" title={new Date(p.last_activity_at).toLocaleString()}>
                       {timeAgo(p.last_activity_at)}
                     </td>
-                    <td className="nowrap actions" style={{ textAlign: "right" }}>
-                      <button className="btn small" onClick={() => repack(p)} title="Full git maintenance now (queued after its pushes)">
-                        Repack
-                      </button>{" "}
-                      <Link className="btn small" to={`/${p.full_path}/-/settings`} title="Transfer, rename or delete it in its settings">
-                        Settings
-                      </Link>
+                    <td className="actions" style={{ textAlign: "right" }}>
+                      <RowActions
+                        name={p.full_path}
+                        items={[
+                          { label: "Repack", onSelect: () => void repack(p) },
+                          { label: "Settings", to: `/${p.full_path}/-/settings` },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -724,7 +726,9 @@ export function AdminProjects() {
                     <td>
                       <Link to={`/${g.full_path}`}>{g.full_path}</Link>
                     </td>
-                    <td className="muted">{VIS[g.visibility] ?? g.visibility}</td>
+                    <td>
+                      <VisibilityBadge v={g.visibility} />
+                    </td>
                     <td className="num" data-label="Projects">
                       {g.projects}
                     </td>
@@ -736,9 +740,7 @@ export function AdminProjects() {
                     </td>
                     <td className="muted nowrap hide-narrow">{timeAgo(g.created_at)}</td>
                     <td className="actions" style={{ textAlign: "right" }}>
-                      <Link className="btn small" to={`/${g.full_path}/-/settings`}>
-                        Settings
-                      </Link>
+                      <RowActions name={g.full_path} items={[{ label: "Settings", to: `/${g.full_path}/-/settings` }]} />
                     </td>
                   </tr>
                 ))}

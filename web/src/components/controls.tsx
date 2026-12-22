@@ -9,7 +9,8 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Select as BSelect } from "@base-ui/react/select";
 import { Switch as BSwitch } from "@base-ui/react/switch";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, MoreHorizontal } from "lucide-react";
+import { Link } from "react-router-dom";
 
 /**
  * For a field that holds what a machine reads (a username, a path, a branch, an address, a code, a
@@ -306,7 +307,11 @@ export function Choices<T extends string>({ value, onChange, options, label }: {
   );
 }
 
-export type MenuItem = { label: ReactNode; icon?: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean } | "separator";
+/** An entry of a `Menu`: an action, a page to open (`to`: a link, which opens in a new tab too), or a rule. */
+export type MenuItem =
+  | { label: ReactNode; icon?: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean }
+  | { label: ReactNode; icon?: ReactNode; to: string }
+  | "separator";
 
 /** A dropdown menu opened by `trigger` (a button, or a component that passes its props and ref to one). */
 export function Menu({ trigger, items, align = "end" }: { trigger: ReactElement; items: MenuItem[]; align?: "start" | "end" }) {
@@ -320,6 +325,11 @@ export function Menu({ trigger, items, align = "end" }: { trigger: ReactElement;
             {items.map((it, i) =>
               it === "separator" ? (
                 <BMenu.Separator key={i} className="dropdown-sep" />
+              ) : "to" in it ? (
+                <BMenu.LinkItem key={i} className="dropdown-item" closeOnClick render={<Link to={it.to} />}>
+                  {it.icon}
+                  {it.label}
+                </BMenu.LinkItem>
               ) : (
                 <BMenu.Item key={i} className={`dropdown-item ${it.danger ? "danger" : ""}`} onClick={() => it.onSelect()} disabled={it.disabled}>
                   {it.icon}
@@ -331,6 +341,20 @@ export function Menu({ trigger, items, align = "end" }: { trigger: ReactElement;
         </BMenu.Positioner>
       </BMenu.Portal>
     </BMenu.Root>
+  );
+}
+
+/** A row's actions under its ⋯ (a list's or a table's row): a `Menu`, its button named after the row. */
+export function RowActions({ name, items }: { name: string; items: MenuItem[] }) {
+  return (
+    <Menu
+      trigger={
+        <button type="button" className="icon-btn bordered" aria-label={`Actions for ${name}`} title="Actions">
+          <MoreHorizontal size={15} />
+        </button>
+      }
+      items={items}
+    />
   );
 }
 

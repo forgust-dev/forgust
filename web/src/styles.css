@@ -12018,8 +12018,8 @@ button.test-case-row:hover {
   margin: 0;
 }
 /* on a phone, a table of things (projects, tasks) as a list's rows: its first cell is the row's
-   title, the others a line of facts under it, each named by its column (`data-label`), its actions
-   (`.actions`) at the end of that line */
+   title, the others a line of facts under it, each named by its column (`data-label`); its actions
+   (`.actions`, a ⋯) on the title's line, at its end, so the facts keep their line whole */
 @media (max-width: 600px) {
   .table.phone-rows,
   .table.phone-rows tbody {
@@ -12056,7 +12056,12 @@ button.test-case-row:hover {
     font-weight: 400;
   }
   .table.phone-rows td.actions {
+    order: -1;
     margin-left: auto;
+  }
+  .table.phone-rows tr:has(> td.actions) > td:first-child {
+    order: -1;
+    flex-basis: calc(100% - var(--control-h) - 14px);
   }
 }
 /* the health checks: their names in a column; on a phone, a check's name and time on a line,

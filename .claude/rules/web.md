@@ -55,6 +55,7 @@ paths:
 - A rule says in words what it allows ("Maintainers can push and merge · no force push")
 - What can't be undone lightly goes in the page's Danger zone, at the bottom, one row per action; deleting asks to type the name
 - A members page lists after its own those who reach it through the groups above, with their role there, in a section of their own ("From the groups above", `/members/inherited`): it is changed in that group
+- In the admin area's lists of people, projects and groups, a row's actions wait under its ⋯ (`RowActions`, `components/controls.tsx`: a `Menu` on an `icon-btn bordered` named "Actions for <name>"): a verb each, a page to open as a link (`to`, so it opens in a new tab too); in a table on a phone, the ⋯ ends the row's first line
 
 # Adding things
 - What gets its own page afterwards (issue, MR, milestone, release, file, project, group) is created on a `…/new` page, button "New …"
