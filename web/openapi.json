@@ -4889,7 +4889,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge).",
+        "summary": "Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge; on protected tags, who may create them).",
         "operationId": "cancel_job",
         "responses": {
           "200": {
@@ -4909,7 +4909,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge).",
+        "summary": "Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge; on protected tags, who may create them).",
         "operationId": "play_job",
         "responses": {
           "200": {
@@ -4945,7 +4945,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge).",
+        "summary": "Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge; on protected tags, who may create them).",
         "operationId": "retry_job",
         "responses": {
           "200": {
@@ -6716,7 +6716,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge).",
+        "summary": "Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge; on protected tags, who may create them).",
         "operationId": "cancel_pipeline",
         "responses": {
           "200": {

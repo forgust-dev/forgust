@@ -95,6 +95,11 @@ impl ProtectedTag {
     pub fn matches(&self, tag: &str) -> bool {
         self.name == tag || globset::Glob::new(&self.name).map(|g| g.compile_matcher().is_match(tag)).unwrap_or(false)
     }
+
+    /// Whether the rule lets a role create its tags, and run their pipelines. Level 0 means "no one".
+    pub fn allows(&self, level: i16) -> bool {
+        self.create_access_level > 0 && level >= self.create_access_level.max(crate::access::DEVELOPER)
+    }
 }
 
 pub async fn tags(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<ProtectedTag>> {

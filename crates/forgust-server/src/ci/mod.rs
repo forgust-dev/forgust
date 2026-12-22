@@ -160,15 +160,16 @@ async fn mr_pipeline_once(state: &AppState, mr_id: i64, sha: &str, trigger: pipe
 }
 
 /// Whether `p` may run pipelines (and jobs) for `git_ref`: Developer+, and on
-/// a protected branch, someone who may push or merge there (as GitLab).
-/// Tags have no protection rules yet.
+/// a protected branch, someone who may push or merge there, on a protected
+/// tag, someone who may create it (as GitLab): its pipelines get the protected
+/// variables.
 pub async fn may_run(state: &AppState, p: &Principal, proj: &Project, git_ref: &str, tag: bool) -> crate::error::ApiResult<bool> {
     use crate::auth::authz::{ProjectAction, can_project};
     if !can_project(state, p, ProjectAction::Push, proj).await? {
         return Ok(false);
     }
     if tag {
-        return Ok(true);
+        return crate::services::mr::tag_rights(state, p, proj, git_ref).await;
     }
     crate::services::mr::branch_rights(state, p, proj, git_ref, true).await
 }

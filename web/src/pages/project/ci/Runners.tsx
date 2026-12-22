@@ -148,7 +148,7 @@ function RunnerFields({ form, setForm, where }: { form: RunnerForm; setForm: (f:
         </>
       )}
       <label className="check">
-        <input type="checkbox" checked={form.protected_only} onChange={(e) => setForm({ ...form, protected_only: e.target.checked })} /> Protected branches only
+        <input type="checkbox" checked={form.protected_only} onChange={(e) => setForm({ ...form, protected_only: e.target.checked })} /> Protected branches and tags only
       </label>
     </>
   );
