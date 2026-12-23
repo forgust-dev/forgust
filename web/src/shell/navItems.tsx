@@ -105,14 +105,19 @@ export const nameOf = (it: Item) => it.name ?? it.label;
 const namedNew = (key: keyof typeof en.new) => ({ name: en.new[key], label: t(`new.${key}`) });
 const namedSettings = (p: { slug: SettingsSlug | GroupSettingsSlug; label: string }) => ({ name: p.label, label: t(`settings.${p.slug || "general"}`) });
 
+/** What gives a machine access is searched for by the credential's name, or by what it is for. */
+const MACHINE_WORDS = "deploy keys deploy tokens access tokens api bot server script docker kubernetes clone credentials"; // not words: what the palette finds it by
+
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
 const SETTINGS_WORDS: Partial<Record<SettingsSlug, string>> = {
   "": "rename archive delete visibility picture",
-  repository: "protected branches tags push rules deploy keys tokens locked lfs",
+  repository: "protected branches tags push rules locked lfs mirrors",
   merge_requests: "approvals merge checks pipeline must succeed merge trains",
   ci_cd: "runners variables environments pages job token",
   automation: "security scanning dependency updates renovate ai review",
-  integrations: "webhooks access tokens",
+  // no "ssh": that is your own SSH keys, too often added as a deploy key
+  machine_access: MACHINE_WORDS,
+  integrations: "webhooks prometheus metrics",
 };
 
 /** Each settings page's icon: a sub-menu's entries have one each, for the folded rail. */
@@ -122,6 +127,7 @@ const SETTINGS_ICONS: Record<SettingsSlug, ReactNode> = {
   merge_requests: <GitMerge size={16} />,
   ci_cd: <Workflow size={16} />,
   automation: <Sparkles size={16} />,
+  machine_access: <KeyRound size={16} />,
   integrations: <Webhook size={16} />,
 };
 
@@ -131,7 +137,8 @@ const GROUP_SETTINGS_WORDS: Record<GroupSettingsSlug, string> = {
   organization: "policy two-factor storage quota",
   ci_cd: "runners variables",
   automation: "security scanning dependency updates renovate",
-  integrations: "webhooks access tokens deploy tokens",
+  machine_access: MACHINE_WORDS,
+  integrations: "webhooks",
 };
 
 /** Each of a group's settings pages' icon, as a project's. */
@@ -140,6 +147,7 @@ const GROUP_SETTINGS_ICONS: Record<GroupSettingsSlug, ReactNode> = {
   organization: <Building2 size={16} />,
   ci_cd: <Workflow size={16} />,
   automation: <Sparkles size={16} />,
+  machine_access: <KeyRound size={16} />,
   integrations: <Webhook size={16} />,
 };
 

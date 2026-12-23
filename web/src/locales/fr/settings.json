@@ -2,27 +2,13 @@
   "run_now": "Lancer maintenant",
   "example": "par ex. {{example}}",
   "repository": {
-    "sub": "Branches et tags protégés, règles de push, fichiers verrouillés, et clés et jetons pour cloner le dépôt."
-  },
-  "deploy_tokens": {
-    "description": "Des identifiants pour cloner le dépôt sans compte utilisateur.",
-    "add": "Créer un jeton de déploiement",
-    "created": "Jeton de déploiement créé",
-    "new": "Nouveau jeton de déploiement",
-    "create": "Créer le jeton de déploiement",
-    "empty": "Aucun jeton de déploiement.",
-    "can_push": "Peut cloner et pousser",
-    "can_clone": "Peut cloner",
-    "expires": "expire le {{when}}",
-    "never_expires": "n’expire jamais",
-    "revoke_title": "Révoquer le jeton de déploiement « {{name}} » ?",
-    "revoke_body": "Les machines qui clonent ou poussent avec lui perdent immédiatement leur accès."
+    "about": "Branches et tags protégés, règles de push, fichiers verrouillés et miroirs."
   },
   "automation": {
     "sub": "Analyse de sécurité intégrée, mises à jour des dépendances, relecture par IA et bot Forgust."
   },
   "integrations": {
-    "sub": "Webhooks et jetons d’accès pour les scripts et les autres services, et statistiques de ce projet dans les métriques Prometheus."
+    "about": "Webhooks pour les autres services, et statistiques de ce projet dans les métriques Prometheus."
   },
   "webhooks": {
     "project_description": "Appeler une URL quand quelque chose se passe dans ce projet.",
@@ -63,19 +49,6 @@
       "pending": "En attente"
     },
     "attempts": "{{attempts}} tentative(s) · {{ms}} ms · {{when}}"
-  },
-  "access_tokens": {
-    "project_description": "Des jetons pour les scripts et les intégrations, qui agissent en tant que bot membre de ce projet.",
-    "add": "Créer un jeton",
-    "created": "Jeton créé",
-    "new": "Nouveau jeton d’accès",
-    "role": "Rôle",
-    "create": "Créer le jeton",
-    "empty": "Aucun jeton d’accès.",
-    "used": "utilisé {{when}}",
-    "never_used": "jamais utilisé",
-    "revoke_title": "Révoquer le jeton « {{name}} » ?",
-    "revoke_body": "Les scripts et les intégrations qui l’utilisent perdent immédiatement leur accès."
   },
   "protect": {
     "levels": {
@@ -340,21 +313,7 @@
     "when_full": "Quand un quota est atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements sont refusés ; la lecture, la suppression et les jobs CI continuent. Les administrateurs fixent les quotas."
   },
   "keys": {
-    "description": "Des clés SSH qui ne donnent accès qu’à ce dépôt, en lecture seule sauf autorisation d’écrire.",
-    "add": "Ajouter une clé de déploiement",
-    "new": "Nouvelle clé de déploiement",
-    "title": "Titre",
-    "key": "Clé publique",
-    "write": "Autoriser l’écriture",
-    "add_key": "Ajouter la clé",
-    "empty": "Aucune clé de déploiement.",
-    "can_push": "Peut lire et pousser",
-    "can_read": "Peut lire",
-    "added": "ajoutée {{when}}",
-    "delete_name": "Supprimer la clé de déploiement {{name}}",
-    "delete_title": "Supprimer la clé de déploiement « {{name}} » ?",
-    "delete_body": "Les machines qui l’utilisent n’auront plus accès à ce dépôt.",
-    "delete": "Supprimer la clé"
+    "key": "Clé publique"
   },
   "mirrors": {
     "description": "Garder ce dépôt synchronisé avec un autre, sur n’importe quelle forge : y récupérer les branches et les tags (ce dépôt est alors en lecture seule), ou les y pousser après chaque modification. Seul le dépôt est répliqué : ni les tickets, ni les merge requests, ni les fichiers LFS.",
@@ -435,8 +394,7 @@
   },
   "tokens": {
     "revoked": "Révoqué",
-    "revoke": "Révoquer",
-    "revoke_token": "Révoquer le jeton"
+    "revoke": "Révoquer"
   },
   "registries": {
     "title": "Registres privés",
@@ -474,5 +432,134 @@
     "delete_body_many": "Les merge requests n’ont plus besoin de {{count}} d’approbations pour cette règle.",
     "delete_body_other": "Les merge requests n’ont plus besoin de {{count}} approbations pour cette règle.",
     "delete": "Supprimer la règle"
+  },
+  "machine_access": {
+    "title": "Accès donnés",
+    "project_description": "Les serveurs, scripts et services qui accèdent à ce projet sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
+    "group_description": "Les serveurs, scripts et services qui accèdent à tous les projets du groupe sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
+    "project_sub": "Donnez accès à un serveur, à un script ou à un autre service, chacun avec le sien.",
+    "group_sub": "Donnez accès à tous les projets du groupe à un serveur, à un script ou à un autre service, chacun avec le sien.",
+    "give": "Donner accès",
+    "given": "Accès donné",
+    "empty": "Aucune machine n’a accès.",
+    "show_ended_one": "Afficher {{count}} accès qui ne fonctionne plus",
+    "show_ended_many": "Afficher {{count}} d’accès qui ne fonctionnent plus",
+    "show_ended_other": "Afficher {{count}} accès qui ne fonctionnent plus",
+    "hide_ended": "Masquer ceux qui ne fonctionnent plus",
+    "jobs": "Un job CI d’un autre projet n’a besoin d’aucun secret : autorisez son projet dans <a>Accès par jeton de job</a>.",
+    "kind": {
+      "deploy_key": "Clé de déploiement",
+      "deploy_token": "Jeton de déploiement",
+      "access_token": "Jeton d’accès"
+    },
+    "does": {
+      "pull_code": "Récupère le code",
+      "push_code": "Récupère et pousse le code",
+      "pull_images": "Récupère les images",
+      "push_images": "Récupère et pousse les images",
+      "read_api": "Lit l’API",
+      "api": "Lit et modifie par l’API",
+      "mcp": "Lit par MCP"
+    },
+    "soon": "Expire bientôt",
+    "idle": "Inutilisé depuis 3 mois",
+    "expired": "Expiré",
+    "used": "utilisé {{when}}",
+    "never_used": "jamais utilisé",
+    "use_unknown": "aucune utilisation enregistrée",
+    "expires": "expire {{when}}",
+    "no_expiry": "n’expire jamais",
+    "overlap": "l’ancien secret s’arrête {{when}}",
+    "purpose": "Que doit faire la machine ?",
+    "purposes": {
+      "pull_code": {
+        "name": "Récupérer le code",
+        "hint": "Un serveur qui clone ou met à jour"
+      },
+      "push_code": {
+        "name": "Pousser du code",
+        "hint": "Un script qui fait des commits"
+      },
+      "pull_images": {
+        "name": "Récupérer des images",
+        "hint": "Docker, Compose, Kubernetes"
+      },
+      "push_images": {
+        "name": "Pousser des images",
+        "hint": "Un build hors de Forgust"
+      },
+      "api": {
+        "name": "Appeler l’API",
+        "hint": "Un script ou un autre service"
+      },
+      "other": {
+        "name": "Autre chose",
+        "hint": "Choisir le jeton et ses portées"
+      }
+    },
+    "name_example": "serveur-prod",
+    "name_hint": "La machine ou le service concerné. Donnez un accès à chacun : vous pourrez en arrêter un sans toucher aux autres.",
+    "over": "Se connecte avec",
+    "over_https": "Un jeton (HTTPS)",
+    "over_ssh": "Une clé SSH",
+    "keygen": "Créée sur la machine avec <code>ssh-keygen -t ed25519</code> ; collez le fichier <code>.pub</code>.",
+    "key_protected": "Une branche protégée accepte ses pushs dès que sa règle autorise les clés de déploiement.",
+    "guarded": "Elle pousse sur des branches protégées",
+    "guarded_off": "Sans cela, les branches protégées refusent ses pushs.",
+    "guarded_on": "Elle agit en tant que bot, avec le rôle ci-dessous : choisissez-en un que la règle de la branche autorise à pousser.",
+    "api_access": "La machine peut",
+    "api_read": "Lire",
+    "api_write": "Lire et modifier",
+    "type": "Type",
+    "scopes": "Portées",
+    "role": "Rôle",
+    "role_hint": "Elle agit en tant que bot avec ce rôle : prenez le plus bas qui suffit.",
+    "expiry": "Expire",
+    "last_day": "Dernier jour",
+    "terms": {
+      "days_one": "Dans {{count}} jour ({{date}})",
+      "days_many": "Dans {{count}} de jours ({{date}})",
+      "days_other": "Dans {{count}} jours ({{date}})",
+      "never": "Jamais",
+      "date": "À une date…"
+    },
+    "on_machine": "Sur la machine",
+    "key_added": "La clé est utilisable dès maintenant.",
+    "recipe": {
+      "git": "Git",
+      "docker": "Docker",
+      "kubernetes": "Kubernetes",
+      "api": "API"
+    },
+    "recipe_note": {
+      "git": "Git garde cette adresse dans le clone : les mises à jour suivantes n’ont besoin de rien d’autre.",
+      "docker": "Docker Compose utilise la même connexion.",
+      "kubernetes": "Indiquez ensuite <code>{{secret}}</code> sous <code>imagePullSecrets</code> dans le pod.",
+      "api": "Le même en-tête fonctionne sur toutes les adresses de l’API."
+    },
+    "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
+    "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
+    "rotate": "Renouveler",
+    "rotate_name": "Renouveler {{name}}",
+    "rotate_title": "Renouveler « {{name}} »",
+    "rotate_it": "Créer le nouveau secret",
+    "rotate_about": "L’accès garde son nom et ses droits, et reçoit un nouveau secret à placer sur la machine.",
+    "rotate_again": "Une machine utilise peut-être encore le secret d’avant, qui doit s’arrêter {{when}}. Si vous renouvelez à nouveau, il s’arrête tout de suite.",
+    "old_secret": "L’ancien secret",
+    "old_secret_hint": "S’il a pu être divulgué, arrêtez-le maintenant.",
+    "overlaps": {
+      "24": "Fonctionne encore 24 heures",
+      "168": "Fonctionne encore 7 jours",
+      "0": "S’arrête maintenant"
+    },
+    "rotated": {
+      "24": "L’ancien secret fonctionne encore 24 heures, ou moins s’il devait expirer avant.",
+      "168": "L’ancien secret fonctionne encore 7 jours, ou moins s’il devait expirer avant.",
+      "0": "L’ancien secret ne fonctionne plus."
+    },
+    "revoke_name": "Révoquer {{name}}",
+    "revoke_title": "Révoquer l’accès « {{name}} » ?",
+    "revoke_body": "Ce qui l’utilise perd l’accès immédiatement.",
+    "revoke_access": "Révoquer l’accès"
   }
 }

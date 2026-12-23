@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE deploy_keys_projects SET last_used_at = now()\n         WHERE deploy_key_id = $1 AND project_id = $2 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "11555d6b33ce777d60ef69ccf0d573ee9362d19e62fc2351142db849c6f69f31"
+}

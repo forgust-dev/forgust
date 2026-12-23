@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, username, project_id, namespace_id, scopes, expires_at, revoked, created_at FROM deploy_tokens\n         WHERE project_id IS NOT DISTINCT FROM $1 AND namespace_id IS NOT DISTINCT FROM $2 ORDER BY created_at DESC",
+  "query": "SELECT id, name, username, project_id, namespace_id, scopes, expires_at, coalesce(expires_at <= now(), false) AS \"expired!\",\n                  revoked, created_at, last_used_at, token_prefix, previous_expires_at FROM deploy_tokens\n         WHERE project_id IS NOT DISTINCT FROM $1 AND namespace_id IS NOT DISTINCT FROM $2 ORDER BY created_at DESC",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,12 @@
       },
       {
         "ordinal": 7,
+        "name": "expired!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
         "name": "revoked",
         "type_info": "Bool",
         "origin": {
@@ -92,13 +98,46 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "deploy_tokens",
             "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "token_prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "token_prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "previous_expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "previous_expires_at"
           }
         }
       }
@@ -117,9 +156,13 @@
       true,
       false,
       true,
+      null,
       false,
-      false
+      false,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "303329ce4636a190efcbbe51792094e4aab04452f58665ae85b6eb75249e5eed"
+  "hash": "23e83ba00639ff2af96f8b574ac5ed5210fa43a4937902d41bfdc869dcf1a45f"
 }

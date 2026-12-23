@@ -229,6 +229,9 @@ impl Conn {
             self.send_error(&handle, channel, msg).await;
             return Ok(());
         }
+        if let Principal::DeployKey { key_id } = &principal {
+            forgust_db::ssh_keys::touch_deploy_key(&self.state.db, *key_id, project.id).await?;
+        }
         if service != GitService::ReceivePack {
             crate::services::audit_repository_read(&self.state, &principal, &project, "ssh", ip.as_deref()).await;
         }

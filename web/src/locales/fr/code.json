@@ -9,7 +9,9 @@
     "title": "Cloner",
     "protocol": "Protocole",
     "editors": "Ouvrir dans un éditeur sur votre ordinateur",
-    "download": "Télécharger {{ref}}"
+    "download": "Télécharger {{ref}}",
+    "server": "Sur un serveur ou dans un script",
+    "give": "Donner accès"
   },
   "block": {
     "in": "Dans le bloc {{name}}",

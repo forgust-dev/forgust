@@ -9,15 +9,7 @@ import { AS_TYPED, Field, FieldGroup } from "../components/ui";
 import { Select } from "../components/controls";
 import { Choice, CreatePage, VisibilityChoice } from "../components/Create";
 import { useGroups } from "../prefetch";
-
-/** A path from a name: "Café du coin" → "cafe-du-coin". */
-const slug = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_.]+/g, "-")
-    .replace(/^[-.]+|[-.]+$/g, "");
+import { slug } from "../words";
 
 /** A name, and the path that follows it until another is written. */
 function useNameAndPath() {

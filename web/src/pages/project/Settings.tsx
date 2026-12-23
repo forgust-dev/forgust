@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +10,7 @@ import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySel
 import { SecretField } from "../../components/SecretField";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select } from "../../components/controls";
-import { AccessTokens, DeployTokens } from "../../components/Tokens";
+import { MachineAccess } from "../../components/MachineAccess";
 import { ApprovalRules, Webhooks } from "../../components/Webhooks";
 import type { Ctx } from "./Project";
 import { HostRules } from "../../components/HostRules";
@@ -20,7 +20,7 @@ import { PlaceField } from "../../components/Members";
 import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
-import { settingsPage, settingsTitle, type SettingsSlug } from "./settingsPages";
+import { movedTo, settingsPage, settingsTitle, SETTINGS_SECTIONS, type SettingsSlug } from "./settingsPages";
 import { useTopOnSwitch } from "../../shell/scroll";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
@@ -50,6 +50,7 @@ const PAGES: Record<SettingsSlug, ComponentType<{ ctx: Ctx }>> = {
   merge_requests: MergeRequestSettings,
   ci_cd: CiSettings,
   automation: AutomationSettings,
+  machine_access: MachineAccessSettings,
   integrations: IntegrationSettings,
 };
 
@@ -57,21 +58,21 @@ const PAGES: Record<SettingsSlug, ComponentType<{ ctx: Ctx }>> = {
 export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
   useTopOnSwitch(page);
   useHashSection();
+  const { hash } = useLocation();
+  // an old link to a section that moved: follow it
+  const moved = movedTo(SETTINGS_SECTIONS, page, hash);
+  if (moved != null) return <Navigate to={`${ctx.web}/-/settings/${moved}`} replace />;
   const found = settingsPage(page);
   if (!found) return <NotFound />;
   const Page = PAGES[found.slug];
   return <Page ctx={ctx} />;
 }
 
-/** Sections that had an anchor here before they moved to a page of their own. */
-const MOVED: Record<string, SettingsSlug> = { "#pages": "ci_cd", "#security-scanning": "automation", "#smart-view": "automation" };
-
 function RepositorySettings({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["settings", "nav"]);
-  const p = ctx.p;
   return (
     <div className="stack settings-page">
-      <ListHead title={settingsTitle("repository")} sub={t("repository.sub")} />
+      <ListHead title={settingsTitle("repository")} sub={t("repository.about")} />
       <ProtectedBranches ctx={ctx} />
       <ProtectedTags ctx={ctx} />
       <Section id="push-rules" title={t("nav:settings_sections.push_rules")} description={t("push_rules.description")}>
@@ -84,8 +85,6 @@ function RepositorySettings({ ctx }: { ctx: Ctx }) {
       >
         <LockedFiles ctx={ctx} />
       </Section>
-      <DeployKeys ctx={ctx} />
-      <DeployTokens base={`/projects/${p.id}`} title={t("nav:settings_sections.deploy_tokens")} description={t("deploy_tokens.description")} />
       <Mirrors ctx={ctx} />
     </div>
   );
@@ -351,14 +350,35 @@ function AiReviewForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["AiRevie
   );
 }
 
+function MachineAccessSettings({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("settings");
+  const p = ctx.p;
+  return (
+    <div className="stack settings-page">
+      <ListHead title={settingsTitle("machine_access")} sub={t("machine_access.project_sub")} />
+      <MachineAccess
+        description={t("machine_access.project_description")}
+        place={{
+          base: `/projects/${p.id}`,
+          httpUrl: p.http_url,
+          sshUrl: p.ssh_url,
+          registry: p.registry,
+          apiUrl: `${window.location.origin}/api/v1/projects/${p.id}`,
+          bots: true,
+          jobTokens: `${ctx.web}/-/settings/ci_cd#job-token-access`,
+        }}
+      />
+    </div>
+  );
+}
+
 function IntegrationSettings({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["settings", "nav"]);
   const p = ctx.p;
   return (
     <div className="stack settings-page">
-      <ListHead title={settingsTitle("integrations")} sub={t("integrations.sub")} />
+      <ListHead title={settingsTitle("integrations")} sub={t("integrations.about")} />
       <Webhooks base={`/projects/${p.id}`} title={t("nav:settings_sections.webhooks")} description={t("webhooks.project_description")} />
-      <AccessTokens base={`/projects/${p.id}`} title={t("nav:settings_sections.access_tokens")} description={t("access_tokens.project_description")} />
       <Section
         id="prometheus-metrics"
         title={t("nav:settings_sections.prometheus_metrics")}
@@ -443,11 +463,6 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
   };
   const branches = useBranches(ctx);
   const { run, msg, error } = useFormRun(() => qc.invalidateQueries({ queryKey: ["project", p.id] }));
-  // old links to a section that moved: follow it
-  const { hash } = useLocation();
-  useEffect(() => {
-    if (Object.hasOwn(MOVED, hash)) nav(`${ctx.web}/-/settings/${MOVED[hash]}${hash}`, { replace: true });
-  }, [hash]);
 
   // archived, the settings are read-only: its Owner (the only one who sees this
   // page then) can still rename, move, delete or unarchive it
@@ -1241,106 +1256,6 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
             ))}
           </div>
         )}
-      </Q>
-    </ListSection>
-  );
-}
-
-function DeployKeys({ ctx }: { ctx: Ctx }) {
-  const { t } = useTranslation(["settings", "nav", "common"]);
-  const qc = useQueryClient();
-  const confirm = useConfirm();
-  const key = ["deploy-keys", ctx.p.id];
-  const list = useQuery({ queryKey: key, queryFn: () => api.get<S["DeployKey"][]>(`/projects/${ctx.p.id}/deploy_keys`) });
-  const blank = { title: "", key: "", can_push: false };
-  const [form, setForm] = useState(blank);
-  const [adding, setAdding] = useState(false);
-  const fresh = useJustAdded();
-  const [error, setError] = useState<unknown>(null);
-  const close = () => {
-    setAdding(false);
-    setForm(blank);
-    setError(null);
-  };
-  const add = useMutation({
-    mutationFn: () => api.post(`/projects/${ctx.p.id}/deploy_keys`, form),
-    onSuccess: () => {
-      fresh.mark(form.title);
-      close();
-      qc.invalidateQueries({ queryKey: key });
-    },
-    onError: setError,
-  });
-  const del = useMutation({ mutationFn: (id: number) => api.del(`/projects/${ctx.p.id}/deploy_keys/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: key }) });
-  return (
-    <ListSection
-      id="deploy-keys"
-      title={t("nav:settings_sections.deploy_keys")}
-      description={t("keys.description")}
-      add={t("keys.add")}
-      adding={adding}
-      onClose={close}
-      onAdd={() => setAdding(true)}
-      form={
-      <form
-        className="stack"
-        aria-label={t("keys.new")}
-        onSubmit={(e) => {
-          e.preventDefault();
-          add.mutate();
-        }}
-      >
-        <ErrorBox error={error} />
-        <Field label={t("keys.title")}>
-          <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-        </Field>
-        <Field label={t("keys.key")}>
-          <textarea
-            placeholder="ssh-ed25519 AAAA…" // not words: an example
-            value={form.key}
-            onChange={(e) => setForm({ ...form, key: e.target.value })}
-          />
-        </Field>
-        <label className="check">
-          <input type="checkbox" checked={form.can_push} onChange={(e) => setForm({ ...form, can_push: e.target.checked })} />
-          {t("keys.write")}
-        </label>
-        <FormActions label={t("keys.add_key")} disabled={!form.key} busy={add.isPending} onCancel={close} />
-      </form>
-      }
-    >
-      <Q q={list}>
-        {(keys) =>
-          keys.length === 0 ? (
-            <EmptyRow>{t("keys.empty")}</EmptyRow>
-          ) : (
-            <div className="list">
-              {keys.map((k) => (
-                <div className={"item" + fresh.fresh(k.title)} key={k.id}>
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <strong>{k.title}</strong>
-                    <div className="small muted">
-                      {t(k.can_push ? "keys.can_push" : "keys.can_read")} · {t("keys.added", { when: ago(k.created_at) })} · <span className="mono" style={{ overflowWrap: "anywhere" }}>
-                        {k.fingerprint}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    className="icon-btn"
-                    title={t("common:actions.delete")}
-                    aria-label={t("keys.delete_name", { name: k.title })}
-                    onClick={async () => {
-                      if (await confirm({ title: t("keys.delete_title", { name: k.title }), body: t("keys.delete_body"), action: t("keys.delete"), danger: true }))
-                        del.mutate(k.id);
-                    }}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )
-        }
       </Q>
     </ListSection>
   );

@@ -37,6 +37,7 @@
     "merge_requests": "Merge requests",
     "ci_cd": "CI/CD",
     "automation": "Automation",
+    "machine_access": "Machine access",
     "integrations": "Integrations",
     "organization": "Organization"
   },
@@ -179,8 +180,6 @@
     "protected_tags": "Protected tags",
     "push_rules": "Push rules",
     "locked_files": "Locked files",
-    "deploy_keys": "Deploy keys",
-    "deploy_tokens": "Deploy tokens",
     "mirroring": "Mirroring",
     "merge_checks": "Merge checks",
     "approvals": "Approval rules",
@@ -197,7 +196,6 @@
     "bot": "Forgust bot",
     "smart_view": "Smart View",
     "webhooks": "Webhooks",
-    "access_tokens": "Access tokens",
     "prometheus_metrics": "Prometheus metrics",
     "policy": "Organization policy",
     "titles": {
@@ -207,7 +205,8 @@
       "ci_cd": "CI/CD settings",
       "automation": "Automation settings",
       "integrations": "Integration settings",
-      "organization": "Organization settings"
+      "organization": "Organization settings",
+      "machine_access": "Machine access"
     }
   },
   "admin_sections": {

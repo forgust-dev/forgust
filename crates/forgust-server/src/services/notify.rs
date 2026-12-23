@@ -140,18 +140,26 @@ async fn queue(state: &AppState, email: Email) {
     queue_all(state, vec![email]).await;
 }
 
+/// Queued with the caller's own writes: both happen, or neither. Without email, or
+/// anyone to send to, no job.
+async fn queue_in(state: &AppState, conn: &mut sqlx::PgConnection, emails: Vec<Email>) -> anyhow::Result<()> {
+    if state.cfg.email.enabled() {
+        for email in emails.into_iter().filter(|e| !e.to.is_empty()) {
+            state.jobs.enqueue(conn, SendEmail { email }.request()).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Each email is its own job (retried on its own), queued in one transaction.
 async fn queue_all(state: &AppState, emails: Vec<Email>) {
-    let emails: Vec<Email> = emails.into_iter().filter(|e| !e.to.is_empty()).collect();
-    // without email nothing is queued: no jobs that send nothing
-    if emails.is_empty() || !state.cfg.email.enabled() {
+    // nothing to send: no transaction for it
+    if !state.cfg.email.enabled() || emails.iter().all(|e| e.to.is_empty()) {
         return;
     }
     let r: anyhow::Result<()> = async {
         let mut tx = state.db.begin().await?;
-        for email in emails {
-            state.jobs.enqueue(&mut tx, SendEmail { email }.request()).await?;
-        }
+        queue_in(state, &mut tx, emails).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -709,7 +717,16 @@ pub async fn pipeline_finished(state: &AppState, pipeline: &forgust_db::ci::Pipe
 /// One email to one address, whatever its state (password resets, address
 /// confirmations).
 pub async fn send_to(state: &AppState, to: &str, subject: &str, body: &str) {
-    queue(state, Email { to: vec![to.to_string()], subject: subject.into(), body: body.into(), ..Email::default() }).await;
+    queue(state, one(to, subject, body)).await;
+}
+
+/// The same, queued with the caller's own writes: both happen, or neither.
+pub async fn send_in(state: &AppState, conn: &mut sqlx::PgConnection, to: &str, subject: &str, body: &str) -> anyhow::Result<()> {
+    queue_in(state, conn, vec![one(to, subject, body)]).await
+}
+
+fn one(to: &str, subject: &str, body: &str) -> Email {
+    Email { to: vec![to.to_string()], subject: subject.into(), body: body.into(), ..Email::default() }
 }
 
 #[cfg(test)]

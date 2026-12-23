@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -87,4 +88,15 @@ export async function freshProject(page: Page, prefix: string, files: Record<str
     return page.request.delete(`/api/v1/projects/${project.id}`, { headers: csrf });
   };
   return { project, web: `/${project.full_path}`, api: call, remove };
+}
+
+/** A fresh public key, as `ssh-keygen -t ed25519` writes it. */
+export function sshKey(): string {
+  const raw = Buffer.from(generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x!, "base64url");
+  const part = (b: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(b.length);
+    return Buffer.concat([length, b]);
+  };
+  return `ssh-ed25519 ${Buffer.concat([part(Buffer.from("ssh-ed25519")), part(raw)]).toString("base64")} e2e`;
 }

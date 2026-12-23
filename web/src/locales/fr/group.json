@@ -42,10 +42,8 @@
     "updates_unavailable": "Cette instance ne propose pas les mises à jour des dépendances."
   },
   "integrations": {
-    "sub": "Webhooks et jetons pour les scripts et autres services, dans tous les projets du groupe.",
-    "webhooks": "Appelez une URL quand quelque chose se passe dans un projet du groupe.",
-    "access_tokens": "Jetons pour les scripts et intégrations, qui agissent en tant que bot membre de ce groupe.",
-    "deploy_tokens": "Identifiants pour cloner les dépôts du groupe sans compte utilisateur."
+    "about": "Webhooks pour les autres services, dans tous les projets du groupe.",
+    "webhooks": "Appelez une URL quand quelque chose se passe dans un projet du groupe."
   },
   "general": {
     "sub": "Nom, image et emplacement du groupe {{group}}.",

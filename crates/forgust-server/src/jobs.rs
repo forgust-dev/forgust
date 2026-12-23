@@ -582,6 +582,10 @@ impl TaskHandler for Cleanup {
         if !ended.is_empty() {
             tracing::info!(users = ended.len(), "expired memberships removed");
         }
+        // tried again by the next run; the rest goes on
+        if let Err(e) = crate::services::machine_access::warn_expiring(state).await {
+            tracing::warn!(error = %e, "expiring machine access not told");
+        }
         // notifications read a month ago leave the inbox
         forgust_db::notifications::prune(&state.db, 30).await.map_err(|e| e.to_string())?;
         // what AI assistants did a week ago, for tokens that have called nothing since

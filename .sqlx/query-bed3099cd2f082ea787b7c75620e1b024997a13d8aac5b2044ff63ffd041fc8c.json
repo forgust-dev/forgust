@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, username, project_id, namespace_id, scopes, expires_at, revoked, created_at FROM deploy_tokens\n         WHERE token_hash = $1 AND NOT revoked AND (expires_at IS NULL OR expires_at > now())",
+  "query": "SELECT id, name, username, project_id, namespace_id, scopes, expires_at, coalesce(expires_at <= now(), false) AS \"expired!\",\n                  revoked, created_at, last_used_at, token_prefix, previous_expires_at FROM deploy_tokens\n         WHERE (token_hash = $1 OR (previous_token_hash = $1 AND previous_expires_at > now()))\n           AND NOT revoked AND (expires_at IS NULL OR expires_at > now())",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,12 @@
       },
       {
         "ordinal": 7,
+        "name": "expired!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
         "name": "revoked",
         "type_info": "Bool",
         "origin": {
@@ -92,13 +98,46 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "deploy_tokens",
             "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "token_prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "token_prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "previous_expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "previous_expires_at"
           }
         }
       }
@@ -116,9 +155,13 @@
       true,
       false,
       true,
+      null,
       false,
-      false
+      false,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "4420baec7bfcdfb64205ff69d35d5f218c21fca266b8b2174246efcd6a22a359"
+  "hash": "bed3099cd2f082ea787b7c75620e1b024997a13d8aac5b2044ff63ffd041fc8c"
 }
