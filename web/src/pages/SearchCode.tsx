@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "../api/query";
 import { CaseSensitive, FileCode, Regex, X } from "lucide-react";
 import { api, qs, refLink, type S } from "../api/client";
-import { Empty, ErrorBox, Spinner, useDebounced } from "../components/ui";
+import { Empty, ErrorBox, MoreFailed, readError, Spinner, useDebounced } from "../components/ui";
 import { Combobox } from "../components/controls";
+import { unlessLeft } from "../shell/arrive";
 
 const PER_PAGE = 20;
 
@@ -50,7 +51,7 @@ function FilterInput({ value, onChange, placeholder, width }: { value: string; o
   useEffect(() => setText(value), [value]);
   const settled = useDebounced(text.trim(), 300);
   useEffect(() => {
-    if (settled !== value) onChange(settled);
+    if (settled !== value) return unlessLeft(() => onChange(settled));
   }, [settled]);
   return <input type="search" value={text} placeholder={placeholder} aria-label={placeholder} style={{ width }} onChange={(e) => setText(e.target.value)} />;
 }
@@ -90,10 +91,10 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
     // spaced as the page's other tabs: their results start where these do
     <div className="stack" style={{ gap: 14 }}>
       <div className="row wrap code-search-filters">
-        <button type="button" className="btn small" aria-pressed={exact} onClick={() => set("case", exact ? "" : "1")} title={t("code.case_hint")}>
+        <button type="button" className="btn" aria-pressed={exact} onClick={() => set("case", exact ? "" : "1")} title={t("code.case_hint")}>
           <CaseSensitive size={15} /> {t("code.case")}
         </button>
-        <button type="button" className="btn small" aria-pressed={regex} onClick={() => set("regex", regex ? "" : "1")} title={t("code.regex_hint")}>
+        <button type="button" className="btn" aria-pressed={regex} onClick={() => set("regex", regex ? "" : "1")} title={t("code.regex_hint")}>
           <Regex size={14} /> {t("code.regex")}
         </button>
         <FilterInput value={path} onChange={(v) => set("path", v)} placeholder={t("code.path")} width={170} />
@@ -102,7 +103,7 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
           label={t("code.language")}
           value={lang}
           onChange={(v) => set("lang", v)}
-          style={{ width: 170, height: 28 }}
+          style={{ width: 170 }}
           options={[{ value: "", label: t("code.any_language") }, ...(languages.data ?? []).map((l) => ({ value: l.toLowerCase(), label: l }))]}
         />
         {(project || group) && (
@@ -121,7 +122,7 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
       )}
       {r.isLoading ? (
         <Spinner />
-      ) : r.error ? (
+      ) : readError(r) ? (
         <ErrorBox error={r.error} />
       ) : files.length === 0 ? (
         <Empty>{t(partial ? "code.none_so_far" : "code.none", { term: q })}</Empty>
@@ -131,6 +132,7 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
             <FileHit key={`${f.project_id}:${f.path}`} f={f} />
           ))}
           {partial && <p className="small muted">{t("code.partial")}</p>}
+          <MoreFailed q={r} />
           {r.hasNextPage && (
             <div className="pager">
               <button className="btn" disabled={r.isFetchingNextPage} onClick={() => r.fetchNextPage()}>

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { ArrowRight, CalendarDays, GitBranch, GitCommitHorizontal, Lock, ShieldAlert, ShieldCheck, Tag, Timer } from "lucide-react";
 import { api, isFullSha, type S } from "../api/client";
 import { ago, inLocale } from "../words";
@@ -133,6 +133,35 @@ function wanted(el: Element) {
 }
 
 /**
+ * Asks for the tip or the card of what the pointer comes onto, when it is the
+ * pointer that moved: a page that changes under a still one (Back, which leaves
+ * it on the row that was clicked; a list that refreshes) opens nothing by
+ * itself. The browser says `mouseover` for both, and `mousemove` for a move
+ * alone: what the pointer is on waits for it. The wheel counts as a move.
+ */
+function onPointer(ask: (e: Event) => void) {
+  let over: Event | null = null;
+  let wheeled = -Infinity;
+  const moved = () => {
+    if (over) ask(over);
+    over = null;
+  };
+  const arrived = (e: Event) => {
+    over = e;
+    if (performance.now() - wheeled < 400) moved();
+  };
+  const wheel = () => void (wheeled = performance.now());
+  document.addEventListener("mouseover", arrived);
+  document.addEventListener("mousemove", moved);
+  document.addEventListener("wheel", wheel, { passive: true });
+  return () => {
+    document.removeEventListener("mouseover", arrived);
+    document.removeEventListener("mousemove", moved);
+    document.removeEventListener("wheel", wheel);
+  };
+}
+
+/**
  * Plain tooltips: an element's `title` shows in a styled tip instead of the
  * browser's, after a short delay. The title moves to `data-title` (and to
  * `aria-label` when the element has no text of its own, so screen readers
@@ -172,7 +201,7 @@ function useTips() {
       clearTimeout(t.current);
       setTip(null);
     };
-    document.addEventListener("mouseover", enter);
+    const still = onPointer(enter);
     document.addEventListener("mouseout", leave);
     document.addEventListener("focusin", enter);
     document.addEventListener("focusout", leave);
@@ -186,7 +215,7 @@ function useTips() {
     window.addEventListener("popstate", close);
     return () => {
       document.removeEventListener("click", close, true);
-      document.removeEventListener("mouseover", enter);
+      still();
       document.removeEventListener("mouseout", leave);
       document.removeEventListener("focusin", enter);
       document.removeEventListener("focusout", leave);
@@ -247,7 +276,7 @@ export function HoverCards() {
       setCard(null);
     };
     const key = (e: KeyboardEvent) => e.key === "Escape" && close();
-    document.addEventListener("mouseover", enter);
+    const still = onPointer(enter);
     document.addEventListener("mouseout", leave);
     document.addEventListener("focusin", enter);
     document.addEventListener("focusout", leave);
@@ -259,7 +288,7 @@ export function HoverCards() {
     window.addEventListener("popstate", close);
     return () => {
       document.removeEventListener("click", close, true);
-      document.removeEventListener("mouseover", enter);
+      still();
       document.removeEventListener("mouseout", leave);
       document.removeEventListener("focusin", enter);
       document.removeEventListener("focusout", leave);

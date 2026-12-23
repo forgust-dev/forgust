@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api, type S } from "../api/client";

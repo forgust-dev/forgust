@@ -2,11 +2,11 @@ import { useLayoutEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useAhead, useQuery, useQueryClient } from "../../../api/query";
 import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, type S } from "../../../api/client";
 import { ago, moment } from "../../../words";
-import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting } from "../../../components/ui";
+import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting, useDebounced, useListed, Tabs } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { FormActions, FormDialog } from "../../../components/FormDialog";
 import { useCiLive } from "../../../shell/live";
@@ -15,7 +15,7 @@ import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
 import { BrokenCard, brokenBy } from "../broken";
 import type { Ctx } from "../Project";
-import { PipelineTests } from "./Tests";
+import { PipelineTests, testsOf } from "./Tests";
 import { PipeTimeline } from "./Timeline";
 import { Lasted, MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, isActive, sourceWord } from "./Status";
 import { DecideCard } from "../../../components/decide";
@@ -46,6 +46,10 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
           </span>
         )}
       </div>
+      {/* on a phone its state is its icon, as an issue's, and its time one of its facts */}
+      <Link to={to} className="row-icon narrow-only">
+        <StatusIcon status={p.status} />
+      </Link>
       <div className="grow" style={{ minWidth: 0 }}>
         <Link to={to} className="row-title">
           <span className="ellipsis">{p.commit_title || p.sha.slice(0, 8)}</span>
@@ -59,6 +63,11 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
           <Link to={`${ctx.web}/-/commit/${p.sha}`} className="sha">
             {p.sha.slice(0, 8)}
           </Link>
+          {p.duration != null && (
+            <span className="narrow-only">
+              <Lasted of={p} />
+            </span>
+          )}
           {/* two pipelines of one push differ by it */}
           {workflow && p.workflow && <span title={p.workflow_file || undefined}>{p.workflow}</span>}
           <span>{sourceWord(p.source)}</span>
@@ -75,6 +84,15 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
 /** Pipeline states that wait for runners to take their jobs. */
 const WAITING = ["created", "pending", "running", "preparing", "waiting_for_resource"];
 
+/** The CI/CD settings' request: the project's runners, its groups' and the instance's. */
+const runnersOf = (ctx: Ctx) =>
+  queryOptions({
+    queryKey: ["runners", `/projects/${ctx.p.id}/runners`],
+    queryFn: () => api.get<S["RunnerDto"][]>(`/projects/${ctx.p.id}/runners`),
+    enabled: ctx.p.can_admin,
+    retry: false,
+  });
+
 /**
  * The list's emphasized card, for maintainers: pipelines wait and no runner the
  * project may use is online, so nothing will run (a "running" one there only
@@ -82,14 +100,7 @@ const WAITING = ["created", "pending", "running", "preparing", "waiting_for_reso
  */
 function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
   const { t } = useTranslation("ci");
-  // the CI/CD settings' request: the project's runners, its groups' and the instance's
-  const runners = useQuery({
-    queryKey: ["runners", `/projects/${ctx.p.id}/runners`],
-    queryFn: () => api.get<S["RunnerDto"][]>(`/projects/${ctx.p.id}/runners`),
-    enabled: ctx.p.can_admin,
-    retry: false,
-  });
-  const rs = runners.data;
+  const rs = useQuery(runnersOf(ctx)).data;
   if (!rs) return null;
   if (rs.some((r) => r.status === "online")) return null;
   const waiting = list.filter((p) => WAITING.includes(p.status)).length;
@@ -121,6 +132,17 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
   );
 }
 
+/** The states a list of pipelines shows (`?status=`), and the word of each (`filter.<it>`). */
+const STATES = [
+  { value: "", word: "all" },
+  { value: "running", word: "running" },
+  { value: "pending", word: "pending" },
+  { value: "success", word: "passed" },
+  { value: "failed", word: "failed" },
+  { value: "canceled", word: "canceled" },
+  { value: "manual", word: "manual" },
+] as const;
+
 /** The history entry of the window opened from the list itself: closing it goes back to that one. */
 const OVER_LIST = "over-list";
 
@@ -129,17 +151,27 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
   const { t } = useTranslation("ci");
   useCiLive(ctx.p.id);
   const nav = useNavigate();
-  const overList = useLocation().state === OVER_LIST;
-  const [status, setStatus] = useState("");
-  const [gitRef, setRef] = useState("");
+  const { state: from, search: filters } = useLocation();
+  const overList = from === OVER_LIST;
+  // the state is in the address: a reload, Back or a link keeps it
+  const [params, setParams] = useSearchParams();
+  const status = STATES.find((s) => s.value === params.get("status"))?.value ?? "";
+  const setStatus = (v: string) => setParams(v ? { status: v } : {}, { replace: true });
+  const [search, setSearch] = useState("");
+  // a request once typing pauses, not per key
+  const gitRef = useDebounced(search.trim(), 250);
   const q = useQuery({
     queryKey: ["pipelines", ctx.p.id, status, gitRef],
     queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${ctx.p.id}/pipelines${qs({ status, ref: gitRef, per_page: 50 })}`),
+    placeholderData: keepPreviousData,
   });
+  const listed = useListed(q, !!(status || gitRef));
+  useAhead(runnersOf(ctx));
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed(t("pipelines_title"));
   const run = ctx.p.can_push && (
-    <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`} state={OVER_LIST}>
+    // the list behind the window stays filtered
+    <Link className="btn primary" to={`${ctx.web}/-/pipelines/new${filters}`} state={OVER_LIST}>
       <Play size={15} /> {t("run_pipeline")}
     </Link>
   );
@@ -157,19 +189,11 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
           label={t("status_title")}
           value={status}
           onChange={setStatus}
-          options={[
-            { value: "", label: t("filter.all") },
-            { value: "running", label: t("filter.running") },
-            { value: "pending", label: t("filter.pending") },
-            { value: "success", label: t("filter.passed") },
-            { value: "failed", label: t("filter.failed") },
-            { value: "canceled", label: t("filter.canceled") },
-            { value: "manual", label: t("filter.manual") },
-          ]}
+          options={STATES.map(({ value, word }) => ({ value, label: t(`filter.${word}`) }))}
         />
         {/* the search and the button keep together as the row wraps */}
         <div className="toolbar-end">
-          <SearchField value={gitRef} onChange={(v) => setRef(v.trim())} placeholder={t("filter.ref")} />
+          <SearchField value={search} onChange={setSearch} placeholder={t("filter.ref")} />
           {named && run}
         </div>
       </div>
@@ -177,7 +201,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
         {(list) =>
           list.length === 0 ? (
             <Empty>
-              {status || gitRef ? (
+              {listed ? (
                 t("filter.no_match")
               ) : (
                 // how to set it up, for who can: a workflow is pushed, a runner registered in the settings
@@ -413,12 +437,10 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
           <>
             <StatusBadge status={p.status} />
             <span>#{p.iid}</span>
-            <span aria-hidden="true">·</span>
             {/* who and when: what started it, by whom */}
             <span>
               {p.username ? t("header.source_by", { source: sourceWord(p.source), name: p.username }) : sourceWord(p.source)}
             </span>
-            <span aria-hidden="true">·</span>
             <span title={moment(p.created_at)}>{ago(p.created_at)}</span>
           </>
         }
@@ -507,23 +529,24 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
         </div>
       )}
       <BrokenCard web={ctx.web} broken={broken.data} mr={p.merge_request?.state === "opened" ? p.merge_request.iid : undefined} />
-      <nav className="tabs" style={{ marginBottom: 4 }}>
-        <Link to={`${ctx.web}/-/pipelines/${p.iid}`} className={tab === "graph" ? "active" : ""}>
-          {t("header.graph")}
-        </Link>
-        {first ? (
-          <Link to={`${ctx.web}/-/jobs/${first.id}`} className={tab === "jobs" ? "active" : ""}>
-            {t("jobs_title")} <span className="tab-count">{live.length}</span>
-          </Link>
-        ) : (
-          <span className="tab-disabled">{t("jobs_title")}</span>
-        )}
-        {first && (
-          <Link to={`${ctx.web}/-/pipelines/${p.iid}?view=timeline`} className={tab === "timeline" ? "active" : ""}>
-            {t("timeline_title")}
-          </Link>
-        )}
-      </nav>
+      <Tabs
+        className="pipeline-tabs"
+        items={[
+          { to: `${ctx.web}/-/pipelines/${p.iid}`, end: true, on: tab === "graph", label: t("header.graph") },
+          first
+            ? {
+                to: `${ctx.web}/-/jobs/${first.id}`,
+                on: tab === "jobs",
+                label: (
+                  <>
+                    {t("jobs_title")} <span className="tab-count">{live.length}</span>
+                  </>
+                ),
+              }
+            : { label: t("jobs_title") },
+          ...(first ? [{ to: `${ctx.web}/-/pipelines/${p.iid}?view=timeline`, on: tab === "timeline", label: t("timeline_title") }] : []),
+        ]}
+      />
     </div>
   );
 }
@@ -682,6 +705,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const touch = useMedia("(hover: none)");
   const q = usePipeline(ctx, iid);
   const waiting = useWaiting(useQuery(brokenBy(ctx.p.id, iid)));
+  useAhead(testsOf(ctx, iid));
   usePageTitle(t("pipeline_title", { iid }));
   return (
     <Q q={q} hold={waiting}>
@@ -743,7 +767,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 {critical.length > 1 && (
                   <>
                     <span className="grow" />
-                    <button type="button" className="btn small ghost" aria-pressed={showCritical} onClick={() => setShowCritical(!showCritical)}>
+                    <button type="button" className="btn small" aria-pressed={showCritical} onClick={() => setShowCritical(!showCritical)}>
                       <Timer size={13} /> {t("graph.critical")}
                     </button>
                   </>
@@ -752,7 +776,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             )}
             {retried.length > 0 && (
               <div>
-                <button className="btn small ghost" onClick={() => setShowRetried(!showRetried)}>
+                <button className="btn small" onClick={() => setShowRetried(!showRetried)}>
                   {t(showRetried ? "graph.hide_retried" : "graph.show_retried", { count: retried.length })}
                 </button>
                 {showRetried && (

@@ -1,4 +1,5 @@
-import { test, expect, P, ADMIN, SEED, apiCall, at, isMobile, freshProject } from "./fixtures";
+import type { Locator } from "@playwright/test";
+import { test, expect, P, ADMIN, SEED, apiCall, avatarList, at, isMobile, freshProject } from "./fixtures";
 
 test("dashboard → project through the sidebar and breadcrumbs", async ({ page }) => {
   await page.goto("/dashboard/projects");
@@ -66,15 +67,15 @@ test("theme switch cycles and persists", async ({ page }) => {
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? "system");
   if (isMobile(page)) {
     // on a phone the top bar leaves its room to the project's name: the theme is a line of the
-    // avatar's menu, its three choices side by side
+    // avatar's menu, which opens its three choices
     await expect(btn).toBeHidden();
     const choose = async (name: string) => {
+      await (await avatarList(page, /^Theme/)).getByRole("menuitemradio", { name, exact: true }).click();
+      await expect(page.getByRole("menu")).toHaveCount(0);
       await page.locator(".avatar-btn").click();
-      const menu = page.getByRole("menu");
-      await menu.getByRole("menuitemradio", { name, exact: true }).click();
-      await expect(menu.getByRole("menuitemradio", { name, exact: true })).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByRole("menuitem", { name: /^Theme/ })).toContainText(name);
       await page.keyboard.press("Escape");
-      await expect(menu).toHaveCount(0);
+      await expect(page.getByRole("menu")).toHaveCount(0);
     };
     await choose("Dark");
     await expect.poll(theme).toBe("dark");
@@ -122,6 +123,12 @@ test("command palette jumps to projects and files", async ({ page }) => {
   // `t`: file finder in the current project
   await page.keyboard.press("t");
   const dialog = page.getByRole("dialog", { name: "Search" });
+  // less is found as the name is typed: the window keeps its height, its foot stays where it is
+  const height = async () => (await dialog.boundingBox())!.height;
+  const before = await height();
+  await dialog.locator("input").fill("no such file");
+  await expect(dialog.getByRole("option", { name: /\.rs$/ })).toHaveCount(0);
+  expect(await height()).toBeGreaterThanOrEqual(before);
   await dialog.locator("input").fill("cart");
   await expect(dialog.getByRole("option").first()).toContainText("src/cart.rs");
   await page.keyboard.press("Enter");
@@ -186,6 +193,33 @@ test("the user menu works from the keyboard", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(page.locator(".avatar-btn")).toBeFocused();
+});
+
+test("a page opens at its top, even one already loaded; Back finds the list where it was", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "place", { "README.md": "# Place\n" });
+  try {
+    for (let i = 1; i <= 20; i++) await api("post", `/projects/${project.id}/issues`, { title: `Issue number ${i}`, description: "Some words.\n\n".repeat(30) });
+    await page.goto(`${web}/-/issues`);
+    const y = () => page.evaluate(() => Math.round(window.scrollY));
+    // the first one made is the last of the list
+    const issue = page.locator(".issue-row").getByRole("link", { name: "Issue number 1", exact: true });
+    // read once: its data is here, its page takes the list's place in a single frame
+    await issue.click();
+    await expect(page.locator(".mr-title")).toBeVisible();
+    await page.goBack();
+    await issue.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const left = await y();
+    expect(left).toBeGreaterThan(100);
+    await issue.click();
+    await expect(page.locator(".mr-title")).toBeVisible();
+    expect(await y()).toBe(0);
+    await page.goBack();
+    await expect(issue).toBeVisible();
+    await expect.poll(y).toBe(left);
+  } finally {
+    await remove();
+  }
 });
 
 test("tree keyboard navigation and hover prefetch", async ({ page }) => {
@@ -385,6 +419,18 @@ test("search issues and merge requests across projects", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Checkout with discounts" }).locator("mark")).toHaveText("discounts");
   await page.getByRole("radio", { name: "Merged" }).click();
   await expect(page.getByText("No merged merge request matches “discounts”.")).toBeVisible();
+  // a project found is its row of the Projects page: its picture, its address with the word marked, who can see it
+  const project = `${SEED.group}/${SEED.project}`;
+  await page.goto(`/search?q=${SEED.project}&scope=projects`);
+  const row = page.locator(".project-row", { has: page.getByRole("link", { name: project, exact: true }) });
+  await expect(row.locator(".tile")).toBeVisible();
+  await expect(row.locator("mark")).toHaveText(SEED.project);
+  await expect(row.locator(".vis")).toHaveText(/Private|Internal|Public/);
+  // and Ctrl+K draws it so
+  await page.keyboard.press("Control+k");
+  await dialog.locator("input").fill(project);
+  await expect(dialog.getByRole("option", { name: new RegExp(`^${project}, (Private|Internal|Public)$`) }).locator(".tile")).toBeVisible();
+  await page.keyboard.press("Escape");
   // a word in no title: the code, rather than nothing
   await page.getByRole("searchbox", { name: "Search…" }).fill("no-such-title-anywhere");
   await page.getByRole("link", { name: "Search the code" }).click();
@@ -411,6 +457,24 @@ test("tips go with a click, and do not come back when a popover closes", async (
   await expect(page.locator(".inbox")).toHaveCount(0);
   await page.waitForTimeout(600);
   await expect(tip).toHaveCount(0);
+});
+
+test("Back opens no card by itself: it leaves the pointer on the row that was clicked", async ({ page }) => {
+  test.skip(isMobile(page), "hover needs a pointer");
+  await page.goto(`${P}/-/merge_requests`);
+  const row = page.getByRole("link", { name: "Checkout with discounts" });
+  const card = page.locator(".hover-card");
+  await row.hover();
+  await expect(card).toContainText("Checkout with discounts");
+  await row.click();
+  await expect(page.locator(".mr-title")).toHaveText("Checkout with discounts");
+  await page.goBack();
+  await expect(row).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(card).toHaveCount(0);
+  // the pointer moves, on the same row: its card comes
+  await row.hover({ position: { x: 6, y: 6 } });
+  await expect(card).toContainText("Checkout with discounts");
 });
 
 test("a window's tips are over it, and go with it", async ({ page }) => {
@@ -446,6 +510,16 @@ test("every page names its tab, what it shows first", async ({ page }) => {
   // what is not there says so, though its page named itself first
   await page.goto(`${P}/-/pipelines/999999`);
   await expect(page).toHaveTitle(`Not found · ${P.slice(1)} · Forgust`);
+  // and leads back to the project, then Home
+  const lost = page.locator(".lost");
+  await expect(lost.getByRole("link")).toHaveText([/^Back to /, "Home"]);
+  await expect(lost.getByRole("link").first()).toHaveAttribute("href", P);
+  // a group's address too; where there is neither, Home alone
+  await page.goto(`${P.slice(0, P.lastIndexOf("/"))}/-/no-such-page`);
+  await expect(lost.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(lost.getByRole("link")).toHaveCount(2);
+  await page.goto("/no-one/nothing");
+  await expect(lost.getByRole("link")).toHaveText(["Back to Home"]);
   // outside a project: the page, then the site
   await page.goto("/new/project");
   await expect(page).toHaveTitle("New project · Forgust");
@@ -554,5 +628,29 @@ test("adding a member or sharing with a group suggests as you type, and keeps th
     await api("delete", `/groups/${team.id}`);
     await api("delete", `/groups/${group.id}`);
     await remove();
+  }
+});
+
+test("in a small window the names stay whole, a list's button within its list, and the crumbs end on the page", async ({ page }) => {
+  test.skip(isMobile(page), "between a phone and a wide screen, the menu open");
+  for (const width of [920, 1024, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    const whole = async (text: Locator, what: string) => {
+      await expect(text).toBeVisible();
+      expect(await text.evaluate((e) => e.scrollWidth - e.clientWidth), `${what} at ${width} px`).toBeLessThanOrEqual(1);
+    };
+    // the default branch, whatever its marks
+    await page.goto(`${P}/-/branches`);
+    await whole(page.locator(".ref-default .ref-name"), "the branch's name");
+    // the filters give way before the button does
+    await page.goto(`${P}/-/merge_requests`);
+    const list = (await page.locator(".list.rows").first().boundingBox())!;
+    const add = (await page.locator(".list-toolbar").getByRole("link", { name: "New merge request" }).boundingBox())!;
+    expect(add.x + add.width, `New merge request at ${width} px`).toBeLessThanOrEqual(list.x + list.width + 1);
+    // where one is, whole; its first column no narrower than on a phone
+    await page.goto(`${P}/-/merge_requests/1`);
+    await whole(page.locator(".breadcrumbs .current"), "the last crumb");
+    const main = (await page.locator(".mr-main").boundingBox())!;
+    expect(main.width, `the merge request's column at ${width} px`).toBeGreaterThan(358);
   }
 });

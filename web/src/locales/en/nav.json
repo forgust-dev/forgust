@@ -156,6 +156,11 @@
     "tip": "Forgust {{version}} is available",
     "notes": "View release notes"
   },
+  "missed": {
+    "title": "This page could not be refreshed",
+    "text": "What you just did may not show yet. Forgust keeps trying.",
+    "again": "Try again"
+  },
   "inbox": {
     "title": "Notifications",
     "unread_count_one": "Notifications: {{count}} unread",

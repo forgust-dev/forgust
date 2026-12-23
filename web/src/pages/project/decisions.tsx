@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../../api/query";
 import { Clock3, GitCommitHorizontal, Package, Play, RotateCcw, ShieldAlert, XCircle, type LucideIcon } from "lucide-react";
 import { api, enc, qs, type S } from "../../api/client";
 import { ago } from "../../words";
@@ -272,7 +272,7 @@ export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefi
  */
 export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefined): Asked {
   const { t } = useTranslation("mergeRequests");
-  const tags = useTags(ctx, ctx.p.can_push);
+  const tags = useTags(ctx, { enabled: ctx.p.can_push });
   const ref = ctx.p.default_branch ?? "main";
   const released = latest ? (tags.data?.find((x) => x.name === latest.tag_name)?.commit?.committed_at ?? 0) : 0;
   // the tags made since the latest release that have none, the newest first

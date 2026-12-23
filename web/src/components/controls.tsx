@@ -1,6 +1,6 @@
 // Form controls on Base UI primitives (keyboard, focus and ARIA handled there),
 // styled by `styles.css` (`.select`, `.switch`, `.segmented`, `.choices`, `.dropdown`).
-import { createContext, useContext, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Autocomplete as BAutocomplete } from "@base-ui/react/autocomplete";
 import { Combobox as BCombobox } from "@base-ui/react/combobox";
@@ -270,18 +270,51 @@ export function Switch({ checked, onChange, children, disabled }: { checked: boo
   );
 }
 
+/** The chosen segment's place and width, in pixels, where the segments are not one width: the room
+ *  is short, and a word longer than its share of it (Fast-forward) keeps its own (styles.css). */
+function useUneven(at: number, count: number) {
+  const box = useRef<HTMLDivElement>(null);
+  const [own, setOwn] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const cells = Array.from(el.querySelectorAll<HTMLElement>(".segment"));
+    const measure = () => {
+      const on = cells[at];
+      const even = cells.every((c) => Math.abs(c.offsetWidth - cells[0].offsetWidth) < 2);
+      // from the pill's own start, the control's padding
+      const next = on && !even ? { x: on.offsetLeft - cells[0].offsetLeft, w: on.offsetWidth } : null;
+      setOwn((was) => (was?.x === next?.x && was?.w === next?.w ? was : next));
+    };
+    measure();
+    // its room changes, or its font comes
+    const sizes = new ResizeObserver(measure);
+    cells.forEach((c) => sizes.observe(c));
+    return () => sizes.disconnect();
+  }, [at, count]);
+  return { box, own };
+}
+
 /** One choice among a few, shown side by side: radios (one is always chosen). */
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: (Option & { value: T })[]; label: string }) {
   const at = options.findIndex((o) => o.value === value);
+  const { box, own } = useUneven(at, options.length);
+  // the pill slides from a choice to the next, not to its place as the page comes
+  const [chose, setChose] = useState(false);
   return (
     <RadioGroup
+      ref={box}
       className="segmented"
       aria-label={label}
       value={value}
-      onValueChange={(v) => onChange(v as T)}
+      onValueChange={(v) => {
+        setChose(true);
+        onChange(v as T);
+      }}
       // where the pill of the chosen segment stands; it slides to the next one (styles.css)
-      style={{ "--n": options.length, "--at": Math.max(at, 0) } as CSSProperties}
+      style={{ "--n": options.length, "--at": Math.max(at, 0), ...(own && { "--x": `${own.x}px`, "--w": `${own.w}px` }) } as CSSProperties}
       data-none={at < 0 ? "" : undefined}
+      data-uneven={own ? (chose ? "slides" : "") : undefined}
     >
       {options.map((o) => (
         <Radio.Root key={o.value} value={o.value} className="segment" disabled={o.disabled} title={typeof o.hint === "string" ? o.hint : undefined}>
@@ -296,11 +329,13 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
   );
 }
 
-/** Radio cards: a few options, each with a line of detail under its name. Enter sends their form, as on any field. */
-export function Choices<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: (Option & { value: T })[]; label: string }) {
+/** Radio cards: a few options, each with a line of detail under its name, and the icon of what it is about
+ *  when they are about several things (`pairs`: two to a row, those about the same thing side by side).
+ *  Enter sends their form, as on any field. */
+export function Choices<T extends string>({ value, onChange, options, label, pairs }: { value: T; onChange: (v: T) => void; options: (Option & { value: T; icon?: ReactNode })[]; label: string; pairs?: boolean }) {
   return (
     <RadioGroup
-      className="choices"
+      className={`choices${pairs ? " pairs" : ""}`}
       aria-label={label}
       value={value}
       onValueChange={(v) => onChange(v as T)}
@@ -310,6 +345,7 @@ export function Choices<T extends string>({ value, onChange, options, label }: {
     >
       {options.map((o) => (
         <Radio.Root key={o.value} value={o.value} className="choice" disabled={o.disabled}>
+          {o.icon}
           <span className="choice-label">{o.label}</span>
           {o.hint && <span className="choice-hint">{o.hint}</span>}
         </Radio.Root>

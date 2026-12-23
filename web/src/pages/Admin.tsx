@@ -2,14 +2,13 @@ import { AuditEvents } from "../components/AuditEvents";
 import { useState, type FormEvent } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "../api/query";
 import { api, ApiError, enc, qs, type S } from "../api/client";
 import { ago, moment } from "../words";
 import { useLocalSignIn, useProviders } from "../prefetch";
 import { useSession } from "../session";
-import { AS_TYPED, Avatar, Badge, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, StateBadge } from "../components/ui";
+import { AS_TYPED, Avatar, Badge, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, StateBadge, Empty } from "../components/ui";
 import { adminPage, adminTitle } from "./adminPages";
-import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { Menu, type MenuItem } from "../components/controls";
 import { MoreHorizontal, Ban, Plus, ShieldCheck } from "lucide-react";
@@ -24,12 +23,10 @@ import { SecretStorageAdmin } from "./AdminSecretStorage";
 import { RunnerPage } from "./RunnerPage";
 
 export function Admin() {
-  const { t } = useTranslation("nav");
+  useTranslation("nav"); // adminTitle, again as the language changes
   const { user } = useSession();
   const loc = useLocation();
-  useTopOnSwitch(loc.pathname);
-  const area = t("menu.admin_area");
-  usePageTitle(!user?.is_admin ? null : adminPage(loc.pathname) ? `${adminTitle(loc.pathname)} · ${area}` : area);
+  usePageTitle(user?.is_admin ? adminTitle(loc.pathname) : null);
   if (!user?.is_admin) return <NotFound />;
   // a runner opened from the list: its own page, with its own head, in the area's frame
   if (/^\/admin\/runners\/\d+$/.test(loc.pathname))
@@ -73,6 +70,7 @@ function Users() {
   const list = useQuery({
     queryKey: ["admin-users", term, filter],
     queryFn: () => api.get<S["AdminUser"][]>(`/admin/users${qs({ search: term, filter, per_page: 100 })}`),
+    placeholderData: keepPreviousData,
   });
   const toast = useToast();
   const confirm = useConfirm();
@@ -196,15 +194,17 @@ function Users() {
       </FormDialog>
       <div className="list-toolbar">
         <FilterTabs label={t("common:activity.show")} value={filter} onChange={setFilter} options={USER_FILTERS.map((value) => ({ value, label: t(`users.filter.${value}`) }))} />
-        <SearchField value={search} onChange={setSearch} placeholder={t("users.search")} />
-        <button type="button" className="btn primary" onClick={() => setAdding(true)}>
-          <Plus size={15} /> {t("users.add_title")}
-        </button>
+        <div className="toolbar-end">
+          <SearchField value={search} onChange={setSearch} placeholder={t("users.search")} />
+          <button type="button" className="btn primary" onClick={() => setAdding(true)}>
+            <Plus size={14} /> {t("users.add_title")}
+          </button>
+        </div>
       </div>
       <Q q={list}>
         {(users) =>
           users.length === 0 ? (
-            <p className="muted small">{t("common:people.nobody")}</p>
+            <Empty>{t("common:people.nobody")}</Empty>
           ) : (
             <div className="list">
               {users.map((u) => {

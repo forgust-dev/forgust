@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "../../api/query";
 import { Link, useLocation } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -580,7 +580,7 @@ export function ActivityCard({
   const bots = listed(c.bots.map((b) => botName(b.name)));
   return (
     <section className="side-card activity-card" aria-label={t("activity.title")}>
-      <div className="activity-head">
+      <div className="activity-card-head">
         <h2>{t("activity.title")}</h2>
         <Link className="small activity-more" to={`${web}/-/analytics`}>
           {t("activity.analytics")} <ArrowRight size={13} aria-hidden />
@@ -647,7 +647,7 @@ function ActivityPeople({ c, bots }: { c: S["Contributors"]; bots: string }) {
         })}
       </span>
       {others > 0 && (
-        <span className="avatars-more" title={t("activity.others", { count: others })}>
+        <span className="more-count" title={t("activity.others", { count: others })}>
           +{others}
         </span>
       )}

@@ -579,8 +579,6 @@
     "changed_one": "{{count}} fichier modifié",
     "changed_many": "{{count}} de fichiers modifiés",
     "changed_other": "{{count}} fichiers modifiés",
-    "keys": "<k>[</k> <k>]</k> fichiers",
-    "keys_review": "· <k>n</k> <k>p</k> discussions · <k>j</k> <k>k</k> lignes · <k>c</k> commenter",
     "expand_every": "Déplier tous les fichiers",
     "collapse_every": "Replier tous les fichiers",
     "expand_all": "Tout déplier",

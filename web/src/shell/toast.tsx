@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { Bell, CheckCircle2, CircleAlert, Info, X } from "lucide-react";
@@ -11,8 +11,9 @@ type Open = { to: string; onOpen?: () => void };
 export type Done = { detail?: string; undo?: () => void };
 type Toast = { id: number; kind: "ok" | "error" | "notice"; text: string; open?: Open; leaving?: boolean } & Done;
 
-/** Something to read and act on, which stays until dismissed or withdrawn (one per `key`). */
-export type Announcement = { key: string; title: string; text: string; action?: { label: string; href: string }; onDismiss?: () => void };
+/** Something to read and act on (a link, or what its button does), which stays until dismissed or
+ *  withdrawn (one per `key`); `warn`: something is wrong. */
+export type Announcement = { key: string; warn?: boolean; title: string; text: string; action?: { label: string } & ({ href: string } | { run: () => void; busy: boolean }); onDismiss?: () => void };
 
 const Ctx = createContext<{
   ok: (t: string, more?: Done) => void;
@@ -29,11 +30,55 @@ const Ctx = createContext<{
 });
 
 let seq = 0;
+/** The pile's movement, when it makes room or closes up, and how long it takes. */
+const GLIDE = "glide";
+const GLIDE_MS = 250;
 /** How long one takes to leave (`.toast.leaving`, styles.css): it stays that long on its way out. */
 const LEAVE_MS = 200;
+/** How many show at once: one more, and the oldest leaves. */
+const MOST = 4;
 /** How long one stays: a done line; one with more to read, or to undo; an error or a notice; and
  *  once the pointer that held it left. */
 const STAY_MS = { done: 3500, read: 6000, other: 7000, after: 2500 };
+
+/**
+ * The pile moves as one. When a toast comes or goes, the others glide from where they are seen to
+ * their new place, in one movement with it (FLIP: only their transform). One that leaves makes room
+ * at once and fades where it was. Who asked for less motion sees fades alone.
+ */
+function usePile() {
+  const box = useRef<HTMLDivElement>(null);
+  // how far above the pile's foot each one stands, as laid out at the last change
+  const stood = useRef(new Map<HTMLElement, number>());
+  useLayoutEffect(() => {
+    const pile = box.current;
+    if (!pile) return;
+    const easing = getComputedStyle(pile).getPropertyValue("--ease-out").trim() || "ease-out";
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const now = new Map<HTMLElement, number>();
+    for (const el of Array.from(pile.children) as HTMLElement[]) {
+      const was = stood.current.get(el);
+      // partway through a glide, it is seen this much lower than its place
+      const lower = new DOMMatrix(getComputedStyle(el).transform).m42;
+      if (el.classList.contains("leaving")) {
+        if (was === undefined) continue;
+        el.style.bottom = `${was - lower}px`;
+        el.getAnimations().forEach((a) => a.id === GLIDE && a.cancel());
+        continue;
+      }
+      el.style.bottom = "";
+      const at = pile.offsetHeight - el.offsetTop - el.offsetHeight;
+      now.set(el, at);
+      if (was === undefined) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: GLIDE_MS, easing });
+      if (still || was === at) continue;
+      const from = was === undefined ? el.offsetHeight : at - was + lower;
+      el.getAnimations().forEach((a) => a.id === GLIDE && a.cancel());
+      el.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], { id: GLIDE, duration: GLIDE_MS, easing });
+    }
+    stood.current = now;
+  });
+  return box;
+}
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const { t: tr } = useTranslation();
@@ -43,13 +88,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   // apart from the toasts, which go by themselves: these stay until dismissed,
   // or withdrawn by what announced them once it no longer holds
   const [announcements, setAnnouncements] = useState<(Announcement & { leaving?: boolean })[]>([]);
-  // out through the edge it came in by, then out of the list
+  const pile = usePile();
   const dismiss = useCallback((id: number) => {
     window.clearTimeout(timers.current.get(id));
     timers.current.delete(id);
     setToasts((t) => t.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), LEAVE_MS);
   }, []);
+  // those that leave are out of the list once they have faded
+  useEffect(() => {
+    if (![...toasts, ...announcements].some((t) => t.leaving)) return;
+    const t = setTimeout(() => {
+      setToasts((all) => all.filter((x) => !x.leaving));
+      setAnnouncements((all) => all.filter((x) => !x.leaving));
+    }, LEAVE_MS);
+    return () => clearTimeout(t);
+  }, [toasts, announcements]);
   const leaveIn = useCallback(
     (id: number, ms: number) => {
       window.clearTimeout(timers.current.get(id));
@@ -60,7 +113,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback(
     (kind: Toast["kind"], text: string, open?: Open, more: Done = {}) => {
       const id = ++seq;
-      setToasts((t) => [...t.slice(-3), { id, kind, text, open, ...more }]);
+      setToasts((all) => {
+        const oldest = all.filter((x) => !x.leaving).slice(0, 1 - MOST);
+        return [...all.map((x) => (oldest.includes(x) ? { ...x, leaving: true } : x)), { id, kind, text, open, ...more }];
+      });
       leaveIn(id, kind !== "ok" ? STAY_MS.other : more.detail || more.undo ? STAY_MS.read : STAY_MS.done);
     },
     [leaveIn],
@@ -72,16 +128,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const announce = useCallback(
     (a: Announcement) =>
       setAnnouncements((all) => {
-        const here = all.find((x) => x.key === a.key);
-        if (!here) return [...all, a];
-        // one per key; announced again on its way out, it stays
-        return here.leaving ? all.map((x) => (x === here ? { ...x, leaving: false } : x)) : all;
+        // one per key: announced again, it says what it says now, and stays if it was on its way out
+        return all.some((x) => x.key === a.key) ? all.map((x) => (x.key === a.key ? a : x)) : [...all, a];
       }),
     [],
   );
   const withdraw = useCallback((key: string) => {
     setAnnouncements((all) => all.map((x) => (x.key === key ? { ...x, leaving: true } : x)));
-    setTimeout(() => setAnnouncements((all) => all.filter((x) => !(x.key === key && x.leaving))), LEAVE_MS);
   }, []);
   // the same for as long as the page lives: a toast shown does not render again what can show one
   const value = useMemo(() => ({ ok, error, notice, announce, withdraw }), [ok, error, notice, announce, withdraw]);
@@ -89,18 +142,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={value}>
       {children}
       {createPortal(
-        <div className="toasts" role="status" aria-live="polite">
+        <div className="toasts" ref={pile} role="status" aria-live="polite">
           {announcements.map((a) => (
-            <div key={a.key} className={`toast info${a.leaving ? " leaving" : ""}`}>
-              <Info size={16} />
+            <div key={a.key} className={`toast info${a.warn ? " warn" : ""}${a.leaving ? " leaving" : ""}`}>
+              {a.warn ? <CircleAlert size={16} /> : <Info size={16} />}
               <div className="grow toast-body">
                 <strong>{a.title}</strong>
                 <span>{a.text}</span>
-                {a.action && (
-                  <a className="btn small" href={a.action.href} target="_blank" rel="noreferrer">
-                    {a.action.label}
-                  </a>
-                )}
+                {a.action &&
+                  ("href" in a.action ? (
+                    <a className="btn small" href={a.action.href} target="_blank" rel="noreferrer">
+                      {a.action.label}
+                    </a>
+                  ) : (
+                    <button className="btn small" disabled={a.action.busy} aria-busy={a.action.busy} onClick={a.action.run}>
+                      {a.action.label}
+                    </button>
+                  ))}
               </div>
               <button
                 className="icon-btn"

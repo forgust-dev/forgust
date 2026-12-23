@@ -325,6 +325,7 @@
     "no_jobs": "Aucun job pour l’instant.",
     "older": "Jobs plus anciens",
     "now": "En ce moment : <step/>, <time/>",
+    "took": "a duré <time/>",
     "shows_upgraded": "Ses processeurs, sa mémoire et ses disques s’afficheront une fois son runner mis à jour.",
     "shows_connected": "Ses processeurs, sa mémoire et ses disques s’afficheront une fois son runner connecté.",
     "processors": "Processeurs",
@@ -566,9 +567,9 @@
     "stops": "Arrête",
     "deploys_to": "Déploie vers",
     "newer": "Une tentative plus récente existe",
-    "failed": "Échec : {{reason}}",
-    "failed_allowed": "Échec (toléré) : {{reason}}",
-    "exit_code": "{{failed}} (code de sortie {{code}})",
+    "with_code": "{{reason}} (code de sortie {{code}})",
+    "allowed": "{{why}}, échec toléré",
+    "facts": "Runner, image et durées",
     "delayed": "Ce job est différé : il démarre le {{date}} ({{when}}).",
     "resource_group": "En attente de la fin d’un autre job de son groupe de ressources.",
     "artifacts_one": "{{count}} artefact",
@@ -578,10 +579,13 @@
   },
   "log": {
     "timestamps": "Horodatage",
+    "wrap": "Retour à la ligne",
+    "wrap_hint": "Retour à la ligne automatique",
     "follow": "Suivre",
     "loading": "Chargement du journal…",
     "waiting": "En attente du runner…",
-    "none": "Ce job n’a pas de journal."
+    "none": "Ce job n’a pas de journal.",
+    "cut": "Le journal n’a pas pu être lu jusqu’au bout. Rechargez la page pour réessayer."
   },
   "pins": {
     "functions": "Fonctions",

@@ -1,10 +1,12 @@
 //! Server-side syntax highlighting and Markdown (architecture: Frontend). Results
 //! are cached by blob ID, so the browser never ships grammars.
 
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
 
 use ammonia::UrlRelative;
-use syntect::highlighting::{FontStyle, Theme, ThemeSet};
+use syntect::highlighting::{Color, FontStyle, Theme, ThemeSet};
 use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
 use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
 
@@ -81,20 +83,106 @@ fn upright(mut theme: Theme) -> Theme {
     theme
 }
 
+/// A color scheme's code: its theme, and what is behind the code there, as `web/src/styles.css` has it (a test compares).
+struct Scheme {
+    name: &'static str,
+    theme: &'static str,
+    /// A file, and a block of code in a text (`--bg`, `--bg-subtle`).
+    page: [Color; 2],
+    /// The lines a diff adds and removes (`--add-bg`, `--del-bg`).
+    tinted: [Color; 2],
+}
+
+const fn rgb(hex: u32) -> Color {
+    Color { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a: 0xff }
+}
+
+const LIGHT: Scheme =
+    Scheme { name: "light", theme: "InspiredGitHub", page: [rgb(0xffffff), rgb(0xfbf9f6)], tinted: [rgb(0xe9f7ef), rgb(0xfdeef0)] };
+const DARK: Scheme =
+    Scheme { name: "dark", theme: "base16-ocean.dark", page: [rgb(0x0d0e12), rgb(0x17191f)], tinted: [rgb(0x17301f), rgb(0x3a1c22)] };
+
+/// How bright a color is (WCAG's relative luminance).
+fn luminance(c: Color) -> f64 {
+    let part = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+}
+
+/// How far apart two colors are to the eye (WCAG's contrast), from 1 to 21.
+fn contrast(a: Color, b: Color) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `color`, no closer to what is behind it than small text can be to be read (WCAG AA, 4.5): the same hue, as
+/// little darker as it takes, or lighter where what is behind it is the darker one.
+fn legible(color: Color, behind: &[Color]) -> Color {
+    let end = if behind.iter().all(|b| luminance(color) < luminance(*b)) { 0.0 } else { 255.0 };
+    let toward = |share: f64| {
+        let part = |v: u8| (f64::from(v) + (end - f64::from(v)) * share).round() as u8;
+        Color { r: part(color.r), g: part(color.g), b: part(color.b), a: color.a }
+    };
+    (0..=50).map(|step| toward(f64::from(step) / 50.0)).find(|c| behind.iter().all(|b| contrast(*c, *b) >= 4.5)).unwrap_or(color)
+}
+
+/// A theme's stylesheet, and the colors it uses: each is a variable named after it (`--hl-dark-65737e`), which says
+/// another one where something else is behind the code ([`colors_on`]). A rule with a background of its own is read
+/// against that one, and says its color itself.
+fn theme_css(mut theme: Theme, scheme: &Scheme) -> (String, BTreeSet<u32>) {
+    for style in theme.scopes.iter_mut().map(|item| &mut item.style) {
+        if let (Some(color), Some(own)) = (style.foreground, style.background) {
+            style.foreground = Some(legible(color, &[own]));
+        }
+    }
+    let css = css_for_theme_with_class_style(&upright(theme), CLASS_STYLE).unwrap_or_default();
+    let (mut out, mut colors) = (String::with_capacity(css.len() * 2), BTreeSet::new());
+    for rule in css.split_inclusive('}') {
+        let own = rule.contains("background-color:");
+        for line in rule.split_inclusive('\n') {
+            let color = line.trim().strip_prefix("color: #").and_then(|c| u32::from_str_radix(c.trim_end_matches(';'), 16).ok());
+            match color.filter(|_| !own) {
+                Some(color) => {
+                    colors.insert(color);
+                    let _ = writeln!(out, " color: var(--hl-{}-{color:06x});", scheme.name);
+                }
+                None => out.push_str(line),
+            }
+        }
+    }
+    (out, colors)
+}
+
+/// What a scheme's colors are, over what is behind the code.
+fn colors_on(scheme: &Scheme, colors: &BTreeSet<u32>, behind: &[Color]) -> String {
+    colors.iter().fold(String::new(), |mut out, color| {
+        let c = legible(rgb(*color), behind);
+        let _ = writeln!(out, " --hl-{}-{color:06x}: #{:02x}{:02x}{:02x};", scheme.name, c.r, c.g, c.b);
+        out
+    })
+}
+
 impl Highlighter {
     pub fn new() -> Self {
         let syntaxes = SyntaxSet::load_defaults_newlines();
         let mut themes = ThemeSet::load_defaults().themes;
-        let mut css_of =
-            |name| themes.remove(name).and_then(|t| css_for_theme_with_class_style(&upright(t), CLASS_STYLE).ok()).unwrap_or_default();
-        let light = css_of("InspiredGitHub");
-        let dark = css_of("base16-ocean.dark");
+        let (mut page, mut tinted) = (String::new(), String::new());
+        let mut css_of = |scheme: &Scheme| {
+            let (css, colors) = themes.remove(scheme.theme).map(|t| theme_css(t, scheme)).unwrap_or_default();
+            page.push_str(&colors_on(scheme, &colors, &scheme.page));
+            tinted.push_str(&colors_on(scheme, &colors, &scheme.tinted));
+            css
+        };
+        let light = css_of(&LIGHT);
+        let dark = css_of(&DARK);
         // Each theme applies only in its color scheme: the one the user
         // picked, or the system's. Scoping every selector (not only the first
         // of a list) keeps a more specific rule of one theme from winning in
         // the other, e.g. near-black JSON keys on a dark background.
         let css = format!(
-            "/* light (chosen) */\n{}\n@media (prefers-color-scheme: light) {{\n{}\n}}\n/* dark (chosen) */\n{}\n@media (prefers-color-scheme: dark) {{\n{}\n}}\n",
+            "/* light (chosen) */\n{}\n@media (prefers-color-scheme: light) {{\n{}\n}}\n/* dark (chosen) */\n{}\n@media (prefers-color-scheme: dark) {{\n{}\n}}\n/* their colors, over a page, then over the lines a diff adds or removes */\n:root {{\n{page}}}\n:root .diff-line.add,\n:root .diff-line.del,\n:root .diff-line .half.add,\n:root .diff-line .half.del {{\n{tinted}}}\n",
             scope_css(&light, ":root[data-theme=light]"),
             scope_css(&light, ":root:not([data-theme=dark])"),
             scope_css(&dark, ":root[data-theme=dark]"),
@@ -1265,6 +1353,47 @@ mod css_tests {
             for sel in selectors.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                 assert!(sel.starts_with(":root"), "unscoped selector: {sel}");
             }
+        }
+    }
+
+    /// The code can be read wherever it shows, and the editor's colors are the same ones.
+    #[test]
+    fn every_color_is_legible_on_what_is_behind_it() {
+        use super::{Color, DARK, LIGHT, contrast, rgb};
+        let styles = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/src/styles.css")).unwrap();
+        let hex = |v: &str| u32::from_str_radix(v.trim().trim_end_matches(';'), 16).ok().map(rgb);
+        // what is behind the code is what the site has: light first, then dark, by the system and chosen
+        let token = |name: &str| styles.lines().filter_map(|l| hex(l.trim().strip_prefix(&format!("{name}: #"))?)).collect::<Vec<_>>();
+        for (names, light, dark) in
+            [(["--bg", "--bg-subtle"], LIGHT.page, DARK.page), (["--add-bg", "--del-bg"], LIGHT.tinted, DARK.tinted)]
+        {
+            for (i, name) in names.into_iter().enumerate() {
+                assert_eq!(token(name), [light[i], dark[i], dark[i]], "{name}");
+            }
+        }
+        let css = super::Highlighter::new().css().to_string();
+        let (page, tinted) = css.rsplit_once(":root .diff-line.add,").unwrap();
+        let colors = |css: &str, scheme: &str| -> Vec<Color> {
+            css.lines().filter_map(|l| hex(l.trim().strip_prefix(&format!("--hl-{scheme}-"))?.split_once(": #")?.1)).collect()
+        };
+        for scheme in [&LIGHT, &DARK] {
+            for (css, behind) in [(page, scheme.page), (tinted, scheme.tinted)] {
+                let colors = colors(css, scheme.name);
+                assert!(colors.len() > 10, "{}: {}", scheme.name, colors.len());
+                for c in colors {
+                    assert!(behind.iter().all(|b| contrast(c, *b) >= 4.5), "{}: {c:?} on {behind:?}", scheme.name);
+                }
+            }
+        }
+        let editor: Vec<(&str, &str)> = styles
+            .split(".code-editor .tok-")
+            .skip(1)
+            .filter_map(|rule| rule.split_once("light-dark(#")?.1.split_once(')')?.0.split_once(", #"))
+            .collect();
+        assert_eq!(editor.len(), 9, "{editor:?}");
+        for (light, dark) in editor {
+            assert!(colors(page, "light").contains(&hex(light).unwrap()), "#{light} is none of the light theme's");
+            assert!(colors(page, "dark").contains(&hex(dark).unwrap()), "#{dark} is none of the dark theme's");
         }
     }
 

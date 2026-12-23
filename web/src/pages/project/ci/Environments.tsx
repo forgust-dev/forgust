@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../../../api/query";
 import { ArrowRight, CalendarDays, ChevronDown, ChevronRight, Clock3, ExternalLink, Folder, GitBranch, Layers, Rocket, Server, ShieldCheck, Square, Tag, Timer, CircleCheck, Radio, type LucideIcon } from "lucide-react";
 import { api, refLink, type S } from "../../../api/client";
 import { ago, moment, until } from "../../../words";
@@ -172,9 +172,13 @@ function EnvRow({ ctx, e, short, onStop }: { ctx: Ctx; e: S["EnvironmentRow"]; s
               <span>
                 #{d.iid} {statusWord(d.status).toLowerCase()}
               </span>
-              <span>
-                {d.ref} @{d.sha.slice(0, 8)}
-              </span>
+              <Link className="ref-chip small" to={refLink(ctx.web, "tree", d.ref)}>
+                {d.tag ? <Tag size={11} /> : <GitBranch size={11} />}
+                {d.ref}
+              </Link>
+              <Link className="sha" to={`${ctx.web}/-/commit/${d.sha}`}>
+                {d.sha.slice(0, 8)}
+              </Link>
               {d.username && <span>{t("by", { name: d.username })}</span>}
               {/* when it went live, as its page and the Overview say */}
               <span title={moment(d.finished_at ?? d.created_at)}>{ago(d.finished_at ?? d.created_at)}</span>
@@ -246,12 +250,7 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
             <StateBadge tone={state.tone} icon={state.icon} className="mr-state">
               {STATE[e.state] ? t(STATE[e.state].label) : e.state}
             </StateBadge>
-            {e.tier !== e.name && (
-              <>
-                <span>{tier}</span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
+            {e.tier !== e.name && <span>{tier}</span>}
             <span>{t("created", { when: ago(e.created_at) })}</span>
           </>
         }

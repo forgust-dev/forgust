@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type ComponentType, type
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "../../api/query";
 import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
 import { api, type S } from "../../api/client";
 import { ago, moment, size } from "../../words";
@@ -21,7 +21,6 @@ import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
 import { movedTo, settingsPage, settingsTitle, SETTINGS_SECTIONS, type SettingsSlug } from "./settingsPages";
-import { useTopOnSwitch } from "../../shell/scroll";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "./ciSettings";
@@ -56,7 +55,6 @@ const PAGES: Record<SettingsSlug, ComponentType<{ ctx: Ctx }>> = {
 
 /** A settings page of a project: `settings` (general) or `settings/<page>`. */
 export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
-  useTopOnSwitch(page);
   useHashSection();
   const { hash } = useLocation();
   // an old link to a section that moved: follow it
@@ -461,7 +459,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
       nav("/");
     }, t("danger.deleted"))();
   };
-  const branches = useBranches(ctx);
+  const branches = useBranches(ctx, { later: true });
   const { run, msg, error } = useFormRun(() => qc.invalidateQueries({ queryKey: ["project", p.id] }));
 
   // archived, the settings are read-only: its Owner (the only one who sees this
@@ -1484,7 +1482,7 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
             </label>
           </div>
         ) : (
-          <label className="check top">
+          <label className="check">
             <input type="checkbox" checked={form.only_protected} onChange={(e) => setForm({ ...form, only_protected: e.target.checked })} />
             <span>
               {t("mirrors.only_protected")} <span className="faint small">· {t("mirrors.nothing_deleted")}</span>

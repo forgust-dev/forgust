@@ -1,4 +1,6 @@
 :root {
+  /* lucide's cross, drawn where no component can be */
+  --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E");
   /* controls of one size line up: buttons, fields and menus (taller on touch screens, below) */
   --control-h: 30px;
   --control-h-sm: 26px;
@@ -123,7 +125,7 @@
     /* a 3D model without colors of its own (ModelView.tsx) */
     --model: #8b95a5;
     --model-edge: #1f242c;
-    --text-faint: #767e8c;
+    --text-faint: #868e9c;
     --accent: #ff6500;
     --accent-soft: #391e0f;
     --accent-text: #0d0e12;
@@ -206,7 +208,7 @@
   /* a 3D model without colors of its own (ModelView.tsx) */
   --model: #8b95a5;
   --model-edge: #1f242c;
-  --text-faint: #767e8c;
+  --text-faint: #868e9c;
   --accent: #ff6500;
   --accent-soft: #391e0f;
   --accent-text: #0d0e12;
@@ -291,6 +293,15 @@ body {
 html {
   overflow-y: scroll;
   scrollbar-color: var(--border-strong) transparent;
+  /* what a finger touches darkens for a moment, in the page's grey (a phone's own is a bright blue) */
+  -webkit-tap-highlight-color: color-mix(in srgb, var(--text) 9%, transparent);
+}
+/* a browser gives buttons and fields a font of its own (Arial): theirs is the page's */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
 }
 
 a {
@@ -381,6 +392,9 @@ h3 {
 }
 .small {
   font-size: 12px;
+}
+:is(.small, .hint) code {
+  font-size: inherit;
 }
 .grow {
   flex: 1;
@@ -492,9 +506,20 @@ textarea {
   height: auto;
   min-height: 80px;
   padding: 6px 10px;
-  font-family: var(--mono);
+}
+textarea.mono {
   font-size: 12px;
-  font-variant-ligatures: none;
+  font-weight: 400;
+}
+/* what the browser draws by itself, in the site's colors: a field it filled (a saved password)
+   keeps its ground, not a pale blue */
+input:autofill {
+  box-shadow: inset 0 0 0 40px var(--bg);
+  -webkit-text-fill-color: var(--text);
+}
+::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
 }
 input:focus,
 select:focus,
@@ -586,6 +611,10 @@ input[type="radio"] {
   box-shadow: var(--shadow-pop);
   font-size: 14px;
 }
+/* a menu shows its last entries too (Delete), as far as the screen lets it */
+.dropdown {
+  max-height: min(540px, var(--available-height, 540px));
+}
 .select-item,
 .dropdown-item {
   position: relative;
@@ -611,17 +640,13 @@ a.dropdown-item:focus-visible {
   outline: none;
 }
 .select-item[data-highlighted],
-.dropdown-item[data-highlighted] {
+.dropdown-item[data-highlighted],
+.dropdown-item[data-popup-open] {
   background: var(--bg-hover);
 }
-/* on a phone, the theme in the avatar's menu (Shell's ThemeChoice): its name, then its three
-   choices, a segmented control */
-.menu-theme {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 4px 4px 10px;
+/* a list under the line that opened it (a phone, no room beside the menu): as wide as it */
+.dropdown.under {
+  min-width: var(--anchor-width);
 }
 /* Windows' high contrast (forced colors) paints over backgrounds: the entry the keyboard is on,
    in a menu, a select, the palette or the suggestions, is outlined in the system's highlight */
@@ -747,12 +772,14 @@ a.dropdown-item:focus-visible {
   cursor: default;
 }
 
-/* segmented control */
+/* segmented control: its segments are one width; a word too long for it (Fast-forward, in the merge
+   box) takes its own, the others sharing the rest */
 .segmented {
   position: relative;
   display: inline-grid;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-columns: minmax(max-content, 1fr);
   grid-auto-flow: column;
+  height: var(--control-h);
   padding: 2px;
   border-radius: var(--radius);
   background: var(--chip-bg);
@@ -772,13 +799,25 @@ a.dropdown-item:focus-visible {
   transform: translateX(calc(var(--at, 0) * 100%));
   transition: transform 180ms var(--ease-out);
 }
+/* segments of several widths: Segmented measures the chosen one, and where it starts */
+.segmented[data-uneven]::before {
+  width: var(--w);
+  transform: translateX(var(--x));
+  transition: none;
+}
+.segmented[data-uneven="slides"]::before {
+  transition:
+    transform 180ms var(--ease-out),
+    width 180ms var(--ease-out);
+}
 .segmented[data-none]::before {
   display: none;
 }
 .segment {
   position: relative; /* above the pill */
   display: grid;
-  padding: 4px 12px;
+  align-content: center;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -847,6 +886,24 @@ a.dropdown-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* what it is about, before its name and its detail; once chosen, as the menu's current entry */
+.choice:has(> svg) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  column-gap: 10px;
+}
+.choice > svg {
+  grid-row: span 2;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+.choice[data-checked] > svg {
+  color: var(--accent);
+}
+.choices.pairs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .choice-label {
   font-weight: 600;
 }
@@ -862,9 +919,10 @@ div.field {
   font-size: 13px;
   font-weight: 500;
 }
-/* labels at 13 px; what is typed or chosen at the page's 14 */
-:where(label, div).field :where(input:not([type="checkbox"]):not([type="radio"]), select, .select) {
+/* labels at 13 px; what is typed or chosen at the page's 14, and lighter than its label */
+:where(label, div).field :where(input:not([type="checkbox"]):not([type="radio"]), textarea:not(.mono), select, .select) {
   font-size: 14px;
+  font-weight: 400;
 }
 label.field .hint,
 div.field .hint {
@@ -872,22 +930,19 @@ div.field .hint {
   color: var(--text-muted);
   font-size: 12px;
 }
+/* the box in the column of the fields above it, on the first line of what it says */
 label.check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   font-size: 13px;
+}
+label.check > input {
+  margin: 3px 0 0;
 }
 /* a choice that cannot be made now: its words grey with its box */
 label.check:has(> input:disabled) {
   color: var(--text-muted);
-}
-/* a choice whose text may wrap: the box stays on the first line */
-label.check.top {
-  align-items: flex-start;
-}
-label.check.top > input {
-  margin-top: 4px;
 }
 form.stack {
   gap: 14px;
@@ -953,6 +1008,8 @@ form.stack {
   color: var(--text-muted);
   font: 500 12px/1 var(--sans);
   white-space: nowrap;
+  /* in a line of text: in its middle, with an icon or without */
+  vertical-align: middle;
 }
 .badge svg,
 .pill svg {
@@ -1071,7 +1128,6 @@ a.milestone-chip:hover {
   color: var(--text-muted);
   font-weight: 500;
   white-space: nowrap;
-  transition: color 120ms ease, border-color 120ms ease;
 }
 .tabs a:hover {
   color: var(--text);
@@ -1136,6 +1192,22 @@ a.milestone-chip:hover {
   padding: 40px 20px;
   text-align: center;
   color: var(--text-muted);
+}
+/* a page with nothing to show at its address: a page's title, why, then the ways on */
+.lost p {
+  text-wrap: balance;
+}
+.lost h2 {
+  margin-bottom: 8px;
+  color: var(--text);
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.lost-ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 20px;
 }
 .spinner {
   display: flex;
@@ -1396,10 +1468,9 @@ ul.mcp-calls {
   background: var(--warn-soft);
 }
 .markdown {
-  /* lucide's copy, check and link, for the buttons and links added to a text */
+  /* lucide's copy, check and link, for the buttons and links added to a text (its cross: --icon-x) */
   --icon-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E");
   --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
-  --icon-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E");
   --icon-link: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
   line-height: 1.6;
   overflow-wrap: break-word;
@@ -1413,7 +1484,7 @@ ul.mcp-calls {
 .markdown code {
   padding: 1px 4px;
   border-radius: 4px;
-  background: var(--bg-subtle);
+  background: var(--chip-bg);
 }
 .markdown pre code {
   padding: 0;
@@ -1705,7 +1776,7 @@ ul.mcp-calls {
 .diff-line .n {
   position: relative;
   flex: none;
-  width: 48px;
+  width: var(--num, 48px);
   padding-right: 8px;
   text-align: right;
   color: var(--text-faint);
@@ -1724,12 +1795,14 @@ ul.mcp-calls {
 }
 .diff-line.add .n {
   background: var(--add-num);
+  color: var(--text-muted);
 }
 .diff-line.del {
   background: var(--del-bg);
 }
 .diff-line.del .n {
   background: var(--del-num);
+  color: var(--text-muted);
 }
 .diff-line.hunk {
   background: var(--hunk-bg);
@@ -1753,7 +1826,6 @@ ul.mcp-calls {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
 }
 .cov-legend .dot.ic-danger {
   margin-left: 6px;
@@ -1800,8 +1872,9 @@ ul.mcp-calls {
 .thread + .thread {
   margin-top: 8px;
 }
+/* quieter, still read */
 .thread.resolved {
-  opacity: 0.75;
+  opacity: 0.9;
 }
 /* comments in the MR activity log: no frame */
 .thread.plain {
@@ -1862,9 +1935,18 @@ ul.mcp-calls {
 }
 .note-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 0 8px;
   font-size: 13px;
+}
+/* Edit and Delete: together, under the name where it leaves them no room */
+.note-acts {
+  display: inline-flex;
+  gap: 8px;
+}
+.note-acts:empty {
+  display: none;
 }
 .note {
   display: flex;
@@ -1891,8 +1973,10 @@ ul.mcp-calls {
   font-weight: 700;
   font-size: 11px;
 }
+/* ringed inside its place: neither the face beside it nor the column's edge is touched */
 .avatar.ok {
-  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ok);
+  outline: 2px solid var(--ok);
+  outline-offset: -1px;
 }
 :root[data-theme="dark"] .avatar {
   background: hsl(var(--h) 30% 26%);
@@ -1923,8 +2007,8 @@ ul.mcp-calls {
   display: inline-flex;
   border-radius: 50%;
 }
-/* the others, counted after the faces */
-.avatars-more {
+/* the others, counted after those shown (faces, labels) */
+.more-count {
   color: var(--text-faint);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
@@ -2008,10 +2092,15 @@ ul.mcp-calls {
 .brand:hover {
   text-decoration: none;
 }
+/* one line: where the crumbs don't all fit, the first ones go out of sight, whole (they wrap over
+   it), and the last, where one is, stays */
 .breadcrumbs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  align-content: flex-end;
+  gap: 0 2px;
+  height: 26px;
   overflow: hidden;
   white-space: nowrap;
   font-size: 13px;
@@ -2020,7 +2109,9 @@ ul.mcp-calls {
 .breadcrumbs .crumb {
   display: inline-flex;
   align-items: center;
+  height: 26px;
   min-width: 0;
+  max-width: 100%;
 }
 .breadcrumbs .crumb > a,
 .breadcrumbs .crumb > span:last-child {
@@ -2141,7 +2232,8 @@ ul.mcp-calls {
   align-items: center;
   gap: 8px;
   height: 34px;
-  width: 300px;
+  /* narrower in a small window: the project's card and the page's crumbs keep their room */
+  width: clamp(200px, 24vw, 300px);
   padding: 0 8px 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -2159,7 +2251,11 @@ ul.mcp-calls {
 }
 .search-btn .search-label {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 kbd {
   display: inline-block;
@@ -2242,13 +2338,35 @@ kbd {
 .danger-row p {
   margin: 2px 0 0;
 }
+/* a fold (<details>) opens by a chevron, as whatever folds here does, not by the browser's black
+   triangle (a README keeps that one, as on GitHub) */
+summary:not(.markdown *) {
+  list-style: none;
+  cursor: pointer;
+}
+summary:not(.markdown *)::-webkit-details-marker {
+  display: none;
+}
+summary:not(.markdown *)::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+details[open] > summary:not(.markdown *)::before {
+  transform: rotate(90deg);
+}
 /* more settings, folded until needed (the push rules' patterns) */
 .more-rules > summary {
   width: fit-content;
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 600;
-  cursor: pointer;
 }
 .more-rules[open] > summary {
   margin-bottom: 12px;
@@ -2541,7 +2659,7 @@ kbd {
   text-align: left;
   cursor: pointer;
   clip-path: inset(-3px -3px -3px -3px round calc(var(--radius) + 3px));
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, clip-path 240ms var(--ease-in-out), width 0s;
+  transition: clip-path 240ms var(--ease-in-out), width 0s;
 }
 .side-link svg {
   flex: none;
@@ -2722,7 +2840,7 @@ kbd {
   width: 36px;
   clip-path: inset(-3px calc(100% - 36px) -3px -3px round var(--radius));
   /* the box narrows once the fold has played, so a click lands on the rail */
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, clip-path 240ms var(--ease-in-out), width 0s linear 240ms;
+  transition: clip-path 240ms var(--ease-in-out), width 0s linear 240ms;
 }
 .sidebar.collapsed .side-link.active {
   box-shadow: none;
@@ -2814,9 +2932,11 @@ kbd {
   transition: opacity 180ms var(--ease-out) 60ms;
 }
 /* a project's or an organization's tile, the size of an icon */
+/* as wide as the icons above it: the names line up */
 .side-link > .tile {
   width: 18px;
   height: 18px;
+  margin: 0 -1px;
   border-radius: 5px;
   font-size: 10px;
 }
@@ -2833,6 +2953,7 @@ kbd {
   font-weight: 800;
   font-size: 13px;
   font-family: var(--display);
+  line-height: 1;
 }
 .tile.group {
   background: var(--group-tile-bg);
@@ -2894,12 +3015,13 @@ kbd {
     inset: var(--topbar-h) 0 0 0;
     z-index: 15;
     background: rgba(0, 0, 0, 0.3);
+    opacity: 0;
+    pointer-events: none;
     transition: opacity 320ms var(--ease-drawer);
   }
-  @starting-style {
-    .scrim {
-      opacity: 0;
-    }
+  .scrim.open {
+    opacity: 1;
+    pointer-events: auto;
   }
   .search-btn {
     width: 34px;
@@ -2924,8 +3046,9 @@ kbd {
   .page {
     padding: 16px 16px 48px;
   }
+  /* over any class that says how it is laid out, wherever that class is written */
   .hide-narrow {
-    display: none;
+    display: none !important;
   }
   .breadcrumbs .crumb:not(:last-child),
   .breadcrumbs .crumb:last-child .sep {
@@ -2970,11 +3093,12 @@ kbd {
   flex: 1 1 0;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* the icons on one line, whether the words under them take one or two */
+  justify-content: flex-start;
   gap: 3px;
   min-width: 0;
   min-height: 50px;
-  padding: 4px 2px;
+  padding: 7px 2px 4px;
   border: 0;
   border-radius: 16px;
   background: none;
@@ -3126,7 +3250,8 @@ kbd {
 }
 
 /* read by assistive tech, not shown: a page's title that the frame already shows (ListHead) */
-.visually-hidden {
+.visually-hidden,
+.settings-section:first-child > .settings-intro > .page-named {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -3149,8 +3274,10 @@ kbd {
   color: var(--text);
   text-decoration: none;
 }
+/* as wide as the tiles under it: the names line up */
 .switcher-menu .dropdown-item > svg {
   flex: none;
+  margin: 0 1.5px;
   color: var(--text-muted);
 }
 .switcher-menu .tile {
@@ -3211,10 +3338,13 @@ kbd {
   background: transparent;
   outline: none;
 }
+/* the window is its frame: a ring around it would be cut on three sides */
 .palette-input:focus {
-  box-shadow: none;
+  outline: none;
 }
 .palette-list {
+  /* the window keeps its height as less is found: its foot stays at the bottom */
+  flex: 1 1 auto;
   overflow-y: auto;
   padding: 6px;
 }
@@ -3252,10 +3382,8 @@ kbd {
 .palette-group-title {
   padding: 4px 10px;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 .palette-hint {
   flex: none;
@@ -3279,6 +3407,19 @@ kbd {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* a project's or a group's picture, its name where the other rows' stand */
+.palette-item > .tile {
+  width: 19px;
+  height: 19px;
+  margin: 0 -2px;
+  border-radius: 5px;
+  font-size: 10.5px;
+}
+.palette-place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .palette-more {
   padding: 4px 10px 2px 35px;
@@ -3512,7 +3653,8 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: min(420px, calc(100vw - 32px));
+  /* one width: what comes or goes moves the others up or down, never their edge */
+  width: min(360px, calc(100vw - 32px));
 }
 .toast {
   display: flex;
@@ -3523,7 +3665,6 @@ kbd {
   border-radius: var(--radius);
   background: var(--bg);
   box-shadow: var(--shadow-pop);
-  transition: opacity 400ms ease, transform 400ms ease;
 }
 .toast.ok > svg:first-child {
   color: var(--ok);
@@ -3554,6 +3695,9 @@ kbd {
 .toast.info > svg:first-child {
   color: var(--info);
 }
+.toast.warn > svg:first-child {
+  color: var(--warn);
+}
 .toast-body {
   display: flex;
   flex-direction: column;
@@ -3578,38 +3722,64 @@ kbd {
   align-items: center;
   gap: 4px;
 }
-@starting-style {
-  .toast {
-    opacity: 0;
-    transform: translateY(100%);
-  }
-}
-/* going: out through the edge it came in by, quicker than it came (toast.tsx
-   keeps it this long) */
+/* going: it fades where it was (toast.tsx says where, and keeps it this long), under the
+   others, which close up at once (usePile) */
 .toast.leaving {
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  left: 0;
   opacity: 0;
-  transform: translateY(100%);
-  transition-duration: 200ms;
-  transition-timing-function: var(--ease-out);
+  transform: translateY(40%);
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
   pointer-events: none;
 }
 /* a banner: the state of the whole page, in the tone of what it says (amber unless told: a
-   caution; info for what runs or what to know, neutral for a state, danger when it broke) */
+   caution; info for what runs or what to know, neutral for a state, danger when it broke). One
+   height for a line of text, with a button or without; on more lines, its icon stays on the first */
 .banner {
   --tone: var(--warn);
   --tone-soft: var(--warn-soft);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  padding: 8px 8px 8px 14px;
+  padding: 6px 8px 6px 14px;
   margin-bottom: 16px;
   border: 1px solid color-mix(in srgb, var(--tone) 32%, transparent);
   border-radius: var(--radius);
   background: var(--tone-soft);
+  font-size: 13px;
+  line-height: 20px;
 }
 .banner > svg {
-  color: var(--tone);
   flex: none;
+  height: 1lh;
+  margin-top: 3px;
+  color: var(--tone);
+}
+.banner > .grow {
+  min-width: 0;
+  padding: 3px 6px 3px 0;
+}
+.banner > :is(button, a) {
+  flex: none;
+  align-self: center;
+}
+.banner > .icon-btn {
+  margin-block: -2px;
+}
+/* on a phone its button goes under its text, which keeps the row's whole width */
+@media (max-width: 600px) {
+  .banner:has(> .btn) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .banner:has(> .btn) > .grow {
+    flex-basis: calc(100% - 26px);
+  }
+  .banner:has(> svg) > .btn {
+    margin: 0 0 6px 26px;
+  }
 }
 .banner.info {
   --tone: var(--info);
@@ -3769,8 +3939,13 @@ kbd {
 }
 .repo-about li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
+}
+/* on the first line of what it says, however many it takes */
+.repo-about li > svg {
+  flex: none;
+  height: 1lh;
 }
 /* a long branch name breaks inside the card rather than running out of it */
 .repo-about code {
@@ -3891,8 +4066,8 @@ kbd {
 }
 .languages h2 {
   margin: 0 0 10px;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 650;
 }
 .lang-bar {
   display: flex;
@@ -4113,7 +4288,7 @@ kbd {
 }
 /* whether the project lives: its commits each week, who wrote them, the link to Analytics in
    its head as the code card's "Browse the files" */
-.activity-head {
+.activity-card-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -4179,7 +4354,7 @@ kbd {
   align-items: flex-start;
   gap: 8px;
 }
-.where-card li > svg {
+.where-card li > :is(svg, .st) {
   flex: none;
   margin-top: 2px;
 }
@@ -4278,14 +4453,16 @@ kbd {
 .install-add {
   margin-top: 12px;
 }
-@media (max-width: 900px) {
+/* a page's two columns are one here (useOneColumn): under this, the menu open, the first would
+   be narrower than on a phone */
+@media (max-width: 1000px) {
   .repo-layout {
     grid-template-columns: minmax(0, 1fr);
   }
   .repo-about {
     order: -1;
   }
-  /* on a phone, in one column: what waits on you, how to install it (in the order of the page,
+  /* in one column: what waits on you, how to install it (in the order of the page,
      the first of the side cards), where the project is, whether it lives and what it is (before
      a README that can be long), the code and the README, then the languages,
      which come late, where they push nothing down */
@@ -4387,6 +4564,7 @@ kbd {
   border-color: var(--accent);
 }
 .md-tabs {
+  container: md-tabs / inline-size;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -4410,6 +4588,24 @@ kbd {
   border-bottom-color: var(--bg);
   background: var(--bg);
   color: var(--text);
+}
+/* beside a comment's buttons: whole, on a line of its own where they leave it no room */
+.check.internal-check {
+  min-width: max-content;
+}
+.composer-send {
+  margin-left: auto;
+}
+/* on its line, or not at all (a phone, a narrow column) */
+.md-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container md-tabs (width < 420px) {
+  .md-hint {
+    display: none;
+  }
 }
 .md-editor textarea {
   display: block;
@@ -4441,8 +4637,42 @@ kbd {
 
 /* ---- diffs: toolbar, file tree, split view, sticky header */
 
+/* a diff's one line of tools: what it holds, which version it is, how it is read. Where they have no
+   room side by side the versions go under */
 .diff-toolbar {
-  position: relative;
+  container: diff-toolbar / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.diff-facts,
+.diff-tools,
+.diff-reading,
+.diff-compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.diff-tools {
+  flex: 1;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.diff-reading {
+  margin-left: auto;
+}
+@container diff-toolbar (max-width: 1080px) {
+  .diff-tools {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+/* another version on its way: the one there steps back, unless it is quick to come */
+.diff-layout[aria-busy="true"] {
+  opacity: 0.55;
+  transition: opacity 150ms var(--ease-out) 250ms;
 }
 .diff-layout.with-tree {
   display: grid;
@@ -4522,6 +4752,12 @@ kbd {
 }
 .diff-rows .thread-row {
   padding-left: 128px;
+}
+/* on a phone, the whole width: the line numbers leave too little beside them */
+@media (max-width: 760px) {
+  .diff-rows .thread-row {
+    padding-inline: 8px;
+  }
 }
 .diff-note {
   height: 100%;
@@ -4705,12 +4941,14 @@ kbd {
 }
 .diff-line.pair .half.add .n {
   background: var(--add-num);
+  color: var(--text-muted);
 }
 .diff-line.pair .half.del {
   background: var(--del-bg);
 }
 .diff-line.pair .half.del .n {
   background: var(--del-num);
+  color: var(--text-muted);
 }
 /* as high as the line beside it, not an empty state's box (.empty) */
 .diff-line.pair .half.empty {
@@ -4736,13 +4974,28 @@ kbd {
   gap: 8px;
   padding-bottom: 4px;
 }
+/* a page's state line: its state's pill, then its facts, their dots drawn as in a list's row
+   (.row-meta), so that a line never ends or starts with one */
 .mr-status {
+  --sep: 20px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px var(--sep);
   color: var(--text-muted);
   font: 13.5px/1.4 var(--sans);
+  clip-path: inset(-8px -8px -8px -3px);
+}
+/* the first of them, right after what the page is: no dot */
+.mr-status > :nth-child(1 of :not(.pill, .badge, .state, .mr-state, .status-badge)):not(.ref-chip, .sha) {
+  margin-left: 0;
+  padding-left: 0;
+}
+.mr-status > :nth-child(1 of :not(.pill, .badge, .state, .mr-state, .status-badge))::before {
+  content: none;
+}
+.mr-status > :has(+ :nth-child(1 of :not(.pill, .badge, .state, .mr-state, .status-badge))) {
+  margin-right: calc(8px - var(--sep));
 }
 /* ---- states, as the UI convention draws them: one color, one meaning, on every page. A state
    is a pill tinted with its tone, its icon and its word (StateBadge; `.status-badge` for CI,
@@ -4769,6 +5022,7 @@ kbd {
   letter-spacing: 0;
   text-transform: none;
   white-space: nowrap;
+  vertical-align: middle;
 }
 .tone-ok,
 .mr-state.opened,
@@ -4855,6 +5109,9 @@ kbd {
   width: 24px;
   height: 1px;
   background: var(--border-strong);
+}
+.pipeline-tabs {
+  margin-bottom: 4px;
 }
 .mr-tabs {
   gap: 22px;
@@ -5032,7 +5289,7 @@ kbd {
 }
 .ready-card .checks li {
   min-height: 32px;
-  padding: 0 10px;
+  padding: 6px 10px;
   border-radius: var(--radius);
   color: var(--emph-muted);
   font-size: 13px;
@@ -5041,6 +5298,7 @@ kbd {
 .ready-card .checks li.bad,
 .ready-card .checks li.warn {
   min-height: 36px;
+  padding-block: 8px;
   background: var(--emph-row);
   color: var(--emph-text);
   font-size: 13.5px;
@@ -5081,8 +5339,18 @@ kbd {
 .ready-card .mr-jobs {
   border-top-color: var(--emph-line);
 }
+/* its arrow and its jobs in the columns of the checks above: their icon, then their words */
 .ready-card .mr-jobs-toggle {
+  gap: 10px;
+  padding-inline: 10px;
   color: var(--emph-text);
+}
+.ready-card .mr-jobs-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+.ready-card .mr-jobs-list li {
+  padding-inline: 36px 10px;
 }
 .ready-card .mr-jobs-list a {
   color: var(--emph-text);
@@ -5111,7 +5379,6 @@ kbd {
 .ready-card .checks li:has(> .check-actions) {
   flex-wrap: wrap;
   row-gap: 2px;
-  padding-block: 6px;
 }
 .ready-card .checks li:has(> .check-actions) > .grow {
   flex: 1 1 12rem;
@@ -5166,10 +5433,17 @@ kbd {
   list-style: none;
   font-size: 13.5px;
 }
+/* its icon stands on the first line, and what ends it on that line too, however many it takes */
 .checks li {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
+}
+.checks li > :is(svg, .row-ic) {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  height: 1lh;
 }
 .check-icon {
   flex: none;
@@ -5225,6 +5499,15 @@ kbd {
   color: var(--accent);
   font: inherit;
   cursor: pointer;
+}
+/* with an icon: on its words' line */
+.link-btn:has(> svg) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.link-btn > svg {
+  flex: none;
 }
 .link-btn:hover {
   text-decoration: underline;
@@ -5436,22 +5719,22 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 16px 0 0 86px;
+  /* under the activity's words, past its time and its icon (.tl-row) */
+  margin: 16px 0 0 96px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   .mr-layout.with-panel {
-    display: flex;
-    flex-direction: column-reverse;
+    gap: 24px;
   }
-  /* as wide as the screen, not as the longest line of code in it: that one scrolls on its own */
-  .mr-main,
-  .mr-aside {
-    width: 100%;
-  }
+}
+/* one column (useOneColumn): what it says, then its details, in the page's own order */
+@media (max-width: 1000px) {
   .mr-aside {
     position: static;
   }
+}
+@media (max-width: 900px) {
   .tl-row {
     grid-template-columns: 24px minmax(0, 1fr);
   }
@@ -6307,6 +6590,7 @@ kbd {
 .st-canceled,
 .st-skipped,
 .st-created,
+.st-blocked,
 .st-manual {
   --tone: var(--text-muted);
   --tone-soft: var(--bg-hover);
@@ -6360,14 +6644,15 @@ a.status-badge:hover {
   font-size: 13px;
   background: var(--bg);
   box-shadow: var(--shadow);
+  overflow: clip;
 }
+/* a rule between two facts, none at the end of a line: it stands before each, and the first of
+   a line has its own out of the bar */
 .facts-bar > div {
+  margin-left: -1px;
   padding: 8px 14px;
-  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
   min-width: 0;
-}
-.facts-bar > div:last-child {
-  border-right: 0;
 }
 .facts-bar dt {
   color: var(--text-muted);
@@ -6381,6 +6666,7 @@ a.status-badge:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  min-height: 1.5em;
   margin: 2px 0 0;
 }
 .facts-bar dd.mono {
@@ -6404,6 +6690,7 @@ a.status-badge:hover {
 }
 .facts-bar .time-strip dd {
   display: block;
+  min-height: 0;
   margin: 0;
 }
 .time-bar {
@@ -6658,7 +6945,7 @@ button.time-part:hover {
 }
 .decide-card .checks li {
   min-height: 32px;
-  padding: 4px 10px;
+  padding: 6px 10px;
   border-radius: var(--radius);
   color: var(--emph-muted);
   font-size: 13px;
@@ -6668,6 +6955,7 @@ button.time-part:hover {
 .decide-card .checks li.bad,
 .decide-card .checks li.warn {
   min-height: 36px;
+  padding-block: 8px;
   background: var(--emph-row);
   color: var(--emph-text);
   font-size: 13.5px;
@@ -6677,6 +6965,13 @@ button.time-part:hover {
 }
 .decide-card .checks li a:hover {
   color: var(--emph-link);
+}
+.decide-line {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
 }
 .decide-text {
   flex: 1;
@@ -6688,7 +6983,7 @@ button.time-part:hover {
 /* on a phone a row says all it has to say, on more lines, what it is about under it when the two
    do not fit side by side */
 @media (max-width: 600px) {
-  .decide-card .checks li {
+  .decide-line {
     flex-wrap: wrap;
   }
   .decide-text,
@@ -6726,8 +7021,9 @@ button.time-part:hover {
   color: var(--emph-muted);
   font-size: 12.5px;
 }
+/* seen on the card and on its rows */
 .decide-card code {
-  background: var(--emph-row);
+  background: color-mix(in srgb, var(--emph-text) 12%, transparent);
   color: var(--emph-text);
 }
 
@@ -6842,6 +7138,15 @@ button.time-part:hover {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
   gap: 12px;
 }
+/* Home's: two full rows, eight where four fit in one (4 × 230 and their gaps), else six */
+.project-cards-box {
+  container: project-cards / inline-size;
+}
+@container project-cards (max-width: 955px) {
+  .project-cards > :nth-child(n + 7) {
+    display: none;
+  }
+}
 .project-card {
   display: flex;
   flex-direction: column;
@@ -6905,6 +7210,13 @@ button.time-part:hover {
   margin-top: auto;
   color: var(--text-faint);
   font-size: 12px;
+  /* its age whole at the right, on a second line where its facts leave it no room */
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.project-card-foot > :last-child {
+  margin-left: auto;
+  white-space: nowrap;
 }
 /* on a phone, two a row: a name and its age, without the description */
 @media (max-width: 600px) {
@@ -6922,15 +7234,6 @@ button.time-part:hover {
     width: 28px;
     height: 28px;
     font-size: 13px;
-  }
-  /* its facts on two lines, its age whole at the right, rather than on three lines */
-  .project-card-foot {
-    flex-wrap: wrap;
-    row-gap: 2px;
-  }
-  .project-card-foot > :last-child {
-    margin-left: auto;
-    white-space: nowrap;
   }
 }
 /* the admin overview: CI in the middle, the instance's numbers beside it, as the
@@ -6992,9 +7295,9 @@ button.time-part:hover {
   color: var(--emph-link);
   font-family: var(--sans);
 }
-/* on a phone, a group's and a person's page show their list first, then the facts
+/* in one column, a group's and a person's page show their list first, then the facts
    (a project's page puts its pipeline card first) */
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .group-layout .repo-about,
   .profile-page .repo-about,
   .work-page .repo-about {
@@ -7015,10 +7318,10 @@ button.time-part:hover {
   align-items: center;
   gap: 12px;
   color: var(--text-muted);
-  font: 12.5px var(--mono);
-  font-variant-ligatures: none;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
-.project-state a {
+.project-state > * {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -7088,21 +7391,17 @@ button.time-part:hover {
   font-size: 15px;
   font-weight: 600;
 }
-.sched-sentence,
-.sched-meta {
+.sched-sentence {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
   margin: 0;
 }
-.sched-meta {
-  color: var(--text-muted);
-  font-size: 13px;
-}
 .sched-dots {
   display: inline-flex;
   gap: 2px;
+  vertical-align: -3px;
 }
 .sched-dots a {
   display: inline-flex;
@@ -7685,12 +7984,56 @@ button.time-part:hover {
   font-size: 17px;
   font-weight: 600;
 }
-.artifacts summary {
-  cursor: pointer;
+/* its state in words after its name: why it failed, in its tone; on a second line where it has no room */
+.job-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+}
+.job-state {
   color: var(--text-muted);
 }
+/* on a phone, a job's facts are one line over its log: where its time went, and how long. It opens
+   them (JobFacts) */
+.job-facts {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  overflow: clip;
+}
+.job-facts-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px 0 14px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.job-facts-line .time-bar {
+  flex: 1;
+}
+.job-facts-line > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.job-facts > .facts-bar {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+}
 
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .jobs-split {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -7718,7 +8061,7 @@ button.time-part:hover {
     display: none;
   }
   .facts-bar > div {
-    border-right: 0;
+    border-left: 0;
   }
 }
 
@@ -7737,6 +8080,33 @@ button.time-part:hover {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-subtle);
+}
+/* a way of reading the code or the log below, on */
+.log-bar .btn[aria-pressed="true"],
+.diff-toolbar .btn[aria-pressed="true"] {
+  background: var(--chip-bg);
+}
+/* what the job made or ran, opened under the bar */
+.log-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.log-more-btn:hover {
+  color: var(--text);
+}
+.log-more {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  overflow-wrap: anywhere;
 }
 .log-body {
   padding: 6px 0 10px;
@@ -7766,6 +8136,10 @@ button.time-part:hover {
   scroll-margin-top: calc(var(--topbar-h) + 8px);
   background: var(--bg-hover);
   font-weight: 600;
+}
+/* placed one by one (a long log): nothing between them but their heights */
+.log-header[data-index] {
+  margin-top: 0;
 }
 .log-header .log-text {
   font-family: var(--sans);
@@ -7804,6 +8178,22 @@ button.time-part:hover {
 }
 .log-text {
   white-space: pre;
+}
+/* long lines wrap, unless asked otherwise: between words, the rest under the line's own text, two
+   columns further in than its indentation (--indent), as a file's (.code-wrap) */
+.log-wrap .log-line {
+  min-width: 0;
+}
+.log-wrap .log-rows {
+  width: auto;
+}
+.log-wrap .log-text {
+  flex: 1;
+  min-width: 0;
+  padding-left: calc((var(--indent, 0) + 2) * 1ch);
+  text-indent: calc((var(--indent, 0) + 2) * -1ch);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* how long a section took, at the right whatever the length of its lines */
 .log-took {
@@ -7846,6 +8236,13 @@ button.time-part:hover {
   .code-layout:not(.tree-hidden):not(.no-tree) {
     grid-template-columns: 220px minmax(0, 1fr);
     gap: 16px;
+  }
+}
+/* the last column, empty here but on a big screen, takes no gap: the card ends where the other
+   pages' do */
+@media (min-width: 1200px) {
+  .code-layout:not(.tree-hidden):not(.no-tree) {
+    margin-right: -20px;
   }
 }
 .code-layout.no-tree {
@@ -7970,24 +8367,17 @@ button.ft-toggle {
   }
 }
 .blob-name {
-  max-width: 280px;
   color: var(--text);
   font-weight: 600;
 }
 .blob-meta {
   display: inline-flex;
-  flex-wrap: wrap;
+  align-items: center;
   color: var(--text-muted);
   font-size: 12.5px;
 }
-.blob-meta {
-  align-items: center;
-}
 .blob-copy-path {
   margin-left: 2px;
-}
-.blob-facts {
-  display: contents;
 }
 .blob-facts > span::before {
   content: "·";
@@ -8343,10 +8733,41 @@ button.ft-toggle {
 .blob-more {
   display: none;
 }
-/* the head keeps one line: its name ends in "…" before anything goes under it, and where the card
-   is too narrow for its icons (the tree beside it on a laptop), they wait under ⋯ as on a phone */
+/* the head keeps one line: where the card is too narrow for its icons (the tree beside it on a
+   laptop), they wait under ⋯ as on a phone, and the block's chip leaves its faces out */
 .card.blob {
   container: blob / inline-size;
+}
+/* its name stays whole first: a fact with no room is left out whole (it goes under the line, which
+   hides it; a pixel at each end: the first goes there too, and the last one does not for a
+   rounding), then the name ends in "…" */
+.blob-head > .blob-meta {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+.blob-meta > .blob-name {
+  flex-shrink: 0;
+  max-width: min(280px, 100% - 28px);
+}
+/* its views as high as Raw and History beside them */
+.blob-head > .segmented {
+  height: var(--control-h-sm);
+}
+.blob-meta > .blob-facts {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1lh;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.blob-facts::before,
+.blob-facts::after {
+  width: 1px;
+  height: 1lh;
+  content: "";
 }
 @container blob (width >= 620px) {
   .blob-head {
@@ -8354,37 +8775,12 @@ button.ft-toggle {
   }
   .blob-head > .blob-meta {
     flex: 0 1 auto;
-    flex-wrap: nowrap;
-    min-width: 0;
-    overflow: hidden;
-  }
-  /* the name gives its room first (the tree says it); then a fact with none is left out whole: it
-     goes under the line, which hides it. A pixel at each end: the first goes there too, and the
-     last one does not for a rounding */
-  .blob-meta > .blob-name {
-    flex-shrink: 999;
-  }
-  .blob-meta > .blob-facts {
-    display: flex;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    min-width: 0;
-    height: 1lh;
-    overflow: hidden;
-    white-space: nowrap;
-  }
-  .blob-facts::before,
-  .blob-facts::after {
-    width: 1px;
-    height: 1lh;
-    content: "";
   }
   .blob-head > :not(.blob-meta, .spacer) {
     flex-shrink: 0;
   }
 }
-/* and the block's chip, its faces */
-@container blob (620px <= width < 860px) {
+@container blob (width < 960px) {
   .blob-head > .block-chip > .faces {
     display: none;
   }
@@ -8453,36 +8849,9 @@ button.ft-toggle {
     order: 9;
     margin-left: auto;
   }
-  /* its first line stays one: a fact with no room is left out whole, then the name ends in "…"
-     (no tree beside it says it); the block's chip without its faces, as on a wider one */
   .blob-head > .blob-meta {
     flex: 1 1 0;
-    flex-wrap: nowrap;
     max-width: max-content;
-    min-width: 0;
-    overflow: hidden;
-  }
-  .blob-meta > .blob-name {
-    flex-shrink: 0;
-    max-width: calc(100% - 28px);
-  }
-  .blob-meta > .blob-facts {
-    display: flex;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    min-width: 0;
-    height: 1lh;
-    overflow: hidden;
-    white-space: nowrap;
-  }
-  .blob-facts::before,
-  .blob-facts::after {
-    width: 1px;
-    height: 1lh;
-    content: "";
-  }
-  .blob-head > .block-chip > .faces {
-    display: none;
   }
   .blob-head > .spacer {
     display: none;
@@ -8659,6 +9028,13 @@ button.ft-toggle {
 .list-page {
   gap: 14px;
 }
+.page:not(.stack) > .list-head {
+  margin-bottom: 14px;
+}
+/* in a stack its gap is their room */
+.stack > .tabs:not(.mr-tabs) {
+  margin-bottom: 0;
+}
 .list-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -8706,7 +9082,7 @@ button.ft-toggle {
 }
 .tabs button.active {
   color: var(--text);
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--tab-mark);
 }
 .search-field {
   position: relative;
@@ -8724,6 +9100,19 @@ button.ft-toggle {
 .search-field input {
   height: var(--control-h);
   padding-left: 30px;
+}
+/* what empties a search: the site's ✕, not the browser's blue one */
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-right: -2px;
+  background: var(--text-faint);
+  mask: var(--icon-x) center / contain no-repeat;
+  cursor: pointer;
+}
+input[type="search"]::-webkit-search-cancel-button:hover {
+  background: var(--text);
 }
 
 .list.rows {
@@ -8753,7 +9142,8 @@ a.row-title:hover,
 /* a list row's facts, a dot between two: each part's dot stands in the gap before it, and the
    dot of the part a line starts with falls left of the box, where it is cut away: a line never
    starts with "·", wherever the facts wrap. A part is one fact (its words in one element); a
-   chip (.sha, .ref-chip, .pill) has no dot, 8 px after what it follows */
+   chip (.sha, .ref-chip, .milestone-chip, a pill) has no dot, 8 px after what it follows. A
+   page's state line (.mr-status) reads the same */
 .row-meta {
   --sep: 20px;
   display: flex;
@@ -8768,14 +9158,14 @@ a.row-title:hover,
 }
 /* the dot in the part's padding, out of its flow: a part on two lines has both under its first
    word, and a link's underline leaves the dot out */
-.row-meta > :not(svg, .sha, .ref-chip, .pill) {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge) {
   position: relative;
   min-width: 0;
   margin-left: calc(-1 * var(--sep));
   padding-left: var(--sep);
   overflow-wrap: anywhere;
 }
-.row-meta > :not(svg, .sha, .ref-chip, .pill)::before {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge)::before {
   content: "·";
   position: absolute;
   left: 0;
@@ -8784,14 +9174,14 @@ a.row-title:hover,
   font-weight: 400;
   text-align: center;
 }
-.row-meta > :has(+ :is(.sha, .ref-chip, .pill)) {
+:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge)) {
   margin-right: calc(8px - var(--sep));
 }
 /* what only a phone shows: on a wider screen it stands elsewhere in the row; a badge among the
    facts has its dot halfway up */
 @media (min-width: 601px) {
   .narrow-only {
-    display: none;
+    display: none !important;
   }
 }
 @media (max-width: 600px) {
@@ -8823,9 +9213,10 @@ a.row-title:hover,
 .row-when {
   display: none;
 }
+/* as wide as "11 months ago": the columns before it line up from row to row */
 .row-time {
   flex: none;
-  min-width: 72px;
+  min-width: 86px;
   color: var(--text-faint);
   font-size: 12.5px;
   text-align: right;
@@ -8854,15 +9245,47 @@ a.row-title:hover,
   padding: 0 6px;
   font-size: 11.5px;
 }
+.mr-row-route > svg {
+  flex: none;
+}
 .mr-row-route .ref-chip.small {
   display: inline-block;
+  flex: 0 1 auto;
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
 }
-.row-meta .ref-chip.small {
+/* where it comes from is cut before where it goes, mostly "main" */
+.mr-row-route .ref-chip.small:first-child {
+  flex-shrink: 20;
+}
+/* chips side by side in a line of facts: one height, one size */
+:is(.row-meta, .mr-status, .facts-bar) :is(.ref-chip.small, .sha) {
   height: 20px;
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+/* a CI/CD variable: its value, cut short beside its name, or whole under it on a phone */
+.var-value {
+  overflow: hidden;
+  max-width: 260px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .var-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .var-row > .var-value {
+    flex: 1 0 100%;
+    order: 1;
+    max-width: none;
+    padding-left: 27px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 /* a runner's jobs: the status in a column of one width, the names lined up whatever it says */
 /* a runner's machine and its caches: a bar each, side by side where there is room */
@@ -8870,6 +9293,8 @@ a.row-title:hover,
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
   gap: 14px 28px;
+  /* the bars on one line, when a name takes two */
+  align-items: end;
 }
 .runner-caches {
   display: flex;
@@ -9007,20 +9432,33 @@ a.row-title:hover,
 }
 /* a branch or a tag on one line: its name and marks, when it last changed and by whom, its sha;
    a branch also its distance from the default branch, its pipeline and its merge request */
+.ref-list {
+  container: refs / inline-size;
+}
 .ref-row {
   gap: 12px;
 }
+/* its name comes first: its marks go under it before they cut it, and the rest gives way */
 .ref-main {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.ref-main > .ref-name,
+.ref-main > .pill {
+  max-width: 100%;
+}
+.ref-main > .pill > .ellipsis {
   min-width: 0;
 }
 .ref-updated {
-  /* room for the author's whole name: the name column grows into the rest */
-  flex: 0 1 22em;
-  min-width: 0;
+  /* as wide in every row, so the columns line up: the author's whole name where the branch's
+     has its room */
+  flex: none;
+  width: clamp(9.5em, 100cqw - 790px, 22em);
   color: var(--text-muted);
   font-size: 12.5px;
 }
@@ -9096,14 +9534,26 @@ a.row-title:hover,
   justify-content: flex-end;
   width: 9.5em;
 }
-/* on a phone the name has the line; what follows wraps under it */
-@media (max-width: 700px) {
-  .ref-row {
+/* where the columns would leave the name no room (a phone, a small window) it has the line, and
+   what follows stands under it */
+@container refs (width < 860px) {
+  .list.rows > .ref-row {
     flex-wrap: wrap;
     row-gap: 4px;
   }
+  /* on the name's line, when its marks take one more */
+  .ref-row > .row-icon {
+    align-self: flex-start;
+    margin-top: 2px;
+  }
   .ref-main {
     flex-basis: calc(100% - 40px);
+  }
+  .ref-updated {
+    width: auto;
+  }
+  .ref-acts:not(:has(a, button)) {
+    display: none;
   }
   .ref-cells {
     display: flex;
@@ -9132,13 +9582,6 @@ a.row-title:hover,
   .ref-distance {
     width: auto;
     text-align: left;
-  }
-}
-@media (max-width: 600px) {
-  /* Compare is left out where the narrow leave things out (.hide-narrow, which .ref-slot's display
-     overrode): the row's Merge request and Delete keep their room */
-  .ref-slot.hide-narrow {
-    display: none;
   }
 }
 .row-title .pill {
@@ -9183,22 +9626,46 @@ a.row-title:hover,
   gap: 10px;
   color: var(--text-muted);
 }
+/* its button stands beside the title while both fit whole, else under it; the sentence, which
+   wraps, does not count, but for the room it takes to be read */
 .list-head > .grow {
-  flex: 1 1 220px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.list-head:has(.list-sub) > .grow {
+  min-width: min(180px, 100%);
+}
+.list-head .list-sub {
+  contain: inline-size;
+}
+/* the menu names the page: its sentence is the head's one line */
+.list-head:has(h1.visually-hidden) {
+  align-items: center;
+}
+.list-head h1.visually-hidden + .list-sub {
+  margin-top: 0;
+}
+/* on a phone its button stands by its first line, in the middle of a title alone */
+@media (max-width: 600px) {
+  .list-head:has(.list-sub) {
+    align-items: flex-start;
+  }
+  .list-head:not(:has(.list-sub)) {
+    align-items: center;
+  }
 }
 @media (max-width: 760px) {
-  .pipeline-row {
-    flex-wrap: wrap;
-  }
-  .pipeline-row-status {
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-  }
   .list-toolbar .search-field {
     width: 100%;
     margin-left: 0;
+  }
+  /* the search goes under the tabs: their rule stays right under them, not under it */
+  .list-toolbar:not(.plain) {
+    box-shadow: none;
+  }
+  .list-toolbar:not(.plain) > .tabs {
+    flex: 1 0 100%;
+    box-shadow: inset 0 -1px 0 var(--border);
   }
   .mr-row-route,
   .row-time:not(.kept) {
@@ -9262,6 +9729,15 @@ a.row-title:hover,
   font-size: 13px;
   line-height: 1.5;
 }
+/* its title is the page's, just above (PageName): its sentence stands there as a page's does */
+.settings-section:first-child > .settings-intro > .page-named + p {
+  margin-top: 0;
+}
+@media (max-width: 1000px) {
+  .settings-section:first-child > .settings-intro > .page-named + p {
+    margin-top: -18px;
+  }
+}
 .settings-actions {
   margin-top: 12px;
 }
@@ -9271,7 +9747,7 @@ a.row-title:hover,
 .settings-section.danger .settings-intro h2 {
   color: var(--danger);
 }
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .settings-section {
     grid-template-columns: minmax(0, 1fr);
     padding: 18px 0;
@@ -9301,7 +9777,7 @@ a.row-title:hover,
   align-items: center;
   gap: 6px;
   height: 30px;
-  padding: 0 12px;
+  padding: 0 11px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);
@@ -9326,9 +9802,9 @@ a.row-title:hover,
   font-weight: 600;
 }
 .chip-count {
-  font: 12px var(--mono);
-  opacity: 0.75;
-  font-variant-ligatures: none;
+  color: var(--text-faint);
+  font: 500 12px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
 }
 .dash-controls {
   display: flex;
@@ -9346,14 +9822,17 @@ a.row-title:hover,
   width: 260px;
   margin: 0;
 }
-/* on a phone, the sort and the view share a line, the filter takes the next */
+/* on a phone, the view takes a line, the sort and the filter share the next */
 @media (max-width: 760px) {
   .dash-controls {
     width: 100%;
     margin-left: 0;
   }
-  .list-toolbar .dash-controls .search-field {
+  .dash-controls > .segmented {
     flex: 1 1 100%;
+  }
+  .list-toolbar .dash-controls .search-field {
+    flex: 1 1 160px;
     width: auto;
   }
 }
@@ -9408,25 +9887,31 @@ a.row-title:hover,
   color: var(--accent);
   text-decoration: none;
 }
-.project-row .ns {
-  color: var(--text-muted);
-  font-weight: 400;
-}
-/* where its address has no room, its path ends in "…", not its name: the name does not shrink
-   (by a fraction of a pixel it would end in "…" too), only a name longer than the row does */
-.project-row .row-title > a:has(> .name) {
+/* where a project or a group is: the groups it is in, quieter, then its name. With no room those
+   end in "…", not the name: it does not shrink (by a fraction of a pixel it would end in "…" too),
+   only a name longer than the row does */
+.place {
   display: inline-flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
-.project-row .row-title > a > .ns {
+.place > .ns {
   min-width: 1.2em;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--text-muted);
+  font-weight: 400;
 }
-.project-row .row-title > a > .name {
+.place > .name {
   flex-shrink: 0;
   max-width: calc(100% - 1.2em);
   overflow: hidden;
   text-overflow: ellipsis;
+  font-weight: 600;
+}
+.place > .name:only-child {
+  max-width: 100%;
 }
 .row-desc {
   margin-top: 2px;
@@ -9441,6 +9926,18 @@ a.row-title:hover,
   color: var(--text-faint);
   font-size: 12px;
   font-weight: 400;
+}
+/* what a machine's access is about: its icon stays with the first of its words */
+.access-does > svg {
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+/* a token's scopes, two to a row, reading and writing the same thing side by side; one where a
+   name has no room for two */
+.scopes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(145px, 40%), 1fr));
+  gap: 10px 12px;
 }
 a.item.group-row {
   color: var(--text);
@@ -9624,10 +10121,16 @@ a.item.group-row:hover .row-title {
     display: none;
   }
 }
+/* the last row's cards share it whole; two side by side on a phone */
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 12px;
+}
+@media (max-width: 600px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .stat {
   display: flex;
@@ -9916,6 +10419,49 @@ a.item.group-row:hover .row-title {
     padding: 24px 20px;
   }
 }
+/* signing up, a longer form: in a low window (a laptop's, a phone's) it has less around its card, then in
+   it, to show whole without scrolling */
+@media (max-height: 860px) {
+  .auth.long .auth-top {
+    position: absolute;
+    right: 0;
+  }
+  .auth.long .auth-center {
+    margin-block: auto;
+    padding-bottom: 24px;
+  }
+  .auth.long .auth-foot {
+    display: none;
+  }
+}
+@media (max-height: 740px) {
+  .auth.long .auth-center {
+    gap: 18px;
+    padding-block: 12px;
+  }
+  .auth.long .auth-tile {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 10px;
+    border-radius: 14px;
+  }
+  .auth.long .auth-tile .logo {
+    width: 32px;
+    height: 32px;
+  }
+  .auth.long .auth-head h1 {
+    font-size: 28px;
+  }
+  .auth.long .auth-card {
+    padding-block: 24px;
+  }
+  .auth.long .auth-card > .stack {
+    gap: 12px;
+  }
+  .auth.long .auth-switch {
+    margin-top: 14px;
+  }
+}
 .list-head + .tabs {
   margin-top: 12px;
 }
@@ -9951,8 +10497,13 @@ a.item.group-row:hover .row-title {
   line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   vertical-align: middle;
+}
+/* a name with no room ends in "…" */
+.label-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 a.label-chip:hover {
   border-color: var(--text-faint);
@@ -9979,8 +10530,6 @@ a.label-chip:hover {
 }
 .label-value {
   padding: 0 8px 0 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .label-sep {
   position: absolute;
@@ -10006,6 +10555,15 @@ a.label-chip:hover {
   flex-wrap: wrap;
   gap: 4px;
 }
+/* a row's, on one line: how many more after those that fit; a single one too wide ends in "…" */
+.label-list.cut {
+  flex-wrap: nowrap;
+  align-items: center;
+  max-width: 100%;
+}
+.label-list.cut > .label-chip:first-child:nth-last-child(2) {
+  flex: 0 1 auto;
+}
 .row-title.wrap {
   flex-wrap: wrap;
   row-gap: 4px;
@@ -10022,10 +10580,49 @@ a.label-chip:hover {
   color: var(--text-muted);
   font-size: 12.5px;
 }
-/* on a phone an issue's or a merge request's title says all of itself, on more lines: the faces
-   and comments beside it leave it too little room for one */
+/* on a phone an issue's, a merge request's or a pipeline's title says all of itself, on more lines,
+   the whole width; the faces and the comments end its facts' line */
 @media (max-width: 600px) {
-  .item:is(.issue-row, .mr-row) .row-title .ellipsis {
+  .list.rows > .item:is(.issue-row, .mr-row, .pipeline-row) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: start;
+    gap: 0;
+  }
+  .item:is(.issue-row, .mr-row, .pipeline-row) > .row-icon {
+    margin-right: 12px;
+  }
+  .item:is(.issue-row, .mr-row, .pipeline-row) > .grow {
+    display: contents;
+  }
+  .item:is(.issue-row, .mr-row, .pipeline-row) > .grow > .row-title {
+    grid-column: 2 / -1;
+  }
+  .mr-row .row-title {
+    align-items: flex-start;
+  }
+  .mr-row .draft-tag {
+    margin-top: 1px;
+  }
+  .item:is(.issue-row, .mr-row) > .grow > .row-meta {
+    grid-column: 2;
+  }
+  .pipeline-row > .grow > :not(.row-title) {
+    grid-column: 2 / -1;
+  }
+  .pipeline-row > .pipeline-row-status {
+    display: none;
+  }
+  .item:is(.issue-row, .mr-row) > :is(.avatars, .row-comments) {
+    gap: 4px;
+    margin: 2px 0 0 8px;
+  }
+  .item:is(.issue-row, .mr-row) .avatar {
+    width: 20px;
+    height: 20px;
+    font-size: 9.5px;
+  }
+  .item:is(.issue-row, .mr-row, .pipeline-row) .row-title .ellipsis {
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -10034,17 +10631,33 @@ a.label-chip:hover {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* no wider than the list: where the room is short the search gives way, then the filters */
+  max-width: 100%;
   margin-left: auto;
   margin-bottom: 6px;
+}
+.toolbar-end > .search-field {
+  flex: 0 4 280px;
+  min-width: 140px;
+}
+.toolbar-end > .select {
+  min-width: 120px;
+}
+.toolbar-end > .btn {
+  flex: none;
+}
+/* no tabs' rule to stand on */
+.list-toolbar.plain > .toolbar-end {
+  margin-bottom: 0;
 }
 .toolbar-end .search-field {
   margin: 0;
 }
-.system-text {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
+/* among words: a chip's middle is the letters' (vertical-align's own is a pixel lower) */
+.system-text :is(.label-chip, .milestone-chip, .ref-chip, .sha) {
+  position: relative;
+  top: -1px;
+  vertical-align: middle;
 }
 .label-picker {
   display: flex;
@@ -10137,16 +10750,18 @@ a.label-chip:hover {
 }
 /* on a phone a label's description goes under it, the whole width; its buttons stay beside it */
 @media (max-width: 600px) {
-  .label-row {
+  .list.rows > .label-row {
     flex-wrap: wrap;
-    row-gap: 4px;
+    row-gap: 0;
   }
   .label-row > .label-row-name {
     margin-right: auto;
   }
+  /* close to its label: the buttons beside that are taller */
   .label-row > .grow {
     order: 1;
     flex-basis: 100%;
+    margin-top: -4px;
     white-space: normal;
   }
   .label-row > .grow:empty {
@@ -10155,11 +10770,17 @@ a.label-chip:hover {
 }
 @media (max-width: 760px) {
   .toolbar-end {
+    flex-wrap: wrap;
     width: 100%;
     margin-left: 0;
   }
+  /* on a line of its own where the filters leave it no room to read what one types; the filters
+     then share theirs whole */
   .toolbar-end .search-field {
-    flex: 1;
+    flex: 1 1 160px;
+  }
+  .toolbar-end > .select {
+    flex: 1 1 130px;
   }
 }
 
@@ -10695,7 +11316,7 @@ a.item.import-row:hover {
 }
 .profile-head h1 {
   margin: 0;
-  font-size: 36px;
+  font-size: 28px;
   font-weight: 700;
   letter-spacing: -0.035em;
   line-height: 1.15;
@@ -10731,9 +11352,19 @@ a.item.import-row:hover {
   align-items: center;
   gap: 5px;
 }
+.profile-since svg {
+  flex: none;
+}
+/* on a phone its button goes under the name, which keeps its line */
 @media (max-width: 600px) {
   .profile-head {
     flex-wrap: wrap;
+  }
+  .profile-head h1 {
+    font-size: 24px;
+  }
+  .profile-head > .grow {
+    flex: 1 1 200px;
   }
 }
 
@@ -11069,7 +11700,6 @@ a.item.import-row:hover {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* the editor's syntax colors are those of the highlighted files (InspiredGitHub, base16-ocean.dark) */
 /* what differs from the original, when the editor compares: the theme's own colors, in both schemes */
 .code-editor .cm-editor.cm-merge-b .cm-content :is(.cm-changedLine, .cm-inlineChangedLine) {
   background: color-mix(in srgb, var(--ok) 12%, transparent);
@@ -11089,8 +11719,10 @@ a.item.import-row:hover {
 .code-editor .cm-editor .cm-gutters .cm-deletedLineGutter {
   background: var(--danger);
 }
+/* the editor's syntax colors are those of the highlighted files, as `/api/v1/highlight.css` has them on a page
+   (InspiredGitHub and base16-ocean.dark, dark or light enough to be read: `render.rs`, whose test compares) */
 .code-editor .tok-comment {
-  color: light-dark(#969896, #65737e);
+  color: light-dark(#6f706f, #77848d);
 }
 .code-editor .tok-keyword {
   color: light-dark(#a71d5d, #b48ead);
@@ -11099,22 +11731,22 @@ a.item.import-row:hover {
   color: light-dark(#183691, #a3be8c);
 }
 .code-editor .tok-constant {
-  color: light-dark(#0086b3, #d08770);
+  color: light-dark(#007ba5, #d08770);
 }
 .code-editor .tok-function {
   color: light-dark(#795da3, #8fa1b3);
 }
 .code-editor .tok-type {
-  color: light-dark(#0086b3, #ebcb8b);
+  color: light-dark(#007ba5, #ebcb8b);
 }
 .code-editor .tok-tag {
-  color: light-dark(#63a35c, #bf616a);
+  color: light-dark(#4b7c46, #c26770);
 }
 .code-editor .tok-attribute {
   color: light-dark(#795da3, #d08770);
 }
 .code-editor .tok-escape {
-  color: light-dark(#0086b3, #96b5b4);
+  color: light-dark(#007ba5, #96b5b4);
 }
 .code-editor .tok-strong {
   font-weight: 600;
@@ -11235,11 +11867,18 @@ a.item.import-row:hover {
   padding: 12px;
   border-top: 1px solid var(--border);
 }
-/* the "has new commits" banner, and the new branch's name, in the narrow panel */
+/* the "has new commits" banner, its button under its words, and the new branch's name, in the
+   narrow panel */
 .ide-commit .banner {
   flex-wrap: wrap;
-  gap: 6px 10px;
+  row-gap: 4px;
   margin: 0;
+}
+.ide-commit .banner > .grow {
+  flex-basis: calc(100% - 26px);
+}
+.ide-commit .banner > .btn {
+  margin: 0 0 6px 26px;
 }
 .ide-commit .commit-target :is(input[type="text"], input:not([type])) {
   max-width: none;
@@ -11613,6 +12252,20 @@ span.ide-deleted {
   gap: 6px;
   margin-top: 6px;
 }
+/* a comment's last line: its reactions, then Reply under a thread's last one */
+.note-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 6px;
+}
+.note-foot:empty {
+  display: none;
+}
+.note-foot > .reactions {
+  margin-top: 0;
+}
 .reaction {
   display: inline-flex;
   align-items: center;
@@ -11637,14 +12290,10 @@ span.ide-deleted {
 .reaction.add {
   color: var(--text-faint);
 }
-.reaction-picker {
+.popover.reaction-picker {
   display: flex;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
 }
 .reaction-picker button {
   width: 32px;
@@ -11704,8 +12353,18 @@ span.ide-deleted {
 .notif-channels tbody tr:first-child td {
   border-top-color: var(--border-strong);
 }
-.notif-channels td input {
-  margin-top: 4px;
+/* the whole cell ticks its box: a finger needs the room */
+.notif-box {
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  min-height: 32px;
+  margin: -4px 0;
+  padding-top: 8px;
+  cursor: pointer;
+}
+.notif-box > input {
+  margin: 0;
 }
 
 /* ---------------------------------------------------------------- inbox (the bell) */
@@ -11738,7 +12397,7 @@ span.ide-deleted {
   }
 }
 .inbox {
-  width: min(380px, calc(100vw - 48px));
+  width: min(380px, calc(100vw - 22px));
   margin: -12px;
 }
 .inbox-head {
@@ -11822,12 +12481,20 @@ span.ide-deleted {
   flex-direction: column;
   gap: 4px;
 }
+/* its icons on its first line, its class muted before its name */
 .test-failure .link-btn {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
+  font-size: 12.5px;
   text-align: left;
   overflow-wrap: anywhere;
+}
+.test-failure .link-btn > svg {
+  height: 1lh;
+}
+.test-failure .test-class {
+  color: var(--text-muted);
 }
 .test-output {
   margin: 6px 0 4px 20px;
@@ -11844,6 +12511,7 @@ span.ide-deleted {
 }
 /* a project's storage, the largest kind first: its name, a bar of the whole, its size and share */
 .storage-kinds {
+  container: storage / inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -11880,7 +12548,7 @@ span.ide-deleted {
   text-align: right;
   white-space: nowrap;
 }
-@media (max-width: 600px) {
+@container storage (width < 480px) {
   /* the name on its own line; the bars still line up */
   .storage-kind {
     grid-template-columns: minmax(0, 1fr) 8.5em 3.5em;
@@ -11899,7 +12567,6 @@ span.ide-deleted {
   margin-bottom: 8px;
 }
 .registry-howto summary {
-  cursor: pointer;
   font-weight: 600;
 }
 .registry-repo {
@@ -12460,6 +13127,13 @@ a.chart-timeline-mark:focus-visible {
   .finding-meta {
     margin-left: 22px;
   }
+  /* what kind it is, after the facts: before a long path it had a line alone */
+  .finding-meta > .pill {
+    order: 1;
+  }
+  .finding-meta > :last-child {
+    margin-right: calc(8px - var(--sep));
+  }
   .finding-block {
     grid-area: 3 / 1 / auto / -1;
     justify-self: start;
@@ -12493,12 +13167,11 @@ a.chart-timeline-mark:focus-visible {
 
 /* code search results */
 .code-search-filters input {
-  height: 28px;
   max-width: 100%;
 }
 /* where the search looks (a project or a group): as tall as the inputs beside it */
 .code-search-filters .pill {
-  height: 28px;
+  height: var(--control-h);
   padding: 0 2px 0 10px;
   border-radius: var(--radius);
   color: var(--text);
@@ -12519,6 +13192,7 @@ a.chart-timeline-mark:focus-visible {
 .code-hit {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  background: var(--bg);
   overflow: hidden;
 }
 .code-hit-head {
@@ -12545,9 +13219,7 @@ a.chart-timeline-mark:focus-visible {
   border-top: 1px dashed var(--border);
 }
 /* what was searched for, in the code found and in the titles found; a name in the lines that use it */
-.code-hit mark,
-.search-results mark,
-.code-nav-text mark {
+mark {
   border-radius: 2px;
   background: var(--warn-soft);
   color: inherit;
@@ -12650,14 +13322,14 @@ a.chart-timeline-mark:focus-visible {
   .side-link,
   .scrim,
   .ready-ring .done,
-  .segmented::before {
+  .segmented::before,
+  .segmented[data-uneven="slides"]::before {
     transition: none;
   }
   .select-menu,
   .dropdown,
   .popover,
-  .modal,
-  .toast {
+  .modal {
     transition: opacity 150ms ease;
   }
   .select-menu[data-starting-style],
@@ -12668,7 +13340,6 @@ a.chart-timeline-mark:focus-visible {
     transform: none;
   }
   @starting-style {
-    .toast,
     .theme-icon,
     .inbox-count {
       transform: none;
@@ -12770,6 +13441,12 @@ a.chart-timeline-mark:focus-visible {
 }
 .list > .item.wrap > .grow {
   min-width: 12rem;
+}
+/* a machine's access says too much to share its lines with its buttons there */
+@media (max-width: 600px) {
+  .list > .item.access-row > .grow {
+    flex-basis: 100%;
+  }
 }
 /* a failed job's buttons, below what it says where there is no room: together, at the end of their line */
 .list > .item.failed-group > .failed-actions {
@@ -13166,10 +13843,8 @@ a.chart-timeline-mark:focus-visible {
 }
 .smart-group h2 {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 .smart-grid {
@@ -13213,9 +13888,6 @@ a.chart-timeline-mark:focus-visible {
   margin: -8px 0 0;
   font-size: 13px;
   color: var(--text-muted);
-}
-.smart-unassigned summary {
-  cursor: pointer;
 }
 .smart-unassigned p {
   margin: 6px 0 0;
@@ -13323,15 +13995,9 @@ a.chart-timeline-mark:focus-visible {
   color: var(--text-muted);
 }
 .smart-count {
-  min-width: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--chip-bg);
-  color: var(--text-muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 18px;
-  text-align: center;
+  color: var(--text-faint);
+  font: 500 12px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
 }
 .smart-panel section > p {
   margin: 8px 0 0;
@@ -13399,17 +14065,6 @@ a.chart-timeline-mark:focus-visible {
 }
 .smart-panel .smart-failures .test-output {
   max-height: 240px;
-}
-/* a failure: in its row's size, its class muted before its name, the icons at its first line */
-.smart-panel .smart-failures .link-btn {
-  align-items: flex-start;
-  font-size: 12.5px;
-}
-.smart-panel .smart-failures .link-btn > svg {
-  margin-top: 2px;
-}
-.smart-panel .smart-failures .test-class {
-  color: var(--text-muted);
 }
 /* a finding: its title on two lines at most, its file on one, its badge at the title's first line */
 .smart-panel .smart-findings li {
@@ -13560,7 +14215,7 @@ a.chart-timeline-mark:focus-visible {
 .smart-state:hover {
   background: var(--bg-hover);
 }
-.smart-state .st {
+.smart-state > span {
   display: inline-flex;
 }
 .smart-state.failed {
@@ -13606,10 +14261,11 @@ a.chart-timeline-mark:focus-visible {
 .smart-tag {
   flex: none;
   padding: 0 6px;
-  border-radius: 999px;
-  background: var(--chip-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-size: 11px;
+  line-height: 16px;
 }
 .smart-note {
   padding: 8px 10px;
@@ -13994,6 +14650,19 @@ button.block-chip {
 .parts-bar .tab-count {
   margin-left: 6px;
 }
+/* on a phone the search takes what its line has left */
+@media (max-width: 600px) {
+  .smart-tools {
+    gap: 8px;
+  }
+  .smart-tools > .grow {
+    display: none;
+  }
+  .smart-tools > .smart-find {
+    flex: 1 1 200px;
+    width: auto;
+  }
+}
 .parts-key {
   display: inline-flex;
   align-items: center;
@@ -14028,6 +14697,13 @@ button.block-chip {
 .parts-stage {
   position: relative;
   padding: 30px 26px 26px;
+  /* aside of the details that would hide the part chosen (useClear) */
+  transition: transform 200ms var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .parts-stage {
+    transition: none;
+  }
 }
 .parts-lines {
   position: absolute;
@@ -14109,13 +14785,16 @@ button.block-chip {
   flex-direction: column;
   min-width: 0;
 }
+/* on two lines rather than cut: in a small window its card is narrow */
 .part-name {
+  display: -webkit-box;
   overflow: hidden;
   font-size: 15px;
   font-weight: 700;
   line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .part-about {
   display: -webkit-box;
@@ -14143,7 +14822,7 @@ button.block-chip {
 }
 .part-now {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
   padding: 7px 14px;
@@ -14154,6 +14833,10 @@ button.block-chip {
 }
 .part-now > svg {
   flex: none;
+  height: 1lh;
+}
+.part-now > .ellipsis {
+  white-space: normal;
 }
 .part-open {
   flex: none;
@@ -14298,6 +14981,26 @@ button.block-chip {
 }
 .parts-frame.listed .parts-with {
   grid-column: 1 / -1;
+}
+/* the details over the cards' right side follow the page as it goes down the list */
+@media (min-width: 901px) {
+  .parts-frame.listed {
+    display: grid;
+  }
+  .parts-frame.listed > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .parts-frame.listed > .smart-panel {
+    position: sticky;
+    top: calc(var(--topbar-h) + 12px);
+    right: auto;
+    bottom: auto;
+    align-self: start;
+    justify-self: end;
+    max-height: calc(100vh - var(--topbar-h) - 24px);
+    margin: 12px 12px 0 0;
+  }
 }
 /* a project of a single part: that part, large */
 .part-one {

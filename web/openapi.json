@@ -24246,15 +24246,29 @@
       },
       "ProjectHit": {
         "type": "object",
+        "description": "A project found: what its row in any list of projects shows.",
         "required": [
           "id",
           "full_path",
           "name",
           "description",
           "visibility",
-          "last_activity_at"
+          "last_activity_at",
+          "archived",
+          "star_count"
         ],
         "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Read-only (its Owner can unarchive it)."
+          },
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The avatar's URL (versioned), when it has one."
+          },
           "description": {
             "type": "string"
           },
@@ -24272,9 +24286,15 @@
           "name": {
             "type": "string"
           },
+          "star_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people starred it."
+          },
           "visibility": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "0 private, 10 internal, 20 public."
           }
         }
       },

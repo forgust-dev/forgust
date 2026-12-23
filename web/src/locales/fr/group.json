@@ -36,7 +36,9 @@
     "updates_switch": "Mises à jour des dépendances pour les projets du groupe",
     "scanning_description": "Activez les analyseurs intégrés pour les projets du groupe : tous ceux qui n’ont jamais choisi, et tous les nouveaux. Chaque projet peut toujours les désactiver.",
     "scanning_switch": "Analyse de sécurité pour les projets du groupe",
-    "turned_on": "Activé pour les nouveaux projets ; activé pour {{projects}} projet(s) existant(s).",
+    "turned_on_one": "Activé pour les nouveaux projets ; activé pour {{count}} projet existant.",
+    "turned_on_many": "Activé pour les nouveaux projets ; activé pour {{count}} de projets existants.",
+    "turned_on_other": "Activé pour les nouveaux projets ; activé pour {{count}} projets existants.",
     "updates_off": "Les nouveaux projets n’ont plus les mises à jour des dépendances.",
     "scanning_off": "Les nouveaux projets n’ont plus l’analyse de sécurité.",
     "updates_unavailable": "Cette instance ne propose pas les mises à jour des dépendances."

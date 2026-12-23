@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useQuery } from "../../../api/query";
 import { ArrowUp, Download, File, Folder } from "lucide-react";
 import { api, ApiError, qs, type S } from "../../../api/client";
 import { size } from "../../../words";

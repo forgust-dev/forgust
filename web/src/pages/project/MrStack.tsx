@@ -1,6 +1,6 @@
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "../../api/query";
 import { GitBranch, Layers, X, ArrowDownToLine, GitMerge } from "lucide-react";
 import { api, qs, type S } from "../../api/client";
 import { ago } from "../../words";
@@ -11,14 +11,13 @@ import type { Ctx } from "./Project";
 import { StateMark, mrLook } from "../../components/states";
 import { StateBadge } from "../../components/ui";
 
-/** Open merge requests of the project (shared with the list's cache key). */
-export function useOpenMrs(ctx: Ctx, enabled = true) {
-  return useQuery({
+/** Open merge requests of the project. */
+export const openMrsOf = (ctx: Ctx) =>
+  queryOptions({
     queryKey: ["mrs", ctx.p.id, "opened", ""],
     queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ state: "opened", per_page: 100 })}`),
-    enabled,
   });
-}
+export const useOpenMrs = (ctx: Ctx, enabled = true) => useQuery({ ...openMrsOf(ctx), enabled });
 
 /** "2/3" chip for list rows. */
 export function StackChip({ stack }: { stack?: S["StackBadge"] | null }) {

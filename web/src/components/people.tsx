@@ -1,8 +1,9 @@
 import { forwardRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { Check, CircleCheck, CircleDot, Clock, MessageSquare, RotateCcw, UserPlus } from "lucide-react";
 import { api, qs, type S } from "../api/client";
+import { glideTo } from "../shell/scroll";
 import { Popover } from "./controls";
 import { Avatar, UserLink } from "./ui";
 
@@ -86,7 +87,7 @@ export function ReviewerList({ reviewers, onRerequest }: { reviewers: Reviewer[]
                 aria-label={t("people.see_comment", { state: did })}
                 onClick={(e) => {
                   e.preventDefault();
-                  document.getElementById(`note_${r.review_note_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  glideTo(document.getElementById(`note_${r.review_note_id}`), "center");
                 }}
               >
                 {s.icon}

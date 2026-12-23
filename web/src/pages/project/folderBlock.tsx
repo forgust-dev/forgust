@@ -1,4 +1,4 @@
-import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery } from "../../api/query";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, qs, type S } from "../../api/client";

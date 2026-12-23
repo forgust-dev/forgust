@@ -5,7 +5,10 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const row = page.locator(".pipeline-row").filter({ hasText: "main" }).last();
   await expect(row).toBeVisible();
-  await row.locator(".status-badge").click();
+  // on a phone, an issue's row: its state's icon at the left, its title whole
+  await expect(row.locator(".status-badge")).toBeVisible({ visible: !isMobile(page) });
+  if (isMobile(page)) await expect(row.locator(".row-icon").getByRole("img")).toBeVisible();
+  await row.locator(".row-title").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const graph = page.getByRole("list", { name: "Pipeline graph" });
   await expect(graph.locator(`.job-card[data-job="build"]`)).toBeVisible();
@@ -15,6 +18,9 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await graph.getByRole("link", { name: "build" }).click();
   await at(page, new RegExp(`^${P}/-/jobs/\\d+$`));
   await expect(page.locator(".log-header", { hasText: "Executing \"step_script\"" })).toBeVisible();
+  // its state is said once, beside its name
+  const pane = page.getByRole("region", { name: "Job build" });
+  await expect(pane.getByText("passed", { exact: true })).toHaveCount(1);
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toBeVisible();
   // colors come through as styles, not escape codes
   await expect(page.locator(".log-body")).not.toContainText("[32;1m");
@@ -23,6 +29,14 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.locator(".log-header", { hasText: "step_script" }).getByRole("button").click();
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toHaveCount(0);
   await expect(page.locator(".log-line", { hasText: "Job succeeded" })).toBeVisible();
+  // long lines wrap, unless asked to stay whole; the choice is kept
+  const wrap = page.locator(".log-bar").getByRole("button", { name: "Wrap" });
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".log-text").first()).toHaveCSS("white-space", "pre-wrap");
+  await wrap.click();
+  await expect(page.locator(".log-text").first()).toHaveCSS("white-space", "pre");
+  await page.reload();
+  await expect(wrap).toHaveAttribute("aria-pressed", "false");
 });
 
 test("what runs counts its time by itself", async ({ page }) => {
@@ -36,7 +50,7 @@ test("what runs counts its time by itself", async ({ page }) => {
     await route.fulfill({ response, json: { ...p, ...running, started_at: ago(86_400), counts_from: running.started_at, jobs: p.jobs.map((j: { name: string }) => (j.name === "build" ? { ...j, ...running } : j)) } });
   });
   await page.goto(`${P}/-/pipelines`);
-  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".status-badge").click();
+  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".row-title").click();
   const took = page.locator(".facts-bar > div", { has: page.locator("dt", { hasText: /^Duration$/ }) }).locator("dd");
   await expect(took).toHaveText(/1m (2[3-9]|[3-5]\d)s$/);
   const first = await took.innerText();
@@ -47,7 +61,7 @@ test("what runs counts its time by itself", async ({ page }) => {
 test("a pipeline leads to its merge request, a job sits under its pipeline", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const row = page.locator(".pipeline-row").filter({ has: page.getByRole("link", { name: SEED.feature, exact: true }) });
-  await row.first().locator(".status-badge").click();
+  await row.first().locator(".row-title").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const iid = new URL(page.url()).pathname.split("/").pop();
   // a job's crumbs: its pipeline, then its name
@@ -68,6 +82,10 @@ test("run a pipeline, in a window over the list", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const status = page.getByRole("navigation", { name: "Status" }).getByRole("button", { name: "Canceled" });
   await status.click();
+  // in the address: a reload keeps it
+  await expect(page).toHaveURL(/\/-\/pipelines\?status=canceled$/);
+  await page.reload();
+  await expect(status).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("link", { name: "Run pipeline" }).first().click();
   await expect(run).toBeVisible();
   await at(page, new RegExp(`^${P}/-/pipelines/new$`));

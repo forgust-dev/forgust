@@ -311,6 +311,8 @@ jobs:
         run: npm run locales
       - name: Words are in the catalogs, but in the files still to translate
         run: npm run words
+      - name: Nothing private to a library, and the app's own hooks where it has some
+        run: npm run imports
       - name: Types from OpenAPI are committed
         run: npm run gen:api && git diff --exit-code src/api/schema.d.ts
       - run: npm run build

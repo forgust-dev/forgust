@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, keepPreviousData } from "../../api/query";
 import { CalendarClock, CalendarDays, CheckCircle2, CircleDot, GitMerge, Milestone as MilestoneIcon, Plus, RotateCcw } from "lucide-react";
 import { api, qs, type S } from "../../api/client";
 import { day, listed } from "../../words";
 import { closable, daysUntil, localIso, nextDue } from "../../dates";
-import { ConfidentialMark, Empty, Field, FilterTabs, ListHead, Q, StateBadge, useNamed } from "../../components/ui";
+import { ConfidentialMark, Empty, Field, FilterTabs, ListHead, Q, StateBadge, useNamed, useListed } from "../../components/ui";
 import { DecideCard, Ring, type DecideRow } from "../../components/decide";
 import { Select } from "../../components/controls";
 import { Choice, CreatePage, MarkdownField } from "../../components/Create";
@@ -25,8 +25,9 @@ type M = S["Milestone"];
 // for what is said outside a component: read as it is said, in the language chosen then
 const say = i18next.getFixedT(null, "milestones");
 
-export function useMilestones(projectId: number, state: "active" | "closed" | "all" = "active") {
-  return useQuery({ queryKey: ["milestones", projectId, state], queryFn: () => api.get<M[]>(`/projects/${projectId}/milestones${qs({ state })}`) });
+/** `later`: what a list still closed offers, which its page does not wait for. */
+export function useMilestones(projectId: number, state: "active" | "closed" | "all" = "active", { later = false } = {}) {
+  return useQuery({ queryKey: ["milestones", projectId, state], queryFn: () => api.get<M[]>(`/projects/${projectId}/milestones${qs({ state })}`), placeholderData: keepPreviousData, meta: { later } });
 }
 
 /** Past due (and still open). */
@@ -179,6 +180,7 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
   const [params, setParams] = useSearchParams();
   const state = (params.get("state") as "active" | "closed" | "all") || "active";
   const q = useMilestones(ctx.p.id, state);
+  const shown = useListed(q, state);
   // the open one due first, whatever the tab shows
   const open = useMilestones(ctx.p.id, "active");
   const next = nextMilestone(open.data ?? []);
@@ -223,7 +225,7 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>{t(state === "active" ? "none_open" : "none")}</Empty>
+            <Empty>{t(shown === "active" ? "none_open" : "none")}</Empty>
           ) : (
             <div className="list rows">
               {list.map((m) => (
@@ -515,7 +517,7 @@ function Form({ ctx, m }: { ctx: Ctx; m?: M }) {
 /** Sidebar fact: the milestone, editable by those who may set labels. */
 export function MilestoneFact({ ctx, current, title, canEdit, onChange }: { ctx: Ctx; current?: number | null; title?: string | null; canEdit: boolean; onChange: (id: number) => void }) {
   const { t } = useTranslation("milestones");
-  const list = useMilestones(ctx.p.id, "active");
+  const list = useMilestones(ctx.p.id, "active", { later: true });
   const options = [{ value: "0", label: t("fact.no_milestone") }, ...(list.data ?? []).map((m) => ({ value: String(m.id), label: m.title }))];
   if (current && title && !options.some((o) => o.value === String(current))) options.push({ value: String(current), label: title });
   return (

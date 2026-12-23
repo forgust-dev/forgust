@@ -1,19 +1,19 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "../api/query";
 import { api, type S } from "../api/client";
 import { Select } from "./controls";
 import { useConfirm } from "../shell/dialog";
 
 type Kind = "merge_request" | "issue";
 
-export function useTemplates(projectId: number, kind: Kind) {
-  return useQuery({
+export const templatesOf = (projectId: number, kind: Kind) =>
+  queryOptions({
     queryKey: ["templates", projectId, kind],
     queryFn: () => api.get<S["DescriptionTemplate"][]>(`/projects/${projectId}/templates/${kind}`),
     staleTime: 60_000,
   });
-}
+export const useTemplates = (projectId: number, kind: Kind) => useQuery(templatesOf(projectId, kind));
 
 /**
  * Description templates from the repository: "Default" fills an empty

@@ -129,7 +129,7 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
         {assay && (
           <div className="banner info" role="note">
             <MapIcon size={16} aria-hidden />
-            <span className="grow small">
+            <span className="grow">
               {t("edit.correction")}
             </span>
           </div>
