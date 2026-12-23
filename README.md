@@ -139,6 +139,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Users, storage and quotas
 - Runners, background jobs and health checks
 - Backups from the UI
+- The web app in English and French ([to translate it](TRANSLATING.md))
 
 ### 🔌 Integrations
 - Import from GitLab, GitHub, Gitea and Forgejo
@@ -184,7 +185,7 @@ The median of 30 page loads and of 10 pipelines; how they were measured:
 
 ## Status
 
-Forgust is young (0.14) and built for private teams first. Not there yet: forks and
+Forgust is young (0.15) and built for private teams first. Not there yet: forks and
 merge requests from forks, wikis, snippets, package registries, issue boards, system
 hooks, and SAML or LDAP sign-in. Code search covers each project's default branch only.
 
