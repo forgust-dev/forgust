@@ -71,6 +71,10 @@ function sgr(style: Style, params: string): Style {
   return s;
 }
 
+/** Escapes that are no `ESC [`: a title or a link (`ESC ] … BEL` or `ESC \\`), a character set (`ESC ( B`, which
+ *  `tput sgr0` writes), a cursor saved (`ESC 7`). One cut short by the end of the text goes too. */
+const OTHER_ESCAPE = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|$)|[ -/]+[0-~]?|[0-Z\\^-~]|$)/y;
+
 /** ANSI text → styled spans (non-SGR escapes are dropped). */
 export function spans(text: string, start: Style = {}): { spans: Span[]; style: Style } {
   const out: Span[] = [];
@@ -90,15 +94,23 @@ export function spans(text: string, start: Style = {}): { spans: Span[]; style: 
       i = j;
       continue;
     }
+    if (ch === "\x1b") {
+      OTHER_ESCAPE.lastIndex = i;
+      const m = OTHER_ESCAPE.exec(text);
+      if (m) {
+        i += m[0].length - 1;
+        continue;
+      }
+    }
     buf += ch;
   }
   if (buf) out.push({ text: buf, style });
   return { spans: out, style };
 }
 
-/** `a\rb` shows `b` (progress bars); a trailing `\r` is ignored. */
+/** `a\rb` shows `b` (progress bars); trailing ones (`\r\r\n`, from a terminal of a terminal) are ignored. */
 function applyCarriageReturns(s: string): string {
-  const t = s.endsWith("\r") ? s.slice(0, -1) : s;
+  const t = s.replace(/\r+$/, "");
   const i = t.lastIndexOf("\r");
   return i < 0 ? t : t.slice(i + 1);
 }

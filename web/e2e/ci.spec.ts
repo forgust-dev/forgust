@@ -1,4 +1,4 @@
-import { test, expect, P, SEED, at, isMobile } from "./fixtures";
+import { test, expect, P, SEED, at, isMobile, csrfHeaders } from "./fixtures";
 import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 test("pipelines list, graph and a job log with sections", async ({ page }) => {
@@ -302,4 +302,63 @@ test("schedules", async ({ page }) => {
   await row.getByRole("button", { name: "Delete schedule" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete schedule" }).click();
   await expect(page.getByRole("article", { name: "Schedule Nightly e2e" })).toHaveCount(0);
+});
+
+test("a job's log: a line has its address, following it stops as the reader goes up, and its attempts lead to each other", async ({ page }) => {
+  const csrf = await csrfHeaders(page);
+  const project = await (await page.request.get(`/api/v1/resolve?path=${P.slice(1)}`)).json();
+  const api = `/api/v1/projects/${project.id}`;
+  const tag = `e2e-log-${Date.now() % 100000}`;
+  let fake: FakeForgustRunner | null = null;
+  try {
+    const ci = `on: push\njobs:\n  flaky:\n    image: alpine\n    runs-on: [${tag}]\n    allow-failure: true\n    steps:\n      - run: make\n`;
+    const c = await page.request.post(`${api}/repository/commits`, {
+      headers: csrf,
+      data: { branch: tag, start_branch: "main", commit_message: "log", actions: [{ action: "update", file_path: ".forgust/workflows/ci.yml", content: ci }] },
+    });
+    expect(c.ok(), await c.text()).toBe(true);
+    const runner = await (await page.request.post(`${api}/runners`, { headers: csrf, data: { description: tag, tags: [tag], run_untagged: false } })).json();
+    fake = await FakeForgustRunner.start(page.request, E2E_URL, runner.token);
+    const job = await fake.next();
+    const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `row ${from + i}.\n`).join("");
+    // `tput sgr0` and a link: neither is text
+    fake.log(job, `section_start:1:make[collapsed=true]\r\x1b[0Kmake\n\x1b[32mgreen\x1b(B\x1b[m \x1b]8;;https://example.com\x1b\\docs\x1b]8;;\x1b\\\r\r\n${lines(3, 100)}section_end:2:make\r\x1b[0K\n${lines(101, 200)}`);
+    await page.goto(`${P}/-/jobs/${job.id}`);
+    const row = (n: number) => page.locator(`.log-line[data-n="${n}"]`);
+
+    // it follows the end; gone up, however it was, it stays there
+    await expect(row(200)).toBeInViewport();
+    await page.evaluate(() => window.scrollTo({ top: 200 }));
+    const follow = page.getByRole("button", { name: "Follow" });
+    await expect(follow).toHaveCount(1);
+    fake.log(job, lines(201, 260));
+    await expect(row(260)).toHaveCount(1);
+    expect(await page.evaluate(() => window.scrollY)).toBe(200);
+    await follow.click();
+    await expect(row(260)).toBeInViewport();
+
+    // a line's number is its address, in a section that was closed too
+    await expect(row(50)).toHaveCount(0);
+    await page.locator(".log-header", { hasText: "make" }).locator(".log-text").click();
+    await expect(row(2).locator(".log-text")).toHaveText("green docs");
+    await row(50).locator(".log-n").click();
+    await expect(page).toHaveURL(/#L50$/);
+    await expect(row(50)).toHaveClass(/chosen/);
+    await page.reload();
+    await expect(row(50)).toBeInViewport();
+    await expect(row(50)).toHaveClass(/chosen/);
+    await expect(row(50)).toContainText("row 50.");
+
+    // allowed to fail: amber, in its badge as in its icon
+    await fake.finish(job, "failed");
+    await expect(page.locator(".job-pane .status-badge")).toHaveText("Failed (allowed)");
+    await page.locator(".job-pane-head").getByRole("button", { name: "Retry" }).click();
+    await expect(page).not.toHaveURL(new RegExp(`/jobs/${job.id}\\b`));
+    await page.getByRole("link", { name: "Attempt 1", exact: true }).click();
+    await at(page, new RegExp(`^${P}/-/jobs/${job.id}$`));
+    await expect(page.getByRole("link", { name: "Attempt 2", exact: true })).toBeVisible();
+  } finally {
+    fake?.close();
+    await page.request.delete(`${api}/repository/branches/${tag}`, { headers: csrf });
+  }
 });

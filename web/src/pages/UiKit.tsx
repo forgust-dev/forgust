@@ -250,6 +250,7 @@ export function UiKit() {
             {CI.map((s) => (
               <StatusBadge key={s} status={s} />
             ))}
+            <StatusBadge status="failed" allowFailure />
             <span className="mono">
               <Lasted of={RUNNING} />
             </span>

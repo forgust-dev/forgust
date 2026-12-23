@@ -563,6 +563,7 @@
     "queued": "Attente",
     "finished": "Terminé",
     "attempt": "Tentative",
+    "attempt_n": "Tentative {{n}}",
     "stops": "Arrête",
     "deploys_to": "Déploie vers",
     "newer": "Une tentative plus récente existe",
@@ -577,6 +578,7 @@
     "kept_until": "conservé jusqu’au {{date}}"
   },
   "log": {
+    "line": "Ligne {{n}}",
     "timestamps": "Horodatage",
     "follow": "Suivre",
     "loading": "Chargement du journal…",

@@ -172,6 +172,9 @@ function useParsed(job: number, text: string): Parsed {
   }, [job, text]);
 }
 
+/** The line an address names: `#L12`. */
+const lineOf = (hash: string) => Number(/^#L([1-9]\d*)$/.exec(hash)?.[1]) || null;
+
 const NO_LOG: Parsed = { lines: [], sections: new Map() };
 
 /** `times`: how long the parts of the job took, said beside their sections; `to`: the one to go to. */
@@ -179,7 +182,11 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
   const { t } = useTranslation("ci");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [showTime, setShowTime] = usePref("log.timestamps", false);
-  const [follow, setFollow] = useState(true);
+  const [line, setLine] = useState(() => lineOf(window.location.hash));
+  // the line gone to already: a log that grows does not go back to it
+  const reached = useRef<number | null>(null);
+  // a line asked for comes before the end
+  const [follow, setFollow] = useState(line == null);
   const ref = useRef<HTMLDivElement>(null);
 
   const isOpen = (name: string) => {
@@ -221,38 +228,93 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
 
   // follow the end while the job runs, until the reader scrolls up
   useEffect(() => {
-    if (!live || !follow) return;
+    // nothing written yet: the page stays at its head
+    if (!live || !follow || visible.length === 0) return;
     if (virtual) v.scrollToIndex(visible.length - 1, { align: "end" });
     else window.scrollTo({ top: document.body.scrollHeight });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible.length, live, follow]);
+    // the lines written, not those shown: a section opened or closed moves nothing
+  }, [parsed.lines.length, live, follow]);
+  // whatever scrolls (a wheel, a finger, a key, the scrollbar): up leaves the end, down to it follows again
   useEffect(() => {
     if (!live) return;
+    let last = window.scrollY;
     const onScroll = () => {
-      const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
-      setFollow(atEnd);
+      const y = window.scrollY;
+      const atEnd = window.innerHeight + y >= document.body.scrollHeight - 80;
+      if (y < last && !atEnd) setFollow(false);
+      else if (y > last && atEnd) setFollow(true);
+      last = y;
     };
-    window.addEventListener("wheel", onScroll, { passive: true });
-    window.addEventListener("keydown", onScroll);
-    return () => {
-      window.removeEventListener("wheel", onScroll);
-      window.removeEventListener("keydown", onScroll);
-    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, [live]);
+
+  // the line its address names (`#L12`): its sections open, in the middle of the screen
+  useEffect(() => {
+    if (!line || reached.current === line) return;
+    const l = parsed.lines[line - 1];
+    if (!l) return;
+    const closed: string[] = [];
+    for (let s = l.section; s; s = parsed.sections.get(s)?.section) if (!isOpen(s)) closed.push(s);
+    if (closed.length) {
+      // seen once they are open
+      setOpen((o) => ({ ...o, ...Object.fromEntries(closed.map((s) => [s, true])) }));
+      return;
+    }
+    reached.current = line;
+    setFollow(false);
+    if (virtual) v.scrollToIndex(visible.indexOf(l), { align: "center" });
+    window.requestAnimationFrame(() => ref.current?.querySelector(`[data-n="${line}"]`)?.scrollIntoView({ block: "center" }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [line, parsed, open]);
+  useEffect(() => {
+    const onHash = () => setLine(lineOf(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  const choose = (n: number) => {
+    const to = n === line ? null : n;
+    // it is on screen already: nothing to go to
+    reached.current = to;
+    setLine(to);
+    // not a navigation, which would read the job again
+    window.history.replaceState(window.history.state, "", to ? `#L${to}` : window.location.pathname + window.location.search);
+  };
 
   const row = (l: LogLine, style?: React.CSSProperties) => {
     const h = l.header;
     const part = h && times.get(h.name);
     const dur = sectionDuration(h);
     return (
-      <div key={l.n} className={`log-line ${l.stderr ? "stderr" : ""} ${h ? "log-header" : ""}`} style={style} data-n={l.n}>
-        <span className="log-n">{l.n}</span>
+      <div
+        key={l.n}
+        className={`log-line ${l.stderr ? "stderr" : ""} ${h ? "log-header" : ""} ${l.n === line ? "chosen" : ""}`}
+        style={style}
+        data-n={l.n}
+        // a section's whole line opens and closes it, unless its words are being selected
+        onClick={h && (() => window.getSelection()?.isCollapsed !== false && setOpen({ ...open, [h.name]: !isOpen(h.name) }))}
+      >
+        <a
+          className="log-n"
+          href={`#L${l.n}`}
+          tabIndex={-1}
+          aria-label={t("log.line", { n: l.n })}
+          onClick={(e) => {
+            e.stopPropagation();
+            // a new tab, a new window: the browser's
+            if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+            e.preventDefault();
+            choose(l.n);
+          }}
+        >
+          {l.n}
+        </a>
         {showTime && <span className="log-time">{l.time ? l.time.slice(11, 19) : ""}</span>}
         {h ? (
           // named after its section, as the line reads (its state is aria-expanded's)
           <button
             className="log-toggle"
-            onClick={() => setOpen({ ...open, [h.name]: !isOpen(h.name) })}
             aria-expanded={isOpen(h.name)}
             aria-label={l.spans.map((s) => s.text).join("").trim() || h.name}
           >
@@ -398,12 +460,17 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
     qc.invalidateQueries({ queryKey: ["job", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["pipeline", ctx.p.id] });
   });
+  // one at a time: a second click would be refused
+  const [busy, setBusy] = useState(false);
   // the job on screen, which is the one left while the next one comes (keepPreviousData)
   const send = async (j: S["JobDto"], what: "retry" | "play" | "cancel" | "unschedule") => {
     if (what === "play" && !(await confirmRun(j))) return;
     let retried: number | null = null;
     const done = t(what === "retry" ? "job.retrying" : what === "play" ? "job.started" : what === "unschedule" ? "job.unscheduled" : "job.canceling");
-    if (await run(async () => (retried = (await api.post<S["JobDto"]>(`/projects/${ctx.p.id}/jobs/${j.id}/${what}`)).id), done) && what === "retry" && retried != null) {
+    setBusy(true);
+    const worked = await run(async () => (retried = (await api.post<S["JobDto"]>(`/projects/${ctx.p.id}/jobs/${j.id}/${what}`)).id), done);
+    setBusy(false);
+    if (worked && what === "retry" && retried != null) {
       nav(`${ctx.web}/-/jobs/${retried}`);
     }
   };
@@ -425,22 +492,22 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   <StatusIcon status={j.status} allowFailure={j.allow_failure} size={18} />
                   <h2 className="grow">{j.name}</h2>
                   {j.can_run && (j.status === "manual" || j.status === "scheduled") && (
-                    <button className="btn primary small" onClick={() => send(j, "play")}>
+                    <button className="btn primary small" disabled={busy} aria-busy={busy} onClick={() => send(j, "play")}>
                       <Play size={14} /> {t(j.status === "scheduled" ? "run_now" : "job.run")}
                     </button>
                   )}
                   {j.can_run && j.status === "scheduled" && (
-                    <button className="btn small" onClick={() => send(j, "unschedule")}>
+                    <button className="btn small" disabled={busy} aria-busy={busy} onClick={() => send(j, "unschedule")}>
                       {t("job.unschedule")}
                     </button>
                   )}
-                  {j.can_run && live && (
-                    <button className="btn small" onClick={() => send(j, "cancel")}>
+                  {j.can_run && live && j.status !== "canceling" && (
+                    <button className="btn small" disabled={busy} aria-busy={busy} onClick={() => send(j, "cancel")}>
                       <Square size={13} /> {t("common:actions.cancel")}
                     </button>
                   )}
                   {j.can_run && !j.retried && RETRYABLE.includes(j.status) && (
-                    <button className="btn small" onClick={() => send(j, "retry")}>
+                    <button className="btn small" disabled={busy} aria-busy={busy} onClick={() => send(j, "retry")}>
                       <RotateCcw size={13} /> {t("retry")}
                     </button>
                   )}
@@ -454,15 +521,17 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       </a>
                     </>
                   )}
-                  <a className="btn small" href={`/api/v1/projects/${ctx.p.id}/jobs/${j.id}/raw`} target="_blank" rel="noreferrer">
-                    <FileText size={13} /> {t("job.raw")}
-                  </a>
+                  {(j.trace_size > 0 || log.parsed.lines.length > 0) && (
+                    <a className="btn small" href={`/api/v1/projects/${ctx.p.id}/jobs/${j.id}/raw`} target="_blank" rel="noreferrer">
+                      <FileText size={13} /> {t("job.raw")}
+                    </a>
+                  )}
                 </div>
                 <dl className="facts-bar">
                   <div>
                     <dt>{t("status_title")}</dt>
                     <dd>
-                      <StatusBadge status={j.status} />
+                      <StatusBadge status={j.status} allowFailure={j.allow_failure} />
                     </dd>
                   </div>
                   {j.runner_description && (
@@ -500,10 +569,23 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                       <dd title={moment(j.finished_at)}>{ago(j.finished_at)}</dd>
                     </div>
                   )}
-                  {j.attempt > 1 && (
+                  {j.attempts.length > 1 && (
                     <div>
                       <dt>{t("job.attempt")}</dt>
-                      <dd>{j.attempt}</dd>
+                      <dd className="attempts">
+                        {/* the first one first */}
+                        {[...j.attempts].reverse().map((id, i) =>
+                          id === j.id ? (
+                            <b key={id} aria-current="page">
+                              {i + 1}
+                            </b>
+                          ) : (
+                            <Link key={id} to={`${ctx.web}/-/jobs/${id}`} aria-label={t("job.attempt_n", { n: i + 1 })}>
+                              {i + 1}
+                            </Link>
+                          ),
+                        )}
+                      </dd>
                     </div>
                   )}
                   {j.coverage != null && (
