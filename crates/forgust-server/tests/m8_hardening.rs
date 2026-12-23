@@ -40,6 +40,33 @@ async fn security_headers_everywhere(pool: sqlx::PgPool) {
     assert_eq!(r.headers()["referrer-policy"], "strict-origin-when-cross-origin");
 }
 
+/// The web app's files go compressed to whoever reads it, as the build left them beside each one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_app_s_files_are_sent_compressed(pool: sqlx::PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    for (name, bytes) in [("a.js", "as built"), ("a.js.br", "in brotli"), ("a.js.gz", "in gzip"), ("b.js", "alone")] {
+        std::fs::write(dir.path().join("assets").join(name), bytes).unwrap();
+    }
+    let static_dir = dir.path().to_path_buf();
+    let srv = TestServer::start_with(pool, move |c| c.server.static_dir = static_dir).await;
+    let http = reqwest::Client::builder().no_gzip().no_brotli().build().unwrap();
+    for (file, accepts, encoding, body) in [
+        ("a.js", "gzip, deflate, br, zstd", Some("br"), "in brotli"),
+        // over plain HTTP a browser reads gzip alone
+        ("a.js", "gzip, deflate", Some("gzip"), "in gzip"),
+        ("a.js", "identity", None, "as built"),
+        ("b.js", "gzip, deflate, br, zstd", None, "alone"),
+    ] {
+        let r = http.get(format!("{}/assets/{file}", srv.base)).header("accept-encoding", accepts).send().await.unwrap();
+        assert_eq!(r.headers().get("content-encoding").map(|v| v.to_str().unwrap()), encoding, "{file} {accepts}");
+        assert_eq!(r.headers()["vary"], "accept-encoding", "{file} {accepts}");
+        assert_eq!(r.headers()["cache-control"], "public, max-age=31536000, immutable");
+        assert!(r.headers()["content-type"].to_str().unwrap().contains("javascript"), "{:?}", r.headers());
+        assert_eq!(r.text().await.unwrap(), body, "{file} {accepts}");
+    }
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn https_instances_send_hsts_and_metrics_can_need_a_token(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| {
