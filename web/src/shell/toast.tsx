@@ -11,8 +11,9 @@ type Open = { to: string; onOpen?: () => void };
 export type Done = { detail?: string; undo?: () => void };
 type Toast = { id: number; kind: "ok" | "error" | "notice"; text: string; open?: Open; leaving?: boolean } & Done;
 
-/** Something to read and act on, which stays until dismissed or withdrawn (one per `key`). */
-export type Announcement = { key: string; title: string; text: string; action?: { label: string; href: string }; onDismiss?: () => void };
+/** Something to read and act on (a link, or what its button does), which stays until dismissed or
+ *  withdrawn (one per `key`); `warn`: something is wrong. */
+export type Announcement = { key: string; warn?: boolean; title: string; text: string; action?: { label: string } & ({ href: string } | { run: () => void; busy: boolean }); onDismiss?: () => void };
 
 const Ctx = createContext<{
   ok: (t: string, more?: Done) => void;
@@ -72,10 +73,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const announce = useCallback(
     (a: Announcement) =>
       setAnnouncements((all) => {
-        const here = all.find((x) => x.key === a.key);
-        if (!here) return [...all, a];
-        // one per key; announced again on its way out, it stays
-        return here.leaving ? all.map((x) => (x === here ? { ...x, leaving: false } : x)) : all;
+        // one per key: announced again, it says what it says now, and stays if it was on its way out
+        return all.some((x) => x.key === a.key) ? all.map((x) => (x.key === a.key ? a : x)) : [...all, a];
       }),
     [],
   );
@@ -91,16 +90,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {createPortal(
         <div className="toasts" role="status" aria-live="polite">
           {announcements.map((a) => (
-            <div key={a.key} className={`toast info${a.leaving ? " leaving" : ""}`}>
-              <Info size={16} />
+            <div key={a.key} className={`toast info${a.warn ? " warn" : ""}${a.leaving ? " leaving" : ""}`}>
+              {a.warn ? <CircleAlert size={16} /> : <Info size={16} />}
               <div className="grow toast-body">
                 <strong>{a.title}</strong>
                 <span>{a.text}</span>
-                {a.action && (
-                  <a className="btn small" href={a.action.href} target="_blank" rel="noreferrer">
-                    {a.action.label}
-                  </a>
-                )}
+                {a.action &&
+                  ("href" in a.action ? (
+                    <a className="btn small" href={a.action.href} target="_blank" rel="noreferrer">
+                      {a.action.label}
+                    </a>
+                  ) : (
+                    <button className="btn small" disabled={a.action.busy} aria-busy={a.action.busy} onClick={a.action.run}>
+                      {a.action.label}
+                    </button>
+                  ))}
               </div>
               <button
                 className="icon-btn"

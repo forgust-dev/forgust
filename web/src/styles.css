@@ -3642,6 +3642,9 @@ details[open] > summary:not(.markdown *)::before {
 .toast.info > svg:first-child {
   color: var(--info);
 }
+.toast.warn > svg:first-child {
+  color: var(--warn);
+}
 .toast-body {
   display: flex;
   flex-direction: column;

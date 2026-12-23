@@ -6,7 +6,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "../api/query";
 import { CircleAlert, Pencil } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, inLocale, moment } from "../words";
-import { Badge, Commands, CopyField, FieldGroup, Q, Section } from "../components/ui";
+import { Badge, Commands, CopyField, FieldGroup, MoreFailed, Q, Section } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { EmptyRow } from "../components/settings";
 import { useAct } from "../shell/toast";
@@ -335,6 +335,7 @@ export function AssistantActivity() {
                       <CallLines calls={list} when={(c) => timeOf(c.at)} />
                     </div>
                   ))}
+                  <MoreFailed q={pages} />
                   {pages.hasNextPage && (
                     <div>
                       <button type="button" className="btn small" disabled={pages.isFetchingNextPage} onClick={() => pages.fetchNextPage()}>

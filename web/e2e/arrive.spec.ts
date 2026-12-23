@@ -209,6 +209,54 @@ test("code that cannot be loaded is said in the page's place; gone with an updat
 /** Only the page's middle. */
 const middles = (seen: string[]) => seen.map((s) => s.replace(/ \(.*/, "")).filter((s, i, all) => s !== all[i - 1]);
 
+test("a page being read stays when it could not be read again; one that is not there is asked for once", async ({ page, errors }) => {
+  test.skip(isMobile(page), "the sidebar's links");
+  const { project, web, api, remove } = await freshProject(page, "stays", { "README.md": "# Stays\n" });
+  try {
+    const issue = await api("post", `/projects/${project.id}/issues`, { title: "The cart forgets" });
+    await page.goto(`${web}/-/issues/${issue.iid}`);
+    const comment = page.locator(".composer textarea");
+    await comment.fill("Half a comment");
+    // a while later the server restarts: an entry of the menu reads its page ahead, in vain
+    await page.evaluate(() => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + 60_000;
+    });
+    let asked = 0;
+    const down = /\/api\/v1\/(resolve\?|projects\/\d+$)/;
+    await page.route(down, (route) => {
+      asked++;
+      return route.abort();
+    });
+    await page.locator(".sidebar").getByRole("link", { name: "Milestones" }).focus();
+    await expect.poll(() => asked).toBe(3);
+    await page.waitForTimeout(200);
+    await expect(comment).toHaveValue("Half a comment");
+    await page.unroute(down);
+
+    // its group is hidden from now on
+    await page.route(/\/resolve\?path=[^%]+$/, (route) => {
+      asked++;
+      return route.fulfill({ status: 404, json: { code: "not_found", message: "not found" } });
+    });
+    await expect(async () => {
+      await page.goto(web);
+      await expect(page.locator("main .code-glance")).toBeVisible();
+      const seen = await watch(page);
+      asked = 0;
+      await page.locator(".side-link.back").click();
+      await expect(page.locator("main").getByRole("heading", { name: "Not found" })).toBeVisible();
+      await page.waitForTimeout(200);
+      expect(middles(await seen())).toEqual(["overview", "not found"]);
+      expect(asked).toBe(1);
+    }).toPass();
+  } finally {
+    // the browser's own words for each request that failed
+    errors.length = 0;
+    await remove();
+  }
+});
+
 test("while a page is on its way: a double click goes there once, a search that settles does not come back, what stays is up to date", async ({ page }) => {
   const { project, web, api, remove } = await freshProject(page, "between", { "README.md": "# Between\n" });
   try {
@@ -367,6 +415,38 @@ test("a browser without the Navigation API: a page still arrives whole, and a se
     await page.waitForTimeout(400);
     await at(page, `${web}/-/issues/${issue.iid}`);
   } finally {
+    await remove();
+  }
+});
+
+test("what was sent and cannot be read again: a notice says so, until it is", async ({ page, errors }) => {
+  const { project, web, api, remove } = await freshProject(page, "missed", { "README.md": "# Missed\n" });
+  try {
+    const issue = await api("post", `/projects/${project.id}/issues`, { title: "The cart forgets" });
+    await page.goto(`${web}/-/issues/${issue.iid}`);
+    // the comment goes through, then the server restarts
+    let down = false;
+    await page.route(/\/issues\/\d+\/notes/, (route) => {
+      if (route.request().method() !== "POST") return down ? route.abort() : route.continue();
+      down = true;
+      return route.continue();
+    });
+    const box = page.locator(".composer textarea");
+    const notice = page.locator(".toast").filter({ hasText: "This page could not be refreshed" });
+    await box.fill("Seen here too");
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    // once it was asked for again, twice
+    await expect(notice).toBeVisible({ timeout: 10_000 });
+    await expect(box).toHaveValue("");
+    await expect(page.locator(".mr-title")).toHaveText("The cart forgets");
+    await expect(page.locator(".note")).toHaveCount(0);
+    down = false;
+    await notice.getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator(".note")).toContainText("Seen here too");
+    await expect(notice).toHaveCount(0);
+  } finally {
+    // the browser's own words for each request that failed
+    errors.length = 0;
     await remove();
   }
 });

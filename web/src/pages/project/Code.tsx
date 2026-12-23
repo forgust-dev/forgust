@@ -7,7 +7,7 @@ import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { windowStart } from "../../shell/scroll";
 import { ancestors, api, parentOf, qs, refLink, refName, type S, filesLink } from "../../api/client";
 import { ago, moment, size } from "../../words";
-import { Avatar, Badge, COPY_FAILED_MS, CopyField, CopyIcon, GitPerson, Q, useCopy, type Copied } from "../../components/ui";
+import { Avatar, Badge, COPY_FAILED_MS, CopyField, CopyIcon, GitPerson, Q, readError, useCopy, type Copied } from "../../components/ui";
 import { FilePreview } from "../../components/FilePreview";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
@@ -800,7 +800,7 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
   const narrow = cardWidth > 0 && cardWidth < 640;
   // which hunk starts at each line
   const starts = useMemo(() => new Map((q.data?.hunks ?? []).map((h) => [h.start_line - 1, h])), [q.data]);
-  if (q.error) return <Q q={q}>{() => null}</Q>;
+  if (readError(q)) return <Q q={q}>{() => null}</Q>;
   const width = narrow ? 64 : 250;
   return (
     <div ref={box}>

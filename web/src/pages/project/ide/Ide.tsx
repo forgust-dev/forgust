@@ -54,13 +54,16 @@ export function Ide({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   // after a commit, or once the changes are brought onto a newer one: the workbench
   // starts again on the ref's head, with what the one before it leaves
   const [round, setRound] = useState<{ n: number; kept: Kept | null }>({ n: 0, kept: null });
+  const qc = useQueryClient();
   const { refetch } = r;
   const restart = useCallback(
-    async (kept: Kept) => {
-      await refetch();
+    async (kept: Kept, landed?: string) => {
+      const { isError } = await refetch();
+      // not read again (a restart): where the commit put it is known, and what was there before would come back
+      if (isError && landed) qc.setQueryData<S["RefResolved"]>(keys.resolve(ctx.p.id, first), (was) => was && { ...was, commit: landed });
       setRound((r) => ({ n: r.n + 1, kept }));
     },
-    [refetch],
+    [refetch, qc, ctx.p.id, first],
   );
   // the changes handed over are taken once: a workbench drawn again in the same round
   // (the ref failing to load a moment) reads what this browser kept since
@@ -80,8 +83,8 @@ export function Ide({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
  */
 type Kept = { saved?: Saved | null; tabs: string[]; side: "files" | "changes"; sideOpen: boolean };
 
-/** What the workbench is given to start over, and to learn where the ref is now. */
-type Rounds = { kept: Kept | null; restart: (keep: Kept) => Promise<void>; taken: () => void; refresh: () => Promise<unknown> };
+/** What the workbench is given to start over (`landed`: on the commit it just made), and to learn where the ref is now. */
+type Rounds = { kept: Kept | null; restart: (keep: Kept, landed?: string) => Promise<void>; taken: () => void; refresh: () => Promise<unknown> };
 
 /** Reads what this browser kept for the ref (or what the workbench before it left), then opens the workbench on it. */
 function Session({ ctx, res, path, ...rounds }: { ctx: Ctx; res: S["RefResolved"]; path: string } & Rounds) {
@@ -288,20 +291,20 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
     return saveDrafts(desk, onto, next);
   };
   /** Starts over with what is kept now (`next` on `onto`), the open files still open. */
-  const handOver = async (onto: string, next: Drafts, open: string[]) => {
+  const handOver = async (onto: string, next: Drafts, open: string[], landed?: string) => {
     const sealed = seal(onto, next);
     if (path && !open.includes(path)) go(open[0] ?? "", true);
     // the next workbench is handed the changes in memory: it need not wait for the write
-    await Promise.all([sealed, restart({ saved: Object.keys(next).length > 0 ? { base: onto, drafts: next } : null, tabs: open, side, sideOpen: treeOpen })]);
+    await Promise.all([sealed, restart({ saved: Object.keys(next).length > 0 ? { base: onto, drafts: next } : null, tabs: open, side, sideOpen: treeOpen }, landed)]);
   };
-  const committed = async ({ target, branch, mrTarget }: Landed) => {
+  const committed = async ({ target, id, branch, mrTarget }: Landed) => {
     if (target === "new") {
       await seal(base, {});
       return nav(`${ctx.web}/-/merge_requests/new${qs({ source: branch, target: mrTarget })}`);
     }
     toast.ok(t("changes.committed", { branch }));
     // what was deleted has no tab left; the rest is where the commit put it
-    await handOver(base, {}, tabs.filter((x) => !drafts[x]?.deleted));
+    await handOver(base, {}, tabs.filter((x) => !drafts[x]?.deleted), id);
   };
   /**
    * Brings the changes onto the ref's latest commit. A file changed there too cannot

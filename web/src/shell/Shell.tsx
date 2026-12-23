@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Link, matchPath, useLocation } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "../api/query";
+import { useMissed, useQuery } from "../api/query";
 import {
   AlertTriangle,
   Check,
@@ -1270,6 +1270,30 @@ function UpdateNotice() {
   return null;
 }
 
+/** What is on screen could not be read again (the network, a restart): it stays, and a notice says so until it is. */
+function MissedNotice() {
+  const { t } = useTranslation("nav");
+  const { announce, withdraw } = useToast();
+  const { some, trying, again } = useMissed();
+  const dismissed = useRef(false);
+  useEffect(() => {
+    if (!some) {
+      dismissed.current = false;
+      return withdraw("missed");
+    }
+    if (dismissed.current) return;
+    announce({
+      key: "missed",
+      warn: true,
+      title: t("missed.title"),
+      text: t("missed.text"),
+      action: { label: t("missed.again"), run: again, busy: trying },
+      onDismiss: () => (dismissed.current = true),
+    });
+  }, [some, trying, again, announce, withdraw, t]);
+  return null;
+}
+
 /** The bottom of the sidebar, for administrators: this server's version, and a newer one. */
 function SideVersion() {
   const { t } = useTranslation("nav");
@@ -1379,6 +1403,7 @@ const Banners = memo(function Banners() {
     <>
       <ImpersonationBanner />
       <UpdateNotice />
+      <MissedNotice />
       <SiteBanner />
       <EmailBanner />
     </>

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useInfiniteQuery, useQuery } from "../api/query";
 import { CaseSensitive, FileCode, Regex, X } from "lucide-react";
 import { api, qs, refLink, type S } from "../api/client";
-import { Empty, ErrorBox, Spinner, useDebounced } from "../components/ui";
+import { Empty, ErrorBox, MoreFailed, readError, Spinner, useDebounced } from "../components/ui";
 import { Combobox } from "../components/controls";
 import { unlessLeft } from "../shell/arrive";
 
@@ -122,7 +122,7 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
       )}
       {r.isLoading ? (
         <Spinner />
-      ) : r.error ? (
+      ) : readError(r) ? (
         <ErrorBox error={r.error} />
       ) : files.length === 0 ? (
         <Empty>{t(partial ? "code.none_so_far" : "code.none", { term: q })}</Empty>
@@ -132,6 +132,7 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
             <FileHit key={`${f.project_id}:${f.path}`} f={f} />
           ))}
           {partial && <p className="small muted">{t("code.partial")}</p>}
+          <MoreFailed q={r} />
           {r.hasNextPage && (
             <div className="pager">
               <button className="btn" disabled={r.isFetchingNextPage} onClick={() => r.fetchNextPage()}>

@@ -27,8 +27,8 @@ function suggestBranch(username: string) {
   return `${username}-patch-${Math.floor(Date.now() / 1000) % 100000}`;
 }
 
-/** A commit that went through: where, and the branch a merge request of it would target. */
-export type Landed = { target: Target; branch: string; mrTarget: string };
+/** A commit that went through: its id, where, and the branch a merge request of it would target. */
+export type Landed = { target: Target; id: string; branch: string; mrTarget: string };
 
 /**
  * A commit from the browser onto `gitRef`, whose files were read at the commit `base`:
@@ -46,8 +46,9 @@ export function useCommit(ctx: Ctx, gitRef: string, base: string, blocked?: stri
   const target: Target = (branch.isSuccess && !isBranch) || blocked ? "new" : chosen;
   const commit = async (message: string, actions: S["FileAction"][]): Promise<Landed> => {
     const onBranch = target === "here" ? gitRef : newBranch.trim();
+    let id: string;
     try {
-      await api.post<S["Committed"]>(`${ctx.base}/commits`, {
+      ({ id } = await api.post<S["Committed"]>(`${ctx.base}/commits`, {
         branch: onBranch,
         // a new branch starts from the commit the files were read at, wherever the ref went
         start_branch: target === "new" ? base : undefined,
@@ -55,14 +56,14 @@ export function useCommit(ctx: Ctx, gitRef: string, base: string, blocked?: stri
         actions,
         // a push since the files were read is not overwritten
         expected_head: target === "here" ? base : undefined,
-      });
+      }));
     } catch (err) {
       // a protected branch: offer the other way at once
       if (err instanceof ApiError && err.status === 403 && target === "here") setTarget("new");
       throw err;
     }
     qc.invalidateQueries({ queryKey: ["branches", ctx.p.id] });
-    return { target, branch: onBranch, mrTarget: isBranch ? gitRef : (ctx.p.default_branch ?? "") };
+    return { target, id, branch: onBranch, mrTarget: isBranch ? gitRef : (ctx.p.default_branch ?? "") };
   };
   return {
     commit,

@@ -1,7 +1,7 @@
 import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
 import { Link, matchPath, useLocation } from "react-router-dom";
-import { ApiError, LEVELS } from "../api/client";
+import { ApiError, isRefusal, LEVELS } from "../api/client";
 import { size } from "../words";
 import { settingsTitled } from "../pages/project/settingsPages";
 import { AS_TYPED, Select } from "./controls";
@@ -152,14 +152,25 @@ export function useLate(on: boolean) {
   return on && late;
 }
 
+/** What to say in place of what was asked for, if anything: refused, or never had. Read again and not
+ *  answered (the network, a restart), what is on screen stays: a page being read, a comment being written. */
+export const readError = (q: { error: unknown; data: unknown }) => (q.data === undefined || isRefusal(q.error) ? q.error : null);
+
+/** A check, about now (is the server well?): one that failed takes the place of the last that did not. */
+export const checked = <T,>(q: { isLoading: boolean; isError: boolean; error: unknown; data: T | undefined }) => ({ isLoading: q.isLoading, error: q.error, data: q.isError ? undefined : q.data });
+
+/** What asking for more of a list says when it fails, by its button: the rest of the list stays. */
+export const MoreFailed = ({ q }: { q: { isFetchNextPageError: boolean; error: unknown } }) => (q.isFetchNextPageError ? <ErrorBox error={q.error} /> : null);
+
 /** Loading / error / content in one place for queries. `hold`: something that comes in with it is
  *  still on its way. What stays on screen until the next answer comes (`keepPreviousData`) has the
  *  page's line over it once that lasts. */
 export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined; isPlaceholderData?: boolean }; hold?: boolean; children: (d: T) => ReactNode }) {
   if (q.isLoading || hold) return <Spinner />;
-  if (q.error) {
-    if (q.error instanceof ApiError && q.error.status === 404) return <NotFound />;
-    return <ErrorBox error={q.error} />;
+  const error = readError(q);
+  if (error) {
+    if (error instanceof ApiError && error.status === 404) return <NotFound />;
+    return <ErrorBox error={error} />;
   }
   if (q.data === undefined) return null;
   return (

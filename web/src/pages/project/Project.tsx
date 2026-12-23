@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
 import { attentionQuery, fetchers, keys } from "../../prefetch";
-import { awaiting, Commands, CopyField, NotFound, Q, Spinner, useLate, useWaiting } from "../../components/ui";
+import { awaiting, Commands, CopyField, NotFound, Q, readError, Spinner, useLate, useWaiting } from "../../components/ui";
 import { RequireUser } from "../../components/RequireUser";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
@@ -423,7 +423,7 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const [shown, setShown] = useState(false);
   if (!shown && !holding && res) setShown(true);
   if (!shown && holding) return <Spinner page />;
-  if (res?.path && folder.error) return <Q q={folder}>{() => null}</Q>;
+  if (res?.path && readError(folder)) return <Q q={folder}>{() => null}</Q>;
   return (
     <Q q={r}>
       {(res) => (

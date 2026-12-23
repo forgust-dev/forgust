@@ -6,7 +6,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "../api/
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, inLocale, moment, size } from "../words";
-import { Card, ErrorBox, Field, FilterTabs, Q, SearchField, Stat, useDebounced, Empty, useListed } from "../components/ui";
+import { Card, checked, ErrorBox, Field, FilterTabs, Q, SearchField, Stat, useDebounced, Empty, useListed } from "../components/ui";
 import { ColumnChart, QueueTimes } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
@@ -547,7 +547,7 @@ export function AdminHealth() {
   const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-health"], queryFn: () => api.get<S["Health"]>("/admin/health") });
   return (
-    <Q q={q}>
+    <Q q={checked(q)}>
       {(h) => (
         <div className="stack">
           <div className="list">

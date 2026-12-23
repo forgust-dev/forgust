@@ -5,7 +5,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "../api/query";
 import { KeyRound, Pause, Play, TriangleAlert } from "lucide-react";
 import { api, qs, refLink, type S } from "../api/client";
 import { ago, moment, size } from "../words";
-import { Empty, Q, QuotaBar, Section, StorageKinds } from "../components/ui";
+import { Empty, MoreFailed, Q, QuotaBar, Section, StorageKinds } from "../components/ui";
 import { DetailHead } from "../components/DetailHead";
 import { useSetNav } from "../shell/nav";
 import { usePageTitle } from "../shell/title";
@@ -211,6 +211,7 @@ function RunnerJobs({ id, children }: { id: number; children?: ReactNode }) {
       {children}
       <Section title={t("jobs_title")} description={t("runner_page.jobs_hint")}>
         <Q q={{ ...q, data: jobs }}>{(jobs) => <JobRows jobs={jobs} none={t("runner_page.no_jobs")} />}</Q>
+        <MoreFailed q={q} />
         {q.hasNextPage && (
           <button className="btn small" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
             {q.isFetchingNextPage ? t("common:loading") : t("runner_page.older")}

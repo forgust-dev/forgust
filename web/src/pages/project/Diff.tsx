@@ -7,7 +7,7 @@ import { windowStart } from "../../shell/scroll";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
 import { FileIcon, isImageName } from "../../components/FileIcon";
 import { api, ApiError, refLink, type S } from "../../api/client";
-import { ErrorBox, Spinner } from "../../components/ui";
+import { ErrorBox, readError, Spinner } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
 import { useMedia } from "../../shell/media";
 import { usePref } from "../../shell/theme";
@@ -759,7 +759,7 @@ export function PagedDiff({
       setLoading(false);
     }
   };
-  const failed = q.error ?? (error?.at === at ? error.error : null);
+  const failed = readError(q) ?? (error?.at === at ? error.error : null);
   if (failed) return failed instanceof ApiError && failed.status === 404 ? <div className="empty">{t("diff.not_found")}</div> : <ErrorBox error={failed} />;
   if (!diff || hold) return <Spinner />;
   return (

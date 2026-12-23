@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
-import { hashKey, useInfiniteQuery as infinite, useQueries as many, useQuery as one, useQueryClient, type QueryClient, type QueryKey, type QueryState, type UseQueryOptions } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useSyncExternalStore } from "react";
+import { focusManager, hashKey, notifyManager, useInfiniteQuery as infinite, useQueries as many, useQuery as one, useQueryClient, type Query, type QueryClient, type QueryKey, type QueryState, type UseQueryOptions } from "@tanstack/react-query";
+import { isRefusal } from "./client";
 import { ifItStays, useArriving, useAsk, useLeft } from "../shell/arrive";
 
 /*
@@ -90,6 +91,34 @@ export const useQueries: typeof many = (options: Any, client?: Any): Any => {
     options.queries.map((q: { queryKey: QueryKey }) => q.queryKey),
   );
 };
+
+/** On screen, and could not be read again (the network, a restart; not refused). Asking for more of a
+ *  list is not that: its button says so. */
+const missed = { type: "active", predicate: ({ state }: Query) => state.status === "error" && state.data !== undefined && !isRefusal(state.error) && !state.fetchMeta?.fetchMore } as const;
+/** How often what was missed is asked for again (ms), the window looked at. */
+const AGAIN = 10_000;
+
+/** Whether something on screen could not be read again: it stays as it was (`readError`, components/ui.tsx),
+ *  without what was just sent, and is asked for again until it is read; `trying`, and at once with `again`. */
+export function useMissed() {
+  const qc = useQueryClient();
+  const state = useSyncExternalStore(
+    useCallback((then: () => void) => qc.getQueryCache().subscribe(notifyManager.batchCalls(then)), [qc]),
+    () => {
+      const all = qc.getQueryCache().findAll(missed);
+      return !all.length ? "none" : all.some((q) => q.state.fetchStatus === "fetching") ? "trying" : "missed";
+    },
+  );
+  // one still on its way goes on: a server slow to answer would never be read
+  const again = useCallback(() => void qc.refetchQueries(missed, { cancelRefetch: false }), [qc]);
+  const some = state !== "none";
+  useEffect(() => {
+    if (!some) return;
+    const timer = window.setInterval(() => focusManager.isFocused() && again(), AGAIN);
+    return () => window.clearInterval(timer);
+  }, [some, again]);
+  return { some, trying: state === "trying", again };
+}
 
 /**
  * What the parts of a page ask for once its first answer is here (its comments, its reactions), asked

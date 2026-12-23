@@ -183,6 +183,28 @@ test("the web IDE commits several files to a new branch, each a click from what 
   }
 });
 
+test("the web IDE shows what was committed, the branch not read again since", async ({ page, errors }) => {
+  const { web, remove } = await freshProject(page, "ide-down", { "a.txt": "alpha\n" });
+  const ide = workbench(page);
+  try {
+    await page.goto(`${web}/-/ide/main/a.txt`);
+    await expect(ide.text("a.txt")).toContainText("alpha");
+    await ide.text("a.txt").press("ControlOrMeta+End");
+    await page.keyboard.type("A2");
+    // the commit goes through, then the server restarts
+    await page.route(/\/repository\/resolve/, (route) => route.abort());
+    await ide.panel("Changes");
+    await page.getByRole("button", { name: "Commit 1 file" }).click();
+    await expect(ide.bar).toContainText("No changes", { timeout: 10_000 });
+    await ide.editor();
+    await expect(ide.text("a.txt")).toContainText("alphaA2");
+  } finally {
+    // the browser's own words for each request that failed
+    errors.length = 0;
+    await remove();
+  }
+});
+
 test("the web IDE commits to the branch, and brings its changes onto commits made meanwhile", async ({ page }) => {
   const { project, web, api, remove } = await freshProject(page, "ide", { "a.txt": "alpha\n", "b.txt": "beta\n", "c.txt": "gamma\n" });
   const ide = workbench(page);

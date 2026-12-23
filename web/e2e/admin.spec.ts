@@ -9,7 +9,7 @@ async function adminNav(page: Page, name: string) {
 
 // The administrator's views of the instance.
 
-test("admin: overview, storage, jobs and health", async ({ page }) => {
+test("admin: overview, storage, jobs and health", async ({ page, errors }) => {
   await page.goto("/admin");
   await expect(page.locator(".side-facts dt", { hasText: /^Projects$/ })).toBeVisible();
   await expect(page.getByLabel(/Pipelines per day/)).toBeVisible();
@@ -38,6 +38,12 @@ test("admin: overview, storage, jobs and health", async ({ page }) => {
   for (const name of ["Database", "Blob store", "Git"]) {
     await expect(page.locator(".item", { hasText: name }).getByLabel("OK")).toBeVisible();
   }
+  // a check that fails is not the last one's answer
+  await page.route(/\/admin\/health$/, (route) => route.fulfill({ status: 503, body: "<h1>no server</h1>" }));
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.locator("main .alert.error")).toHaveText("The server could not be reached. Check your connection.", { timeout: 10_000 });
+  await expect(page.getByLabel("OK")).toHaveCount(0);
+  errors.length = 0;
 });
 
 test("admin: a project's storage quota", async ({ page }) => {
