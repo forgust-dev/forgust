@@ -48,8 +48,8 @@
     "storage": "Stockage",
     "runners": "Runners",
     "dependency-updates": "Dépendances",
-    "security-scanning": "Analyses de sécurité",
-    "ai-review": "Revue par IA",
+    "security-scanning": "Analyse de sécurité",
+    "ai-review": "Relecture par IA",
     "smart-view": "Smart View",
     "settings": "Paramètres",
     "secret-storage": "Stockage des secrets",
@@ -127,7 +127,7 @@
     "today": "{{name}} aujourd’hui",
     "tomorrow": "{{name}} demain",
     "in_days_one": "{{name}} dans {{count}} jour",
-    "in_days_many": "{{name}} dans {{count}} jours",
+    "in_days_many": "{{name}} dans {{count}} de jours",
     "in_days_other": "{{name}} dans {{count}} jours",
     "assigned_one": "{{count}} vous est assigné",
     "assigned_many": "{{count}} vous sont assignés",
@@ -136,15 +136,15 @@
     "to_review_many": "{{count}} à relire",
     "to_review_other": "{{count}} à relire",
     "failed_count_one": "{{count}} échec",
-    "failed_count_many": "{{count}} échecs",
+    "failed_count_many": "{{count}} d’échecs",
     "failed_count_other": "{{count}} échecs",
     "not_committed_one": "{{count}} fichier non commité",
-    "not_committed_many": "{{count}} fichiers non commités",
+    "not_committed_many": "{{count}} de fichiers non commités",
     "not_committed_other": "{{count}} fichiers non commités"
   },
   "banner": {
-    "impersonation": "Vous êtes connecté en tant que <name/> (@{{username}}) par usurpation, depuis le compte {{admin}}. Tout ce que vous faites est audité à votre nom ; les clés, les jetons et les paramètres du compte sont inaccessibles.",
-    "stop_impersonating": "Arrêter l’usurpation",
+    "impersonation": "Vous incarnez <name/> (@{{username}}) depuis le compte {{admin}}. Tout ce que vous faites est consigné à votre nom dans le journal d’audit ; les clés, les jetons et les paramètres du compte sont inaccessibles.",
+    "stop_impersonating": "Arrêter d’incarner",
     "confirm_email": "Confirmez <strong>{{email}}</strong> : ouvrez le lien que nous avons envoyé. D’ici là, vous ne recevez aucune notification par e-mail.",
     "resend": "Renvoyer le lien",
     "resent": "Lien envoyé à {{email}}"
@@ -166,7 +166,51 @@
     "unread": "Non lue"
   },
   "crumb": {
-    "new": "Nouveau",
+    "new": "Création",
     "edit": "Modifier"
+  },
+  "settings_sections": {
+    "picture": "Image",
+    "general": "Nom et visibilité",
+    "storage": "Stockage",
+    "path": "Chemin et emplacement",
+    "danger_zone": "Zone de danger",
+    "protected_branches": "Branches protégées",
+    "protected_tags": "Tags protégés",
+    "push_rules": "Règles de push",
+    "locked_files": "Fichiers verrouillés",
+    "deploy_keys": "Clés de déploiement",
+    "deploy_tokens": "Jetons de déploiement",
+    "mirroring": "Miroirs",
+    "merge_checks": "Vérifications avant fusion",
+    "approvals": "Règles d’approbation",
+    "pipelines": "Configuration des pipelines",
+    "runners": "Runners",
+    "variables": "Variables CI/CD",
+    "protected_environments": "Environnements protégés",
+    "pages": "Pages",
+    "coverage_badge": "Badge de couverture",
+    "job_token_access": "Accès par jeton de job",
+    "security_scanning": "Analyse de sécurité",
+    "dependency_updates": "Mises à jour des dépendances",
+    "ai_review": "Relecture par IA",
+    "bot": "Bot Forgust",
+    "smart_view": "Smart View",
+    "webhooks": "Webhooks",
+    "access_tokens": "Jetons d’accès",
+    "prometheus_metrics": "Métriques Prometheus",
+    "policy": "Règles de l’organisation",
+    "titles": {
+      "general": "Paramètres généraux",
+      "repository": "Paramètres du dépôt",
+      "merge_requests": "Paramètres des merge requests",
+      "ci_cd": "Paramètres CI/CD",
+      "automation": "Paramètres d’automatisation",
+      "integrations": "Paramètres des intégrations",
+      "organization": "Paramètres de l’organisation"
+    }
+  },
+  "admin_sections": {
+    "unknown": "Administration"
   }
 }

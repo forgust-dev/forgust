@@ -1,0 +1,102 @@
+{
+  "kind": {
+    "sast": "Code",
+    "secret_detection": "Secret",
+    "dependency_scanning": "Dependency",
+    "container_scanning": "Container"
+  },
+  "reason": {
+    "false_positive": "False positive",
+    "acceptable_risk": "Acceptable risk",
+    "used_in_tests": "Used in tests",
+    "mitigating_control": "Mitigated elsewhere",
+    "not_applicable": "Does not apply"
+  },
+  "scans": {
+    "sast": "its code",
+    "secret_detection": "secrets",
+    "dependency_scanning": "dependencies",
+    "iac": "infrastructure files",
+    "container_scanning": "container images"
+  },
+  "no_scan": {
+    "title": "No security scan yet",
+    "every_day": "every day",
+    "on": "Security scanning is on. Its findings show up here.",
+    "on_next": "Security scanning is on: the first scan runs {{when}}. Its findings show up here.",
+    "can": "Forgust can scan this project itself: {{what}}.",
+    "can_every": "Forgust can scan this project itself, {{every}}: {{what}}.",
+    "ask": "A maintainer turns it on in the project's settings.",
+    "turn_on": "Turn on security scanning",
+    "reports": "Jobs can also upload their reports: <code>artifacts:reports:sast</code>, <code>secret_detection</code>, <code>dependency_scanning</code> or <code>container_scanning</code> (GitLab's format, or SARIF from CodeQL, Semgrep, Trivy and others).",
+    "every_hour": "every 1 hour",
+    "every_hours": "every {{hours}} hours"
+  },
+  "row": {
+    "dismissed_by": "dismissed by {{name}}",
+    "dismissed_by_someone": "dismissed by someone",
+    "fixed": "fixed {{when}}",
+    "first_seen": "first seen {{when}}",
+    "fixed_in": "→ fixed in {{version}}"
+  },
+  "page": {
+    "sub": "Findings of the default branch's security scans.",
+    "sub_latest": "Findings of the default branch's scans (the latest in <a>pipeline #{{pipeline}}</a>).",
+    "by_severity": "By severity",
+    "state": "State",
+    "open": "Open",
+    "dismissed": "Dismissed",
+    "fixed": "Fixed",
+    "all": "All",
+    "kind": "Kind",
+    "every_kind": "Every kind",
+    "filter": "Filter by title, file, package or rule",
+    "none_open": "Nothing open.",
+    "none_match": "Nothing open matches.",
+    "nothing": "Nothing here."
+  },
+  "action": {
+    "detected": "Detected",
+    "dismissed": "Dismissed",
+    "reopened": "Reopened",
+    "resolved": "Fixed: no longer found",
+    "redetected": "Found again"
+  },
+  "event": {
+    "alone": "<what/>",
+    "by": "<what/> by {{name}}",
+    "in": "<what/> in <a>pipeline #{{pipeline}}</a>",
+    "by_in": "<what/> by {{name}} in <a>pipeline #{{pipeline}}</a>",
+    "note": ": {{note}}"
+  },
+  "detail": {
+    "solution": "Solution:",
+    "rule": "Rule",
+    "fix": "Fix:",
+    "fix_merged": "(merged: fixed once the default branch is scanned again)",
+    "reopen": "Reopen",
+    "reason": "Reason",
+    "comment": "Comment",
+    "why": "Why (optional)",
+    "dismiss": "Dismiss"
+  },
+  "mr": {
+    "new_one": "{{count}} new",
+    "new_many": "{{count}} new",
+    "new_other": "{{count}} new",
+    "fixed_one": "{{count}} fixed",
+    "fixed_many": "{{count}} fixed",
+    "fixed_other": "{{count}} fixed",
+    "pipeline": "pipeline #{{pipeline}}",
+    "against": "Against the default branch (pipeline #{{pipeline}}), for {{kinds}} scans.",
+    "kind": {
+      "sast": "code",
+      "secret_detection": "secret",
+      "dependency_scanning": "dependency",
+      "container_scanning": "container"
+    },
+    "no_base": "No scan of the default branch to compare with: everything found is new.",
+    "new_title": "New",
+    "fixed_title": "Fixed"
+  }
+}

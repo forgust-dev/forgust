@@ -73,10 +73,16 @@ test.describe("in French", () => {
     await expect(page.locator("main h1")).toHaveText("Nouveau ticket");
   });
 
-  test("a page not translated yet keeps its sentences in English", async ({ page }) => {
-    await page.goto("/e2e/shop");
-    const pipeline = page.locator("main").getByText(/^\s*Pipeline #\d+ /).first();
-    await expect(pipeline).toHaveText(/Pipeline #\d+ (passed|failed|running|pending|canceled)/);
+  test("a merge request, a pipeline and the settings speak it, sentences whole", async ({ page }) => {
+    await page.goto(`${P}/-/merge_requests/1`);
+    await expect(page.locator(".mr-state")).toHaveText("Ouverte");
+    await expect(page.locator("main")).not.toContainText(/ ago\b|Merge blocked|Ready to merge|opened |wants to merge/);
+    await page.goto(`${P}/-/pipelines`);
+    await expect(page.locator("main").getByText(/il y a|à l’instant/).first()).toBeVisible();
+    await page.goto(`${P}/-/settings/ci_cd`);
+    await expect(page.locator("main h1")).toHaveText("Paramètres CI/CD");
+    // the menu says the page: its title is not said twice
+    if (!isMobile(page)) await expect(page.locator("main h1")).toHaveClass("visually-hidden");
   });
 
   test("its words late, English shows until they come", async ({ page }) => {
@@ -113,6 +119,9 @@ test.describe("in French", () => {
     await page.goto("/e2e/shop/-/issues/new");
     await expect(crumbs.getByRole("link", { name: "Tickets" })).toHaveCount(1);
     await expect(crumbs).not.toContainText("Issues");
+    // and one the menu leaves out
+    await page.goto("/e2e/shop/-/compare");
+    await expect(crumbs).toHaveText("Comparer");
   });
 
   test("Ctrl+K finds a page by its French name, without its accents, and by its English one", async ({ page }) => {
@@ -120,7 +129,7 @@ test.describe("in French", () => {
     await page.goto("/e2e/shop");
     await expect(page.locator(".sidebar").getByRole("link", { name: "Tickets" })).toBeVisible();
     await page.keyboard.press("Control+k");
-    const box = page.getByRole("dialog", { name: "Search" }).locator("input");
+    const box = page.getByRole("dialog", { name: "Recherche" }).locator("input");
     // as a keyboard types it
     await box.fill("vue d'en");
     await expect(page.getByRole("option", { name: "Vue d’ensemble" }).first()).toBeVisible();

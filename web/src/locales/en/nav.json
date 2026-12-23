@@ -168,5 +168,49 @@
   "crumb": {
     "new": "New",
     "edit": "Edit"
+  },
+  "settings_sections": {
+    "picture": "Picture",
+    "general": "Name and visibility",
+    "storage": "Storage",
+    "path": "Path and place",
+    "danger_zone": "Danger zone",
+    "protected_branches": "Protected branches",
+    "protected_tags": "Protected tags",
+    "push_rules": "Push rules",
+    "locked_files": "Locked files",
+    "deploy_keys": "Deploy keys",
+    "deploy_tokens": "Deploy tokens",
+    "mirroring": "Mirroring",
+    "merge_checks": "Merge checks",
+    "approvals": "Approval rules",
+    "pipelines": "Pipeline configuration",
+    "runners": "Runners",
+    "variables": "CI/CD variables",
+    "protected_environments": "Protected environments",
+    "pages": "Pages",
+    "coverage_badge": "Coverage badge",
+    "job_token_access": "Job token access",
+    "security_scanning": "Security scanning",
+    "dependency_updates": "Dependency updates",
+    "ai_review": "AI review",
+    "bot": "Forgust bot",
+    "smart_view": "Smart View",
+    "webhooks": "Webhooks",
+    "access_tokens": "Access tokens",
+    "prometheus_metrics": "Prometheus metrics",
+    "policy": "Organization policy",
+    "titles": {
+      "general": "General settings",
+      "repository": "Repository settings",
+      "merge_requests": "Merge request settings",
+      "ci_cd": "CI/CD settings",
+      "automation": "Automation settings",
+      "integrations": "Integration settings",
+      "organization": "Organization settings"
+    }
+  },
+  "admin_sections": {
+    "unknown": "Administration"
   }
 }

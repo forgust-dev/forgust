@@ -10505,12 +10505,13 @@ a.item.import-row:hover {
 .markdown a.gfm-ref.merged {
   color: var(--text-muted);
 }
+/* its words: useStyleWords (components/ui.tsx) */
 .markdown a.ref-issue.closed::after {
-  content: " (closed)";
+  content: " " var(--word-closed);
   font-weight: 400;
 }
 .markdown a.ref-mr.merged::after {
-  content: " (merged)";
+  content: " " var(--word-merged);
   font-weight: 400;
 }
 .todo-row .row-desc {
@@ -10924,7 +10925,7 @@ a.item.import-row:hover {
   background: var(--ok-soft);
 }
 .markdown pre:has(> code[class^="language-suggestion"])::before {
-  content: "Suggested change";
+  content: var(--word-suggestion);
   display: block;
   padding: 5px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--ok) 30%, var(--border));

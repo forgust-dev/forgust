@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Container, Trash2 } from "lucide-react";
-import { api, bytes, timeAgo, type S } from "../../api/client";
+import { useTranslation } from "react-i18next";
+import { api, type S } from "../../api/client";
+import { ago, size } from "../../words";
 import { AS_TYPED, Badge, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
 import type { Ctx } from "./Project";
 import { useConfirm } from "../../shell/dialog";
@@ -10,21 +12,22 @@ import { SaveRow, useSaved } from "../../components/settings";
 
 /** The project's container images (ADR-0022): how to push, images, tags, cleanup. */
 export function Registry({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["project", "nav"]);
   const q = useQuery({ queryKey: ["registry", ctx.p.id], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry`) });
   return (
     <div className="stack">
-      <ListHead title="Container registry" sub="Container images of this project: their tags, their size, and when old tags go." />
+      <ListHead title={t("nav:menu.container_registry")} sub={t("registry.sub")} />
       <Q q={q}>
         {(info) =>
           !info.enabled ? (
-            <Empty>The container registry is off on this server.</Empty>
+            <Empty>{t("registry.off")}</Empty>
           ) : (
             <>
               <HowTo info={info} />
               {info.repositories.length === 0 ? (
                 <Empty>
                   <Container size={28} />
-                  <p>No images yet. Push one with the commands above, or from CI with $CI_REGISTRY_IMAGE.</p>
+                  <p>{t("registry.empty", { image: "$CI_REGISTRY_IMAGE" })}</p>
                 </Empty>
               ) : (
                 <div className="stack">
@@ -44,13 +47,14 @@ export function Registry({ ctx }: { ctx: Ctx }) {
 
 /** How to push an image: open while there is none, which the page then says to push. */
 function HowTo({ info }: { info: S["RegistryInfo"] }) {
+  const { t } = useTranslation("project");
+  // not words: commands
   const lines = [`docker login ${info.host}`, `docker build -t ${info.image} .`, `docker push ${info.image}`];
   return (
     <details className="card registry-howto" open={info.repositories.length === 0}>
-      <summary>Push an image</summary>
+      <summary>{t("registry.push")}</summary>
       <p className="small muted">
-        Sign in with your username and a personal access token (or your password without two-factor authentication). CI jobs use
-        $CI_REGISTRY_USER and $CI_REGISTRY_PASSWORD.
+        {t("registry.how", { user: "$CI_REGISTRY_USER", password: "$CI_REGISTRY_PASSWORD" })}
       </p>
       <Commands text={lines.join("\n")} />
     </details>
@@ -58,6 +62,7 @@ function HowTo({ info }: { info: S["RegistryInfo"] }) {
 }
 
 function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
+  const { t } = useTranslation(["project", "common"]);
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
@@ -83,22 +88,22 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
     onError: setError,
   });
   return (
-    <section className="card registry-repo" aria-label={`Image ${repo.location}`}>
+    <section className="card registry-repo" aria-label={t("registry.image", { name: repo.location })}>
       <div className="row wrap">
         <button className="link-btn grow ellipsis mono" onClick={() => setOpen(!open)} aria-expanded={open}>
           {repo.location}
         </button>
         <Badge>
-          {repo.tags_count} tag{repo.tags_count === 1 ? "" : "s"}
+          {t("registry.tags", { count: repo.tags_count })}
         </Badge>
-        <span className="small faint">{bytes(repo.size)}</span>
+        <span className="small faint">{size(repo.size)}</span>
         {ctx.p.can_admin && (
           <button
             className="icon-btn"
-            title="Delete image"
-            aria-label={`Delete image ${repo.location}`}
+            title={t("registry.delete_image")}
+            aria-label={t("registry.delete_image_name", { name: repo.location })}
             onClick={async () => {
-              if (await confirm({ title: `Delete the image ${repo.location}?`, body: "It goes with all its tags.", action: "Delete image", danger: true })) delRepo.mutate();
+              if (await confirm({ title: t("registry.delete_image_title", { name: repo.location }), body: t("registry.delete_image_body"), action: t("registry.delete_image"), danger: true })) delRepo.mutate();
             }}
           >
             <Trash2 size={15} />
@@ -110,30 +115,30 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
         <Q q={tags}>
           {(list) =>
             list.length === 0 ? (
-              <p className="small muted">No tags.</p>
+              <p className="small muted">{t("registry.no_tags")}</p>
             ) : (
               <div className="list">
-                {list.map((t) => (
-                  <div className="item" key={t.name}>
-                    <code className="grow">{t.name}</code>
-                    <span className="small faint mono" title={t.digest}>
-                      {t.digest.slice(7, 19)}
+                {list.map((tag) => (
+                  <div className="item" key={tag.name}>
+                    <code className="grow">{tag.name}</code>
+                    <span className="small faint mono" title={tag.digest}>
+                      {tag.digest.slice(7, 19)}
                     </span>
-                    <span className="small faint">{bytes(t.total_size)}</span>
-                    <span className="small faint">{timeAgo(t.updated_at)}</span>
+                    <span className="small faint">{size(tag.total_size)}</span>
+                    <span className="small faint">{ago(tag.updated_at)}</span>
                     {ctx.p.can_push && (
                       <button
                         className="icon-btn"
-                        title="Delete"
-                        aria-label={`Delete tag ${t.name}`}
+                        title={t("common:actions.delete")}
+                        aria-label={t("registry.delete_tag_name", { name: tag.name })}
                         onClick={async () => {
                           const ok = await confirm({
-                            title: `Delete the tag ${t.name}?`,
-                            body: `${repo.location}:${t.name} can no longer be pulled.`,
-                            action: "Delete tag",
+                            title: t("registry.delete_tag_title", { name: tag.name }),
+                            body: t("registry.delete_tag_body", { image: `${repo.location}:${tag.name}` }),
+                            action: t("registry.delete_tag"),
                             danger: true,
                           });
-                          if (ok) delTag.mutate(t.name);
+                          if (ok) delTag.mutate(tag.name);
                         }}
                       >
                         <Trash2 size={15} />
@@ -151,17 +156,19 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
 }
 
 function CleanupPolicy({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("project");
   const qc = useQueryClient();
   const key = ["registry-cleanup", ctx.p.id];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<S["CleanupPolicy"]>(`/projects/${ctx.p.id}/registry/cleanup_policy`) });
   return (
-    <Section title="Cleanup policy" description="Runs every day: removes old tags you no longer need. The latest tag is always kept.">
+    <Section title={t("cleanup.title")} description={t("cleanup.description")}>
       <Q q={q}>{(p) => <CleanupForm ctx={ctx} initial={p} onSaved={() => qc.invalidateQueries({ queryKey: key })} />}</Q>
     </Section>
   );
 }
 
 function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupPolicy"]; onSaved: () => void }) {
+  const { t } = useTranslation("project");
   const qc = useQueryClient();
   // one Save for the switch and its options: once on it removes tags every day, so what it keeps
   // is seen before it is saved (not saved on the flip)
@@ -183,7 +190,7 @@ function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupP
   const run = useMutation({
     mutationFn: () => api.post<{ removed: number }>(`/projects/${ctx.p.id}/registry/cleanup`),
     onSuccess: (r) => {
-      setNote(`${r.removed} tag${r.removed === 1 ? "" : "s"} removed.`);
+      setNote(t("cleanup.removed", { count: r.removed }));
       qc.invalidateQueries({ queryKey: ["registry", ctx.p.id] });
     },
     onError: setError,
@@ -199,21 +206,21 @@ function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupP
     >
       <ErrorBox error={error} />
       <Switch checked={p.enabled} onChange={(on) => setP({ ...p, enabled: on })}>
-        Clean up tags every day
+        {t("cleanup.enable")}
       </Switch>
       {/* its options once it is on */}
       {p.enabled && (
         <div className="grid2">
-          <Field label="Keep the newest" hint="tags of each image (empty: no minimum)">
+          <Field label={t("cleanup.keep")} hint={t("cleanup.keep_hint")}>
             <input type="number" min={0} value={p.keep_n ?? ""} onChange={(e) => setP({ ...p, keep_n: num(e.target.value) })} />
           </Field>
-          <Field label="Remove tags older than, in days" hint="empty: any age">
+          <Field label={t("cleanup.older")} hint={t("cleanup.older_hint")}>
             <input type="number" min={0} value={p.older_than_days ?? ""} onChange={(e) => setP({ ...p, older_than_days: num(e.target.value) })} />
           </Field>
-          <Field label="Tags that may be removed" hint="a regular expression over the whole name, e.g. .* or v.+">
+          <Field label={t("cleanup.names")} hint={t("cleanup.names_hint")}>
             <input className="mono" value={p.name_regex} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex: e.target.value })} />
           </Field>
-          <Field label="Tags always kept" hint="e.g. main|stable|v\d+\.\d+\.\d+">
+          <Field label={t("cleanup.kept")} hint={t("cleanup.kept_hint")}>
             <input className="mono" value={p.name_regex_keep} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex_keep: e.target.value })} />
           </Field>
         </div>
@@ -221,7 +228,7 @@ function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupP
       <SaveRow dirty={form.dirty} busy={save.isPending} saved={form.saved}>
         {p.enabled && (
           <button type="button" className="btn" onClick={() => run.mutate()} disabled={run.isPending}>
-            Run now
+            {t("cleanup.run")}
           </button>
         )}
         {note && <span className="small muted">{note}</span>}

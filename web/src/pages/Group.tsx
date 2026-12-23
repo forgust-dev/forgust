@@ -1,16 +1,19 @@
 import { Suspense, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Plus, Users } from "lucide-react";
 import { fetchers, keys } from "../prefetch";
-import { api, bytes, plural, timeAgo, type S } from "../api/client";
-import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun } from "../components/ui";
+import { api, type S } from "../api/client";
+import { menu } from "../locales/en/nav.json";
+import { ago, size } from "../words";
+import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun, levelMark } from "../components/ui";
 import { AS_TYPED, Select } from "../components/controls";
 import { SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
 import { useTopOnSwitch } from "../shell/scroll";
-import { groupSettingsPages, groupSettingsSections } from "./project/settingsPages";
+import { groupSettingsPages, groupSettingsSections, settingsTitle } from "./project/settingsPages";
 import { VariablesPanel } from "./project/ci/Settings";
 import { RunnersPanel } from "./project/ci/Runners";
 import { Members, PlaceField } from "../components/Members";
@@ -20,13 +23,15 @@ import { GroupRow, ProjectRow, ProjectStateBadges } from "./Dashboard";
 import { VisibilityBadge } from "../components/visibility";
 import { AvatarUpload } from "../components/AvatarUpload";
 import { chunk } from "../lazy";
+import { withWords } from "../i18n";
 
 // the charts load with the first visit of a group's analytics
-const analytics = chunk(() => import("./project/Analytics"));
+const analytics = chunk(withWords(["analytics", "ci", "code", "mergeRequests", "smartView"], () => import("./project/Analytics")));
 const Analytics = analytics.page((m) => m.Analytics);
 type AnalyticsTab = import("./project/Analytics").AnalyticsTab;
 
 export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: string }) {
+  const { t } = useTranslation("group");
   const g = useQuery({ queryKey: keys.group(id), queryFn: () => fetchers.group(id) });
   return (
     <div className="page">
@@ -44,9 +49,9 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                     <Tile name={group.name} src={group.avatar_url} group big />
                     <h1 style={{ margin: 0 }}>{group.name}</h1>
                     <VisibilityBadge v={group.visibility} />
-                    {group.is_org && <span className="pill">Organization</span>}
+                    {group.is_org && <span className="pill">{t("head.organization")}</span>}
                     <span className="grow" />
-                    {group.access_level !== "none" && <Badge>{group.access_level}</Badge>}
+                    {group.access_level !== "none" && <Badge>{levelMark(group.access_level)}</Badge>}
                   </div>
                   {group.description && <p className="repo-desc">{group.description}</p>}
                 </div>
@@ -73,7 +78,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                   canManage={group.can_admin || group.access_level === "maintainer"}
                   kind="group"
                   path={group.full_path}
-                  sub={`Who can reach ${group.name} and its projects, and what they can do.`}
+                  sub={t("head.members_sub", { group: group.name })}
                 />
               )}
               {tab === "settings" && (group.can_admin && more.length <= 1 ? <GroupSettings group={group} page={more[0] ?? ""} /> : <NotFound />)}
@@ -86,11 +91,12 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
 }
 
 function GroupNav({ group, tab, more }: { group: S["GroupDetail"]; tab: string; more: string[] }) {
-  const crumbs: { label: string; to?: string }[] = tab === "members" ? [{ label: "Members" }] : tab === "analytics" ? [{ label: "Analytics" }] : [];
+  // what the menu calls them, in English: the breadcrumbs say it as the menu does (Shell.tsx)
+  const crumbs: { label: string; to?: string }[] = tab === "members" ? [{ label: menu.members }] : tab === "analytics" ? [{ label: menu.analytics }] : [];
   if (tab === "settings") {
     // its pages under Settings, as a project's
     const page = more.length === 1 ? groupSettingsPages(group).find((s) => s.slug === more[0]) : undefined;
-    crumbs.push({ label: "Settings", to: `/${group.full_path}/-/settings` });
+    crumbs.push({ label: menu.settings, to: `/${group.full_path}/-/settings` });
     if (page) crumbs.push({ label: page.label });
   }
   useSetNav({ kind: "group", group, crumbs }, [group, tab, more.join("/")]);
@@ -120,6 +126,7 @@ function useProjectStates(group: S["GroupDetail"]) {
 
 /** The group's facts, as a project's right column: people, projects, age. */
 function GroupAbout({ group }: { group: S["GroupDetail"] }) {
+  const { t } = useTranslation(["group", "nav"]);
   const web = `/${group.full_path}`;
   // the members page's request; a non-member may not see them
   const members = useQuery({ queryKey: ["members", `/groups/${group.id}`], queryFn: () => api.get<S["MemberDto"][]>(`/groups/${group.id}/members`), retry: false });
@@ -134,26 +141,26 @@ function GroupAbout({ group }: { group: S["GroupDetail"] }) {
   const subgroups = useSubgroups(group);
   const people = [...(members.data ?? []), ...(inherited.data ?? [])].filter((m) => m.user_type === "human");
   return (
-    <aside className="repo-about" aria-label={`About ${group.name}`}>
+    <aside className="repo-about" aria-label={t("about.label", { group: group.name })}>
       <section className="side-card">
-        <h2>About</h2>
+        <h2>{t("about.title")}</h2>
         <ul>
           {members.data && (
             <li>
               <Users size={15} />
-              {group.kind === "group" ? <Link to={`${web}/-/members`}>{plural(people.length, "member")}</Link> : <span>{plural(people.length, "member")}</span>}
+              {group.kind === "group" ? <Link to={`${web}/-/members`}>{t("about.members", { count: people.length })}</Link> : <span>{t("about.members", { count: people.length })}</span>}
             </li>
           )}
           {projects.data && (
             <li>
               <FolderGit2 size={15} />
-              <span>{plural(projects.data.length, "project")}</span>
+              <span>{t("about.projects", { count: projects.data.length })}</span>
             </li>
           )}
           {(subgroups.data?.length ?? 0) > 0 && (
             <li>
               <Network size={15} />
-              <span>{plural(subgroups.data!.length, "subgroup")}</span>
+              <span>{t("about.subgroups", { count: subgroups.data!.length })}</span>
             </li>
           )}
           <li>
@@ -162,13 +169,13 @@ function GroupAbout({ group }: { group: S["GroupDetail"] }) {
           </li>
           <li>
             <CalendarDays size={15} />
-            <span>Created {timeAgo(group.created_at)}</span>
+            <span>{t("about.created", { when: ago(group.created_at) })}</span>
           </li>
         </ul>
       </section>
       {people.length > 0 && (
         <section className="side-card">
-          <h2>Members</h2>
+          <h2>{t("nav:menu.members")}</h2>
           <ul className="side-people">
             {people.slice(0, 8).map((m) => (
               <li key={m.user_id}>
@@ -176,13 +183,13 @@ function GroupAbout({ group }: { group: S["GroupDetail"] }) {
                 <UserLink username={m.username} className="grow ellipsis">
                   {m.name || m.username}
                 </UserLink>
-                <span className="faint small">{m.access_level}</span>
+                <span className="faint small">{levelMark(m.access_level)}</span>
               </li>
             ))}
           </ul>
           {people.length > 8 && group.kind === "group" && (
             <Link className="side-more" to={`${web}/-/members`}>
-              All {people.length} members <ArrowRight size={14} />
+              {t("about.all_members", { count: people.length })} <ArrowRight size={14} />
             </Link>
           )}
         </section>
@@ -192,6 +199,7 @@ function GroupAbout({ group }: { group: S["GroupDetail"] }) {
 }
 
 function Overview({ group }: { group: S["GroupDetail"] }) {
+  const { t } = useTranslation(["group", "nav"]);
   const [search, setSearch] = useState("");
   const subgroups = useSubgroups(group);
   const projects = useGroupProjects(group);
@@ -203,16 +211,16 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
   return (
     <div className="stack list-page">
       <div className="list-toolbar plain">
-        {!empty && <SearchField value={search} onChange={setSearch} placeholder="Filter subgroups and projects" />}
+        {!empty && <SearchField value={search} onChange={setSearch} placeholder={t("list.filter")} />}
         <div className="spacer" />
         {group.can_create_subgroup && (
           <Link className="btn" to={`/new/group?parent=${group.id}`}>
-            <Plus size={14} /> New subgroup
+            <Plus size={14} /> {t("nav:new.subgroup")}
           </Link>
         )}
         {group.can_create_project && (
           <Link className="btn primary" to={`/new/project?namespace=${encodeURIComponent(group.full_path)}`}>
-            <Plus size={14} /> New project
+            <Plus size={14} /> {t("nav:new.project")}
           </Link>
         )}
       </div>
@@ -220,7 +228,7 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
         {(all) => {
           const list = all.filter((p) => match(p.name) || match(p.full_path) || match(p.description));
           if (list.length === 0 && subs.length === 0)
-            return <Empty>{search ? <>Nothing matches “{search}”.</> : <>This {group.kind === "group" ? "group" : "namespace"} is empty.</>}</Empty>;
+            return <Empty>{search ? t("list.no_match", { term: search }) : t(group.kind === "group" ? "list.empty_group" : "list.empty_namespace")}</Empty>;
           return (
             <div className="list rows">
               {subs.map((g) => (
@@ -243,6 +251,7 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
  * (`settings#webhooks`) leads to the page holding it now.
  */
 function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string }) {
+  const { t } = useTranslation(["group", "nav"]);
   useTopOnSwitch(page);
   useHashSection();
   const { hash } = useLocation();
@@ -258,26 +267,26 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
     case "ci_cd":
       return (
         <div className="stack settings-page">
-          <ListHead title="CI/CD settings" sub="Runners and variables of this group, for its projects and subgroups." />
-          <RunnersPanel list={`/groups/${group.id}/runners`} create={`/groups/${group.id}/runners`} note="Runners shared by every project in this group and its subgroups." />
+          <ListHead title={settingsTitle("ci_cd")} sub={t("ci_cd.sub")} />
+          <RunnersPanel list={`/groups/${group.id}/runners`} create={`/groups/${group.id}/runners`} note={t("ci_cd.runners_note")} />
           <VariablesPanel base={`/groups/${group.id}`} />
         </div>
       );
     case "automation":
       return (
         <div className="stack settings-page">
-          <ListHead title="Automation settings" sub="Dependency updates and security scanning for the group's projects." />
+          <ListHead title={settingsTitle("automation")} sub={t("automation.sub")} />
           <Section
             id="dependency-updates"
-            title="Dependency updates"
-            description="Turn on Renovate for the group's projects: every project that never chose, and every new one. Each project can still turn it off."
+            title={t("nav:settings_sections.dependency_updates")}
+            description={t("automation.updates_description")}
           >
             <GroupDependencyUpdates groupId={group.id} />
           </Section>
           <Section
             id="security-scanning"
-            title="Security scanning"
-            description="Turn on the built-in scanners for the group's projects: every project that never chose, and every new one. Each project can still turn them off."
+            title={t("nav:settings_sections.security_scanning")}
+            description={t("automation.scanning_description")}
           >
             <GroupSecurityScanning groupId={group.id} />
           </Section>
@@ -286,10 +295,10 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
     case "integrations":
       return (
         <div className="stack settings-page">
-          <ListHead title="Integration settings" sub="Webhooks and tokens for scripts and other services, across the group's projects." />
-          <Webhooks base={`/groups/${group.id}`} title="Webhooks" description="Call a URL when something happens in any project of the group." />
-          <AccessTokens base={`/groups/${group.id}`} title="Access tokens" description="Tokens for scripts and integrations, acting as a bot member of this group." />
-          <DeployTokens base={`/groups/${group.id}`} title="Deploy tokens" description="Credentials to clone the group's repositories without a user account." />
+          <ListHead title={settingsTitle("integrations")} sub={t("integrations.sub")} />
+          <Webhooks base={`/groups/${group.id}`} title={t("nav:settings_sections.webhooks")} description={t("integrations.webhooks")} />
+          <AccessTokens base={`/groups/${group.id}`} title={t("nav:settings_sections.access_tokens")} description={t("integrations.access_tokens")} />
+          <DeployTokens base={`/groups/${group.id}`} title={t("nav:settings_sections.deploy_tokens")} description={t("integrations.deploy_tokens")} />
         </div>
       );
   }
@@ -319,6 +328,7 @@ function useSave() {
 
 /** Its picture, name and visibility, where it lives, and the Danger zone, which ends the page. */
 function GroupGeneralSettings({ group }: { group: S["GroupDetail"] }) {
+  const { t } = useTranslation(["group", "common", "nav"]);
   const qc = useQueryClient();
   const nav = useNavigate();
   const prompt = usePrompt();
@@ -331,62 +341,62 @@ function GroupGeneralSettings({ group }: { group: S["GroupDetail"] }) {
   const { run, msg, error } = useFormRun(() => qc.invalidateQueries());
   const remove = async () => {
     const typed = await prompt({
-      title: `Delete ${group.full_path}?`,
-      body: "Only an empty group can go: move or delete its projects and subgroups first. This cannot be undone.",
-      action: "Delete group",
+      title: t("danger.ask", { group: group.full_path }),
+      body: t("danger.ask_body"),
+      action: t("danger.delete"),
       danger: true,
-      input: { label: `Type ${group.full_path} to confirm`, match: group.full_path, mono: true },
+      input: { label: t("danger.confirm", { group: group.full_path }), match: group.full_path, mono: true },
     });
     if (typed === null) return;
     await run(async () => {
       await api.del(`/groups/${group.id}`);
       nav("/");
-    }, "Deleted.")();
+    }, t("danger.deleted"))();
   };
 
   return (
     <div className="stack settings-page">
-      <ListHead title="General settings" sub={`Name, picture and place of the ${group.name} group.`} />
+      <ListHead title={settingsTitle("")} sub={t("general.sub", { group: group.name })} />
       <ErrorBox error={error ?? saveError} />
       {msg && <div className="alert ok">{msg}</div>}
-      <Section id="picture" title="Picture" description="The group's picture in lists and on its page.">
+      <Section id="picture" title={t("nav:settings_sections.picture")} description={t("general.picture")}>
         <AvatarUpload
           preview={<Tile name={group.name} src={group.avatar_url} group big />}
           path={`/groups/${group.id}/avatar`}
           hasOne={!!group.avatar_url}
           onChanged={() => qc.invalidateQueries({ queryKey: ["group", group.id] })}
-          what="in lists and on the group's page"
+          what={t("general.picture_where")}
         />
       </Section>
-      <Section id="general" title="General" description="Name, description and who can see the group.">
+      <Section id="general" title={t("general.title")} description={t("general.description")}>
         <form className="stack" onSubmit={save("general", () => api.put(`/groups/${group.id}`, g), () => general.done())}>
-          <Field label="Name">
+          <Field label={t("general.name")}>
             <input value={g.name} onChange={(e) => general.set({ ...g, name: e.target.value })} />
           </Field>
-          <Field label="Description">
+          <Field label={t("common:create.description")}>
             <textarea rows={3} value={g.description} onChange={(e) => general.set({ ...g, description: e.target.value })} />
           </Field>
-          <Field label="Visibility" hint="Cannot be wider than the parent group, nor narrower than what is inside.">
+          <Field label={t("common:create.visibility")} hint={t("general.visibility_hint")}>
             <VisibilitySelect value={g.visibility} onChange={(v) => general.set({ ...g, visibility: v })} />
           </Field>
           <SaveRow dirty={general.dirty} busy={busy === "general"} saved={general.saved} />
         </form>
       </Section>
-      <Section id="path" title="Path and place" description="Where the group lives: its address, and the group it sits in.">
+      <Section id="path" title={t("nav:settings_sections.path")} description={t("place.description")}>
         <div className="stack">
           <form
             className="stack"
             onSubmit={run(async () => {
               const moved = await api.post<S["GroupDto"]>(`/groups/${group.id}/path`, { path });
               nav(`/${moved.full_path}/-/settings`, { replace: true });
-            }, "Path changed. Old URLs keep redirecting.")}
+            }, t("place.changed"))}
           >
-            <Field label="Path" hint="Old addresses and clone remotes keep working: they lead here.">
+            <Field label={t("place.path")} hint={t("place.path_hint")}>
               <input value={path} {...AS_TYPED} onChange={(e) => setPath(e.target.value)} />
             </Field>
             <div>
               <button className="btn" disabled={!path.trim() || path === group.path}>
-                Change path
+                {t("place.change")}
               </button>
             </div>
           </form>
@@ -397,9 +407,9 @@ function GroupGeneralSettings({ group }: { group: S["GroupDetail"] }) {
               if (parent) parentId = (await fetchers.pathResolve(parent)).id;
               const moved = await api.post<S["GroupDto"]>(`/groups/${group.id}/transfer`, { parent_id: parentId });
               nav(`/${moved.full_path}/-/settings`, { replace: true });
-            }, "Group moved.")}
+            }, t("place.moved"))}
           >
-            <Field label="Move to another group" hint="Empty, the group becomes a top-level organization.">
+            <Field label={t("place.move_to")} hint={t("place.move_hint")}>
               {/* not where it is, nor under itself */}
               <PlaceField
                 value={parent}
@@ -408,20 +418,20 @@ function GroupGeneralSettings({ group }: { group: S["GroupDetail"] }) {
               />
             </Field>
             <div>
-              <button className="btn">{parent.trim() ? "Move" : "Make it an organization"}</button>
+              <button className="btn">{t(parent.trim() ? "place.move" : "place.make_organization")}</button>
             </div>
           </form>
         </div>
       </Section>
-      <Section id="danger-zone" title="Danger zone" description="What touches the whole group at once." danger>
+      <Section id="danger-zone" title={t("nav:settings_sections.danger_zone")} description={t("danger.description")} danger>
         <div className="danger-rows">
           <div className="danger-row">
             <div className="grow">
-              <strong>Delete this group</strong>
-              <p className="small muted">Only an empty group can go: move or delete its projects and subgroups first.</p>
+              <strong>{t("danger.title")}</strong>
+              <p className="small muted">{t("danger.text")}</p>
             </div>
             <button className="btn danger" onClick={remove}>
-              Delete group
+              {t("danger.delete")}
             </button>
           </div>
         </div>
@@ -432,6 +442,7 @@ function GroupGeneralSettings({ group }: { group: S["GroupDetail"] }) {
 
 /** An organization's rules for everything in it, and what its projects keep. */
 function GroupOrganizationSettings({ group }: { group: S["GroupDetail"] }) {
+  const { t } = useTranslation(["group", "nav"]);
   // the form's Save stays grey until something in it changes
   const policy = useSaved({
     max_visibility: group.policy?.max_visibility ?? "",
@@ -443,33 +454,33 @@ function GroupOrganizationSettings({ group }: { group: S["GroupDetail"] }) {
   const { busy, error, save } = useSave();
   return (
     <div className="stack settings-page">
-      <ListHead title="Organization settings" sub="The policy of every subgroup and project of the organization, and the storage they share." />
+      <ListHead title={settingsTitle("organization")} sub={t("policy.sub")} />
       <ErrorBox error={error} />
-      <Section id="policy" title="Organization policy" description="Rules for every subgroup and project of the organization.">
+      <Section id="policy" title={t("nav:settings_sections.policy")} description={t("policy.description")}>
         <form className="stack" onSubmit={save("policy", () => api.put(`/groups/${group.id}/policy`, { ...pol, max_visibility: pol.max_visibility || null }), () => policy.done())}>
-          <Field label="Maximum visibility" hint="Applies to every subgroup and project in the organization.">
+          <Field label={t("policy.max_visibility")} hint={t("policy.max_visibility_hint")}>
             <Select
               value={pol.max_visibility}
               onChange={(v) => policy.set({ ...pol, max_visibility: v })}
-              options={[{ value: "", label: "No limit" }, ...VISIBILITY_OPTIONS.map(({ value, label }) => ({ value, label }))]}
+              options={[{ value: "", label: t("policy.no_limit") }, ...VISIBILITY_OPTIONS.map(({ value, label }) => ({ value, label }))]}
             />
           </Field>
           <label className="check">
             <input type="checkbox" checked={pol.require_two_factor} onChange={(e) => policy.set({ ...pol, require_two_factor: e.target.checked })} />
-            Require two-factor authentication for all members
+            {t("policy.two_factor")}
           </label>
           <div className="grid2">
-            <Field label="Who can create projects">
+            <Field label={t("policy.create_projects")}>
               <LevelSelect value={pol.project_creation_level} onChange={(v) => policy.set({ ...pol, project_creation_level: v })} levels={["developer", "maintainer", "owner"]} />
             </Field>
-            <Field label="Who can create subgroups">
+            <Field label={t("policy.create_subgroups")}>
               <LevelSelect value={pol.subgroup_creation_level} onChange={(v) => policy.set({ ...pol, subgroup_creation_level: v })} levels={["maintainer", "owner"]} />
             </Field>
           </div>
-          <SaveRow dirty={policy.dirty} busy={busy === "policy"} saved={policy.saved} label="Save policy" />
+          <SaveRow dirty={policy.dirty} busy={busy === "policy"} saved={policy.saved} label={t("policy.save")} />
         </form>
       </Section>
-      <Section id="storage" title="Storage" description="What the organization's projects keep (repositories, LFS, CI artifacts and logs, images, uploads), against its storage quota.">
+      <Section id="storage" title={t("nav:settings_sections.storage")} description={t("storage.description")}>
         <GroupStorage groupId={group.id} />
       </Section>
     </div>
@@ -477,13 +488,14 @@ function GroupOrganizationSettings({ group }: { group: S["GroupDetail"] }) {
 }
 
 function GroupDependencyUpdates({ groupId }: { groupId: number }) {
+  const { t } = useTranslation("group");
   return (
     <GroupToggle<S["GroupRenovateStatus"]>
       url={`/groups/${groupId}/renovate`}
       queryKey={["group-renovate", groupId]}
-      label="Dependency updates for the group's projects"
-      said={(on, r) => (on ? `On for new projects; turned on for ${r.turned_on} project(s).` : "New projects no longer get dependency updates.")}
-      unavailable="This instance does not offer dependency updates."
+      label={t("automation.updates_switch")}
+      said={(on, r) => (on ? t("automation.turned_on", { projects: r.turned_on }) : t("automation.updates_off"))}
+      unavailable={t("automation.updates_unavailable")}
     />
   );
 }
@@ -531,20 +543,21 @@ function GroupToggle<R>({
 }
 
 function GroupStorage({ groupId }: { groupId: number }) {
+  const { t } = useTranslation("group");
   const q = useQuery({ queryKey: ["group-storage", groupId], queryFn: () => api.get<S["GroupStorageUse"]>(`/groups/${groupId}/storage`) });
   return (
     <Q q={q}>
       {(u) =>
         u.quota ? (
           <div className="stack">
-            <QuotaBar label={`Quota of ${u.namespace}, shared by all its projects`} used={u.used} quota={u.quota} />
+            <QuotaBar label={t("storage.quota", { group: u.namespace })} used={u.used} quota={u.quota} />
             <p className="small muted" style={{ margin: 0 }}>
-              Once it is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused in every project of {u.namespace}. Administrators set quotas.
+              {t("storage.full", { group: u.namespace })}
             </p>
           </div>
         ) : (
           <p className="small" style={{ margin: 0 }}>
-            {u.namespace} keeps <strong>{bytes(u.used)}</strong>. No storage quota.
+            <Trans t={t} i18nKey="storage.no_quota" values={{ group: u.namespace, size: size(u.used) }} components={{ strong: <strong /> }} />
           </p>
         )
       }
@@ -553,12 +566,13 @@ function GroupStorage({ groupId }: { groupId: number }) {
 }
 
 function GroupSecurityScanning({ groupId }: { groupId: number }) {
+  const { t } = useTranslation("group");
   return (
     <GroupToggle<{ projects_turned_on: number }>
       url={`/groups/${groupId}/security/scanning`}
       queryKey={["group-scanning", groupId]}
-      label="Security scanning for the group's projects"
-      said={(on, r) => (on ? `On for new projects; turned on for ${r.projects_turned_on} project(s).` : "New projects no longer get security scanning.")}
+      label={t("automation.scanning_switch")}
+      said={(on, r) => (on ? t("automation.turned_on", { projects: r.projects_turned_on }) : t("automation.scanning_off"))}
     />
   );
 }

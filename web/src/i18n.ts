@@ -6,19 +6,37 @@
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 import auth from "./locales/en/auth.json";
+import blocks from "./locales/en/blocks.json";
 import common from "./locales/en/common.json";
+import dashboard from "./locales/en/dashboard.json";
 import home from "./locales/en/home.json";
 import nav from "./locales/en/nav.json";
+import search from "./locales/en/search.json";
 import shell from "./locales/en/shell.json";
 import { PSEUDO, pseudo } from "./pseudo";
 import { readPref, writePref } from "./shell/theme";
 
-const en = { auth, common, home, nav, shell };
+const en = { auth, blocks, common, dashboard, home, nav, search, shell };
 
 /** The catalogs that load with the pages that need them. */
 type PageWords = {
+  account: typeof import("./locales/en/account.json");
+  admin: typeof import("./locales/en/admin.json");
+  analytics: typeof import("./locales/en/analytics.json");
+  audit: typeof import("./locales/en/audit.json");
+  ci: typeof import("./locales/en/ci.json");
+  code: typeof import("./locales/en/code.json");
+  group: typeof import("./locales/en/group.json");
+  ide: typeof import("./locales/en/ide.json");
+  import: typeof import("./locales/en/import.json");
   issues: typeof import("./locales/en/issues.json");
+  mergeRequests: typeof import("./locales/en/mergeRequests.json");
   milestones: typeof import("./locales/en/milestones.json");
+  overview: typeof import("./locales/en/overview.json");
+  project: typeof import("./locales/en/project.json");
+  security: typeof import("./locales/en/security.json");
+  settings: typeof import("./locales/en/settings.json");
+  smartView: typeof import("./locales/en/smartView.json");
 };
 type Namespace = keyof typeof en | keyof PageWords;
 
@@ -32,12 +50,12 @@ declare module "i18next" {
 
 /** The languages one can choose, each by its own name. */
 export const LANGUAGES = [
-  { value: "en", label: "English" },
-  { value: "fr", label: "Français" },
+  { value: "en", label: "English" }, // not words: the language's own name
+  { value: "fr", label: "Français" }, // not words: the language's own name
 ] as const;
 export type Language = (typeof LANGUAGES)[number]["value"];
 
-const catalogs = import.meta.glob<Record<string, unknown>>(["./locales/*/*.json", "!./locales/en/{auth,common,home,nav,shell}.json"], { import: "default" });
+const catalogs = import.meta.glob<Record<string, unknown>>(["./locales/*/*.json", "!./locales/en/{auth,blocks,common,dashboard,home,nav,search,shell}.json"], { import: "default" });
 
 /** What the pages opened so far say, and every page: what a language chosen has to have. */
 const used = new Set<Namespace>(Object.keys(en) as Namespace[]);
@@ -100,7 +118,7 @@ export async function setLanguage(lng: Language) {
 }
 
 /** The language chosen in this browser, there before the first render. English until one is
- *  chosen, whatever the browser asks for: most pages are not translated yet. */
+ *  chosen, whatever the browser asks for. */
 export const languageReady = (() => {
   const kept = readPref<string>("language", "en");
   const lng = kept === PSEUDO ? PSEUDO : LANGUAGES.find((l) => l.value === kept)?.value;

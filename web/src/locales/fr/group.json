@@ -1,0 +1,98 @@
+{
+  "head": {
+    "organization": "Organisation",
+    "members_sub": "Qui a accès à {{group}} et à ses projets, et avec quels droits."
+  },
+  "about": {
+    "label": "À propos de {{group}}",
+    "title": "À propos",
+    "members_one": "{{count, number}} membre",
+    "members_many": "{{count, number}} de membres",
+    "members_other": "{{count, number}} membres",
+    "projects_one": "{{count, number}} projet",
+    "projects_many": "{{count, number}} de projets",
+    "projects_other": "{{count, number}} projets",
+    "subgroups_one": "{{count, number}} sous-groupe",
+    "subgroups_many": "{{count, number}} de sous-groupes",
+    "subgroups_other": "{{count, number}} sous-groupes",
+    "created": "Créé {{when}}",
+    "all_members_one": "Tous les membres ({{count}})",
+    "all_members_many": "Tous les membres ({{count}})",
+    "all_members_other": "Tous les membres ({{count}})"
+  },
+  "list": {
+    "filter": "Filtrer les sous-groupes et projets",
+    "no_match": "Rien ne correspond à « {{term}} ».",
+    "empty_group": "Ce groupe est vide.",
+    "empty_namespace": "Cet espace de noms est vide."
+  },
+  "ci_cd": {
+    "sub": "Runners et variables de ce groupe, pour ses projets et sous-groupes.",
+    "runners_note": "Runners partagés par tous les projets de ce groupe et de ses sous-groupes."
+  },
+  "automation": {
+    "sub": "Mises à jour des dépendances et analyse de sécurité pour les projets du groupe.",
+    "updates_description": "Activez Renovate pour les projets du groupe : tous ceux qui n’ont jamais choisi, et tous les nouveaux. Chaque projet peut toujours le désactiver.",
+    "updates_switch": "Mises à jour des dépendances pour les projets du groupe",
+    "scanning_description": "Activez les analyseurs intégrés pour les projets du groupe : tous ceux qui n’ont jamais choisi, et tous les nouveaux. Chaque projet peut toujours les désactiver.",
+    "scanning_switch": "Analyse de sécurité pour les projets du groupe",
+    "turned_on": "Activé pour les nouveaux projets ; activé pour {{projects}} projet(s) existant(s).",
+    "updates_off": "Les nouveaux projets n’ont plus les mises à jour des dépendances.",
+    "scanning_off": "Les nouveaux projets n’ont plus l’analyse de sécurité.",
+    "updates_unavailable": "Cette instance ne propose pas les mises à jour des dépendances."
+  },
+  "integrations": {
+    "sub": "Webhooks et jetons pour les scripts et autres services, dans tous les projets du groupe.",
+    "webhooks": "Appelez une URL quand quelque chose se passe dans un projet du groupe.",
+    "access_tokens": "Jetons pour les scripts et intégrations, qui agissent en tant que bot membre de ce groupe.",
+    "deploy_tokens": "Identifiants pour cloner les dépôts du groupe sans compte utilisateur."
+  },
+  "general": {
+    "sub": "Nom, image et emplacement du groupe {{group}}.",
+    "picture": "L’image du groupe dans les listes et sur sa page.",
+    "picture_where": "dans les listes et sur la page du groupe",
+    "title": "Général",
+    "description": "Nom, description et visibilité du groupe.",
+    "name": "Nom",
+    "visibility_hint": "Ne peut pas être plus large que celle du groupe parent, ni plus restreinte que celle du contenu."
+  },
+  "place": {
+    "description": "Où se trouve le groupe : son adresse, et le groupe qui le contient.",
+    "path": "Chemin",
+    "path_hint": "Les anciennes adresses et les dépôts distants déjà clonés fonctionnent toujours : ils mènent ici.",
+    "change": "Changer le chemin",
+    "changed": "Chemin changé. Les anciennes URL redirigent toujours.",
+    "move_to": "Déplacer vers un autre groupe",
+    "move_hint": "Vide, le groupe devient une organisation de premier niveau.",
+    "move": "Déplacer",
+    "make_organization": "En faire une organisation",
+    "moved": "Groupe déplacé."
+  },
+  "danger": {
+    "description": "Ce qui touche tout le groupe à la fois.",
+    "title": "Supprimer ce groupe",
+    "text": "Seul un groupe vide peut être supprimé : déplacez ou supprimez d’abord ses projets et sous-groupes.",
+    "delete": "Supprimer le groupe",
+    "ask": "Supprimer {{group}} ?",
+    "ask_body": "Seul un groupe vide peut être supprimé : déplacez ou supprimez d’abord ses projets et sous-groupes. Cette action est irréversible.",
+    "confirm": "Saisissez {{group}} pour confirmer",
+    "deleted": "Supprimé."
+  },
+  "policy": {
+    "sub": "Les règles de tous les sous-groupes et projets de l’organisation, et le stockage qu’ils partagent.",
+    "description": "Règles pour tous les sous-groupes et projets de l’organisation.",
+    "max_visibility": "Visibilité maximale",
+    "max_visibility_hint": "S’applique à tous les sous-groupes et projets de l’organisation.",
+    "no_limit": "Aucune limite",
+    "two_factor": "Exiger la double authentification pour tous les membres",
+    "create_projects": "Qui peut créer des projets",
+    "create_subgroups": "Qui peut créer des sous-groupes",
+    "save": "Enregistrer les règles"
+  },
+  "storage": {
+    "description": "Ce que conservent les projets de l’organisation (dépôts, LFS, artefacts et journaux CI, images, fichiers téléversés), par rapport à son quota de stockage.",
+    "quota": "Quota de {{group}}, partagé par tous ses projets",
+    "full": "Une fois le quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements sont refusés dans tous les projets de {{group}}. Les quotas sont fixés par l’administration.",
+    "no_quota": "{{group}} conserve <strong>{{size}}</strong>. Aucun quota de stockage."
+  }
+}

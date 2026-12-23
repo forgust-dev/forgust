@@ -1,0 +1,217 @@
+{
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "close": "Close",
+    "key": {
+      "Enter": "Enter",
+      "Shift": "Shift",
+      "click": "click"
+    },
+    "what": {
+      "search": "Search or go to",
+      "find": "Find a file, or search the code, in this project",
+      "find_ide": "Find a file, from the editor too",
+      "help": "Show or hide keyboard shortcuts",
+      "files": "Move down / up the files",
+      "open_entry": "Open the selected entry",
+      "folder": "Open / close the selected folder, in place",
+      "file": "Next / previous file",
+      "thread": "Next / previous unresolved thread",
+      "line": "Move the line cursor (Shift: select lines)",
+      "comment": "Comment on the selected lines",
+      "range": "Select a line range (or drag over line numbers)",
+      "defined": "Where a name is defined, and its references",
+      "definition": "Go to a name's definition",
+      "definitions": "Move through the definitions (Enter: go, r: references)",
+      "back": "Back to where you were (the browser's Back)",
+      "send": "Send or save what you are writing"
+    },
+    "where": {
+      "everywhere": "Everywhere",
+      "signed_in": "Signed in",
+      "project": "Project",
+      "ide": "Web IDE",
+      "repository": "Repository",
+      "diffs": "Diffs",
+      "merge_request": "Merge request",
+      "changes": "Merge request changes",
+      "file": "File view, changes",
+      "definitions": "Definitions",
+      "after_definition": "After going to a definition",
+      "writing": "Comments, descriptions"
+    }
+  },
+  "palette": {
+    "placeholder": {
+      "ide": "Find a file in {{project}}…",
+      "files_short": "Find a file, or search the code…",
+      "files": "Find a file in {{project}}, or search its code…",
+      "short": "Search or go to…",
+      "project": "Search files, pages, projects, issues and merge requests…",
+      "all": "Search pages, projects, groups, issues and merge requests…"
+    },
+    "section": {
+      "files": "Files",
+      "search_code": "Search the code",
+      "recent": "Recent projects",
+      "projects": "Projects",
+      "groups": "Groups",
+      "jump": "Go to",
+      "pages": "Pages",
+      "issues": "Issues",
+      "merge_requests": "Merge requests"
+    },
+    "issue": "Issue #{{iid}}",
+    "merge_request": "Merge request !{{iid}}",
+    "code_in_folder": "Search the code in {{folder}}/ for “{{term}}”",
+    "code_in_folder_on": "Search the code in {{folder}}/ on {{branch}} for “{{term}}”",
+    "code_in_project": "Search {{project}}'s code for “{{term}}”",
+    "code_in_project_on": "Search {{project}}'s code on {{branch}} for “{{term}}”",
+    "code_all": "Search all code for “{{term}}”",
+    "everything": "Search everything for “{{term}}”",
+    "more_one": "{{count}} more",
+    "more_many": "{{count}} more",
+    "more_other": "{{count}} more",
+    "more_narrow_one": "{{count}} more — keep typing to narrow",
+    "more_narrow_many": "{{count}} more — keep typing to narrow",
+    "more_narrow_other": "{{count}} more — keep typing to narrow",
+    "more_finder_one": "{{count}} more — press t for the file finder",
+    "more_finder_many": "{{count}} more — press t for the file finder",
+    "more_finder_other": "{{count}} more — press t for the file finder",
+    "none": "No matches",
+    "truncated_one": "Only the first {{count}} file is searchable.",
+    "truncated_many": "Only the first {{count}} files are searchable.",
+    "truncated_other": "Only the first {{count}} files are searchable.",
+    "foot": {
+      "move": "<keys/> move",
+      "section": "<keys/> section",
+      "open": "<keys/> open",
+      "all": "<keys/> search all",
+      "folder": "<keys/> search this folder",
+      "here": "<keys/> search code here",
+      "code": "<keys/> search code"
+    }
+  },
+  "page": {
+    "title": "Search",
+    "field": "Search…",
+    "empty": "Search the titles of the issues, merge requests and projects you can see, and the code of their default branches.",
+    "what": "What",
+    "state": "State",
+    "about": {
+      "issues": {
+        "all": "Issues with “{{term}}” in their title",
+        "opened": "Open issues with “{{term}}” in their title",
+        "closed": "Closed issues with “{{term}}” in their title"
+      },
+      "merge_requests": {
+        "all": "Merge requests with “{{term}}” in their title",
+        "opened": "Open merge requests with “{{term}}” in their title",
+        "merged": "Merged merge requests with “{{term}}” in their title",
+        "closed": "Closed merge requests with “{{term}}” in their title"
+      },
+      "projects": "Projects with “{{term}}” in their name or path"
+    },
+    "none": {
+      "issues": {
+        "all": "No issue matches “{{term}}”.",
+        "opened": "No open issue matches “{{term}}”.",
+        "closed": "No closed issue matches “{{term}}”."
+      },
+      "merge_requests": {
+        "all": "No merge request matches “{{term}}”.",
+        "opened": "No open merge request matches “{{term}}”.",
+        "merged": "No merged merge request matches “{{term}}”.",
+        "closed": "No closed merge request matches “{{term}}”."
+      },
+      "projects": "No project matches “{{term}}”."
+    },
+    "nothing": "Nothing has “{{term}}” in its title. <a>Search the code</a> instead.",
+    "by": "by {{name}}",
+    "filter": {
+      "issues": {
+        "all": "All",
+        "opened": "Open",
+        "closed": "Closed"
+      },
+      "merge_requests": {
+        "all": "All",
+        "opened": "Open",
+        "merged": "Merged",
+        "closed": "Closed"
+      }
+    },
+    "is": {
+      "issues": {
+        "opened": "open",
+        "closed": "closed"
+      },
+      "merge_requests": {
+        "opened": "open",
+        "merged": "merged",
+        "closed": "closed"
+      }
+    }
+  },
+  "code": {
+    "lines_one": "{{count}} matching line",
+    "lines_many": "{{count}} matching lines",
+    "lines_other": "{{count}} matching lines",
+    "lines_shown_one": "{{shown}} of {{count}} matching line",
+    "lines_shown_many": "{{shown}} of {{count}} matching lines",
+    "lines_shown_other": "{{shown}} of {{count}} matching lines",
+    "case": "Match case",
+    "case_hint": "Match upper and lower case exactly",
+    "regex": "Regular expression",
+    "regex_hint": "The search text is a regular expression",
+    "path": "Path contains…",
+    "file": "File name",
+    "language": "Language",
+    "any_language": "Any language",
+    "in": "in {{place}}",
+    "everywhere": "Search everywhere",
+    "not_indexed_one": "{{count}} project is not indexed yet: its code will be found once the index has caught up.",
+    "not_indexed_many": "{{count}} projects are not indexed yet: their code will be found once the index has caught up.",
+    "not_indexed_other": "{{count}} projects are not indexed yet: their code will be found once the index has caught up.",
+    "none": "No code matches “{{term}}”. Code search covers each project's default branch.",
+    "none_so_far": "No code matches “{{term}}” in the files looked at so far. Code search covers each project's default branch.",
+    "partial": "The search stopped early: there were too many files to read. A longer text or a filter finds the rest.",
+    "more": "More results"
+  },
+  "card": {
+    "unavailable": "Not available.",
+    "pipeline": "{{project}} pipeline #{{iid}}",
+    "job": "{{project}} job #{{iid}}",
+    "in_pipeline": "pipeline #{{iid}}",
+    "pipeline_status": "pipeline #{{iid}} {{status}}",
+    "someone": "someone",
+    "started_one": "{{source}} by {{who}} {{when}} · {{count}} job<time> · <icon/> <lasted/></time>",
+    "started_many": "{{source}} by {{who}} {{when}} · {{count}} jobs<time> · <icon/> <lasted/></time>",
+    "started_other": "{{source}} by {{who}} {{when}} · {{count}} jobs<time> · <icon/> <lasted/></time>",
+    "running": "running for <lasted/>",
+    "ran": "ran <lasted/>",
+    "created": "created {{when}}",
+    "on_runner": "on {{runner}}",
+    "mr_opened": "{{who}} opened {{when}}",
+    "issue_opened": "{{who}} opened {{when}}",
+    "files_one": "{{count}} file, +{{added}} −{{removed}}",
+    "files_many": "{{count}} files, +{{added}} −{{removed}}",
+    "files_other": "{{count}} files, +{{added}} −{{removed}}",
+    "approvals_one": "{{count}} approval",
+    "approvals_many": "{{count}} approvals",
+    "approvals_other": "{{count}} approvals",
+    "comments_one": "{{count}} comment",
+    "comments_many": "{{count}} comments",
+    "comments_other": "{{count}} comments",
+    "assigned": "assigned to {{people}}",
+    "signature": "{{type}} signature",
+    "key_of": "Key of @{{name}}",
+    "member_since": "Member since {{when}}",
+    "commit": "Commit",
+    "authored": "{{who}} authored {{when}}",
+    "merge_commit": "merge commit",
+    "branch_gone": "No longer exists (deleted or merged).",
+    "branch": "Branch<default> · default</default><protected> · <icon/> protected</protected>",
+    "committed": "{{who}} committed {{when}}"
+  }
+}

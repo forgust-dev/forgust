@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { BellOff } from "lucide-react";
 import { api, ApiError, type S } from "../api/client";
@@ -8,7 +9,8 @@ import { usePageTitle } from "../shell/title";
 
 /** From an email's footer: stop one project's emails, without signing in. */
 export function UnsubscribePage() {
-  usePageTitle("Stop emails");
+  const { t } = useTranslation("dashboard");
+  usePageTitle(t("unsubscribe.title"));
   const [params] = useSearchParams();
   // only ids and a URL-safe signature: nothing that could point the request elsewhere
   const [u, p, sig] = [params.get("u") ?? "", params.get("p") ?? "", params.get("s") ?? ""];
@@ -21,22 +23,21 @@ export function UnsubscribePage() {
     <div className="page narrow">
       <div className="card stack" style={{ padding: 24, maxWidth: 520, margin: "40px auto" }}>
         <h1 style={{ margin: 0, fontSize: "1.3rem" }}>
-          <BellOff size={18} /> Stop emails
+          <BellOff size={18} /> {t("unsubscribe.title")}
         </h1>
         {!valid || (q.error instanceof ApiError && q.error.status === 404) ? (
-          <p>This link is not valid any more.</p>
+          <p>{t("unsubscribe.invalid")}</p>
         ) : (
           <Q q={q}>
             {(u) =>
               done || u.level === "disabled" ? (
                 <p>
-                  You will not get emails about <strong>{u.project}</strong> any more. You can change this in your{" "}
-                  <Link to="/profile/notifications">notification settings</Link> or with the bell on the project's page.
+                  <Trans t={t} i18nKey="unsubscribe.done" components={{ project: <strong>{u.project}</strong>, a: <Link to="/profile/notifications" /> }} />
                 </p>
               ) : (
                 <>
                   <p>
-                    Stop all emails about <strong>{u.project}</strong>? Other projects are not affected.
+                    <Trans t={t} i18nKey="unsubscribe.ask" components={{ project: <strong>{u.project}</strong> }} />
                   </p>
                   <ErrorBox error={error} />
                   <div>
@@ -51,7 +52,7 @@ export function UnsubscribePage() {
                         }
                       }}
                     >
-                      Stop emails about {u.project}
+                      {t("unsubscribe.submit", { project: u.project })}
                     </button>
                   </div>
                 </>

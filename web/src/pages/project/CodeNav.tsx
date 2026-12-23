@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
 import { api, escapeRe, qs, refLink, type S } from "../../api/client";
 import { Markdown } from "../../components/Markdown";
@@ -172,6 +173,7 @@ const ROOM_FOR_A_LIST = 260;
 const SPINNER_AFTER_MS = 250;
 
 function Definitions({ ctx, at, close, onSetup }: { ctx: Ctx; at: Open; close: () => void; onSetup: (language: string | null) => void }) {
+  const { t } = useTranslation("smartView");
   const navigate = useNavigate();
   const [res, setRes] = useState<S["Definitions"] | null>(null);
   const [error, setError] = useState(false);
@@ -181,8 +183,8 @@ function Definitions({ ctx, at, close, onSetup }: { ctx: Ctx; at: Open; close: (
   // early, with its spinner, when the answer is slow
   const [slow, setSlow] = useState(false);
   useEffect(() => {
-    const t = setTimeout(() => setSlow(true), SPINNER_AFTER_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setSlow(true), SPINNER_AFTER_MS);
+    return () => clearTimeout(timer);
   }, []);
   const box = useRef<HTMLDivElement>(null);
   const [style, setStyle] = useState<CSSProperties>({ left: at.x, top: at.y + 14, visibility: "hidden" });
@@ -291,11 +293,11 @@ function Definitions({ ctx, at, close, onSetup }: { ctx: Ctx; at: Open; close: (
   };
 
   if (!res && !error && !slow) return null;
-  const where = (d: { path: string; line: number }) => (d.path === at.path ? (d.line === at.line ? "Here" : "This file") : d.path);
+  const where = (d: { path: string; line: number }) => (d.path === at.path ? (d.line === at.line ? t("nav.here") : t("file")) : d.path);
   const exact = res?.precision === "exact";
   const name = res?.name ?? at.name;
   return createPortal(
-    <div ref={box} className="hover-card code-nav" style={style} role="dialog" aria-label={`Definitions of ${name}`}>
+    <div ref={box} className="hover-card code-nav" style={style} role="dialog" aria-label={t("nav.label", { name })}>
       <div className="code-nav-head">
         <code className="code-nav-name">{name}</code>
         {exact && res.index ? (
@@ -303,18 +305,18 @@ function Definitions({ ctx, at, close, onSetup }: { ctx: Ctx; at: Open; close: (
             className="pill"
             to={`${ctx.web}/-/pipelines/${res.index.pipeline_iid}`}
             onClick={close}
-            title={`From the code's index (${res.index.tool || "SCIP"}) made by pipeline #${res.index.pipeline_iid}, at ${res.index.commit.slice(0, 8)}: what the compiler resolved`}
+            title={t("nav.exact_hint", { tool: res.index.tool || "SCIP", iid: res.index.pipeline_iid, sha: res.index.commit.slice(0, 8) })}
           >
-            Exact
+            {t("nav.exact")}
           </Link>
         ) : (
-          <span className="pill" title="Found by name with a parser, not by compiling the code: a name defined in several places gives them all, and imports are not followed">
-            Search-based
+          <span className="pill" title={t("nav.searched_hint")}>
+            {t("nav.searched")}
           </span>
         )}
       </div>
       {error ? (
-        <div className="code-nav-note">Could not look it up.</div>
+        <div className="code-nav-note">{t("nav.failed")}</div>
       ) : !res ? (
         <div className="code-nav-note">
           <Spinner />
@@ -334,7 +336,7 @@ function Definitions({ ctx, at, close, onSetup }: { ctx: Ctx; at: Open; close: (
             </div>
           )}
           {res.definitions.length === 0 ? (
-            <div className="code-nav-note">{exact ? "Defined outside the project." : `No definition found${res.this_file_only ? " in this file" : ""}.`}</div>
+            <div className="code-nav-note">{t(exact ? "nav.outside" : res.this_file_only ? "nav.none_in_file" : "nav.none")}</div>
           ) : (
             <ul className="code-nav-list">
               {res.definitions.map((d) => (
@@ -343,7 +345,7 @@ function Definitions({ ctx, at, close, onSetup }: { ctx: Ctx; at: Open; close: (
                     <span className="code-nav-where">
                       <span className="ellipsis">{where(d)}</span>
                       <span className="faint small nowrap">
-                        {d.kind} · line {d.line}
+                        {d.kind} · {t("nav.line", { line: d.line })}
                       </span>
                     </span>
                     <code className="code-nav-text ellipsis" dangerouslySetInnerHTML={{ __html: d.html }} />
@@ -352,21 +354,21 @@ function Definitions({ ctx, at, close, onSetup }: { ctx: Ctx; at: Open; close: (
               ))}
             </ul>
           )}
-          {res.this_file_only && <div className="code-nav-note faint small">Only this file was searched: the project's code is not indexed yet.</div>}
-          {res.partial && <div className="code-nav-note faint small">{exact ? "The index was cut short: some of the code is not in it." : "Some files that may define it were not looked at."}</div>}
+          {res.this_file_only && <div className="code-nav-note faint small">{t("nav.file_only")}</div>}
+          {res.partial && <div className="code-nav-note faint small">{t(exact ? "nav.cut" : "nav.partial")}</div>}
           <div className="code-nav-foot">
             {exact ? (
               <button type="button" className="code-nav-refs btn small ghost" onClick={showReferences}>
-                <Search size={14} /> Find references
+                <Search size={14} /> {t("nav.find")}
               </button>
             ) : (
               <Link className="code-nav-refs btn small ghost" to={referencesLink(ctx, res.name!, res.language)} onClick={close}>
-                <Search size={14} /> Find references
+                <Search size={14} /> {t("nav.find")}
               </Link>
             )}
             {!exact && ctx.p.can_push && indexerFor(res.language) && (
               <button type="button" className="link-btn small" onClick={() => onSetup(res.language ?? null)}>
-                Make it exact
+                {t("nav.make_exact")}
               </button>
             )}
           </div>
@@ -394,25 +396,26 @@ function References({
   search: string;
   close: () => void;
 }) {
+  const { t } = useTranslation("smartView");
   if (refs === "loading")
     return (
       <div className="code-nav-note">
         <Spinner />
       </div>
     );
-  if (refs === "failed") return <div className="code-nav-note">Could not list its references.</div>;
+  if (refs === "failed") return <div className="code-nav-note">{t("nav.refs_failed")}</div>;
   if (refs.precision !== "exact")
     return (
       <div className="code-nav-foot">
         <Link className="code-nav-refs btn small ghost" to={search} onClick={close}>
-          <Search size={14} /> Search for it
+          <Search size={14} /> {t("nav.search")}
         </Link>
       </div>
     );
   const n = refs.references.length;
   return (
     <>
-      <div className="code-nav-note faint small">{n === 0 ? "No reference in the project." : `${n}${refs.partial ? "+" : ""} reference${n === 1 ? "" : "s"}`}</div>
+      <div className="code-nav-note faint small">{n === 0 ? t("nav.no_refs") : t(refs.partial ? "nav.refs_partial" : "nav.refs", { count: n })}</div>
       {n > 0 && (
         <ul className="code-nav-list">
           {refs.references.map((r, i) => (
@@ -422,7 +425,8 @@ function References({
                 <span className="code-nav-where">
                   <span className="ellipsis">{where(r)}</span>
                   <span className="faint small nowrap">
-                    {r.definition ? "definition · " : ""}line {r.line}
+                    {r.definition ? `${t("nav.definition")} · ` : ""}
+                    {t("nav.line", { line: r.line })}
                   </span>
                 </span>
                 <code className="code-nav-text ellipsis" dangerouslySetInnerHTML={{ __html: r.html }} />

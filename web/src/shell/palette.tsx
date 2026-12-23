@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot, FileSearch, FileText, FolderGit2, GitMerge, Search, Users, CornerDownLeft } from "lucide-react";
-import { AS_TYPED, useDebounced } from "../components/ui";
+import { AS_TYPED, useDebounced, useStyleWords } from "../components/ui";
+import type en from "../locales/en/search.json";
 import { api, escapeRe, qs, refLink, type S } from "../api/client";
 import { useSession } from "../session";
 import { useNav } from "./nav";
@@ -48,26 +49,31 @@ export function useShortcuts(map: Record<string, Handler>, enabled = true) {
   }, [enabled]);
 }
 
-/** `keys`: held together (+), or either of them (`or`). */
-export const SHORTCUTS: { keys: string[]; join?: "or"; what: string; where: string }[] = [
-  { keys: [MOD, "K"], what: "Search or go to", where: "Everywhere" },
-  { keys: ["/"], what: "Search or go to", where: "Signed in" },
-  { keys: ["t"], what: "Find a file, or search the code, in this project", where: "Project" },
-  { keys: [MOD, "P"], what: "Find a file, from the editor too", where: "Web IDE" },
-  { keys: ["?"], what: "Show or hide keyboard shortcuts", where: "Everywhere" },
-  { keys: ["j", "k"], join: "or", what: "Move down / up the files", where: "Repository" },
-  { keys: ["Enter"], what: "Open the selected entry", where: "Repository" },
-  { keys: ["→", "←"], join: "or", what: "Open / close the selected folder, in place", where: "Repository" },
-  { keys: ["]", "["], join: "or", what: "Next / previous file", where: "Diffs" },
-  { keys: ["n", "p"], join: "or", what: "Next / previous unresolved thread", where: "Merge request" },
-  { keys: ["j", "k"], join: "or", what: "Move the line cursor (Shift: select lines)", where: "Merge request changes" },
-  { keys: ["c"], what: "Comment on the selected lines", where: "Merge request changes" },
-  { keys: ["Shift", "click"], what: "Select a line range (or drag over line numbers)", where: "File view, changes" },
-  { keys: ["click"], what: "Where a name is defined, and its references", where: "File view, changes" },
-  { keys: [MOD, "click"], what: "Go to a name's definition", where: "File view, changes" },
-  { keys: ["↓", "↑"], join: "or", what: "Move through the definitions (Enter: go, r: references)", where: "Definitions" },
-  { keys: IS_MAC ? ["⌘", "["] : ["Alt", "←"], what: "Back to where you were (the browser's Back)", where: "After going to a definition" },
-  { keys: [MOD, "Enter"], what: "Send or save what you are writing", where: "Comments, descriptions" },
+// the keys with a name of their own in each language (`shortcuts.key`)
+const ENTER = "Enter"; // not words: a key
+const SHIFT = "Shift"; // not words: a key
+const TAB = "Tab"; // not words: a key
+
+/** `keys`: held together (+), or either of them (`or`); what they do and where, by their keys in the catalog. */
+export const SHORTCUTS: { keys: string[]; join?: "or"; does: keyof typeof en.shortcuts.what; where: keyof typeof en.shortcuts.where }[] = [
+  { keys: [MOD, "K"], does: "search", where: "everywhere" },
+  { keys: ["/"], does: "search", where: "signed_in" },
+  { keys: ["t"], does: "find", where: "project" },
+  { keys: [MOD, "P"], does: "find_ide", where: "ide" },
+  { keys: ["?"], does: "help", where: "everywhere" },
+  { keys: ["j", "k"], join: "or", does: "files", where: "repository" },
+  { keys: [ENTER], does: "open_entry", where: "repository" },
+  { keys: ["→", "←"], join: "or", does: "folder", where: "repository" },
+  { keys: ["]", "["], join: "or", does: "file", where: "diffs" },
+  { keys: ["n", "p"], join: "or", does: "thread", where: "merge_request" },
+  { keys: ["j", "k"], join: "or", does: "line", where: "changes" },
+  { keys: ["c"], does: "comment", where: "changes" },
+  { keys: [SHIFT, "click"], does: "range", where: "file" },
+  { keys: ["click"], does: "defined", where: "file" },
+  { keys: [MOD, "click"], does: "definition", where: "file" },
+  { keys: ["↓", "↑"], join: "or", does: "definitions", where: "definitions" },
+  { keys: IS_MAC ? ["⌘", "["] : ["Alt", "←"], does: "back", where: "after_definition" }, // not words: a key
+  { keys: [MOD, ENTER], does: "send", where: "writing" },
 ];
 
 // ---------------------------------------------------------------- palette
@@ -81,8 +87,10 @@ export function openPalette(mode: Mode = "all") {
 
 /** `hint`: faint, on the right; `file`: a path, its folder faint. */
 type Entry = { key: string; label: string; hint?: string; file?: boolean; icon: ReactElement; to: string };
-/** A titled run of entries; `more` counts the matches left out. */
-type Section = { key: string; title: string; entries: Entry[]; more?: number; moreHint?: string; start?: number };
+/** A titled run of entries; `more` counts the matches left out, `moreHint` how to reach them. */
+type Section = { key: string; title: string; entries: Entry[]; more?: number; moreHint?: MoreHint; start?: number };
+/** To go on typing, or to open the file finder (`palette.more_<it>`). */
+type MoreHint = "narrow" | "finder";
 
 /** At most this many of each, once something is typed (the file finder lists more). */
 const CAP = { pages: 4, files: 5, finder: 50, finderWithCode: 10, projects: 6, groups: 4, found: 5 };
@@ -183,7 +191,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   const nav = useNav();
   const navigate = useNavigate();
   const { user } = useSession();
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation(["search", "common"]);
   // a phone's field holds about forty letters: its words are short
   const phone = useMedia("(max-width: 600px)");
   const [term, setTerm] = useState("");
@@ -209,8 +217,8 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   const projects = useMyProjects("", !!user && mode === "all");
   const groups = useGroups(!!user && mode === "all");
   // issues and merge requests across the instance, once typing settles
-  const t = term.trim();
-  const settled = useDebounced(t, 200);
+  const q = term.trim();
+  const settled = useDebounced(q, 200);
   const found = useQuery({
     queryKey: ["palette-search", settled],
     queryFn: () => api.get<S["SearchResults"]>(`/search${qs({ q: settled })}`),
@@ -232,7 +240,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     retry: false,
   });
   // what the answer says of what is typed now: its title, or that there is none
-  const current = !!jump && settled === t;
+  const current = !!jump && settled === q;
   const jumpTitle = current ? item.data?.title : undefined;
   const jumpGone = current && (item.isError || resolved.isError || (!!resolved.data && resolved.data.kind !== "project"));
 
@@ -254,15 +262,15 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
 
   // the files on their own: a search response must not rank the whole repository again
   // the finder's code rows come after its files, and in view: fewer files then
-  const withCode = mode === "files" && !inIde && t.length >= 3;
+  const withCode = mode === "files" && !inIde && q.length >= 3;
   const fileHits = useMemo(() => {
-    if (!project || !files.data || (mode === "all" && !t)) return null;
-    return ranked(files.data.paths, t, (f) => f, mode === "files" ? (withCode ? CAP.finderWithCode : CAP.finder) : CAP.files);
-  }, [project, files.data, t, mode, withCode]);
+    if (!project || !files.data || (mode === "all" && !q)) return null;
+    return ranked(files.data.paths, q, (f) => f, mode === "files" ? (withCode ? CAP.finderWithCode : CAP.finder) : CAP.files);
+  }, [project, files.data, q, mode, withCode]);
 
   const { sections, entries, searchAll, searchCode } = useMemo(() => {
     const out: Section[] = [];
-    const push = (key: string, title: string, entries: Entry[], more?: number, moreHint?: string) => {
+    const push = (key: string, title: string, entries: Entry[], more?: number, moreHint?: MoreHint) => {
       if (entries.length) out.push({ key, title, entries, more, moreHint });
     };
     // from the web IDE, a file opens in it
@@ -272,30 +280,31 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     const groupEntry = (g: { id: number; full_path: string }): Entry => ({ key: `g:${g.id}`, label: g.full_path, icon: <Users size={15} />, to: `/${g.full_path}` });
     // your projects as they are now (renamed, moved, archived)
     const mine = new Map((projects.data ?? []).map((p) => [p.id, p]));
-    const lc = t.toLowerCase();
+    const lc = q.toLowerCase();
     let searchAll: Entry | undefined;
     let searchCode: Entry | undefined;
 
     if (mode === "files") {
-      if (fileHits) push("files", "Files", fileHits.top.map(fileEntry), fileHits.more, "keep typing to narrow");
+      if (fileHits) push("files", t("palette.section.files"), fileHits.top.map(fileEntry), fileHits.more, "narrow");
       // this project's one search (its Files page's): a file by its name, or else its code, which
       // is searched on the default branch (said when another one is shown). Not from the web IDE,
       // where a file found opens in it
       if (project && withCode) {
         const def = project.default_branch ?? "main";
-        const on = ref !== def ? ` on ${def}` : "";
+        const at = { term: q, project: project.name, folder, branch: def };
+        const notDefault = ref !== def;
         const code = (key: string, label: string, path?: string): Entry => ({
           key,
           label,
           icon: <FileSearch size={15} />,
-          to: `/search${qs({ q: t, scope: "code", project_id: project.full_path, path })}`,
+          to: `/search${qs({ q, scope: "code", project_id: project.full_path, path })}`,
         });
-        const rows = [...(folder ? [code("code-folder", `Search the code in ${folder}/${on} for “${t}”`, `${folder}/`)] : []), code("code-here", `Search ${project.name}'s code${on} for “${t}”`)];
+        const rows = [...(folder ? [code("code-folder", t(notDefault ? "palette.code_in_folder_on" : "palette.code_in_folder", at), `${folder}/`)] : []), code("code-here", t(notDefault ? "palette.code_in_project_on" : "palette.code_in_project", at))];
         searchCode = rows[0];
         searchCode.hint = `${MOD}↵`;
-        push("search", "Search the code", rows);
+        push("search", t("palette.section.search_code"), rows);
       }
-    } else if (!t) {
+    } else if (!q) {
       // nothing typed: where to go next, not every file of the repository
       if (here) push("here", here.title, here.top.map(pageEntry));
       // the sidebar's: archived ones left out
@@ -303,20 +312,20 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
         .map((r) => mine.get(r.id) ?? r)
         .filter((r) => r.id !== project?.id && !("archived" in r && r.archived))
         .slice(0, 5);
-      push("recent", "Recent projects", rec.map(projectEntry));
+      push("recent", t("palette.section.recent"), rec.map(projectEntry));
       if (!project) {
         const seen = new Set(rec.map((r) => r.id));
-        push("projects", "Projects", (projects.data ?? []).filter((p) => !seen.has(p.id)).slice(0, 5).map(projectEntry));
-        push("groups", "Groups", (groups.data ?? []).slice(0, 5).map(groupEntry));
+        push("projects", t("palette.section.projects"), (projects.data ?? []).filter((p) => !seen.has(p.id)).slice(0, 5).map(projectEntry));
+        push("groups", t("palette.section.groups"), (groups.data ?? []).slice(0, 5).map(groupEntry));
       }
     } else {
-      const typed = mode === "all" ? jumpOf(t, project) : null;
+      const typed = mode === "all" ? jumpOf(q, project) : null;
       if (typed && !jumpGone) {
         const sigil = typed.kind === "issue" ? "#" : "!";
-        push("jump", "Go to", [
+        push("jump", t("palette.section.jump"), [
           {
             key: "jump",
-            label: jumpTitle ?? `${typed.kind === "issue" ? "Issue" : "Merge request"} ${sigil}${typed.iid}`,
+            label: jumpTitle ?? t(typed.kind === "issue" ? "palette.issue" : "palette.merge_request", { iid: typed.iid }),
             hint: `${typed.path}${sigil}${typed.iid}`,
             icon: typed.kind === "issue" ? <CircleDot size={15} /> : <GitMerge size={15} />,
             to: `/${typed.path}/-/${typed.kind === "issue" ? "issues" : "merge_requests"}/${typed.iid}`,
@@ -329,39 +338,39 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
         push("here", here.title, hits.top.map(pageEntry), hits.more);
       }
       const hits = best(pages, (it) => pageScore(lc, it), CAP.pages);
-      push("pages", "Pages", hits.top.map(pageEntry), hits.more);
-      if (fileHits) push("files", "Files", fileHits.top.map(fileEntry), fileHits.more, "press t for the file finder");
+      push("pages", t("palette.section.pages"), hits.top.map(pageEntry), hits.more);
+      if (fileHits) push("files", t("palette.section.files"), fileHits.top.map(fileEntry), fileHits.more, "finder");
       // yours first, then those the search finds that you are not a member of
-      const pr = ranked(projects.data ?? [], t, (p) => p.full_path, CAP.projects);
+      const pr = ranked(projects.data ?? [], q, (p) => p.full_path, CAP.projects);
       // not the last term's answer while this one's comes: those would not match
-      const others = t.length >= 2 && settled === t && !found.isPlaceholderData ? (found.data?.projects ?? []).filter((p) => !mine.has(p.id)) : [];
+      const others = q.length >= 2 && settled === q && !found.isPlaceholderData ? (found.data?.projects ?? []).filter((p) => !mine.has(p.id)) : [];
       const room = Math.max(0, CAP.projects - pr.top.length);
-      push("projects", "Projects", [...pr.top, ...others.slice(0, room)].map(projectEntry), pr.more + Math.max(0, others.length - room));
-      const gr = ranked(groups.data ?? [], t, (g) => g.full_path, CAP.groups);
-      push("groups", "Groups", gr.top.map(groupEntry), gr.more);
-      if (t.length >= 2 && found.data) {
+      push("projects", t("palette.section.projects"), [...pr.top, ...others.slice(0, room)].map(projectEntry), pr.more + Math.max(0, others.length - room));
+      const gr = ranked(groups.data ?? [], q, (g) => g.full_path, CAP.groups);
+      push("groups", t("palette.section.groups"), gr.top.map(groupEntry), gr.more);
+      if (q.length >= 2 && found.data) {
         push(
           "issues",
-          "Issues",
+          t("palette.section.issues"),
           (found.data.issues ?? []).slice(0, CAP.found).map((i) => ({ key: `i:${i.project_id}:${i.iid}`, label: i.title, hint: `${i.project_path}#${i.iid}`, icon: <CircleDot size={15} />, to: `/${i.project_path}/-/issues/${i.iid}` })),
         );
         push(
           "mrs",
-          "Merge requests",
+          t("palette.section.merge_requests"),
           (found.data.merge_requests ?? []).slice(0, CAP.found).map((m) => ({ key: `m:${m.project_id}:${m.iid}`, label: m.title, hint: `${m.project_path}!${m.iid}`, icon: <GitMerge size={15} />, to: `/${m.project_path}/-/merge_requests/${m.iid}` })),
         );
       }
       // Shift+Enter and Ctrl/⌘+Enter open these from anywhere in the list
-      searchAll = { key: "search", label: `Search everything for “${t}”`, hint: "⇧↵", icon: <Search size={15} />, to: `/search${qs({ q: t })}` };
+      searchAll = { key: "search", label: t("palette.everything", { term: q }), hint: "⇧↵", icon: <Search size={15} />, to: `/search${qs({ q })}` };
       const search = [searchAll];
-      if (t.length >= 3) {
-        const codeAll: Entry = { key: "code", label: `Search all code for “${t}”`, icon: <FileSearch size={15} />, to: `/search${qs({ q: t, scope: "code" })}` };
+      if (q.length >= 3) {
+        const codeAll: Entry = { key: "code", label: t("palette.code_all", { term: q }), icon: <FileSearch size={15} />, to: `/search${qs({ q, scope: "code" })}` };
         // in a project: its code first
-        searchCode = project ? { key: "code-here", label: `Search ${project.name}'s code for “${t}”`, icon: <FileSearch size={15} />, to: `/search${qs({ q: t, scope: "code", project_id: project.full_path })}` } : codeAll;
+        searchCode = project ? { key: "code-here", label: t("palette.code_in_project", { project: project.name, term: q }), icon: <FileSearch size={15} />, to: `/search${qs({ q, scope: "code", project_id: project.full_path })}` } : codeAll;
         searchCode.hint = `${MOD}↵`;
         search.push(...(project ? [searchCode, codeAll] : [codeAll]));
       }
-      push("search", "Search", search);
+      push("search", t("page.title"), search);
     }
 
     let n = 0;
@@ -370,7 +379,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
       n += s.entries.length;
     }
     return { sections: out, entries: out.flatMap((s) => s.entries), searchAll, searchCode };
-  }, [t, mode, fileHits, withCode, projects.data, groups.data, found.data, found.isPlaceholderData, settled, project, ref, inIde, folder, here, pages, recent, jumpTitle, jumpGone]);
+  }, [q, mode, fileHits, withCode, projects.data, groups.data, found.data, found.isPlaceholderData, settled, project, ref, inIde, folder, here, pages, recent, jumpTitle, jumpGone, t]);
 
   useEffect(() => setSelKey(null), [term]);
   const sel = Math.max(0, entries.findIndex((e) => e.key === selKey));
@@ -385,23 +394,23 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     navigate(e.to);
   };
   const loading = files.isLoading || (mode === "all" && projects.isLoading);
-  const searching = mode === "all" && t.length >= 2 && (settled !== t || found.isFetching || item.isFetching);
+  const searching = mode === "all" && q.length >= 2 && (settled !== q || found.isFetching || item.isFetching);
   const placeholder =
     mode === "files" && project
       ? inIde
-        ? `Find a file in ${project.name}…`
+        ? t("palette.placeholder.ide", { project: project.name })
         : phone
-          ? "Find a file, or search the code…"
-          : `Find a file in ${project.name}, or search its code…`
+          ? t("palette.placeholder.files_short")
+          : t("palette.placeholder.files", { project: project.name })
       : phone
-        ? "Search or go to…"
+        ? t("palette.placeholder.short")
         : project
-          ? "Search files, pages, projects, issues and merge requests…"
-          : "Search pages, projects, groups, issues and merge requests…";
+          ? t("palette.placeholder.project")
+          : t("palette.placeholder.all");
 
   return (
     <div className="dialog-backdrop" onMouseDown={close}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Search" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label={t("page.title")} onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
           className="palette-input"
@@ -463,36 +472,44 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
                 );
               })}
               {!!s.more && (
-                <div className="palette-more faint small">
-                  {s.more} more{s.moreHint ? ` — ${s.moreHint}` : ""}
-                </div>
+                <div className="palette-more faint small">{t(s.moreHint ? `palette.more_${s.moreHint}` : "palette.more", { count: s.more })}</div>
               )}
             </div>
           ))}
-          {entries.length === 0 && <div className="palette-empty muted">{loading ? "Loading…" : "No matches"}</div>}
-          {mode === "files" && files.data?.truncated && <div className="palette-empty faint small">Only the first {files.data.paths.length} files are searchable.</div>}
+          {entries.length === 0 && <div className="palette-empty muted">{loading ? t("common:loading") : t("palette.none")}</div>}
+          {mode === "files" && files.data?.truncated && <div className="palette-empty faint small">{t("palette.truncated", { count: files.data.paths.length })}</div>}
         </div>
         <div className="palette-foot faint small">
           <span>
-            <kbd>↑</kbd> <kbd>↓</kbd> move
+            <Trans
+              t={t}
+              i18nKey="palette.foot.move"
+              components={{
+                keys: (
+                  <>
+                    <kbd>↑</kbd> <kbd>↓</kbd>
+                  </>
+                ),
+              }}
+            />
           </span>
           <span>
-            <kbd>Tab</kbd> section
+            <Trans t={t} i18nKey="palette.foot.section" components={{ keys: <kbd>{TAB}</kbd> }} />
           </span>
           <span>
-            <kbd>↵</kbd> open
+            <Trans t={t} i18nKey="palette.foot.open" components={{ keys: <kbd>↵</kbd> }} />
           </span>
           {searchAll && (
             <span>
-              <kbd>⇧ ↵</kbd> search all
+              <Trans t={t} i18nKey="palette.foot.all" components={{ keys: <kbd>⇧ ↵</kbd> }} />
             </span>
           )}
           {searchCode && (
             <span>
-              <kbd>{MOD} ↵</kbd> {searchCode.key === "code-folder" ? "search this folder" : searchCode.key === "code-here" ? "search code here" : "search code"}
+              <Trans t={t} i18nKey={searchCode.key === "code-folder" ? "palette.foot.folder" : searchCode.key === "code-here" ? "palette.foot.here" : "palette.foot.code"} components={{ keys: <kbd>{MOD} ↵</kbd> }} />
             </span>
           )}
-          {searching && <span className="grow palette-busy">Searching…</span>}
+          {searching && <span className="grow palette-busy">{t("common:select.searching")}</span>}
         </div>
       </div>
     </div>
@@ -500,13 +517,15 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
 }
 
 function Help({ close }: { close: () => void }) {
+  const { t } = useTranslation("search");
+  const keyName = (k: string) => t(`shortcuts.key.${k as "Enter"}`, { defaultValue: k });
   return (
     <div className="dialog-backdrop" onMouseDown={close}>
-      <div className="palette help" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="palette help" role="dialog" aria-modal="true" aria-label={t("shortcuts.title")} onMouseDown={(e) => e.stopPropagation()}>
         <div className="card-head">
-          <strong className="grow">Keyboard shortcuts</strong>
+          <strong className="grow">{t("shortcuts.title")}</strong>
           <button className="btn small ghost" onClick={close} autoFocus>
-            Close
+            {t("shortcuts.close")}
           </button>
         </div>
         <div className="help-body">
@@ -518,12 +537,12 @@ function Help({ close }: { close: () => void }) {
                     {s.keys.map((k, j) => (
                       <span key={j}>
                         {j > 0 && <span className="faint"> {s.join === "or" ? "/" : "+"} </span>}
-                        <kbd>{k}</kbd>
+                        <kbd>{keyName(k)}</kbd>
                       </span>
                     ))}
                   </td>
-                  <td>{s.what}</td>
-                  <td className="faint small">{s.where}</td>
+                  <td>{t(`shortcuts.what.${s.does}`)}</td>
+                  <td className="faint small">{t(`shortcuts.where.${s.where}`)}</td>
                 </tr>
               ))}
             </tbody>
@@ -538,6 +557,7 @@ function Help({ close }: { close: () => void }) {
 export function PaletteHost() {
   const [mode, setMode] = useState<Mode | null>(null);
   const [help, setHelp] = useState(false);
+  useStyleWords();
   const nav = useNav();
   const { user } = useSession();
   // what the key handler, registered once, reads when a key comes

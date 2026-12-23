@@ -62,7 +62,9 @@
     "code_failed": "Copy failed",
     "failed": "Failed<more> to copy</more>",
     "link": "Link copied",
-    "link_to": "Link to “{{name}}” copied"
+    "link_to": "Link to “{{name}}” copied",
+    "value": "Copy value",
+    "sha": "Copy the full SHA"
   },
   "outline": "Outline",
   "bad_diagram": "Not a valid diagram: {{error}}",
@@ -198,7 +200,207 @@
     "no_milestone": "removed milestone {{to}}",
     "due": "changed due date to {{to}}",
     "no_due": "removed due date",
-    "mentioned": "mentioned in {{ref}}"
+    "mentioned": "mentioned in {{ref}}",
+    "confidential": "made the issue confidential",
+    "visible": "made the issue visible to everyone",
+    "approved": "approved",
+    "unapproved": "revoked approval",
+    "requested_changes": "requested changes",
+    "merged": "merged into {{target}} ({{sha}})",
+    "version_one": "added version {{n}} ({{count}} commit)",
+    "version_many": "added version {{n}} ({{count}} commits)",
+    "version_other": "added version {{n}} ({{count}} commits)",
+    "suggestion": "applied a suggestion to {{path}} ({{sha}})",
+    "auto": "set auto-merge: it merges when every check passes",
+    "auto_off": "canceled auto-merge",
+    "auto_off_why": "canceled auto-merge: {{why}}",
+    "stacked": "stacked on {{ref}}",
+    "stacked_on_top": "{{ref}} stacked on top",
+    "unstacked": "removed from its stack",
+    "retargeted": "retargeted to {{target}} after {{ref}} merged",
+    "not_rebased": "could not be rebased after {{ref}} merged ({{why}}): use Rebase stack",
+    "train": "added this merge request to the merge train",
+    "train_squashed": "added this merge request to the merge train (squashed)",
+    "train_rebased": "added this merge request to the merge train (rebased)",
+    "train_off": "removed this merge request from the merge train",
+    "train_off_why": "removed this merge request from the merge train: {{why}}",
+    "hold": "put this merge request on hold",
+    "unhold": "took this merge request off hold",
+    "unhold_off": "took this merge request off hold: the Forgust bot was turned off",
+    "why": {
+      "target": "the target branch changed",
+      "setter": "the person who set it can no longer merge",
+      "pushed": "new commits were pushed",
+      "conflicts": "there are merge conflicts",
+      "pipeline_failed": "the pipeline failed",
+      "pipeline_canceled": "the pipeline canceled",
+      "merge_failed": "the merge failed ({{why}})",
+      "train_target": "its target branch changed",
+      "closed": "it was closed",
+      "hold": "it is on hold",
+      "source_gone": "its source branch is gone",
+      "source_updated": "its source branch was updated; add it again",
+      "not_rebase": "it does not rebase onto the merge requests ahead of it ({{why}})",
+      "no_history": "no common history with its target",
+      "ahead": "it conflicts with the merge requests ahead of it ({{files}})",
+      "not_open": "it is no longer open",
+      "adder_gone": "who added it is gone",
+      "skip_ci": "its latest commit says to skip ci, so no pipeline tests it",
+      "not_merged": "it could not merge ({{why}})",
+      "train_failed": "its pipeline failed",
+      "train_canceled": "its pipeline canceled",
+      "train_skipped": "its pipeline skipped"
+    }
   },
-  "and": "{{list}} and {{last}}"
+  "and": "{{list}} and {{last}}",
+  "source": {
+    "push": "push",
+    "web": "run manually",
+    "api": "API",
+    "schedule": "scheduled",
+    "merge_request_event": "merge request",
+    "renovate": "dependency updates",
+    "security": "security scanning",
+    "ai_review": "AI review",
+    "sbom": "SBOM"
+  },
+  "webauthn": {
+    "none_made": "No credential was made.",
+    "none_chosen": "No credential was chosen."
+  },
+  "numbers": {
+    "ms": "{{n}}ms",
+    "under_ms": "<1ms",
+    "seconds": "{{n, number}}s",
+    "minutes": "{{n, number}}m",
+    "hours": "{{n, number}}h",
+    "minutes_seconds": "{{m}}m {{s}}s",
+    "hours_minutes": "{{h}}h {{m}}m",
+    "days_one": "{{count, number}} day",
+    "days_many": "{{count, number}} days",
+    "days_other": "{{count, number}} days",
+    "weeks_one": "{{count}} week",
+    "weeks_many": "{{count}} weeks",
+    "weeks_other": "{{count}} weeks",
+    "months_one": "{{count}} month",
+    "months_many": "{{count}} months",
+    "months_other": "{{count}} months",
+    "percent": "{{n, number}}%",
+    "up": "+{{n, number}} pts",
+    "down": "−{{n, number}} pts",
+    "no_change": "no change"
+  },
+  "charts": {
+    "empty": "Nothing in this period",
+    "chart": "Chart",
+    "week_of": "Week of {{day}}",
+    "weeks_one": "{{count}} week",
+    "weeks_many": "{{count}} weeks",
+    "weeks_other": "{{count}} weeks",
+    "keys": "The values, with the arrow keys",
+    "said": "{{title}}: {{values}}",
+    "no_data": "{{title}}: no data",
+    "none": "None",
+    "none_in": "None {{list}}",
+    "untagged": "untagged",
+    "queue_one": "{{count, number}} job · half within {{p50}}, 95% within {{p95}}",
+    "queue_many": "{{count, number}} jobs · half within {{p50}}, 95% within {{p95}}",
+    "queue_other": "{{count, number}} jobs · half within {{p50}}, 95% within {{p95}}"
+  },
+  "signature": {
+    "verified": "Verified",
+    "unverified": "Unverified",
+    "kind": "{{type}} signature.",
+    "key_of": "Key of @{{name}}.",
+    "by_forgust": "Forgust made this commit and signed it.",
+    "text": {
+      "verified": "This commit was signed with a verified key of its committer.",
+      "unverified": "Signed, but the committer email is not the key owner's confirmed address.",
+      "unknown_key": "Signed with a key no user here has added as a signing key.",
+      "bad_signature": "The signature does not match the commit.",
+      "unsupported": "Signed with an X.509 certificate, which Forgust does not check."
+    }
+  },
+  "settings": {
+    "leave_title": "Leave without saving?",
+    "leave_body": "Changes on this page are not saved yet.",
+    "leave": "Leave the page",
+    "saved": "Saved"
+  },
+  "secret_field": {
+    "reference": "Or in the secret storage: {{reference}}"
+  },
+  "visibility_hint": {
+    "private": "Its members only",
+    "internal": "Anyone signed in",
+    "public": "Anyone on the web"
+  },
+  "new_secret": {
+    "copy_now": "Copy this token now. It will not be shown again.",
+    "username": "Username: <code>{{username}}</code>"
+  },
+  "titles": {
+    "pipeline_schedules": "Pipeline schedules"
+  },
+  "quota": {
+    "used": "{{used}} of {{quota}} ({{percent}}%)",
+    "percent": "{{percent}}%",
+    "tiny": "<1%",
+    "share": "{{size}}, {{share}} of {{total}}"
+  },
+  "form_dialog": {
+    "done": "Done",
+    "step_done": "{{name}}<more>, done</more>"
+  },
+  "markdown": {
+    "closed": "(closed)",
+    "merged": "(merged)",
+    "suggestion": "Suggested change"
+  },
+  "file_failed": "Could not load the file ({{status}})",
+  "failure": {
+    "script_failure": "script failure",
+    "runner_system_failure": "runner system failure",
+    "job_execution_timeout": "job execution timeout",
+    "image_pull_failure": "image pull failure",
+    "service_unhealthy": "service unhealthy",
+    "runner_configuration_error": "runner configuration error",
+    "runner_interrupted": "runner interrupted",
+    "unknown_failure": "unknown failure",
+    "stuck_or_timeout_failure": "stuck or timeout failure",
+    "trace_size_exceeded": "trace size exceeded",
+    "protected_environment_failure": "protected environment failure"
+  },
+  "until": {
+    "soon": "any moment now",
+    "due": "any moment now (due {{when}})"
+  },
+  "severity": {
+    "critical": "Critical",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "info": "Info",
+    "unknown": "Unknown"
+  },
+  "mr_state": {
+    "opened": "Open",
+    "draft": "Draft",
+    "merged": "Merged",
+    "closed": "Closed"
+  },
+  "role": {
+    "guest": "Guest",
+    "reporter": "Reporter",
+    "developer": "Developer",
+    "maintainer": "Maintainer",
+    "owner": "Owner"
+  },
+  "role_mark": {
+    "guest": "guest",
+    "reporter": "reporter",
+    "developer": "developer",
+    "maintainer": "maintainer",
+    "owner": "owner"
+  }
 }

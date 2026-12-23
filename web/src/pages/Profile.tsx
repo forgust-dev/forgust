@@ -1,7 +1,9 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, enc, timeAgo, timeUntil, type S } from "../api/client";
+import { api, enc, type S } from "../api/client";
+import { ago, inLocale, moment, until } from "../words";
 import { useSession } from "../session";
 import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, Spinner, useCopy, useFormRun, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
@@ -27,12 +29,13 @@ import { Ban, CircleCheck, Download, Link2, Plus, ShieldCheck, ShieldOff, Smartp
 
 /** Where you are signed in: each browser, and signing one out. */
 function Sessions() {
+  const { t } = useTranslation("account");
   return (
     <div className="settings-page">
       <Section
         id="sessions"
-        title="Browser sessions"
-        description="Where your account is signed in. Each ends on its own once unused for a while or old enough, as your administrators set; sign out the ones you do not recognize, then change your password."
+        title={t("sessions.title")}
+        description={t("sessions.about")}
       >
         <MySessions />
       </Section>
@@ -42,12 +45,13 @@ function Sessions() {
 
 /** How pages look in this browser. */
 function Appearance() {
+  const { t } = useTranslation("account");
   const [icons, setIcons] = useFileIcons();
   return (
     <div className="settings-page">
-      <Section id="file-icons" title="File icons" description="Each file in the trees and lists of code with an icon of its type, in its color; off, every file the same plain icon. Kept in this browser.">
+      <Section id="file-icons" title={t("appearance.icons")} description={t("appearance.icons_about")}>
         <SettingSwitch checked={icons} onSave={async (on) => setIcons(on)}>
-          Show an icon per file type
+          {t("appearance.icons_on")}
         </SettingSwitch>
       </Section>
     </div>
@@ -55,14 +59,16 @@ function Appearance() {
 }
 
 export function Profile() {
+  const { t } = useTranslation(["account", "nav"]);
   const loc = useLocation();
   useTopOnSwitch(loc.pathname);
-  const label = profilePage(loc.pathname)?.label;
-  usePageTitle(label ? `${label} · Your settings` : "Your settings");
+  const at = profilePage(loc.pathname);
+  const label = at && t(`nav:profile.${at.path || "profile"}`);
+  usePageTitle(label ? t("page_title", { page: label }) : t("nav:your_settings"));
   // the pages are in the sidebar while you are here (shell/Shell.tsx): here, which one this is
   return (
     <div className="page">
-      <ListHead title={profilePage(loc.pathname)?.label ?? "Your settings"} />
+      <ListHead title={label ?? t("nav:your_settings")} />
       <Routes>
         <Route index element={<ProfileForm />} />
         <Route path="keys" element={<SshKeys />} />
@@ -80,6 +86,7 @@ export function Profile() {
 }
 
 function ProfileForm() {
+  const { t } = useTranslation("account");
   const { user, emailEnabled, setSession, refresh } = useSession();
   const qc = useQueryClient();
   // against what the server has: Save greys until something changes, "Saved" after (one Save, as
@@ -92,12 +99,12 @@ function ProfileForm() {
   const pending = emailEnabled ? user?.unconfirmed_email : undefined;
   const emailChanges = email.trim().toLowerCase() !== (user?.email ?? "").toLowerCase() && email.trim().toLowerCase() !== (pending ?? "").toLowerCase();
   const emailHint = !emailEnabled
-    ? "This instance sends no email: a new address takes effect at once, with no confirmation link."
+    ? t("me.email_at_once")
     : pending
       ? undefined
       : user?.email_verified === false
-        ? "Not confirmed yet: emails wait until you open the link we sent."
-        : "Changing it sends a confirmation link to the new address; the current one stays until then.";
+        ? t("me.email_unconfirmed")
+        : t("me.email_change");
   const [error, setError] = useState<unknown>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -117,7 +124,7 @@ function ProfileForm() {
   };
   return (
     <div className="settings-page">
-      <Section title="Picture" description="Shown next to your name across Forgust.">
+      <Section title={t("picture.title")} description={t("picture.about")}>
         <AvatarUpload
           preview={<Avatar name={user?.name || user?.username || "?"} username={user?.username} src={user?.avatar_url ?? null} className="big" />}
           path="/user/avatar"
@@ -127,30 +134,29 @@ function ProfileForm() {
             // who has a picture: theirs changed
             void qc.invalidateQueries({ queryKey: ["avatars"] });
           }}
-          what="next to your name"
+          what={t("picture.where")}
         />
       </Section>
-      <Section title="Profile" description="Your name and email address, as other people see them.">
+      <Section title={t("me.title")} description={t("me.about")}>
         <form className="stack" style={{ maxWidth: 520 }} onSubmit={submit}>
           <ErrorBox error={error} />
-          <Field label="Username">
+          <Field label={t("me.username")}>
             <input value={user?.username ?? ""} disabled />
           </Field>
-          <Field label="Name">
+          <Field label={t("fields.name")}>
             <input value={name} onChange={(e) => form.set({ name: e.target.value, email })} />
           </Field>
-          <Field label="Email" hint={emailHint}>
+          <Field label={t("me.email")} hint={emailHint}>
             <input type="email" autoComplete="email" value={email} onChange={(e) => form.set({ name, email: e.target.value })} />
           </Field>
           {emailChanges && (
-            <Field label="Current password" hint="Needed to change the address (single sign-on accounts: leave empty within 10 minutes of signing in)">
+            <Field label={t("fields.current_password")} hint={t("me.password_hint")}>
               <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
             </Field>
           )}
           {pending && (
             <div className="alert">
-              <strong>{pending}</strong> is waiting for confirmation: open the link we sent there. Until then, {user?.email} stays your
-              address. <ResendLink />
+              <Trans t={t} i18nKey="me.pending" values={{ email: pending, current: user?.email }} components={{ strong: <strong /> }} /> <ResendLink />
             </div>
           )}
           <SaveRow dirty={form.dirty} busy={saving} saved={form.saved} />
@@ -163,6 +169,7 @@ function ProfileForm() {
 
 /** OpenPGP keys: commits signed with them, by your confirmed address, show as verified. */
 function GpgKeys() {
+  const { t } = useTranslation(["account", "common", "nav"]);
   const [key, setKey] = useState("");
   const [adding, setAdding] = useState(false);
   const fresh = useJustAdded();
@@ -179,9 +186,9 @@ function GpgKeys() {
   return (
     <div className="settings-page">
       <ListSection
-        title="GPG keys"
-        description="Commits you sign with these keys show as verified when they are committed with your confirmed email address (and the key lists it)."
-        add="Add a GPG key"
+        title={t("nav:profile.gpg_keys")}
+        description={t("gpg.about")}
+        add={t("gpg.add")}
         adding={adding}
         onAdd={() => setAdding(true)}
         onClose={close}
@@ -194,10 +201,15 @@ function GpgKeys() {
               }}
             >
               <ErrorBox error={error} />
-              <Field label="Public key" hint="The output of gpg --armor --export <your key id>">
-                <textarea value={key} onChange={(e) => setKey(e.target.value)} placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" rows={6} />
+              <Field label={t("gpg.key")} hint={t("gpg.key_hint", { id: t("gpg.your_id") })}>
+                <textarea
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                  placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" // not words: an example
+                  rows={6}
+                />
               </Field>
-              <FormActions label="Add key" disabled={!key.trim()} busy={add.isPending} onCancel={close} />
+              <FormActions label={t("keys.add_submit")} disabled={!key.trim()} busy={add.isPending} onCancel={close} />
             </form>
         }
       >
@@ -205,25 +217,25 @@ function GpgKeys() {
           <Q q={list}>
             {(keys) =>
               keys.length === 0 ? (
-                <EmptyRow>No GPG keys yet.</EmptyRow>
+                <EmptyRow>{t("gpg.none")}</EmptyRow>
               ) : (
                 <div className="list">
                   {keys.map((k) => (
                     <div className={"item" + fresh.fresh(k.id)} key={k.id}>
                       <div className="grow">
                         <strong className="mono">{k.fingerprint.replace(/(.{4})/g, "$1 ").trim()}</strong>
-                        <div className="small faint">{k.emails.length ? k.emails.join(", ") : "no email in the key"}</div>
+                        <div className="small faint">{k.emails.length ? k.emails.join(", ") : t("gpg.no_email")}</div>
                       </div>
-                      <span className="small faint">added {timeAgo(k.created_at)}</span>
+                      <span className="small faint">{t("when.added", { when: ago(k.created_at) })}</span>
                       <button
                         className="icon-btn"
-                        title="Delete"
-                        aria-label={`Delete GPG key ${k.fingerprint.slice(-16)}`}
+                        title={t("common:actions.delete")}
+                        aria-label={t("gpg.delete_label", { id: k.fingerprint.slice(-16) })}
                         onClick={async () => {
                           const ok = await confirm({
-                            title: `Delete the GPG key ${k.fingerprint.slice(-16)}?`,
-                            body: "Commits signed with it no longer show as verified.",
-                            action: "Delete key",
+                            title: t("gpg.delete_title", { id: k.fingerprint.slice(-16) }),
+                            body: t("keys.unverified"),
+                            action: t("keys.delete"),
                             danger: true,
                           });
                           if (ok) del.mutate(k.id);
@@ -245,11 +257,7 @@ function GpgKeys() {
 /** The comment of an OpenSSH public key line (`ssh-ed25519 AAAA… you@laptop` → `you@laptop`), of the first one pasted. */
 const keyComment = (line: string) => line.trim().split("\n")[0].trim().split(/\s+/).slice(2).join(" ");
 
-const KEY_USAGE: Record<S["KeyUsage"], string> = {
-  auth_and_signing: "Authentication and signing",
-  auth: "Authentication",
-  signing: "Signing",
-};
+const KEY_USAGES = ["auth_and_signing", "auth", "signing"] as const satisfies readonly S["KeyUsage"][];
 
 /** Where ssh-keygen puts a public key of this type (`ssh-rsa AAAA…` → `~/.ssh/id_rsa.pub`). */
 const KEY_FILES: Record<string, string> = {
@@ -268,6 +276,7 @@ const keyFile = (line: string) => {
 };
 
 function SshKeys() {
+  const { t } = useTranslation(["account", "common", "nav"]);
   const [title, setTitle] = useState("");
   const [key, setKey] = useState("");
   const [usage, setUsage] = useState<S["KeyUsage"]>("auth_and_signing");
@@ -288,9 +297,9 @@ function SshKeys() {
   return (
     <div className="settings-page">
       <ListSection
-        title="SSH keys"
-        description="Public keys that let you push and pull over SSH as yourself (authentication), and that verify the commits you sign with them (signing)."
-        add="Add an SSH key"
+        title={t("nav:profile.keys")}
+        description={t("ssh.about")}
+        add={t("ssh.add")}
         adding={adding}
         onAdd={() => setAdding(true)}
         onClose={close}
@@ -303,7 +312,7 @@ function SshKeys() {
               }}
             >
               <ErrorBox error={error} />
-              <Field label="Key" hint="Contents of ~/.ssh/id_ed25519.pub (or another public key)">
+              <Field label={t("ssh.key")} hint={t("ssh.key_hint")}>
                 <textarea
                   value={key}
                   onChange={(e) => {
@@ -311,28 +320,33 @@ function SshKeys() {
                     if (!title || title === keyComment(key)) setTitle(keyComment(e.target.value));
                     setKey(e.target.value);
                   }}
-                  placeholder="ssh-ed25519 AAAA… you@laptop"
+                  placeholder="ssh-ed25519 AAAA… you@laptop" // not words: an example
                 />
               </Field>
-              <Field label="Title" hint="Filled in from the key's comment; change it if you like">
-                <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="laptop" />
+              <Field label={t("ssh.name")} hint={t("ssh.name_hint")}>
+                <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("ssh.name_example")} />
               </Field>
               <Field
-                label="Use for"
+                label={t("ssh.use")}
                 hint={
                   usage === "auth" ? (
-                    "For signing in only: commits signed with this key show as unverified."
+                    t("ssh.auth_hint")
                   ) : (
-                    <>
-                      To sign commits with this key: <code>git config gpg.format ssh</code>, <code>git config user.signingkey {keyFile(key)}</code>, then{" "}
-                      <code>git commit -S</code>. Signed commits show as verified when you commit with your confirmed email.
-                    </>
+                    <Trans
+                      t={t}
+                      i18nKey="ssh.sign_hint"
+                      components={{
+                        format: <code>git config gpg.format ssh</code>, // not words: a command
+                        signer: <code>git config user.signingkey {keyFile(key)}</code>, // not words: a command
+                        commit: <code>git commit -S</code>, // not words: a command
+                      }}
+                    />
                   )
                 }
               >
-                <Select value={usage} onChange={(v) => setUsage(v as S["KeyUsage"])} options={Object.entries(KEY_USAGE).map(([value, label]) => ({ value, label }))} />
+                <Select value={usage} onChange={(v) => setUsage(v as S["KeyUsage"])} options={KEY_USAGES.map((value) => ({ value, label: t(`ssh.usage.${value}`) }))} />
               </Field>
-              <FormActions label="Add key" disabled={!key.trim()} busy={add.isPending} onCancel={close} />
+              <FormActions label={t("keys.add_submit")} disabled={!key.trim()} busy={add.isPending} onCancel={close} />
             </form>
         }
       >
@@ -340,31 +354,31 @@ function SshKeys() {
           <Q q={list}>
             {(keys) =>
               keys.length === 0 ? (
-                <EmptyRow>No SSH keys yet.</EmptyRow>
+                <EmptyRow>{t("ssh.none")}</EmptyRow>
               ) : (
                 <div className="list">
                   {keys.map((k) => (
                     <div className={"item" + fresh.fresh(k.id)} key={k.id}>
                       {/* its fingerprint whole, on two lines where it must; when it was last used under it */}
                       <div className="grow" style={{ minWidth: 0 }}>
-                        <strong>{k.title}</strong> <Badge>{KEY_USAGE[k.usage_type]}</Badge>
+                        <strong>{k.title}</strong> <Badge>{t(`ssh.usage.${k.usage_type}`)}</Badge>
                         <div className="small faint mono" style={{ overflowWrap: "anywhere" }}>
                           {k.fingerprint}
                         </div>
                         {/* signing in is the use we see: verifying commits does not count */}
-                        {k.usage_type !== "signing" && <div className="small faint">{k.last_used_at ? `last used ${timeAgo(k.last_used_at)}` : "never used"}</div>}
+                        {k.usage_type !== "signing" && <div className="small faint">{k.last_used_at ? t("when.last_used", { when: ago(k.last_used_at) }) : t("when.never_used")}</div>}
                       </div>
                       <button
                         className="icon-btn"
-                        title="Delete"
-                        aria-label={`Delete SSH key ${k.title}`}
+                        title={t("common:actions.delete")}
+                        aria-label={t("ssh.delete_label", { name: k.title })}
                         onClick={async () => {
                           const body = {
-                            auth: "Machines that use it can no longer pull or push over SSH.",
-                            signing: "Commits signed with it no longer show as verified.",
-                            auth_and_signing: "Machines that use it can no longer pull or push over SSH, and commits signed with it no longer show as verified.",
+                            auth: t("ssh.delete_auth"),
+                            signing: t("keys.unverified"),
+                            auth_and_signing: t("ssh.delete_both"),
                           }[k.usage_type];
-                          if (await confirm({ title: `Delete the SSH key “${k.title}”?`, body, action: "Delete key", danger: true })) del.mutate(k.id);
+                          if (await confirm({ title: t("ssh.delete_title", { name: k.title }), body, action: t("keys.delete"), danger: true })) del.mutate(k.id);
                         }}
                       >
                         <Trash2 size={15} />
@@ -381,6 +395,7 @@ function SshKeys() {
 }
 
 function Tokens() {
+  const { t } = useTranslation(["account", "common"]);
   const { user: me } = useSession();
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(["read_repository", "write_repository"]);
@@ -405,14 +420,14 @@ function Tokens() {
   return (
     <div className="settings-page">
       <ListSection
-        title="Personal access tokens"
-        description="Tokens for scripts, the API and Git over HTTPS, acting as you within their scopes. Revoked tokens move to the archive below 7 days after revocation, expired ones 45 days after expiry, checked each time this page loads. Only you delete them."
-        add="Create a token"
+        title={t("tokens.title")}
+        description={t("tokens.about")}
+        add={t("tokens.add")}
         adding={adding}
         onAdd={() => setAdding(true)}
         onClose={close}
         result={created && <NewSecret token={created.token} />}
-        resultTitle="Token created"
+        resultTitle={t("tokens.created")}
         form={
             <form
               className="stack"
@@ -423,10 +438,10 @@ function Tokens() {
             >
               <ErrorBox error={error} />
               <div className="grid2">
-                <Field label="Name">
+                <Field label={t("fields.name")}>
                   <input value={name} onChange={(e) => setName(e.target.value)} />
                 </Field>
-                <Field label="Expires">
+                <Field label={t("tokens.expiry")}>
                   <DateField value={expires} onChange={setExpires} />
                 </Field>
               </div>
@@ -436,10 +451,9 @@ function Tokens() {
                 options={["api", "read_api", "read_user", "read_repository", "write_repository", "mcp", ...(me?.is_admin ? ["admin_mode"] : [])]}
               />
               <p className="muted small" style={{ margin: 0 }}>
-                Use the token as your password for git over HTTPS once two-factor authentication is on. For an AI assistant, a <code>mcp</code> token reads,
-                an <code>api</code> one changes things too: <Link to="/profile/assistants">AI assistants</Link> shows how to connect one.
+                <Trans t={t} i18nKey="tokens.note" components={{ code: <code />, a: <Link to="/profile/assistants" /> }} />
               </p>
-              <FormActions label="Create token" disabled={!name.trim()} busy={create.isPending} onCancel={close} />
+              <FormActions label={t("tokens.submit")} disabled={!name.trim()} busy={create.isPending} onCancel={close} />
             </form>
         }
       >
@@ -447,29 +461,29 @@ function Tokens() {
           <Q q={list}>
             {(tokens) => {
               // by the server's clock, as deleting is: the browser's may run ahead
-              const isActive = (t: S["AccessToken"]) => !t.revoked && (!t.expired || t.has_unexpired_refresh_token);
-              const active = tokens.filter((t) => !t.archived_at && isActive(t));
-              const inactive = tokens.filter((t) => !t.archived_at && !isActive(t));
-              const archived = tokens.filter((t) => t.archived_at);
-              const row = (t: S["AccessToken"], extra: ReactNode, action: ReactNode) => (
-                <div className={"item wrap" + fresh.fresh(t.id)} key={t.id}>
+              const isActive = (k: S["AccessToken"]) => !k.revoked && (!k.expired || k.has_unexpired_refresh_token);
+              const active = tokens.filter((k) => !k.archived_at && isActive(k));
+              const inactive = tokens.filter((k) => !k.archived_at && !isActive(k));
+              const archived = tokens.filter((k) => k.archived_at);
+              const row = (k: S["AccessToken"], extra: ReactNode, action: ReactNode) => (
+                <div className={"item wrap" + fresh.fresh(k.id)} key={k.id}>
                   <div className="grow">
-                    <strong>{t.name}</strong>
-                    {t.token_prefix && <code className="small faint"> {t.token_prefix}…</code>}
+                    <strong>{k.name}</strong>
+                    {k.token_prefix && <code className="small faint"> {k.token_prefix}…</code>}
                     <div className="small muted">
-                      {t.scopes.join(", ")}
-                      {t.mcp_used_at && <> · used by an AI assistant (MCP) {timeAgo(t.mcp_used_at)}</>}
+                      {k.scopes.join(", ")}
+                      {k.mcp_used_at && <> · {t("tokens.used_mcp", { when: ago(k.mcp_used_at) })}</>}
                     </div>
                     {extra}
                   </div>
-                  {t.revoked && t.revoked_at ? (
-                    <span className="small faint">revoked {new Date(t.revoked_at).toLocaleDateString()}</span>
+                  {k.revoked && k.revoked_at ? (
+                    <span className="small faint">{t("tokens.revoked_on", { date: inLocale(new Date(k.revoked_at), {}) })}</span>
                   ) : (
-                    t.expires_at && (
+                    k.expires_at && (
                       <span className="small faint">
-                        {t.expired && t.has_unexpired_refresh_token
-                          ? "Access token expired · client can refresh"
-                          : `${t.expired ? "expired" : "expires"} ${new Date(t.expires_at).toLocaleDateString()}`}
+                        {k.expired && k.has_unexpired_refresh_token
+                          ? t("tokens.refreshable")
+                          : t(k.expired ? "tokens.expired_on" : "tokens.expires_on", { date: inLocale(new Date(k.expires_at), {}) })}
                       </span>
                     )
                   )}
@@ -477,24 +491,24 @@ function Tokens() {
                 </div>
               );
               // gone already: deleting it takes it off the list, the audit log keeps it
-              const gone = (t: S["AccessToken"], label: string) => (
+              const gone = (k: S["AccessToken"], label: string) => (
                 <>
                   <StateBadge tone="neutral" icon={Ban}>
-                    {t.revoked ? "Revoked" : "Expired"}
+                    {t(k.revoked ? "tokens.is_revoked" : "tokens.is_expired")}
                   </StateBadge>
                   <button
                     className="icon-btn"
                     title={label}
-                    aria-label={`Delete ${t.name}`}
+                    aria-label={t("tokens.delete_label", { name: k.name })}
                     disabled={del.isPending}
                     onClick={async () => {
                       const ok = await confirm({
-                        title: `Delete the token “${t.name}”?`,
-                        body: "It leaves this list; the audit log keeps its name and prefix.",
-                        action: "Delete token",
+                        title: t("tokens.delete_title", { name: k.name }),
+                        body: t("tokens.delete_body"),
+                        action: t("tokens.delete"),
                         danger: true,
                       });
-                      if (ok) del.mutate(t.id);
+                      if (ok) del.mutate(k.id);
                     }}
                   >
                     <Trash2 size={15} />
@@ -504,21 +518,21 @@ function Tokens() {
               return (
                 <>
                   {active.length === 0 ? (
-                    <EmptyRow>No active tokens.</EmptyRow>
+                    <EmptyRow>{t("tokens.none")}</EmptyRow>
                   ) : (
                     <div className="list">
-                      {active.map((t) =>
+                      {active.map((k) =>
                         row(
-                          t,
+                          k,
                           null,
                           <button
                             className="btn small danger"
                             onClick={async () => {
-                              if (await confirm({ title: `Revoke the token “${t.name}”?`, body: "Scripts and tools that use it lose access at once.", action: "Revoke token", danger: true }))
-                                revoke.mutate(t.id);
+                              if (await confirm({ title: t("tokens.revoke_title", { name: k.name }), body: t("tokens.revoke_body"), action: t("tokens.revoke_submit"), danger: true }))
+                                revoke.mutate(k.id);
                             }}
                           >
-                            Revoke
+                            {t("tokens.revoke")}
                           </button>,
                         ),
                       )}
@@ -526,17 +540,17 @@ function Tokens() {
                   )}
                   {inactive.length > 0 && (
                     <section>
-                      <h3 className="small">Inactive</h3>
+                      <h3 className="small">{t("tokens.inactive")}</h3>
                       <div className="list">
-                        {inactive.map((t) =>
+                        {inactive.map((k) =>
                           row(
-                            t,
-                            t.archives_at && (
-                              <div className="small faint" title={new Date(t.archives_at).toLocaleString()}>
-                                Moves to the archive {timeUntil(t.archives_at)}
+                            k,
+                            k.archives_at && (
+                              <div className="small faint" title={moment(k.archives_at)}>
+                                {t("tokens.archives", { when: until(k.archives_at) })}
                               </div>
                             ),
-                            gone(t, "Delete now"),
+                            gone(k, t("tokens.delete_now")),
                           ),
                         )}
                       </div>
@@ -545,14 +559,15 @@ function Tokens() {
                   {archived.length > 0 && (
                     <details className="more-rules">
                       <summary>
-                        Archive<span className="section-count"> {archived.length}</span>
+                        {t("tokens.archive")}
+                        <span className="section-count"> {archived.length}</span>
                       </summary>
                       <div className="list">
-                        {archived.map((t) =>
+                        {archived.map((k) =>
                           row(
-                            t,
-                            t.archived_at && <div className="small faint">Archived {new Date(t.archived_at).toLocaleDateString()}</div>,
-                            gone(t, "Delete"),
+                            k,
+                            k.archived_at && <div className="small faint">{t("tokens.archived_on", { date: inLocale(new Date(k.archived_at), {}) })}</div>,
+                            gone(k, t("common:actions.delete")),
                           ),
                         )}
                       </div>
@@ -568,6 +583,7 @@ function Tokens() {
 }
 
 function Security() {
+  const { t } = useTranslation("account");
   const { user, refresh: reload } = useSession();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -597,23 +613,23 @@ function Security() {
       {msg && <div className="alert ok">{msg}</div>}
       {/* off: people sign in through the providers alone */}
       {localSignIn && (
-        <Section title="Password" description="Used to sign in with a username and password.">
+        <Section title={t("password.title")} description={t("password.about")}>
           <form
             className="stack"
             onSubmit={run(async () => {
               await api.put("/user/password", { current, new: next });
               setCurrent("");
               setNext("");
-            }, "Password changed.")}
+            }, t("password.changed"))}
           >
-            <Field label="Current password">
+            <Field label={t("fields.current_password")}>
               <PasswordInput autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
             </Field>
-            <Field label="New password" hint="At least 8 characters">
+            <Field label={t("password.new")} hint={t("password.new_hint")}>
               <PasswordInput autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
             </Field>
             <div>
-              <button className="btn primary">Change password</button>
+              <button className="btn primary">{t("password.submit")}</button>
             </div>
           </form>
         </Section>
@@ -621,28 +637,28 @@ function Security() {
       <Section
         title={
           <>
-            Two-factor authentication{" "}
+            {t("two_factor.title")}{" "}
             {user?.two_factor_enabled ? (
               <StateBadge tone="ok" icon={ShieldCheck}>
-                Enabled
+                {t("two_factor.enabled")}
               </StateBadge>
             ) : (
               <StateBadge tone="neutral" icon={ShieldOff}>
-                Off
+                {t("two_factor.off")}
               </StateBadge>
             )}
           </>
         }
-        description="Asked for after your password: a code from an authenticator app, or a security key. Some organizations require it."
+        description={t("two_factor.about")}
       >
         <div className="stack">
           <Card
             title={
               <>
-                Authenticator app{" "}
+                {t("two_factor.app")}{" "}
                 {user?.totp_enabled && (
                   <StateBadge tone="ok" icon={CircleCheck}>
-                    On
+                    {t("two_factor.on")}
                   </StateBadge>
                 )}
               </>
@@ -655,29 +671,29 @@ function Security() {
                   await api.post("/user/two_factor/disable", { password: disablePw });
                   setDisablePw("");
                   await refresh();
-                }, "Authenticator app turned off.")}
+                }, t("two_factor.app_off"))}
               >
-                <Field label="Confirm with your password">
+                <Field label={t("fields.confirm_password")}>
                   <PasswordInput autoComplete="current-password" value={disablePw} onChange={(e) => setDisablePw(e.target.value)} />
                 </Field>
                 <div>
-                  <button className="btn danger">Turn off the app</button>
+                  <button className="btn danger">{t("two_factor.turn_off")}</button>
                 </div>
               </form>
             ) : (
               <div className="row wrap">
                 <p className="muted grow" style={{ margin: 0, minWidth: "14rem" }}>
-                  A code from an app on your phone, asked for after your password.
+                  {t("two_factor.app_about")}
                 </p>
                 <button type="button" className="btn primary" onClick={() => setAdding(({ n }) => ({ n: n + 1, open: true }))}>
-                  Set up an authenticator app
+                  {t("two_factor.set_up")}
                 </button>
               </div>
             )}
           </Card>
           <WebauthnCard kind="security_key" onCodes={setCodes} onChange={refresh} />
           {user?.two_factor_enabled && (
-            <Card title="Recovery codes">
+            <Card title={t("codes.title")}>
               <form
                 className="stack"
                 onSubmit={run(async () => {
@@ -688,11 +704,11 @@ function Security() {
                 }, "")}
               >
                 <RecoveryCodesLeft />
-                <Field label="Confirm with your password">
+                <Field label={t("fields.confirm_password")}>
                   <PasswordInput autoComplete="current-password" value={codesPw} onChange={(e) => setCodesPw(e.target.value)} />
                 </Field>
                 <div>
-                  <button className="btn">New recovery codes</button>
+                  <button className="btn">{t("codes.new")}</button>
                 </div>
               </form>
             </Card>
@@ -700,14 +716,14 @@ function Security() {
         </div>
       </Section>
       {localSignIn && (
-        <Section title="Passkeys" description="Sign in with your fingerprint, face or device PIN instead of your password. A passkey stays on your device or in your password manager.">
+        <Section title={t("webauthn.passkeys")} description={t("webauthn.passkeys_about")}>
           <WebauthnCard kind="passkey" onCodes={setCodes} onChange={refresh} />
         </Section>
       )}
       <SignInProviders />
       {/* out of the card, which changes as the app is turned on: the codes show this once */}
       <SetUpApp key={adding.n} open={adding.open} onClose={() => setAdding((a) => ({ ...a, open: false }))} onChange={refresh} />
-      <FormDialog open={!!codes} onClose={() => setCodes(null)} title="Save your recovery codes" keep>
+      <FormDialog open={!!codes} onClose={() => setCodes(null)} title={t("codes.save_title")} keep>
         {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />}
       </FormDialog>
     </div>
@@ -723,6 +739,7 @@ const inFours = (key: string) => key.replace(/(.{4})(?=.)/g, "$1 ");
  * once. Once the key shows, only its buttons close it. `onChange`: the account has its app.
  */
 function SetUpApp({ open, onClose, onChange }: { open: boolean; onClose: () => void; onChange: () => Promise<void> }) {
+  const { t } = useTranslation("account");
   const localSignIn = useLocalSignIn();
   // who signs in through a provider may have no password: a recent sign-in stands for it
   const maybeNone = !!useProviders().data?.length;
@@ -757,7 +774,7 @@ function SetUpApp({ open, onClose, onChange }: { open: boolean; onClose: () => v
       await onChange();
     });
   return (
-    <FormDialog open={open} onClose={onClose} title="Set up an authenticator app" steps={{ names: [localSignIn ? "Password" : "Sign-in", "App", "Recovery codes"], at }} keep={at > 0}>
+    <FormDialog open={open} onClose={onClose} title={t("two_factor.set_up")} steps={{ names: [t(localSignIn ? "password.title" : "two_factor.step_sign_in"), t("two_factor.step_app"), t("codes.title")], at }} keep={at > 0}>
       {at === 0 && (
         <form
           className="stack"
@@ -768,13 +785,13 @@ function SetUpApp({ open, onClose, onChange }: { open: boolean; onClose: () => v
         >
           <ErrorBox error={error} />
           {localSignIn ? (
-            <Field label="Your password" hint={maybeNone ? "To be sure it is you. No password, only single sign-on? Leave it empty, within 10 minutes of signing in." : "To be sure it is you."}>
+            <Field label={t("fields.your_password")} hint={t(maybeNone ? "two_factor.sure_or_none" : "two_factor.sure")}>
               <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
             </Field>
           ) : (
-            <p style={{ margin: 0 }}>To be sure it is you, this takes a sign-in of the last 10 minutes.</p>
+            <p style={{ margin: 0 }}>{t("two_factor.sure_recent")}</p>
           )}
-          <FormActions label="Next" busy={busy} disabled={localSignIn && !maybeNone && !password} onCancel={onClose} />
+          <FormActions label={t("two_factor.next")} busy={busy} disabled={localSignIn && !maybeNone && !password} onCancel={onClose} />
         </form>
       )}
       {at === 1 && (
@@ -786,29 +803,29 @@ function SetUpApp({ open, onClose, onChange }: { open: boolean; onClose: () => v
           }}
         >
           <div className="scan">
-            <QrCode text={setup!.otpauth_url} label="The QR code of your key" />
+            <QrCode text={setup!.otpauth_url} label={t("two_factor.qr")} />
             <div className="scan-words">
               {/* a phone has the app, and nothing to scan (styles.css) */}
               <p>
-                <b className="scan-code">Scan it with your authenticator app.</b>
-                <b className="scan-phone">Add Forgust to your authenticator app.</b>
+                <b className="scan-code">{t("two_factor.scan")}</b>
+                <b className="scan-phone">{t("two_factor.scan_phone")}</b>
               </p>
-              <p className="muted small">1Password, Bitwarden, Google Authenticator, Aegis… No app yet? Any of them will do.</p>
+              <p className="muted small">{t("two_factor.which_app")}</p>
               <a className="btn scan-open" href={setup!.otpauth_url}>
-                <Smartphone size={15} /> Open my authenticator app
+                <Smartphone size={15} /> {t("two_factor.open_app")}
               </a>
               <div className="small">
-                <span className="muted">Or type this key in it:</span>
+                <span className="muted">{t("two_factor.or_type")}</span>
                 <div className="scan-key">
                   <code ref={shown}>{inFours(setup!.secret)}</code>
-                  <button type="button" className="icon-btn" title="Copy the key" aria-label="Copy the key" onClick={() => copy(setup!.secret)}>
+                  <button type="button" className="icon-btn" title={t("two_factor.copy_key")} aria-label={t("two_factor.copy_key")} onClick={() => copy(setup!.secret)}>
                     <CopyIcon copied={copied} size={14} />
                   </button>
                 </div>
               </div>
             </div>
           </div>
-          <Field label="The 6-digit code it shows">
+          <Field label={t("two_factor.code")}>
             <input
               className="six"
               inputMode="numeric"
@@ -824,13 +841,13 @@ function SetUpApp({ open, onClose, onChange }: { open: boolean; onClose: () => v
             />
           </Field>
           <ErrorBox error={error} />
-          <FormActions label="Next" busy={busy} disabled={code.length < 6} onCancel={onClose} />
+          <FormActions label={t("two_factor.next")} busy={busy} disabled={code.length < 6} onCancel={onClose} />
         </form>
       )}
       {codes && (
         <div className="stack">
           <div className="alert ok" role="status">
-            <CircleCheck size={15} aria-hidden /> Your app is on: its code is asked for after your password.
+            <CircleCheck size={15} aria-hidden /> {t("two_factor.app_on")}
           </div>
           <RecoveryCodes codes={codes} onDone={onClose} />
         </div>
@@ -855,16 +872,17 @@ function QrCode({ text, label }: { text: string; label: string }) {
 /** Recovery codes just made, in a window: to save now, they are not shown again. None: the account
  *  keeps those it had. */
 function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  const { t } = useTranslation("account");
   const [copied, copy, shown] = useCopy<HTMLPreElement>();
   const text = codes.join("\n") + "\n";
   if (!codes.length) {
     return (
       <div className="stack">
-        <p style={{ margin: 0 }}>The recovery codes you saved before still work.</p>
+        <p style={{ margin: 0 }}>{t("codes.still_work")}</p>
         <RecoveryCodesLeft />
         <div className="modal-actions">
           <button type="button" className="btn primary" onClick={onDone}>
-            Done
+            {t("done")}
           </button>
         </div>
       </div>
@@ -873,7 +891,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
   return (
     <div className="stack">
       <p style={{ margin: 0 }}>
-        <b>Keep these codes somewhere safe, apart from your password.</b> If you lose your phone or your security key, each one signs you in once. They are not shown again.
+        <Trans t={t} i18nKey="codes.keep" components={{ b: <b /> }} />
       </p>
       <pre ref={shown} className="recovery-codes">
         {text}
@@ -883,12 +901,12 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
           <CopyLabel copied={copied} />
         </button>
         <a className="btn" download="forgust-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`}>
-          <Download size={15} /> Download
+          <Download size={15} /> {t("codes.download")}
         </a>
       </div>
       <div className="modal-actions">
         <button type="button" className="btn primary" onClick={onDone}>
-          I saved them
+          {t("codes.saved")}
         </button>
       </div>
     </div>
@@ -897,19 +915,9 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
 
 type CredentialKind = S["CredentialKind"];
 
-/** What each kind is called, and how it is explained. */
-const KINDS: Record<CredentialKind, { label: string; title: string; empty: string; hint: string }> = {
-  security_key: {
-    label: "security key",
-    title: "Security keys",
-    empty: "No security keys yet. Add one: you touch it after your password.",
-    hint: "To tell your keys apart: “YubiKey 5C”",
-  },
-  passkey: { label: "passkey", title: "Your passkeys", empty: "No passkeys yet.", hint: "Where it is kept: “Phone”, “Laptop”" },
-};
-
 /** Security keys or passkeys: the list (rename, remove), and adding one in a window. */
 function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCodes: (c: string[]) => void; onChange: () => Promise<void> }) {
+  const { t } = useTranslation("account");
   const list = useWebauthn();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
@@ -918,7 +926,6 @@ function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCod
   const [addError, setAddError] = useState<unknown>(null);
   const fresh = useJustAdded();
   const { run, msg, error } = useFormRun(() => list.refetch());
-  const copy = KINDS[kind];
   const close = () => {
     setAdding(false);
     setName("");
@@ -935,7 +942,7 @@ function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCod
       try {
         credential = await createCredential(start.options);
       } catch (err) {
-        throw cancelled(err) ? new Error(`Nothing was added: the ${copy.label} was not confirmed.`) : err;
+        throw cancelled(err) ? new Error(t(`webauthn.${kind}.not_added`)) : err;
       }
       const r = await api.post<S["WebauthnRegistered"]>("/user/webauthn/register/finish", { ceremony: start.ceremony, name, credential });
       fresh.mark(name.trim());
@@ -949,15 +956,16 @@ function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCod
       setBusy(false);
     }
   };
-  const button = `Add a ${copy.label}`;
+  const title = t(`webauthn.${kind}.title`);
+  const button = t(`webauthn.${kind}.add`);
   return (
     <Q q={list}>
       {(data) => {
         if (!data.available || !webauthnSupported()) {
           return (
-            <Card title={copy.title}>
+            <Card title={title}>
               <p className="muted" style={{ margin: 0 }}>
-                {!data.available ? "Security keys and passkeys need Forgust served over https; ask your administrator." : "This browser cannot use security keys or passkeys."}
+                {t(!data.available ? "webauthn.needs_https" : "webauthn.unsupported")}
               </p>
             </Card>
           );
@@ -965,7 +973,7 @@ function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCod
         const items = data.credentials.filter((c) => c.kind === kind);
         return (
           <Card
-            title={<>{copy.title} {items.length > 0 && <span className="section-count">{items.length}</span>}</>}
+            title={<>{title} {items.length > 0 && <span className="section-count">{items.length}</span>}</>}
             actions={
               <button className="btn primary" onClick={() => setAdding(true)}>
                 <Plus size={14} aria-hidden /> {button}
@@ -977,7 +985,7 @@ function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCod
               {msg && <div className="alert ok">{msg}</div>}
               {items.length === 0 ? (
                 <p className="muted" style={{ margin: 0 }}>
-                  {copy.empty}
+                  {t(`webauthn.${kind}.none`)}
                 </p>
               ) : (
                 <div className="list">
@@ -990,13 +998,13 @@ function WebauthnCard({ kind, onCodes, onChange }: { kind: CredentialKind; onCod
             <FormDialog open={adding} onClose={close} title={button}>
               <form className="stack" onSubmit={add}>
                 <ErrorBox error={addError} />
-                <Field label="Name" hint={copy.hint}>
+                <Field label={t("fields.name")} hint={t(`webauthn.${kind}.hint`)}>
                   <input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
                 </Field>
-                <Field label="Confirm with your password">
+                <Field label={t("fields.confirm_password")}>
                   <PasswordInput autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
                 </Field>
-                <FormActions label={`Add ${copy.label}`} disabled={!name.trim() || !pw} busy={busy} onCancel={close} />
+                <FormActions label={t(`webauthn.${kind}.submit`)} disabled={!name.trim() || !pw} busy={busy} onCancel={close} />
               </form>
             </FormDialog>
           </Card>
@@ -1019,6 +1027,7 @@ function CredentialRow({
   /** the class of the one just added */
   fresh: string;
 }) {
+  const { t } = useTranslation(["account", "common"]);
   // renaming (the new name) or removing (the password), or neither
   const [edit, setEdit] = useState<{ mode: "rename" | "remove"; value: string } | null>(null);
   const value = edit?.value ?? "";
@@ -1026,24 +1035,24 @@ function CredentialRow({
   return (
     <div className={`item wrap${fresh}`}>
       <div className="grow">
-        {edit?.mode === "rename" ? <input aria-label="New name" autoFocus value={value} onChange={(e) => set(e.target.value)} /> : <strong>{c.name}</strong>}
+        {edit?.mode === "rename" ? <input aria-label={t("webauthn.new_name")} autoFocus value={value} onChange={(e) => set(e.target.value)} /> : <strong>{c.name}</strong>}
         <div className="small muted">
-          added {timeAgo(c.created_at)} · {c.last_used_at ? `last used ${timeAgo(c.last_used_at)}` : "never used"}
+          {t("when.added", { when: ago(c.created_at) })} · {c.last_used_at ? t("when.last_used", { when: ago(c.last_used_at) }) : t("when.never_used")}
         </div>
       </div>
       {edit === null ? (
         <>
           <button className="btn small" onClick={() => setEdit({ mode: "rename", value: c.name })}>
-            Rename
+            {t("webauthn.rename")}
           </button>
           <button className="btn small danger" onClick={() => setEdit({ mode: "remove", value: "" })}>
-            Remove…
+            {t("webauthn.remove_ask")}
           </button>
         </>
       ) : (
         <>
           {edit.mode === "remove" && (
-            <PasswordInput aria-label="Your password" placeholder="Your password" autoComplete="current-password" value={value} onChange={(e) => set(e.target.value)} />
+            <PasswordInput aria-label={t("fields.your_password")} placeholder={t("fields.your_password")} autoComplete="current-password" value={value} onChange={(e) => set(e.target.value)} />
           )}
           <button
             className={`btn small ${edit.mode === "remove" ? "danger" : "primary"}`}
@@ -1056,13 +1065,13 @@ function CredentialRow({
                 }
                 setEdit(null);
               },
-              edit.mode === "rename" ? "Renamed." : `${c.name} removed.`,
+              edit.mode === "rename" ? t("webauthn.renamed") : t("webauthn.removed", { name: c.name }),
             )}
           >
-            {edit.mode === "rename" ? "Save" : "Remove"}
+            {edit.mode === "rename" ? t("common:actions.save") : t("remove")}
           </button>
           <button className="btn small" onClick={() => setEdit(null)}>
-            Cancel
+            {t("common:actions.cancel")}
           </button>
         </>
       )}
@@ -1071,13 +1080,13 @@ function CredentialRow({
 }
 
 function RecoveryCodesLeft() {
+  const { t } = useTranslation("account");
   const q = useRecoveryLeft(true);
   if (!q.data) return null;
   const n = q.data.remaining;
   return (
     <p className={`small ${n < 3 ? "" : "muted"}`} style={{ margin: 0 }}>
-      {n === 0 ? "No recovery codes left: make new ones." : `${n} recovery code${n === 1 ? "" : "s"} left.`}
-      {n > 0 && n < 3 && " Make new ones soon."}
+      {n === 0 ? t("codes.none_left") : t(n < 3 ? "codes.left_few" : "codes.left", { count: n })}
     </p>
   );
 }
@@ -1091,6 +1100,7 @@ const useRecoveryLeft = (enabled: boolean) => useQuery({ queryKey: ["recovery_co
 
 /** Single sign-on providers linked to the account: link one (through its sign-in page) or unlink it. */
 function SignInProviders() {
+  const { t } = useTranslation("account");
   const [params] = useSearchParams();
   const providers = useProviders();
   const [password, setPassword] = useState("");
@@ -1098,11 +1108,11 @@ function SignInProviders() {
   if (!providers.data?.length) return null;
   const linked = providers.data.find((p) => p.name === params.get("linked"));
   return (
-    <Section id="sign-in-providers" title="Single sign-on" description="Sign in through a provider instead of your password. Linking takes you to the provider to sign in there.">
+    <Section id="sign-in-providers" title={t("sso.title")} description={t("sso.about")}>
       <div className="stack">
         <ErrorBox error={error ?? params.get("link_error")} />
-        {msg ? <div className="alert ok">{msg}</div> : linked?.linked_at && !error && <div className="alert ok">{linked.display_name} is linked: you can sign in with it.</div>}
-        <Field label="Confirm with your password" hint="Needed to link or unlink (accounts without a password: leave empty within 10 minutes of signing in)">
+        {msg ? <div className="alert ok">{msg}</div> : linked?.linked_at && !error && <div className="alert ok">{t("sso.now_linked", { name: linked.display_name })}</div>}
+        <Field label={t("fields.confirm_password")} hint={t("sso.password_hint")}>
           <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         {providers.data.map((p) => (
@@ -1110,11 +1120,11 @@ function SignInProviders() {
             <strong>{p.display_name}</strong>
             {p.linked_at ? (
               <StateBadge tone="ok" icon={Link2}>
-                Linked {timeAgo(p.linked_at)}
+                {t("sso.linked", { when: ago(p.linked_at) })}
               </StateBadge>
             ) : (
               <StateBadge tone="neutral" icon={Unlink}>
-                Not linked
+                {t("sso.not_linked")}
               </StateBadge>
             )}
             <span style={{ flex: 1 }} />
@@ -1126,15 +1136,15 @@ function SignInProviders() {
                     await api.post(`/user/identities/${enc(p.name)}/unlink`, { password });
                     setPassword("");
                   },
-                  `${p.display_name} unlinked.`,
+                  t("sso.unlinked", { name: p.display_name }),
                   {
-                    title: `Stop signing in with ${p.display_name}?`,
-                    action: `Unlink ${p.display_name}`,
+                    title: t("sso.unlink_title", { name: p.display_name }),
+                    action: t("sso.unlink_name", { name: p.display_name }),
                     danger: true,
                   },
                 )}
               >
-                Unlink
+                {t("sso.unlink")}
               </button>
             ) : (
               <button
@@ -1144,7 +1154,7 @@ function SignInProviders() {
                   window.location.assign(url);
                 }, "")}
               >
-                Link {p.display_name}
+                {t("sso.link_name", { name: p.display_name })}
               </button>
             )}
           </div>

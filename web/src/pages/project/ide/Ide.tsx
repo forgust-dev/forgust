@@ -1,8 +1,10 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, FileDiff, FilePlus2, FolderTree, GitBranch, Search, TriangleAlert, X } from "lucide-react";
-import { ancestors, api, ApiError, bytes, nameOf, parentOf, plural, qs, refLink, type S } from "../../../api/client";
+import { ancestors, api, ApiError, nameOf, parentOf, qs, refLink, type S } from "../../../api/client";
+import { size } from "../../../words";
 import { fetchers, keys } from "../../../prefetch";
 import { Markdown } from "../../../components/Markdown";
 import { ErrorBox, Q, Spinner, useDebounced } from "../../../components/ui";
@@ -105,6 +107,7 @@ function Session({ ctx, res, path, ...rounds }: { ctx: Ctx; res: S["RefResolved"
 }
 
 function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ctx: Ctx; res: S["RefResolved"]; path: string; desk: Desk; saved: Saved | null } & Rounds) {
+  const { t } = useTranslation(["ide", "common"]);
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -135,8 +138,8 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
   useEffect(() => {
     if (drafts === initial) return;
     pending.current = drafts;
-    const t = setTimeout(flush, 300);
-    return () => clearTimeout(t);
+    const wait = setTimeout(flush, 300);
+    return () => clearTimeout(wait);
   }, [drafts, initial, flush]);
   useEffect(() => {
     window.addEventListener("pagehide", flush);
@@ -150,7 +153,7 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
   // the address names the file in front: it has a tab from the first render on
   const tabs = path && !opened.includes(path) ? [...opened, path] : opened;
   useEffect(() => {
-    if (path) setTabs((t) => (t.includes(path) ? t : [...t, path]));
+    if (path) setTabs((all) => (all.includes(path) ? all : [...all, path]));
   }, [path]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(ancestors(path)));
   useEffect(() => {
@@ -176,13 +179,13 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
   );
   const close = (tab: string) => {
     const at = tabs.indexOf(tab);
-    const left = tabs.filter((t) => t !== tab);
+    const left = tabs.filter((x) => x !== tab);
     setTabs(left);
     if (tab === path) go(left[Math.min(at, left.length - 1)] ?? "", true);
   };
   /** A file's tab follows it to its new path. */
   const retab = (from: string, to: string) => {
-    setTabs([...new Set(tabs.map((t) => (t === from ? to : t)))]);
+    setTabs([...new Set(tabs.map((x) => (x === from ? to : x)))]);
     if (from === path) go(to, true);
   };
 
@@ -190,8 +193,8 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
   const entryAt = async (commit: string, p: string) => {
     const dir = parentOf(p);
     try {
-      const t = await qc.fetchQuery({ queryKey: keys.tree(pid, commit, dir), queryFn: () => fetchers.tree(pid, commit, dir), staleTime: Infinity });
-      return t.entries.find((e) => e.name === nameOf(p)) ?? null;
+      const tree = await qc.fetchQuery({ queryKey: keys.tree(pid, commit, dir), queryFn: () => fetchers.tree(pid, commit, dir), staleTime: Infinity });
+      return tree.entries.find((e) => e.name === nameOf(p)) ?? null;
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return null;
       throw e;
@@ -206,23 +209,23 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
     const dirs = ancestors(p);
     const kinds = await Promise.all(dirs.map(inBase));
     const file = dirs.find((_, i) => kinds[i] !== null && kinds[i] !== "tree");
-    return file === undefined ? null : `${file} is a file: nothing can go under it`;
+    return file === undefined ? null : t("path.under_file", { path: file });
   };
 
   /** A path asked for, without the slashes it may start with; undefined when the author cancels. */
   const askPath = async (title: string, action: string, value: string, more: { body?: string; placeholder?: string } = {}) =>
-    (await prompt({ title, body: more.body, action, input: { label: "File path", value, placeholder: more.placeholder, mono: true } }))?.trim().replace(/^\/+/, "");
+    (await prompt({ title, body: more.body, action, input: { label: t("path.label"), value, placeholder: more.placeholder, mono: true } }))?.trim().replace(/^\/+/, "");
 
   const create = async (dir: string) => {
-    const to = await askPath("New file", "Create", dir ? `${dir}/` : "", { placeholder: "docs/guide.md" });
+    const to = await askPath(t("new.title"), t("new.action"), dir ? `${dir}/` : "", { placeholder: "docs/guide.md" });
     if (to === undefined) return;
     try {
       const kind = badPath(to) ? null : await inBase(to);
       const there = () => {
         // a file of the commit leaves its path free once it is deleted here (renamed, its path waits for the commit)
         if (kind === null || (kind !== "tree" && drafts[to]?.deleted)) return null;
-        if (renamedAway(drafts).has(to) && !drafts[to]) return `${to} is renamed here, and still in the commit: commit the rename first`;
-        return `${to} already exists`;
+        if (renamedAway(drafts).has(to) && !drafts[to]) return t("path.renamed_here", { path: to });
+        return t("path.exists", { path: to });
       };
       const why = badPath(to) ?? (await taken(to)) ?? there();
       if (why) return toast.error(why);
@@ -233,12 +236,12 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
     }
   };
   const rename = async (from: string) => {
-    const to = await askPath(`Rename ${nameOf(from)}`, "Rename", from, { body: "A new folder in the path moves the file there." });
+    const to = await askPath(t("rename.named", { name: nameOf(from) }), t("rename.action"), from, { body: t("rename.body") });
     if (to === undefined || to === from) return;
     try {
       // back to where the commit has it is the one path of the commit a file can take
       const home = drafts[from]?.origin === to;
-      const why = badPath(to) ?? (await taken(to)) ?? (!home && (await inBase(to)) !== null ? `${to} is in the commit: a file cannot be renamed over it` : null);
+      const why = badPath(to) ?? (await taken(to)) ?? (!home && (await inBase(to)) !== null ? t("path.in_commit", { path: to }) : null);
       if (why) return toast.error(why);
       dispatch({ type: "rename", from, to });
       retab(from, to);
@@ -256,24 +259,24 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
   };
   /** Whether a change may go: only typed text is lost for good (a deletion or a plain rename is undone as it was done), so that asks first. */
   const mayLose = async (d: Draft | undefined, title: string, action: string) =>
-    d?.text === undefined || (await confirm({ title, body: d.origin === undefined ? "The file was never committed: it is gone for good." : "What you typed is gone for good.", action, danger: true }));
+    d?.text === undefined || (await confirm({ title, body: t(d.origin === undefined ? "discard.lost_new" : "discard.lost_text"), action, danger: true }));
   const remove = async (p: string) => {
     const d = drafts[p];
-    if (!(await mayLose(d, `Delete ${nameOf(p)}?`, "Delete"))) return;
+    if (!(await mayLose(d, t("delete.title", { name: nameOf(p) }), t("common:actions.delete")))) return;
     // a file of the commit stays listed, struck out, under the path the commit has
     dispatch({ type: "remove", path: p });
     if (d) settle(p, d);
   };
   const discard = async (p: string) => {
     const d = drafts[p];
-    if (!d || !(await mayLose(d, `Discard the changes of ${nameOf(p)}?`, "Discard"))) return;
+    if (!d || !(await mayLose(d, t("discard.title", { name: nameOf(p) }), t("discard.action")))) return;
     dispatch({ type: "discard", path: p });
     settle(p, d);
   };
   const discardAll = async () => {
-    if (!(await confirm({ title: "Discard every change?", body: `${plural(count, "file")} go back to what the commit has. What you typed is gone for good.`, action: "Discard all", danger: true }))) return;
+    if (!(await confirm({ title: t("discard.all_title"), body: t("discard.all_body", { count }), action: t("discard.all"), danger: true }))) return;
     dispatch({ type: "clear" });
-    const kept = tabs.filter((t) => !drafts[t] || drafts[t].origin === t);
+    const kept = tabs.filter((x) => !drafts[x] || drafts[x].origin === x);
     setTabs(kept);
     if (path && !kept.includes(path)) go(kept[0] ?? "", true);
     setCursor(null);
@@ -296,9 +299,9 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
       await seal(base, {});
       return nav(`${ctx.web}/-/merge_requests/new${qs({ source: branch, target: mrTarget })}`);
     }
-    toast.ok(`Committed to ${branch}`);
+    toast.ok(t("changes.committed", { branch }));
     // what was deleted has no tab left; the rest is where the commit put it
-    await handOver(base, {}, tabs.filter((t) => !drafts[t]?.deleted));
+    await handOver(base, {}, tabs.filter((x) => !drafts[x]?.deleted));
   };
   /**
    * Brings the changes onto the ref's latest commit. A file changed there too cannot
@@ -324,24 +327,24 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
     const lost = entries.filter((_, i) => clashes[i]).map(([p]) => p);
     if (lost.length > 0) {
       const ok = await confirm({
-        title: `${plural(lost.length, "file")} changed on ${res.ref} too`,
+        title: t("update.title", { count: lost.length, ref: res.ref }),
         body: (
           <>
             <p>
-              Updating drops your changes to {lost.length === 1 ? "it" : "them"}: <code>{lost.join(", ")}</code>.
+              <Trans t={t} i18nKey="update.drops" count={lost.length} values={{ files: lost.join(", ") }} components={{ code: <code /> }} />
             </p>
-            <p>To keep everything, cancel and commit to a new branch: the merge request shows the conflict.</p>
+            <p>{t("update.keep")}</p>
           </>
         ),
-        action: lost.length === 1 ? "Drop it and update" : "Drop them and update",
+        action: t("update.action", { count: lost.length }),
         danger: true,
       });
       if (!ok) return;
     }
     const next = Object.fromEntries(entries.filter((_, i) => !clashes[i]));
     // a dropped rename leaves its file where the commit has it; a dropped new file is gone
-    const open = tabs.flatMap((t) => (lost.includes(t) ? (drafts[t].origin !== undefined ? [drafts[t].origin as string] : []) : [t]));
-    toast.ok(`Updated to ${head.slice(0, 8)}`);
+    const open = tabs.flatMap((x) => (lost.includes(x) ? (drafts[x].origin !== undefined ? [drafts[x].origin as string] : []) : [x]));
+    toast.ok(t("update.done", { sha: head.slice(0, 8) }));
     await handOver(head, next, [...new Set(open)]);
   };
   const show = (p: string) => {
@@ -386,23 +389,23 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
 
   return (
     <div className="ide" data-tree={treeOpen ? "open" : undefined}>
-      <aside className="ide-side" aria-label="Files and changes">
+      <aside className="ide-side" aria-label={t("side.label")}>
         <div className="ide-side-head">
-          <div className="ide-side-tabs" role="tablist" aria-label="Side panel">
+          <div className="ide-side-tabs" role="tablist" aria-label={t("side.panel")}>
             <button type="button" role="tab" aria-selected={side === "files"} onClick={() => setSide("files")}>
-              Files
+              {t("side.files")}
             </button>
             <button type="button" role="tab" aria-selected={side === "changes"} onClick={() => setSide("changes")}>
-              Changes {count > 0 && <span className="tab-count">{count}</span>}
+              {t("side.changes")} {count > 0 && <span className="tab-count">{count}</span>}
             </button>
           </div>
           <span className="grow" />
           {side === "files" && (
             <>
-              <button type="button" className="icon-btn" title={`Go to file (${MOD}+P)`} aria-label="Go to file" onClick={() => openPalette("files")}>
+              <button type="button" className="icon-btn" title={t("side.go_to_keys", { keys: MOD })} aria-label={t("side.go_to")} onClick={() => openPalette("files")}>
                 <Search size={15} />
               </button>
-              <button type="button" className="icon-btn" title="New file" aria-label="New file" onClick={() => void create(parentOf(path))}>
+              <button type="button" className="icon-btn" title={t("new.title")} aria-label={t("new.title")} onClick={() => void create(parentOf(path))}>
                 <FilePlus2 size={15} />
               </button>
             </>
@@ -418,78 +421,79 @@ function Workbench({ ctx, res, path, desk, saved, kept, restart, refresh }: { ct
       </aside>
       <section className="ide-main">
         <div className="ide-tabs">
-          <button type="button" className="icon-btn ide-tree-toggle" title="Files and changes" aria-label="Files and changes" aria-pressed={treeOpen} onClick={() => setTreeOpen(!treeOpen)}>
+          <button type="button" className="icon-btn ide-tree-toggle" title={t("side.label")} aria-label={t("side.label")} aria-pressed={treeOpen} onClick={() => setTreeOpen(!treeOpen)}>
             <FolderTree size={16} />
           </button>
-          <div className="ide-tablist" role="tablist" aria-label="Open files">
-            {tabs.map((t, i) => (
-              <div key={t} className="ide-tab" data-active={t === path || undefined} onAuxClick={(e) => e.button === 1 && close(t)}>
-                <button type="button" role="tab" aria-selected={t === path} title={t} onClick={() => open(t)}>
-                  {drafts[t] && <StatusMark status={statusOf(t, drafts[t])} />}
-                  <span className={drafts[t]?.deleted ? "ide-deleted" : undefined}>{names[i]}</span>
+          <div className="ide-tablist" role="tablist" aria-label={t("tabs.label")}>
+            {tabs.map((tab, i) => (
+              <div key={tab} className="ide-tab" data-active={tab === path || undefined} onAuxClick={(e) => e.button === 1 && close(tab)}>
+                <button type="button" role="tab" aria-selected={tab === path} title={tab} onClick={() => open(tab)}>
+                  {drafts[tab] && <StatusMark status={statusOf(tab, drafts[tab])} />}
+                  <span className={drafts[tab]?.deleted ? "ide-deleted" : undefined}>{names[i]}</span>
                   {/* two files of one name: the folder tells them apart */}
-                  {names.indexOf(names[i]) !== names.lastIndexOf(names[i]) && <span className="faint small">{parentOf(t) || "/"}</span>}
+                  {names.indexOf(names[i]) !== names.lastIndexOf(names[i]) && <span className="faint small">{parentOf(tab) || "/"}</span>}
                 </button>
-                <button type="button" className="icon-btn ide-tab-close" aria-label={`Close ${t}`} title="Close" onClick={() => close(t)}>
+                <button type="button" className="icon-btn ide-tab-close" aria-label={t("tabs.close_named", { path: tab })} title={t("tabs.close")} onClick={() => close(tab)}>
                   <X size={13} />
                 </button>
               </div>
             ))}
           </div>
           {isMarkdown(path) && (
-            <button type="button" className={`icon-btn ide-toggle ${preview ? "on" : ""}`} title="Show Markdown files as they will read" aria-label="Preview" aria-pressed={preview} onClick={() => setPreview(!preview)}>
+            <button type="button" className={`icon-btn ide-toggle ${preview ? "on" : ""}`} title={t("tabs.preview_hint")} aria-label={t("tabs.preview")} aria-pressed={preview} onClick={() => setPreview(!preview)}>
               <Eye size={16} />
             </button>
           )}
-          <button type="button" className={`icon-btn ide-toggle ${diff ? "on" : ""}`} title="Show what changed in the files" aria-label="Show changes" aria-pressed={diff} onClick={() => setDiff(!diff)}>
+          <button type="button" className={`icon-btn ide-toggle ${diff ? "on" : ""}`} title={t("tabs.diff_hint")} aria-label={t("tabs.diff")} aria-pressed={diff} onClick={() => setDiff(!diff)}>
             <FileDiff size={16} />
           </button>
         </div>
         <div className="ide-panes">
           {tabs.length === 0 && (
             <div className="empty">
-              <h2>Web IDE</h2>
-              <p>Pick a file in the list, or create one. Your changes stay in this browser until you commit them.</p>
+              <h2>{t("title")}</h2>
+              <p>{t("intro")}</p>
             </div>
           )}
           {/* every open file keeps its editor (its undo history, its place): only the one in front shows */}
-          {tabs.map((t) => (
-            <Pane key={t} ctx={ctx} gitRef={res.ref} base={base} path={t} draft={drafts[t]} movedTo={drafts[t] ? undefined : movedTo.get(t)} open={open} active={t === path} diff={diff} preview={preview && isMarkdown(t)} vim={vim} dispatch={dispatch} />
+          {tabs.map((tab) => (
+            <Pane key={tab} ctx={ctx} gitRef={res.ref} base={base} path={tab} draft={drafts[tab]} movedTo={drafts[tab] ? undefined : movedTo.get(tab)} open={open} active={tab === path} diff={diff} preview={preview && isMarkdown(tab)} vim={vim} dispatch={dispatch} />
           ))}
         </div>
         <footer className="ide-status-bar small">
           <span className="row" style={{ gap: 4 }}>
             <GitBranch size={13} /> {res.ref}
           </span>
-          <Link to={`${ctx.web}/-/commit/${base}`} className="sha" title="The commit these files are read from">
+          <Link to={`${ctx.web}/-/commit/${base}`} className="sha" title={t("bar.commit")}>
             {base.slice(0, 8)}
           </Link>
           {base !== res.commit && (
-            <span className="row warn-text" style={{ gap: 4 }} title={`${res.ref} is now at ${res.commit.slice(0, 8)}`}>
-              <TriangleAlert size={13} /> {res.ref} has moved since these changes were started
+            <span className="row warn-text" style={{ gap: 4 }} title={t("bar.now_at", { ref: res.ref, sha: res.commit.slice(0, 8) })}>
+              <TriangleAlert size={13} /> {t("bar.moved", { ref: res.ref })}
             </span>
           )}
           <span className="grow" />
-          <button type="button" className="ide-vim" title="Vim's modes and keys in the editor" aria-pressed={vim} onClick={() => setVim(!vim)}>
+          <button type="button" className="ide-vim" title={t("bar.vim")} aria-pressed={vim} onClick={() => setVim(!vim)}>
+            {/* // not words: a product's name */}
             Vim
           </button>
           {count === 0 ? (
-            <span>No changes</span>
+            <span>{t("bar.none")}</span>
           ) : (
             <>
               <button
                 type="button"
                 className="link-btn small"
-                title="Kept in this browser until you commit them"
+                title={t("bar.kept")}
                 onClick={() => {
                   setSide("changes");
                   setTreeOpen(true);
                 }}
               >
-                {plural(count, "changed file")}
+                {t("bar.changed", { count })}
               </button>
               <button type="button" className="link-btn small" onClick={() => void discardAll()}>
-                Discard all
+                {t("discard.all")}
               </button>
             </>
           )}
@@ -522,6 +526,7 @@ async function loadBase(projectId: number, commit: string, path: string): Promis
 
 /** A Markdown file as the server renders it, a moment after the last key. */
 function Preview({ projectId, text }: { projectId: number; text: string }) {
+  const { t } = useTranslation(["ide", "common"]);
   const settled = useDebounced(text, 300);
   const q = useQuery({
     queryKey: ["markdown", projectId, settled],
@@ -535,7 +540,7 @@ function Preview({ projectId, text }: { projectId: number; text: string }) {
   });
   return (
     <div className="ide-preview markdown">
-      {settled.trim() === "" ? <span className="faint">Nothing to preview.</span> : q.error ? <ErrorBox error={q.error} /> : q.data ? <Markdown html={q.data.html} /> : <Spinner />}
+      {settled.trim() === "" ? <span className="faint">{t("common:editor.empty")}</span> : q.error ? <ErrorBox error={q.error} /> : q.data ? <Markdown html={q.data.html} /> : <Spinner />}
     </div>
   );
 }
@@ -569,6 +574,7 @@ const Pane = memo(function Pane({
   vim: boolean;
   dispatch: (a: Action) => void;
 }) {
+  const { t } = useTranslation("ide");
   // with no change, the path is a file of the commit; a new file has no origin
   const origin = draft ? draft.origin : path;
   const q = useQuery({
@@ -584,7 +590,7 @@ const Pane = memo(function Pane({
     <>
       <div className="ide-fill" hidden={preview}>
         <Suspense fallback={<Spinner />}>
-          <CodeEditor value={text} onChange={(t) => dispatch({ type: "edit", path, text: t, base: baseText })} path={path} label={`Content of ${path}`} autoFocus={active} original={diff && active ? (baseText ?? "") : undefined} vim={vim} />
+          <CodeEditor value={text} onChange={(typed) => dispatch({ type: "edit", path, text: typed, base: baseText })} path={path} label={t("pane.content", { path })} autoFocus={active} original={diff && active ? (baseText ?? "") : undefined} vim={vim} />
         </Suspense>
       </div>
       {preview && <Preview projectId={ctx.p.id} text={text} />}
@@ -595,10 +601,10 @@ const Pane = memo(function Pane({
     body = (
       <div className="empty">
         <p>
-          <code>{path}</code> is deleted by your changes.
+          <Trans t={t} i18nKey="pane.deleted" values={{ path }} components={{ code: <code /> }} />
         </p>
         <button type="button" className="btn" onClick={() => dispatch({ type: "discard", path })}>
-          Restore it
+          {t("restore.it")}
         </button>
       </div>
     );
@@ -606,10 +612,10 @@ const Pane = memo(function Pane({
     body = (
       <div className="empty">
         <p>
-          <code>{path}</code> is renamed by your changes.
+          <Trans t={t} i18nKey="pane.renamed" values={{ path }} components={{ code: <code /> }} />
         </p>
         <button type="button" className="btn" onClick={() => open(movedTo)}>
-          Open {movedTo}
+          {t("pane.open", { path: movedTo })}
         </button>
       </div>
     );
@@ -621,7 +627,7 @@ const Pane = memo(function Pane({
     body = (
       <div className="empty">
         <p>
-          There is no <code>{path}</code> in this commit.
+          <Trans t={t} i18nKey="pane.absent" values={{ path }} components={{ code: <code /> }} />
         </p>
       </div>
     );
@@ -630,8 +636,8 @@ const Pane = memo(function Pane({
   } else if (q.data && q.data.kind !== "text") {
     body = (
       <div className="empty">
-        <p>{q.data.kind === "binary" ? "This file is not text: it cannot be edited here." : q.data.kind === "lfs" ? "This file is kept in Git LFS: it cannot be edited here." : `This file is too large to edit here (${bytes(q.data.size)}).`}</p>
-        <Link to={refLink(ctx.web, "blob", gitRef, origin)}>View it in the repository</Link>
+        <p>{q.data.kind === "large" ? t("pane.large", { size: size(q.data.size) }) : t(q.data.kind === "lfs" ? "pane.lfs" : "pane.binary")}</p>
+        <Link to={refLink(ctx.web, "blob", gitRef, origin)}>{t("pane.view")}</Link>
       </div>
     );
   } else if (q.data) {

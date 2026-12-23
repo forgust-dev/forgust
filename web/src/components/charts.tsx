@@ -1,7 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import { Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, Tooltip, XAxis, YAxis, type BarShapeProps, type DotItemDotProps, type TooltipIndex } from "recharts";
-import { bytes, plural, type S } from "../api/client";
+import { bytes, type S } from "../api/client";
+import { inLocale, size as inBytes } from "../words";
 import { Badge } from "./ui";
 import { span } from "./numbers";
 
@@ -61,16 +64,17 @@ function ChartHead({ title, sub, series }: { title: ReactNode; sub?: ReactNode; 
 
 /** A plot with nothing to draw: its place kept, and why it is empty. */
 function Empty({ height }: { height: number }) {
+  const { t } = useTranslation();
   return (
     <div className="chart-empty" style={{ height }}>
-      <span className="small faint">Nothing in this period</span>
+      <span className="small faint">{t("charts.empty")}</span>
     </div>
   );
 }
 
 /** What the numbers of an axis are: counts and percentages, durations (seconds), sizes (bytes). */
 type Kind = "number" | "time" | "bytes";
-const kindOf = (format: (v: number) => string): Kind => (format === span ? "time" : format === bytes ? "bytes" : "number");
+const kindOf = (format: (v: number) => string): Kind => (format === span ? "time" : format === inBytes || format === bytes ? "bytes" : "number");
 
 /** The steps of a duration axis, in seconds: whole seconds, minutes, hours, days, then whole weeks
  *  (past a week `span` writes weeks and months, which days such as 5 or 30 would not be on). */
@@ -127,7 +131,7 @@ function scale(values: number[], kind: Kind, fromZero: boolean, top?: number): {
 /** An axis' value: round, so without a trailing ".0" ("5 KB", not "5.0 KB"); a duration of whole
  *  weeks in weeks ("8 weeks", where `span` would round 60 days to "9 weeks" or "2 months"). */
 const tick = (format: (v: number) => string) => (v: number) =>
-  v === 0 ? "0" : format === span && v >= 2 * WEEK && v % WEEK === 0 ? `${v / WEEK} weeks` : format(v).replace(/(\d)\.0(?!\d)/, "$1");
+  v === 0 ? "0" : format === span && v >= 2 * WEEK && v % WEEK === 0 ? i18next.t("charts.weeks", { count: v / WEEK }) : format(v).replace(/(\d)[.,]0(?!\d)/, "$1");
 
 /** The axes' common settings: names and values in the faint text, a line under the plot only;
  *  the steps' names evenly spaced, the latest always there. */
@@ -166,12 +170,13 @@ function Tip({
   per?: "week";
   stacked?: boolean;
 }) {
+  const { t } = useTranslation();
   const p = index == null ? undefined : points[Number(index)];
   if (!p) return null;
   return (
     <div className="chart-tip">
       <div className="chart-tip-head">
-        <span>{per === "week" ? `Week of ${p.label}` : p.label}</span>
+        <span>{per === "week" ? t("charts.week_of", { day: p.label }) : p.label}</span>
         {stacked && series.length > 1 && <strong>{format(p.values.reduce<number>((a, v) => a + (v ?? 0), 0))}</strong>}
       </div>
       {series.map((s, j) => (
@@ -309,12 +314,13 @@ export function ColumnChart({
   /** Without axes, what its first and last steps are, under the strip (as a timeline's). */
   ends?: [ReactNode, ReactNode];
 }) {
+  const { t } = useTranslation();
   const said = series.map((s, j) => `${s.label} ${points.reduce((a, p) => a + (p.values[j] ?? 0), 0)}`).join(", ");
   const heights = stacked ? points.map((p) => p.values.reduce<number>((a, v) => a + (v ?? 0), 0)) : points.flatMap((p) => p.values.map((v) => v ?? 0));
   const full = height + (axes ? AXIS : 0);
   const [box, size] = usePlotSize(full);
   return (
-    <figure className="chart" aria-label={`${typeof title === "string" ? title : "Chart"}: ${said}`}>
+    <figure className="chart" aria-label={t("charts.said", { title: typeof title === "string" ? title : t("charts.chart"), values: said })}>
       <ChartHead title={title} sub={sub} series={series} />
       <div ref={box} style={{ height: full }}>
         {Math.max(0, ...heights) === 0 ? (
@@ -330,7 +336,7 @@ export function ColumnChart({
               barCategoryGap="20%"
               barGap={GAP}
               maxBarSize={24}
-              aria-label="The values, with the arrow keys"
+              aria-label={t("charts.keys")}
             >
               {axes ? <Axes values={heights} format={format} /> : <YAxis hide domain={[0, "dataMax"]} />}
               {/* a strip without axes keeps the line under it: a week without a column still shows */}
@@ -401,6 +407,8 @@ export function LineChart({
   /** Each step is a week (its tip says "Week of Nov 24"). */
   per?: "week";
 }) {
+  const { t } = useTranslation();
+  const name = typeof title === "string" ? title : t("charts.chart");
   const wash = `chart-wash-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const values = points.flatMap((p) => p.values.filter((v): v is number => v != null));
   const washed = series.length === 1 && fromZero;
@@ -416,7 +424,7 @@ export function LineChart({
       ) : null;
     };
   return (
-    <figure className="chart" aria-label={`${typeof title === "string" ? title : "Chart"}${values.length ? "" : ": no data"}`}>
+    <figure className="chart" aria-label={values.length ? name : t("charts.no_data", { title: name })}>
       <ChartHead title={title} sub={sub} series={series} />
       <div ref={box} style={{ height: full }}>
         {values.length === 0 ? (
@@ -429,7 +437,7 @@ export function LineChart({
               width={size.width}
               height={size.height}
               margin={{ top: 6, right: 2, bottom: 0, left: 0 }}
-              aria-label="The values, with the arrow keys"
+              aria-label={t("charts.keys")}
             >
               {washed && (
                 <defs>
@@ -486,6 +494,7 @@ export function Distribution({
   label: string;
   format?: (v: number) => string;
 }) {
+  const { t } = useTranslation();
   const max = Math.max(1, ...rows.map((r) => r.value));
   const empty = rows.filter((r) => r.value === 0);
   return (
@@ -504,7 +513,7 @@ export function Distribution({
         ))}
       {empty.length > 0 && (
         <span className="small faint">
-          {empty.length === rows.length ? "None" : `None ${empty.map((r) => (typeof r.label === "string" ? r.label.toLowerCase() : r.key)).join(", ")}`}
+          {empty.length === rows.length ? t("charts.none") : t("charts.none_in", { list: empty.map((r) => (typeof r.label === "string" ? r.label.toLowerCase() : r.key)).join(", ") })}
         </span>
       )}
     </div>
@@ -513,20 +522,21 @@ export function Distribution({
 
 /** Moments on a time line from `from` to `to` (releases, deploys): a dot each, its name on hover. */
 export function Timeline({ from, to, marks, label }: { from: Date; to: Date; marks: { at: Date; label: string; href?: string }[]; label: string }) {
+  const { t } = useTranslation();
   const span = Math.max(1, to.getTime() - from.getTime());
   const fmt = (d: Date) =>
-    d.toLocaleDateString(undefined, {
+    inLocale(d, {
       month: "short",
       day: "numeric",
       year: from.getFullYear() === to.getFullYear() ? undefined : "numeric",
     });
   return (
-    <figure className="chart" aria-label={`${label}: ${marks.length}`}>
+    <figure className="chart" aria-label={t("charts.said", { title: label, values: marks.length })}>
       <div className="chart-timeline">
         <span className="chart-timeline-line" />
         {marks.map((m) => {
           const left = `${Math.min(100, Math.max(0, ((m.at.getTime() - from.getTime()) / span) * 100))}%`;
-          const tip = `${m.label} · ${m.at.toLocaleDateString()}`;
+          const tip = `${m.label} · ${inLocale(m.at, {})}`;
           return m.href ? (
             <Link key={m.label} className="dot chart-timeline-mark" to={m.href} style={{ left }} title={tip} aria-label={tip} />
           ) : (
@@ -544,16 +554,17 @@ export function Timeline({ from, to, marks, label }: { from: Date; to: Date; mar
 
 /** How long jobs waited for a runner, by the tags they asked for (a project's CI, the admin overview). */
 export function QueueTimes({ rows, label }: { rows: S["QueueTime"][]; label: string }) {
+  const { t } = useTranslation();
   return (
     <div className="analytics-table" role="table" aria-label={label}>
       {rows.map((x) => (
         <div className="item small" role="row" key={x.tags.join(",")}>
           <span className="grow" role="cell">
-            {x.tags.length ? x.tags.map((t) => <Badge key={t}>{t}</Badge>) : <span className="muted">untagged</span>}
+            {x.tags.length ? x.tags.map((tag) => <Badge key={tag}>{tag}</Badge>) : <span className="muted">{t("charts.untagged")}</span>}
           </span>
           {/* the figures said with what they are: no lone "0 s" at the end of the line */}
           <span className="muted" role="cell">
-            {plural(x.wait.count, "job")} · half within {span(x.wait.p50)}, 95% within {span(x.wait.p95)}
+            {t("charts.queue", { count: x.wait.count, p50: span(x.wait.p50), p95: span(x.wait.p95) })}
           </span>
         </div>
       ))}

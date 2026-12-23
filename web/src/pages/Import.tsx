@@ -1,8 +1,11 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import type { TFunction } from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
-import { api, bytes, plural, timeAgo, type S } from "../api/client";
+import { api, type S } from "../api/client";
+import { ago, size as sizeOf } from "../words";
 import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, SearchField, Section, StateBadge } from "../components/ui";
 import { Choices, Segmented, Select } from "../components/controls";
 import { Steps } from "../components/FormDialog";
@@ -18,8 +21,10 @@ type Mode = "one" | "many";
 
 const ACTIVE = ["planning", "running"];
 
+type Words = TFunction<"import">;
+
 /** An import's steps: the first two on the page that starts one, the others on its own. */
-const STEPS = ["Source", "Projects", "Review", "Import"];
+const stepNames = (t: Words) => [t("step.source"), t("step.projects"), t("step.review"), t("step.import")];
 
 /** The forges to import from (names, public instances, minimum versions), from the server. */
 const useSources = () => useQuery({ queryKey: ["import-sources"], queryFn: () => api.get<S["SourceInfo"][]>("/imports/sources"), staleTime: Infinity });
@@ -30,30 +35,21 @@ function useSourceName() {
   return (k: string) => sources.data?.find((s) => s.id === k)?.name ?? k;
 }
 
-const STATUS_TEXT: Record<string, string> = {
-  planning: "Dry run in progress",
-  planned: "Dry run done: review, then start",
-  running: "Importing",
-  finished: "Finished",
-  failed: "Failed",
-  canceled: "Canceled",
-};
+/** An import's state, in words. */
+const statusText = (t: Words, status: string) => t(`status.${status as "running"}`, { defaultValue: status });
 
-const OPTION_LABELS: [keyof S["Options"], string, string][] = [
-  ["merge_requests", "Merge requests", "with their comments and review threads"],
-  ["issues", "Issues", "with their comments"],
-  ["labels", "Labels", ""],
-  ["lfs", "Git LFS objects", "copied through the source's LFS API"],
-  ["variables", "CI/CD variables", "Owners of the target group only"],
-  ["protected_branches", "Protected branches", "Owners of the target group only"],
-  ["members", "Members", "matched by email; Owners of the target group only"],
-  [
-    "mirror",
-    "Keep the repository in sync",
-    "a pull mirror: its branches and tags keep following the source (read-only here), with the token kept for it. Issues and merge requests come over once.",
-  ],
-  ["smart_view", "Map it in the Smart View", "its parts, who knows them, and its history: each change told with the merge request that made it"],
-];
+/** What comes along: each with the key of its hint (`what_hint`), when it has one. */
+const OPTIONS = [
+  ["merge_requests", "merge_requests"],
+  ["issues", "issues"],
+  ["labels", null],
+  ["lfs", "lfs"],
+  ["variables", "owners"],
+  ["protected_branches", "owners"],
+  ["members", "members"],
+  ["mirror", "mirror"],
+  ["smart_view", "smart_view"],
+] as const satisfies readonly (readonly [keyof S["Options"], string | null])[];
 
 const ALL_OPTIONS: S["Options"] = { issues: true, merge_requests: true, labels: true, lfs: true, variables: true, protected_branches: true, members: true, mirror: false, smart_view: true };
 
@@ -75,6 +71,7 @@ const hostOf = (u: string) => parseUrl(u)?.host ?? u;
 type Conn = { source: Kind; url: string; token: string };
 
 export function ImportPage() {
+  const { t } = useTranslation("import");
   const nav = useNavigate();
   const sources = useSources();
   const [source, setSource] = useState<Kind>("gitlab");
@@ -134,8 +131,8 @@ export function ImportPage() {
 
   return (
     <div className="page stack list-page import-page">
-      <ListHead title="Import projects" sub="Bring a repository over from another forge, with its merge requests, issues, labels and CI/CD variables." />
-      <Steps names={STEPS} at={found || connected ? 1 : 0} />
+      <ListHead title={t("title")} sub={t("sub")} />
+      <Steps names={stepNames(t)} at={found || connected ? 1 : 0} />
       {found ? (
         <ImportOne conn={conn} project={found} back={back} started={started} />
       ) : connected ? (
@@ -143,52 +140,50 @@ export function ImportPage() {
       ) : (
         <form className="import-card stack" onSubmit={next}>
           <ErrorBox error={error} />
-          <FieldGroup label="From">
+          <FieldGroup label={t("form.from")}>
             <Choices
-              label="Source"
+              label={t("step.source")}
               value={source}
               onChange={pickSource}
               options={(sources.data ?? []).map((s) => ({
                 value: s.id,
                 label: s.name,
-                hint: s.id === "github" ? `${s.minimum_version}+ (Enterprise)` : `${s.minimum_version}+`,
+                hint: s.id === "github" ? t("form.enterprise", { version: s.minimum_version }) : `${s.minimum_version}+`,
               }))}
             />
           </FieldGroup>
-          <Field label="Address" hint={`${hostOf(info?.default_url ?? "")} or your own ${info?.name ?? "server"}`}>
+          <Field label={t("form.address")} hint={info ? t("form.address_hint", { host: hostOf(info.default_url), name: info.name }) : t("form.address_hint_any", { host: "" })}>
             <input inputMode="url" {...AS_TYPED} value={url} onChange={(e) => setUrl(e.target.value)} placeholder={info?.default_url} />
           </Field>
           <Field
-            label="Access token"
-            hint={`Optional for public projects. Needs ${info?.token_scopes ?? "read access"}.${source === "github" ? " Without one, GitHub allows 60 requests an hour and the import waits for its limit." : ""} Kept encrypted, and erased when the import ends (unless the repository is kept in sync).`}
+            label={t("form.token")}
+            hint={t(source === "github" ? "form.token_hint_github" : "form.token_hint", { scopes: info?.token_scopes ?? t("form.read_access") })}
           >
             <PasswordInput autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
           </Field>
-          <FieldGroup label="Import">
+          <FieldGroup label={t("form.import")}>
             <Segmented
-              label="What to import"
+              label={t("form.what")}
               value={mode}
               onChange={setMode}
               options={[
-                { value: "one", label: "One project" },
-                { value: "many", label: "Several projects" },
+                { value: "one", label: t("form.one") },
+                { value: "many", label: t("form.many") },
               ]}
             />
           </FieldGroup>
           {mode === "one" && (
-            <Field label="Project" hint="Its path, or its URL (a URL on another forge fills in the address).">
+            <Field label={t("form.project")} hint={t("form.project_hint")}>
               <input {...AS_TYPED} value={path} onChange={(e) => pastePath(e.target.value)} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
             </Field>
           )}
           <p className="small muted" style={{ margin: 0 }}>
             <Lock size={12} />{" "}
-            {source === "gitlab"
-              ? "An administrator token lets Forgust read people's emails and match them to accounts here; otherwise their names are kept as text."
-              : "People are matched to accounts here by the email they show; the others keep their name as text."}
+            {t(source === "gitlab" ? "form.people_gitlab" : "form.people")}
           </p>
           <div className="form-actions">
             <button className="btn primary" aria-busy={busy} disabled={busy || !url.trim() || (mode === "one" && !path.trim())}>
-              {busy ? <Loader2 size={15} className="spin" /> : null} {mode === "one" ? "Find the project" : "Connect"}
+              {busy ? <Loader2 size={15} className="spin" /> : null} {t(mode === "one" ? "form.find" : "form.connect")}
             </button>
           </div>
         </form>
@@ -201,10 +196,11 @@ export function ImportPage() {
 /** Where projects land: the user's namespace and their groups (the first
  * until one is picked), as select options, and the path of the one picked. */
 function useTarget(personalFirst: boolean) {
+  const { t } = useTranslation("import");
   const { user } = useSession();
   const groups = useGroups();
   const [picked, setTarget] = useState("");
-  const personal = user?.namespace_id ? [{ value: String(user.namespace_id), label: `${user.username} (personal)`, path: user.username }] : [];
+  const personal = user?.namespace_id ? [{ value: String(user.namespace_id), label: t("personal", { name: user.username }), path: user.username }] : [];
   const list = (groups.data ?? []).map((g) => ({ value: String(g.id), label: g.full_path, path: g.full_path }));
   const options = personalFirst ? [...personal, ...list] : [...list, ...personal];
   const targetId = picked || (options[0]?.value ?? "");
@@ -212,40 +208,38 @@ function useTarget(personalFirst: boolean) {
 }
 
 function ConnectedBar({ conn, who, version, back }: { conn: Conn; who?: string; version?: string | null; back: () => void }) {
+  const { t } = useTranslation("import");
   const sourceName = useSourceName();
   return (
     <div className="import-connected">
       <CheckCircle2 size={16} className="ic-ok" />
       <span>
-        {sourceName(conn.source)} at <strong>{hostOf(conn.url)}</strong>{" "}
-        {who ? (
-          <>
-            as <strong>@{who}</strong>
-          </>
-        ) : conn.token ? (
-          "with your token"
-        ) : (
-          "without a token: public projects only"
-        )}
+        <Trans
+          t={t}
+          i18nKey={who ? "bar.as" : conn.token ? "bar.token" : "bar.public"}
+          values={{ source: sourceName(conn.source) }}
+          components={{ host: <strong>{hostOf(conn.url)}</strong>, who: <strong>@{who}</strong> }}
+        />
         {version && <span className="muted"> · {version}</span>}
       </span>
       <span className="grow" />
       <button className="link-btn small" onClick={back}>
-        Change
+        {t("bar.change")}
       </button>
     </div>
   );
 }
 
 function BringAlong({ options, setOptions }: { options: S["Options"]; setOptions: (o: S["Options"]) => void }) {
+  const { t } = useTranslation("import");
   return (
-    <Section title="Bring along" description="The repository always comes: branches, tags, and the commits of every merge request.">
+    <Section title={t("along.title")} description={t("along.about")}>
       <div className="import-options">
-        {OPTION_LABELS.map(([k, label, hint]) => (
+        {OPTIONS.map(([k, hint]) => (
           <label className="check top" key={k}>
             <input type="checkbox" checked={options[k] ?? false} onChange={(e) => setOptions({ ...options, [k]: e.target.checked })} />
             <span>
-              {label} {hint && <span className="faint small">· {hint}</span>}
+              {t(`what.${k}`)} {hint && <span className="faint small">· {t(`what_hint.${hint}`)}</span>}
             </span>
           </label>
         ))}
@@ -277,18 +271,19 @@ function usePlan(conn: Conn, started: (id: number) => void) {
 }
 
 function PlanButton({ busy, disabled, back, onClick }: { busy: boolean; disabled: boolean; back: () => void; onClick: () => void }) {
+  const { t } = useTranslation("import");
   return (
     <>
       <div className="form-actions">
         <button className="btn" onClick={back}>
-          Back
+          {t("back")}
         </button>
         <button className="btn primary" aria-busy={busy} disabled={busy || disabled} onClick={onClick}>
-          {busy ? <Loader2 size={15} className="spin" /> : null} Plan the import
+          {busy ? <Loader2 size={15} className="spin" /> : null} {t("plan")}
         </button>
       </div>
       <p className="small muted" style={{ margin: 0, textAlign: "right" }}>
-        Nothing is created yet: a dry run lists what will come over and what will not.
+        {t("plan_note")}
       </p>
     </>
   );
@@ -296,17 +291,19 @@ function PlanButton({ busy, disabled, back, onClick }: { busy: boolean; disabled
 
 /** The path a project gets here, under the group it lands in, to change. */
 function TargetPath({ target, source, value, onChange, disabled }: { target: string; source: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  const { t } = useTranslation("import");
   return (
     <span className="import-target" onClick={(e) => e.preventDefault()}>
       <span className="import-under">
         <ArrowRight size={13} className="faint" /> <span className="faint mono small">{target}/</span>
       </span>
-      <input className="mono" aria-label={`Path for ${source}`} {...AS_TYPED} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} />
+      <input className="mono" aria-label={t("path_for", { name: source })} {...AS_TYPED} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} />
     </span>
   );
 }
 
 function ProjectLine({ p }: { p: S["SourceProject"] }) {
+  const { t } = useTranslation("import");
   return (
     <div className="grow" style={{ minWidth: 0 }}>
       <div className="row-title wrap">
@@ -314,11 +311,12 @@ function ProjectLine({ p }: { p: S["SourceProject"] }) {
         <VisibilityBadge v={p.visibility} />
         {p.archived && (
           <StateBadge tone="neutral" icon={Archive}>
-            Archived
+            {t("archived")}
           </StateBadge>
         )}
+        {/* // not words: an algorithm */}
         {p.object_format === "sha256" && <span className="pill">SHA-256</span>}
-        {p.empty && <span className="pill">empty</span>}
+        {p.empty && <span className="pill">{t("empty")}</span>}
       </div>
       {p.description && <div className="row-desc ellipsis">{p.description}</div>}
     </div>
@@ -326,6 +324,7 @@ function ProjectLine({ p }: { p: S["SourceProject"] }) {
 }
 
 function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["SourceProject"]; back: () => void; started: (id: number) => void }) {
+  const { t } = useTranslation("import");
   const { options: targets, targetId, setTarget } = useTarget(true);
   const [path, setPath] = useState(project.path);
   const [options, setOptions] = useState<S["Options"]>(ALL_OPTIONS);
@@ -334,7 +333,7 @@ function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["S
     <div className="stack">
       <ConnectedBar conn={conn} back={back} />
       <ErrorBox error={error} />
-      <Section title="Project" description="The project at the address you gave.">
+      <Section title={t("form.project")} description={t("project.about")}>
         <div className="list rows">
           <a className="item import-row" href={project.web_url} target="_blank" rel="noreferrer">
             <ProjectLine p={project} />
@@ -342,11 +341,11 @@ function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["S
           </a>
         </div>
       </Section>
-      <Section title="Into" description="Where it lands here, and its path. A path like sub/project creates the subgroup.">
+      <Section title={t("into.title")} description={t("into.one")}>
         <div className="row wrap">
-          <Select label="Namespace" value={targetId} onChange={setTarget} options={targets} style={{ flex: "1 1 200px", maxWidth: 320 }} />
+          <Select label={t("into.namespace")} value={targetId} onChange={setTarget} options={targets} style={{ flex: "1 1 200px", maxWidth: 320 }} />
           <span className="faint">/</span>
-          <input className="mono import-path" aria-label="Path" {...AS_TYPED} value={path} onChange={(e) => setPath(e.target.value)} />
+          <input className="mono import-path" aria-label={t("into.path")} {...AS_TYPED} value={path} onChange={(e) => setPath(e.target.value)} />
         </div>
       </Section>
       <BringAlong options={options} setOptions={setOptions} />
@@ -361,6 +360,7 @@ function ImportOne({ conn, project, back, started }: { conn: Conn; project: S["S
 }
 
 function ImportMany({ conn, connected, back, started }: { conn: Conn; connected: S["Connected"]; back: () => void; started: (id: number) => void }) {
+  const { t } = useTranslation("import");
   const { options: targets, targetId, setTarget, path: target } = useTarget(false);
   // "" lists every project the token reads; "?" is a name typed by hand
   const signedIn = !!connected.username;
@@ -417,18 +417,18 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
     setPicked(next);
   };
   const owners = [
-    ...connected.namespaces.map((n) => ({ value: n.path, label: n.kind === "user" ? `${n.path} (your projects)` : n.path, hint: n.name !== n.path ? n.name : undefined })),
-    ...(signedIn ? [{ value: "", label: "Everything you can access" }] : []),
-    { value: "?", label: "Another user or group…" },
+    ...connected.namespaces.map((n) => ({ value: n.path, label: n.kind === "user" ? t("pick.your_projects", { path: n.path }) : n.path, hint: n.name !== n.path ? n.name : undefined })),
+    ...(signedIn ? [{ value: "", label: t("pick.everything") }] : []),
+    { value: "?", label: t("pick.other") },
   ];
-  const groupWord = conn.source === "gitlab" ? "group" : "organization";
+  const inGroups = conn.source === "gitlab";
   return (
     <div className="stack">
       <ConnectedBar conn={conn} who={connected.username} version={connected.version} back={back} />
       <ErrorBox error={error} />
-      <Section title="From" description={conn.source === "gitlab" ? "Your own projects, or a group's (with its subgroups)." : "Your own projects, or an organization's."}>
+      <Section title={t("form.from")} description={t(inGroups ? "pick.about_groups" : "pick.about_organizations")}>
         <div className="row wrap">
-          <Select label="List projects from" value={owner} onChange={setOwner} options={owners} style={{ maxWidth: 360 }} />
+          <Select label={t("pick.from")} value={owner} onChange={setOwner} options={owners} style={{ maxWidth: 360 }} />
           {owner === "?" && (
             <input
               {...AS_TYPED}
@@ -438,19 +438,19 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !composing(e)) setEntered(typed.trim());
               }}
-              placeholder={conn.source === "gitlab" ? "group, group/sub or a username" : "an organization or a username"}
-              aria-label={`User or ${groupWord}`}
+              placeholder={t(inGroups ? "pick.group_example" : "pick.organization_example")}
+              aria-label={t(inGroups ? "pick.group" : "pick.organization")}
               style={{ maxWidth: 280 }}
             />
           )}
         </div>
       </Section>
-      <Section title="Into" description="The group the projects land in. Their subgroups are created under it.">
-        <Select label="Target group" value={targetId} onChange={setTarget} options={targets} style={{ maxWidth: 360 }} />
+      <Section title={t("into.title")} description={t("into.many")}>
+        <Select label={t("into.group")} value={targetId} onChange={setTarget} options={targets} style={{ maxWidth: 360 }} />
       </Section>
       <Section
-        title="Projects"
-        description={`${picked.size} of ${projects.length} selected. Archived projects are left out unless you pick them. Any public project can be added by its path or URL.`}
+        title={t("step.projects")}
+        description={t("pick.about", { picked: picked.size, total: projects.length })}
       >
         <div className="stack import-choose">
         <ErrorBox error={listing.error} />
@@ -461,24 +461,24 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
             {...AS_TYPED}
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
-            placeholder={conn.source === "gitlab" ? "group/project or its URL" : "owner/repository or its URL"}
-            aria-label="Add a project by path or URL"
+            placeholder={t(inGroups ? "pick.add_group_example" : "pick.add_owner_example")}
+            aria-label={t("pick.add_label")}
           />
           <button className="btn" disabled={!adding.trim()}>
-            <Plus size={14} /> Add
+            <Plus size={14} /> {t("pick.add")}
           </button>
         </form>
         <ErrorBox error={addError} />
         {listing.isFetching ? (
           <Empty>
-            <Loader2 size={15} className="spin" /> Listing the projects…
+            <Loader2 size={15} className="spin" /> {t("pick.listing")}
           </Empty>
         ) : projects.length === 0 ? (
-          <Empty>{from || owner === "" ? `No project to import${from ? ` under ${from}` : ""}.` : `Name a user or ${groupWord} to list their public projects.`}</Empty>
+          <Empty>{from ? t("pick.none_under", { name: from }) : owner === "" ? t("pick.none") : t(inGroups ? "pick.name_group" : "pick.name_organization")}</Empty>
         ) : (
           <>
             <div className="row wrap">
-              <SearchField value={filter} onChange={setFilter} placeholder="Filter projects" />
+              <SearchField value={filter} onChange={setFilter} placeholder={t("pick.filter")} />
               <span className="grow" />
               <button
                 className="btn small"
@@ -488,7 +488,7 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
                   setPicked(next);
                 }}
               >
-                {all ? "Select none" : "Select all"}
+                {t(all ? "pick.no_one" : "pick.all")}
               </button>
             </div>
             <div className="list rows import-pick">
@@ -524,12 +524,13 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
 }
 
 function ImportHistory() {
+  const { t } = useTranslation("import");
   const sourceName = useSourceName();
   const q = useQuery({ queryKey: ["imports"], queryFn: () => api.get<S["Import"][]>("/imports") });
   if (!q.data?.length) return null;
   return (
     <section className="stack" style={{ gap: 10, marginTop: 12 }}>
-      <h2 className="section-title">Previous imports</h2>
+      <h2 className="section-title">{t("previous")}</h2>
       <div className="list rows">
         {q.data.map((i) => (
           <Link className="item import-row" key={i.id} to={`/import/${i.id}`}>
@@ -542,10 +543,10 @@ function ImportHistory() {
               </div>
               <div className="row-meta">
                 <span>#{i.id}</span>
-                <span>{STATUS_TEXT[i.status] ?? i.status}</span>
+                <span>{statusText(t, i.status)}</span>
               </div>
             </div>
-            <span className="row-time">{timeAgo(i.created_at)}</span>
+            <span className="row-time">{ago(i.created_at)}</span>
           </Link>
         ))}
       </div>
@@ -554,29 +555,26 @@ function ImportHistory() {
 }
 
 function StatusIcon({ status, size = 16 }: { status: string; size?: number }) {
-  if (status === "finished" || status === "planned") return <CheckCircle2 size={size} className="ic-ok" aria-label={status} />;
-  if (status === "failed") return <CircleX size={size} className="ic-danger" aria-label={status} />;
+  const { t } = useTranslation("import");
+  const label = t(`icon.${status as "running"}`, { defaultValue: status });
+  if (status === "finished" || status === "planned") return <CheckCircle2 size={size} className="ic-ok" aria-label={label} />;
+  if (status === "failed") return <CircleX size={size} className="ic-danger" aria-label={label} />;
   // as in CI: an empty square would read as a box to tick, after the review's
-  if (status === "canceled") return <CircleSlash size={size} className="faint" aria-label={status} />;
-  if (status === "skipped") return <ChevronsRight size={size} className="faint" aria-label={status} />;
-  if (status === "pending") return <CircleDashed size={size} className="faint" aria-label={status} />;
-  return <Loader2 size={size} className="spin ic-info" aria-label={status} />;
+  if (status === "canceled") return <CircleSlash size={size} className="faint" aria-label={label} />;
+  if (status === "skipped") return <ChevronsRight size={size} className="faint" aria-label={label} />;
+  if (status === "pending") return <CircleDashed size={size} className="faint" aria-label={label} />;
+  return <Loader2 size={size} className="spin ic-info" aria-label={label} />;
 }
 
-const STAGES: Record<string, string> = {
-  project: "Creating the project",
-  repository: "Fetching the repository",
-  lfs: "Git LFS objects",
-  labels: "Labels",
-  issues: "Issues",
-  merge_requests: "Merge requests",
-  variables: "CI/CD variables",
-  protected_branches: "Protected branches",
-  members: "Members",
-  cleanup: "Finishing",
-};
+/** What a project's import is at: the parts have the options' names. */
+function stageText(t: Words, stage?: string | null) {
+  if (!stage) return t("stage.starting");
+  if (stage === "project" || stage === "repository" || stage === "cleanup") return t(`stage.${stage}`);
+  return t(`what.${stage as "issues"}`, { defaultValue: stage });
+}
 
 export function ImportDetailPage() {
+  const { t } = useTranslation(["import", "common"]);
   const sourceName = useSourceName();
   const { id } = useParams();
   const qc = useQueryClient();
@@ -594,7 +592,7 @@ export function ImportDetailPage() {
     qc.invalidateQueries({ queryKey: ["imports"] });
   };
   const run = useAct(refresh);
-  const act = (path: string, body: object, done: string) => run(() => api.post(`/imports/${id}/${path}`, body), done);
+  const send = (path: string, body: object, done: string) => run(() => api.post(`/imports/${id}/${path}`, body), done);
   return (
     <div className="page stack list-page import-page">
       <Q q={q}>
@@ -606,18 +604,18 @@ export function ImportDetailPage() {
           return (
             <>
               <ListHead
-                title="Import projects"
+                title={t("title")}
                 sub={
                   <span className="row wrap" style={{ gap: 6 }}>
-                    {sourceName(d.source)} · {hostOf(d.base_url)} <ArrowRight size={13} /> <Link to={`/${d.target_path}`}>{d.target_path}</Link> · started {timeAgo(d.created_at)}
+                    {sourceName(d.source)} · {hostOf(d.base_url)} <ArrowRight size={13} /> <Link to={`/${d.target_path}`}>{d.target_path}</Link> · {t("started", { when: ago(d.created_at) })}
                   </span>
                 }
               />
               {/* canceled, it has no next step; done, but for a project that failed */}
-              {d.status !== "canceled" && <Steps names={STEPS} at={planned || d.status === "planning" ? 2 : d.status === "finished" && !failed ? 4 : 3} />}
+              {d.status !== "canceled" && <Steps names={stepNames(t)} at={planned || d.status === "planning" ? 2 : d.status === "finished" && !failed ? 4 : 3} />}
               <div className={`import-status ${d.status}`}>
                 <StatusIcon status={d.status} />
-                <strong>{STATUS_TEXT[d.status] ?? d.status}</strong>
+                <strong>{statusText(t, d.status)}</strong>
                 <ImportCounts d={d} />
               </div>
               {failed > 0 && !planned && !active && (
@@ -625,19 +623,19 @@ export function ImportDetailPage() {
                   className="import-retry"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    act("retry", { token: token || undefined, paths }, "Retrying the failed projects");
+                    send("retry", { token: token || undefined, paths }, t("retry.done"));
                     setToken("");
                   }}
                 >
                   <AlertTriangle size={16} className="ic-warn" />
                   <span className="grow">
-                    {failed} project{failed === 1 ? "" : "s"} failed. Retrying skips what was already imported.
+                    {t("retry.failed", { count: failed })}
                   </span>
                   {!d.has_token && (
-                    <PasswordInput placeholder="Token again (empty: public only)" aria-label="Token" value={token} onChange={(e) => setToken(e.target.value)} />
+                    <PasswordInput placeholder={t("retry.token_again")} aria-label={t("retry.token")} value={token} onChange={(e) => setToken(e.target.value)} />
                   )}
                   <button className="btn small">
-                    <RotateCcw size={13} /> Retry
+                    <RotateCcw size={13} /> {t("retry.submit")}
                   </button>
                 </form>
               )}
@@ -663,14 +661,14 @@ export function ImportDetailPage() {
               {d.users.length > 0 && (
                 <section className="stack" style={{ gap: 10 }}>
                   <h2 className="section-title">
-                    People · {d.users.length - unmatched} matched, {unmatched} kept as names
+                    {t("people.title", { matched: d.users.length - unmatched, unmatched })}
                   </h2>
                   <p className="small muted" style={{ margin: 0 }}>
-                    Authors are matched to accounts here by email. The others keep their name from {sourceName(d.source)}, marked “imported”.
+                    {t("people.about", { source: sourceName(d.source) })}
                   </p>
                   <div className="import-users">
                     {d.users.map((u) => (
-                      <span key={u.source_user_id} className={`import-user ${u.user_id ? "matched" : ""}`} title={u.email ?? "no email shared"}>
+                      <span key={u.source_user_id} className={`import-user ${u.user_id ? "matched" : ""}`} title={u.email ?? t("people.no_email")}>
                         @{u.username}
                         {u.local_username && (
                           <>
@@ -687,15 +685,15 @@ export function ImportDetailPage() {
                   <button
                     className="btn"
                     onClick={async () => {
-                      const body = d.status === "running" ? "Projects not imported yet are skipped." : "Nothing was created yet.";
-                      if (await confirm({ title: "Stop this import?", body, action: "Stop import", danger: true })) act("cancel", {}, "Import canceled");
+                      const body = t(d.status === "running" ? "stop.running" : "stop.planned");
+                      if (await confirm({ title: t("stop.title"), body, action: t("stop.submit"), danger: true })) send("cancel", {}, t("stop.done"));
                     }}
                   >
-                    {d.status === "running" ? "Stop import" : "Cancel"}
+                    {d.status === "running" ? t("stop.submit") : t("common:actions.cancel")}
                   </button>
                   {planned && (
-                    <button className="btn primary" disabled={d.projects.every((p) => skip.has(p.id))} onClick={() => act("start", { skip: [...skip], paths }, "Import started")}>
-                      <Download size={15} /> Start import
+                    <button className="btn primary" disabled={d.projects.every((p) => skip.has(p.id))} onClick={() => send("start", { skip: [...skip], paths }, t("start_done"))}>
+                      <Download size={15} /> {t("start")}
                     </button>
                   )}
                 </div>
@@ -709,16 +707,17 @@ export function ImportDetailPage() {
 }
 
 function ImportCounts({ d }: { d: S["ImportDetail"] }) {
+  const { t } = useTranslation("import");
   const counts = useMemo(() => {
     const m = new Map<string, number>();
     for (const p of d.projects) m.set(p.status, (m.get(p.status) ?? 0) + 1);
     return m;
   }, [d.projects]);
-  const parts = ["finished", "running", "pending", "planned", "failed", "skipped", "canceled"].filter((s) => counts.get(s));
+  const parts = (["finished", "running", "pending", "planned", "failed", "skipped", "canceled"] as const).filter((s) => counts.get(s));
   return (
     <span className="muted small">
-      {d.projects.length} project{d.projects.length === 1 ? "" : "s"}
-      {parts.map((s) => ` · ${counts.get(s)} ${s}`)}
+      {t("count.projects", { count: d.projects.length })}
+      {parts.map((s) => ` · ${t(`count.${s}`, { count: counts.get(s) })}`)}
     </span>
   );
 }
@@ -744,21 +743,16 @@ function ImportRow({
   path: string;
   setPath: (v: string) => void;
 }) {
+  const { t } = useTranslation("import");
   const r = p.report as unknown as S["Report"];
   const progress = p.progress as unknown as Record<string, Counts>;
   const [open, setOpen] = useState(false);
   const warnings = r.warnings ?? [];
-  const facts: [string, number | null | undefined][] = [
-    ["merge request", r.merge_requests],
-    ["issue", r.issues],
-    ["label", r.labels],
-    ["variable", r.variables],
-    ["member", r.members],
-  ];
+  const facts = ["merge_requests", "issues", "labels", "variables", "members"] as const;
   return (
     <div className={`item import-project ${skipped ? "skipped" : ""}`}>
       <span className="import-lead">
-        {planned ? <input type="checkbox" checked={!skipped} onChange={toggle} aria-label={`Import ${p.source_path}`} /> : <StatusIcon status={p.status} />}
+        {planned ? <input type="checkbox" checked={!skipped} onChange={toggle} aria-label={t("row.pick", { name: p.source_path })} /> : <StatusIcon status={p.status} />}
       </span>
       <div className="grow stack" style={{ gap: 6, minWidth: 0 }}>
         <div className="row-title wrap">
@@ -779,22 +773,23 @@ function ImportRow({
               )}
             </span>
           )}
+          {/* // not words: an algorithm */}
           {r.object_format === "sha256" && <span className="pill">SHA-256</span>}
         </div>
         <div className="row-meta">
           {facts
-            .filter(([, n]) => n != null)
-            .map(([k, n]) => (
-              <span key={k}>{plural(n!, k)}</span>
+            .filter((k) => r[k] != null)
+            .map((k) => (
+              <span key={k}>{t(`row.${k}`, { count: r[k]! })}</span>
             ))}
-          {r.repository_bytes != null && <span>{bytes(r.repository_bytes)} repository</span>}
-          {r.lfs_bytes != null && <span>{bytes(r.lfs_bytes)} LFS</span>}
+          {r.repository_bytes != null && <span>{t("row.repository", { size: sizeOf(r.repository_bytes) })}</span>}
+          {r.lfs_bytes != null && <span>{t("row.lfs", { size: sizeOf(r.lfs_bytes) })}</span>}
         </div>
         {p.status === "running" && (
           <div className="import-progress">
-            <span>{STAGES[p.stage ?? ""] ?? p.stage ?? "Starting"}</span>
+            <span>{stageText(t, p.stage)}</span>
             {Object.entries(progress).map(([k, c]) => (
-              <span key={k} className="import-bar" title={`${k}: ${c.done} of ${c.total}`}>
+              <span key={k} className="import-bar" title={t(`bar_progress.${k as "issues"}`, { done: c.done, total: c.total, defaultValue: k })}>
                 <span style={{ width: `${c.total ? (100 * c.done) / c.total : 100}%` }} />
               </span>
             ))}
@@ -804,7 +799,7 @@ function ImportRow({
         {warnings.length > 0 && (
           <div className="import-warnings">
             <button className="link-btn small" onClick={() => setOpen(!open)} aria-expanded={open}>
-              <AlertTriangle size={13} className="ic-warn" /> {warnings.length} thing{warnings.length === 1 ? "" : "s"} will not come over as is
+              <AlertTriangle size={13} className="ic-warn" /> {t("row.warnings", { count: warnings.length })}
             </button>
             {open && (
               <ul>
@@ -817,7 +812,7 @@ function ImportRow({
         )}
       </div>
       {p.project_id && p.status === "finished" && (
-        <Link className="icon-btn" to={`/${target}/${p.target_path}`} aria-label="Open the project" title="Open the project">
+        <Link className="icon-btn" to={`/${target}/${p.target_path}`} aria-label={t("row.open")} title={t("row.open")}>
           <ExternalLink size={15} />
         </Link>
       )}

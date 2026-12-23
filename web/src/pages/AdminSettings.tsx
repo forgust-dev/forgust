@@ -1,7 +1,9 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { api, bytes, timeAgo, type S } from "../api/client";
+import { api, type S } from "../api/client";
+import { ago, size } from "../words";
 import { useSession } from "../session";
 import { Card, ErrorBox, Field, FieldGroup, ListHead, Q, Section } from "../components/ui";
 import { Combobox, Select } from "../components/controls";
@@ -11,7 +13,7 @@ import { useProviders } from "../prefetch";
 import { HostRules } from "../components/HostRules";
 import { SecretField } from "../components/SecretField";
 import { span } from "../components/charts";
-import { adminPage } from "./adminPages";
+import { adminTitle } from "./adminPages";
 import { RunnersPanel } from "./project/ci/Runners";
 
 // The admin area's pages of settings, laid out as a project's (web/CLAUDE.md, Settings): a
@@ -24,11 +26,12 @@ export const ADMIN_SETTINGS_PAGES: ReadonlySet<string> = new Set(["settings", "r
 /** A page of settings: its head (the menu names it; the line under it says what it is), and
  *  `#id` brings a section into view (the palette leads to one). */
 export function SettingsPage({ sub, children }: { sub: ReactNode; children: ReactNode }) {
+  useTranslation(); // adminTitle, again as the language changes
   const { pathname } = useLocation();
   useHashSection();
   return (
     <div className="stack settings-page">
-      <ListHead title={adminPage(pathname)?.label ?? "Administration"} sub={sub} />
+      <ListHead title={adminTitle(pathname)} sub={sub} />
       {children}
     </div>
   );
@@ -77,9 +80,6 @@ function useSectionForm<T>(initial: T, save: (v: T) => Promise<T>) {
   return { ...form, busy, error, act, submit };
 }
 
-/** "1 project", "3 projects". */
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 const splitTags = (t: string) =>
   t
     .split(",")
@@ -122,15 +122,17 @@ const Note = ({ children }: { children: ReactNode }) => (
 
 
 export function InstanceSettings() {
+  const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.get<S["InstanceSettings"]>("/admin/settings") });
   return (
-    <SettingsPage sub="Who can join, what a new project starts with, how long people stay signed in, AI assistants, new releases and the banner on every page.">
+    <SettingsPage sub={t("instance.about")}>
       <Q q={q}>{(s) => <InstanceSections s={s} />}</Q>
     </SettingsPage>
   );
 }
 
 function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
+  const { t } = useTranslation("admin");
   const qc = useQueryClient();
   const { emailEnabled } = useSession();
   // password sign-in only from its own switch: never sent back as another section's tab last read it
@@ -145,9 +147,11 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
       return { session_idle_timeout_minutes: r.session_idle_timeout_minutes, session_max_lifetime_hours: r.session_max_lifetime_hours };
     },
   );
+  // "GitHub or GitLab"; none: "a provider"
+  const names = (providers.data ?? []).map((p) => p.display_name).reduce((list, last) => (list ? t("instance.or", { list, last }) : last), "");
   return (
     <>
-      <Section id="sign-in" title="Sign-in" description="How people sign in: with a password or a passkey, or through your sign-in providers alone.">
+      <Section id="sign-in" title={t("instance.sign_in")} description={t("instance.sign_in_about")}>
         <div className="stack">
           <SettingSwitch
             checked={s.local_sign_in}
@@ -158,52 +162,52 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
               await qc.invalidateQueries({ queryKey: ["setup"] });
             }}
             confirmOff={{
-              title: "Turn off password and passkey sign-in?",
-              body: `People sign in through ${providers.data?.map((p) => p.display_name).join(" or ") || "a provider"} alone, with their second factor. Passwords stop working, on the web and over git (access tokens keep working), and so do sign-up and reset links. Whoever has no linked provider cannot sign in until an administrator links one. forgust admin local-sign-in on turns it back on.`,
-              action: "Turn off",
+              title: t("instance.local_off_title"),
+              body: t("instance.local_off_body", { providers: names || t("instance.a_provider") }),
+              action: t("instance.turn_off"),
             }}
           >
-            Sign in with a password or a passkey
+            {t("instance.local_sign_in")}
           </SettingSwitch>
           <Note>
             {!providers.data?.length
-              ? "Off needs a sign-in provider, configured in forgust.toml."
+              ? t("instance.needs_provider")
               : s.local_sign_in
-                ? "Off needs an administrator who signs in through a provider: link it under Your settings > Password & 2FA."
-                : "Off: on the server, forgust admin local-sign-in on turns it back on, should the provider fail."}
+                ? t("instance.needs_admin")
+                : t("instance.local_is_off")}
           </Note>
         </div>
       </Section>
-      <Section id="sign-up" title="Sign-up" description="Whether anyone can make an account here, and whether the addresses people add need confirming.">
+      <Section id="sign-up" title={t("instance.sign_up")} description={t("instance.sign_up_about")}>
         <div className="stack">
           {s.local_sign_in ? (
             <SettingSwitch checked={s.signup_enabled} onSave={(on) => put({ signup_enabled: on })}>
-              Allow anyone to sign up
+              {t("instance.allow_sign_up")}
             </SettingSwitch>
           ) : (
-            <Note>Nobody signs up while password sign-in is off: people come in through your providers.</Note>
+            <Note>{t("instance.no_sign_up")}</Note>
           )}
           {/* it works only without email and with sign-up closed: greyed otherwise, the line saying why */}
           <SettingSwitch checked={s.auto_confirm_emails} onSave={(on) => put({ auto_confirm_emails: on })} disabled={emailEnabled || (s.signup_enabled && s.local_sign_in)}>
-            Trust the email addresses people add
+            {t("instance.trust")}
           </SettingSwitch>
           <Note>
             {emailEnabled
-              ? "Only while this instance sends no email: now, a link confirms each address."
+              ? t("instance.trust_sends")
               : s.signup_enabled && s.local_sign_in
-                ? "Only while sign-up is closed: anyone could add an address and have it trusted."
-                : "They are confirmed at once, with no administrator: only while sign-up is closed, and for people whose own address is confirmed."}
+                ? t("instance.trust_open")
+                : t("instance.trust_about")}
           </Note>
         </div>
       </Section>
-      <Section id="projects" title="Projects" description="Where people can make projects, and the branch a new one starts with.">
+      <Section id="projects" title={t("words.projects")} description={t("instance.projects_about")}>
         <div className="stack">
           <SettingSwitch checked={s.allow_personal_projects} onSave={(on) => put({ allow_personal_projects: on })}>
-            Allow personal projects
+            {t("instance.personal")}
           </SettingSwitch>
           <form className="stack" onSubmit={branch.submit}>
             <ErrorBox error={branch.error} />
-            <Field label="Default branch name for new projects">
+            <Field label={t("instance.branch")}>
               <input value={branch.value.default_branch_name} onChange={(e) => branch.set({ default_branch_name: e.target.value })} />
             </Field>
             <SaveRow dirty={branch.dirty} busy={branch.busy} saved={branch.saved} />
@@ -212,13 +216,13 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
       </Section>
       <Section
         id="sessions"
-        title="Sessions"
-        description="How long a browser stays signed in. A shorter time applies at once to the sessions already open; people see theirs in their settings."
+        title={t("instance.sessions")}
+        description={t("instance.sessions_about")}
       >
         <form className="stack" onSubmit={sessions.submit}>
           <ErrorBox error={sessions.error} />
           <div className="row wrap fields">
-            <Field label="Idle timeout (minutes)" hint={`Signed out after this long unused; 0: never.${sessions.value.session_idle_timeout_minutes > 0 ? ` ${span(sessions.value.session_idle_timeout_minutes * 60)}.` : ""}`}>
+            <Field label={t("instance.idle")} hint={sessions.value.session_idle_timeout_minutes > 0 ? t("instance.idle_hint_for", { span: span(sessions.value.session_idle_timeout_minutes * 60) }) : t("instance.idle_hint")}>
               <input
                 type="number"
                 min={0}
@@ -227,7 +231,7 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
                 onChange={(e) => sessions.set({ ...sessions.value, session_idle_timeout_minutes: Number(e.target.value) })}
               />
             </Field>
-            <Field label="Maximum lifetime (hours)" hint={`From sign-in, however active. ${span(sessions.value.session_max_lifetime_hours * 3600)}.`}>
+            <Field label={t("instance.lifetime")} hint={t("instance.lifetime_hint", { span: span(sessions.value.session_max_lifetime_hours * 3600) })}>
               <input
                 type="number"
                 min={1}
@@ -242,31 +246,27 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
       </Section>
       <Section
         id="mcp"
-        title="MCP server"
+        title={t("instance.mcp")}
         description={
-          <>
-            AI assistants connect to <code>/api/v4/mcp</code>, with a token or by signing in.
-          </>
+          <Trans t={t} i18nKey="instance.mcp_about" components={{ code: <code /> }} />
         }
       >
         <div className="stack">
           <SettingSwitch checked={s.mcp_enabled} onSave={(on) => put({ mcp_enabled: on })}>
-            Let AI assistants connect
+            {t("instance.mcp_on")}
           </SettingSwitch>
           {/* an option of the server: shown once it is on, kept as it is while off */}
           {s.mcp_enabled && (
             <>
               <SettingSwitch checked={s.mcp_code_mode} onSave={(on) => put({ mcp_code_mode: on })}>
-                Code mode
+                {t("instance.code_mode")}
               </SettingSwitch>
               <Note>
-                Assistants find endpoints with <code>search_api</code> and run scripts that call the API with <code>execute_api</code>, in a sandbox on this server
-                (<code>/api/v4/mcp?tools=code</code> lists only those two). Clients signed in with OAuth read through the API and, once allowed to, change issues, merge
-                requests, commits, pipelines and releases, never settings, members or credentials; one connected before code mode connects again to get it.
+                <Trans t={t} i18nKey="instance.code_mode_about" components={{ code: <code /> }} />
               </Note>
               <form className="stack" onSubmit={history.submit}>
                 <ErrorBox error={history.error} />
-                <Field label="Calls kept per assistant" hint="Each person sees their assistants' calls in their settings, for 7 days at most: 10 to 100,000.">
+                <Field label={t("instance.calls")} hint={t("instance.calls_hint")}>
                   <input
                     type="number"
                     min={10}
@@ -281,12 +281,12 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
           )}
         </div>
       </Section>
-      <Section id="releases" title="Releases" description="Who sees the release this server runs, and whether it asks GitHub for the latest every 6 hours, to tell administrators.">
+      <Section id="releases" title={t("instance.releases")} description={t("instance.releases_about")}>
         <div className="stack">
           <SettingSwitch checked={s.show_version_signed_out} onSave={(on) => put({ show_version_signed_out: on })}>
-            Show the version to people who are not signed in
+            {t("instance.show_version")}
           </SettingSwitch>
-          <Note>On the sign-in pages and through the API. Whoever is signed in sees it either way.</Note>
+          <Note>{t("instance.show_version_hint")}</Note>
           <SettingSwitch
             checked={s.update_check_enabled}
             onSave={async (on) => {
@@ -296,17 +296,17 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
               if (on) setTimeout(() => qc.invalidateQueries({ queryKey: ["admin-update"] }), 5000);
             }}
           >
-            Check for new releases
+            {t("instance.check_releases")}
           </SettingSwitch>
         </div>
       </Section>
       <Section
         id="install-card"
-        title="Install card"
-        description="The Overview of a public project shows the commands that install its packages, each once crates.io, npm or PyPI says the package is the project's. The server sends them the names public projects declare."
+        title={t("instance.install")}
+        description={t("instance.install_about")}
       >
         <SettingSwitch checked={s.install_card_enabled} onSave={(on) => put({ install_card_enabled: on })}>
-          Ask the package registries
+          {t("instance.install_on")}
         </SettingSwitch>
       </Section>
       <BannerSection />
@@ -314,25 +314,22 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
   );
 }
 
-const BANNER_TONES = [
-  { value: "info", label: "Information" },
-  { value: "warn", label: "Warning" },
-];
-
 /** `until` as its field shows it: local time, to the minute. */
 const localTime = (d?: string | null) => (d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
 
 /** The banner every page shows. */
 function BannerSection() {
+  const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-banner"], queryFn: () => api.get<S["Banner"]>("/admin/banner") });
   return (
-    <Section id="banner" title="Banner" description="One line of plain text on every page, signed out too.">
+    <Section id="banner" title={t("banner.title")} description={t("banner.about")}>
       <Q q={q}>{(b) => <BannerForm initial={b} />}</Q>
     </Section>
   );
 }
 
 function BannerForm({ initial }: { initial: S["Banner"] }) {
+  const { t } = useTranslation("admin");
   const qc = useQueryClient();
   type V = { text: string; tone: string; until: string };
   const send = async (v: V) => {
@@ -349,21 +346,21 @@ function BannerForm({ initial }: { initial: S["Banner"] }) {
   return (
     <form className="stack" onSubmit={form.submit}>
       <ErrorBox error={form.error} />
-      <Field label="Message" hint="Empty: no banner.">
-        <input value={v.text} maxLength={500} onChange={(e) => form.set({ ...v, text: e.target.value })} placeholder="e.g. Maintenance on Saturday 10:00–11:00 UTC" />
+      <Field label={t("banner.message")} hint={t("banner.message_hint")}>
+        <input value={v.text} maxLength={500} onChange={(e) => form.set({ ...v, text: e.target.value })} placeholder={t("banner.example")} />
       </Field>
       <div className="grid2">
-        <Field label="Tone">
-          <Select value={v.tone} onChange={(tone) => form.set({ ...v, tone })} options={BANNER_TONES} label="Tone" />
+        <Field label={t("banner.tone")}>
+          <Select value={v.tone} onChange={(tone) => form.set({ ...v, tone })} options={[{ value: "info", label: t("banner.info") }, { value: "warn", label: t("words.warning") }]} label={t("banner.tone")} />
         </Field>
-        <FieldGroup label="Until" hint="Empty: until you remove it.">
+        <FieldGroup label={t("banner.until")} hint={t("banner.until_hint")}>
           <DateTimeField value={v.until} onChange={(until) => form.set({ ...v, until })} />
         </FieldGroup>
       </div>
       <SaveRow dirty={form.dirty} busy={form.busy} saved={form.saved}>
         {initial.text && (
           <button type="button" className="btn" disabled={form.busy} onClick={() => form.act(async () => form.done(await send({ ...v, text: "", until: "" })))}>
-            Remove the banner
+            {t("banner.remove")}
           </button>
         )}
       </SaveRow>
@@ -375,9 +372,10 @@ function BannerForm({ initial }: { initial: S["Banner"] }) {
 
 /** The instance's runners, with the line the other pages of Automation have. */
 export function RunnersAdmin() {
+  const { t } = useTranslation("admin");
   return (
-    <SettingsPage sub="Forgust runners, each registered with the token Add a runner gives. The instance's own jobs run on them: dependency updates, security scans, SBOMs and AI reviews.">
-      <RunnersPanel instance title="Instance runners" list="/admin/runners" create="/admin/runners" note="Shared runners: every project can use them unless it turns them off in its CI/CD settings." />
+    <SettingsPage sub={t("runners.about")}>
+      <RunnersPanel instance title={t("runners.title")} list="/admin/runners" create="/admin/runners" note={t("runners.note")} />
     </SettingsPage>
   );
 }
@@ -386,13 +384,12 @@ export function RunnersAdmin() {
 
 
 export function DependencyUpdatesAdmin() {
+  const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-renovate"], queryFn: () => api.get<S["AdminRenovateStatus"]>("/admin/renovate") });
   return (
     <SettingsPage
       sub={
-        <>
-          Renovate, run on the instance&apos;s Forgust runners for the projects that turn it on. These settings apply over the config file&apos;s <code>[renovate]</code>.
-        </>
+        <Trans t={t} i18nKey="updates.about" components={{ code: <code /> }} />
       }
      
     >
@@ -402,6 +399,7 @@ export function DependencyUpdatesAdmin() {
 }
 
 function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
+  const { t } = useTranslation("admin");
   const put = usePartSave<S["AdminRenovateStatus"]>(["admin-renovate"], "/admin/renovate");
   const runs = useSectionForm({ image: s.image, tags: s.tags.join(", "), max_concurrent: s.max_concurrent, timeout_secs: s.timeout_secs }, async (v) => {
     const r = await put({ ...v, tags: splitTags(v.tags) });
@@ -416,68 +414,68 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
   const rv = runs.value;
   return (
     <>
-      <Section id="projects" title="Projects" description="Projects turn dependency updates on in their settings; Renovate then opens merge requests as a bot of each one.">
+      <Section id="projects" title={t("words.projects")} description={t("updates.projects_about")}>
         <div className="stack">
           <SettingSwitch checked={s.enabled} onSave={(on) => put({ enabled: on })}>
-            Offer dependency updates to projects
+            {t("updates.offer")}
           </SettingSwitch>
           <Note>
-            {count(s.enabled_projects, "project uses", "projects use")} them · {count(s.active_runs, "run", "runs")} going on
+            {t("form.using_them", { count: s.enabled_projects })} · {t("overview.updates_runs", { count: s.active_runs })}
           </Note>
         </div>
       </Section>
-      <Section id="runs" title="Runs" description="The image Renovate runs in, the runners that take it, how many run at once and for how long.">
+      <Section id="runs" title={t("updates.runs")} description={t("updates.runs_about")}>
         <form className="stack" onSubmit={runs.submit}>
           <ErrorBox error={runs.error} />
-          <Field label="Renovate image" hint="The version CI tests against is the default">
+          <Field label={t("updates.image")} hint={t("updates.image_hint")}>
             <input className="mono" value={rv.image} onChange={(e) => runs.set({ ...rv, image: e.target.value })} />
           </Field>
-          <Field label="Runner tags" hint="Comma-separated; the instance's Forgust runners only">
+          <Field label={t("form.runner_tags")} hint={t("form.runner_tags_hint")}>
             <input value={rv.tags} onChange={(e) => runs.set({ ...rv, tags: e.target.value })} />
           </Field>
           <div className="row wrap fields">
-            <Field label="Runs at once">
+            <Field label={t("updates.at_once")}>
               <input type="number" min={1} max={100} value={rv.max_concurrent} onChange={(e) => runs.set({ ...rv, max_concurrent: Number(e.target.value) })} />
             </Field>
-            <Minutes label="Timeout (minutes)" secs={rv.timeout_secs} min={5} max={1440} onChange={(timeout_secs) => runs.set({ ...rv, timeout_secs })} />
+            <Minutes label={t("form.timeout")} secs={rv.timeout_secs} min={5} max={1440} onChange={(timeout_secs) => runs.set({ ...rv, timeout_secs })} />
           </div>
           <SaveRow dirty={runs.dirty} busy={runs.busy} saved={runs.saved} />
         </form>
       </Section>
       <Section
         id="image-pull"
-        title="Image pull credentials"
-        description="When Renovate's image is in a private registry or a mirror: given to the runner (DOCKER_AUTH_CONFIG), masked."
+        title={t("updates.pull")}
+        description={t("updates.pull_about")}
       >
         <form className="stack" onSubmit={pull.submit}>
           <ErrorBox error={pull.error} />
-          <Field label="Username">
+          <Field label={t("words.username")}>
             <input value={pull.value.image_pull_username} autoComplete="off" onChange={(e) => pull.set({ ...pull.value, image_pull_username: e.target.value })} />
           </Field>
-          <SecretField label="Password" hint={s.image_pull_password_set ? "Set. Type a new one to replace it." : ""} whose="admin" value={pull.value.image_pull_password} onChange={(e) => pull.set({ ...pull.value, image_pull_password: e.target.value })} />
+          <SecretField label={t("words.password")} hint={s.image_pull_password_set ? t("form.secret_set") : ""} whose="admin" value={pull.value.image_pull_password} onChange={(e) => pull.set({ ...pull.value, image_pull_password: e.target.value })} />
           <SaveRow dirty={pull.dirty} busy={pull.busy} saved={pull.saved}>
             {s.image_pull_password_set && (
               <button type="button" className="btn" disabled={pull.busy} onClick={() => pull.act(async () => pull.done(pullOf(await put({ image_pull_password: "" }))))}>
-                Remove the credentials
+                {t("updates.remove_pull")}
               </button>
             )}
           </SaveRow>
         </form>
       </Section>
-      <Section id="configuration" title="Configuration" description="What the onboarding merge request proposes, and what every run is given.">
+      <Section id="configuration" title={t("updates.config")} description={t("updates.config_about")}>
         <form className="stack" onSubmit={config.submit}>
           <ErrorBox error={config.error} />
-          <Field label="Onboarding config" hint='JSON the onboarding merge request proposes, e.g. {"extends": ["config:recommended"]}'>
+          <Field label={t("updates.onboarding")} hint={t("updates.onboarding_hint")}>
             <textarea className="mono" rows={3} value={config.value.onboarding_config} onChange={(e) => config.set({ ...config.value, onboarding_config: e.target.value })} />
           </Field>
-          <Field label="More variables" hint="One NAME=value per line, given to every run and shown in its job: no secrets">
+          <Field label={t("updates.env")} hint={t("updates.env_hint")}>
             <textarea className="mono" rows={3} value={config.value.extra_env} onChange={(e) => config.set({ ...config.value, extra_env: e.target.value })} />
           </Field>
-          <SecretField label="github.com token" hint={s.github_com_token_set ? "Set. Type a new one to replace it." : "For changelogs. Use a token with no scopes: every run has it."} whose="admin" value={config.value.github_com_token} onChange={(e) => config.set({ ...config.value, github_com_token: e.target.value })} />
+          <SecretField label={t("updates.github")} hint={s.github_com_token_set ? t("form.secret_set") : t("updates.github_hint")} whose="admin" value={config.value.github_com_token} onChange={(e) => config.set({ ...config.value, github_com_token: e.target.value })} />
           <SaveRow dirty={config.dirty} busy={config.busy} saved={config.saved}>
             {s.github_com_token_set && (
               <button type="button" className="btn" disabled={config.busy} onClick={() => config.act(() => put({ github_com_token: "" }))}>
-                Remove the github.com token
+                {t("updates.remove_github")}
               </button>
             )}
           </SaveRow>
@@ -485,8 +483,8 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
       </Section>
       <HostRules
         base="/admin/renovate/host_rules"
-        empty="None. This instance's container registry needs none."
-        section={{ id: "registries", description: "Credentials every project's runs use for a host; a project's own win for the same host." }}
+        empty={t("updates.no_rules")}
+        section={{ id: "registries", description: t("updates.rules_about") }}
       />
     </>
   );
@@ -496,10 +494,11 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
 
 
 export function SecurityScanningAdmin() {
+  const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-scanning"], queryFn: () => api.get<S["AdminScanning"]>("/admin/security/scanning") });
   return (
     <SettingsPage
-      sub="Built-in scanners for code, secrets, dependencies, infrastructure files and container images, run on the instance's Forgust runners only, without projects' CI/CD variables."
+      sub={t("scanning.about")}
      
     >
       <Q q={q}>{(a) => <ScanningSections a={a} />}</Q>
@@ -508,6 +507,7 @@ export function SecurityScanningAdmin() {
 }
 
 function ScanningSections({ a }: { a: S["AdminScanning"] }) {
+  const { t } = useTranslation("admin");
   const put = usePartSave<S["AdminScanning"]>(["admin-scanning"], "/admin/security/scanning", (r) => r.settings);
   const s = a.settings;
   const scannersOf = (c: S["SecurityScanningConfig"]) => ({
@@ -525,61 +525,60 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
   const src = sources.value;
   return (
     <>
-      <Section id="projects" title="Projects" description="Projects turn security scanning on in their settings; findings show in their Security tab.">
+      <Section id="projects" title={t("words.projects")} description={t("scanning.projects_about")}>
         <div className="stack">
           <SettingSwitch checked={s.enabled} onSave={(on) => put({ enabled: on })}>
-            Offer security scanning to projects
+            {t("scanning.offer")}
           </SettingSwitch>
           <Note>
-            {count(a.projects, "project", "projects")} scanned · {count(a.running, "scan", "scans")} running
+            {t("scanning.scanned", { count: a.projects })} · {t("scanning.running", { count: a.running })}
           </Note>
         </div>
       </Section>
-      <Section id="scanners" title="Scanners" description="The scanners' images, the runners that take them, how many scans run at once and for how long.">
+      <Section id="scanners" title={t("scanning.scanners")} description={t("scanning.scanners_about")}>
         <form className="stack" onSubmit={scanners.submit}>
           <ErrorBox error={scanners.error} />
-          <Field label="Code scanner image" hint="GitLab's Semgrep-based analyzer (MIT)">
+          <Field label={t("scanning.code")} hint={t("scanning.code_hint")}>
             <input className="mono" value={sv.sast_image} onChange={(e) => scanners.set({ ...sv, sast_image: e.target.value })} />
           </Field>
-          <Field label="Secrets scanner image" hint="GitLab's secrets analyzer (MIT, gitleaks inside)">
+          <Field label={t("scanning.secrets")} hint={t("scanning.secrets_hint")}>
             <input className="mono" value={sv.secrets_image} onChange={(e) => scanners.set({ ...sv, secrets_image: e.target.value })} />
           </Field>
-          <Field label="Trivy image" hint="Dependencies, containers and infrastructure files (Apache-2.0)">
+          <Field label={t("scanning.trivy")} hint={t("scanning.trivy_hint")}>
             <input className="mono" value={sv.trivy_image} onChange={(e) => scanners.set({ ...sv, trivy_image: e.target.value })} />
           </Field>
-          <Field label="Runner tags" hint="Comma-separated; empty: Forgust runners that take untagged jobs">
+          <Field label={t("form.runner_tags")} hint={t("scanning.tags_hint")}>
             <input value={sv.tags} onChange={(e) => scanners.set({ ...sv, tags: e.target.value })} />
           </Field>
           <div className="row wrap fields">
-            <Field label="Scans at once">
+            <Field label={t("scanning.at_once")}>
               <input type="number" min={1} max={50} value={sv.max_concurrent} onChange={(e) => scanners.set({ ...sv, max_concurrent: Number(e.target.value) })} />
             </Field>
-            <Minutes label="Timeout (minutes)" secs={sv.timeout_secs} min={1} max={1440} onChange={(timeout_secs) => scanners.set({ ...sv, timeout_secs })} />
+            <Minutes label={t("form.timeout")} secs={sv.timeout_secs} min={1} max={1440} onChange={(timeout_secs) => scanners.set({ ...sv, timeout_secs })} />
           </div>
           <SaveRow dirty={scanners.dirty} busy={scanners.busy} saved={scanners.saved} />
         </form>
       </Section>
-      <Section id="vulnerability-databases" title="Vulnerability databases" description="Trivy's databases, kept on this server: scans then need no access to ghcr.io.">
+      <Section id="vulnerability-databases" title={t("scanning.dbs")} description={t("scanning.dbs_about")}>
         <div className="stack">
           <SettingSwitch checked={s.mirror_vulnerability_dbs} onSave={(on) => put({ mirror_vulnerability_dbs: on })}>
-            Keep Trivy&apos;s databases on this server, and scan with them
+            {t("scanning.mirror")}
           </SettingSwitch>
           {/* its options, once it is on (kept and sent as they are while it is off) */}
           {s.mirror_vulnerability_dbs && (
             <>
               <Note>
-                Copied from these sources every 6 hours (Admin &gt; Jobs runs it now), or imported from files with <code>forgust admin import-vulnerability-db</code>{" "}
-                where the server cannot reach them.
+                <Trans t={t} i18nKey="scanning.mirror_about" components={{ code: <code /> }} />
               </Note>
               <form className="stack" onSubmit={sources.submit}>
                 <ErrorBox error={sources.error} />
-                <Field label="Vulnerability database source">
+                <Field label={t("scanning.db_source")}>
                   <input className="mono" value={src.trivy_db_source} onChange={(e) => sources.set({ ...src, trivy_db_source: e.target.value })} />
                 </Field>
-                <Field label="Java index source">
+                <Field label={t("scanning.java_source")}>
                   <input className="mono" value={src.trivy_java_db_source} onChange={(e) => sources.set({ ...src, trivy_java_db_source: e.target.value })} />
                 </Field>
-                <Field label="Infrastructure checks source">
+                <Field label={t("scanning.checks_source")}>
                   <input className="mono" value={src.trivy_checks_source} onChange={(e) => sources.set({ ...src, trivy_checks_source: e.target.value })} />
                 </Field>
                 <SaveRow dirty={sources.dirty} busy={sources.busy} saved={sources.saved} />
@@ -591,10 +590,10 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
               <table className="table small">
                 <thead>
                   <tr>
-                    <th>Database on this server</th>
-                    <th>From</th>
-                    <th className="num">Size</th>
-                    <th>Stored</th>
+                    <th>{t("scanning.database")}</th>
+                    <th>{t("scanning.from")}</th>
+                    <th className="num">{t("words.size")}</th>
+                    <th>{t("scanning.stored")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -605,30 +604,30 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
                           {m.name}:{m.tag}
                         </code>
                       </td>
-                      <td className="ellipsis">{m.origin === "file" ? "a file" : m.origin}</td>
-                      <td className="num">{bytes(m.size)}</td>
-                      <td>{timeAgo(m.stored_at)}</td>
+                      <td className="ellipsis">{m.origin === "file" ? t("scanning.a_file") : m.origin}</td>
+                      <td className="num">{size(m.size)}</td>
+                      <td>{ago(m.stored_at)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </Card>
           ) : (
-            s.mirror_vulnerability_dbs && <EmptyRow>No database on this server yet.</EmptyRow>
+            s.mirror_vulnerability_dbs && <EmptyRow>{t("scanning.no_database")}</EmptyRow>
           )}
         </div>
       </Section>
-      <Section id="findings" title="Critical or high findings" description="The projects with open ones, to look at first.">
+      <Section id="findings" title={t("scanning.findings")} description={t("scanning.findings_about")}>
         {a.exposed.length === 0 ? (
-          <EmptyRow>None.</EmptyRow>
+          <EmptyRow>{t("scanning.no_findings")}</EmptyRow>
         ) : (
           <Card>
             <table className="table small">
               <thead>
                 <tr>
-                  <th>Project</th>
-                  <th className="num">Critical</th>
-                  <th className="num">High</th>
+                  <th>{t("words.project")}</th>
+                  <th className="num">{t("scanning.critical")}</th>
+                  <th className="num">{t("scanning.high")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -653,19 +652,14 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
 // ------------------------------------------------------------------ AI review
 
 
-/** The APIs the released reviewer image talks to (its `AI_REVIEW_PROVIDER`). */
-// its name whole in the menu: the servers that speak its API are in the field's hint
-const AI_PROVIDERS = [{ value: "openai", label: "OpenAI-compatible API" }];
 
 export function AiReviewAdmin() {
+  const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-ai-review"], queryFn: () => api.get<S["AdminAiReviewStatus"]>("/admin/ai_review") });
   return (
     <SettingsPage
       sub={
-        <>
-          A model reviews a merge request when someone who can push asks; a bot of the project posts its comments and never approves. These settings apply over the
-          config file&apos;s <code>[ai_review]</code>.
-        </>
+        <Trans t={t} i18nKey="ai.about" components={{ code: <code /> }} />
       }
      
     >
@@ -675,6 +669,7 @@ export function AiReviewAdmin() {
 }
 
 function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
+  const { t } = useTranslation("admin");
   const put = usePartSave<S["AdminAiReviewStatus"]>(["admin-ai-review"], "/admin/ai_review");
   const modelOf = (r: S["AdminAiReviewStatus"]) => ({ provider: r.provider, base_url: r.base_url, api_key: "", model: r.model, ca_pem: r.ca_pem ?? "" });
   const model = useSectionForm(modelOf(s), async (v) =>
@@ -695,6 +690,9 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
     ),
   );
   const mv = model.value;
+  // the APIs the released reviewer image talks to (its `AI_REVIEW_PROVIDER`), their names whole in
+  // the menu: the servers that speak them are in the field's hint
+  const providers = [{ value: "openai", label: t("ai.openai") }];
   // listing the endpoint's models tests the endpoint and the key before saving
   const probe = useMutation({
     mutationFn: () => api.post<S["AdminAiReviewModels"]>("/admin/ai_review/models", { base_url: mv.base_url, api_key: mv.api_key || undefined, ca_pem: mv.ca_pem || null }),
@@ -715,82 +713,86 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
   const rv = reviewer.value;
   return (
     <>
-      <Section id="projects" title="Projects" description="Projects turn AI review on in their settings; reviews run on the instance's Forgust runners.">
+      <Section id="projects" title={t("words.projects")} description={t("ai.projects_about")}>
         <div className="stack">
           <SettingSwitch checked={s.enabled} disabled={!s.enabled && !ready} onSave={(on) => put({ enabled: on })}>
-            Offer AI review to projects
+            {t("ai.offer")}
           </SettingSwitch>
           <Note>
             {s.enabled || ready
-              ? `${count(s.enabled_projects, "project uses", "projects use")} it · ${count(s.active_runs, "review", "reviews")} going on`
-              : "Save an endpoint and a model first, under Model."}
+              ? `${t("form.using_it", { count: s.enabled_projects })} · ${t("ai.going_on", { count: s.active_runs })}`
+              : t("ai.not_ready")}
           </Note>
         </div>
       </Section>
       <Section
         id="model"
-        title="Model"
+        title={t("ai.model")}
         description={
-          <>
-            Every reviewed merge request&apos;s changes are sent to {host ? <strong>{host}</strong> : "this endpoint"}: use one you trust with this code.
-          </>
+          host ? <Trans t={t} i18nKey="ai.sent_to" values={{ host }} components={{ strong: <strong /> }} /> : t("ai.sent_to_endpoint")
         }
       >
         <form className="stack" onSubmit={model.submit}>
           <ErrorBox error={model.error} />
-          <Field label="Provider" hint="OpenAI, Ollama, vLLM, llama.cpp, LiteLLM and the other servers that speak OpenAI's API">
+          <Field label={t("ai.provider")} hint={t("ai.provider_hint")}>
             <Select
               value={mv.provider}
               onChange={(provider) => model.set({ ...mv, provider })}
               // one a reviewer image of your own knows, set before or in the config file: kept
-              options={AI_PROVIDERS.some((p) => p.value === mv.provider) ? AI_PROVIDERS : [...AI_PROVIDERS, { value: mv.provider, label: mv.provider }]}
-              label="Provider"
+              options={providers.some((p) => p.value === mv.provider) ? providers : [...providers, { value: mv.provider, label: mv.provider }]}
+              label={t("ai.provider")}
             />
           </Field>
-          <Field label="Endpoint" hint="The API's base, reached from the runners: https://api.openai.com/v1, http://vllm:8000/v1">
+          <Field label={t("ai.endpoint")} hint={t("ai.endpoint_hint")}>
             <input className="mono" value={mv.base_url} placeholder="https://api.openai.com/v1" onChange={(e) => model.set({ ...mv, base_url: e.target.value })} />
           </Field>
-          <SecretField label="API key" hint={s.api_key_set ? "Set. Type a new one to replace it." : "Sent as a bearer token, masked in the job; none for a local model."} whose="admin" value={mv.api_key} onChange={(e) => model.set({ ...mv, api_key: e.target.value })} />
-          <Field label="Model">
+          <SecretField label={t("ai.key")} hint={s.api_key_set ? t("ai.key_set") : t("ai.key_hint")} whose="admin" value={mv.api_key} onChange={(e) => model.set({ ...mv, api_key: e.target.value })} />
+          <Field label={t("ai.model")}>
             {models?.length ? (
-              <Combobox value={mv.model} onChange={(m) => model.set({ ...mv, model: m })} options={models.map((m) => ({ value: m, label: m }))} label="Model" />
+              <Combobox value={mv.model} onChange={(m) => model.set({ ...mv, model: m })} options={models.map((m) => ({ value: m, label: m }))} label={t("ai.model")} />
             ) : (
               <input className="mono" value={mv.model} placeholder="qwen2.5-coder:32b" onChange={(e) => model.set({ ...mv, model: e.target.value })} />
             )}
           </Field>
           <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
             <button type="button" className="btn" disabled={!mv.base_url.trim() || probe.isPending} onClick={() => probe.mutate()}>
-              {probe.isPending ? "Asking the endpoint…" : "Fetch models"}
+              {probe.isPending ? t("ai.asking") : t("ai.fetch")}
             </button>
-            <span className="muted small">Asks the endpoint for its models with the key above (or the saved one): a test of both. Asked from the server, not the runners.</span>
+            <span className="muted small">{t("ai.fetch_hint")}</span>
           </div>
           <ErrorBox error={probe.error} />
           {models && (
             <div className={`alert ${models.length && (!mv.model || models.includes(mv.model)) ? "ok" : "warn"}`}>
               {!models.length
-                ? "The endpoint answered, with no models."
+                ? t("ai.no_models")
                 : !mv.model || models.includes(mv.model)
-                  ? `The endpoint answered: ${count(models.length, "model", "models")}.`
-                  : `The endpoint answered, but does not list ${mv.model}.`}
+                  ? t("ai.models", { count: models.length })
+                  : t("ai.not_listed", { model: mv.model })}
             </div>
           )}
-          <Field label="Certificate authority" hint="PEM, when the endpoint's certificate comes from an in-house CA">
-            <textarea className="mono" rows={3} value={mv.ca_pem} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => model.set({ ...mv, ca_pem: e.target.value })} />
+          <Field label={t("ai.ca")} hint={t("ai.ca_hint")}>
+            <textarea
+              className="mono"
+              rows={3}
+              value={mv.ca_pem}
+              placeholder="-----BEGIN CERTIFICATE-----" // not words: an example
+              onChange={(e) => model.set({ ...mv, ca_pem: e.target.value })}
+            />
           </Field>
           <SaveRow dirty={model.dirty} busy={model.busy} saved={model.saved}>
             {s.api_key_set && (
               <button type="button" className="btn" disabled={model.busy} onClick={() => model.act(() => put({ api_key: "" }))}>
-                Remove the API key
+                {t("ai.remove_key")}
               </button>
             )}
           </SaveRow>
         </form>
       </Section>
-      <Section id="reviews" title="Reviews" description="How many comments a review posts, how many reviews run at once and for how long.">
+      <Section id="reviews" title={t("ai.reviews")} description={t("ai.reviews_about")}>
         <form className="stack" onSubmit={reviews.submit}>
           <ErrorBox error={reviews.error} />
           <div className="row wrap fields">
-            <Field label="Comments per review">
+            <Field label={t("ai.comments")}>
               <input
                 type="number"
                 min={1}
@@ -799,7 +801,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
                 onChange={(e) => reviews.set({ ...reviews.value, max_comments: Number(e.target.value) })}
               />
             </Field>
-            <Field label="Reviews at once">
+            <Field label={t("ai.at_once")}>
               <input
                 type="number"
                 min={1}
@@ -808,45 +810,42 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
                 onChange={(e) => reviews.set({ ...reviews.value, max_concurrent: Number(e.target.value) })}
               />
             </Field>
-            <Minutes label="Timeout (minutes)" secs={reviews.value.timeout_secs} min={1} max={120} onChange={(timeout_secs) => reviews.set({ ...reviews.value, timeout_secs })} />
+            <Minutes label={t("form.timeout")} secs={reviews.value.timeout_secs} min={1} max={120} onChange={(timeout_secs) => reviews.set({ ...reviews.value, timeout_secs })} />
           </div>
           <SaveRow dirty={reviews.dirty} busy={reviews.busy} saved={reviews.saved} />
         </form>
       </Section>
-      <Section id="reviewer" title="Reviewer" description="The image a review runs in, the runners that take it, and the options it is given.">
+      <Section id="reviewer" title={t("ai.reviewer")} description={t("ai.reviewer_about")}>
         <form className="stack" onSubmit={reviewer.submit}>
           <ErrorBox error={reviewer.error} />
-          <Field label="Reviewer image" hint="Empty: the one released with this server, which follows each upgrade. Or an image of your own that runs forgust-review with the same contract">
+          <Field label={t("ai.image")} hint={t("ai.image_hint")}>
             <input className="mono" value={rv.image} placeholder={s.default_image} onChange={(e) => reviewer.set({ ...rv, image: e.target.value })} />
           </Field>
-          <Field label="Runner tags" hint="Comma-separated; the instance's Forgust runners only">
+          <Field label={t("form.runner_tags")} hint={t("form.runner_tags_hint")}>
             <input value={rv.tags} onChange={(e) => reviewer.set({ ...rv, tags: e.target.value })} />
           </Field>
           <Field
-            label="Reviewer options"
+            label={t("ai.options")}
             hint={
-              <>
-                One NAME=value per line, given to the job as AI_REVIEW_NAME and shown in its variables: no secrets. For example CONTEXT_TOKENS (the model&apos;s
-                context, in tokens) or TEMPERATURE; the{" "}
-                <a href="https://github.com/forgust-dev/forgust/tree/main/crates/forgust-reviewer#variables" target="_blank" rel="noreferrer">
-                  reviewer&apos;s README
-                </a>{" "}
-                lists them.
-              </>
+              <Trans
+                t={t}
+                i18nKey="ai.options_hint"
+                components={{ a: <a href="https://github.com/forgust-dev/forgust/tree/main/crates/forgust-reviewer#variables" target="_blank" rel="noreferrer" /> }}
+              />
             }
           >
             <textarea className="mono" rows={3} value={rv.options} placeholder="CONTEXT_TOKENS=32768" onChange={(e) => reviewer.set({ ...rv, options: e.target.value })} />
           </Field>
           <Field
-            label="Secret options"
-            hint={secretNames.length ? `Set: ${secretNames.join(", ")}. Typing replaces all of them.` : "Like the options, masked in the job: a second key, cloud credentials"}
+            label={t("ai.secrets")}
+            hint={secretNames.length ? t("ai.secrets_set", { names: secretNames.join(", ") }) : t("ai.secrets_hint")}
           >
             <textarea className="mono" rows={2} value={rv.secrets} autoComplete="off" placeholder="NAME=value" onChange={(e) => reviewer.set({ ...rv, secrets: e.target.value })} />
           </Field>
           <SaveRow dirty={reviewer.dirty} busy={reviewer.busy} saved={reviewer.saved}>
             {secretNames.length > 0 && (
               <button type="button" className="btn" disabled={reviewer.busy} onClick={() => reviewer.act(() => put({ secret_options: {} }))}>
-                Remove the secret options
+                {t("ai.remove_secrets")}
               </button>
             )}
           </SaveRow>
@@ -860,14 +859,12 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
 
 
 export function SmartViewAdmin() {
+  const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-smart-view"], queryFn: () => api.get<S["AdminSmartViewStatus"]>("/admin/smart_view") });
   return (
     <SettingsPage
       sub={
-        <>
-          The latest map of each project&apos;s default branch and open merge requests, made by the server itself, one commit at a time; nothing leaves the instance. These
-          settings apply over the config file&apos;s <code>[smart_view]</code>.
-        </>
+        <Trans t={t} i18nKey="smart_view.about" components={{ code: <code /> }} />
       }
      
     >
@@ -877,26 +874,27 @@ export function SmartViewAdmin() {
 }
 
 function SmartViewSections({ s }: { s: S["AdminSmartViewStatus"] }) {
+  const { t } = useTranslation("admin");
   const put = usePartSave<S["AdminSmartViewStatus"]>(["admin-smart-view"], "/admin/smart_view", (r) => r.settings);
   const limitsOf = (c: S["AdminSmartView"]) => ({ timeout_secs: c.timeout_secs, memory_mb: c.memory_mb });
   const limits = useSectionForm(limitsOf(s.settings), async (v) => limitsOf((await put(v)).settings));
   const lv = limits.value;
   return (
     <>
-      <Section id="projects" title="Projects" description="Projects turn the Smart View on in their settings; each new commit is then mapped.">
+      <Section id="projects" title={t("words.projects")} description={t("smart_view.projects_about")}>
         <div className="stack">
           <SettingSwitch checked={s.settings.enabled} onSave={(on) => put({ enabled: on })}>
-            Offer the Smart View to projects
+            {t("smart_view.offer")}
           </SettingSwitch>
-          <Note>{count(s.enabled_projects, "project uses", "projects use")} it</Note>
+          <Note>{t("form.using_it", { count: s.enabled_projects })}</Note>
         </div>
       </Section>
-      <Section id="limits" title="Limits" description="Each commit is mapped in a process of its own, stopped past these: a repository can't take the server's time or memory.">
+      <Section id="limits" title={t("smart_view.limits")} description={t("smart_view.limits_about")}>
         <form className="stack" onSubmit={limits.submit}>
           <ErrorBox error={limits.error} />
           <div className="row wrap fields">
-            <Minutes label="Time (minutes)" secs={lv.timeout_secs} min={1} max={120} onChange={(timeout_secs) => limits.set({ ...lv, timeout_secs })} />
-            <Field label="Memory (MiB)" hint="256 to 65536">
+            <Minutes label={t("smart_view.time")} secs={lv.timeout_secs} min={1} max={120} onChange={(timeout_secs) => limits.set({ ...lv, timeout_secs })} />
+            <Field label={t("smart_view.memory")} hint={t("smart_view.memory_hint")}>
               <input type="number" min={256} max={65536} value={lv.memory_mb} onChange={(e) => limits.set({ ...lv, memory_mb: Number(e.target.value) })} />
             </Field>
           </div>

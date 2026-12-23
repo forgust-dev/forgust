@@ -1,3 +1,4 @@
+import { Trans, useTranslation } from "react-i18next";
 import { CircleAlert } from "lucide-react";
 import type { S } from "../../api/client";
 import { Avatar, StateBadge } from "../../components/ui";
@@ -14,12 +15,13 @@ type Block = S["MapBlock"];
 
 /** The first of them, and how many more. */
 function First({ blocks, to }: { blocks: Block[]; to: To }) {
+  const { t } = useTranslation("mergeRequests");
   const [b, ...more] = blocks;
   return (
     <>
       <BlockName b={b} to={to(b.id)} />
       {more.length > 0 && (
-        <span className="tab-count" title={`And ${more.map(blockTitle).join(", ")}`}>
+        <span className="tab-count" title={t("line.more", { list: more.map(blockTitle).join(", ") })}>
           +{more.length}
         </span>
       )}
@@ -30,6 +32,7 @@ function First({ blocks, to }: { blocks: Block[]; to: To }) {
 /** In the list: the block it changes most, what it may break, what goes and what comes. Nothing of the
  *  whole repository's block, which every merge request changes. */
 export function SmartLine({ s, to }: { s: MrSmart; to: To }) {
+  const { t } = useTranslation("mergeRequests");
   const come = s.changes?.blocks_added ?? [];
   const gone = s.changes?.blocks_removed ?? [];
   const changed = s.changed.map((x) => x.block).filter((b) => !isWhole(b) && !come.some((c) => c.id === b.id));
@@ -48,13 +51,13 @@ export function SmartLine({ s, to }: { s: MrSmart; to: To }) {
       ))}
       {gone.length > 0 && (
         <span className="mr-line-part">
-          <b className="danger-text">removes</b>
+          <b className="danger-text">{t("line.removes")}</b>
           <First blocks={gone} to={to} />
         </span>
       )}
       {come.length > 0 && (
         <span className="mr-line-part">
-          <b className="ok-text">new</b>
+          <b className="ok-text">{t("line.new")}</b>
           <First blocks={come} to={to} />
         </span>
       )}
@@ -64,21 +67,33 @@ export function SmartLine({ s, to }: { s: MrSmart; to: To }) {
 
 /** In the diff, under what a contract loses: who still reads it, and who knows them. */
 export function StillRead({ blocks, to }: { blocks: Block[]; to: To }) {
+  const { t } = useTranslation("mergeRequests");
   const who = blocks.flatMap((b) => experts(b, 1)).filter((p, i, all) => all.findIndex((x) => x.name === p.name) === i);
   return (
     <div className="diff-said">
       <CircleAlert size={16} aria-hidden />
       <p>
-        {andSome(
-          blocks.map((b) => <BlockName key={b.id} b={b} to={to(b.id)} />),
-          3,
-        )}{" "}
-        <strong>still {blocks.length === 1 ? "uses" : "use"} this file</strong>
+        <Trans
+          t={t}
+          i18nKey="line.still"
+          count={blocks.length}
+          components={{
+            names: (
+              <>
+                {andSome(
+                  blocks.map((b) => <BlockName key={b.id} b={b} to={to(b.id)} />),
+                  3,
+                )}
+              </>
+            ),
+            b: <strong />,
+          }}
+        />
       </p>
       {who.length === 1 ? (
         <span className="diff-said-who">
           <Avatar name={who[0].name} username={who[0].username} />
-          {firstName(who[0].name)} knows it
+          {t("line.knows", { name: firstName(who[0].name) })}
         </span>
       ) : (
         <Faces people={who.slice(0, 3)} />

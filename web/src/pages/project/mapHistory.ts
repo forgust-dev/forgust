@@ -14,11 +14,11 @@ export const linkKey = (l: LinkLike) => `${l.from} ${l.kind} ${l.to}`;
 /** What a chapter did to one block: it came, went, was renamed or turned into another kind, or a
  *  link from it (`needs`, `drops`) or to it (`used`, `unused`) came or went. */
 export type Event =
-  | { what: "added" }
-  | { what: "removed" }
-  | { what: "renamed"; from: string }
-  | { what: "kind"; from: S["MapKind"]; to: S["MapKind"] }
-  | { what: "needs" | "drops" | "used" | "unused"; link: S["MapLink"] };
+  | { did: "added" }
+  | { did: "removed" }
+  | { did: "renamed"; from: string }
+  | { did: "kind"; from: S["MapKind"]; to: S["MapKind"] }
+  | { did: "needs" | "drops" | "used" | "unused"; link: S["MapLink"] };
 
 /** What one chapter did to a block. */
 export type Told = { chapter: Chapter; events: Event[] };
@@ -51,7 +51,7 @@ export function stories(h: S["MapHistory"]): Stories {
       const before = of.get(r.from.id) ?? [];
       of.delete(r.from.id);
       of.set(r.to.id, [...before, ...(of.get(r.to.id) ?? [])]);
-      tell(r.to.id, c, { what: "renamed", from: chapterTitle(r.from) });
+      tell(r.to.id, c, { did: "renamed", from: chapterTitle(r.from) });
     }
     if (renamed.size) {
       for (const [k, chapter] of [...since]) {
@@ -62,19 +62,19 @@ export function stories(h: S["MapHistory"]): Stories {
         }
       }
     }
-    for (const b of ch.blocks_added) tell(b.id, c, { what: "added" });
-    for (const b of ch.blocks_removed) tell(b.id, c, { what: "removed" });
-    for (const k of ch.kinds_changed) tell(k.id, c, { what: "kind", from: k.from, to: k.to });
+    for (const b of ch.blocks_added) tell(b.id, c, { did: "added" });
+    for (const b of ch.blocks_removed) tell(b.id, c, { did: "removed" });
+    for (const k of ch.kinds_changed) tell(k.id, c, { did: "kind", from: k.from, to: k.to });
     for (const l of ch.links_added) {
       since.set(linkKey(l), c);
-      tell(l.from, c, { what: "needs", link: l });
-      tell(l.to, c, { what: "used", link: l });
+      tell(l.from, c, { did: "needs", link: l });
+      tell(l.to, c, { did: "used", link: l });
     }
     for (const l of ch.links_removed) {
       const at = { ...l, from: now(l.from), to: now(l.to) };
       since.delete(linkKey(at));
-      tell(at.from, c, { what: "drops", link: at });
-      tell(at.to, c, { what: "unused", link: at });
+      tell(at.from, c, { did: "drops", link: at });
+      tell(at.to, c, { did: "unused", link: at });
     }
   }
   for (const list of of.values()) list.reverse();

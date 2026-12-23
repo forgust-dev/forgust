@@ -2,11 +2,13 @@
 // table, drawn here from the raw file. The server says which a file has (`preview`, api/repo.rs),
 // as it renders Markdown's (`markdown_html`). FOR-48.
 import { memo } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { nameOf, plural, refLink, type S } from "../api/client";
+import { nameOf, refLink, type S } from "../api/client";
 import { chunk, useChunk } from "../lazy";
 import { fetchers, rawQuery } from "../prefetch";
 import { Empty, Q, Spinner } from "./ui";
+import { withWords } from "../i18n";
 
 /** A file's Preview other than Markdown's, as the server says it has one (`preview`): a model or a
  *  table, of the file at `path` in a commit of the project (`pid`, its pages under `web`). */
@@ -19,11 +21,12 @@ export function FilePreview({ preview, pid, web, commit, path }: { preview: S["F
 }
 
 // three.js is about 600 kB: loaded only once a model is opened
-const modelCode = chunk(() => import("./ModelView"));
+const modelCode = chunk(withWords(["code"], () => import("./ModelView")));
 
 /** A 3D model turned and zoomed with the pointer. A glTF's own files (buffers, textures) are
  *  looked up beside it at its raw address, within its commit's. */
 function ModelPreview({ pid, web, commit, path, format }: { pid: number; web: string; commit: string; path: string; format: S["ModelFormat"] }) {
+  const { t } = useTranslation("code");
   const viewer = useChunk(modelCode);
   const bytes = useQuery({
     queryKey: ["raw-bytes", pid, commit, path],
@@ -33,7 +36,7 @@ function ModelPreview({ pid, web, commit, path, format }: { pid: number; web: st
     // not kept: up to 50 MB, the viewer's own once it has drawn them
     gcTime: 0,
   });
-  if (viewer === null) return <Empty>The 3D viewer could not be loaded. Reload the page to try again.</Empty>;
+  if (viewer === null) return <Empty>{t("preview.viewer_failed")}</Empty>;
   if (viewer === undefined) return <Spinner />;
   return <Q q={bytes}>{(data) => <viewer.ModelView data={data} url={refLink(web, "raw", commit, path)} root={refLink(web, "raw", commit)} format={format} name={nameOf(path)} />}</Q>;
 }
@@ -48,13 +51,14 @@ const rowsOf = { ",": (s: string) => parseDelimited(s, ","), "\t": (s: string) =
 /** A CSV or TSV file as a table, its first row the head. Up to a thousand rows, not drawn again
  *  while the page around it changes (a folder opened in the tree, a copy). */
 const TablePreview = memo(function TablePreview({ pid, commit, path, sep }: { pid: number; commit: string; path: string; sep: "," | "\t" }) {
+  const { t } = useTranslation("code");
   // the file's text, which its copy takes too (Code.tsx): fetched once for both (decoded as
   // UTF-8, a byte order mark dropped)
   const table = useQuery({ ...rawQuery(pid, commit, path), select: rowsOf[sep] });
   return (
     <Q q={table}>
       {(rows) => {
-        if (rows.length === 0) return <Empty>This file is empty.</Empty>;
+        if (rows.length === 0) return <Empty>{t("preview.empty")}</Empty>;
         const [head, ...body] = rows;
         const width = Math.max(...rows.slice(0, MAX_ROWS + 1).map((r) => r.length));
         const cells = (r: string[]) => Array.from({ length: width }, (_, i) => r[i] ?? "");
@@ -80,7 +84,7 @@ const TablePreview = memo(function TablePreview({ pid, commit, path, sep }: { pi
             </table>
             {body.length > MAX_ROWS && (
               <p className="small muted">
-                The first {plural(MAX_ROWS, "row")} of {body.length.toLocaleString()}: the Code view has them all.
+                {t("preview.first_rows", { count: MAX_ROWS, total: body.length })}
               </p>
             )}
           </div>

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { RefreshCw, TriangleAlert, Undo2 } from "lucide-react";
-import { ApiError, nameOf, parentOf, plural, type S } from "../../../api/client";
+import { ApiError, nameOf, parentOf, type S } from "../../../api/client";
 import { ErrorBox, Field } from "../../../components/ui";
 import { CommitTarget, useCommit, type Landed } from "../commitTarget";
 import type { Ctx } from "../Project";
@@ -38,9 +39,10 @@ export function Changes({
   refresh: () => Promise<unknown>;
   committed: (landed: Landed) => Promise<void>;
 }) {
+  const { t } = useTranslation("ide");
   // the ref took commits since the changes were started: they cannot land on it as they are
   const moved = base !== res.commit;
-  const { commit, target, ready, targetProps } = useCommit(ctx, res.ref, base, moved ? "has new commits" : undefined);
+  const { commit, target, ready, targetProps } = useCommit(ctx, res.ref, base, moved ? t("changes.blocked") : undefined);
   // the message follows the changes until it is typed
   const [typed, setTyped] = useState<string | null>(null);
   const message = typed ?? describe(drafts);
@@ -51,7 +53,7 @@ export function Changes({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const actions = toActions(drafts);
-    if (actions.length > MAX_ACTIONS) return setError(new Error(`A commit takes ${MAX_ACTIONS} files at most: these are ${actions.length}. Commit them in parts from a clone.`));
+    if (actions.length > MAX_ACTIONS) return setError(new Error(t("changes.too_many", { max: MAX_ACTIONS, n: actions.length })));
     setError(null);
     setBusy("commit");
     try {
@@ -78,9 +80,9 @@ export function Changes({
   return (
     <form className="ide-changes" onSubmit={submit}>
       {empty ? (
-        <p className="ide-changes-empty muted small">No changes yet. Edit, add, rename or delete files: they gather here to be committed together.</p>
+        <p className="ide-changes-empty muted small">{t("changes.empty")}</p>
       ) : (
-        <ul className="ide-change-list" aria-label="Changed files">
+        <ul className="ide-change-list" aria-label={t("changes.label")}>
           {paths.map((p) => (
             <li key={p} className="ide-row" data-active={p === active || undefined}>
               <StatusMark status={statusOf(p, drafts[p])} />
@@ -89,7 +91,7 @@ export function Changes({
                 <span className="faint"> {parentOf(p)}</span>
               </button>
               <span className="ide-row-actions">
-                <button type="button" className="icon-btn" title={drafts[p].deleted ? "Restore" : "Discard the changes"} aria-label={`${drafts[p].deleted ? "Restore" : "Discard the changes of"} ${p}`} onClick={() => discard(p)}>
+                <button type="button" className="icon-btn" title={t(drafts[p].deleted ? "restore.action" : "discard.one")} aria-label={t(drafts[p].deleted ? "restore.named" : "discard.named", { path: p })} onClick={() => discard(p)}>
                   <Undo2 size={14} />
                 </button>
               </span>
@@ -104,22 +106,22 @@ export function Changes({
             <div className="banner" role="status">
               <TriangleAlert size={14} />
               <span className="grow small">
-                <code>{res.ref}</code> has new commits since you started. {empty ? "Update to read its files as they are now." : "Bring your changes onto them, or commit to a new branch."}
+                <Trans t={t} i18nKey={empty ? "changes.moved_empty" : "changes.moved"} values={{ ref: res.ref }} components={{ code: <code /> }} />
               </span>
               <button type="button" className="btn small" disabled={busy !== null} onClick={bring}>
-                <RefreshCw size={13} /> {busy === "update" ? "Updating…" : `Update to ${res.commit.slice(0, 8)}`}
+                <RefreshCw size={13} /> {busy === "update" ? t("changes.updating") : t("changes.update", { sha: res.commit.slice(0, 8) })}
               </button>
             </div>
           )}
           <ErrorBox error={error} />
           {!empty && (
             <>
-              <Field label="Commit message">
+              <Field label={t("changes.message")}>
                 <textarea rows={2} value={message} onChange={(e) => setTyped(e.target.value)} />
               </Field>
               <CommitTarget {...targetProps} />
               <button className="btn primary" aria-busy={busy === "commit"} disabled={busy !== null || !message.trim() || !ready}>
-                {busy === "commit" ? "Committing…" : `Commit ${plural(paths.length, "file")}`}
+                {busy === "commit" ? t("changes.committing") : t("changes.commit", { count: paths.length })}
               </button>
             </>
           )}

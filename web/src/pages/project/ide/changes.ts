@@ -2,7 +2,11 @@
 // plain data. Nothing here knows of the editor or of the page: the tree, the tabs
 // and (later) the commit all read it.
 
+import i18next from "i18next";
 import { nameOf, type S } from "../../../api/client";
+
+// read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "ide");
 
 /** One file that differs from the base commit, under the path it has now. */
 export type Draft = {
@@ -42,8 +46,8 @@ export const outlineKey = (drafts: Drafts) =>
 /** Why the changes so far leave no room for a file at a path, or null. */
 export function clash(drafts: Drafts, path: string): string | null {
   const live = Object.keys(drafts).filter((k) => !drafts[k].deleted);
-  if (live.includes(path)) return `${path} already exists`;
-  if (live.some((k) => k.startsWith(`${path}/`) || path.startsWith(`${k}/`))) return "A file and a folder cannot have the same name";
+  if (live.includes(path)) return say("path.exists", { path });
+  if (live.some((k) => k.startsWith(`${path}/`) || path.startsWith(`${k}/`))) return say("path.same_name");
   return null;
 }
 
@@ -175,20 +179,20 @@ export function toActions(drafts: Drafts): S["FileAction"][] {
 export function describe(drafts: Drafts): string {
   const paths = Object.keys(drafts);
   if (paths.length === 0) return "";
-  if (paths.length > 1) return `Update ${paths.length} files`;
+  if (paths.length > 1) return `Update ${paths.length} files`; // not words: a commit message
   const [path] = paths;
   const d = drafts[path];
-  const verbs: Record<Status, string> = { added: `Add ${nameOf(path)}`, modified: `Update ${nameOf(path)}`, deleted: `Delete ${nameOf(path)}`, renamed: `Rename ${nameOf(d.origin ?? path)} to ${nameOf(path)}` };
+  const verbs: Record<Status, string> = { added: `Add ${nameOf(path)}`, modified: `Update ${nameOf(path)}`, deleted: `Delete ${nameOf(path)}`, renamed: `Rename ${nameOf(d.origin ?? path)} to ${nameOf(path)}` }; // not words: a commit message
   return verbs[statusOf(path, d)];
 }
 
 /** Why a file cannot be named so, or null when it can. */
 export function badPath(path: string): string | null {
-  if (!path) return "Give the file a path";
-  if (path.endsWith("/")) return "Give the file a name after the folder";
+  if (!path) return say("path.missing");
+  if (path.endsWith("/")) return say("path.no_name");
   const parts = path.split("/");
-  if (parts.some((s) => s === "" || s === "." || s === "..")) return "A path is made of names separated by single slashes";
-  if (parts.some((s) => s.toLowerCase() === ".git")) return "Nothing can be named .git";
-  if (/[\0-\x1f\x7f]/.test(path)) return "A path cannot hold control characters";
+  if (parts.some((s) => s === "" || s === "." || s === "..")) return say("path.slashes");
+  if (parts.some((s) => s.toLowerCase() === ".git")) return say("path.git");
+  if (/[\0-\x1f\x7f]/.test(path)) return say("path.control");
   return null;
 }

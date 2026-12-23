@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { CaseSensitive, FileCode, Regex, X } from "lucide-react";
 import { api, qs, refLink, type S } from "../api/client";
@@ -10,6 +11,7 @@ const PER_PAGE = 20;
 
 /** The lines of one file that match, with their real numbers, linked to the file. */
 function FileHit({ f }: { f: S["CodeHit"] }) {
+  const { t } = useTranslation("search");
   const blob = refLink(`/${f.project_path}`, "blob", f.ref, f.path);
   const shown = f.chunks.reduce((n, c) => n + c.lines.filter((l) => l.includes("<mark>")).length, 0);
   return (
@@ -24,7 +26,7 @@ function FileHit({ f }: { f: S["CodeHit"] }) {
           <Link to={blob}>{f.path}</Link>
         </span>
         {f.language && <span className="badge">{f.language}</span>}
-        <span className="faint small code-hit-count">{f.matches > shown ? `${shown} of ${f.matches} matching lines` : f.matches === 1 ? "1 matching line" : `${f.matches} matching lines`}</span>
+        <span className="faint small code-hit-count">{f.matches > shown ? t("code.lines_shown", { shown, count: f.matches }) : t("code.lines", { count: f.matches })}</span>
       </header>
       {f.chunks.map((c) => (
         <div className="code code-wrap code-hit-chunk" key={c.start}>
@@ -59,6 +61,7 @@ function FilterInput({ value, onChange, placeholder, width }: { value: string; o
  * place. `set` changes one of them ("" removes it).
  */
 export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: string, v: string) => void }) {
+  const { t } = useTranslation(["search", "common"]);
   const q = params.get("q") ?? "";
   const regex = params.get("regex") === "1";
   const exact = params.get("case") === "1";
@@ -87,25 +90,25 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
     // spaced as the page's other tabs: their results start where these do
     <div className="stack" style={{ gap: 14 }}>
       <div className="row wrap code-search-filters">
-        <button type="button" className="btn small" aria-pressed={exact} onClick={() => set("case", exact ? "" : "1")} title="Match upper and lower case exactly">
-          <CaseSensitive size={15} /> Match case
+        <button type="button" className="btn small" aria-pressed={exact} onClick={() => set("case", exact ? "" : "1")} title={t("code.case_hint")}>
+          <CaseSensitive size={15} /> {t("code.case")}
         </button>
-        <button type="button" className="btn small" aria-pressed={regex} onClick={() => set("regex", regex ? "" : "1")} title="The search text is a regular expression">
-          <Regex size={14} /> Regular expression
+        <button type="button" className="btn small" aria-pressed={regex} onClick={() => set("regex", regex ? "" : "1")} title={t("code.regex_hint")}>
+          <Regex size={14} /> {t("code.regex")}
         </button>
-        <FilterInput value={path} onChange={(v) => set("path", v)} placeholder="Path contains…" width={170} />
-        <FilterInput value={file} onChange={(v) => set("file", v)} placeholder="File name" width={130} />
+        <FilterInput value={path} onChange={(v) => set("path", v)} placeholder={t("code.path")} width={170} />
+        <FilterInput value={file} onChange={(v) => set("file", v)} placeholder={t("code.file")} width={130} />
         <Combobox
-          label="Language"
+          label={t("code.language")}
           value={lang}
           onChange={(v) => set("lang", v)}
           style={{ width: 170, height: 28 }}
-          options={[{ value: "", label: "Any language" }, ...(languages.data ?? []).map((l) => ({ value: l.toLowerCase(), label: l }))]}
+          options={[{ value: "", label: t("code.any_language") }, ...(languages.data ?? []).map((l) => ({ value: l.toLowerCase(), label: l }))]}
         />
         {(project || group) && (
           <span className="pill">
-            in {project || group}
-            <button type="button" className="icon-btn" aria-label="Search everywhere" title="Search everywhere" onClick={() => set(project ? "project_id" : "group_id", "")}>
+            {t("code.in", { place: project || group })}
+            <button type="button" className="icon-btn" aria-label={t("code.everywhere")} title={t("code.everywhere")} onClick={() => set(project ? "project_id" : "group_id", "")}>
               <X size={12} />
             </button>
           </span>
@@ -113,7 +116,7 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
       </div>
       {notIndexed > 0 && (
         <p className="small muted" style={{ margin: 0 }}>
-          {notIndexed === 1 ? "1 project is" : `${notIndexed} projects are`} not indexed yet: {notIndexed === 1 ? "its" : "their"} code will be found once the index has caught up.
+          {t("code.not_indexed", { count: notIndexed })}
         </p>
       )}
       {r.isLoading ? (
@@ -121,19 +124,17 @@ export function CodeSearch({ params, set }: { params: URLSearchParams; set: (k: 
       ) : r.error ? (
         <ErrorBox error={r.error} />
       ) : files.length === 0 ? (
-        <Empty>
-          No code matches “{q}”{partial ? " in the files looked at so far" : ""}. Code search covers each project's default branch.
-        </Empty>
+        <Empty>{t(partial ? "code.none_so_far" : "code.none", { term: q })}</Empty>
       ) : (
         <>
           {files.map((f) => (
             <FileHit key={`${f.project_id}:${f.path}`} f={f} />
           ))}
-          {partial && <p className="small muted">The search stopped early: there were too many files to read. A longer text or a filter finds the rest.</p>}
+          {partial && <p className="small muted">{t("code.partial")}</p>}
           {r.hasNextPage && (
             <div className="pager">
               <button className="btn" disabled={r.isFetchingNextPage} onClick={() => r.fetchNextPage()}>
-                {r.isFetchingNextPage ? "Searching…" : "More results"}
+                {r.isFetchingNextPage ? t("common:select.searching") : t("code.more")}
               </button>
             </div>
           )}

@@ -1,82 +1,83 @@
 import { Link, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useProjectEvents } from "../../shell/live";
-import { api, botName, listAnd, plural, timeAgo, type S } from "../../api/client";
+import { api, botName, type S } from "../../api/client";
+import { ago, listed } from "../../words";
 import { Card, ListHead, Q, Stat, Tabs } from "../../components/ui";
 import { CiTab, CoverageTab, ProjectsTab } from "./AnalyticsCi";
 import { Segmented } from "../../components/controls";
 import { ColumnChart, Distribution, LineChart, Timeline, day, span } from "../../components/charts";
+import type { TFunction } from "i18next";
 import type { Ctx } from "./Project";
 
-const PERIODS = [
-  { value: "30", label: "30 days" },
-  { value: "90", label: "90 days" },
-  { value: "365", label: "1 year" },
-] as const;
-export type Period = (typeof PERIODS)[number]["value"];
+const PERIODS = ["30", "90", "365"] as const;
+export type Period = (typeof PERIODS)[number];
 
 /** A timing's median as the number, its 90th percentile and how many it covers under it. */
-function TimingStat({ label, t, of, extra }: { label: string; t: S["Timing"]; of: string; extra?: string }) {
-  const hint = t.count === 0 ? `none yet${extra ? ` · ${extra}` : ""}` : `median of ${plural(t.count, of)} · 90% within ${span(t.p90)}${extra ? ` · ${extra}` : ""}`;
-  return <Stat label={label} value={t.count === 0 ? "–" : span(t.p50)} hint={hint} />;
+function TimingStat({ label, time, of, waiting }: { label: string; time: S["Timing"]; of: "issue" | "mr"; waiting?: number }) {
+  const { t } = useTranslation("analytics");
+  const hint = time.count === 0 ? t("timing.none") : t(`timing.${of}`, { count: time.count, p90: span(time.p90) });
+  return <Stat label={label} value={time.count === 0 ? "–" : span(time.p50)} hint={waiting ? `${hint} · ${t("timing.waiting", { n: waiting })}` : hint} />;
 }
 
 /** Who commits to the default branch: new and returning people, per week, the most active. */
 function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
+  const { t } = useTranslation("analytics");
   return (
     <div className="analytics-wide">
-      <Card title="Contributors">
+      <Card title={t("people.title")}>
         {!c ? null : !c.counted ? (
           <p className="small muted" style={{ margin: 0 }}>
-            Counting the commits of the default branch…
+            {t("people.counting")}
           </p>
         ) : c.commits === 0 ? (
           <p className="small muted" style={{ margin: 0 }}>
-            No commit on the default branch in this period.
+            {t("people.none")}
           </p>
         ) : (
           <div className="analytics-pair">
             <div className="stack">
               <dl className="analytics-facts small">
-                <dt>Authors</dt>
+                <dt>{t("people.authors")}</dt>
                 <dd>
-                  <span className="mono">{c.authors}</span> · {c.new_authors} new · {c.returning_authors} returning
+                  <Trans t={t} i18nKey="people.authors_of" values={{ authors: c.authors, fresh: c.new_authors, back: c.returning_authors }} components={{ n: <span className="mono" /> }} />
                 </dd>
-                <dt>Commits</dt>
+                <dt>{t("people.commits")}</dt>
                 <dd className="mono">{c.commits}</dd>
                 {c.bus_factor != null && (
                   <>
-                    <dt title="The fewest authors who wrote half of the commits">Half of the commits by</dt>
-                    <dd>{plural(c.bus_factor, "person", "people")}</dd>
+                    <dt title={t("people.half_hint")}>{t("people.half")}</dt>
+                    <dd>{t("people.persons", { count: c.bus_factor })}</dd>
                   </>
                 )}
                 {c.bots.length > 0 && (
                   <>
-                    <dt title="Their commits are not counted above">Bots</dt>
-                    <dd>{listAnd(c.bots.map((b) => `${botName(b.name)} (${plural(b.commits, "commit")})`))}</dd>
+                    <dt title={t("people.bots_hint")}>{t("people.bots")}</dt>
+                    <dd>{listed(c.bots.map((b) => t("people.bot", { name: botName(b.name), count: b.commits })))}</dd>
                   </>
                 )}
               </dl>
               {/* a week's column is its active authors; the new ones are a part of them, on top */}
               <ColumnChart
-                title="Authors per week"
+                title={t("people.per_week")}
                 stacked
                 per="week"
                 series={[
-                  { label: "Returning", tone: "neutral" },
-                  { label: "New", tone: "ok" },
+                  { label: t("people.returning"), tone: "neutral" },
+                  { label: t("people.new"), tone: "ok" },
                 ]}
                 points={c.weeks.map((w) => ({ label: day(w.week), values: [Math.max(0, w.active - w.new), w.new] }))}
               />
               {c.truncated && (
                 <p className="small faint" style={{ margin: 0 }}>
-                  The history is long: only its newest commits are counted.
+                  {t("people.truncated")}
                 </p>
               )}
             </div>
             <Distribution
-              title="Most commits"
-              label="Authors with the most commits"
+              title={t("people.most")}
+              label={t("people.most_label")}
               rows={c.top.slice(0, 10).map((a, i) => ({
                 // one row per person: two people can share a name if they have accounts
                 key: String(i),
@@ -88,11 +89,11 @@ function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
         )}
         {c?.counted && (
           <p className="small faint" style={{ margin: "12px 0 0" }}>
-            Commits of the default branch, merges and bots left out; one person per account or name, as the repository's .mailmap names them.
+            {t("people.foot")}
             {scope.ctx && (
               <>
                 {" "}
-                <Link to={`${scope.web}/-/commits`}>Commits</Link>
+                <Link to={`${scope.web}/-/commits`}>{t("people.commits")}</Link>
               </>
             )}
           </p>
@@ -104,28 +105,29 @@ function Contributors({ scope, c }: { scope: Scope; c?: S["Contributors"] }) {
 
 /** Who reviews merge requests, and how many do most of it. */
 function Reviews({ c }: { c?: S["Contributors"] }) {
+  const { t } = useTranslation("analytics");
   return (
-    <Card title="Reviews">
+    <Card title={t("reviews.title")}>
       {!c ? null : c.reviews === 0 ? (
         <p className="small muted" style={{ margin: 0 }}>
-          No review in this period.
+          {t("reviews.none")}
         </p>
       ) : (
         <div className="stack">
           <dl className="analytics-facts small">
-            <dt>Reviewers</dt>
+            <dt>{t("reviews.reviewers")}</dt>
             <dd>
-              <span className="mono">{c.reviewers}</span> · {plural(c.reviews, "review")}
+              <span className="mono">{c.reviewers}</span> · {t("reviews.count", { count: c.reviews })}
             </dd>
             {c.review_bus_factor != null && (
               <>
-                <dt title="The fewest reviewers who did half of the reviews">Half of the reviews by</dt>
-                <dd>{plural(c.review_bus_factor, "person", "people")}</dd>
+                <dt title={t("reviews.half_hint")}>{t("reviews.half")}</dt>
+                <dd>{t("people.persons", { count: c.review_bus_factor })}</dd>
               </>
             )}
           </dl>
           <Distribution
-            label="Reviewers with the most reviews"
+            label={t("reviews.most_label")}
             rows={c.top_reviewers.slice(0, 10).map((r) => ({ key: r.username, label: <Link to={`/${r.username}`}>{r.name || r.username}</Link>, value: r.reviews }))}
           />
         </div>
@@ -134,13 +136,13 @@ function Reviews({ c }: { c?: S["Contributors"] }) {
   );
 }
 
-function ages(a: S["OpenAge"]) {
+function ages(t: TFunction<"analytics">, a: S["OpenAge"]) {
   return [
-    { label: "Under a week", value: a.week },
-    { label: "1–4 weeks", value: a.month },
-    { label: "1–3 months", value: a.quarter },
-    { label: "3–12 months", value: a.year },
-    { label: "Over a year", value: a.older },
+    { label: t("ages.week"), value: a.week },
+    { label: t("ages.month"), value: a.month },
+    { label: t("ages.quarter"), value: a.quarter },
+    { label: t("ages.year"), value: a.year },
+    { label: t("ages.older"), value: a.older },
   ];
 }
 
@@ -149,17 +151,11 @@ export type AnalyticsTab = "health" | "ci" | "coverage" | "projects";
 /** Whose analytics: a project's (with its context) or a group's (its projects and its subgroups'). */
 export type Scope = { api: string; web: string; ctx?: Ctx };
 
-const SUBS: Record<AnalyticsTab, string> = {
-  health: "How fast this project answers, reviews and merges, and how often it releases.",
-  ci: "How long pipelines take and how often they pass, which jobs fail or are slow, how long jobs wait for a runner.",
-  coverage: "How much of the code the tests run, on the default branch and at each tag.",
-  projects: "The group's projects side by side: merges, open work, pipelines, coverage.",
-};
-
 /** A project's analytics: its health, its CI, its coverage, over a period kept in the address. */
 export function Analytics({ scope, tab }: { scope: Scope; tab: AnalyticsTab }) {
+  const { t } = useTranslation("analytics");
   const [params, setParams] = useSearchParams();
-  const days: Period = PERIODS.some((p) => p.value === params.get("days")) ? (params.get("days") as Period) : "90";
+  const days: Period = PERIODS.find((p) => p === params.get("days")) ?? "90";
   const setDays = (d: Period) =>
     setParams(
       (p) => {
@@ -172,14 +168,14 @@ export function Analytics({ scope, tab }: { scope: Scope; tab: AnalyticsTab }) {
   const keep = days === "90" ? "" : `?days=${days}`;
   return (
     <div className="stack" style={{ gap: 20 }}>
-      <ListHead title="Analytics" sub={!scope.ctx && tab === "health" ? "How fast the group's projects answer, review and merge, and how often they release." : SUBS[tab]}>
-        <Segmented label="Period" value={days} onChange={setDays} options={[...PERIODS]} />
+      <ListHead title={t("title")} sub={t(!scope.ctx && tab === "health" ? "sub.group_health" : `sub.${tab}`)}>
+        <Segmented label={t("period.label")} value={days} onChange={setDays} options={PERIODS.map((value) => ({ value, label: t(`period.${value}`) }))} />
       </ListHead>
       <Tabs
         items={[
-          { to: `${scope.web}/-/analytics${keep}`, label: "Health", end: true },
-          { to: `${scope.web}/-/analytics/ci${keep}`, label: "CI" },
-          scope.ctx ? { to: `${scope.web}/-/analytics/coverage${keep}`, label: "Coverage" } : { to: `${scope.web}/-/analytics/projects${keep}`, label: "Projects" },
+          { to: `${scope.web}/-/analytics${keep}`, label: t("tabs.health"), end: true },
+          { to: `${scope.web}/-/analytics/ci${keep}`, label: t("tabs.ci") },
+          scope.ctx ? { to: `${scope.web}/-/analytics/coverage${keep}`, label: t("tabs.coverage") } : { to: `${scope.web}/-/analytics/projects${keep}`, label: t("tabs.projects") },
         ]}
       />
       {tab === "health" && <HealthTab scope={scope} days={days} />}
@@ -191,6 +187,7 @@ export function Analytics({ scope, tab }: { scope: Scope; tab: AnalyticsTab }) {
 }
 
 function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
+  const { t } = useTranslation("analytics");
   const q = useQuery({
     queryKey: ["analytics", scope.api, "health", days],
     queryFn: () => api.get<S["ProjectHealth"]>(`${scope.api}/analytics/health?days=${days}`),
@@ -220,28 +217,30 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
           return (
             <>
               <div className="stat-grid analytics-stats">
-                <TimingStat label="First response to an issue" t={i.first_response} of="issue" extra={i.waiting ? `${i.waiting} waiting` : undefined} />
-                <TimingStat label="First review of a merge request" t={m.first_review} of="merge request" extra={m.waiting_review ? `${m.waiting_review} waiting` : undefined} />
-                <TimingStat label="Time to merge" t={m.time_to_merge} of="merge request" />
+                <TimingStat label={t("timing.first_response")} time={i.first_response} of="issue" waiting={i.waiting} />
+                <TimingStat label={t("timing.first_review")} time={m.first_review} of="mr" waiting={m.waiting_review} />
+                <TimingStat label={t("timing.to_merge")} time={m.time_to_merge} of="mr" />
                 <Stat
-                  label="Releases"
+                  label={t("releases.title")}
                   value={r.count}
                   hint={
-                    r.latest ? `${r.interval_p50 != null ? `one every ${span(r.interval_p50)} · ` : ""}latest ${r.latest.tag_name}, ${timeAgo(r.latest.released_at)}` : "none yet"
+                    r.latest
+                      ? `${r.interval_p50 != null ? `${t("releases.every", { span: span(r.interval_p50) })} · ` : ""}${t("releases.latest", { tag: r.latest.tag_name, when: ago(r.latest.released_at) })}`
+                      : t("releases.none")
                   }
                   to={scope.ctx ? `${scope.web}/-/releases` : undefined}
                 />
               </div>
 
               <div className="analytics-grid">
-                <Card title="Merge requests">
+                <Card title={t("mrs.title")}>
                   <ColumnChart
-                    title="Per week"
+                    title={t("per_week")}
                     per="week"
-                    sub={`${m.opened} opened · ${m.merged} merged · ${m.closed} closed`}
+                    sub={t("mrs.sub", { opened: m.opened, merged: m.merged, closed: m.closed })}
                     series={[
-                      { label: "Opened", tone: "ok" },
-                      { label: "Merged", tone: "merged" },
+                      { label: t("mrs.opened"), tone: "ok" },
+                      { label: t("mrs.merged"), tone: "merged" },
                     ]}
                     points={weeks.map((w) => ({
                       label: w.label,
@@ -249,14 +248,14 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                     }))}
                   />
                 </Card>
-                <Card title="Issues">
+                <Card title={t("issues.title")}>
                   <ColumnChart
-                    title="Per week"
+                    title={t("per_week")}
                     per="week"
-                    sub={`${i.opened} opened · ${i.closed} closed`}
+                    sub={t("issues.sub", { opened: i.opened, closed: i.closed })}
                     series={[
-                      { label: "Opened", tone: "ok" },
-                      { label: "Closed", tone: "neutral" },
+                      { label: t("issues.opened"), tone: "ok" },
+                      { label: t("issues.closed"), tone: "neutral" },
                     ]}
                     points={weeks.map((w) => ({
                       label: w.label,
@@ -264,13 +263,13 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                     }))}
                   />
                 </Card>
-                <Card title="Time to merge">
+                <Card title={t("timing.to_merge")}>
                   <LineChart
-                    title="Median per week"
+                    title={t("mrs.median")}
                     per="week"
                     // the tile's measure, by its name: one wait for a review, not two
-                    sub={m.first_review.count > 0 ? `first review of a merge request: ${span(m.first_review.p50)}` : undefined}
-                    series={[{ label: "Time to merge", tone: "merged" }]}
+                    sub={m.first_review.count > 0 ? t("mrs.first_review", { span: span(m.first_review.p50) }) : undefined}
+                    series={[{ label: t("timing.to_merge"), tone: "merged" }]}
                     points={weeks.map((w) => ({
                       label: w.label,
                       values: [w.merge_p50 ?? null],
@@ -278,23 +277,23 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                     format={span}
                   />
                 </Card>
-                <Card title="Open for">
+                <Card title={t("open_for")}>
                   <div className="analytics-pair">
-                    <Distribution title="Issues" label="Open issues by age" rows={ages(i.open_age)} />
-                    <Distribution title="Merge requests" label="Open merge requests by age" rows={ages(m.open_age)} />
+                    <Distribution title={t("issues.title")} label={t("issues.by_age")} rows={ages(t, i.open_age)} />
+                    <Distribution title={t("mrs.title")} label={t("mrs.by_age")} rows={ages(t, m.open_age)} />
                   </div>
                 </Card>
                 <Contributors scope={scope} c={cq.data} />
                 <Reviews c={cq.data} />
-                <Card title="Releases">
+                <Card title={t("releases.title")}>
                   <div className="stack">
                     {r.releases.length === 0 ? (
                       <p className="small muted" style={{ margin: 0 }}>
-                        {r.latest ? `None in this period: the latest is ${r.latest.tag_name}, ${timeAgo(r.latest.released_at)}.` : "No release yet."}
+                        {r.latest ? t("releases.none_period", { tag: r.latest.tag_name, when: ago(r.latest.released_at) }) : t("releases.none_yet")}
                       </p>
                     ) : (
                       <Timeline
-                        label="Releases"
+                        label={t("releases.title")}
                         from={new Date(h.since)}
                         to={new Date()}
                         marks={r.releases.map((x) => ({
@@ -306,15 +305,27 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                     )}
                     {cq.data && cq.data.merge_to_release.count > 0 && (
                       <dl className="analytics-facts small">
-                        <dt>From merge to release</dt>
+                        <dt>{t("releases.from_merge")}</dt>
                         <dd>
-                          <span className="mono">{span(cq.data.merge_to_release.p50)}</span> median of {plural(cq.data.merge_to_release.count, "merge request")}
+                          <Trans
+                            t={t}
+                            i18nKey="releases.mrs"
+                            count={cq.data.merge_to_release.count}
+                            values={{ span: span(cq.data.merge_to_release.p50) }}
+                            components={{ n: <span className="mono" /> }}
+                          />
                         </dd>
                         {cq.data.fix_to_release.count > 0 && (
                           <>
-                            <dt>For fixes</dt>
+                            <dt>{t("releases.for_fixes")}</dt>
                             <dd>
-                              <span className="mono">{span(cq.data.fix_to_release.p50)}</span> median of {plural(cq.data.fix_to_release.count, "fix", "fixes")}
+                              <Trans
+                                t={t}
+                                i18nKey="releases.fixes"
+                                count={cq.data.fix_to_release.count}
+                                values={{ span: span(cq.data.fix_to_release.p50) }}
+                                components={{ n: <span className="mono" /> }}
+                              />
                             </dd>
                           </>
                         )}
@@ -324,8 +335,7 @@ function HealthTab({ scope, days }: { scope: Scope; days: Period }) {
                 </Card>
               </div>
               <p className="small faint" style={{ margin: 0 }}>
-                A response is a comment by someone other than the author, or their closing it; a review is an approval, changes asked for, a comment on a line of the diff, or a
-                merge by someone else. Confidential issues, internal comments and what bots write are not counted.
+                {t("foot")}
               </p>
             </>
           );

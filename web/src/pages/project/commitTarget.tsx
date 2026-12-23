@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Trans, useTranslation } from "react-i18next";
 import { GitBranch } from "lucide-react";
 import { api, ApiError, qs, type S } from "../../api/client";
 import { useSession } from "../../session";
@@ -93,27 +94,28 @@ export function CommitTarget({
   setNewBranch: (name: string) => void;
   blocked?: string;
 }) {
+  const { t } = useTranslation("code");
   const isBranch = !!branch.data;
   const closed = !isBranch || !!blocked;
   return (
     <fieldset className="commit-target">
-      <legend className="small muted">Where to commit</legend>
+      <legend className="small muted">{t("target.title")}</legend>
       <label className={`check ${closed ? "disabled" : ""}`}>
         <input type="radio" name="target" checked={target === "here"} disabled={closed} onChange={() => setTarget("here")} />
         <span>
-          Commit directly to <code>{gitRef}</code>
-          {!isBranch && branch.isSuccess && <span className="muted"> (not a branch)</span>}
+          <Trans t={t} i18nKey="target.here" values={{ ref: gitRef }} components={{ code: <code /> }} />
+          {!isBranch && branch.isSuccess && <span className="muted"> {t("target.not_branch")}</span>}
           {isBranch && blocked && <span className="muted"> ({blocked})</span>}
-          {branch.data?.protected && <span className="muted"> (protected)</span>}
+          {branch.data?.protected && <span className="muted"> {t("target.protected")}</span>}
         </span>
       </label>
       <label className="check">
         <input type="radio" name="target" checked={target === "new"} onChange={() => setTarget("new")} />
         <span>
-          <GitBranch size={13} /> Commit to a new branch and open a merge request
+          <GitBranch size={13} /> {t("target.new")}
         </span>
       </label>
-      {target === "new" && <input aria-label="New branch name" value={newBranch} onChange={(e) => setNewBranch(e.target.value)} {...AS_TYPED} />}
+      {target === "new" && <input aria-label={t("target.new_name")} value={newBranch} onChange={(e) => setNewBranch(e.target.value)} {...AS_TYPED} />}
     </fieldset>
   );
 }

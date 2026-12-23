@@ -1,9 +1,8 @@
 # Translating Forgust
 
-The web app is written in English and translated into French. It is under way: the
-sign-in pages, the menus and Home are translated, the other pages are still in English
-only. The language is chosen from the avatar's menu, or from the button at the top of the
-sign-in page.
+The web app is written in English and translated into French; the messages the server
+writes (errors, emails) are in English only. The language is chosen from the avatar's menu,
+or from the button at the top of the sign-in page.
 
 ## Translate
 
@@ -42,18 +41,16 @@ Each file of `web/src/locales/en/` is a namespace in the app and a document in A
   shown with `<Trans>`.
 - A string that counts has every plural form one of our languages needs, in English
   too (`files_one`, `files_many`, `files_other`), as Accent only knows the keys English has.
-- The catalogs every page needs (`common`, `nav`, `shell`, `home`, `auth`) are in the main bundle.
+- The catalogs every page needs (`common`, `nav`, `shell`, `home`, `auth`, `blocks`,
+  `dashboard`, `search`) are in the main bundle.
   A page's own load with its code: `chunk(withWords(["issues"], () => import("./Issues")))`, its
   file named in `PageWords` (`web/src/i18n.ts`). A component several pages share has its words in
-  `common`, and is translated with the first of them.
+  `common`. `npm run locales` says which catalog a page reads and does not load.
 - `npm run locales`, in `web/`, checks every catalog and counts what is left. A string not
   translated shows in English.
-- `npm run words` fails on words written in the code. A new file has its words in the
-  catalogs from the start, in English at least. The files from before, still to translate,
-  are in `web/scripts/words-left.txt`: take a file's line out with its last word, and add
-  none. `npm run words -- --list pages/project` lists what is left there. Text nobody sees
+- `npm run words` fails on words written in the code. Text nobody sees
   that it takes for words: end the line with `// not words: a query` (what it is).
-- A page once translated is added to `web/e2e/words.spec.ts`, which reads it in a test
+- A new page is added to `web/e2e/words.spec.ts`, which reads it in a test
   language (`en-XA`: every string in accents, so plain letters are words left out; to see
   it, `localStorage["forgust.language"] = '"en-XA"'`, then reload).
 

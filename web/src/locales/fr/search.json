@@ -1,0 +1,217 @@
+{
+  "shortcuts": {
+    "title": "Raccourcis clavier",
+    "close": "Fermer",
+    "key": {
+      "Enter": "Entrée",
+      "Shift": "Maj",
+      "click": "clic"
+    },
+    "what": {
+      "search": "Rechercher ou aller à",
+      "find": "Trouver un fichier ou chercher dans le code de ce projet",
+      "find_ide": "Trouver un fichier, même depuis l’éditeur",
+      "help": "Afficher ou masquer les raccourcis clavier",
+      "files": "Descendre / monter dans les fichiers",
+      "open_entry": "Ouvrir l’élément sélectionné",
+      "folder": "Déplier / replier le dossier sélectionné, sur place",
+      "file": "Fichier suivant / précédent",
+      "thread": "Discussion non résolue suivante / précédente",
+      "line": "Déplacer le curseur de ligne (Maj : sélectionner des lignes)",
+      "comment": "Commenter les lignes sélectionnées",
+      "range": "Sélectionner une plage de lignes (ou glisser sur les numéros)",
+      "defined": "Où un nom est défini, et ses références",
+      "definition": "Aller à la définition d’un nom",
+      "definitions": "Parcourir les définitions (Entrée : y aller, r : références)",
+      "back": "Revenir où vous étiez (le retour du navigateur)",
+      "send": "Envoyer ou enregistrer ce que vous écrivez"
+    },
+    "where": {
+      "everywhere": "Partout",
+      "signed_in": "Avec un compte",
+      "project": "Projet",
+      "ide": "IDE web",
+      "repository": "Dépôt",
+      "diffs": "Diffs",
+      "merge_request": "Merge request",
+      "changes": "Modifications d’une merge request",
+      "file": "Vue d’un fichier, modifications",
+      "definitions": "Définitions",
+      "after_definition": "Après être allé à une définition",
+      "writing": "Commentaires, descriptions"
+    }
+  },
+  "palette": {
+    "placeholder": {
+      "ide": "Trouver un fichier dans {{project}}…",
+      "files_short": "Trouver un fichier, ou chercher dans le code…",
+      "files": "Trouver un fichier dans {{project}}, ou chercher dans son code…",
+      "short": "Rechercher ou aller à…",
+      "project": "Rechercher des fichiers, pages, projets, tickets et merge requests…",
+      "all": "Rechercher des pages, projets, groupes, tickets et merge requests…"
+    },
+    "section": {
+      "files": "Fichiers",
+      "search_code": "Chercher dans le code",
+      "recent": "Projets récents",
+      "projects": "Projets",
+      "groups": "Groupes",
+      "jump": "Aller à",
+      "pages": "Pages",
+      "issues": "Tickets",
+      "merge_requests": "Merge requests"
+    },
+    "issue": "Ticket #{{iid}}",
+    "merge_request": "Merge request !{{iid}}",
+    "code_in_folder": "Chercher « {{term}} » dans le code de {{folder}}/",
+    "code_in_folder_on": "Chercher « {{term}} » dans le code de {{folder}}/ sur {{branch}}",
+    "code_in_project": "Chercher « {{term}} » dans le code de {{project}}",
+    "code_in_project_on": "Chercher « {{term}} » dans le code de {{project}} sur {{branch}}",
+    "code_all": "Chercher « {{term}} » dans tout le code",
+    "everything": "Chercher « {{term}} » partout",
+    "more_one": "{{count}} de plus",
+    "more_many": "{{count}} de plus",
+    "more_other": "{{count}} de plus",
+    "more_narrow_one": "{{count}} de plus — continuez à taper pour affiner",
+    "more_narrow_many": "{{count}} de plus — continuez à taper pour affiner",
+    "more_narrow_other": "{{count}} de plus — continuez à taper pour affiner",
+    "more_finder_one": "{{count}} de plus — touche t pour la recherche de fichiers",
+    "more_finder_many": "{{count}} de plus — touche t pour la recherche de fichiers",
+    "more_finder_other": "{{count}} de plus — touche t pour la recherche de fichiers",
+    "none": "Aucun résultat",
+    "truncated_one": "Seul le premier fichier ({{count}}) peut être recherché.",
+    "truncated_many": "Seuls les {{count}} premiers fichiers peuvent être recherchés.",
+    "truncated_other": "Seuls les {{count}} premiers fichiers peuvent être recherchés.",
+    "foot": {
+      "move": "<keys/> se déplacer",
+      "section": "<keys/> section",
+      "open": "<keys/> ouvrir",
+      "all": "<keys/> chercher partout",
+      "folder": "<keys/> chercher dans ce dossier",
+      "here": "<keys/> chercher dans le code du projet",
+      "code": "<keys/> chercher dans le code"
+    }
+  },
+  "page": {
+    "title": "Recherche",
+    "field": "Rechercher…",
+    "empty": "Cherchez dans les titres des tickets, merge requests et projets que vous pouvez voir, et dans le code de leurs branches par défaut.",
+    "what": "Type de résultat",
+    "state": "État",
+    "about": {
+      "issues": {
+        "all": "Tickets avec « {{term}} » dans le titre",
+        "opened": "Tickets ouverts avec « {{term}} » dans le titre",
+        "closed": "Tickets fermés avec « {{term}} » dans le titre"
+      },
+      "merge_requests": {
+        "all": "Merge requests avec « {{term}} » dans le titre",
+        "opened": "Merge requests ouvertes avec « {{term}} » dans le titre",
+        "merged": "Merge requests fusionnées avec « {{term}} » dans le titre",
+        "closed": "Merge requests fermées avec « {{term}} » dans le titre"
+      },
+      "projects": "Projets avec « {{term}} » dans le nom ou le chemin"
+    },
+    "none": {
+      "issues": {
+        "all": "Aucun ticket ne correspond à « {{term}} ».",
+        "opened": "Aucun ticket ouvert ne correspond à « {{term}} ».",
+        "closed": "Aucun ticket fermé ne correspond à « {{term}} »."
+      },
+      "merge_requests": {
+        "all": "Aucune merge request ne correspond à « {{term}} ».",
+        "opened": "Aucune merge request ouverte ne correspond à « {{term}} ».",
+        "merged": "Aucune merge request fusionnée ne correspond à « {{term}} ».",
+        "closed": "Aucune merge request fermée ne correspond à « {{term}} »."
+      },
+      "projects": "Aucun projet ne correspond à « {{term}} »."
+    },
+    "nothing": "Aucun titre ne contient « {{term}} ». <a>Cherchez plutôt dans le code</a>.",
+    "by": "par {{name}}",
+    "filter": {
+      "issues": {
+        "all": "Tous",
+        "opened": "Ouverts",
+        "closed": "Fermés"
+      },
+      "merge_requests": {
+        "all": "Toutes",
+        "opened": "Ouvertes",
+        "merged": "Fusionnées",
+        "closed": "Fermées"
+      }
+    },
+    "is": {
+      "issues": {
+        "opened": "ouvert",
+        "closed": "fermé"
+      },
+      "merge_requests": {
+        "opened": "ouverte",
+        "merged": "fusionnée",
+        "closed": "fermée"
+      }
+    }
+  },
+  "code": {
+    "lines_one": "{{count}} ligne correspondante",
+    "lines_many": "{{count}} de lignes correspondantes",
+    "lines_other": "{{count}} lignes correspondantes",
+    "lines_shown_one": "{{shown}} sur {{count}} ligne correspondante",
+    "lines_shown_many": "{{shown}} sur {{count}} de lignes correspondantes",
+    "lines_shown_other": "{{shown}} sur {{count}} lignes correspondantes",
+    "case": "Respecter la casse",
+    "case_hint": "Distinguer majuscules et minuscules",
+    "regex": "Expression régulière",
+    "regex_hint": "Le texte cherché est une expression régulière",
+    "path": "Le chemin contient…",
+    "file": "Nom du fichier",
+    "language": "Langage",
+    "any_language": "Tous les langages",
+    "in": "dans {{place}}",
+    "everywhere": "Chercher partout",
+    "not_indexed_one": "{{count}} projet n’est pas encore indexé : son code sera trouvé une fois l’index à jour.",
+    "not_indexed_many": "{{count}} de projets ne sont pas encore indexés : leur code sera trouvé une fois l’index à jour.",
+    "not_indexed_other": "{{count}} projets ne sont pas encore indexés : leur code sera trouvé une fois l’index à jour.",
+    "none": "Aucun code ne correspond à « {{term}} ». La recherche porte sur la branche par défaut de chaque projet.",
+    "none_so_far": "Aucun code ne correspond à « {{term}} » dans les fichiers parcourus jusqu’ici. La recherche porte sur la branche par défaut de chaque projet.",
+    "partial": "La recherche s’est arrêtée avant la fin : trop de fichiers à lire. Un texte plus long ou un filtre trouvera le reste.",
+    "more": "Plus de résultats"
+  },
+  "card": {
+    "unavailable": "Non disponible.",
+    "pipeline": "Pipeline #{{iid}} de {{project}}",
+    "job": "Job #{{iid}} de {{project}}",
+    "in_pipeline": "pipeline #{{iid}}",
+    "pipeline_status": "pipeline #{{iid}} : {{status}}",
+    "someone": "quelqu’un",
+    "started_one": "{{source}} par {{who}} {{when}} · {{count}} job<time> · <icon/> <lasted/></time>",
+    "started_many": "{{source}} par {{who}} {{when}} · {{count}} de jobs<time> · <icon/> <lasted/></time>",
+    "started_other": "{{source}} par {{who}} {{when}} · {{count}} jobs<time> · <icon/> <lasted/></time>",
+    "running": "en cours depuis <lasted/>",
+    "ran": "a duré <lasted/>",
+    "created": "créé {{when}}",
+    "on_runner": "sur {{runner}}",
+    "mr_opened": "ouverte par {{who}} {{when}}",
+    "issue_opened": "ouvert par {{who}} {{when}}",
+    "files_one": "{{count}} fichier, +{{added}} −{{removed}}",
+    "files_many": "{{count}} de fichiers, +{{added}} −{{removed}}",
+    "files_other": "{{count}} fichiers, +{{added}} −{{removed}}",
+    "approvals_one": "{{count}} approbation",
+    "approvals_many": "{{count}} d’approbations",
+    "approvals_other": "{{count}} approbations",
+    "comments_one": "{{count}} commentaire",
+    "comments_many": "{{count}} de commentaires",
+    "comments_other": "{{count}} commentaires",
+    "assigned": "assigné à {{people}}",
+    "signature": "Signature {{type}}",
+    "key_of": "Clé de @{{name}}",
+    "member_since": "Membre depuis {{when}}",
+    "commit": "Commit",
+    "authored": "écrit par {{who}} {{when}}",
+    "merge_commit": "commit de fusion",
+    "branch_gone": "N’existe plus (supprimée ou fusionnée).",
+    "branch": "Branche<default> · par défaut</default><protected> · <icon/> protégée</protected>",
+    "committed": "commité par {{who}} {{when}}"
+  }
+}

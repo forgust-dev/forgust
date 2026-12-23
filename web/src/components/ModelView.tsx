@@ -2,6 +2,7 @@
 // turned with the pointer and zoomed with the wheel or a pinch. Loaded on its own (`chunk`): never
 // in the main bundle.
 import { useEffect, useRef, useState } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Box } from "lucide-react";
 import {
   AmbientLight,
@@ -44,8 +45,9 @@ const EDGE_ANGLE = 30;
  * hidden (kept per browser).
  */
 export function ModelView({ data, url, root, format, name }: { data: ArrayBuffer; url: string; root: string; format: S["ModelFormat"]; name: string }) {
+  const { t } = useTranslation("code");
   const box = useRef<HTMLDivElement>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<"no_webgl" | "unreadable" | null>(null);
   const [edges, setEdges] = usePref("model.edges", true);
   // the toggle, as the scene reads it at each drawing, and how to draw again from here
   const edgesShown = useRef(edges);
@@ -57,12 +59,11 @@ export function ModelView({ data, url, root, format, name }: { data: ArrayBuffer
     try {
       renderer = new WebGLRenderer({ antialias: true, alpha: true });
     } catch {
-      setFailed("This browser cannot draw 3D (WebGL is off or not supported).");
+      setFailed("no_webgl");
       return;
     }
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.domElement.setAttribute("role", "img");
-    renderer.domElement.setAttribute("aria-label", `3D view of ${name}`);
     el.append(renderer.domElement);
     const scene = new Scene();
     const camera = new PerspectiveCamera(40, 1, 0.1, 1000);
@@ -121,7 +122,7 @@ export function ModelView({ data, url, root, format, name }: { data: ArrayBuffer
         frame(m, camera, controls);
         resize();
       },
-      () => alive && setFailed("This model could not be read: the file may be damaged, or use what the viewer does not support (compressed meshes, for one)."),
+      () => alive && setFailed("unreadable"),
     );
     return () => {
       alive = false;
@@ -142,10 +143,14 @@ export function ModelView({ data, url, root, format, name }: { data: ArrayBuffer
   useEffect(() => {
     redraw.current?.();
   }, [edges]);
+  // what the canvas is, on the one just made above, and again as the language changes
+  useEffect(() => {
+    box.current?.querySelector("canvas")?.setAttribute("aria-label", t("model.label", { name }));
+  }, [data, url, root, format, name, t]);
   if (failed)
     return (
       <Empty>
-        {failed} <a href={url}>Download</a>.
+        <Trans t={t} i18nKey={`model.${failed}`} components={{ a: <a href={url} /> }} />
       </Empty>
     );
   return (
@@ -154,10 +159,10 @@ export function ModelView({ data, url, root, format, name }: { data: ArrayBuffer
       <div className="row model-foot">
         <p className="small muted">
           {/* by what there is to point with: a mouse or a finger */}
-          <span className="model-hint-mouse">Drag to turn, scroll to zoom, right-drag to move.</span>
-          <span className="model-hint-touch">Drag to turn, pinch to zoom, drag with two fingers to move.</span>
+          <span className="model-hint-mouse">{t("model.hint_mouse")}</span>
+          <span className="model-hint-touch">{t("model.hint_touch")}</span>
         </p>
-        <button type="button" className={`icon-btn ${edges ? "on" : ""}`} onClick={() => setEdges(!edges)} aria-pressed={edges} title="Show the edges" aria-label="Show the edges">
+        <button type="button" className={`icon-btn ${edges ? "on" : ""}`} onClick={() => setEdges(!edges)} aria-pressed={edges} title={t("model.edges")} aria-label={t("model.edges")}>
           <Box size={16} />
         </button>
       </div>

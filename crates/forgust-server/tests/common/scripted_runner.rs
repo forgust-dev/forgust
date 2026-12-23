@@ -177,7 +177,10 @@ impl Executor for Scripted {
 
     fn run(&self, job: Job, log: Log, mut cancel: Cancel) -> std::pin::Pin<Box<dyn std::future::Future<Output = JobResult> + Send>> {
         let (done, outcome) = oneshot::channel();
-        GIVEN.lock().unwrap().insert((self.base.clone(), job.id.0));
+        let key = (self.base.clone(), job.id.0);
+        // an earlier test's server may have had this port, and a job of the same id
+        RECORDED.lock().unwrap().remove(&key);
+        GIVEN.lock().unwrap().insert(key);
         let sent = self.jobs.send(RunningJob { job, log, base: self.base.clone(), done });
         Box::pin(async move {
             if sent.is_err() {

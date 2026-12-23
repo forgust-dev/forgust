@@ -1,8 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
-import { api, listAnd, qs, refLink, timeAgo, timeUntil, type S } from "../../../api/client";
+import { api, qs, refLink, type S } from "../../../api/client";
+import { ago, listed, moment, until } from "../../../words";
 import { useSession } from "../../../session";
 import { Empty, ErrorBox, Field, FieldGroup, Q, ListHead, StateBadge } from "../../../components/ui";
 import { Select } from "../../../components/controls";
@@ -11,12 +14,16 @@ import { useConfirm } from "../../../shell/dialog";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import type { Ctx } from "../Project";
 import { VariableRows } from "./Pipelines";
-import { StatusIcon, statusLabel } from "./Status";
+import { StatusIcon, statusWord } from "./Status";
 import { useBranches } from "../Code";
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "ci");
+
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 const pad = (n: number) => String(n).padStart(2, "0");
-const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
+/** A day of the month: "1st", "2nd"; "1er", "2". */
+const ordinal = (n: number) => say(`nth.${n === 1 ? "first" : n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`, { n });
 
 /** A cron line in words ("Every weekday at 03:00"), for the usual ones; null for the rest. */
 export function cadence(cron: string): string | null {
@@ -27,19 +34,19 @@ export function cadence(cron: string): string | null {
   const m = num(mi);
   const h = num(ho);
   const anyDay = dom === "*" && dow === "*";
-  if (anyDay && ho === "*" && /^\*\/\d+$/.test(mi)) return `Every ${mi.slice(2)} minutes`;
-  if (anyDay && ho === "*" && m != null) return m === 0 ? "Every hour" : `Every hour at :${pad(m)}`;
-  if (anyDay && m != null && /^\*\/\d+$/.test(ho)) return `Every ${ho.slice(2)} hours${m ? ` at :${pad(m)}` : ""}`;
+  if (anyDay && ho === "*" && /^\*\/\d+$/.test(mi)) return say("cadence.minutes", { n: mi.slice(2) });
+  if (anyDay && ho === "*" && m != null) return m === 0 ? say("cadence.hour") : say("cadence.hour_at", { minute: pad(m) });
+  if (anyDay && m != null && /^\*\/\d+$/.test(ho)) return m ? say("cadence.hours_at", { n: ho.slice(2), minute: pad(m) }) : say("cadence.hours", { n: ho.slice(2) });
   if (m == null || h == null || h > 23 || m > 59) return null;
-  const at = `at ${pad(h)}:${pad(m)}`;
-  if (anyDay) return `Every day ${at}`;
-  if (dom === "*" && dow === "1-5") return `Every weekday ${at}`;
+  const time = `${pad(h)}:${pad(m)}`;
+  if (anyDay) return say("cadence.day", { time });
+  if (dom === "*" && dow === "1-5") return say("cadence.weekday", { time });
   if (dom === "*" && /^[0-7](,[0-7])*$/.test(dow)) {
     const days = [...new Set(dow.split(",").map((d) => Number(d) % 7))].sort();
-    return days.length === 1 ? `Every ${DAYS[days[0]]} ${at}` : `${listAnd(days.map((d) => `${DAYS[d]}s`))} ${at}`;
+    return days.length === 1 ? say("cadence.week", { day: say(`day.${DAYS[days[0]]}`), time }) : say("cadence.days", { days: listed(days.map((d) => say(`days.${DAYS[d]}`))), time });
   }
   const d = num(dom);
-  if (dow === "*" && d != null && d >= 1 && d <= 31) return `Every month on the ${ordinal(d)} ${at}`;
+  if (dow === "*" && d != null && d >= 1 && d <= 31) return say("cadence.month", { day: ordinal(d), time });
   return null;
 }
 
@@ -47,14 +54,14 @@ export function cadence(cron: string): string | null {
 type Repeat = "hour" | "day" | "weekday" | "week" | "month" | "custom";
 type When = { repeat: Exclude<Repeat, "custom">; minute: number; hour: number; weekday: number; monthday: number };
 
-const REPEATS: { value: Repeat; label: string }[] = [
-  { value: "hour", label: "Every hour" },
-  { value: "day", label: "Every day" },
-  { value: "weekday", label: "Every weekday (Monday to Friday)" },
-  { value: "week", label: "Every week" },
-  { value: "month", label: "Every month" },
-  { value: "custom", label: "Custom (a cron line)" },
-];
+const REPEATS = [
+  { value: "hour", label: "cadence.hour" },
+  { value: "day", label: "when.day" },
+  { value: "weekday", label: "when.weekday" },
+  { value: "week", label: "when.week" },
+  { value: "month", label: "when.month" },
+  { value: "custom", label: "when.custom" },
+] as const satisfies { value: Repeat; label: string }[];
 const DEFAULT_WHEN: When = { repeat: "day", minute: 0, hour: 3, weekday: 1, monthday: 1 };
 
 /** The form's reading of a cron line, or null when the form cannot say it. */
@@ -101,8 +108,9 @@ const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: p
 /** Every 5 minutes, and the one a schedule already has if it falls between. */
 const minutes = (current: number) =>
   [...new Set([...Array.from({ length: 12 }, (_, i) => i * 5), current])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: pad(m) }));
-const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: String(d), label: DAYS[d] }));
-const MONTHDAYS = Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: ordinal(i + 1) }));
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const weekdays = () => [1, 2, 3, 4, 5, 6, 0].map((d) => ({ value: String(d), label: capital(say(`day.${DAYS[d]}`)) }));
+const monthdays = () => Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: ordinal(i + 1) }));
 
 /** How many of a schedule's latest runs its row shows. */
 const RUNS = 10;
@@ -123,6 +131,7 @@ type Form = {
 
 /** When it runs, asked as a sentence: "every weekday, at 03:00"; a cron line only if wanted. */
 function WhenFields({ form, setForm }: { form: Form; setForm: (f: Form) => void }) {
+  const { t } = useTranslation("ci");
   const when = whenOf(form.cron) ?? DEFAULT_WHEN;
   const set = (patch: Partial<When>) => setForm({ ...form, cron: cronOf({ ...when, ...patch }), custom: false });
   const repeat: Repeat = form.custom ? "custom" : when.repeat;
@@ -130,54 +139,52 @@ function WhenFields({ form, setForm }: { form: Form; setForm: (f: Form) => void 
   return (
     <div className="stack" style={{ gap: 8 }}>
       <div className="sched-when">
-        <Field label="Repeat">
+        <Field label={t("when.repeat")}>
           <Select
             value={repeat}
             onChange={(v) => (v === "custom" ? setForm({ ...form, custom: true }) : set({ repeat: v as When["repeat"] }))}
-            options={REPEATS}
+            options={REPEATS.map((r) => ({ value: r.value, label: t(r.label) }))}
           />
         </Field>
         {repeat === "week" && (
-          <Field label="On">
-            <Select value={String(when.weekday)} onChange={(v) => set({ weekday: Number(v) })} options={WEEKDAYS} />
+          <Field label={t("when.on")}>
+            <Select value={String(when.weekday)} onChange={(v) => set({ weekday: Number(v) })} options={weekdays()} />
           </Field>
         )}
         {repeat === "month" && (
-          <Field label="On the">
-            <Select value={String(when.monthday)} onChange={(v) => set({ monthday: Number(v) })} options={MONTHDAYS} />
+          <Field label={t("when.on_the")}>
+            <Select value={String(when.monthday)} onChange={(v) => set({ monthday: Number(v) })} options={monthdays()} />
           </Field>
         )}
         {repeat === "hour" && (
-          <Field label="At minute">
+          <Field label={t("when.at_minute")}>
             <Select value={String(when.minute)} onChange={(v) => set({ minute: Number(v) })} options={minutes(when.minute)} />
           </Field>
         )}
         {repeat !== "hour" && repeat !== "custom" && (
           <>
-            <Field label="Hour">
+            <Field label={t("when.hour")}>
               <Select value={String(when.hour)} onChange={(v) => set({ hour: Number(v) })} options={HOURS} />
             </Field>
-            <Field label="Minute">
+            <Field label={t("when.minute")}>
               <Select value={String(when.minute)} onChange={(v) => set({ minute: Number(v) })} options={minutes(when.minute)} />
             </Field>
           </>
         )}
         {repeat === "custom" && (
-          <Field label="Cron" hint="minute hour day-of-month month day-of-week">
+          <Field label={t("when.cron")} hint={t("when.cron_hint")}>
             <input className="mono" value={form.cron} onChange={(e) => setForm({ ...form, cron: e.target.value })} placeholder="0 3 * * 1-5" />
           </Field>
         )}
-        <Field label="Time zone">
+        <Field label={t("when.zone")}>
           <Select value={form.cron_timezone} onChange={(v) => setForm({ ...form, cron_timezone: v })} options={zones().map((z) => ({ value: z, label: z }))} />
         </Field>
       </div>
       <p className="sched-summary">
         {words ? (
-          <>
-            Runs <strong>{words.charAt(0).toLowerCase() + words.slice(1)}</strong>, {form.cron_timezone} time.
-          </>
+          <Trans t={t} i18nKey="when.runs" values={{ when: words.charAt(0).toLowerCase() + words.slice(1), zone: form.cron_timezone }} components={{ strong: <strong /> }} />
         ) : (
-          <>Runs at the times of the cron line, {form.cron_timezone} time.</>
+          t("when.runs_cron", { zone: form.cron_timezone })
         )}
       </p>
     </div>
@@ -205,31 +212,35 @@ function ScheduleRow({
   onEdit: () => void;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation(["ci", "common"]);
   const words = cadence(s.cron);
   // without a name, it is called by when it runs: the sentence then does not say it twice
-  const name = s.description || words || "Custom schedule";
+  const name = s.description || words || t("schedules.custom_name");
   const said = words != null && !!s.description;
   return (
-    <article className={`sched-row${s.active ? "" : " paused"}${fresh}`} aria-label={`Schedule ${name}`}>
+    <article className={`sched-row${s.active ? "" : " paused"}${fresh}`} aria-label={t("schedules.label", { name })}>
       <div className="sched-main">
         <div className="sched-name-line">
           <h2 className="sched-name ellipsis">{name}</h2>
           {!s.active && (
             <StateBadge tone="neutral" icon={Pause}>
-              Paused
+              {t("schedules.paused")}
             </StateBadge>
           )}
         </div>
-        <p className="sched-sentence" title={`cron: ${s.cron}`}>
+        <p
+          className="sched-sentence"
+          title={`cron: ${s.cron}`} // not words: a cron line
+        >
           {words == null ? (
             <span>
-              Custom: <code>{s.cron}</code>
+              <Trans t={t} i18nKey="schedules.custom" components={{ code: <code>{s.cron}</code> }} />
             </span>
           ) : (
             said && <span>{words}</span>
           )}
-          <span className="faint">{words == null || said ? `(${s.cron_timezone})` : `${s.cron_timezone} time`}</span>
-          <span>on</span>
+          <span className="faint">{words == null || said ? `(${s.cron_timezone})` : t("schedules.zone", { zone: s.cron_timezone })}</span>
+          <span>{t("schedules.on")}</span>
           <Link className="ref-chip small" to={refLink(ctx.web, "tree", s.ref)}>
             <GitBranch size={11} /> {s.ref}
           </Link>
@@ -237,30 +248,30 @@ function ScheduleRow({
         <p className="sched-meta">
           {s.active ? (
             s.next_run_at ? (
-              <span title={new Date(s.next_run_at).toLocaleString()}>Next run {timeUntil(s.next_run_at)}</span>
+              <span title={moment(s.next_run_at)}>{t("schedules.next", { when: until(s.next_run_at) })}</span>
             ) : (
-              <span>Next run not planned yet</span>
+              <span>{t("schedules.not_planned")}</span>
             )
           ) : (
-            <span>Paused: it runs again once resumed</span>
+            <span>{t("schedules.paused_hint")}</span>
           )}
           <span aria-hidden>·</span>
-          <span>runs as {s.owner_username ?? "nobody"}</span>
+          <span>{s.owner_username != null ? t("schedules.runs_as", { name: s.owner_username }) : t("schedules.runs_as_nobody")}</span>
           {s.workflow_file && (
             <>
               <span aria-hidden>·</span>
               <span>
-                from <Link to={refLink(ctx.web, "blob", s.ref, s.workflow_file)}>{s.workflow_file}</Link>
+                <Trans t={t} i18nKey="schedules.from" components={{ a: <Link to={refLink(ctx.web, "blob", s.ref, s.workflow_file)}>{s.workflow_file}</Link> }} />
               </span>
             </>
           )}
           {runs.length > 0 && (
             <>
               <span aria-hidden>·</span>
-              <span>last runs</span>
+              <span>{t("schedules.last_runs")}</span>
               <span className="sched-dots">
                 {runs.map((p) => (
-                  <Link key={p.id} to={`${ctx.web}/-/pipelines/${p.iid}`} className={`st-${p.status}`} title={`#${p.iid} ${statusLabel(p.status).toLowerCase()} · ${timeAgo(p.created_at)}`}>
+                  <Link key={p.id} to={`${ctx.web}/-/pipelines/${p.iid}`} className={`st-${p.status}`} title={`#${p.iid} ${statusWord(p.status).toLowerCase()} · ${ago(p.created_at)}`}>
                     <StatusIcon status={p.status} size={15} />
                   </Link>
                 ))}
@@ -271,18 +282,18 @@ function ScheduleRow({
       </div>
       <div className="sched-actions">
         <button className="btn small" onClick={onPlay}>
-          <Play size={13} /> Run now
+          <Play size={13} /> {t("run_now")}
         </button>
         {/* a workflow file's: changed in that file only */}
         {!s.workflow_file && (
           <>
             <button className="btn small" onClick={onToggle}>
-              {s.active ? <Pause size={13} /> : <RotateCw size={13} />} {s.active ? "Pause" : "Resume"}
+              {s.active ? <Pause size={13} /> : <RotateCw size={13} />} {t(s.active ? "pause" : "resume")}
             </button>
-            <button className="icon-btn" aria-label="Edit schedule" title="Edit" onClick={onEdit}>
+            <button className="icon-btn" aria-label={t("schedules.edit_label")} title={t("common:actions.edit")} onClick={onEdit}>
               <Pencil size={15} />
             </button>
-            <button className="icon-btn" aria-label="Delete schedule" title="Delete" onClick={onRemove}>
+            <button className="icon-btn" aria-label={t("schedules.delete")} title={t("common:actions.delete")} onClick={onRemove}>
               <Trash2 size={15} />
             </button>
           </>
@@ -293,6 +304,7 @@ function ScheduleRow({
 }
 
 export function Schedules({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["ci", "common"]);
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
@@ -320,7 +332,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
       if (form.id) await api.put(`${base}/${form.id}`, body);
       const id = form.id ?? (await api.post<S["ScheduleDto"]>(base, body)).id;
       fresh.mark(id);
-      toast.ok("Schedule saved");
+      toast.ok(t("schedules.saved"));
       close();
       qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
     } catch (err) {
@@ -330,7 +342,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   const play = async (id: number) => {
     try {
       const r = await api.post<{ pipeline_iid?: number }>(`${base}/${id}/play`);
-      toast.ok(r.pipeline_iid ? `Started pipeline #${r.pipeline_iid}` : "Nothing to run for this ref");
+      toast.ok(r.pipeline_iid ? t("schedules.started", { iid: r.pipeline_iid }) : t("schedules.nothing"));
       qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
     } catch (e) {
       toast.error(e);
@@ -342,15 +354,15 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
     if (
       theirs &&
       !(await confirm({
-        title: `${s.active ? "Pause" : "Resume"} ${s.description || "this schedule"}?`,
-        body: `It runs as ${s.owner_username} today. Saving it makes it yours: once it runs, it runs as you.`,
-        action: s.active ? "Pause schedule" : "Resume schedule",
+        title: s.description ? t(s.active ? "schedules.pause_named" : "schedules.resume_named", { name: s.description }) : t(s.active ? "schedules.pause_this" : "schedules.resume_this"),
+        body: t("schedules.takes_over", { name: s.owner_username }),
+        action: t(s.active ? "schedules.pause" : "schedules.resume"),
       }))
     )
       return;
     try {
       await api.put(`${base}/${s.id}`, { description: s.description, ref: s.ref, cron: s.cron, cron_timezone: s.cron_timezone, active: !s.active, variables: s.variables });
-      toast.ok(s.active ? "Schedule paused" : "Schedule resumed");
+      toast.ok(t(s.active ? "schedules.was_paused" : "schedules.was_resumed"));
       qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
     } catch (e) {
       toast.error(e);
@@ -368,8 +380,8 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   const runsOf = (s: S["ScheduleDto"]) => [...(recent[ids.indexOf(s.id)]?.data ?? [])].reverse();
   const remove = async (id: number) => {
     const name = q.data?.find((s) => s.id === id)?.description;
-    const title = name ? `Delete the schedule “${name}”?` : "Delete the schedule?";
-    if (!(await confirm({ title, body: "Its pipelines stop being started; those it started stay.", action: "Delete schedule", danger: true }))) return;
+    const title = name ? t("schedules.delete_named", { name }) : t("schedules.delete_this");
+    if (!(await confirm({ title, body: t("schedules.delete_body"), action: t("schedules.delete"), danger: true }))) return;
     try {
       await api.del(`${base}/${id}`);
       qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
@@ -393,39 +405,39 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
 
   return (
     <div className="stack list-page">
-      <ListHead title="Pipeline schedules" sub="Pipelines that run on their own, at the times you set.">
+      <ListHead title={t("schedules.title")} sub={t("schedules.sub")}>
         <button
           className="btn primary"
           onClick={() => setForm({ description: "", ref: ctx.p.default_branch ?? "main", cron: cronOf(DEFAULT_WHEN), cron_timezone: tz, active: true, variables: [], custom: false })}
         >
-          <Plus size={14} /> Add a schedule
+          <Plus size={14} /> {t("schedules.add")}
         </button>
       </ListHead>
-      <FormDialog open={form != null} onClose={close} title={form?.id ? "Edit the schedule" : "Add a schedule"}>
+      <FormDialog open={form != null} onClose={close} title={t(form?.id ? "schedules.edit" : "schedules.add")}>
         {form && (
         <form className="stack" onSubmit={save}>
           <ErrorBox error={error} />
-          <Field label="Name" hint="Optional: without one, the schedule is called by when it runs">
-            <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Nightly build" />
+          <Field label={t("name")} hint={t("schedules.name_hint")}>
+            <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder={t("schedules.name_example")} />
           </Field>
           <WhenFields form={form} setForm={setForm} />
-          <Field label="Branch">
+          <Field label={t("schedules.branch")}>
             <Select value={form.ref} onChange={(v) => setForm({ ...form, ref: v })} options={(branches.data ?? []).map((b) => ({ value: b.name, label: b.name }))} />
           </Field>
-          <FieldGroup label="Variables" hint="Optional: passed to the pipelines it starts">
+          <FieldGroup label={t("variables.title")} hint={t("schedules.variables_hint")}>
             <VariableRows rows={form.variables} setRows={(variables) => setForm({ ...form, variables })} />
           </FieldGroup>
           <p className="small muted" style={{ margin: 0 }}>
-            {theirs ? `It runs as ${form.owner} today. Saving makes it yours: its pipelines will run as you.` : "Its pipelines run as you, with your access."}
+            {theirs ? t("schedules.takes_over_form", { name: form.owner }) : t("runs_as_you")}
           </p>
-          <FormActions label={form.id ? "Save" : "Add schedule"} onCancel={close} />
+          <FormActions label={form.id ? t("common:actions.save") : t("schedules.submit")} onCancel={close} />
         </form>
         )}
       </FormDialog>
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>No schedules yet. A schedule runs a pipeline on its own, for example every night to check what changed in your dependencies.</Empty>
+            <Empty>{t("schedules.empty")}</Empty>
           ) : (
             <div className="sched-list">
               {list.map((s) => (

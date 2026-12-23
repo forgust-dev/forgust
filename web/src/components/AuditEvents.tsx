@@ -1,8 +1,11 @@
 import { Fragment, useState, type ReactNode } from "react";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { api, listAnd, plural, timeAgo, type S } from "../api/client";
-import { about, auditSentence, RIGHT } from "./auditWords";
-import { Empty, Pager, Q } from "./ui";
+import { api, type S } from "../api/client";
+import { ago, listed, moment } from "../words";
+import { about, AuditSentence, rightWord } from "./auditWords";
+import { Empty, Pager, Q, When } from "./ui";
 
 type Ev = S["AuditEvent"];
 /** A row: an event, or several alike within one clock hour, newest first: an administrator's
@@ -42,51 +45,67 @@ function rows(events: Ev[]): Row[] {
   return out;
 }
 
-// "08:35 AM" kept on one line
-const clock = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }).replace(/ /g, "\u00a0");
+/** An hour as the reader writes it, "08:35 AM" kept on one line. */
+const clock = (ts: string) => {
+  const lng = i18next.language;
+  const own = navigator.languages.find((l) => l === lng || l.startsWith(`${lng}-`)) ?? lng;
+  return new Date(ts).toLocaleTimeString(own, { hour: "2-digit", minute: "2-digit" }).replace(/ /g, "\u00a0");
+};
 
-/** When a row's events happened: "at 01:08", or "between 01:08 and 01:52". */
+/** When a row's events happened: all `at` one minute (01:08), or `between` two (01:08 and 01:52). */
 function span(r: Row) {
   const first = clock(r.more[r.more.length - 1].created_at);
   const last = clock(r.e.created_at);
-  return first === last ? `at ${last}` : `between ${first} and ${last}`;
+  return { when: first === last ? ("at" as const) : ("between" as const), first, last };
 }
 
 /** Nodes as a sentence lists them: "a, b and c". */
-function and(nodes: ReactNode[]): ReactNode {
-  return nodes.map((x, i) => (
-    <Fragment key={i}>
-      {i === 0 ? "" : i === nodes.length - 1 ? " and " : ", "}
-      {x}
-    </Fragment>
-  ));
+function And({ nodes }: { nodes: ReactNode[] }) {
+  const { t } = useTranslation("audit");
+  const row = (xs: ReactNode[]) =>
+    xs.map((x, i) => (
+      <Fragment key={i}>
+        {i > 0 && ", "}
+        {x}
+      </Fragment>
+    ));
+  if (nodes.length < 2) return <>{nodes}</>;
+  return <Trans t={t} i18nKey="and" components={{ list: <>{row(nodes.slice(0, -1))}</>, last: <>{nodes.at(-1)}</> }} />;
 }
 
 /** An administrator's rights used several times in a place within the hour, in one line. */
 function Rights({ r, where }: { r: Row; where: boolean }) {
+  const { t } = useTranslation("audit");
   const all = [r.e, ...r.more];
-  const rights = [...new Set(all.map((e) => RIGHT[detail(e, "action")] ?? detail(e, "action")))];
-  const who = r.e.principal_name ? <strong>{r.e.principal_name}</strong> : "An administrator";
+  const rights = [...new Set(all.map((e) => rightWord(detail(e, "action"))))];
+  const { when, first, last } = span(r);
   return (
-    <>
-      {who} used administrator rights{where ? <> in {about(r.e)}</> : null}: {listAnd(rights)} · {all.length} times {span(r)}
-    </>
+    <Trans
+      t={t}
+      i18nKey={`rights.${when}`}
+      count={all.length}
+      values={{ rights: listed(rights), first, last }}
+      components={{
+        who: <>{r.e.principal_name ? <strong>{r.e.principal_name}</strong> : t("who.administrator")}</>,
+        in: <When on={where} />,
+        about: <>{about(r.e)}</>,
+      }}
+    />
   );
 }
 
 /** Sessions that ended on their own the same way within the hour, in one line: whose, three
  *  named and the others counted. */
 function Expired({ r }: { r: Row }) {
+  const { t } = useTranslation("audit");
   const all = [r.e, ...r.more];
   const whose: Ev[] = [];
   for (const e of all) if (!whose.some((w) => w.target_type === e.target_type && w.target_id === e.target_id)) whose.push(e);
   const named = whose.slice(0, whose.length > 4 ? 3 : 4).map((e) => about(e));
-  if (whose.length > named.length) named.push(plural(whose.length - named.length, "other person", "other people"));
-  return (
-    <>
-      {all.length} sessions of {and(named)} ended: {detail(r.e, "reason") === "idle" ? "unused for too long" : "they reached their time limit"} · {span(r)}
-    </>
-  );
+  if (whose.length > named.length) named.push(t("others", { count: whose.length - named.length }));
+  const { when, first, last } = span(r);
+  const why = detail(r.e, "reason") === "idle" ? "idle" : "limit";
+  return <Trans t={t} i18nKey={`ended.${why}_${when}`} count={all.length} values={{ first, last }} components={{ whose: <And nodes={named} /> }} />;
 }
 
 /**
@@ -95,6 +114,7 @@ function Expired({ r }: { r: Row }) {
  * mixes projects and groups (the admin's), so each says which one it is about.
  */
 export function AuditEvents({ path, perPage, target = false }: { path: string; perPage: number; target?: boolean }) {
+  const { t } = useTranslation(["audit", "common"]);
   // the `before` cursor of each page shown so far, the first page having none
   const [cursors, setCursors] = useState<(number | undefined)[]>([undefined]);
   const before = cursors[cursors.length - 1];
@@ -112,17 +132,17 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
       <Q q={q}>
         {(events) =>
           events.length === 0 ? (
-            <Empty>{page === 1 ? "No events." : "No older events."}</Empty>
+            <Empty>{t(page === 1 ? "list.none" : "list.none_older")}</Empty>
           ) : (
             <div className="list">
               {rows(events).map((r) => (
                 <div className="item small" key={r.e.id}>
                   {/* the event's name for whoever looks it up in the catalogue */}
                   <span className="grow" title={r.e.action}>
-                    {r.more.length === 0 ? auditSentence(r.e, target) : r.e.action === "session_expired" ? <Expired r={r} /> : <Rights r={r} where={target} />}
+                    {r.more.length === 0 ? <AuditSentence e={r.e} where={target} /> : r.e.action === "session_expired" ? <Expired r={r} /> : <Rights r={r} where={target} />}
                   </span>
-                  <span className="faint nowrap" title={`${new Date(r.e.created_at).toLocaleString()}${r.e.ip ? ` · from ${r.e.ip}` : ""}`}>
-                    {timeAgo(r.e.created_at)}
+                  <span className="faint nowrap" title={r.e.ip ? t("list.when_from", { when: moment(r.e.created_at), ip: r.e.ip }) : moment(r.e.created_at)}>
+                    {ago(r.e.created_at)}
                   </span>
                 </div>
               ))}
@@ -130,7 +150,7 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
           )
         }
       </Q>
-      <Pager page={page} count={q.data?.length ?? 0} perPage={perPage} onPage={(n) => (n < page ? setCursors((c) => c.slice(0, n)) : older())} labels={["Newer", "Older"]} />
+      <Pager page={page} count={q.data?.length ?? 0} perPage={perPage} onPage={(n) => (n < page ? setCursors((c) => c.slice(0, n)) : older())} labels={[t("common:pager.newer"), t("common:pager.older")]} />
     </div>
   );
 }

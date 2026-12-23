@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate, useNavigationType, useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
@@ -31,6 +32,7 @@ const useWide = () => useMedia("(min-width: 701px)");
  * the folders opened stay open.
  */
 export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ctx; kind: "tree" | "blob"; blame?: boolean; refAndPath: string; children: ReactNode }) {
+  const { t } = useTranslation("code");
   // the same request as the page's own (same key); the last answer is kept while the next one comes
   const r = useQuery({ queryKey: keys.resolve(ctx.p.id, refAndPath), queryFn: () => fetchers.resolve(ctx.p.id, refAndPath), staleTime: 5_000, placeholderData: keepPreviousData });
   // every visit opens on the tree: folded, it stays so only while the files are browsed
@@ -38,7 +40,7 @@ export function CodeLayout({ ctx, kind, blame, refAndPath, children }: { ctx: Ct
   const wide = useWide();
   const res = r.data;
   const folder = kind === "tree";
-  usePageTitle(res && `${blame ? "Blame of " : ""}${res.path || "Files"} at ${refName(res.ref)}`);
+  usePageTitle(res && t(!res.path ? "tree.page_title_root" : blame ? "tree.page_title_blame" : "tree.page_title", { path: res.path, ref: refName(res.ref) }));
 
   // the folders open: those above what is read (and a folder itself), and those opened by hand,
   // until the ref changes (another ref, not a new commit of the same one: a push while reading)
@@ -115,6 +117,7 @@ function FileTreePanel({
   shown: boolean;
   setShown: (v: boolean) => void;
 }) {
+  const { t } = useTranslation(["code", "common"]);
   const ref = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -186,7 +189,7 @@ function FileTreePanel({
   if (!shown)
     return (
       <div className="file-tree hidden-tree">
-        <button type="button" className="icon-btn" onClick={() => setShown(true)} title="Show the files" aria-label="Show the files">
+        <button type="button" className="icon-btn" onClick={() => setShown(true)} title={t("tree.show")} aria-label={t("tree.show")}>
           <PanelLeftOpen size={16} />
         </button>
       </div>
@@ -225,23 +228,23 @@ function FileTreePanel({
   };
 
   return (
-    <nav className="file-tree" aria-label="Files" ref={ref}>
+    <nav className="file-tree" aria-label={t("tree.title")} ref={ref}>
       {/* the branch heads the tree, with the search and the fold: a file has no toolbar above it */}
       <div className="ft-head">
         <RefPicker ctx={ctx} current={res.ref} path={path} kind={kind} />
         <FilesSearch ctx={ctx} icon />
-        <button type="button" className="icon-btn" onClick={() => setShown(false)} title="Hide the files" aria-label="Hide the files">
+        <button type="button" className="icon-btn" onClick={() => setShown(false)} title={t("tree.hide")} aria-label={t("tree.hide")}>
           <PanelLeftClose size={16} />
         </button>
       </div>
-      <div className="ft-items" role="tree" aria-label="The project's files" onKeyDown={keys_} ref={box}>
+      <div className="ft-items" role="tree" aria-label={t("tree.label")} onKeyDown={keys_} ref={box}>
         <div role="presentation" style={{ position: "relative", height: v.getTotalSize() }}>
           {v.getVirtualItems().map((vi) => {
             const r: TreeRow = rows[vi.index];
             const style = { position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${vi.start - PAD}px)`, "--depth": r.depth } as CSSProperties;
             return "note" in r ? (
               <div key={`note:${r.dir}`} className="ft-row ft-note" style={style}>
-                {r.note === "more" ? `${r.count} more: find them with t` : r.note === "error" ? "Could not be read" : "Loading…"}
+                {r.note === "more" ? t("tree.more", { count: r.count ?? 0 }) : r.note === "error" ? t("tree.failed") : t("common:loading")}
               </div>
             ) : (
               <Entry key={r.e.path} index={vi.index} depth={r.depth} style={style} ctx={ctx} gitRef={res.ref} e={r.e} open={open} toggle={toggle} current={path} focus={focus} />

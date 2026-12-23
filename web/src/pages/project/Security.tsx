@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck } from "lucide-react";
-import { api, listAnd, plural, qs, refLink, timeAgo, timeUntil, type S } from "../../api/client";
+import { api, qs, refLink, type S } from "../../api/client";
+import { ago, listed, until } from "../../words";
 import { Empty, FilterTabs, ListHead, PathCode, Q, SearchField, useDebounced } from "../../components/ui";
 import { DecisionCard, useTriageDecision } from "./decisions";
 import { Select } from "../../components/controls";
@@ -12,23 +15,16 @@ import { blockTo } from "./blocks";
 import type { Ctx } from "./Project";
 import { SeverityBadge } from "./severity";
 
-/** What the report types are called. */
-export const KIND: Record<string, string> = {
-  sast: "Code",
-  secret_detection: "Secret",
-  dependency_scanning: "Dependency",
-  container_scanning: "Container",
-};
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "security");
+
+const KINDS = ["sast", "secret_detection", "dependency_scanning", "container_scanning"] as const;
+/** What a report type is called. */
+const kindName = (k: string) => say(`kind.${k as "sast"}`, { defaultValue: k });
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"] as const;
 
-const REASONS = [
-  { value: "false_positive", label: "False positive" },
-  { value: "acceptable_risk", label: "Acceptable risk" },
-  { value: "used_in_tests", label: "Used in tests" },
-  { value: "mitigating_control", label: "Mitigated elsewhere" },
-  { value: "not_applicable", label: "Does not apply" },
-];
+const REASONS = ["false_positive", "acceptable_risk", "used_in_tests", "mitigating_control", "not_applicable"] as const;
 
 type Finding = S["Finding"];
 
@@ -38,51 +34,40 @@ function Triage({ ctx, counts, open, onOpen }: { ctx: Ctx; counts: S["SecurityCo
   return decision && <DecisionCard d={decision} />;
 }
 
-/** What each built-in scanner looks at, in a few words. */
-const SCANS: Record<string, string> = {
-  sast: "its code",
-  secret_detection: "secrets",
-  dependency_scanning: "dependencies",
-  iac: "infrastructure files",
-  container_scanning: "container images",
-};
-
 /**
  * No scan yet: how findings come here. The built-in scanners first (a click away
  * for maintainers, or already on), then the reports of the project's own jobs.
  */
 function NoScanYet({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("security");
   // the settings page's request
   const q = useQuery({ queryKey: ["scanning", ctx.p.id], queryFn: () => api.get<S["ScanningStatus"]>(`/projects/${ctx.p.id}/security/scanning`), retry: false });
   const s = q.data;
-  const what = listAnd((s?.available ?? []).map((k) => SCANS[k] ?? k));
+  const what = listed((s?.available ?? []).map((k) => t(`scans.${k as "sast"}`, { defaultValue: k })));
   const hours = s?.interval_hours;
-  const every = hours === 24 ? "every day" : hours ? `every ${plural(hours, "hour")}` : null;
+  const every = hours === 24 ? t("no_scan.every_day") : hours === 1 ? t("no_scan.every_hour") : hours ? t("no_scan.every_hours", { hours }) : null;
   return (
     <Empty>
       <div className="no-scan">
         <ShieldAlert size={26} className="faint" aria-hidden />
-        <h2>No security scan yet</h2>
+        <h2>{t("no_scan.title")}</h2>
         {s?.enabled ? (
-          <p>
-            Security scanning is on{s.next_run_at ? `: the first scan runs ${timeUntil(s.next_run_at)}` : ""}. Its findings show up here.
-          </p>
+          <p>{s.next_run_at ? t("no_scan.on_next", { when: until(s.next_run_at) }) : t("no_scan.on")}</p>
         ) : s?.instance_enabled && what ? (
           <>
             <p>
-              Forgust can scan this project itself{every ? `, ${every}` : ""}: {what}.
-              {!ctx.p.can_admin && " A maintainer turns it on in the project's settings."}
+              {every ? t("no_scan.can_every", { every, what }) : t("no_scan.can", { what })}
+              {!ctx.p.can_admin && ` ${t("no_scan.ask")}`}
             </p>
             {ctx.p.can_admin && (
               <Link className="btn primary" to={`${ctx.web}/-/settings/automation#security-scanning`}>
-                <ShieldCheck size={15} /> Turn on security scanning
+                <ShieldCheck size={15} /> {t("no_scan.turn_on")}
               </Link>
             )}
           </>
         ) : null}
         <p className="small">
-          Jobs can also upload their reports: <code>artifacts:reports:sast</code>, <code>secret_detection</code>, <code>dependency_scanning</code> or{" "}
-          <code>container_scanning</code> (GitLab's format, or SARIF from CodeQL, Semgrep, Trivy and others).
+          <Trans t={t} i18nKey="no_scan.reports" components={{ code: <code /> }} />
         </p>
       </div>
     </Empty>
@@ -92,6 +77,7 @@ function NoScanYet({ ctx }: { ctx: Ctx }) {
 /** A finding in a list: a toggle (severity, title) and what it is about; beside them, the block of
  *  the Smart View it is in and who knows it (`block`). */
 function FindingRow({ ctx, f, open, onToggle, struck, block }: { ctx: Ctx; f: Finding; open: boolean; onToggle: () => void; struck?: boolean; block?: S["MapBlock"] }) {
+  const { t } = useTranslation("security");
   return (
     <div className="list-group" id={`finding-${f.id}`}>
       <div className="item finding-row">
@@ -101,12 +87,12 @@ function FindingRow({ ctx, f, open, onToggle, struck, block }: { ctx: Ctx; f: Fi
           <span className={`finding-title${struck ? " struck" : ""}`}>{f.title}</span>
         </button>
         <span className="row-meta small finding-meta">
-          <span className="pill">{KIND[f.report_type] ?? f.report_type}</span>
+          <span className="pill">{kindName(f.report_type)}</span>
           <Where ctx={ctx} f={f} />
           <span>{f.scanner}</span>
-          {f.state === "dismissed" && <span className="faint">dismissed by {f.dismissed_by ?? "someone"}</span>}
-          {f.state === "resolved" && f.resolved_at && <span className="ok-text">fixed {timeAgo(f.resolved_at)}</span>}
-          <span className="faint">first seen {timeAgo(f.first_seen_at)}</span>
+          {f.state === "dismissed" && <span className="faint">{f.dismissed_by ? t("row.dismissed_by", { name: f.dismissed_by }) : t("row.dismissed_by_someone")}</span>}
+          {f.state === "resolved" && f.resolved_at && <span className="ok-text">{t("row.fixed", { when: ago(f.resolved_at) })}</span>}
+          <span className="faint">{t("row.first_seen", { when: ago(f.first_seen_at) })}</span>
         </span>
         {block && (
           <span className="finding-block">
@@ -122,6 +108,7 @@ function FindingRow({ ctx, f, open, onToggle, struck, block }: { ctx: Ctx; f: Fi
 
 /** Where a finding is: file and lines (linked to the code), package, or image. */
 function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
+  const { t } = useTranslation("security");
   const ref = ctx.p.default_branch ?? "main";
   if (f.report_type === "dependency_scanning" && f.package_name) {
     return (
@@ -129,7 +116,7 @@ function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
         <span className="mono">
           {f.package_name}@{f.package_version ?? "?"}
         </span>
-        {f.fixed_version && <span className="ok-text"> → fixed in {f.fixed_version}</span>}
+        {f.fixed_version && <span className="ok-text"> {t("row.fixed_in", { version: f.fixed_version })}</span>}
         {/* the dot ends a line rather than starts one */}
         {f.file && (
           <span className="faint">
@@ -161,6 +148,7 @@ function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
 }
 
 export function SecurityPage({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["security", "nav"]);
   const [state, setState] = useState<"detected" | "dismissed" | "resolved" | "all">("detected");
   const [severity, setSeverity] = useState("");
   const [kind, setKind] = useState("");
@@ -197,14 +185,12 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack">
       <ListHead
-        title="Security"
+        title={t("nav:menu.security")}
         sub={
           q.data?.last_scan_pipeline_iid ? (
-            <>
-              Findings of the default branch's scans (the latest in <Link to={`${ctx.web}/-/pipelines/${q.data.last_scan_pipeline_iid}`}>pipeline #{q.data.last_scan_pipeline_iid}</Link>).
-            </>
+            <Trans t={t} i18nKey="page.sub_latest" values={{ pipeline: q.data.last_scan_pipeline_iid }} components={{ a: <Link to={`${ctx.web}/-/pipelines/${q.data.last_scan_pipeline_iid}`} /> }} />
           ) : (
-            "Findings of the default branch's security scans."
+            t("page.sub")
           )
         }
       />
@@ -216,7 +202,7 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
           ) : (
             <>
               <Triage ctx={ctx} counts={s.counts} open={state === "detected" && !severity && !kind && !term ? s.findings : undefined} onOpen={openFinding} />
-              <div className="sev-summary" role="group" aria-label="By severity">
+              <div className="sev-summary" role="group" aria-label={t("page.by_severity")}>
                 {SEVERITIES.filter((sv) => sv !== "unknown" || s.counts.unknown > 0).map((sv) => (
                   <button
                     key={sv}
@@ -231,36 +217,36 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
               </div>
               <div className="row wrap" style={{ gap: 8 }}>
                 <FilterTabs
-                  label="State"
+                  label={t("page.state")}
                   value={state}
                   onChange={setState}
                   options={[
                     // open: every severity's, as the other tabs count theirs
-                    { value: "detected", label: "Open", count: s.counts.critical + s.counts.high + s.counts.medium + s.counts.low + s.counts.info + s.counts.unknown },
-                    { value: "dismissed", label: "Dismissed", count: s.counts.dismissed },
-                    { value: "resolved", label: "Fixed", count: s.counts.resolved },
-                    { value: "all", label: "All" },
+                    { value: "detected", label: t("page.open"), count: s.counts.critical + s.counts.high + s.counts.medium + s.counts.low + s.counts.info + s.counts.unknown },
+                    { value: "dismissed", label: t("page.dismissed"), count: s.counts.dismissed },
+                    { value: "resolved", label: t("page.fixed"), count: s.counts.resolved },
+                    { value: "all", label: t("page.all") },
                   ]}
                 />
               </div>
               <div className="row wrap" style={{ gap: 8 }}>
                 <Select
-                  label="Kind"
+                  label={t("page.kind")}
                   style={{ width: 170 }}
                   value={kind}
                   onChange={setKind}
-                  options={[{ value: "", label: "Every kind" }, ...Object.entries(KIND).map(([value, label]) => ({ value, label }))]}
+                  options={[{ value: "", label: t("page.every_kind") }, ...KINDS.map((value) => ({ value, label: kindName(value) }))]}
                 />
-                <SearchField value={search} onChange={setSearch} placeholder="Filter by title, file, package or rule" />
+                <SearchField value={search} onChange={setSearch} placeholder={t("page.filter")} />
               </div>
               {s.findings.length === 0 ? (
                 <Empty>
                   {state === "detected" ? (
                     <>
-                      <ShieldCheck size={16} className="ic-ok" /> Nothing open{severity || kind || term ? " matches" : ""}.
+                      <ShieldCheck size={16} className="ic-ok" /> {t(severity || kind || term ? "page.none_match" : "page.none_open")}
                     </>
                   ) : (
-                    "Nothing here."
+                    t("page.nothing")
                   )}
                 </Empty>
               ) : (
@@ -278,16 +264,9 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
-const ACTIONS: Record<string, string> = {
-  detected: "Detected",
-  dismissed: "Dismissed",
-  reopened: "Reopened",
-  resolved: "Fixed: no longer found",
-  redetected: "Found again",
-};
-
 /** A finding: description, solution, identifiers, history; dismiss or reopen. */
 export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
+  const { t } = useTranslation("security");
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["finding", ctx.p.id, id], queryFn: () => api.get<S["FindingDetail"]>(`/projects/${ctx.p.id}/security/findings/${id}`) });
   const [reason, setReason] = useState("false_positive");
@@ -308,14 +287,14 @@ export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
             {f.description && f.description !== f.title && <p className="pre-wrap small" style={{ margin: 0 }}>{f.description}</p>}
             {f.solution && (
               <p className="small" style={{ margin: 0 }}>
-                <strong>Solution:</strong> <span className="pre-wrap">{f.solution}</span>
+                <strong>{t("detail.solution")}</strong> <span className="pre-wrap">{f.solution}</span>
               </p>
             )}
             <div className="row wrap small" style={{ gap: 6 }}>
               {/* a dependency's or an image's advisories say more than the scanner's own id */}
               {f.report_type !== "dependency_scanning" && f.report_type !== "container_scanning" && (
                 <>
-                  <span className="muted">Rule</span> <code>{f.rule_id}</code>
+                  <span className="muted">{t("detail.rule")}</span> <code>{f.rule_id}</code>
                 </>
               )}
               {f.identifiers
@@ -335,14 +314,14 @@ export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
             </div>
             {f.fix_merge_requests.length > 0 && (
               <p className="small" style={{ margin: 0 }}>
-                <strong>Fix:</strong>{" "}
+                <strong>{t("detail.fix")}</strong>{" "}
                 {f.fix_merge_requests.map((m, i) => (
                   <span key={m.iid}>
                     {i > 0 && ", "}
                     <Link to={`${ctx.web}/-/merge_requests/${m.iid}`}>
                       !{m.iid} {m.title}
                     </Link>
-                    {m.state === "merged" && <span className="muted"> (merged: fixed once the default branch is scanned again)</span>}
+                    {m.state === "merged" && <span className="muted"> {t("detail.fix_merged")}</span>}
                   </span>
                 ))}
               </p>
@@ -350,24 +329,28 @@ export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
             <ol className="finding-history small">
               {f.events.map((e, i) => (
                 <li key={i}>
-                  <strong>{ACTIONS[e.action] ?? e.action}</strong>
-                  {e.username && <> by {e.username}</>}
-                  {e.pipeline_iid != null && (
-                    <>
-                      {" "}
-                      in <Link to={`${ctx.web}/-/pipelines/${e.pipeline_iid}`}>pipeline #{e.pipeline_iid}</Link>
-                    </>
-                  )}{" "}
-                  <span className="faint">{timeAgo(e.created_at)}</span>
-                  {e.note && <span className="muted">: {e.note}</span>}
+                  <Trans
+                    t={t}
+                    i18nKey={e.username ? (e.pipeline_iid != null ? "event.by_in" : "event.by") : e.pipeline_iid != null ? "event.in" : "event.alone"}
+                    values={{ name: e.username, pipeline: e.pipeline_iid }}
+                    components={{
+                      what: <strong>{t(`action.${e.action as "detected"}`, { defaultValue: e.action })}</strong>,
+                      a: <Link to={`${ctx.web}/-/pipelines/${e.pipeline_iid}`} />,
+                    }}
+                  />{" "}
+                  <span className="faint">{ago(e.created_at)}</span>
+                  {e.note && <span className="muted">{t("event.note", { note: e.note })}</span>}
                 </li>
               ))}
             </ol>
             {!ctx.p.archived &&
               (f.state === "dismissed" ? (
                 <div>
-                  <button className="btn small" onClick={() => act("reopen", {}, "Reopened")}>
-                    Reopen
+                  <button
+                    className="btn small"
+                    onClick={() => act("reopen", {}, t("action.reopened"))} // not words: a path
+                  >
+                    {t("detail.reopen")}
                   </button>
                 </div>
               ) : (
@@ -376,12 +359,12 @@ export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
                   style={{ gap: 8, alignItems: "flex-end" }}
                   onSubmit={(e) => {
                     e.preventDefault();
-                    act("dismiss", { reason, comment }, "Dismissed");
+                    act("dismiss", { reason, comment }, t("action.dismissed")); // not words: a path
                   }}
                 >
-                  <Select label="Reason" value={reason} onChange={setReason} options={REASONS} />
-                  <input className="grow" aria-label="Comment" placeholder="Why (optional)" value={comment} onChange={(e) => setComment(e.target.value)} />
-                  <button className="btn small">Dismiss</button>
+                  <Select label={t("detail.reason")} value={reason} onChange={setReason} options={REASONS.map((value) => ({ value, label: t(`reason.${value}`) }))} />
+                  <input className="grow" aria-label={t("detail.comment")} placeholder={t("detail.why")} value={comment} onChange={(e) => setComment(e.target.value)} />
+                  <button className="btn small">{t("detail.dismiss")}</button>
                 </form>
               ))}
           </div>
@@ -393,6 +376,7 @@ export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
 
 /** A merge request's findings against the default branch: new and fixed ones. */
 export function MrSecurity({ ctx, iid }: { ctx: Ctx; iid: number }) {
+  const { t } = useTranslation(["security", "nav"]);
   const developer = ctx.p.can_push || ctx.p.can_admin || ["developer", "maintainer", "owner"].includes(ctx.p.access_level);
   const q = useQuery({
     queryKey: ["mr-security", ctx.p.id, iid],
@@ -404,27 +388,27 @@ export function MrSecurity({ ctx, iid }: { ctx: Ctx; iid: number }) {
   if (!s?.head_pipeline_iid) return null;
   const high = s.new.filter((f) => (f.severity === "critical" || f.severity === "high") && f.state !== "dismissed").length;
   return (
-    <section className="card test-report" aria-label="Security scanning">
+    <section className="card test-report" aria-label={t("nav:settings_sections.security_scanning")}>
       <header className="row wrap" style={{ gap: 8 }}>
         {s.new.length > 0 ? <ShieldAlert size={16} className={high > 0 ? "ic-danger" : undefined} /> : <ShieldCheck size={16} className="ic-ok" />}
-        <strong>Security scanning</strong>
+        <strong>{t("nav:settings_sections.security_scanning")}</strong>
         <span className="muted small">
-          {s.new.length} new, {s.fixed.length} fixed
+          {t("mr.new", { count: s.new.length })}, {t("mr.fixed", { count: s.fixed.length })}
         </span>
         <Link className="small" to={`${ctx.web}/-/pipelines/${s.head_pipeline_iid}`}>
-          pipeline #{s.head_pipeline_iid}
+          {t("mr.pipeline", { pipeline: s.head_pipeline_iid })}
         </Link>
       </header>
       <p className="small muted" style={{ margin: 0 }}>
         {s.base_pipeline_iid != null
-          ? `Against the default branch (pipeline #${s.base_pipeline_iid}), for ${s.report_types.map((t) => KIND[t]?.toLowerCase() ?? t).join(", ")} scans.`
-          : "No scan of the default branch to compare with: everything found is new."}
+          ? t("mr.against", { pipeline: s.base_pipeline_iid, kinds: s.report_types.map((k) => t(`mr.kind.${k as "sast"}`, { defaultValue: k })).join(", ") })
+          : t("mr.no_base")}
       </p>
       {(["new", "fixed"] as const).map(
         (k) =>
           s[k].length > 0 && (
             <div key={k}>
-              <h3 className="small">{k === "new" ? "New" : "Fixed"}</h3>
+              <h3 className="small">{t(k === "new" ? "mr.new_title" : "mr.fixed_title")}</h3>
               <div className="list findings">
                 {s[k].map((f) => (
                   <FindingRow key={f.id} ctx={ctx} f={f} struck={k === "fixed"} open={open === f.id} onToggle={() => setOpen(open === f.id ? null : f.id)} />

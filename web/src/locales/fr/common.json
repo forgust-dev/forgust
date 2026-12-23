@@ -29,7 +29,7 @@
   "status": {
     "success": "réussi",
     "failed": "échoué",
-    "failed_allowed": "échoué (autorisé)",
+    "failed_allowed": "échoué (toléré)",
     "running": "en cours",
     "canceling": "annulation en cours",
     "canceled": "annulé",
@@ -62,7 +62,9 @@
     "code_failed": "Échec de la copie",
     "failed": "Échec<more> de la copie</more>",
     "link": "Lien copié",
-    "link_to": "Lien vers « {{name}} » copié"
+    "link_to": "Lien vers « {{name}} » copié",
+    "value": "Copier la valeur",
+    "sha": "Copier le SHA complet"
   },
   "outline": "Sommaire",
   "bad_diagram": "Diagramme non valide : {{error}}",
@@ -74,12 +76,12 @@
     "attach_hint": "Joindre des fichiers (ou les coller, ou les déposer)",
     "attach": "Joindre un fichier",
     "files": "Fichiers à joindre",
-    "uploading_one": "Envoi de {{count}} fichier…",
-    "uploading_many": "Envoi de {{count}} fichiers…",
-    "uploading_other": "Envoi de {{count}} fichiers…",
-    "upload_failed": "échec de l’envoi",
+    "uploading_one": "Téléversement de {{count}} fichier…",
+    "uploading_many": "Téléversement de {{count}} de fichiers…",
+    "uploading_other": "Téléversement de {{count}} fichiers…",
+    "upload_failed": "échec du téléversement",
     "suggestions": "Suggestions",
-    "ai": "ia",
+    "ai": "IA",
     "empty": "Rien à afficher.",
     "rendering": "Préparation de l’aperçu…",
     "unavailable": "Aperçu indisponible."
@@ -122,11 +124,11 @@
     "imported": "importé",
     "imported_hint": "Importé : cette personne n’a pas de compte ici",
     "confidential": "Confidentiel",
-    "confidential_hint": "Confidentiel : visible seulement à partir du rôle Reporter, par l’auteur et par les personnes assignées",
+    "confidential_hint": "Confidentiel : visible seulement à partir du rôle Rapporteur, par l’auteur et par les personnes assignées",
     "internal": "Interne",
-    "internal_hint": "Interne : commentaire visible seulement à partir du rôle Reporter",
+    "internal_hint": "Interne : commentaire visible seulement à partir du rôle Rapporteur",
     "internal_comment": "Commentaire interne",
-    "internal_comment_hint": "Visible seulement à partir du rôle Reporter"
+    "internal_comment_hint": "Visible seulement à partir du rôle Rapporteur"
   },
   "people": {
     "none": "Personne",
@@ -198,7 +200,207 @@
     "no_milestone": "a retiré le jalon {{to}}",
     "due": "a fixé l’échéance au {{to}}",
     "no_due": "a retiré l’échéance",
-    "mentioned": "a mentionné ceci dans {{ref}}"
+    "mentioned": "a mentionné ceci dans {{ref}}",
+    "confidential": "a rendu le ticket confidentiel",
+    "visible": "a rendu le ticket visible par tous",
+    "approved": "a approuvé",
+    "unapproved": "a révoqué son approbation",
+    "requested_changes": "a demandé des modifications",
+    "merged": "a fusionné dans {{target}} ({{sha}})",
+    "version_one": "a ajouté la version {{n}} ({{count}} commit)",
+    "version_many": "a ajouté la version {{n}} ({{count}} de commits)",
+    "version_other": "a ajouté la version {{n}} ({{count}} commits)",
+    "suggestion": "a appliqué une suggestion à {{path}} ({{sha}})",
+    "auto": "a activé la fusion automatique : fusion dès que toutes les vérifications réussissent",
+    "auto_off": "a annulé la fusion automatique",
+    "auto_off_why": "a annulé la fusion automatique : {{why}}",
+    "stacked": "a empilé cette merge request sur {{ref}}",
+    "stacked_on_top": "a empilé {{ref}} par-dessus",
+    "unstacked": "a retiré cette merge request de sa pile",
+    "retargeted": "a changé la branche cible pour {{target}} après la fusion de {{ref}}",
+    "not_rebased": "n’a pas pu rebaser cette merge request après la fusion de {{ref}} ({{why}}) : utilisez « Rebaser la pile »",
+    "train": "a ajouté cette merge request au train de fusion",
+    "train_squashed": "a ajouté cette merge request au train de fusion (squash)",
+    "train_rebased": "a ajouté cette merge request au train de fusion (rebase)",
+    "train_off": "a retiré cette merge request du train de fusion",
+    "train_off_why": "a retiré cette merge request du train de fusion : {{why}}",
+    "hold": "a mis cette merge request en attente",
+    "unhold": "a levé la mise en attente de cette merge request",
+    "unhold_off": "a levé la mise en attente de cette merge request : le bot Forgust a été désactivé",
+    "why": {
+      "target": "la branche cible a changé",
+      "setter": "la personne qui l’avait activée ne peut plus fusionner",
+      "pushed": "de nouveaux commits ont été poussés",
+      "conflicts": "il y a des conflits de fusion",
+      "pipeline_failed": "le pipeline a échoué",
+      "pipeline_canceled": "le pipeline a été annulé",
+      "merge_failed": "la fusion a échoué ({{why}})",
+      "train_target": "sa branche cible a changé",
+      "closed": "elle a été fermée",
+      "hold": "elle est en attente",
+      "source_gone": "sa branche source n’existe plus",
+      "source_updated": "sa branche source a été mise à jour ; ajoutez-la à nouveau",
+      "not_rebase": "son rebase sur les merge requests qui la précèdent échoue ({{why}})",
+      "no_history": "aucun historique commun avec sa cible",
+      "ahead": "elle est en conflit avec les merge requests qui la précèdent ({{files}})",
+      "not_open": "elle n’est plus ouverte",
+      "adder_gone": "la personne qui l’a ajoutée n’est plus là",
+      "skip_ci": "son dernier commit demande d’ignorer la CI, donc aucun pipeline ne la teste",
+      "not_merged": "elle n’a pas pu être fusionnée ({{why}})",
+      "train_failed": "son pipeline a échoué",
+      "train_canceled": "son pipeline a été annulé",
+      "train_skipped": "son pipeline a été ignoré"
+    }
   },
-  "and": "{{list}} et {{last}}"
+  "and": "{{list}} et {{last}}",
+  "source": {
+    "push": "push",
+    "web": "lancé à la main",
+    "api": "API",
+    "schedule": "planifié",
+    "merge_request_event": "merge request",
+    "renovate": "mises à jour des dépendances",
+    "security": "analyse de sécurité",
+    "ai_review": "relecture par IA",
+    "sbom": "SBOM"
+  },
+  "webauthn": {
+    "none_made": "Aucune clé n’a été créée.",
+    "none_chosen": "Aucune clé n’a été choisie."
+  },
+  "numbers": {
+    "ms": "{{n}} ms",
+    "under_ms": "< 1 ms",
+    "seconds": "{{n, number}} s",
+    "minutes": "{{n, number}} min",
+    "hours": "{{n, number}} h",
+    "minutes_seconds": "{{m}} min {{s}} s",
+    "hours_minutes": "{{h}} h {{m}} min",
+    "days_one": "{{count, number}} jour",
+    "days_many": "{{count, number}} jours",
+    "days_other": "{{count, number}} jours",
+    "weeks_one": "{{count}} semaine",
+    "weeks_many": "{{count}} semaines",
+    "weeks_other": "{{count}} semaines",
+    "months_one": "{{count}} mois",
+    "months_many": "{{count}} mois",
+    "months_other": "{{count}} mois",
+    "percent": "{{n, number}} %",
+    "up": "+{{n, number}} pts",
+    "down": "−{{n, number}} pts",
+    "no_change": "stable"
+  },
+  "charts": {
+    "empty": "Rien sur cette période",
+    "chart": "Graphique",
+    "week_of": "Semaine du {{day}}",
+    "weeks_one": "{{count}} semaine",
+    "weeks_many": "{{count}} de semaines",
+    "weeks_other": "{{count}} semaines",
+    "keys": "Les valeurs, avec les touches fléchées",
+    "said": "{{title}} : {{values}}",
+    "no_data": "{{title}} : aucune donnée",
+    "none": "Aucun",
+    "none_in": "Aucun : {{list}}",
+    "untagged": "sans tag",
+    "queue_one": "{{count, number}} job · la moitié en moins de {{p50}}, 95 % en moins de {{p95}}",
+    "queue_many": "{{count, number}} de jobs · la moitié en moins de {{p50}}, 95 % en moins de {{p95}}",
+    "queue_other": "{{count, number}} jobs · la moitié en moins de {{p50}}, 95 % en moins de {{p95}}"
+  },
+  "signature": {
+    "verified": "Vérifiée",
+    "unverified": "Non vérifiée",
+    "kind": "Signature {{type}}.",
+    "key_of": "Clé de @{{name}}.",
+    "by_forgust": "Forgust a créé ce commit et l’a signé.",
+    "text": {
+      "verified": "Ce commit a été signé avec une clé vérifiée de la personne qui l’a créé.",
+      "unverified": "Signé, mais l’adresse e-mail du commit n’est pas une adresse confirmée du propriétaire de la clé.",
+      "unknown_key": "Signé avec une clé que personne ici n’a ajoutée comme clé de signature.",
+      "bad_signature": "La signature ne correspond pas au commit.",
+      "unsupported": "Signé avec un certificat X.509, que Forgust ne vérifie pas."
+    }
+  },
+  "settings": {
+    "leave_title": "Quitter sans enregistrer ?",
+    "leave_body": "Les modifications de cette page ne sont pas encore enregistrées.",
+    "leave": "Quitter la page",
+    "saved": "Enregistré"
+  },
+  "secret_field": {
+    "reference": "Ou dans le stockage des secrets : {{reference}}"
+  },
+  "visibility_hint": {
+    "private": "Ses membres seulement",
+    "internal": "Toute personne connectée",
+    "public": "Tout le monde sur le web"
+  },
+  "new_secret": {
+    "copy_now": "Copiez ce jeton maintenant. Il ne sera plus affiché.",
+    "username": "Nom d’utilisateur : <code>{{username}}</code>"
+  },
+  "titles": {
+    "pipeline_schedules": "Planifications de pipelines"
+  },
+  "quota": {
+    "used": "{{used}} sur {{quota}} ({{percent}} %)",
+    "percent": "{{percent}} %",
+    "tiny": "< 1 %",
+    "share": "{{size}}, {{share}} de {{total}}"
+  },
+  "form_dialog": {
+    "done": "Terminé",
+    "step_done": "{{name}}<more>, terminé</more>"
+  },
+  "markdown": {
+    "closed": "(fermé)",
+    "merged": "(fusionnée)",
+    "suggestion": "Modification suggérée"
+  },
+  "file_failed": "Impossible de charger le fichier ({{status}})",
+  "failure": {
+    "script_failure": "échec du script",
+    "runner_system_failure": "défaillance du runner",
+    "job_execution_timeout": "durée maximale du job dépassée",
+    "image_pull_failure": "échec de la récupération de l’image",
+    "service_unhealthy": "service non opérationnel",
+    "runner_configuration_error": "erreur de configuration du runner",
+    "runner_interrupted": "runner interrompu",
+    "unknown_failure": "échec inconnu",
+    "stuck_or_timeout_failure": "job bloqué ou délai dépassé",
+    "trace_size_exceeded": "taille maximale du journal dépassée",
+    "protected_environment_failure": "déploiement non autorisé vers un environnement protégé"
+  },
+  "until": {
+    "soon": "d’un instant à l’autre",
+    "due": "d’un instant à l’autre (heure prévue : {{when}})"
+  },
+  "severity": {
+    "critical": "Critique",
+    "high": "Élevée",
+    "medium": "Moyenne",
+    "low": "Faible",
+    "info": "Info",
+    "unknown": "Inconnue"
+  },
+  "mr_state": {
+    "opened": "Ouverte",
+    "draft": "Brouillon",
+    "merged": "Fusionnée",
+    "closed": "Fermée"
+  },
+  "role": {
+    "guest": "Invité",
+    "reporter": "Rapporteur",
+    "developer": "Développeur",
+    "maintainer": "Mainteneur",
+    "owner": "Propriétaire"
+  },
+  "role_mark": {
+    "guest": "invité",
+    "reporter": "rapporteur",
+    "developer": "développeur",
+    "maintainer": "mainteneur",
+    "owner": "propriétaire"
+  }
 }

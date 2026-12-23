@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3, GitCommitHorizontal, Package, Play, RotateCcw, ShieldAlert, XCircle, type LucideIcon } from "lucide-react";
-import { api, enc, qs, timeAgo, type S } from "../../api/client";
+import { api, enc, qs, type S } from "../../api/client";
+import { ago } from "../../words";
 import { DecideCard, type DecideRow } from "../../components/decide";
 import { awaiting } from "../../components/ui";
 import { useConfirm } from "../../shell/dialog";
@@ -11,7 +13,7 @@ import { useTags } from "./Code";
 import type { Ctx } from "./Project";
 
 /**
- * What there is to decide or to act on in a section: its page draws it as its dark card (one at
+ * What there is to decide or to act on in a section, in the language chosen: its page draws it as its dark card (one at
  * most), and the project's Overview draws the most pressing one so, the others as rows. One
  * source for both, so the two say the same thing and offer the same action.
  */
@@ -101,8 +103,9 @@ export function DecisionRow({ d }: { d: Decision }) {
 /** Before running a job: those that ask for a confirmation (`manual_confirmation`)
  *  ask it in the app's dialog. True to go on. */
 export function useConfirmRun() {
+  const { t } = useTranslation("mergeRequests");
   const confirm = useConfirm();
-  return (j: S["JobDto"]) => (j.manual_confirmation ? confirm({ title: `Run ${j.name}?`, body: j.manual_confirmation, action: `Run ${j.name}` }) : Promise.resolve(true));
+  return (j: S["JobDto"]) => (j.manual_confirmation ? confirm({ title: t("decide.run_title", { name: j.name }), body: j.manual_confirmation, action: t("decide.run", { name: j.name }) }) : Promise.resolve(true));
 }
 
 /**
@@ -110,6 +113,7 @@ export function useConfirmRun() {
  * to start, or a failed one to run again. None otherwise.
  */
 export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d: S["Deployment"] | null | undefined): Asked {
+  const { t } = useTranslation("mergeRequests");
   const qc = useQueryClient();
   const confirmRun = useConfirmRun();
   const wanted = !!d && d.build_id != null && d.status !== "success" && d.status !== "running";
@@ -137,23 +141,19 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
       pending,
       decision: {
         key: "deploy",
-        label: "Waiting for you",
+        label: t("decide.waiting"),
         icon: Clock3,
-        eyebrow: "Waiting for you",
-        title: `Deploy #${d.iid} to ${env.name}`,
-        sub: (
-          <>
-            {where}: {j.name} is a manual job, it runs when someone starts it.
-          </>
-        ),
+        eyebrow: t("decide.waiting"),
+        title: t("decide.deploy", { iid: d.iid, env: env.name }),
+        sub: <Trans t={t} i18nKey="decide.manual" values={{ job: j.name }} components={{ where }} />,
         act: {
           label: (
             <>
-              <Play size={14} /> Start
+              <Play size={14} /> {t("decide.start")}
             </>
           ),
           run: async () => {
-            if (await confirmRun(j)) run(() => api.post(`/projects/${ctx.p.id}/jobs/${j.id}/play`), `Started ${j.name}`);
+            if (await confirmRun(j)) run(() => api.post(`/projects/${ctx.p.id}/jobs/${j.id}/play`), t("decide.started", { name: j.name }));
           },
         },
       },
@@ -164,26 +164,28 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
       pending,
       decision: {
         key: "deploy",
-        label: "The deployment failed",
+        label: t("decide.deploy_failed"),
         late: true,
         icon: XCircle,
-        eyebrow: `Failed${j.finished_at ? ` ${timeAgo(j.finished_at)}` : ""}`,
-        title: `Deploy #${d.iid} to ${env.name} failed`,
+        eyebrow: j.finished_at ? t("decide.failed_when", { when: ago(j.finished_at) }) : t("decide.failed"),
+        title: t("decide.failed_title", { iid: d.iid, env: env.name }),
         sub: (
-          <>
-            {where}
-            {j.failure_reason ? `: ${j.failure_reason.replaceAll("_", " ")}` : ""}. Look at its log, or run it again.
-          </>
+          <Trans
+            t={t}
+            i18nKey={j.failure_reason ? "decide.failed_why" : "decide.failed_sub"}
+            values={{ why: j.failure_reason && t(`common:failure.${j.failure_reason as "script_failure"}`, { defaultValue: j.failure_reason.replaceAll("_", " ") }) }}
+            components={{ where }}
+          />
         ),
         act: {
           label: (
             <>
-              <RotateCcw size={14} /> Run again
+              <RotateCcw size={14} /> {t("decide.again")}
             </>
           ),
-          run: () => run(() => api.post(`/projects/${ctx.p.id}/jobs/${j.id}/retry`), `Retrying ${j.name}`),
+          run: () => run(() => api.post(`/projects/${ctx.p.id}/jobs/${j.id}/retry`), t("decide.retrying", { name: j.name })),
         },
-        more: <Link to={`${ctx.web}/-/jobs/${j.id}`}>Open the log</Link>,
+        more: <Link to={`${ctx.web}/-/jobs/${j.id}`}>{t("decide.open_log")}</Link>,
       },
     };
   }
@@ -213,6 +215,7 @@ export function whereText(f: Finding) {
  * link to the Security page, which opens it). None when there are none.
  */
 export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefined, open?: Finding[], onOpen?: (f: Finding) => void): Asked {
+  const { t } = useTranslation("mergeRequests");
   const urgent = counts ? counts.critical + counts.high : 0;
   const q = useOpenFindings(ctx, urgent > 0 && !open);
   if (!counts || urgent === 0) return { decision: null, pending: false };
@@ -224,28 +227,34 @@ export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefi
   const to = (f: Finding) => `${ctx.web}/-/security?finding=${f.id}`;
   // the Security page lists them under the card; elsewhere they are on that page
   const more = top.length > 0 ? urgent - top.length : 0;
-  const foot = more <= 0 ? undefined : onOpen ? `And ${more} more below.` : <Link to={`${ctx.web}/-/security`}>And {more} more in Security.</Link>;
-  const parts = [counts.critical > 0 && `${counts.critical} critical`, counts.high > 0 && `${counts.high} high`].filter(Boolean).join(" and ");
+  const foot = more <= 0 ? undefined : onOpen ? t("decide.more_below", { count: more }) : <Link to={`${ctx.web}/-/security`}>{t("decide.more_security", { count: more })}</Link>;
+  const title =
+    counts.critical === 0
+      ? t("decide.high", { count: counts.high })
+      : counts.high === 0
+        ? t("decide.critical", { count: counts.critical })
+        : t("decide.both", { critical: t("decide.both_critical", { count: counts.critical }), high: t("decide.both_high", { count: counts.high }) });
+  const said = (f: Finding) => t(f.severity === "critical" ? "decide.is_critical" : "decide.is_high", { title: f.title });
   return {
     pending: !open && awaiting(q),
     decision: {
       key: "triage",
-      label: "To triage",
+      label: t("decide.triage"),
       late: counts.critical > 0,
       icon: ShieldAlert,
-      eyebrow: "To triage",
-      title: `${parts} finding${urgent === 1 ? "" : "s"}`,
-      sub: "Open on the default branch: fix them, or dismiss them with a reason.",
-      act: top[0] ? { label: "Look at the first", ...(onOpen ? { run: () => onOpen(top[0]) } : { to: to(top[0]) }) } : { label: "Open the findings", to: `${ctx.web}/-/security` },
+      eyebrow: t("decide.triage"),
+      title,
+      sub: t("decide.triage_sub"),
+      act: top[0] ? { label: t("decide.first"), ...(onOpen ? { run: () => onOpen(top[0]) } : { to: to(top[0]) }) } : { label: t("decide.open_findings"), to: `${ctx.web}/-/security` },
       rows: top.map((f) => ({
         key: String(f.id),
         tone: f.severity === "critical" ? "bad" : "warn",
         text: onOpen ? (
-          <button type="button" className="decide-link" onClick={() => onOpen(f)} title={`${f.severity}: ${f.title}`}>
+          <button type="button" className="decide-link" onClick={() => onOpen(f)} title={said(f)}>
             {f.title}
           </button>
         ) : (
-          <Link className="decide-link" to={to(f)} title={`${f.severity}: ${f.title}`}>
+          <Link className="decide-link" to={to(f)} title={said(f)}>
             {f.title}
           </Link>
         ),
@@ -262,12 +271,13 @@ export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefi
  * since it. None when everything is released, or when nothing ever was.
  */
 export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefined): Asked {
+  const { t } = useTranslation("mergeRequests");
   const tags = useTags(ctx, ctx.p.can_push);
   const ref = ctx.p.default_branch ?? "main";
-  const released = latest ? (tags.data?.find((t) => t.name === latest.tag_name)?.commit?.committed_at ?? 0) : 0;
+  const released = latest ? (tags.data?.find((x) => x.name === latest.tag_name)?.commit?.committed_at ?? 0) : 0;
   // the tags made since the latest release that have none, the newest first
   const fresh = (tags.data ?? [])
-    .filter((t) => !t.release && (!latest || (t.commit?.committed_at ?? 0) > released))
+    .filter((x) => !x.release && (!latest || (x.commit?.committed_at ?? 0) > released))
     .sort((a, b) => (b.commit?.committed_at ?? 0) - (a.commit?.committed_at ?? 0));
   const first = fresh[0];
   // what the card is about: that tag, else the default branch
@@ -284,7 +294,7 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
   const commits = since.data?.commits ?? [];
   if (fresh.length === 0 && commits.length === 0) return { decision: null, pending };
   // the commit list stops at 250
-  const count = commits.length >= 250 ? "250+" : String(commits.length);
+  const some = { count: commits.length, n: commits.length >= 250 ? "250+" : String(commits.length) };
   const commitRows = commits.slice(0, 4);
   const hidden = commits.length - commitRows.length;
   const rows: DecideRow[] = commitRows.map((c) => ({
@@ -293,30 +303,27 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
     text: <Link to={`${ctx.web}/-/commit/${c.id}`}>{c.subject}</Link>,
     aside: c.id.slice(0, 8),
   }));
-  const commitsSince = `${count} commit${commits.length === 1 ? "" : "s"}`;
   return {
     pending,
     decision: {
       key: "unreleased",
-      label: "Not released yet",
+      label: t("decide.unreleased"),
       icon: Package,
-      eyebrow: "Not released yet",
+      eyebrow: t("decide.unreleased"),
       // the title says what the button does: release the tag, else what the branch gained
-      title: first ? (fresh.length === 1 ? `${first.name} has no release` : `${fresh.length} tags have no release`) : `${commitsSince} on ${ref} since ${latest!.tag_name}`,
+      title: first ? (fresh.length === 1 ? t("decide.no_release", { name: first.name }) : t("decide.tags_no_release", { count: fresh.length })) : t("decide.on_since", { ...some, ref, tag: latest!.tag_name }),
       sub: latest
         ? first && commits.length > 0
-          ? `${commitsSince} in ${first.name} since ${latest.tag_name}, released ${timeAgo(latest.released_at)}.`
-          : `${latest.name} was released ${timeAgo(latest.released_at)}.`
-        : "Give a tag its notes and files.",
-      act: { label: first ? `Release ${first.name}` : "Create release", to: `${ctx.web}/-/releases/new${first ? `?tag=${enc(first.name)}` : ""}` },
+          ? t("decide.in_since", { ...some, name: first.name, tag: latest.tag_name, when: ago(latest.released_at) })
+          : t("decide.was_released", { name: latest.name, when: ago(latest.released_at) })
+        : t("decide.give_notes"),
+      act: { label: first ? t("decide.release", { name: first.name }) : t("decide.create"), to: `${ctx.web}/-/releases/new${first ? `?tag=${enc(first.name)}` : ""}` },
       more: latest && commits.length > 0 && (
-        <Link to={`${ctx.web}/-/compare/${latest.tag_name}...${to}`}>
-          Compare {latest.tag_name}…{to}
-        </Link>
+        <Link to={`${ctx.web}/-/compare/${latest.tag_name}...${to}`}>{t("decide.compare", { from: latest.tag_name, to })}</Link>
       ),
-      rowsTitle: commitRows.length > 0 ? (first ? `In ${first.name}` : `Latest on ${ref}`) : undefined,
+      rowsTitle: commitRows.length > 0 ? (first ? t("decide.in", { name: first.name }) : t("decide.latest_on", { ref })) : undefined,
       rows,
-      foot: hidden > 0 ? `And ${hidden} more commit${hidden === 1 ? "" : "s"}.` : undefined,
+      foot: hidden > 0 ? t("decide.more_commits", { count: hidden }) : undefined,
     },
   };
 }

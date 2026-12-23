@@ -2,6 +2,7 @@
 // saved yet. .claude/rules/web.md, "Containers and settings", says when to use which.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { Check, Plus } from "lucide-react";
 import { useConfirm } from "../shell/dialog";
 import { Switch } from "./controls";
@@ -29,6 +30,7 @@ export function useUnsavedGuard(dirty: boolean) {
  * are not asked about. Mounted once, inside the router and the dialogs.
  */
 export function UnsavedGuard() {
+  const { t } = useTranslation();
   const nav = useNavigate();
   const confirm = useConfirm();
   useEffect(() => {
@@ -48,7 +50,7 @@ export function UnsavedGuard() {
       if (to.pathname === window.location.pathname && to.search === window.location.search) return;
       e.preventDefault();
       e.stopPropagation();
-      void confirm({ title: "Leave without saving?", body: "Changes on this page are not saved yet.", action: "Leave the page" }).then((ok) => {
+      void confirm({ title: t("settings.leave_title"), body: t("settings.leave_body"), action: t("settings.leave") }).then((ok) => {
         if (!ok) return;
         unsaved.clear();
         nav(to.pathname + to.search + to.hash);
@@ -60,7 +62,7 @@ export function UnsavedGuard() {
       window.removeEventListener("beforeunload", unload);
       document.removeEventListener("click", click, true);
     };
-  }, [nav, confirm]);
+  }, [nav, confirm, t]);
   return null;
 }
 
@@ -92,11 +94,12 @@ export function useSaved<T>(initial: T) {
 }
 
 /** A settings form's foot: Save, grey until something changed, and "Saved" beside it after a save. */
-export function SaveRow({ dirty, busy, saved, label = "Save", children }: { dirty: boolean; busy?: boolean; saved?: boolean; label?: string; children?: ReactNode }) {
+export function SaveRow({ dirty, busy, saved, label, children }: { dirty: boolean; busy?: boolean; saved?: boolean; label?: string; children?: ReactNode }) {
+  const { t } = useTranslation();
   return (
     <div className="save-row">
       <button className="btn primary" aria-busy={busy} disabled={busy || !dirty}>
-        {label}
+        {label ?? t("actions.save")}
       </button>
       {saved && <SavedMark />}
       {children}
@@ -220,11 +223,6 @@ export function ListSection({
   );
 }
 
-/** Who a protection lets do something, in words. */
-export function whoCan(level: string) {
-  return ({ no_one: "Nobody", developer: "Developers and Maintainers", maintainer: "Maintainers", owner: "Owners" } as Record<string, string>)[level] ?? level;
-}
-
 /** A list with nothing in it yet: one line, in the list's own box. */
 export function EmptyRow({ children }: { children: ReactNode }) {
   return (
@@ -236,9 +234,10 @@ export function EmptyRow({ children }: { children: ReactNode }) {
 
 /** "Saved", beside what was just saved. */
 function SavedMark() {
+  const { t } = useTranslation();
   return (
     <span className="saved-mark" role="status">
-      <Check size={14} /> Saved
+      <Check size={14} /> {t("settings.saved")}
     </span>
   );
 }
