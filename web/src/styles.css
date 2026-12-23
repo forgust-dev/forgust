@@ -3600,7 +3600,8 @@ details[open] > summary:not(.markdown *)::before {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: min(420px, calc(100vw - 32px));
+  /* one width: what comes or goes moves the others up or down, never their edge */
+  width: min(360px, calc(100vw - 32px));
 }
 .toast {
   display: flex;
@@ -3611,7 +3612,6 @@ details[open] > summary:not(.markdown *)::before {
   border-radius: var(--radius);
   background: var(--bg);
   box-shadow: var(--shadow-pop);
-  transition: opacity 400ms ease, transform 400ms ease;
 }
 .toast.ok > svg:first-child {
   color: var(--ok);
@@ -3669,19 +3669,16 @@ details[open] > summary:not(.markdown *)::before {
   align-items: center;
   gap: 4px;
 }
-@starting-style {
-  .toast {
-    opacity: 0;
-    transform: translateY(100%);
-  }
-}
-/* going: out through the edge it came in by, quicker than it came (toast.tsx
-   keeps it this long) */
+/* going: it fades where it was (toast.tsx says where, and keeps it this long), under the
+   others, which close up at once (usePile) */
 .toast.leaving {
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  left: 0;
   opacity: 0;
-  transform: translateY(100%);
-  transition-duration: 200ms;
-  transition-timing-function: var(--ease-out);
+  transform: translateY(40%);
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
   pointer-events: none;
 }
 /* a banner: the state of the whole page, in the tone of what it says (amber unless told: a
@@ -13026,8 +13023,7 @@ a.chart-timeline-mark:focus-visible {
   .select-menu,
   .dropdown,
   .popover,
-  .modal,
-  .toast {
+  .modal {
     transition: opacity 150ms ease;
   }
   .select-menu[data-starting-style],
@@ -13038,7 +13034,6 @@ a.chart-timeline-mark:focus-visible {
     transform: none;
   }
   @starting-style {
-    .toast,
     .theme-icon,
     .inbox-count {
       transform: none;

@@ -84,6 +84,16 @@ test("details panel collapses; actions confirm with a toast", async ({ page }) =
   await expect(page.locator(".toast.ok")).toContainText("closed");
   await head.getByRole("button", { name: "Reopen merge request" }).click();
   await expect(page.locator(".toast.ok").last()).toContainText("reopened");
+  // the pile closes up at once: the first one takes the place of the one dismissed
+  const pile = page.locator(".toast");
+  await pile.last().evaluate((t) => Promise.all(t.getAnimations().map((a) => a.finished)));
+  const foot = (await pile.last().boundingBox())!.y;
+  await pile.last().getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.locator(".toast.ok")).toHaveCount(1);
+  await expect.poll(async () => (await pile.first().boundingBox())!.y).toBeCloseTo(foot, 0);
+  // out of the way of what a phone shows under it
+  await pile.first().getByRole("button", { name: "Dismiss" }).click();
+  await expect(pile).toHaveCount(0);
   // the comment box closes and reopens it too, as an issue's does
   const activity = page.getByRole("region", { name: "Activity" });
   await activity.getByRole("button", { name: "Close merge request" }).click();
