@@ -1002,6 +1002,10 @@ impl Agent {
         let depth: Vec<String> = c.depth.map(|d| vec![format!("--depth={d}")]).unwrap_or_default();
         let git = |args: &[&str], with_auth: bool| {
             let mut cmd = Command::new("git");
+            // git 3 makes SHA-256 repositories with reftable refs by default: a
+            // SHA-1 commit can't be fetched into one, and an older git of a later
+            // step can't open it (variables, which a git older than them ignores)
+            cmd.env("GIT_DEFAULT_HASH", "sha1").env("GIT_DEFAULT_REF_FORMAT", "files");
             cmd.args(args).current_dir(&ws).envs(env.iter().map(|(k, v)| (k, v)));
             // an image with git-lfs set up would fetch LFS files while checking
             // out, without the job's token: `git lfs pull` fetches them when asked
