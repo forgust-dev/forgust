@@ -56,9 +56,14 @@ const queryClient = new QueryClient({
       staleTime: 30_000,
       retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2,
       refetchOnWindowFocus: false,
+      // asked whatever the browser says of the network, which may not be needed (a server on this
+      // machine): held until it is back, a page would stay empty
+      networkMode: "always",
+      refetchOnReconnect: true,
       // what a page waited for and did not get is said as it shows, not asked again as it mounts
       retryOnMount: ({ state }) => !justFailed(state),
     },
+    mutations: { networkMode: "always" },
   },
 });
 

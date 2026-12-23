@@ -451,6 +451,24 @@ test("what was sent and cannot be read again: a notice says so, until it is", as
   }
 });
 
+test("without a network: a server on this very machine is still asked, one that does not answer is said in words", async ({ page, errors }) => {
+  const { project, web, api, remove } = await freshProject(page, "offline", { "README.md": "# Offline\n" });
+  try {
+    await api("post", `/projects/${project.id}/issues`, { title: "The cart forgets" });
+    await page.goto(web);
+    await expect(page.locator("main .code-glance")).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar").getByRole("link", { name: "Issues" }).click();
+    await expect(page.locator(".issue-row")).toHaveText(/The cart forgets/);
+    await page.route(/\/issues\?/, (route) => route.abort());
+    await page.reload();
+    await expect(page.locator("main .alert.error")).toHaveText("The server could not be reached. Check your connection.", { timeout: 10_000 });
+  } finally {
+    errors.length = 0;
+    await remove();
+  }
+});
+
 test("Back to a job: the page left stays until it is there, never an empty one", async ({ page }) => {
   const ci = "on: push\njobs:\n  waits:\n    image: alpine\n    runs-on: [nobody-has-it]\n    steps:\n      - run: make\n";
   const { project, web, api, remove } = await freshProject(page, "job", { ".forgust/workflows/ci.yml": ci });
