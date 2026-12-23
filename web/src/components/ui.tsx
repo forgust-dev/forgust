@@ -488,11 +488,11 @@ export function LevelSelect({ value, onChange, levels, label }: { value: string;
 }
 
 /** One-time secret display (tokens are shown once). */
-export function NewSecret({ token, username }: { token: string; username?: string | null }) {
+export function NewSecret({ token, username, note }: { token: string; username?: string | null; note?: string }) {
   const { t } = useTranslation();
   return (
     <div className="token-box stack" style={{ gap: 6 }}>
-      <strong>{t("new_secret.copy_now")}</strong>
+      <strong>{note ?? t("new_secret.copy_now")}</strong>
       {username && (
         <span>
           <Trans t={t} i18nKey="new_secret.username" values={{ username }} components={{ code: <code /> }} />
