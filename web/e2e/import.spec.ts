@@ -10,6 +10,10 @@ test("the import form picks its source and mode", async ({ page }) => {
   await expect(sources.getByRole("radio", { name: /GitLab/ })).toHaveAttribute("aria-checked", "true");
   await expect(sources.getByRole("radio", { name: /GitHub/ })).toContainText(/\d+\.\d+\+ \(Enterprise\)/);
 
+  // as wide as the page, but for its margins, as everywhere
+  const wide = async (what: string) => (await page.locator(what).boundingBox())!.width;
+  expect((await wide(".import-page")) - (await wide(".import-card"))).toBeLessThanOrEqual(48);
+
   // one project by default: a project URL on another forge moves the address and source there
   const address = page.getByRole("textbox", { name: /^Address/ });
   await expect(address).toHaveValue("https://gitlab.com");

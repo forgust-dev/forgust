@@ -152,31 +152,35 @@ export function ImportPage() {
               }))}
             />
           </FieldGroup>
-          <Field label={t("form.address")} hint={info ? t("form.address_hint", { host: hostOf(info.default_url), name: info.name }) : t("form.address_hint_any", { host: "" })}>
-            <input inputMode="url" {...AS_TYPED} value={url} onChange={(e) => setUrl(e.target.value)} placeholder={info?.default_url} />
-          </Field>
-          <Field
-            label={t("form.token")}
-            hint={t(source === "github" ? "form.token_hint_github" : "form.token_hint", { scopes: info?.token_scopes ?? t("form.read_access") })}
-          >
-            <PasswordInput autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
-          </Field>
-          <FieldGroup label={t("form.import")}>
-            <Segmented
-              label={t("form.what")}
-              value={mode}
-              onChange={setMode}
-              options={[
-                { value: "one", label: t("form.one") },
-                { value: "many", label: t("form.many") },
-              ]}
-            />
-          </FieldGroup>
-          {mode === "one" && (
-            <Field label={t("form.project")} hint={t("form.project_hint")}>
-              <ProjectField conn={conn} value={path} onChange={pastePath} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
+          <div className="grid2">
+            <Field label={t("form.address")} hint={info ? t("form.address_hint", { host: hostOf(info.default_url), name: info.name }) : t("form.address_hint_any", { host: "" })}>
+              <input inputMode="url" {...AS_TYPED} value={url} onChange={(e) => setUrl(e.target.value)} placeholder={info?.default_url} />
             </Field>
-          )}
+            <Field
+              label={t("form.token")}
+              hint={t(source === "github" ? "form.token_hint_github" : "form.token_hint", { scopes: info?.token_scopes ?? t("form.read_access") })}
+            >
+              <PasswordInput autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+            </Field>
+          </div>
+          <div className="grid2">
+            <FieldGroup label={t("form.import")}>
+              <Segmented
+                label={t("form.what")}
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: "one", label: t("form.one") },
+                  { value: "many", label: t("form.many") },
+                ]}
+              />
+            </FieldGroup>
+            {mode === "one" && (
+              <Field label={t("form.project")} hint={t("form.project_hint")}>
+                <ProjectField conn={conn} value={path} onChange={pastePath} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
+              </Field>
+            )}
+          </div>
           <p className="small muted" style={{ margin: 0 }}>
             <Lock size={12} />{" "}
             {t(source === "gitlab" ? "form.people_gitlab" : "form.people_token")}

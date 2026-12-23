@@ -10165,11 +10165,6 @@ a.label-chip:hover {
 
 /* ================================================================ imports */
 
-/* the form, the steps after it and the earlier imports share one column */
-/* it starts where every page does, and stays as narrow as what it asks */
-.import-page > * {
-  max-width: 760px;
-}
 .import-page .list-sub svg {
   vertical-align: -2px;
 }
