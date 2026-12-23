@@ -33,6 +33,9 @@ pub struct AccessToken {
     /// [`EXPIRED_ARCHIVE_DAYS`] after expiry, whichever is first. None once
     /// archived, and for a live token without an expiry date.
     pub archives_at: Option<DateTime<Utc>>,
+    /// Until when the secret before the last rotation still works (project and
+    /// group access tokens only).
+    pub previous_expires_at: Option<DateTime<Utc>>,
 }
 
 /// Days a revoked personal access token stays among the inactive ones before
@@ -68,11 +71,11 @@ pub async fn create_pat(
 /// and expired ones too (`revoked`, `expired`), for the 401 to say why.
 pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<(AccessToken, crate::users::User)>> {
     let r = sqlx::query!(
-        r#"SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at,
+        r#"SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at, t.previous_expires_at,
                   t.mcp_used_at, coalesce(t.expires_at <= now(), false) AS "expired!", u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,
                   u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at
              FROM personal_access_tokens t JOIN users u ON u.id = t.user_id
-            WHERE t.token_hash = $1"#,
+            WHERE t.token_hash = $1 OR (t.previous_token_hash = $1 AND t.previous_expires_at > now())"#,
         hash
     )
     .fetch_optional(e)
@@ -96,6 +99,7 @@ pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<O
                 mcp_used_at: r.mcp_used_at,
                 archived_at: None,
                 archives_at: None,
+                previous_expires_at: r.previous_expires_at,
             },
             crate::users::User {
                 id: r.id,
@@ -122,7 +126,8 @@ pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<O
 /// Returns its id.
 pub async fn mark_used_by_mcp(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<i64>> {
     sqlx::query_scalar!(
-        r#"WITH t AS (SELECT id FROM personal_access_tokens WHERE token_hash = $1),
+        r#"WITH t AS (SELECT id FROM personal_access_tokens
+                      WHERE token_hash = $1 OR (previous_token_hash = $1 AND previous_expires_at > now())),
                 _u AS (UPDATE personal_access_tokens p SET mcp_used_at = now() FROM t
                         WHERE p.id = t.id AND (p.mcp_used_at IS NULL OR p.mcp_used_at < now() - interval '1 minute'))
            SELECT id AS "id!" FROM t"#,
@@ -197,7 +202,7 @@ pub async fn delete_inactive_pat(e: impl PgExecutor<'_>, user_id: i64, id: i64) 
 pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<AccessToken>> {
     sqlx::query_as!(
         AccessToken,
-        r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at,
+        r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at, previous_expires_at,
                   CASE WHEN deadline <= now() THEN deadline END AS archived_at,
                   coalesce(expires_at <= now(), false) AS "expired!",
                   (NOT revoked AND EXISTS (
@@ -216,6 +221,32 @@ pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<Acces
     )
     .fetch_all(e)
     .await
+}
+
+/// Give a bot's live token a new secret; the one before works until `keep_until`
+/// (or the token's old expiry, whichever is first). False: no such live token.
+pub async fn replace_pat_secret(
+    e: impl PgExecutor<'_>,
+    id: i64,
+    hash: &[u8],
+    token_prefix: &str,
+    expires_at: Option<DateTime<Utc>>,
+    keep_until: DateTime<Utc>,
+) -> Result<bool> {
+    let r = sqlx::query!(
+        "UPDATE personal_access_tokens
+            SET previous_token_hash = token_hash, previous_expires_at = least($5, expires_at),
+                token_hash = $2, token_prefix = $3, expires_at = $4, expiry_warned_at = NULL
+          WHERE id = $1 AND NOT revoked AND (expires_at IS NULL OR expires_at > now())",
+        id,
+        hash,
+        token_prefix,
+        expires_at,
+        keep_until
+    )
+    .execute(e)
+    .await?;
+    Ok(r.rows_affected() == 1)
 }
 
 /// Revoke every live personal access token of a user; how many were live.
@@ -248,8 +279,15 @@ pub struct DeployToken {
     pub namespace_id: Option<i64>,
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// Whether `expires_at` has passed, by the server's clock.
+    pub expired: bool,
     pub revoked: bool,
     pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    /// The secret's first characters; None for tokens made before it was kept.
+    pub token_prefix: Option<String>,
+    /// Until when the secret before the last rotation still works.
+    pub previous_expires_at: Option<DateTime<Utc>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -258,21 +296,25 @@ pub async fn create_deploy_token(
     name: &str,
     username: &str,
     hash: &[u8],
+    token_prefix: &str,
     project_id: Option<i64>,
     namespace_id: Option<i64>,
     scopes: &[String],
     expires_at: Option<DateTime<Utc>>,
+    created_by: Option<i64>,
 ) -> Result<i64> {
     sqlx::query_scalar!(
-        "INSERT INTO deploy_tokens (name, username, token_hash, project_id, namespace_id, scopes, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        "INSERT INTO deploy_tokens (name, username, token_hash, token_prefix, project_id, namespace_id, scopes, expires_at, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
         name,
         username,
         hash,
+        token_prefix,
         project_id,
         namespace_id,
         scopes,
-        expires_at
+        expires_at,
+        created_by
     )
     .fetch_one(e)
     .await
@@ -281,8 +323,10 @@ pub async fn create_deploy_token(
 pub async fn find_deploy_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<DeployToken>> {
     sqlx::query_as!(
         DeployToken,
-        "SELECT id, name, username, project_id, namespace_id, scopes, expires_at, revoked, created_at FROM deploy_tokens
-         WHERE token_hash = $1 AND NOT revoked AND (expires_at IS NULL OR expires_at > now())",
+        r#"SELECT id, name, username, project_id, namespace_id, scopes, expires_at, coalesce(expires_at <= now(), false) AS "expired!",
+                  revoked, created_at, last_used_at, token_prefix, previous_expires_at FROM deploy_tokens
+         WHERE (token_hash = $1 OR (previous_token_hash = $1 AND previous_expires_at > now()))
+           AND NOT revoked AND (expires_at IS NULL OR expires_at > now())"#,
         hash
     )
     .fetch_optional(e)
@@ -292,10 +336,118 @@ pub async fn find_deploy_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Op
 pub async fn list_deploy_tokens(e: impl PgExecutor<'_>, project_id: Option<i64>, namespace_id: Option<i64>) -> Result<Vec<DeployToken>> {
     sqlx::query_as!(
         DeployToken,
-        "SELECT id, name, username, project_id, namespace_id, scopes, expires_at, revoked, created_at FROM deploy_tokens
-         WHERE project_id IS NOT DISTINCT FROM $1 AND namespace_id IS NOT DISTINCT FROM $2 ORDER BY created_at DESC",
+        r#"SELECT id, name, username, project_id, namespace_id, scopes, expires_at, coalesce(expires_at <= now(), false) AS "expired!",
+                  revoked, created_at, last_used_at, token_prefix, previous_expires_at FROM deploy_tokens
+         WHERE project_id IS NOT DISTINCT FROM $1 AND namespace_id IS NOT DISTINCT FROM $2 ORDER BY created_at DESC"#,
         project_id,
         namespace_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A use of the token, written at most once a minute.
+pub async fn touch_deploy_token(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
+    sqlx::query!(
+        "UPDATE deploy_tokens SET last_used_at = now()
+         WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+        id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Give a live deploy token a new secret, as [`replace_pat_secret`]; its name
+/// and username, None: no such live token.
+#[allow(clippy::too_many_arguments)]
+pub async fn replace_deploy_token_secret(
+    e: impl PgExecutor<'_>,
+    id: i64,
+    project_id: Option<i64>,
+    namespace_id: Option<i64>,
+    hash: &[u8],
+    token_prefix: &str,
+    expires_at: Option<DateTime<Utc>>,
+    keep_until: DateTime<Utc>,
+) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query!(
+        "UPDATE deploy_tokens
+            SET previous_token_hash = token_hash, previous_expires_at = least($7, expires_at),
+                token_hash = $4, token_prefix = $5, expires_at = $6, expiry_warned_at = NULL
+          WHERE id = $1 AND project_id IS NOT DISTINCT FROM $2 AND namespace_id IS NOT DISTINCT FROM $3
+            AND NOT revoked AND (expires_at IS NULL OR expires_at > now())
+         RETURNING name, username",
+        id,
+        project_id,
+        namespace_id,
+        hash,
+        token_prefix,
+        expires_at,
+        keep_until
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| (r.name, r.username)))
+}
+
+/// A machine's access about to expire.
+#[derive(Debug, Clone)]
+pub struct Expiring {
+    pub name: String,
+    pub project_id: Option<i64>,
+    pub namespace_id: Option<i64>,
+    pub expires_at: DateTime<Utc>,
+    pub created_by: Option<i64>,
+}
+
+/// The deploy tokens and keys and the access tokens that expire within `days`,
+/// each returned once (until it is rotated). One made today is left for
+/// tomorrow: who made it for a few hours knows.
+pub async fn take_expiring(e: impl PgExecutor<'_>, days: i32) -> Result<Vec<Expiring>> {
+    sqlx::query_as!(
+        Expiring,
+        r#"WITH dt AS (
+               UPDATE deploy_tokens SET expiry_warned_at = now()
+                WHERE NOT revoked AND expiry_warned_at IS NULL AND expires_at > now() AND expires_at <= now() + make_interval(days => $1)
+                  AND created_at < now() - interval '1 day'
+               RETURNING name, project_id, namespace_id, expires_at, created_by),
+           dk AS (
+               UPDATE deploy_keys_projects l SET expiry_warned_at = now() FROM ssh_keys k
+                WHERE k.id = l.deploy_key_id AND l.expiry_warned_at IS NULL AND l.expires_at > now()
+                  AND l.expires_at <= now() + make_interval(days => $1) AND l.created_at < now() - interval '1 day'
+               RETURNING k.title AS name, l.project_id, NULL::bigint AS namespace_id, l.expires_at, l.created_by),
+           at AS (
+               UPDATE personal_access_tokens t SET expiry_warned_at = now() FROM users u
+                WHERE u.id = t.user_id AND u.user_type IN ('project_bot', 'group_bot') AND u.state = 'active'
+                  AND NOT t.revoked AND t.expiry_warned_at IS NULL AND t.expires_at > now()
+                  AND t.expires_at <= now() + make_interval(days => $1) AND t.created_at < now() - interval '1 day'
+               RETURNING t.name, t.expires_at, u.id AS bot_id, u.bot_source_type, u.bot_source_id)
+           SELECT name AS "name!", project_id, namespace_id, expires_at AS "expires_at!", created_by FROM dt
+           UNION ALL SELECT name, project_id, namespace_id, expires_at, created_by FROM dk
+           UNION ALL SELECT at.name, CASE WHEN bot_source_type = 'project' THEN bot_source_id END,
+                            CASE WHEN bot_source_type = 'namespace' THEN bot_source_id END, at.expires_at, m.created_by
+                       FROM at LEFT JOIN members m ON m.user_id = at.bot_id AND m.source_type = at.bot_source_type AND m.source_id = at.bot_source_id"#,
+        days
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// Who hears about a machine's access: the person who gave it while they still
+/// manage the project (Maintainers) or group (Owners), else everyone who does.
+pub async fn answerable(e: impl PgExecutor<'_>, x: &Expiring) -> Result<Vec<String>> {
+    sqlx::query_scalar!(
+        r#"WITH managers AS (
+               SELECT u.id, u.email FROM users u
+                WHERE u.user_type = 'human' AND u.state = 'active' AND (
+                    EXISTS (SELECT 1 FROM project_authorizations a WHERE a.user_id = u.id AND a.project_id = $1 AND a.access_level >= 40)
+                    OR EXISTS (SELECT 1 FROM namespace_authorizations a WHERE a.user_id = u.id AND a.namespace_id = $2 AND a.access_level >= 50)))
+           SELECT email AS "email!" FROM managers
+            WHERE id = $3 OR NOT EXISTS (SELECT 1 FROM managers WHERE id = $3) ORDER BY id LIMIT 50"#,
+        x.project_id,
+        x.namespace_id,
+        x.created_by
     )
     .fetch_all(e)
     .await

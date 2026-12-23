@@ -109,6 +109,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         access_level: access::name(level).into(),
         ancestors: ancestors.iter().map(|a| Breadcrumb { id: a.id, name: a.name.clone(), full_path: a.full_path.clone() }).collect(),
         policy,
+        registry_host: state.cfg.registry.enabled.then(|| crate::registry::host(&state)),
         group: GroupDto::from(&ns, &state.cfg),
     }))
 }
@@ -483,8 +484,12 @@ pub async fn list_bot_tokens(state: &AppState, source_type: &str, source_id: i64
                 access_level: access::name(level).into(),
                 scopes: t.scopes,
                 expires_at: t.expires_at,
+                expired: t.expired,
                 revoked: t.revoked || bot.state != "active",
+                created_at: t.created_at,
                 last_used_at: t.last_used_at,
+                token_prefix: t.token_prefix,
+                previous_expires_at: t.previous_expires_at,
             });
         }
     }
@@ -503,6 +508,124 @@ pub async fn revoke_bot(state: &AppState, principal: &Principal, source: members
     crate::ci::pipeline::cancel_jobs_of(state, bot.id).await?;
     services::audit(state, principal, "access_token_revoked", Some((source_type, source_id)), json!({ "bot": bot.username }), None).await;
     Ok(())
+}
+
+/// A new secret for a machine's access, under the same name and rights.
+#[derive(Deserialize, ToSchema)]
+pub struct RotateToken {
+    /// When the new secret expires; never when left out.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// For how many hours the secret it replaces still works, so that the machine
+    /// can be given the new one: 24 when left out, 168 at most, 0 to stop it at once.
+    #[serde(default = "default_overlap")]
+    pub overlap_hours: u32,
+}
+
+const fn default_overlap() -> u32 {
+    24
+}
+const MAX_OVERLAP_HOURS: u32 = 168;
+
+impl RotateToken {
+    /// Until when the secret before works.
+    fn keep_until(&self) -> ApiResult<DateTime<Utc>> {
+        check_expiry(self.expires_at)?;
+        if self.overlap_hours > MAX_OVERLAP_HOURS {
+            return Err(ApiError::bad(format!("the old secret can stay for {MAX_OVERLAP_HOURS} hours at most")));
+        }
+        Ok(Utc::now() + chrono::Duration::hours(self.overlap_hours.into()))
+    }
+}
+
+pub(crate) fn check_expiry(at: Option<DateTime<Utc>>) -> ApiResult<()> {
+    if at.is_some_and(|at| at <= Utc::now()) { Err(ApiError::bad("the expiry date has passed")) } else { Ok(()) }
+}
+
+/// Rotate the token of a project's or group's bot. Whoever does it learns a secret
+/// with the bot's role: they need the right to grant that role (`members::add`).
+pub async fn rotate_bot(
+    state: &AppState,
+    principal: &Principal,
+    source: members::Source<'_>,
+    bot_id: i64,
+    req: RotateToken,
+) -> ApiResult<NewToken> {
+    let keep_until = req.keep_until()?;
+    let (source_type, source_id) = source.key();
+    let bot = forgust_db::users::bots_for(&state.db, source_type, source_id)
+        .await?
+        .into_iter()
+        .find(|b| b.id == bot_id && !b.is_builtin_bot() && b.is_active())
+        .ok_or(ApiError::NotFound)?;
+    let gone = || ApiError::conflict("this token no longer works: create a new one");
+    let t = forgust_db::tokens::list_pats(&state.db, bot.id).await?.into_iter().find(|t| !t.revoked && !t.expired).ok_or_else(gone)?;
+    let level = forgust_db::members::level_of(&state.db, source_type, source_id, bot.id).await?.ok_or_else(gone)?;
+    // its membership ends with the token: both move to the new date
+    members::add(state, principal, source, bot.id, level, req.expires_at).await?;
+    let token = crypto::random_token(crypto::prefix::PERSONAL);
+    let (hash, prefix) = (crypto::token_hash(&token), crypto::token_prefix(&token));
+    if !forgust_db::tokens::replace_pat_secret(&state.db, t.id, &hash, &prefix, req.expires_at, keep_until).await? {
+        return Err(gone());
+    }
+    let details = json!({ "bot": bot.username, "overlap_hours": req.overlap_hours });
+    services::audit(state, principal, "access_token_rotated", Some((source_type, source_id)), details, None).await;
+    Ok(NewToken { id: t.id, token, username: Some(bot.username) })
+}
+
+pub async fn rotate_deploy(
+    state: &AppState,
+    principal: &Principal,
+    token_id: i64,
+    project_id: Option<i64>,
+    namespace_id: Option<i64>,
+    req: RotateToken,
+) -> ApiResult<NewToken> {
+    let keep_until = req.keep_until()?;
+    let token = crypto::random_token(crypto::prefix::DEPLOY);
+    let (name, username) = forgust_db::tokens::replace_deploy_token_secret(
+        &state.db,
+        token_id,
+        project_id,
+        namespace_id,
+        &crypto::token_hash(&token),
+        &crypto::token_prefix(&token),
+        req.expires_at,
+        keep_until,
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let target = project_id.map(|i| ("project", i)).or(namespace_id.map(|i| ("namespace", i)));
+    let details = json!({ "name": name, "overlap_hours": req.overlap_hours });
+    services::audit(state, principal, "deploy_token_rotated", target, details, None).await;
+    Ok(NewToken { id: token_id, token, username: Some(username) })
+}
+
+/// Give a group access token a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session).
+#[utoipa::path(post, path = "/api/v1/groups/{id}/access_tokens/{bot_id}/rotate", request_body = RotateToken, responses((status = 200, body = NewToken)), tag = "groups")]
+pub async fn rotate_access_token(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    Path((id, bot_id)): Path<(String, i64)>,
+    Json(req): Json<RotateToken>,
+) -> ApiResult<Json<NewToken>> {
+    p.may_mint_credentials()?;
+    super::user::require_confirmed(&state, &u)?;
+    let ns = group_for(&state, &p, &id, GroupAction::Admin).await?;
+    Ok(Json(rotate_bot(&state, &p, members::Source::Group(&ns), bot_id, req).await?))
+}
+
+/// Give a deploy token of the group a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session).
+#[utoipa::path(post, path = "/api/v1/groups/{id}/deploy_tokens/{token_id}/rotate", request_body = RotateToken, responses((status = 200, body = NewToken)), tag = "groups")]
+pub async fn rotate_deploy_token(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    Path((id, token_id)): Path<(String, i64)>,
+    Json(req): Json<RotateToken>,
+) -> ApiResult<Json<NewToken>> {
+    p.may_mint_credentials()?;
+    super::user::require_confirmed(&state, &u)?;
+    let ns = group_for(&state, &p, &id, GroupAction::Admin).await?;
+    Ok(Json(rotate_deploy(&state, &p, token_id, None, Some(ns.id), req).await?))
 }
 
 /// The group's access tokens, held by its bot members (Owners only).
@@ -569,10 +692,12 @@ pub async fn create_deploy(
         &req.name,
         &username,
         &crypto::token_hash(&token),
+        &crypto::token_prefix(&token),
         project_id,
         namespace_id,
         &req.scopes,
         req.expires_at,
+        principal.id(),
     )
     .await?;
     let target = project_id.map(|i| ("project", i)).or(namespace_id.map(|i| ("namespace", i)));

@@ -2102,6 +2102,36 @@
         }
       }
     },
+    "/api/v1/groups/{id}/access_tokens/{bot_id}/rotate": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Give a group access token a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session).",
+        "operationId": "rotate_access_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/groups/{id}/analytics/ci": {
       "get": {
         "tags": [
@@ -2447,6 +2477,36 @@
         "operationId": "revoke_deploy_token",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/groups/{id}/deploy_tokens/{token_id}/rotate": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Give a deploy token of the group a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session).",
+        "operationId": "rotate_deploy_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -3532,6 +3592,36 @@
         }
       }
     },
+    "/api/v1/projects/{id}/access_tokens/{bot_id}/rotate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Give a project access token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers who may grant its role; needs a signed-in browser session).",
+        "operationId": "rotate_access_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/ai_review": {
       "get": {
         "tags": [
@@ -4395,6 +4485,36 @@
         "operationId": "revoke_deploy_token",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/deploy_tokens/{token_id}/rotate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Give a deploy token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers; needs a signed-in browser session).",
+        "operationId": "rotate_deploy_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -10838,6 +10958,14 @@
           "name": {
             "type": "string"
           },
+          "previous_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the secret before the last rotation still works (project and\ngroup access tokens only)."
+          },
           "revoked": {
             "type": "boolean"
           },
@@ -10875,7 +11003,9 @@
           "name",
           "access_level",
           "scopes",
-          "revoked"
+          "expired",
+          "revoked",
+          "created_at"
         ],
         "properties": {
           "access_level": {
@@ -10888,6 +11018,14 @@
           },
           "bot_username": {
             "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "Whether `expires_at` has passed, by the server's clock."
           },
           "expires_at": {
             "type": [
@@ -10906,6 +11044,14 @@
           "name": {
             "type": "string"
           },
+          "previous_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the secret before the last rotation still works."
+          },
           "revoked": {
             "type": "boolean"
           },
@@ -10914,6 +11060,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "token_prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret's first characters; None for tokens made before it was kept."
           }
         }
       },
@@ -11059,6 +11212,14 @@
         "properties": {
           "can_push": {
             "type": "boolean"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it reaches this project; no end when left out."
           },
           "key": {
             "type": "string"
@@ -15434,7 +15595,8 @@
           "title",
           "fingerprint",
           "can_push",
-          "created_at"
+          "created_at",
+          "expired"
         ],
         "properties": {
           "can_push": {
@@ -15442,7 +15604,20 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When this project added it."
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "Whether `expires_at` has passed, by the server's clock."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it reaches this project."
           },
           "fingerprint": {
             "type": "string"
@@ -15450,6 +15625,14 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Its last use on this project."
           },
           "title": {
             "type": "string"
@@ -15463,6 +15646,7 @@
           "name",
           "username",
           "scopes",
+          "expired",
           "revoked",
           "created_at"
         ],
@@ -15470,6 +15654,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "Whether `expires_at` has passed, by the server's clock."
           },
           "expires_at": {
             "type": [
@@ -15482,6 +15670,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "name": {
             "type": "string"
           },
@@ -15491,6 +15686,14 @@
               "null"
             ],
             "format": "int64"
+          },
+          "previous_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the secret before the last rotation still works."
           },
           "project_id": {
             "type": [
@@ -15507,6 +15710,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "token_prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret's first characters; None for tokens made before it was kept."
           },
           "username": {
             "type": "string"
@@ -16838,6 +17048,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "registry_host": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What `docker login` takes for the images of its projects; none while the registry is off."
               }
             }
           }
@@ -25509,6 +25726,26 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "RotateToken": {
+        "type": "object",
+        "description": "A new secret for a machine's access, under the same name and rights.",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the new secret expires; never when left out."
+          },
+          "overlap_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "For how many hours the secret it replaces still works, so that the machine\ncan be given the new one: 24 when left out, 168 at most, 0 to stop it at once.",
+            "minimum": 0
           }
         }
       },

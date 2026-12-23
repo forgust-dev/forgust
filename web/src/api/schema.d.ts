@@ -1324,6 +1324,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/groups/{id}/access_tokens/{bot_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a group access token a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session). */
+        post: operations["rotate_access_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups/{id}/analytics/ci": {
         parameters: {
             query?: never;
@@ -1459,6 +1476,23 @@ export interface paths {
         post?: never;
         /** Revoke a deploy token (Owners only). */
         delete: operations["revoke_deploy_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/deploy_tokens/{token_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a deploy token of the group a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session). */
+        post: operations["rotate_deploy_token"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2048,6 +2082,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/access_tokens/{bot_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a project access token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers who may grant its role; needs a signed-in browser session). */
+        post: operations["rotate_access_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/ai_review": {
         parameters: {
             query?: never;
@@ -2452,6 +2503,23 @@ export interface paths {
         post?: never;
         /** Revoke a deploy token (Maintainers). */
         delete: operations["revoke_deploy_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/deploy_tokens/{token_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a deploy token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers; needs a signed-in browser session). */
+        post: operations["rotate_deploy_token"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6437,6 +6505,12 @@ export interface components {
              */
             mcp_used_at?: string | null;
             name: string;
+            /**
+             * Format: date-time
+             * @description Until when the secret before the last rotation still works (project and
+             *     group access tokens only).
+             */
+            previous_expires_at?: string | null;
             revoked: boolean;
             /** Format: date-time */
             revoked_at?: string | null;
@@ -6458,12 +6532,23 @@ export interface components {
             bot_user_id: number;
             bot_username: string;
             /** Format: date-time */
+            created_at: string;
+            /** @description Whether `expires_at` has passed, by the server's clock. */
+            expired: boolean;
+            /** Format: date-time */
             expires_at?: string | null;
             /** Format: date-time */
             last_used_at?: string | null;
             name: string;
+            /**
+             * Format: date-time
+             * @description Until when the secret before the last rotation still works.
+             */
+            previous_expires_at?: string | null;
             revoked: boolean;
             scopes: string[];
+            /** @description The secret's first characters; None for tokens made before it was kept. */
+            token_prefix?: string | null;
         };
         /** @enum {string} */
         ActionKind: "create" | "update" | "delete" | "move";
@@ -6542,6 +6627,11 @@ export interface components {
         };
         AddDeployKey: {
             can_push?: boolean;
+            /**
+             * Format: date-time
+             * @description Until when it reaches this project; no end when left out.
+             */
+            expires_at?: string | null;
             key: string;
             title: string;
         };
@@ -8081,27 +8171,53 @@ export interface components {
         };
         DeployKey: {
             can_push: boolean;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When this project added it.
+             */
             created_at: string;
+            /** @description Whether `expires_at` has passed, by the server's clock. */
+            expired: boolean;
+            /**
+             * Format: date-time
+             * @description Until when it reaches this project.
+             */
+            expires_at?: string | null;
             fingerprint: string;
             /** Format: int64 */
             id: number;
+            /**
+             * Format: date-time
+             * @description Its last use on this project.
+             */
+            last_used_at?: string | null;
             title: string;
         };
         DeployToken: {
             /** Format: date-time */
             created_at: string;
+            /** @description Whether `expires_at` has passed, by the server's clock. */
+            expired: boolean;
             /** Format: date-time */
             expires_at?: string | null;
             /** Format: int64 */
             id: number;
+            /** Format: date-time */
+            last_used_at?: string | null;
             name: string;
             /** Format: int64 */
             namespace_id?: number | null;
+            /**
+             * Format: date-time
+             * @description Until when the secret before the last rotation still works.
+             */
+            previous_expires_at?: string | null;
             /** Format: int64 */
             project_id?: number | null;
             revoked: boolean;
             scopes: string[];
+            /** @description The secret's first characters; None for tokens made before it was kept. */
+            token_prefix?: string | null;
             username: string;
         };
         Deployment: {
@@ -8482,6 +8598,8 @@ export interface components {
             can_create_project: boolean;
             can_create_subgroup: boolean;
             policy?: components["schemas"]["OrgPolicyDto"] | null;
+            /** @description What `docker login` takes for the images of its projects; none while the registry is off. */
+            registry_host?: string | null;
         };
         GroupDto: {
             /** @description The avatar's URL (versioned), when it has one. */
@@ -11556,6 +11674,20 @@ export interface components {
              */
             reviews: number;
             username: string;
+        };
+        /** @description A new secret for a machine's access, under the same name and rights. */
+        RotateToken: {
+            /**
+             * Format: date-time
+             * @description When the new secret expires; never when left out.
+             */
+            expires_at?: string | null;
+            /**
+             * Format: int32
+             * @description For how many hours the secret it replaces still works, so that the machine
+             *     can be given the new one: 24 when left out, 168 at most, 0 to stop it at once.
+             */
+            overlap_hours?: number;
         };
         RuleBody: {
             /** Format: int32 */
@@ -14723,6 +14855,29 @@ export interface operations {
             };
         };
     };
+    rotate_access_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateToken"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewToken"];
+                };
+            };
+        };
+    };
     group_ci: {
         parameters: {
             query?: never;
@@ -14986,6 +15141,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    rotate_deploy_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateToken"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewToken"];
+                };
             };
         };
     };
@@ -15909,6 +16087,29 @@ export interface operations {
             };
         };
     };
+    rotate_access_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateToken"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewToken"];
+                };
+            };
+        };
+    };
     get: {
         parameters: {
             query?: never;
@@ -16568,6 +16769,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    rotate_deploy_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateToken"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewToken"];
+                };
             };
         };
     };

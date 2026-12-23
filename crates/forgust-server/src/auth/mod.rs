@@ -226,6 +226,9 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resol
         }
     } else if token.starts_with(crypto::prefix::DEPLOY) {
         if let Some(t) = forgust_db::tokens::find_deploy_token(&state.db, &hash).await? {
+            if t.last_used_at.is_none_or(|at| chrono::Utc::now() - at > chrono::Duration::minutes(1)) {
+                forgust_db::tokens::touch_deploy_token(&state.db, t.id).await?;
+            }
             return Ok(Resolved::Live(Principal::DeployToken { token: t }, None));
         }
     } else if token.starts_with(crypto::prefix::JOB)

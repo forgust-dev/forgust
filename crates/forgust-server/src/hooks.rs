@@ -231,8 +231,12 @@ pub async fn decode_principal(state: &AppState, encoded: &str) -> ApiResult<Prin
                     namespace_id: None,
                     scopes: vec![],
                     expires_at: None,
+                    expired: false,
                     revoked: false,
                     created_at: chrono::Utc::now(),
+                    last_used_at: None,
+                    token_prefix: None,
+                    previous_expires_at: None,
                 },
             }
         }

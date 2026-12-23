@@ -437,6 +437,8 @@
     "admin_access_refused": {
       "token_scope": "<about/> was refused the admin API: the token has no admin_mode scope",
       "not_admin": "<about/> was refused the admin API: not an administrator"
-    }
+    },
+    "access_token_rotated": "<who/> gave an access token a new secret<in> in <about/></in>",
+    "deploy_token_rotated": "<who/> gave the deploy token “{{name}}” a new secret<in> in <about/></in>"
   }
 }

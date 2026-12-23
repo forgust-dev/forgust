@@ -20,6 +20,7 @@ pub mod emails;
 pub mod groups;
 pub mod install;
 pub mod issues;
+pub mod machine_access;
 pub mod members;
 pub mod merge_train;
 pub mod milestones;

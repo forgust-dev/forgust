@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH dt AS (\n               UPDATE deploy_tokens SET expiry_warned_at = now()\n                WHERE NOT revoked AND expiry_warned_at IS NULL AND expires_at > now() AND expires_at <= now() + make_interval(days => $1)\n                  AND created_at < now() - interval '1 day'\n               RETURNING name, project_id, namespace_id, expires_at, created_by),\n           dk AS (\n               UPDATE deploy_keys_projects l SET expiry_warned_at = now() FROM ssh_keys k\n                WHERE k.id = l.deploy_key_id AND l.expiry_warned_at IS NULL AND l.expires_at > now()\n                  AND l.expires_at <= now() + make_interval(days => $1) AND l.created_at < now() - interval '1 day'\n               RETURNING k.title AS name, l.project_id, NULL::bigint AS namespace_id, l.expires_at, l.created_by),\n           at AS (\n               UPDATE personal_access_tokens t SET expiry_warned_at = now() FROM users u\n                WHERE u.id = t.user_id AND u.user_type IN ('project_bot', 'group_bot') AND u.state = 'active'\n                  AND NOT t.revoked AND t.expiry_warned_at IS NULL AND t.expires_at > now()\n                  AND t.expires_at <= now() + make_interval(days => $1) AND t.created_at < now() - interval '1 day'\n               RETURNING t.name, t.expires_at, u.id AS bot_id, u.bot_source_type, u.bot_source_id)\n           SELECT name AS \"name!\", project_id, namespace_id, expires_at AS \"expires_at!\", created_by FROM dt\n           UNION ALL SELECT name, project_id, namespace_id, expires_at, created_by FROM dk\n           UNION ALL SELECT at.name, CASE WHEN bot_source_type = 'project' THEN bot_source_id END,\n                            CASE WHEN bot_source_type = 'namespace' THEN bot_source_id END, at.expires_at, m.created_by\n                       FROM at LEFT JOIN members m ON m.user_id = at.bot_id AND m.source_type = at.bot_source_type AND m.source_id = at.bot_source_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "namespace_id",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "created_by",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "13fbea051a0f025db6f475c6bc510258690189ba1f34c9d0c62bb846f72a3734"
+}

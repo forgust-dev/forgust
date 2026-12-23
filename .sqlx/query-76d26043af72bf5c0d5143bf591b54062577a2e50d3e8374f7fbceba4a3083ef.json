@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE deploy_tokens\n            SET previous_token_hash = token_hash, previous_expires_at = least($7, expires_at),\n                token_hash = $4, token_prefix = $5, expires_at = $6, expiry_warned_at = NULL\n          WHERE id = $1 AND project_id IS NOT DISTINCT FROM $2 AND namespace_id IS NOT DISTINCT FROM $3\n            AND NOT revoked AND (expires_at IS NULL OR expires_at > now())\n         RETURNING name, username",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "username"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Bytea",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "76d26043af72bf5c0d5143bf591b54062577a2e50d3e8374f7fbceba4a3083ef"
+}

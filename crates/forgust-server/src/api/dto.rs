@@ -132,6 +132,8 @@ pub struct GroupDetail {
     pub can_create_project: bool,
     pub can_create_subgroup: bool,
     pub can_admin: bool,
+    /// What `docker login` takes for the images of its projects; none while the registry is off.
+    pub registry_host: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -370,6 +372,13 @@ pub struct AccessTokenDto {
     pub access_level: String,
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// Whether `expires_at` has passed, by the server's clock.
+    pub expired: bool,
     pub revoked: bool,
+    pub created_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
+    /// The secret's first characters; None for tokens made before it was kept.
+    pub token_prefix: Option<String>,
+    /// Until when the secret before the last rotation still works.
+    pub previous_expires_at: Option<DateTime<Utc>>,
 }

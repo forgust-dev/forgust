@@ -1,5 +1,6 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use chrono::{DateTime, Utc};
 use forgust_db::audit::AuditEvent;
 use forgust_db::ssh_keys::DeployKey;
 use forgust_db::tokens::DeployToken;
@@ -12,8 +13,8 @@ use super::dto::{
     AccessTokenDto, Breadcrumb, InheritedMemberDto, MemberDto, NewToken, ProjectDetail, ProjectDto, ProtectedBranchDto, ShareDto,
 };
 use super::groups::{
-    AddMember, CreateAccessToken, CreateDeployToken, ShareRequest, create_bot_token, create_deploy, list_bot_tokens, parse_level,
-    resolve_member, revoke_bot,
+    AddMember, CreateAccessToken, CreateDeployToken, RotateToken, ShareRequest, check_expiry, create_bot_token, create_deploy,
+    list_bot_tokens, parse_level, resolve_member, revoke_bot, rotate_bot, rotate_deploy,
 };
 use super::{Paging, load_namespace, load_project, project_for};
 use crate::auth::authz::{ProjectAction, project_role};
@@ -487,6 +488,8 @@ pub struct AddDeployKey {
     pub key: String,
     #[serde(default)]
     pub can_push: bool,
+    /// Until when it reaches this project; no end when left out.
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 /// Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session).
@@ -500,6 +503,7 @@ pub async fn add_deploy_key(
     p.may_mint_credentials()?;
     super::user::require_confirmed(&state, &u)?;
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
+    check_expiry(req.expires_at)?;
     let (key, fp) = super::user::parse_public_key(&req.key)?;
     // expired keys too: an expired personal key still holds its fingerprint
     let key_id = match forgust_db::ssh_keys::find_including_expired(&state.db, &fp).await? {
@@ -511,7 +515,7 @@ pub async fn add_deploy_key(
                 .await?
         }
     };
-    forgust_db::ssh_keys::link_deploy_key(&state.db, key_id, proj.id, req.can_push).await?;
+    forgust_db::ssh_keys::link_deploy_key(&state.db, key_id, proj.id, req.can_push, req.expires_at, p.id()).await?;
     services::audit(
         &state,
         &p,
@@ -578,6 +582,34 @@ pub async fn revoke_deploy_token(
     }
     services::audit(&state, &p, "deploy_token_revoked", Some(("project", proj.id)), json!({ "token_id": token_id }), None).await;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Give a deploy token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers; needs a signed-in browser session).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/deploy_tokens/{token_id}/rotate", request_body = RotateToken, responses((status = 200, body = NewToken)), tag = "projects")]
+pub async fn rotate_deploy_token(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    Path((id, token_id)): Path<(String, i64)>,
+    Json(req): Json<RotateToken>,
+) -> ApiResult<Json<NewToken>> {
+    p.may_mint_credentials()?;
+    super::user::require_confirmed(&state, &u)?;
+    let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
+    Ok(Json(rotate_deploy(&state, &p, token_id, Some(proj.id), None, req).await?))
+}
+
+/// Give a project access token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers who may grant its role; needs a signed-in browser session).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/access_tokens/{bot_id}/rotate", request_body = RotateToken, responses((status = 200, body = NewToken)), tag = "projects")]
+pub async fn rotate_access_token(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    Path((id, bot_id)): Path<(String, i64)>,
+    Json(req): Json<RotateToken>,
+) -> ApiResult<Json<NewToken>> {
+    p.may_mint_credentials()?;
+    super::user::require_confirmed(&state, &u)?;
+    let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
+    Ok(Json(rotate_bot(&state, &p, members::Source::Project(&proj), bot_id, req).await?))
 }
 
 /// The project's access tokens, held by its bot members (Maintainers).

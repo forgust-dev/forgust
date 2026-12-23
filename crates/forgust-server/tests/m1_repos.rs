@@ -370,6 +370,14 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     let push = git_env(&repo, &["push", &url, "main:deploy"], &denv).await;
     assert!(!push.ok && push.stderr.contains("not allowed to push"), "{}", push.stderr);
 
+    // its use shows, and past its expiry on this project it is refused
+    let keys = owner.ok_get(&format!("/api/v1/projects/{proj}/deploy_keys")).await;
+    assert!(keys[0]["last_used_at"].is_string(), "{keys}");
+    sqlx::query("UPDATE deploy_keys_projects SET expires_at = now() - interval '1 minute'").execute(&srv.state.db).await.unwrap();
+    assert!(!git_env(&work, &["ls-remote", &url], &denv).await.ok, "an expired deploy key");
+    let keys = owner.ok_get(&format!("/api/v1/projects/{proj}/deploy_keys")).await;
+    assert_eq!(keys[0]["expired"], true);
+
     // a key added for signing only cannot sign in over SSH; one added for
     // authentication, used the same way, can
     let new_key = |file: &str| {
@@ -837,4 +845,78 @@ async fn invalid_tokens_move_to_the_archive(pool: sqlx::PgPool) {
     assert_eq!(gone, [("expired-44d".into(), prefixes["expired-44d"].clone()), ("revoked-8d".into(), prefixes["revoked-8d"].clone())]);
     let revocations = srv.audit_events("token_revoked").await;
     assert!(revocations.iter().any(|(_, _, d)| d["name"] == "both" && d["prefix"] == prefixes["both"].as_str()));
+}
+
+/// A machine's secret is replaced under the same name: the one before works for the overlap,
+/// then no more; nobody rotates a token of a role above theirs; the last week is announced.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn machine_access_rotates_and_warns(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (org, _sub, proj) = org_project(&owner).await;
+    let work = srv.work_dir("rotation");
+    seed_repo(&work).await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    let maintainer = srv.user("mia", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/members"), json!({ "username": "mia", "access_level": "maintainer" })).await;
+    let soon = |days: i64| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339();
+
+    // a deploy token
+    let base = format!("/api/v1/projects/{proj}/deploy_tokens");
+    let old = owner.ok_post(&base, json!({ "name": "prod", "scopes": ["read_repository"], "expires_at": soon(30) })).await;
+    let id = old["id"].as_i64().unwrap();
+    let url = |t: &Value| {
+        format!("http://{}:{}@{}/acme/platform/api.git", old["username"].as_str().unwrap(), t["token"].as_str().unwrap(), srv.host())
+    };
+    must(git(&work, &["ls-remote", &url(&old)]).await);
+    let row = owner.ok_get(&base).await[0].clone();
+    assert!(row["last_used_at"].is_string(), "{row}");
+    assert!(old["token"].as_str().unwrap().starts_with(row["token_prefix"].as_str().unwrap()));
+    assert_eq!(owner.post(&format!("{base}/{id}/rotate"), json!({ "expires_at": soon(-1) })).await.0, 400);
+    assert_eq!(owner.post(&format!("{base}/{id}/rotate"), json!({ "overlap_hours": 1000 })).await.0, 400);
+    let new = owner.ok_post(&format!("{base}/{id}/rotate"), json!({ "expires_at": soon(90) })).await;
+    assert_eq!((&new["id"], &new["username"]), (&old["id"], &old["username"]));
+    must(git(&work, &["ls-remote", &url(&new)]).await);
+    must(git(&work, &["ls-remote", &url(&old)]).await);
+    sqlx::query("UPDATE deploy_tokens SET previous_expires_at = now() - interval '1 second'").execute(&srv.state.db).await.unwrap();
+    assert!(!git(&work, &["ls-remote", &url(&old)]).await.ok, "past the overlap");
+    // no overlap: the one before stops at once; revoked, both do, and it cannot come back
+    let last = owner.ok_post(&format!("{base}/{id}/rotate"), json!({ "overlap_hours": 0 })).await;
+    assert!(!git(&work, &["ls-remote", &url(&new)]).await.ok);
+    let again = owner.ok_post(&format!("{base}/{id}/rotate"), json!({})).await;
+    owner.delete(&format!("{base}/{id}")).await;
+    for t in [&last, &again] {
+        assert!(!git(&work, &["ls-remote", &url(t)]).await.ok, "revoked");
+    }
+    assert_eq!(owner.post(&format!("{base}/{id}/rotate"), json!({})).await.0, 404);
+
+    // an access token, whose bot is the Owner: a Maintainer would learn a secret above their role
+    let base = format!("/api/v1/projects/{proj}/access_tokens");
+    let old = owner.ok_post(&base, json!({ "name": "script", "access_level": "owner", "scopes": ["api"], "expires_at": soon(5) })).await;
+    let bot = owner.ok_get(&base).await[0]["bot_user_id"].as_i64().unwrap();
+    assert_eq!(maintainer.post(&format!("{base}/{bot}/rotate"), json!({})).await.0, 403);
+    let by = |t: &Value| Client::with_token(&srv.base, t["token"].as_str().unwrap());
+    assert_eq!(by(&old).post(&format!("{base}/{bot}/rotate"), json!({})).await.0, 403, "a token does not renew itself");
+    // of another project: not found
+    let other = owner.ok_post("/api/v1/projects", json!({ "name": "Other", "path": "other", "namespace_id": org })).await;
+    assert_eq!(owner.post(&format!("/api/v1/projects/{}/access_tokens/{bot}/rotate", other["id"]), json!({})).await.0, 404);
+    let new = owner.ok_post(&format!("{base}/{bot}/rotate"), json!({ "expires_at": soon(5) })).await;
+    for t in [&old, &new] {
+        assert_eq!(by(t).get(&format!("/api/v1/projects/{proj}")).await.0, 200);
+    }
+
+    // a week before it expires, whoever gave it is told, once
+    forgust_server::services::machine_access::warn_expiring(&srv.state).await.unwrap();
+    wait_jobs(&srv.state).await;
+    let told = || srv.state.mailer.sent().into_iter().filter(|m| m.subject.contains("script")).collect::<Vec<_>>();
+    assert!(told().is_empty(), "made today");
+    sqlx::query("UPDATE personal_access_tokens SET created_at = now() - interval '2 days'").execute(&srv.state.db).await.unwrap();
+    for _ in 0..2 {
+        forgust_server::services::machine_access::warn_expiring(&srv.state).await.unwrap();
+    }
+    wait_jobs(&srv.state).await;
+    let told = told();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].to, vec!["olivia@example.com".to_string()]);
+    assert!(told[0].body.contains("/acme/platform/api/-/settings/machine_access"), "{}", told[0].body);
 }
