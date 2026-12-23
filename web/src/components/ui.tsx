@@ -478,7 +478,9 @@ export function useFormRun(onDone: () => void = () => {}) {
   return { run, msg, error };
 }
 
-export const levelName = (l: string) => l[0].toUpperCase() + l.slice(1).replace("_", " ");
+export const levelName = (l: string) => i18next.t(`role.${l as "owner"}`, { defaultValue: l });
+/** The same as a mark (a badge, after a name): "owner". */
+export const levelMark = (l: string) => i18next.t(`role_mark.${l as "owner"}`, { defaultValue: l });
 
 export function LevelSelect({ value, onChange, levels, label }: { value: string; onChange: (v: string) => void; levels?: readonly string[]; label?: string }) {
   const all = levels ?? LEVELS;

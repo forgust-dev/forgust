@@ -33,7 +33,7 @@
     "to_merge": "Délai de fusion"
   },
   "people": {
-    "title": "Contributions",
+    "title": "Contributeurs",
     "counting": "Décompte des commits de la branche par défaut…",
     "none": "Aucun commit sur la branche par défaut sur cette période.",
     "authors": "Auteurs",
@@ -112,7 +112,7 @@
   "foot": "Une réponse est un commentaire d’une autre personne que l’auteur, ou la fermeture par cette personne ; une relecture est une approbation, une demande de modifications, un commentaire sur une ligne du diff ou une fusion par quelqu’un d’autre. Les tickets confidentiels, les commentaires internes et ce qu’écrivent les bots ne sont pas comptés.",
   "refs": {
     "label": "Pipelines de",
-    "all": "Toutes les refs",
+    "all": "Toutes les références",
     "default": "Branche par défaut",
     "merge_request": "Merge requests",
     "tag": "Tags",
@@ -138,7 +138,7 @@
     "failing": "Jobs en échec",
     "none_failed": "Aucun job n’a échoué sur cette période.",
     "failed_of": "{{failed}} sur {{runs}} en échec",
-    "allowed": "autorisés : {{n}}",
+    "allowed": "échecs tolérés : {{n}}",
     "slowest": "Jobs les plus lents",
     "slowest_label": "Jobs les plus lents, durée médiane",
     "phases": "Phases des runners Forgust",
@@ -193,7 +193,7 @@
     "foot": "Lignes : d’après les rapports de couverture (une ligne est couverte quand les tests d’un job l’ont exécutée). Journaux des jobs : la moyenne de ce que les jobs lisent avec le mot-clé <code>coverage</code>. Par jour, le dernier pipeline terminé de la branche par défaut."
   },
   "projects": {
-    "none": "Aucun projet de ce groupe dont vous pouvez lire le code.",
+    "none": "Vous ne pouvez lire le code d’aucun projet de ce groupe.",
     "project": "Projet",
     "merged": "Fusionnées",
     "open_issues": "Tickets ouverts",

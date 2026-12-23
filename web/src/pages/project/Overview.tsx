@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
 import { api, botName, encPath, filesLink, qs, refLink, refName, type S } from "../../api/client";
-import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
+import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy, levelMark } from "../../components/ui";
 import { Segmented, Select } from "../../components/controls";
 import { VisibilityBadge } from "../../components/visibility";
 import { FormActions, FormDialog } from "../../components/FormDialog";
@@ -118,7 +118,7 @@ export function ProjectHeader({ ctx }: { ctx: Ctx }) {
           </StateBadge>
         )}
         <span className="grow" />
-        {p.access_level !== "none" && <Badge>{p.access_level}</Badge>}
+        {p.access_level !== "none" && <Badge>{levelMark(p.access_level)}</Badge>}
         {user && <NotificationBell projectId={p.id} name={p.name} />}
         <StarButton p={p} />
         {withCode(p) && <CloneMenu ctx={ctx} gitRef={p.default_branch ?? "main"} small />}

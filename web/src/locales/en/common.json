@@ -388,5 +388,19 @@
     "draft": "Draft",
     "merged": "Merged",
     "closed": "Closed"
+  },
+  "role": {
+    "guest": "Guest",
+    "reporter": "Reporter",
+    "developer": "Developer",
+    "maintainer": "Maintainer",
+    "owner": "Owner"
+  },
+  "role_mark": {
+    "guest": "guest",
+    "reporter": "reporter",
+    "developer": "developer",
+    "maintainer": "maintainer",
+    "owner": "owner"
   }
 }

@@ -9,7 +9,7 @@
     "exact": "Exact",
     "exact_hint": "D’après l’index du code ({{tool}}) créé par le pipeline #{{iid}}, à {{sha}} : ce que le compilateur a résolu",
     "searched": "Par recherche",
-    "searched_hint": "Trouvé par nom avec un analyseur, sans compiler le code : un nom défini à plusieurs endroits les donne tous, et les imports ne sont pas suivis",
+    "searched_hint": "Trouvé par nom avec un analyseur, sans compiler le code : si un nom est défini à plusieurs endroits, tous sont affichés, et les imports ne sont pas suivis",
     "failed": "La recherche a échoué.",
     "here": "Ici",
     "outside": "Défini hors du projet.",
@@ -29,7 +29,7 @@
     "refs_many": "{{count}} de références",
     "refs_other": "{{count}} références",
     "refs_partial_one": "{{count}}+ référence",
-    "refs_partial_many": "{{count}}+ références",
+    "refs_partial_many": "{{count}}+ de références",
     "refs_partial_other": "{{count}}+ références"
   },
   "scip": {
@@ -115,7 +115,7 @@
     "comments_other": "{{count, number}} commentaires"
   },
   "bar": {
-    "show": "Quoi afficher",
+    "show": "Affichage",
     "main": "Parties principales",
     "all": "Tout",
     "history": "Historique",
@@ -149,7 +149,7 @@
     "unavailable": "Cette instance ne propose pas la Smart View.",
     "turn_on": "Activer la Smart View",
     "note": "Prête en quelques secondes en général. Rien ne quitte ce serveur.",
-    "maintainer": "Le rôle Maintainer du projet permet de l’activer."
+    "maintainer": "Un mainteneur du projet peut l’activer."
   },
   "find": {
     "part": "Trouver une partie",
@@ -171,7 +171,7 @@
   "mark": {
     "broken": "En panne",
     "new": "Nouveau",
-    "gone": "Disparu",
+    "gone": "Supprimé",
     "changed": "Modifié",
     "data": "Données supprimées",
     "risk": "À risque"
@@ -312,7 +312,7 @@
   },
   "event": {
     "added": "Ajouté",
-    "removed": "Retiré",
+    "removed": "Supprimé",
     "renamed": "Renommé, avant : {{name}}",
     "used": {
       "uses": "{{name}} l’utilise désormais",
@@ -350,10 +350,10 @@
     "adds_many_one": "Ajoute {{count, number}} bloc : {{names}}",
     "adds_many_many": "Ajoute {{count, number}} de blocs : {{names}}",
     "adds_many_other": "Ajoute {{count, number}} blocs : {{names}}",
-    "removes": "Retire {{name}} ({{kind}})",
-    "removes_many_one": "Retire {{count, number}} bloc : {{names}}",
-    "removes_many_many": "Retire {{count, number}} de blocs : {{names}}",
-    "removes_many_other": "Retire {{count, number}} blocs : {{names}}",
+    "removes": "Supprime {{name}} ({{kind}})",
+    "removes_many_one": "Supprime {{count, number}} bloc : {{names}}",
+    "removes_many_many": "Supprime {{count, number}} de blocs : {{names}}",
+    "removes_many_other": "Supprime {{count, number}} blocs : {{names}}",
     "renames": "Renomme {{from}} en {{to}}",
     "kind": "{{name}} : {{from}} → {{to}}",
     "story": "De {{from}} en {{month}} à {{now}} aujourd’hui : {{changes}} par {{people}}.",
@@ -400,16 +400,16 @@
     "reach_users_other": "Il touche {{count, number}} blocs : ceux qui l’utilisent.",
     "through": "via {{name}}",
     "holds": "le contient",
-    "jobs": "Leurs jobs de CI :"
+    "jobs": "Leurs jobs CI :"
   },
   "legend": {
     "part": "fait partie de",
-    "arrows": "les flèches vont vers ce qui est nécessaire"
+    "arrows": "les flèches pointent vers ce dont un bloc dépend"
   },
   "share": {
     "title": "À partager",
-    "why": "Les blocs qu’une seule personne connaît, sans autre personne désignée : d’abord ceux dont le plus de choses dépendent. Une deuxième personne qui les connaît les rend plus sûrs à modifier.",
-    "none": "Chaque bloc connu d’une seule personne a quelqu’un d’autre de désigné.",
+    "why": "Les blocs qu’une seule personne connaît, sans autre personne désignée ; en premier, ceux dont dépendent le plus d’autres blocs. Quand une deuxième personne les connaît, les modifier est moins risqué.",
+    "none": "Chaque bloc connu d’une seule personne a une autre personne désignée.",
     "reach_one": "{{count, number}} bloc en dépend",
     "reach_many": "{{count, number}} de blocs en dépendent",
     "reach_other": "{{count, number}} blocs en dépendent",

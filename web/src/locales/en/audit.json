@@ -26,11 +26,6 @@
   },
   "role": {
     "none": "no one",
-    "10": "Guest",
-    "20": "Reporter",
-    "30": "Developer",
-    "40": "Maintainer",
-    "50": "Owner",
     "level": "level {{level}}"
   },
   "right": {

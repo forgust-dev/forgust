@@ -33,8 +33,9 @@ const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v
 const n = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
 /** `v` when it is one of those that have a sentence, else `other`. */
 const oneOf = (v: unknown, known: readonly string[], other = "other") => (known.includes(s(v)) ? s(v) : other);
+const ROLES = { 10: "guest", 20: "reporter", 30: "developer", 40: "maintainer", 50: "owner" } as unknown as Record<number, "guest">;
 /** A role by its level: "Developer". */
-const role = (level: unknown) => (n(level) === 0 ? t("role.none") : t(`role.${n(level) as 10}`, { defaultValue: t("role.level", { level: s(level) }) }));
+const role = (level: unknown) => (n(level) === 0 ? t("role.none") : i18next.t(`role.${ROLES[n(level)]}`, { defaultValue: t("role.level", { level: s(level) }) }));
 /** What an administrator's rights allowed (`admin_bypass`). */
 export const rightWord = (action: string) => t(`right.${action as "Push"}`, { defaultValue: action });
 

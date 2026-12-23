@@ -44,7 +44,7 @@
   "integrations": {
     "sub": "Webhooks et jetons pour les scripts et autres services, dans tous les projets du groupe.",
     "webhooks": "Appelez une URL quand quelque chose se passe dans un projet du groupe.",
-    "access_tokens": "Jetons pour les scripts et intégrations, qui agissent comme un bot membre de ce groupe.",
+    "access_tokens": "Jetons pour les scripts et intégrations, qui agissent en tant que bot membre de ce groupe.",
     "deploy_tokens": "Identifiants pour cloner les dépôts du groupe sans compte utilisateur."
   },
   "general": {
@@ -90,9 +90,9 @@
     "save": "Enregistrer les règles"
   },
   "storage": {
-    "description": "Ce que conservent les projets de l’organisation (dépôts, LFS, artefacts et journaux CI, images, fichiers envoyés), par rapport à son quota de stockage.",
+    "description": "Ce que conservent les projets de l’organisation (dépôts, LFS, artefacts et journaux CI, images, fichiers téléversés), par rapport à son quota de stockage.",
     "quota": "Quota de {{group}}, partagé par tous ses projets",
-    "full": "Une fois le quota atteint, les nouveaux push, commits, fusions, fichiers LFS, artefacts CI, images et envois de fichiers sont refusés dans tous les projets de {{group}}. Les quotas sont fixés par l’administration.",
+    "full": "Une fois le quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements sont refusés dans tous les projets de {{group}}. Les quotas sont fixés par l’administration.",
     "no_quota": "{{group}} conserve <strong>{{size}}</strong>. Aucun quota de stockage."
   }
 }

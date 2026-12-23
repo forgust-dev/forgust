@@ -10,9 +10,9 @@
       "dark": "Thème : sombre"
     },
     "button_hint": {
-      "system": "Thème : système (cliquer pour clair)",
-      "light": "Thème : clair (cliquer pour sombre)",
-      "dark": "Thème : sombre (cliquer pour système)"
+      "system": "Thème : système (cliquer pour passer au clair)",
+      "light": "Thème : clair (cliquer pour passer au sombre)",
+      "dark": "Thème : sombre (cliquer pour revenir à celui du système)"
     }
   },
   "user_menu": {

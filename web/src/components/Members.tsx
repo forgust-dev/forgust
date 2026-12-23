@@ -5,7 +5,7 @@ import { fetchers } from "../prefetch";
 import { Trans, useTranslation } from "react-i18next";
 import { api, qs, type S } from "../api/client";
 import { ago } from "../words";
-import { Avatar, ErrorBox, Field, LevelSelect, ListHead, Q, Section, Tile, useDebounced } from "./ui";
+import { Avatar, ErrorBox, Field, LevelSelect, ListHead, Q, Section, Tile, useDebounced, levelMark } from "./ui";
 import { Suggest } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
@@ -48,7 +48,7 @@ function PersonField({ value, onChange, members }: { value: string; onChange: (v
               <span>{u.name || u.username}</span>
               <span className="select-hint">@{u.username}</span>
             </span>
-            {role && <span className="suggest-mark">{t("members.already", { role })}</span>}
+            {role && <span className="suggest-mark">{t("members.already", { role: levelMark(role) })}</span>}
           </>
         );
       }}
@@ -160,7 +160,7 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
   const askUnshare = async (s: S["ShareDto"]) => {
     const ok = await confirm({
       title: t("members.unshare_title", { path: s.group_full_path }),
-      body: t("members.unshare_body", { level: s.max_access_level }),
+      body: t("members.unshare_body", { level: levelMark(s.max_access_level) }),
       action: t("members.unshare"),
       danger: true,
     });
@@ -255,7 +255,7 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
                         <span>{t("members.since", { when: ago(m.created_at) })}</span>
                       </div>
                     </div>
-                    <span className="pill">{m.access_level}</span>
+                    <span className="pill">{levelMark(m.access_level)}</span>
                     {/* a group keeps one owner at least: the last one is not removed (the server says so too) */}
                     {canManage && !(kind === "group" && m.access_level === "owner" && list.filter((o) => o.access_level === "owner").length === 1) && (
                       <button className="btn small danger" onClick={() => void askRemove(m)}>
@@ -290,7 +290,7 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
                     </span>
                   </div>
                 </div>
-                <span className="pill">{m.access_level}</span>
+                <span className="pill">{levelMark(m.access_level)}</span>
               </div>
             ))}
           </div>
@@ -332,7 +332,7 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
                   <div className={"item" + fresh.fresh(s.group_full_path)} key={s.group_id}>
                     <span className="tile group">{s.group_full_path.split("/").pop()?.[0]?.toUpperCase()}</span>
                     <span className="grow ref-name">{s.group_full_path}</span>
-                    <span className="pill">{t("members.up_to_level", { level: s.max_access_level })}</span>
+                    <span className="pill">{t("members.up_to_level", { level: levelMark(s.max_access_level) })}</span>
                     {canManage && (
                       <button className="btn small danger" onClick={() => void askUnshare(s)}>
                         {t("members.unshare")}

@@ -9,14 +9,14 @@
     },
     "what": {
       "search": "Rechercher ou aller à",
-      "find": "Trouver un fichier, ou chercher dans le code, de ce projet",
-      "find_ide": "Trouver un fichier, depuis l’éditeur aussi",
+      "find": "Trouver un fichier ou chercher dans le code de ce projet",
+      "find_ide": "Trouver un fichier, même depuis l’éditeur",
       "help": "Afficher ou masquer les raccourcis clavier",
       "files": "Descendre / monter dans les fichiers",
       "open_entry": "Ouvrir l’élément sélectionné",
       "folder": "Déplier / replier le dossier sélectionné, sur place",
       "file": "Fichier suivant / précédent",
-      "thread": "Fil non résolu suivant / précédent",
+      "thread": "Discussion non résolue suivante / précédente",
       "line": "Déplacer le curseur de ligne (Maj : sélectionner des lignes)",
       "comment": "Commenter les lignes sélectionnées",
       "range": "Sélectionner une plage de lignes (ou glisser sur les numéros)",
@@ -88,7 +88,7 @@
       "open": "<keys/> ouvrir",
       "all": "<keys/> chercher partout",
       "folder": "<keys/> chercher dans ce dossier",
-      "here": "<keys/> chercher dans ce code",
+      "here": "<keys/> chercher dans le code du projet",
       "code": "<keys/> chercher dans le code"
     }
   },
@@ -96,7 +96,7 @@
     "title": "Recherche",
     "field": "Rechercher…",
     "empty": "Cherchez dans les titres des tickets, merge requests et projets que vous pouvez voir, et dans le code de leurs branches par défaut.",
-    "what": "Quoi",
+    "what": "Type de résultat",
     "state": "État",
     "about": {
       "issues": {
@@ -180,8 +180,8 @@
   },
   "card": {
     "unavailable": "Non disponible.",
-    "pipeline": "{{project}} pipeline #{{iid}}",
-    "job": "{{project}} job #{{iid}}",
+    "pipeline": "Pipeline #{{iid}} de {{project}}",
+    "job": "Job #{{iid}} de {{project}}",
     "in_pipeline": "pipeline #{{iid}}",
     "pipeline_status": "pipeline #{{iid}} : {{status}}",
     "someone": "quelqu’un",

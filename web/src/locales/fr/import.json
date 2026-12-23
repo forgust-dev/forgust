@@ -63,12 +63,12 @@
     "smart_view": "Le cartographier dans la Smart View"
   },
   "what_hint": {
-    "merge_requests": "avec leurs commentaires et leurs fils de relecture",
+    "merge_requests": "avec leurs commentaires et leurs discussions de relecture",
     "issues": "avec leurs commentaires",
     "lfs": "copiés par l’API LFS de la source",
-    "owners": "seulement pour les Owners du groupe de destination",
-    "members": "associés par e-mail ; seulement pour les Owners du groupe de destination",
-    "mirror": "un miroir en lecture : ses branches et ses tags continuent de suivre la source (non modifiables ici), avec le jeton conservé pour cela. Les tickets et les merge requests ne sont importés qu’une fois.",
+    "owners": "seulement pour les propriétaires du groupe de destination",
+    "members": "associés par e-mail ; seulement pour les propriétaires du groupe de destination",
+    "mirror": "un miroir pull : ses branches et ses tags continuent de suivre la source (non modifiables ici), avec le jeton conservé pour cela. Les tickets et les merge requests ne sont importés qu’une fois.",
     "smart_view": "ses parties, qui les connaît, et son histoire : chaque changement raconté avec la merge request qui l’a apporté"
   },
   "form": {
@@ -78,16 +78,16 @@
     "address_hint_any": "{{host}} ou votre propre serveur",
     "token": "Jeton d’accès",
     "token_hint": "Facultatif pour les projets publics. Droits nécessaires : {{scopes}}. Conservé chiffré, et effacé à la fin de l’importation (sauf si le dépôt reste synchronisé).",
-    "token_hint_github": "Facultatif pour les projets publics. Droits nécessaires : {{scopes}}. Sans jeton, GitHub autorise 60 requêtes par heure et l’importation attend selon cette limite. Conservé chiffré, et effacé à la fin de l’importation (sauf si le dépôt reste synchronisé).",
+    "token_hint_github": "Facultatif pour les projets publics. Droits nécessaires : {{scopes}}. Sans jeton, GitHub n’autorise que 60 requêtes par heure, et l’importation marque une pause chaque fois que cette limite est atteinte. Conservé chiffré, et effacé à la fin de l’importation (sauf si le dépôt reste synchronisé).",
     "read_access": "accès en lecture",
     "import": "Importer",
-    "what": "Que voulez-vous importer",
+    "what": "Que voulez-vous importer ?",
     "one": "Un projet",
     "many": "Plusieurs projets",
     "project": "Projet",
     "project_hint": "Son chemin, ou son URL (une URL d’une autre forge remplit l’adresse).",
-    "people_gitlab": "Un jeton d’administrateur permet à Forgust de lire les e-mails des personnes et de les associer à des comptes d’ici ; sinon, leurs noms sont conservés sous forme de texte.",
-    "people": "Les personnes sont associées aux comptes d’ici par l’e-mail qu’elles affichent ; les autres gardent leur nom sous forme de texte.",
+    "people_gitlab": "Un jeton d’administrateur permet à Forgust de lire les e-mails des personnes et de les associer aux comptes de cette instance ; sinon, leurs noms sont conservés sous forme de texte.",
+    "people": "Les personnes sont associées aux comptes de cette instance par l’e-mail qu’elles affichent ; les autres gardent leur nom sous forme de texte.",
     "find": "Trouver le projet",
     "connect": "Se connecter",
     "enterprise": "{{version}}+ (Enterprise)"
@@ -114,8 +114,8 @@
   },
   "into": {
     "title": "Vers",
-    "one": "Où il arrive ici, et son chemin. Un chemin comme sub/project crée le sous-groupe.",
-    "many": "Le groupe où arrivent les projets. Leurs sous-groupes y sont créés.",
+    "one": "L’emplacement du projet sur cette instance, et son chemin. Un chemin comme sous-groupe/projet crée le sous-groupe.",
+    "many": "Le groupe où seront créés les projets, avec leurs sous-groupes.",
     "namespace": "Espace de noms",
     "path": "Chemin",
     "group": "Groupe de destination"
@@ -160,16 +160,16 @@
   "started": "commencée {{when}}",
   "retry": {
     "done": "Nouvel essai des projets échoués",
-    "failed_one": "{{count}} projet a échoué. Un nouvel essai saute ce qui a déjà été importé.",
-    "failed_many": "{{count}} de projets ont échoué. Un nouvel essai saute ce qui a déjà été importé.",
-    "failed_other": "{{count}} projets ont échoué. Un nouvel essai saute ce qui a déjà été importé.",
-    "token_again": "Jeton à nouveau (vide : public seulement)",
+    "failed_one": "{{count}} projet a échoué. Un nouvel essai ignore ce qui a déjà été importé.",
+    "failed_many": "{{count}} de projets ont échoué. Un nouvel essai ignore ce qui a déjà été importé.",
+    "failed_other": "{{count}} projets ont échoué. Un nouvel essai ignore ce qui a déjà été importé.",
+    "token_again": "Ressaisir le jeton (vide : projets publics seulement)",
     "token": "Jeton",
     "submit": "Réessayer"
   },
   "people": {
     "title": "Personnes · comptes trouvés : {{matched}}, noms conservés : {{unmatched}}",
-    "about": "Les auteurs sont associés aux comptes d’ici par e-mail. Les autres gardent leur nom de {{source}}, avec la mention « importé ».",
+    "about": "Les auteurs sont associés aux comptes de cette instance par e-mail. Les autres gardent leur nom de {{source}}, avec la mention « importé ».",
     "no_email": "aucun e-mail partagé"
   },
   "stop": {

@@ -45,7 +45,7 @@
     "url_hint": "Les adresses privées et locales sont refusées",
     "secret": "Secret",
     "secret_hint": "Signe chaque envoi : {{header}}.",
-    "posts": "Envoie",
+    "posts": "Format",
     "json_hint": "Le contenu JSON de l’événement, tel que GitLab l’envoie.",
     "chat_hint": "Un court message par événement, au format du webhook entrant de l’application. Non envoyés : pipelines qui démarrent, jobs réussis, mises à jour des merge requests.",
     "empty": "Aucun webhook.",
@@ -57,7 +57,7 @@
     "delete_title": "Supprimer le webhook {{url}} ?",
     "delete_body": "Plus rien n’y est envoyé, et la liste de ses envois disparaît avec lui.",
     "delete": "Supprimer le webhook",
-    "delivered": "Livré",
+    "delivered": "Réussi",
     "failed": "Échoué",
     "status": {
       "pending": "En attente"
@@ -65,7 +65,7 @@
     "attempts": "{{attempts}} tentative(s) · {{ms}} ms · {{when}}"
   },
   "access_tokens": {
-    "project_description": "Des jetons pour les scripts et les intégrations, qui agissent comme un bot membre de ce projet.",
+    "project_description": "Des jetons pour les scripts et les intégrations, qui agissent en tant que bot membre de ce projet.",
     "add": "Créer un jeton",
     "created": "Jeton créé",
     "new": "Nouveau jeton d’accès",
@@ -80,35 +80,35 @@
   "protect": {
     "levels": {
       "no_one": "Personne",
-      "developer": "Developers + Maintainers",
-      "maintainer": "Maintainers"
+      "developer": "Développeurs et mainteneurs",
+      "maintainer": "Mainteneurs"
     },
     "push": {
       "no_one": "Personne ne peut pousser",
-      "developer": "Les Developers et les Maintainers peuvent pousser",
-      "maintainer": "Les Maintainers peuvent pousser",
-      "owner": "Les Owners peuvent pousser",
+      "developer": "Les développeurs et les mainteneurs peuvent pousser",
+      "maintainer": "Les mainteneurs peuvent pousser",
+      "owner": "Les propriétaires peuvent pousser",
       "any": "À partir du rôle {{level}}, on peut pousser"
     },
     "then_merge": {
       "no_one": "personne ne peut fusionner",
-      "developer": "les Developers et les Maintainers peuvent fusionner",
-      "maintainer": "les Maintainers peuvent fusionner",
-      "owner": "les Owners peuvent fusionner",
+      "developer": "les développeurs et les mainteneurs peuvent fusionner",
+      "maintainer": "les mainteneurs peuvent fusionner",
+      "owner": "les propriétaires peuvent fusionner",
       "any": "à partir du rôle {{level}}, on peut fusionner"
     },
     "push_and_merge": {
       "no_one": "Personne ne peut pousser ni fusionner",
-      "developer": "Les Developers et les Maintainers peuvent pousser et fusionner",
-      "maintainer": "Les Maintainers peuvent pousser et fusionner",
-      "owner": "Les Owners peuvent pousser et fusionner",
+      "developer": "Les développeurs et les mainteneurs peuvent pousser et fusionner",
+      "maintainer": "Les mainteneurs peuvent pousser et fusionner",
+      "owner": "Les propriétaires peuvent pousser et fusionner",
       "any": "À partir du rôle {{level}}, on peut pousser et fusionner"
     },
     "create_tags": {
       "no_one": "Personne ne peut créer les tags correspondants",
-      "developer": "Les Developers et les Maintainers peuvent créer les tags correspondants",
-      "maintainer": "Les Maintainers peuvent créer les tags correspondants",
-      "owner": "Les Owners peuvent créer les tags correspondants",
+      "developer": "Les développeurs et les mainteneurs peuvent créer les tags correspondants",
+      "maintainer": "Les mainteneurs peuvent créer les tags correspondants",
+      "owner": "Les propriétaires peuvent créer les tags correspondants",
       "any": "À partir du rôle {{level}}, on peut créer les tags correspondants"
     },
     "protect": "Protéger",
@@ -134,7 +134,7 @@
     "unprotect_body": "Sa règle disparaît : toute personne qui peut pousser vers le projet pourra y pousser, même en force."
   },
   "tags": {
-    "description": "Qui peut créer les tags correspondants et exécuter leurs pipelines, qui reçoivent les variables CI protégées. Personne ne peut les déplacer ni les supprimer par un push ; les Maintainers peuvent les supprimer ici.",
+    "description": "Qui peut créer les tags correspondants et exécuter leurs pipelines, qui reçoivent les variables CI protégées. Personne ne peut les déplacer ni les supprimer par un push ; les mainteneurs peuvent les supprimer ici.",
     "add": "Protéger un tag",
     "name": "Tag ou motif",
     "name_hint": "par ex. v1.0 ou v*",
@@ -163,9 +163,9 @@
     "sub": "Ce qu’il faut à une merge request pour être fusionnée.",
     "description": "Ce qu’il faut à une merge request, en plus des approbations, pour être fusionnée.",
     "pipeline": "Les merge requests ne peuvent être fusionnées que si le pipeline réussit",
-    "trains": "Fusionner par trains de fusion : chaque merge request est testée par-dessus celles qui la précèdent dans la file, puis elles sont fusionnées dans l’ordre",
+    "trains": "Utiliser les trains de fusion : chaque merge request est testée par-dessus celles qui la précèdent dans la file, puis elles sont fusionnées dans l’ordre",
     "needs_pipeline": "(nécessite la règle ci-dessus)",
-    "findings": "Les merge requests dont le pipeline trouve de nouvelles alertes de sécurité critiques ou élevées ne peuvent être fusionnées qu’une fois ces alertes corrigées ou écartées"
+    "findings": "Les merge requests dont le pipeline trouve de nouvelles alertes de sécurité critiques ou élevées ne peuvent être fusionnées qu’une fois ces alertes corrigées ou rejetées"
   },
   "smart_view": {
     "description": "Les parties de ce code, ce dont chacune a besoin et à qui s’adresser, cartographiées par le serveur à chaque nouveau commit de la branche par défaut et des merge requests ouvertes.",
@@ -177,7 +177,7 @@
     "how": "Le serveur le cartographie lui-même, et rien ne quitte l’instance. Seule la dernière carte de la branche par défaut et de chaque merge request ouverte est conservée. Un fichier <code>assay.toml</code> à la racine du dépôt corrige ce qui est trouvé."
   },
   "bot": {
-    "description": "Des commandes écrites dans les commentaires, comme /label ~bug, /assign @alice ou /merge, exécutées par un bot qui rejoint le projet avec le rôle Developer. Activé, sauf si le projet le désactive.",
+    "description": "Des commandes écrites dans les commentaires, comme /label ~bug, /assign @alice ou /merge, exécutées par un bot qui rejoint le projet avec le rôle Développeur. Activé, sauf si le projet le désactive.",
     "unavailable": "Cette instance ne propose pas le bot Forgust.",
     "enable": "Exécuter les commandes écrites dans les commentaires",
     "config_error": "Aucune commande ne s’exécute : <config/> sur la branche par défaut est inutilisable (<error/>).",
@@ -189,9 +189,9 @@
     "by_title_one": "le type de leur titre ({{count}} type)",
     "by_title_many": "le type de leur titre ({{count}} de types)",
     "by_title_other": "le type de leur titre ({{count}} types)",
-    "no_labels": "Il ne met encore de label à aucune merge request.",
-    "labels": "Il met des labels aux merge requests selon {{list}}.",
-    "label_rules": "Les règles sous <code>[labels]</code> dans <config/> mettent des labels aux merge requests selon les chemins modifiés, leur taille et le type de leur titre (<code>fix: …</code>).",
+    "no_labels": "Il n’ajoute encore de label à aucune merge request.",
+    "labels": "Il ajoute des labels aux merge requests selon {{list}}.",
+    "label_rules": "Les règles sous <code>[labels]</code> dans <config/> ajoutent des labels aux merge requests selon les chemins modifiés, leur taille et le type de leur titre (<code>fix: …</code>).",
     "reviews": "Il demande la relecture des merge requests.",
     "no_reviews": "Il ne demande encore de relecture à personne.",
     "reviewer_rules": "Avec des règles sous <code>[reviewers]</code>, il s’adresse aux propriétaires du code des fichiers modifiés, puis à des personnes ou à des groupes à tour de rôle, quand une merge request est prête."
@@ -227,7 +227,7 @@
     "path_hint": "Les anciennes adresses et les anciens dépôts distants continuent de fonctionner : ils mènent ici.",
     "path_hint_redirects": "Les anciennes adresses et les anciens dépôts distants continuent de fonctionner : ils mènent ici. Mènent déjà ici : {{list}}",
     "change_path": "Changer le chemin",
-    "path_changed": "Chemin changé. Les anciennes URL et les anciens dépôts distants continuent de fonctionner.",
+    "path_changed": "Chemin modifié. Les anciennes URL et les anciens dépôts distants continuent de fonctionner.",
     "move_to": "Déplacer vers un autre groupe",
     "move_hint": "Une organisation, un sous-groupe, ou votre espace de noms personnel",
     "move": "Déplacer",
@@ -261,7 +261,7 @@
     "minutes": "Toutes les {{minutes}} minutes"
   },
   "updates": {
-    "description": "Renovate ouvre des merge requests qui mettent à jour les dépendances de ce projet, comme un bot membre du projet. Aucun jeton ni pipeline à configurer.",
+    "description": "Renovate ouvre des merge requests qui mettent à jour les dépendances de ce projet, en tant que bot membre du projet. Aucun jeton ni pipeline à configurer.",
     "unavailable": "Cette instance ne propose pas les mises à jour des dépendances.",
     "enable": "Ouvrir des merge requests qui mettent à jour les dépendances",
     "on": "Les mises à jour des dépendances sont activées : la première exécution commence dans la minute.",
@@ -313,18 +313,18 @@
     "unlock_body": "Le verrou de @{{name}} disparaît : les autres peuvent de nouveau pousser des modifications de ce fichier."
   },
   "storage": {
-    "description": "Ce que ce projet conserve : son dépôt, les fichiers envoyés, les artefacts et journaux de CI, les objets Git LFS et les images de conteneurs ; et ses quotas de stockage, s’il en a.",
+    "description": "Ce que ce projet conserve : son dépôt, les fichiers téléversés, les artefacts et journaux CI, les objets Git LFS et les images de conteneurs ; et ses quotas de stockage, s’il en a.",
     "kind": {
       "repository": "Dépôt",
-      "uploads": "Fichiers envoyés",
-      "artifacts": "Artefacts et journaux de CI",
+      "uploads": "Fichiers téléversés",
+      "artifacts": "Artefacts et journaux CI",
       "lfs": "Git LFS",
       "images": "Images de conteneurs"
     },
     "in": {
       "repository": "le dépôt",
-      "uploads": "les fichiers envoyés",
-      "artifacts": "les artefacts et journaux de CI",
+      "uploads": "les fichiers téléversés",
+      "artifacts": "les artefacts et journaux CI",
       "lfs": "Git LFS",
       "images": "les images de conteneurs"
     },
@@ -337,10 +337,10 @@
     "stored": "<strong>{{size}}</strong> <muted>utilisés</muted>",
     "nothing_in": "Rien dans {{what}}.",
     "or": "{{list}} ou {{last}}",
-    "when_full": "Quand un quota est atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers sont refusés ; la lecture, la suppression et les jobs de CI continuent. Les administrateurs fixent les quotas."
+    "when_full": "Quand un quota est atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements sont refusés ; la lecture, la suppression et les jobs CI continuent. Les administrateurs fixent les quotas."
   },
   "keys": {
-    "description": "Des clés SSH qui n’ouvrent que ce dépôt, en lecture seule sauf autorisation d’écrire.",
+    "description": "Des clés SSH qui ne donnent accès qu’à ce dépôt, en lecture seule sauf autorisation d’écrire.",
     "add": "Ajouter une clé de déploiement",
     "new": "Nouvelle clé de déploiement",
     "title": "Titre",
@@ -357,7 +357,7 @@
     "delete": "Supprimer la clé"
   },
   "mirrors": {
-    "description": "Garder ce dépôt synchronisé avec un autre, sur n’importe quelle forge : récupérer ses branches et ses tags depuis là-bas (ce dépôt est alors en lecture seule), ou les y pousser après chaque modification. Seul le dépôt est répliqué : ni les tickets, ni les merge requests, ni les fichiers LFS.",
+    "description": "Garder ce dépôt synchronisé avec un autre, sur n’importe quelle forge : y récupérer les branches et les tags (ce dépôt est alors en lecture seule), ou les y pousser après chaque modification. Seul le dépôt est répliqué : ni les tickets, ni les merge requests, ni les fichiers LFS.",
     "add": "Ajouter un miroir",
     "new": "Nouveau miroir",
     "empty": "Aucun miroir.",
@@ -390,7 +390,7 @@
     "done": "Terminé",
     "close": "Fermer",
     "pull_ask": "Faire de ce dépôt un miroir pull ?",
-    "push_ask": "Pousser ce dépôt là-bas ?",
+    "push_ask": "Pousser ce dépôt vers cette adresse ?",
     "pull_body": "Ses branches et ses tags deviennent ceux de la source : ceux qui n’existent qu’ici sont supprimés, et personne ne peut pousser, commiter ni fusionner ici tant que le miroir n’est pas supprimé.",
     "push_protected_body": "Les branches protégées et tous les tags y sont poussés après chaque modification, en écrasant ce qui s’y trouve.",
     "push_body": "Toutes les branches et tous les tags y sont poussés après chaque modification, en écrasant ce qui s’y trouve ; les branches et les tags supprimés ici le sont aussi là-bas.",
@@ -403,7 +403,7 @@
     "pull_from": "Récupérer depuis",
     "already_pull": "Ce dépôt est déjà un miroir pull",
     "address": "Adresse du dépôt",
-    "address_hint": "Son adresse de clonage http(s), sans nom ni mot de passe dedans.",
+    "address_hint": "Son adresse de clonage http(s), sans nom d’utilisateur ni mot de passe.",
     "sha256_hint": "Ce projet est en SHA-256 : l’autre dépôt doit l’être aussi (GitHub n’en a pas).",
     "username": "Nom d’utilisateur",
     "username_hint": "Facultatif : GitLab, GitHub, Gitea et Forgejo acceptent n’importe quel nom avec un jeton.",
@@ -429,7 +429,7 @@
     "delete_url": "Supprimer le miroir {{url}}",
     "delete_pull_title": "Supprimer le miroir pull {{url}} ?",
     "delete_push_title": "Supprimer le miroir push {{url}} ?",
-    "delete_pull_body": "Le dépôt ne suit plus sa source et accepte de nouveau les pushs (le suspendre le garde en lecture seule).",
+    "delete_pull_body": "Le dépôt ne suit plus sa source et accepte de nouveau les pushs (si vous suspendez seulement le miroir, le dépôt reste en lecture seule).",
     "delete_push_body": "Les modifications faites ici n’y sont plus envoyées.",
     "delete": "Supprimer le miroir"
   },

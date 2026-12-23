@@ -135,7 +135,7 @@
     "running": "Déploiement #{{iid}} en cours",
     "tag_done": "{{ref}} déployé {{when}}",
     "done": "Déployé {{when}}",
-    "failed": "Déploiement #{{iid}} échoué {{when}}"
+    "failed": "Le déploiement #{{iid}} a échoué {{when}}"
   },
   "due": {
     "late_one": "en retard de {{count, number}} jour",
