@@ -227,7 +227,7 @@ async function reads(page: Page, paths: string[], forms = false) {
   // whom and what the seed names; a log's sections, a commit's message proposed, what the server says
   const seed = ["root", "Root", "e2e", "E2E", "shop", "Shop", "main", "cart"];
   const check = async (what: string) => {
-    const read = async () => (await plain(page, "body", ["Executing \"step_script\" stage of the job script", "Preparing environment", "Update README.md", "Delete long.txt", "Merge !1 first: a stack merges from the bottom up", ...(await said()), ...seed])).filter((t) => /[a-z]{3}/i.test([...TYPED, NAMES, ...FINE].reduce((t, x) => t.replace(x, " "), t.replace(/\b(root|e2e|shop|main|cart)\b/gi, " "))));
+    const read = async () => (await plain(page, "body", ["Executing \"step_script\" stage of the job script", "Preparing environment", "Update README.md", "Delete long.txt", "Merge !1 first: a stack merges from the bottom up", ...(await said()), ...seed])).filter((t) => /[a-z]{3}/i.test([...TYPED, NAMES, ...FINE, /\b(root|e2e|shop|main|cart)\b/gi].reduce((t, x) => t.replace(x, " "), t)));
     // what is loading still counts as said once its answer is in
     let left = await read();
     for (let i = 0; i < 3 && left.length; i++) {
