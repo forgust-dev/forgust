@@ -132,8 +132,17 @@ pub struct GroupDetail {
     pub can_create_project: bool,
     pub can_create_subgroup: bool,
     pub can_admin: bool,
-    /// What `docker login` takes for the images of its projects; none while the registry is off.
-    pub registry_host: Option<String>,
+    /// Where the images of its projects are, `image` being what each starts with; none while the registry is off.
+    pub registry: Option<RegistryAddress>,
+}
+
+/// Where a project's images are pushed and pulled.
+#[derive(Serialize, ToSchema)]
+pub struct RegistryAddress {
+    /// `CI_REGISTRY`: what `docker login` takes.
+    pub host: String,
+    /// `CI_REGISTRY_IMAGE`.
+    pub image: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -232,6 +241,8 @@ pub struct ProjectDetail {
     pub pull_mirror: Option<String>,
     /// The viewer starred it (never for someone signed out or a token).
     pub starred: bool,
+    /// Where its images are; none while the registry is off.
+    pub registry: Option<RegistryAddress>,
 }
 
 /// A quota and what it holds.
@@ -377,8 +388,6 @@ pub struct AccessTokenDto {
     pub revoked: bool,
     pub created_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
-    /// The secret's first characters; None for tokens made before it was kept.
-    pub token_prefix: Option<String>,
     /// Until when the secret before the last rotation still works.
     pub previous_expires_at: Option<DateTime<Utc>>,
 }

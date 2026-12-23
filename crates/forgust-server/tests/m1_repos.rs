@@ -905,6 +905,30 @@ async fn machine_access_rotates_and_warns(pool: sqlx::PgPool) {
         assert_eq!(by(t).get(&format!("/api/v1/projects/{proj}")).await.0, 200);
     }
 
+    // stopped at once: neither secret before works
+    let last = owner.ok_post(&format!("{base}/{bot}/rotate"), json!({ "expires_at": soon(5), "overlap_hours": 0 })).await;
+    assert_eq!(by(&last).get(&format!("/api/v1/projects/{proj}")).await.0, 200);
+    for t in [&old, &new] {
+        assert_eq!(by(t).get("/api/v1/user").await.0, 401);
+    }
+    // a date gone by makes nothing
+    for kind in ["access_tokens", "deploy_tokens"] {
+        let past = json!({ "name": "late", "access_level": "reporter", "scopes": ["read_repository"], "expires_at": soon(-1) });
+        assert_eq!(owner.post(&format!("/api/v1/projects/{proj}/{kind}"), past).await.0, 400);
+    }
+    // its bot holds a role in another project: its secret would open that one too
+    let elsewhere = format!("/api/v1/projects/{}/members", other["id"]);
+    owner.ok_post(&elsewhere, json!({ "username": last["username"], "access_level": "maintainer" })).await;
+    assert_eq!(owner.post(&format!("{base}/{bot}/rotate"), json!({ "expires_at": soon(60) })).await.0, 409);
+    let ends: Vec<Option<chrono::DateTime<chrono::Utc>>> =
+        sqlx::query_scalar("SELECT expires_at FROM members WHERE user_id = $1 AND source_type = 'project' AND source_id = $2")
+            .bind(bot)
+            .bind(proj)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+    assert!(ends[0].unwrap() < chrono::Utc::now() + chrono::Duration::days(6), "refused, its end did not move");
+
     // a week before it expires, whoever gave it is told, once
     forgust_server::services::machine_access::warn_expiring(&srv.state).await.unwrap();
     wait_jobs(&srv.state).await;

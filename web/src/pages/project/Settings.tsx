@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
 import { api, type S } from "../../api/client";
 import { ago, moment, size } from "../../words";
-import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, Tile, QuotaBar, StorageKinds, Spinner, useFormRun } from "../../components/ui";
+import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, Tile, QuotaBar, StorageKinds, useFormRun } from "../../components/ui";
 import { SecretField } from "../../components/SecretField";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select } from "../../components/controls";
@@ -20,7 +20,7 @@ import { PlaceField } from "../../components/Members";
 import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
-import { settingsPage, settingsTitle, toMachineAccess, type SettingsSlug } from "./settingsPages";
+import { movedTo, settingsPage, settingsTitle, SETTINGS_SECTIONS, type SettingsSlug } from "./settingsPages";
 import { useTopOnSwitch } from "../../shell/scroll";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
@@ -59,15 +59,14 @@ export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
   useTopOnSwitch(page);
   useHashSection();
   const { hash } = useLocation();
-  if (toMachineAccess(page, hash)) return <Navigate to={`${ctx.web}/-/settings/machine_access`} replace />;
+  // an old link to a section that moved: follow it
+  const moved = movedTo(SETTINGS_SECTIONS, page, hash);
+  if (moved != null) return <Navigate to={`${ctx.web}/-/settings/${moved}`} replace />;
   const found = settingsPage(page);
   if (!found) return <NotFound />;
   const Page = PAGES[found.slug];
   return <Page ctx={ctx} />;
 }
-
-/** Sections that had an anchor here before they moved to a page of their own. */
-const MOVED: Record<string, SettingsSlug> = { "#pages": "ci_cd", "#security-scanning": "automation", "#smart-view": "automation" };
 
 function RepositorySettings({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["settings", "nav"]);
@@ -354,28 +353,21 @@ function AiReviewForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["AiRevie
 function MachineAccessSettings({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation("settings");
   const p = ctx.p;
-  // whether there are images to pull, and from where: the form offers them or not
-  const registry = useQuery({ queryKey: ["registry", p.id], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${p.id}/registry`) });
-  const r = registry.data;
   return (
     <div className="stack settings-page">
       <ListHead title={settingsTitle("machine_access")} sub={t("machine_access.project_sub")} />
-      {registry.isLoading ? (
-        <Spinner />
-      ) : (
-        <MachineAccess
-          description={t("machine_access.project_description")}
-          place={{
-            base: `/projects/${p.id}`,
-            httpUrl: p.http_url,
-            sshUrl: p.ssh_url,
-            registry: r?.enabled ? { host: r.host, image: r.image } : undefined,
-            apiUrl: `${window.location.origin}/api/v1/projects/${p.id}`,
-            bots: true,
-            jobTokens: `${ctx.web}/-/settings/ci_cd#job-token-access`,
-          }}
-        />
-      )}
+      <MachineAccess
+        description={t("machine_access.project_description")}
+        place={{
+          base: `/projects/${p.id}`,
+          httpUrl: p.http_url,
+          sshUrl: p.ssh_url,
+          registry: p.registry,
+          apiUrl: `${window.location.origin}/api/v1/projects/${p.id}`,
+          bots: true,
+          jobTokens: `${ctx.web}/-/settings/ci_cd#job-token-access`,
+        }}
+      />
     </div>
   );
 }
@@ -471,11 +463,6 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
   };
   const branches = useBranches(ctx);
   const { run, msg, error } = useFormRun(() => qc.invalidateQueries({ queryKey: ["project", p.id] }));
-  // old links to a section that moved: follow it
-  const { hash } = useLocation();
-  useEffect(() => {
-    if (Object.hasOwn(MOVED, hash)) nav(`${ctx.web}/-/settings/${MOVED[hash]}${hash}`, { replace: true });
-  }, [hash]);
 
   // archived, the settings are read-only: its Owner (the only one who sees this
   // page then) can still rename, move, delete or unarchive it

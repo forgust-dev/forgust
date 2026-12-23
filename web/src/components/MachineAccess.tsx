@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
 import { Ban, Clock, Hourglass } from "lucide-react";
 import { api, LEVELS, type S } from "../api/client";
-import { ago, day, moment, until } from "../words";
+import { ago, day, moment, slug, until } from "../words";
 import { PURPOSES, type Purpose } from "../machineAccessLink";
 import { useConfirm } from "../shell/dialog";
 import { Segmented, Choices, Select, Switch } from "./controls";
@@ -25,7 +25,7 @@ export type Place = {
   /** none for a group: a deploy key is a project's */
   sshUrl?: string;
   /** none while the registry is off */
-  registry?: { host: string; image: string };
+  registry?: S["RegistryAddress"] | null;
   /** where the API answers about it */
   apiUrl: string;
   /** bots can be members of it (not of a person's own namespace) */
@@ -54,17 +54,19 @@ type Row = {
 };
 type Does = "pull_code" | "push_code" | "pull_images" | "push_images" | "read_api" | "api" | "mcp";
 
-/** What a token's scopes let it do. An access token's code scopes open the images too. */
+/** What a token's scopes let it do, as the server reads them (`project_role` in auth/authz.rs,
+ *  `actions_for` in registry.rs): an access token's code scopes open the images too. */
 function doesOf(scopes: string[], bot: boolean): Does[] {
-  const has = (s: string) => scopes.includes(s);
-  const out: Does[] = [];
+  const has = (...any: string[]) => any.some((x) => scopes.includes(x));
   const all = bot && has("api");
+  const reads = bot && has("read_api", "read_repository", "mcp");
+  const out: Does[] = [];
   if (all) out.push("api");
   else if (has("read_api")) out.push("read_api");
-  if (has("write_repository") || all) out.push("push_code");
-  else if (has("read_repository") || has("read_api")) out.push("pull_code");
-  if (has("write_registry") || (bot && has("write_repository")) || all) out.push("push_images");
-  else if (has("read_registry") || (bot && (has("read_repository") || has("read_api")))) out.push("pull_images");
+  if (all || has("write_repository")) out.push("push_code");
+  else if (reads || has("read_repository")) out.push("pull_code");
+  if (all || has("write_registry") || (bot && has("write_repository"))) out.push("push_images");
+  else if (reads || has("read_registry")) out.push("pull_images");
   if (has("mcp")) out.push("mcp");
   return out;
 }
@@ -85,10 +87,13 @@ function useAccesses(place: Place) {
           api.get<S["DeployToken"][]>(`${place.base}/deploy_tokens`),
           place.bots ? api.get<S["AccessTokenDto"][]>(`${place.base}/access_tokens`) : [],
         ]);
+        type Dated = { created_at: string; expires_at?: string | null; last_used_at?: string | null };
+        const dates = (k: Dated) => ({ created: k.created_at, expires: k.expires_at, used: k.last_used_at });
+        const token = (k: S["DeployToken"] | S["AccessTokenDto"]) => ({ ...dates(k), name: k.name, previous: k.previous_expires_at, live: !k.expired && !k.revoked, revoked: k.revoked });
         const rows: Row[] = [
-          ...keys.map((k): Row => ({ id: k.id, key: `deploy_key${k.id}`, kind: "deploy_key", name: k.title, does: [k.can_push ? "push_code" : "pull_code"], mark: k.fingerprint, created: k.created_at, expires: k.expires_at, used: k.last_used_at, uncounted: true, live: !k.expired, revoked: false })),
-          ...deploys.map((k): Row => ({ id: k.id, key: `deploy_token${k.id}`, kind: "deploy_token", name: k.name, does: doesOf(k.scopes, false), mark: k.username, created: k.created_at, expires: k.expires_at, used: k.last_used_at, uncounted: !k.token_prefix, previous: k.previous_expires_at, live: !k.expired && !k.revoked, revoked: k.revoked })),
-          ...bots.map((k): Row => ({ id: k.bot_user_id, key: `@${k.bot_username}`, kind: "access_token", name: k.name, does: doesOf(k.scopes, true), role: k.access_level, mark: `@${k.bot_username}`, created: k.created_at, expires: k.expires_at, used: k.last_used_at, uncounted: false, previous: k.previous_expires_at, live: !k.expired && !k.revoked, revoked: k.revoked })),
+          ...keys.map((k): Row => ({ ...dates(k), id: k.id, key: `deploy_key${k.id}`, kind: "deploy_key", name: k.title, does: [k.can_push ? "push_code" : "pull_code"], mark: k.fingerprint, uncounted: true, live: !k.expired, revoked: false })),
+          ...deploys.map((k): Row => ({ ...token(k), id: k.id, key: `deploy_token${k.id}`, kind: "deploy_token", does: doesOf(k.scopes, false), mark: k.username, uncounted: !k.token_prefix })),
+          ...bots.map((k): Row => ({ ...token(k), id: k.bot_user_id, key: `@${k.bot_username}`, kind: "access_token", does: doesOf(k.scopes, true), role: k.access_level, mark: `@${k.bot_username}`, uncounted: false })),
         ];
         return rows.sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
       },
@@ -99,7 +104,7 @@ function useAccesses(place: Place) {
 const API: Record<Row["kind"], string> = { deploy_key: "deploy_keys", deploy_token: "deploy_tokens", access_token: "access_tokens" };
 
 /** What was made: its secret, and what it does, for the commands. */
-type Handed = { key: string; does: Does[]; name: string; token?: string; username?: string | null };
+type Handed = { key: string; does: Does[]; name: string; token?: string; username?: string | null; note?: string };
 
 export function MachineAccess({ place, description }: { place: Place; description: string }) {
   const { t } = useTranslation("settings");
@@ -199,6 +204,9 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
   );
 }
 
+/** Until when the secret before the last rotation works, while it does. */
+const overlapOf = (r: Row) => (r.live && r.previous && Date.parse(r.previous) > Date.now() ? r.previous : null);
+
 /** One machine's access: what it does, whether it is still used, until when. */
 function AccessRow({ r, className, children }: { r: Row; className: string; children: ReactNode }) {
   const { t } = useTranslation("settings");
@@ -206,7 +214,7 @@ function AccessRow({ r, className, children }: { r: Row; className: string; chil
   const soon = r.live && r.expires && Date.parse(r.expires) - now < SOON;
   const known = r.used || !r.uncounted;
   const idle = r.live && !soon && known && now - Date.parse(r.used ?? r.created) > LONG;
-  const overlap = r.live && r.previous && Date.parse(r.previous) > now ? r.previous : null;
+  const overlap = overlapOf(r);
   return (
     <div className={`item wrap${className}`}>
       <div className="grow" style={{ minWidth: 0 }}>
@@ -277,6 +285,9 @@ function useExpiry() {
   };
 }
 
+/** The scope each purpose takes. */
+const SCOPE = { pull_code: "read_repository", push_code: "write_repository", pull_images: "read_registry", push_images: "write_registry" } as const;
+
 function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; purposes: readonly Purpose[]; first: Purpose; onMade: (h: Handed) => void; onCancel: () => void }) {
   const { t } = useTranslation("settings");
   const [purpose, setPurpose] = useState<Purpose>(first);
@@ -286,20 +297,17 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
   const [guarded, setGuarded] = useState(false);
   const [writes, setWrites] = useState<"read" | "write">("read");
   const [type, setType] = useState<"deploy_token" | "access_token">("deploy_token");
-  const [role, setRole] = useState("reporter");
+  // chosen here, else what the purpose needs
+  const [picked, setPicked] = useState<string | null>(null);
   const [scopes, setScopes] = useState<string[]>([]);
   const expiry = useExpiry();
   const code = purpose === "pull_code" || purpose === "push_code";
   const ssh = code && over === "ssh" && !!place.sshUrl;
   // a deploy token never pushes to a protected branch: a bot with a role does
   const bot = purpose === "api" || (purpose === "other" && type === "access_token") || (purpose === "push_code" && !ssh && guarded);
-  const wanted: string[] =
-    purpose === "pull_code" ? ["read_repository"]
-    : purpose === "push_code" ? ["write_repository"]
-    : purpose === "pull_images" ? ["read_registry"]
-    : purpose === "push_images" ? ["write_registry"]
-    : purpose === "api" ? [writes === "write" ? "api" : "read_api"]
-    : scopes;
+  const role = picked ?? (purpose === "push_code" ? "maintainer" : purpose === "api" && writes === "write" ? "developer" : "reporter");
+  const calls = writes === "write" ? "api" : "read_api";
+  const wanted: string[] = purpose === "other" ? scopes : [purpose === "api" ? calls : SCOPE[purpose]];
   const create = useMutation({
     mutationFn: async (): Promise<Handed> => {
       const expires_at = expiry.at();
@@ -310,7 +318,7 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
       }
       const made = await api.post<S["NewToken"]>(`${place.base}/${bot ? "access_tokens" : "deploy_tokens"}`, { name, scopes: wanted, expires_at, ...(bot && { access_level: role }) });
       // what was asked for comes first in the commands, though a bot's scope opens more
-      const does: Does[] = purpose === "other" ? doesOf(wanted, bot) : purpose === "api" ? [writes === "write" ? "api" : "read_api"] : [purpose];
+      const does: Does[] = purpose === "other" ? doesOf(wanted, bot) : [purpose === "api" ? calls : purpose];
       // an access token's row goes by its bot, which the answer names but does not number
       return { key: bot ? `@${made.username}` : `deploy_token${made.id}`, name, does, token: made.token, username: made.username };
     },
@@ -322,10 +330,13 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
   };
   const choose = (p: Purpose) => {
     setPurpose(p);
+    setPicked(null);
     create.reset();
   };
   const ready = !!name.trim() && expiry.ready && (!ssh || !!publicKey.trim()) && wanted.length > 0;
-  const roles = LEVELS.slice(0, 4);
+  // below Developer, a bot could neither push nor change much: the form would promise what it cannot do
+  const writing = purpose === "push_code" || (purpose === "api" && writes === "write");
+  const roles = LEVELS.slice(writing ? LEVELS.indexOf("developer") : 0, LEVELS.indexOf("owner"));
   return (
     <form className="stack" aria-label={t("machine_access.give")} onSubmit={submit}>
       <ErrorBox error={create.error} />
@@ -375,10 +386,7 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
         <div className="stack" style={{ gap: 6 }}>
           <Switch
             checked={guarded}
-            onChange={(on) => {
-              setGuarded(on);
-              if (on) setRole("maintainer");
-            }}
+            onChange={setGuarded}
           >
             {t("machine_access.guarded")}
           </Switch>
@@ -392,7 +400,7 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
             value={writes}
             onChange={(v) => {
               setWrites(v);
-              setRole(v === "write" ? "developer" : "reporter");
+              setPicked(null);
             }}
             options={[
               { value: "read", label: t("machine_access.api_read") },
@@ -430,11 +438,11 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
       )}
       {bot && (
         <Field label={t("machine_access.role")} hint={t("machine_access.role_hint")}>
-          <LevelSelect value={role} onChange={setRole} levels={roles} label={t("machine_access.role")} />
+          <LevelSelect value={role} onChange={setPicked} levels={roles} label={t("machine_access.role")} />
         </Field>
       )}
       {expiry.field}
-      <FormActions label={t("machine_access.give_it")} disabled={!ready} busy={create.isPending} onCancel={onCancel} />
+      <FormActions label={t("machine_access.give")} disabled={!ready} busy={create.isPending} onCancel={onCancel} />
     </form>
   );
 }
@@ -442,7 +450,7 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
 /** A shell word that cannot end early. */
 const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 /** A Kubernetes object's name out of any other. */
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "forgust";
+const secretName = (s: string) => slug(s).replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "") || "forgust";
 
 /** What to paste on the machine, for each thing it does. */
 function recipes(place: Place, h: Handed): { id: "git" | "docker" | "kubernetes" | "api"; text: string }[] {
@@ -461,20 +469,20 @@ function recipes(place: Place, h: Handed): { id: "git" | "docker" | "kubernetes"
     if (does("pull_images"))
       out.push({
         id: "kubernetes",
-        text: `kubectl create secret docker-registry ${slug(h.name)} \\\n  --docker-server=${host} \\\n  --docker-username=${quoted(username ?? "")} \\\n  --docker-password=${quoted(token)}`, // not words: a command
+        text: `kubectl create secret docker-registry ${secretName(h.name)} \\\n  --docker-server=${host} \\\n  --docker-username=${quoted(username ?? "")} \\\n  --docker-password=${quoted(token)}`, // not words: a command
       });
   }
   return out;
 }
 
-function HowToUse({ place, h, note }: { place: Place; h: Handed; note?: string }) {
+function HowToUse({ place, h }: { place: Place; h: Handed }) {
   const { t } = useTranslation("settings");
   const all = recipes(place, h);
   const [at, setAt] = useState(all[0]?.id);
   const shown = all.find((r) => r.id === at) ?? all[0];
   return (
     <>
-      {note && <div className="alert ok">{note}</div>}
+      {h.note && <div className="alert ok">{h.note}</div>}
       {h.token ? <NewSecret token={h.token} username={h.username} /> : <div className="alert ok">{t("machine_access.key_added")}</div>}
       {shown && (
         <div className="stack" style={{ gap: 8 }}>
@@ -482,9 +490,9 @@ function HowToUse({ place, h, note }: { place: Place; h: Handed; note?: string }
           {all.length > 1 && <Segmented label={t("machine_access.on_machine")} value={shown.id} onChange={setAt} options={all.map((r) => ({ value: r.id, label: t(`machine_access.recipe.${r.id}`) }))} />}
           <Commands text={shown.text} />
           <p className="muted small" style={{ margin: 0 }}>
-            <Trans t={t} i18nKey={`machine_access.recipe_note.${shown.id}`} values={{ secret: slug(h.name) }} components={{ code: <code /> }} />
+            <Trans t={t} i18nKey={`machine_access.recipe_note.${shown.id}`} values={{ secret: secretName(h.name) }} components={{ code: <code /> }} />
           </p>
-          {!place.sshUrl && shown.id !== "api" && <p className="muted small" style={{ margin: 0 }}><Trans t={t} i18nKey="machine_access.replace_project" components={{ code: <code /> }} /></p>}
+          {!place.sshUrl && shown.id !== "api" && <p className="muted small" style={{ margin: 0 }}><Trans t={t} i18nKey={shown.id === "git" ? "machine_access.replace_project" : "machine_access.replace_project_image"} components={{ code: <code /> }} /></p>}
         </div>
       )}
     </>
@@ -497,29 +505,30 @@ const OVERLAPS = ["24", "168", "0"] as const;
 function Rotate({ place, row, onClose, onDone }: { place: Place; row: Row | null; onClose: () => void; onDone: () => void }) {
   const { t } = useTranslation("settings");
   const [handed, setHanded] = useState<Handed | null>(null);
-  const [overlap, setOverlap] = useState<(typeof OVERLAPS)[number]>("24");
+  const close = () => {
+    setHanded(null);
+    onClose();
+  };
   return (
     <FormDialog
       open={row !== null}
-      onClose={() => {
-        setHanded(null);
-        setOverlap("24");
-        onClose();
-      }}
+      onClose={close}
       title={row ? t("machine_access.rotate_title", { name: row.name }) : ""}
-      result={handed && <HowToUse place={place} h={handed} note={t(`machine_access.rotated.${overlap}`)} />}
+      result={handed && <HowToUse place={place} h={handed} />}
     >
-      {row && <RotateForm key={row.key} place={place} row={row} overlap={overlap} setOverlap={setOverlap} onCancel={onClose} onMade={(h) => (setHanded(h), onDone())} />}
+      {row && <RotateForm key={row.key} place={place} row={row} onCancel={close} onMade={(h) => (setHanded(h), onDone())} />}
     </FormDialog>
   );
 }
 
-function RotateForm({ place, row, overlap, setOverlap, onCancel, onMade }: { place: Place; row: Row; overlap: (typeof OVERLAPS)[number]; setOverlap: (v: (typeof OVERLAPS)[number]) => void; onCancel: () => void; onMade: (h: Handed) => void }) {
+function RotateForm({ place, row, onCancel, onMade }: { place: Place; row: Row; onCancel: () => void; onMade: (h: Handed) => void }) {
   const { t } = useTranslation("settings");
   const expiry = useExpiry();
+  const [overlap, setOverlap] = useState<(typeof OVERLAPS)[number]>("24");
+  const before = overlapOf(row);
   const rotate = useMutation({
     mutationFn: () => api.post<S["NewToken"]>(`${place.base}/${API[row.kind]}/${row.id}/rotate`, { expires_at: expiry.at(), overlap_hours: Number(overlap) }),
-    onSuccess: (n) => onMade({ key: row.key, name: row.name, does: row.does, token: n.token, username: n.username }),
+    onSuccess: (n) => onMade({ key: row.key, name: row.name, does: row.does, token: n.token, username: n.username, note: t(`machine_access.rotated.${overlap}`) }),
   });
   return (
     <form
@@ -531,6 +540,7 @@ function RotateForm({ place, row, overlap, setOverlap, onCancel, onMade }: { pla
     >
       <ErrorBox error={rotate.error} />
       <p className="muted" style={{ margin: 0 }}>{t("machine_access.rotate_about")}</p>
+      {before && <div className="alert warn">{t("machine_access.rotate_again", { when: until(before) })}</div>}
       <Field label={t("machine_access.old_secret")} hint={t("machine_access.old_secret_hint")}>
         <Select value={overlap} onChange={(v) => setOverlap(v as (typeof OVERLAPS)[number])} label={t("machine_access.old_secret")} options={OVERLAPS.map((v) => ({ value: v, label: t(`machine_access.overlaps.${v}`) }))} />
       </Field>

@@ -6547,8 +6547,6 @@ export interface components {
             previous_expires_at?: string | null;
             revoked: boolean;
             scopes: string[];
-            /** @description The secret's first characters; None for tokens made before it was kept. */
-            token_prefix?: string | null;
         };
         /** @enum {string} */
         ActionKind: "create" | "update" | "delete" | "move";
@@ -8598,8 +8596,7 @@ export interface components {
             can_create_project: boolean;
             can_create_subgroup: boolean;
             policy?: components["schemas"]["OrgPolicyDto"] | null;
-            /** @description What `docker login` takes for the images of its projects; none while the registry is off. */
-            registry_host?: string | null;
+            registry?: components["schemas"]["RegistryAddress"] | null;
         };
         GroupDto: {
             /** @description The avatar's URL (versioned), when it has one. */
@@ -11050,6 +11047,7 @@ export interface components {
             pull_mirror?: string | null;
             /** @description Older paths that still redirect here. */
             redirects: string[];
+            registry?: components["schemas"]["RegistryAddress"] | null;
             /** @description The viewer starred it (never for someone signed out or a token). */
             starred: boolean;
             storage_warning?: components["schemas"]["Warning"] | null;
@@ -11399,6 +11397,13 @@ export interface components {
             name?: string;
             password: string;
             username: string;
+        };
+        /** @description Where a project's images are pushed and pulled. */
+        RegistryAddress: {
+            /** @description `CI_REGISTRY`: what `docker login` takes. */
+            host: string;
+            /** @description `CI_REGISTRY_IMAGE`. */
+            image: string;
         };
         RegistryInfo: {
             enabled: boolean;

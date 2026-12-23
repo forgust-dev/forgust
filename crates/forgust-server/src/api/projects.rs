@@ -163,6 +163,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
             Some(u) => forgust_db::stars::starred(&state.db, u.id, proj.id).await?,
             None => false,
         },
+        registry: crate::registry::address(&state, &proj.full_path),
         project: ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?,
     }))
 }

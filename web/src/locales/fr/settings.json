@@ -394,8 +394,7 @@
   },
   "tokens": {
     "revoked": "Révoqué",
-    "revoke": "Révoquer",
-    "revoke_token": "Révoquer le jeton"
+    "revoke": "Révoquer"
   },
   "registries": {
     "title": "Registres privés",
@@ -435,13 +434,12 @@
     "delete": "Supprimer la règle"
   },
   "machine_access": {
-    "title": "Ce qui a accès",
+    "title": "Accès donnés",
     "project_description": "Les serveurs, scripts et services qui accèdent à ce projet sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
     "group_description": "Les serveurs, scripts et services qui accèdent à tous les projets du groupe sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
     "project_sub": "Donnez accès à un serveur, à un script ou à un autre service, chacun avec le sien.",
     "group_sub": "Donnez accès à tous les projets du groupe à un serveur, à un script ou à un autre service, chacun avec le sien.",
     "give": "Donner accès",
-    "give_it": "Donner accès",
     "given": "Accès donné",
     "empty": "Aucune machine n’a accès.",
     "show_ended_one": "Afficher {{count}} accès qui ne fonctionne plus",
@@ -472,7 +470,7 @@
     "expires": "expire {{when}}",
     "no_expiry": "n’expire jamais",
     "overlap": "l’ancien secret s’arrête {{when}}",
-    "purpose": "Que doit-il faire ?",
+    "purpose": "Que doit faire la machine ?",
     "purposes": {
       "pull_code": {
         "name": "Récupérer le code",
@@ -488,7 +486,7 @@
       },
       "push_images": {
         "name": "Pousser des images",
-        "hint": "Une construction hors de Forgust"
+        "hint": "Un build hors de Forgust"
       },
       "api": {
         "name": "Appeler l’API",
@@ -500,22 +498,22 @@
       }
     },
     "name_example": "serveur-prod",
-    "name_hint": "La machine ou le service concerné. Un accès chacun : vous pourrez en arrêter un sans les autres.",
+    "name_hint": "La machine ou le service concerné. Donnez un accès à chacun : vous pourrez en arrêter un sans toucher aux autres.",
     "over": "Se connecte avec",
     "over_https": "Un jeton (HTTPS)",
     "over_ssh": "Une clé SSH",
     "keygen": "Créée sur la machine avec <code>ssh-keygen -t ed25519</code> ; collez le fichier <code>.pub</code>.",
-    "key_protected": "Une branche protégée accepte ses envois dès que sa règle autorise les clés de déploiement.",
-    "guarded": "Il pousse sur des branches protégées",
-    "guarded_off": "Sans cela, les branches protégées refusent ses envois.",
-    "guarded_on": "Il agit en tant que bot, avec le rôle ci-dessous : choisissez-en un que la règle de la branche autorise à pousser.",
-    "api_access": "Il peut",
+    "key_protected": "Une branche protégée accepte ses pushs dès que sa règle autorise les clés de déploiement.",
+    "guarded": "Elle pousse sur des branches protégées",
+    "guarded_off": "Sans cela, les branches protégées refusent ses pushs.",
+    "guarded_on": "Elle agit en tant que bot, avec le rôle ci-dessous : choisissez-en un que la règle de la branche autorise à pousser.",
+    "api_access": "La machine peut",
     "api_read": "Lire",
     "api_write": "Lire et modifier",
     "type": "Type",
     "scopes": "Portées",
     "role": "Rôle",
-    "role_hint": "Il agit en tant que bot avec ce rôle : le plus bas qui suffit.",
+    "role_hint": "Elle agit en tant que bot avec ce rôle : prenez le plus bas qui suffit.",
     "expiry": "Expire",
     "last_day": "Dernier jour",
     "terms": {
@@ -540,26 +538,28 @@
       "api": "Le même en-tête fonctionne sur toutes les adresses de l’API."
     },
     "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
+    "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
     "rotate": "Renouveler",
     "rotate_name": "Renouveler {{name}}",
     "rotate_title": "Renouveler « {{name}} »",
     "rotate_it": "Créer le nouveau secret",
-    "rotate_about": "Il garde son nom et ses droits, et reçoit un nouveau secret à placer sur la machine.",
+    "rotate_about": "L’accès garde son nom et ses droits, et reçoit un nouveau secret à placer sur la machine.",
+    "rotate_again": "Une machine utilise peut-être encore le secret d’avant, qui doit s’arrêter {{when}}. Si vous renouvelez à nouveau, il s’arrête tout de suite.",
     "old_secret": "L’ancien secret",
-    "old_secret_hint": "S’il a pu fuiter, arrêtez-le maintenant.",
+    "old_secret_hint": "S’il a pu être divulgué, arrêtez-le maintenant.",
     "overlaps": {
       "24": "Fonctionne encore 24 heures",
       "168": "Fonctionne encore 7 jours",
       "0": "S’arrête maintenant"
     },
     "rotated": {
-      "24": "L’ancien secret fonctionne encore 24 heures, ou jusqu’à son expiration prévue.",
-      "168": "L’ancien secret fonctionne encore 7 jours, ou jusqu’à son expiration prévue.",
+      "24": "L’ancien secret fonctionne encore 24 heures, ou moins s’il devait expirer avant.",
+      "168": "L’ancien secret fonctionne encore 7 jours, ou moins s’il devait expirer avant.",
       "0": "L’ancien secret ne fonctionne plus."
     },
     "revoke_name": "Révoquer {{name}}",
     "revoke_title": "Révoquer l’accès « {{name}} » ?",
-    "revoke_body": "Ce qui l’utilise perd immédiatement son accès.",
+    "revoke_body": "Ce qui l’utilise perd l’accès immédiatement.",
     "revoke_access": "Révoquer l’accès"
   }
 }

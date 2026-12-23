@@ -13,7 +13,7 @@ import { SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/
 import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
 import { useTopOnSwitch } from "../shell/scroll";
-import { groupSettingsPages, groupSettingsSections, settingsTitle, toMachineAccess } from "./project/settingsPages";
+import { groupSettingsPages, groupSettingsSections, movedTo, settingsTitle } from "./project/settingsPages";
 import { VariablesPanel } from "./project/ci/Settings";
 import { RunnersPanel } from "./project/ci/Runners";
 import { Members, PlaceField } from "../components/Members";
@@ -255,10 +255,9 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
   useTopOnSwitch(page);
   useHashSection();
   const { hash } = useLocation();
-  if (toMachineAccess(page, hash)) return <Navigate to={`/${group.full_path}/-/settings/machine_access`} replace />;
   const found = groupSettingsPages(group).find((s) => s.slug === page);
-  const moved = page === "" ? groupSettingsSections(group).find((s) => s.slug !== "" && `#${s.id}` === hash) : undefined;
-  if (moved) return <Navigate to={`/${group.full_path}/-/settings/${moved.slug}${hash}`} replace />;
+  const moved = movedTo(groupSettingsSections(group), page, hash);
+  if (moved != null) return <Navigate to={`/${group.full_path}/-/settings/${moved}`} replace />;
   if (!found) return <NotFound />;
   switch (found.slug) {
     case "":
@@ -302,8 +301,8 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
             place={{
               base: `/groups/${group.id}`,
               // not words: the part to replace
-              httpUrl: `${window.location.origin}/${group.full_path}/PROJECT.git`,
-              registry: group.registry_host ? { host: group.registry_host, image: `${group.registry_host}/${group.full_path}/PROJECT` } : undefined,
+              httpUrl: `${group.web_url}/PROJECT.git`,
+              registry: group.registry && { host: group.registry.host, image: `${group.registry.image}/PROJECT` },
               apiUrl: `${window.location.origin}/api/v1/groups/${group.id}`,
               bots: group.kind === "group",
             }}

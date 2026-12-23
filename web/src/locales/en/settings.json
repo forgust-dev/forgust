@@ -394,8 +394,7 @@
   },
   "tokens": {
     "revoked": "Revoked",
-    "revoke": "Revoke",
-    "revoke_token": "Revoke token"
+    "revoke": "Revoke"
   },
   "registries": {
     "title": "Private registries",
@@ -441,7 +440,6 @@
     "project_sub": "Let a server, a script or another service in, each with its own access.",
     "group_sub": "Let a server, a script or another service into every project of the group, each with its own access.",
     "give": "Give access",
-    "give_it": "Give access",
     "given": "Access given",
     "empty": "No machine has access.",
     "show_ended_one": "Show {{count}} that no longer works",
@@ -540,11 +538,13 @@
       "api": "The same header works on every address of the API."
     },
     "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
+    "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",
     "rotate": "Rotate",
     "rotate_name": "Rotate {{name}}",
     "rotate_title": "Rotate “{{name}}”",
     "rotate_it": "Create the new secret",
     "rotate_about": "It keeps its name and its rights, and gets a new secret to put on the machine.",
+    "rotate_again": "A machine may still use the secret before this one, due to stop {{when}}. Rotating again stops that one now.",
     "old_secret": "The old secret",
     "old_secret_hint": "If it may have leaked, stop it now.",
     "overlaps": {
@@ -553,8 +553,8 @@
       "0": "Stops now"
     },
     "rotated": {
-      "24": "The old secret works for 24 more hours, or until it was due to expire.",
-      "168": "The old secret works for 7 more days, or until it was due to expire.",
+      "24": "The old secret works for 24 more hours, or less if it was due to expire sooner.",
+      "168": "The old secret works for 7 more days, or less if it was due to expire sooner.",
       "0": "The old secret no longer works."
     },
     "revoke_name": "Revoke {{name}}",

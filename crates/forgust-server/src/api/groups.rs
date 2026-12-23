@@ -109,7 +109,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         access_level: access::name(level).into(),
         ancestors: ancestors.iter().map(|a| Breadcrumb { id: a.id, name: a.name.clone(), full_path: a.full_path.clone() }).collect(),
         policy,
-        registry_host: state.cfg.registry.enabled.then(|| crate::registry::host(&state)),
+        registry: crate::registry::address(&state, &ns.full_path),
         group: GroupDto::from(&ns, &state.cfg),
     }))
 }
@@ -432,6 +432,7 @@ pub async fn create_bot_token(
         super::user::require_confirmed(state, u)?;
     }
     services::paths::validate_name(&req.name)?;
+    check_expiry(req.expires_at)?;
     super::user::check_scopes(&req.scopes)?;
     if req.scopes.iter().any(|s| s == "admin_mode") {
         return Err(ApiError::bad("bots are never administrators: admin_mode does not apply"));
@@ -488,7 +489,6 @@ pub async fn list_bot_tokens(state: &AppState, source_type: &str, source_id: i64
                 revoked: t.revoked || bot.state != "active",
                 created_at: t.created_at,
                 last_used_at: t.last_used_at,
-                token_prefix: t.token_prefix,
                 previous_expires_at: t.previous_expires_at,
             });
         }
@@ -497,12 +497,15 @@ pub async fn list_bot_tokens(state: &AppState, source_type: &str, source_id: i64
 }
 
 /// Revoking blocks the bot and removes its membership.
+/// The bot of one of this project's or group's access tokens, not one of Forgust's own.
+async fn bot_of(state: &AppState, source_type: &str, source_id: i64, bot_id: i64) -> ApiResult<forgust_db::users::User> {
+    let bots = forgust_db::users::bots_for(&state.db, source_type, source_id).await?;
+    bots.into_iter().find(|b| b.id == bot_id && !b.is_builtin_bot()).ok_or(ApiError::NotFound)
+}
+
 pub async fn revoke_bot(state: &AppState, principal: &Principal, source: members::Source<'_>, bot_id: i64) -> ApiResult<()> {
     let (source_type, source_id) = source.key();
-    let bot = forgust_db::users::find(&state.db, bot_id).await?.ok_or(ApiError::NotFound)?;
-    if bot.is_builtin_bot() || !forgust_db::users::bots_for(&state.db, source_type, source_id).await?.iter().any(|b| b.id == bot.id) {
-        return Err(ApiError::NotFound);
-    }
+    let bot = bot_of(state, source_type, source_id, bot_id).await?;
     members::remove(state, principal, source, bot.id).await?;
     forgust_db::users::set_state(&state.db, bot.id, "blocked").await?;
     crate::ci::pipeline::cancel_jobs_of(state, bot.id).await?;
@@ -527,13 +530,13 @@ const fn default_overlap() -> u32 {
 const MAX_OVERLAP_HOURS: u32 = 168;
 
 impl RotateToken {
-    /// Until when the secret before works.
-    fn keep_until(&self) -> ApiResult<DateTime<Utc>> {
+    /// Until when the secret before works; none: it stops at once.
+    fn keep_until(&self) -> ApiResult<Option<DateTime<Utc>>> {
         check_expiry(self.expires_at)?;
         if self.overlap_hours > MAX_OVERLAP_HOURS {
             return Err(ApiError::bad(format!("the old secret can stay for {MAX_OVERLAP_HOURS} hours at most")));
         }
-        Ok(Utc::now() + chrono::Duration::hours(self.overlap_hours.into()))
+        Ok((self.overlap_hours > 0).then(|| Utc::now() + chrono::Duration::hours(self.overlap_hours.into())))
     }
 }
 
@@ -542,7 +545,8 @@ pub(crate) fn check_expiry(at: Option<DateTime<Utc>>) -> ApiResult<()> {
 }
 
 /// Rotate the token of a project's or group's bot. Whoever does it learns a secret
-/// with the bot's role: they need the right to grant that role (`members::add`).
+/// with the bot's role: they need the right to grant that role, and the bot to have
+/// no other (somebody may have added it to another project, out of their reach).
 pub async fn rotate_bot(
     state: &AppState,
     principal: &Principal,
@@ -552,21 +556,31 @@ pub async fn rotate_bot(
 ) -> ApiResult<NewToken> {
     let keep_until = req.keep_until()?;
     let (source_type, source_id) = source.key();
-    let bot = forgust_db::users::bots_for(&state.db, source_type, source_id)
-        .await?
-        .into_iter()
-        .find(|b| b.id == bot_id && !b.is_builtin_bot() && b.is_active())
-        .ok_or(ApiError::NotFound)?;
+    let bot = bot_of(state, source_type, source_id, bot_id).await?;
+    if !bot.is_active() {
+        return Err(ApiError::NotFound);
+    }
     let gone = || ApiError::conflict("this token no longer works: create a new one");
     let t = forgust_db::tokens::list_pats(&state.db, bot.id).await?.into_iter().find(|t| !t.revoked && !t.expired).ok_or_else(gone)?;
     let level = forgust_db::members::level_of(&state.db, source_type, source_id, bot.id).await?.ok_or_else(gone)?;
-    // its membership ends with the token: both move to the new date
-    members::add(state, principal, source, bot.id, level, req.expires_at).await?;
-    let token = crypto::random_token(crypto::prefix::PERSONAL);
-    let (hash, prefix) = (crypto::token_hash(&token), crypto::token_prefix(&token));
-    if !forgust_db::tokens::replace_pat_secret(&state.db, t.id, &hash, &prefix, req.expires_at, keep_until).await? {
+    members::may_set(state, principal, source, bot.id, level).await?;
+    let mut tx = state.db.begin().await?;
+    // its membership ends with the token: both move to the new date, or neither. A
+    // revocation meanwhile waits for this row, or took it already.
+    if !forgust_db::members::set_expiry(&mut *tx, source_type, source_id, bot.id, level, req.expires_at).await? {
         return Err(gone());
     }
+    if forgust_db::members::is_member_elsewhere(&mut *tx, source_type, source_id, bot.id).await? {
+        return Err(ApiError::conflict(
+            "this token's bot is also a member of another project or group: remove it there, or create a new token",
+        ));
+    }
+    let token = crypto::random_token(crypto::prefix::PERSONAL);
+    let (hash, prefix) = (crypto::token_hash(&token), crypto::token_prefix(&token));
+    if !forgust_db::tokens::replace_pat_secret(&mut *tx, t.id, &hash, &prefix, req.expires_at, keep_until).await? {
+        return Err(gone());
+    }
+    tx.commit().await?;
     let details = json!({ "bot": bot.username, "overlap_hours": req.overlap_hours });
     services::audit(state, principal, "access_token_rotated", Some((source_type, source_id)), details, None).await;
     Ok(NewToken { id: t.id, token, username: Some(bot.username) })
@@ -681,6 +695,7 @@ pub async fn create_deploy(
     req: CreateDeployToken,
 ) -> ApiResult<NewToken> {
     services::paths::validate_name(&req.name)?;
+    check_expiry(req.expires_at)?;
     const DEPLOY_SCOPES: &[&str] = &["read_repository", "write_repository", "read_registry", "write_registry"];
     if req.scopes.is_empty() || req.scopes.iter().any(|s| !DEPLOY_SCOPES.contains(&s.as_str())) {
         return Err(ApiError::bad("deploy token scopes are read_repository, write_repository, read_registry and write_registry"));

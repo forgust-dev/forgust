@@ -11060,13 +11060,6 @@
             "items": {
               "type": "string"
             }
-          },
-          "token_prefix": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The secret's first characters; None for tokens made before it was kept."
           }
         }
       },
@@ -17049,12 +17042,16 @@
                   }
                 ]
               },
-              "registry_host": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "What `docker login` takes for the images of its projects; none while the registry is off."
+              "registry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RegistryAddress",
+                    "description": "Where the images of its projects are, `image` being what each starts with; none while the registry is off."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -23990,6 +23987,17 @@
                 },
                 "description": "Older paths that still redirect here."
               },
+              "registry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RegistryAddress",
+                    "description": "Where its images are; none while the registry is off."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "starred": {
                 "type": "boolean",
                 "description": "The viewer starred it (never for someone signed out or a token)."
@@ -24928,6 +24936,24 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "RegistryAddress": {
+        "type": "object",
+        "description": "Where a project's images are pushed and pulled.",
+        "required": [
+          "host",
+          "image"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "`CI_REGISTRY`: what `docker login` takes."
+          },
+          "image": {
+            "type": "string",
+            "description": "`CI_REGISTRY_IMAGE`."
           }
         }
       },

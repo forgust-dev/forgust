@@ -58,8 +58,14 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
     await form.getByRole("button", { name: "Done" }).click();
     await expect(row).toContainText("old secret stops");
 
-    // again, the old ones stopped at once
+    // again, the old ones stopped at once; a choice cancelled is not kept for the next time
     await row.getByRole("button", { name: "Rotate prod-1" }).click();
+    await expect(form).toContainText("A machine may still use the secret before this one");
+    await form.getByRole("combobox", { name: "The old secret" }).click();
+    await page.getByRole("option", { name: "Stops now" }).click();
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await row.getByRole("button", { name: "Rotate prod-1" }).click();
+    await expect(form.getByRole("combobox", { name: "The old secret" })).toContainText("24 more hours");
     await form.getByRole("combobox", { name: "The old secret" }).click();
     await page.getByRole("option", { name: "Stops now" }).click();
     await form.getByRole("button", { name: "Create the new secret" }).click();
@@ -92,7 +98,19 @@ test("pushing to protected branches takes a bot with a role; the API too", async
     await expect(row).toContainText("Pulls and pushes code");
 
     await page.getByRole("button", { name: "Give access" }).click();
+    // the role is the purpose's, not the one another purpose needed
+    await form.getByRole("radio", { name: /^Push code/ }).click();
+    await form.getByRole("switch", { name: "It pushes to protected branches" }).click();
     await form.getByRole("radio", { name: /^Call the API/ }).click();
+    await expect(form.getByRole("combobox", { name: "Role" })).toContainText("Reporter");
+    // to change things, only the roles that can
+    await form.getByRole("radio", { name: "Read and change" }).click();
+    await expect(form.getByRole("combobox", { name: "Role" })).toContainText("Developer");
+    await form.getByRole("combobox", { name: "Role" }).click();
+    await expect(page.getByRole("option")).toHaveText(["Developer", "Maintainer"]);
+    await page.keyboard.press("Escape");
+    await form.getByRole("radio", { name: "Read", exact: true }).click();
+    await expect(form.getByRole("combobox", { name: "Role" })).toContainText("Reporter");
     await form.getByLabel("Name").fill("dashboard");
     await form.getByRole("combobox", { name: "Expires" }).click();
     await page.getByRole("option", { name: "Never" }).click();

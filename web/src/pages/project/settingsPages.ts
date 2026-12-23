@@ -136,6 +136,14 @@ export function groupSettingsSections(g: { is_org: boolean; kind: string }) {
   return GROUP_SETTINGS_SECTIONS.filter((s) => pages.has(s.slug));
 }
 
-/** An old link to the deploy keys, deploy tokens or access tokens, each a section of another page
- *  before Machine access held them all. */
-export const toMachineAccess = (page: string, hash: string) => page !== "machine_access" && ["#deploy-keys", "#deploy-tokens", "#access-tokens"].includes(hash);
+/** Sections that are no more, and the page that holds what they did. */
+const RETIRED: Record<string, "machine_access"> = { "#deploy-keys": "machine_access", "#deploy-tokens": "machine_access", "#access-tokens": "machine_access" };
+
+/** Where an old link to a section leads (`<page>#<id>`) once it moved to another page, or went: the
+ *  part after `settings/`. None: it is on this page, or nowhere. */
+export function movedTo(sections: readonly { slug: string; id: string }[], page: string, hash: string): string | undefined {
+  const at = sections.filter((s) => `#${s.id}` === hash);
+  if (at.some((s) => s.slug === page)) return undefined;
+  if (at[0]) return at[0].slug + hash;
+  return Object.hasOwn(RETIRED, hash) && RETIRED[hash] !== page ? RETIRED[hash] : undefined;
+}

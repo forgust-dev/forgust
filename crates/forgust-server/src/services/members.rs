@@ -41,14 +41,8 @@ async fn granter_level(state: &AppState, principal: &Principal, source: Source<'
     }
 }
 
-pub async fn add(
-    state: &AppState,
-    principal: &Principal,
-    source: Source<'_>,
-    user_id: i64,
-    level: i16,
-    expires_at: Option<DateTime<Utc>>,
-) -> ApiResult<()> {
+/// Whether the principal may give this person this role there; the role they have now.
+pub async fn may_set(state: &AppState, principal: &Principal, source: Source<'_>, user_id: i64, level: i16) -> ApiResult<Option<i16>> {
     if let Source::Group(ns) = source
         && !ns.is_group()
     {
@@ -72,6 +66,19 @@ pub async fn add(
             return Err(ApiError::forbidden("you cannot change the role of a member above you"));
         }
     }
+    Ok(previous)
+}
+
+pub async fn add(
+    state: &AppState,
+    principal: &Principal,
+    source: Source<'_>,
+    user_id: i64,
+    level: i16,
+    expires_at: Option<DateTime<Utc>>,
+) -> ApiResult<()> {
+    let previous = may_set(state, principal, source, user_id, level).await?;
+    let (st, sid) = source.key();
     let mut tx = state.db.begin().await?;
     forgust_db::members::upsert(&mut *tx, st, sid, user_id, level, expires_at, principal.id()).await?;
     forgust_db::members::refresh_authorizations(&mut tx, &[user_id]).await?;

@@ -64,3 +64,12 @@ export function size(n: number): string {
   const digits = v.split(".")[1]?.length ?? 0;
   return i18next.t(`size.${unit}`, { n: Number(v).toLocaleString(i18next.language, { minimumFractionDigits: digits, useGrouping: false }) });
 }
+
+/** A path from a name: "Café du coin" → "cafe-du-coin". */
+export const slug = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_.]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");

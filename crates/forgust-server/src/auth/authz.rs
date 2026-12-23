@@ -85,7 +85,8 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
             role.can_read_code |= role.level >= REPORTER;
             role.can_push = role.level >= DEVELOPER;
             if let Some(scopes) = scopes {
-                // token scopes narrow what the user could do
+                // token scopes narrow what the user could do (said in words by `doesOf`,
+                // web/src/components/MachineAccess.tsx)
                 let read_ok =
                     scopes.iter().any(|s| matches!(s.as_str(), "api" | "read_api" | "read_repository" | "write_repository" | "mcp"));
                 // `mcp_write` (OAuth consent for an MCP client): REST refuses it (see

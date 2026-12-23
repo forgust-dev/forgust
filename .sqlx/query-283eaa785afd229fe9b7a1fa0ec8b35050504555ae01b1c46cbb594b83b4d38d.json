@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE deploy_tokens\n            SET previous_token_hash = token_hash, previous_expires_at = least($7, expires_at),\n                token_hash = $4, token_prefix = $5, expires_at = $6, expiry_warned_at = NULL\n          WHERE id = $1 AND project_id IS NOT DISTINCT FROM $2 AND namespace_id IS NOT DISTINCT FROM $3\n            AND NOT revoked AND (expires_at IS NULL OR expires_at > now())\n         RETURNING name, username",
+  "query": "UPDATE deploy_tokens\n            SET previous_token_hash = CASE WHEN $7::timestamptz IS NOT NULL THEN token_hash END,\n                previous_expires_at = CASE WHEN $7::timestamptz IS NOT NULL THEN least($7, expires_at) END,\n                token_hash = $4, token_prefix = $5, expires_at = $6, expiry_warned_at = NULL\n          WHERE id = $1 AND project_id IS NOT DISTINCT FROM $2 AND namespace_id IS NOT DISTINCT FROM $3\n            AND NOT revoked AND (expires_at IS NULL OR expires_at > now())\n         RETURNING name, username",
   "describe": {
     "columns": [
       {
@@ -42,5 +42,5 @@
       false
     ]
   },
-  "hash": "76d26043af72bf5c0d5143bf591b54062577a2e50d3e8374f7fbceba4a3083ef"
+  "hash": "283eaa785afd229fe9b7a1fa0ec8b35050504555ae01b1c46cbb594b83b4d38d"
 }

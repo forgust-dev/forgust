@@ -6,11 +6,16 @@ use crate::state::AppState;
 /// How long before it expires the people who answer for it are told.
 const WARN_DAYS: i32 = 7;
 
+/// Marked as told and the emails queued in one transaction: what fails is told by the next run.
 pub async fn warn_expiring(state: &AppState) -> anyhow::Result<()> {
-    for x in forgust_db::tokens::take_expiring(&state.db, WARN_DAYS).await? {
+    if !state.cfg.email.enabled() {
+        return Ok(());
+    }
+    let mut tx = state.db.begin().await?;
+    for x in forgust_db::tokens::take_expiring(&mut *tx, WARN_DAYS).await? {
         let path = match (x.project_id, x.namespace_id) {
-            (Some(id), _) => forgust_db::projects::find(&state.db, id).await?.map(|p| p.full_path),
-            (_, Some(id)) => forgust_db::namespaces::find(&state.db, id).await?.map(|n| n.full_path),
+            (Some(id), _) => forgust_db::projects::find(&mut *tx, id).await?.map(|p| p.full_path),
+            (_, Some(id)) => forgust_db::namespaces::find(&mut *tx, id).await?.map(|n| n.full_path),
             _ => None,
         };
         let Some(path) = path else { continue };
@@ -22,9 +27,10 @@ pub async fn warn_expiring(state: &AppState) -> anyhow::Result<()> {
             x.name,
             state.cfg.web_url(&format!("{path}/-/settings/machine_access")),
         );
-        for email in forgust_db::tokens::answerable(&state.db, &x).await? {
-            super::notify::send_to(state, &email, &subject, &body).await;
+        for email in forgust_db::tokens::answerable(&mut *tx, &x).await? {
+            super::notify::send_in(state, &mut tx, &email, &subject, &body).await?;
         }
     }
+    tx.commit().await?;
     Ok(())
 }

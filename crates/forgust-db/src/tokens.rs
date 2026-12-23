@@ -224,18 +224,20 @@ pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<Acces
 }
 
 /// Give a bot's live token a new secret; the one before works until `keep_until`
-/// (or the token's old expiry, whichever is first). False: no such live token.
+/// (or the token's old expiry, whichever is first; none: it stops now). One before that
+/// stops. False: no such live token.
 pub async fn replace_pat_secret(
     e: impl PgExecutor<'_>,
     id: i64,
     hash: &[u8],
     token_prefix: &str,
     expires_at: Option<DateTime<Utc>>,
-    keep_until: DateTime<Utc>,
+    keep_until: Option<DateTime<Utc>>,
 ) -> Result<bool> {
     let r = sqlx::query!(
         "UPDATE personal_access_tokens
-            SET previous_token_hash = token_hash, previous_expires_at = least($5, expires_at),
+            SET previous_token_hash = CASE WHEN $5::timestamptz IS NOT NULL THEN token_hash END,
+                previous_expires_at = CASE WHEN $5::timestamptz IS NOT NULL THEN least($5, expires_at) END,
                 token_hash = $2, token_prefix = $3, expires_at = $4, expiry_warned_at = NULL
           WHERE id = $1 AND NOT revoked AND (expires_at IS NULL OR expires_at > now())",
         id,
@@ -369,11 +371,12 @@ pub async fn replace_deploy_token_secret(
     hash: &[u8],
     token_prefix: &str,
     expires_at: Option<DateTime<Utc>>,
-    keep_until: DateTime<Utc>,
+    keep_until: Option<DateTime<Utc>>,
 ) -> Result<Option<(String, String)>> {
     Ok(sqlx::query!(
         "UPDATE deploy_tokens
-            SET previous_token_hash = token_hash, previous_expires_at = least($7, expires_at),
+            SET previous_token_hash = CASE WHEN $7::timestamptz IS NOT NULL THEN token_hash END,
+                previous_expires_at = CASE WHEN $7::timestamptz IS NOT NULL THEN least($7, expires_at) END,
                 token_hash = $4, token_prefix = $5, expires_at = $6, expiry_warned_at = NULL
           WHERE id = $1 AND project_id IS NOT DISTINCT FROM $2 AND namespace_id IS NOT DISTINCT FROM $3
             AND NOT revoked AND (expires_at IS NULL OR expires_at > now())

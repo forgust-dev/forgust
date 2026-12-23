@@ -986,6 +986,11 @@ pub fn image_of(state: &AppState, full_path: &str) -> String {
     format!("{}/{}", host(state), full_path.to_ascii_lowercase())
 }
 
+/// Where the images of a project are, or start with for a group's; none while the registry is off.
+pub fn address(state: &AppState, full_path: &str) -> Option<crate::api::dto::RegistryAddress> {
+    state.cfg.registry.enabled.then(|| crate::api::dto::RegistryAddress { host: host(state), image: image_of(state, full_path) })
+}
+
 /// The digest `repository:tag` (or `@digest`) of this registry points at,
 /// for a pipeline `user` runs: None when there is no such image, or the user
 /// can't pull it (which says nothing about a private project).

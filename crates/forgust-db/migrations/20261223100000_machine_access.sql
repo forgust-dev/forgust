@@ -38,3 +38,7 @@ UPDATE deploy_keys_projects l SET last_used_at = k.last_used_at FROM ssh_keys k
  WHERE k.id = l.deploy_key_id AND NOT EXISTS (
     SELECT 1 FROM deploy_keys_projects o WHERE o.deploy_key_id = l.deploy_key_id AND o.project_id <> l.project_id);
 ALTER TABLE deploy_keys_projects ALTER COLUMN created_at SET NOT NULL, ALTER COLUMN created_at SET DEFAULT now();
+
+-- the page listing them reads all three by project or group
+CREATE INDEX deploy_keys_projects_project_idx ON deploy_keys_projects (project_id);
+CREATE INDEX users_bot_source_idx ON users (bot_source_type, bot_source_id) WHERE bot_source_id IS NOT NULL;
