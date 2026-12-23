@@ -648,12 +648,13 @@ test("the Smart View maps the code into blocks and tells what each needs", async
 
       // on a phone it comes right under the merge box, which has said what may break already
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(page.locator(".mr-aside .map-card")).toBeVisible();
-      await expect(page.locator(".mr-main .map-card")).toHaveCount(0);
+      await expect(page.locator(".readiness .map-card")).toBeVisible();
+      await expect(page.locator(".map-card")).toHaveCount(1);
       await expect(drawn.locator(".map-fact")).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
       await page.setViewportSize({ width: 1440, height: 900 });
       await expect(page.locator(".mr-main .map-card")).toBeVisible();
+      await expect(page.locator(".readiness .map-card")).toHaveCount(0);
 
       // the same over the Smart View: in a sentence, then on the blocks, the others stepping back.
       // The data its migrations delete is their block's

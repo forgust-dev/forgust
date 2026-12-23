@@ -1746,7 +1746,7 @@ ul.mcp-calls {
 .diff-line .n {
   position: relative;
   flex: none;
-  width: 48px;
+  width: var(--num, 48px);
   padding-right: 8px;
   text-align: right;
   color: var(--text-faint);
@@ -5641,16 +5641,8 @@ details[open] > summary:not(.markdown *)::before {
     gap: 24px;
   }
 }
+/* one column (useOneColumn): what it says, then its details, in the page's own order */
 @media (max-width: 1000px) {
-  .mr-layout.with-panel {
-    display: flex;
-    flex-direction: column-reverse;
-  }
-  /* as wide as the screen, not as the longest line of code in it: that one scrolls on its own */
-  .mr-main,
-  .mr-aside {
-    width: 100%;
-  }
   .mr-aside {
     position: static;
   }
@@ -9567,15 +9559,6 @@ a.row-title:hover,
   }
 }
 @media (max-width: 760px) {
-  .pipeline-row {
-    flex-wrap: wrap;
-  }
-  .pipeline-row-status {
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-  }
   .list-toolbar .search-field {
     width: 100%;
     margin-left: 0;
@@ -10431,22 +10414,22 @@ a.label-chip:hover {
   color: var(--text-muted);
   font-size: 12.5px;
 }
-/* on a phone an issue's or a merge request's title says all of itself, on more lines, the whole
-   width; the faces and the comments end its facts' line */
+/* on a phone an issue's, a merge request's or a pipeline's title says all of itself, on more lines,
+   the whole width; the faces and the comments end its facts' line */
 @media (max-width: 600px) {
-  .list.rows > .item:is(.issue-row, .mr-row) {
+  .list.rows > .item:is(.issue-row, .mr-row, .pipeline-row) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     align-items: start;
     gap: 0;
   }
-  .item:is(.issue-row, .mr-row) > .row-icon {
+  .item:is(.issue-row, .mr-row, .pipeline-row) > .row-icon {
     margin-right: 12px;
   }
-  .item:is(.issue-row, .mr-row) > .grow {
+  .item:is(.issue-row, .mr-row, .pipeline-row) > .grow {
     display: contents;
   }
-  .item:is(.issue-row, .mr-row) > .grow > .row-title {
+  .item:is(.issue-row, .mr-row, .pipeline-row) > .grow > .row-title {
     grid-column: 2 / -1;
   }
   .mr-row .row-title {
@@ -10458,6 +10441,12 @@ a.label-chip:hover {
   .item:is(.issue-row, .mr-row) > .grow > .row-meta {
     grid-column: 2;
   }
+  .pipeline-row > .grow > :not(.row-title) {
+    grid-column: 2 / -1;
+  }
+  .pipeline-row > .pipeline-row-status {
+    display: none;
+  }
   .item:is(.issue-row, .mr-row) > :is(.avatars, .row-comments) {
     gap: 4px;
     margin: 2px 0 0 8px;
@@ -10467,7 +10456,7 @@ a.label-chip:hover {
     height: 20px;
     font-size: 9.5px;
   }
-  .item:is(.issue-row, .mr-row) .row-title .ellipsis {
+  .item:is(.issue-row, .mr-row, .pipeline-row) .row-title .ellipsis {
     white-space: normal;
     overflow-wrap: anywhere;
   }

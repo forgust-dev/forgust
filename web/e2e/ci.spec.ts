@@ -5,7 +5,10 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const row = page.locator(".pipeline-row").filter({ hasText: "main" }).last();
   await expect(row).toBeVisible();
-  await row.locator(".status-badge").click();
+  // on a phone, an issue's row: its state's icon at the left, its title whole
+  await expect(row.locator(".status-badge")).toBeVisible({ visible: !isMobile(page) });
+  if (isMobile(page)) await expect(row.locator(".row-icon").getByRole("img")).toBeVisible();
+  await row.locator(".row-title").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const graph = page.getByRole("list", { name: "Pipeline graph" });
   await expect(graph.locator(`.job-card[data-job="build"]`)).toBeVisible();
@@ -47,7 +50,7 @@ test("what runs counts its time by itself", async ({ page }) => {
     await route.fulfill({ response, json: { ...p, ...running, started_at: ago(86_400), counts_from: running.started_at, jobs: p.jobs.map((j: { name: string }) => (j.name === "build" ? { ...j, ...running } : j)) } });
   });
   await page.goto(`${P}/-/pipelines`);
-  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".status-badge").click();
+  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".row-title").click();
   const took = page.locator(".facts-bar > div", { has: page.locator("dt", { hasText: /^Duration$/ }) }).locator("dd");
   await expect(took).toHaveText(/1m (2[3-9]|[3-5]\d)s$/);
   const first = await took.innerText();
@@ -58,7 +61,7 @@ test("what runs counts its time by itself", async ({ page }) => {
 test("a pipeline leads to its merge request, a job sits under its pipeline", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const row = page.locator(".pipeline-row").filter({ has: page.getByRole("link", { name: SEED.feature, exact: true }) });
-  await row.first().locator(".status-badge").click();
+  await row.first().locator(".row-title").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const iid = new URL(page.url()).pathname.split("/").pop();
   // a job's crumbs: its pipeline, then its name

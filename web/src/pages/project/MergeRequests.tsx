@@ -440,13 +440,12 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
         if (holding && shown !== tab) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
-        // where the details go under (1000 px and less) they take no room from the rest: always
-        // there, no button hides them
-        const aside = (panel || narrow) && tab === "overview";
+        // in one column (1000 px and less) the details take no room from the rest: always there, no
+        // button hides them
+        const aside = panel && !narrow && tab === "overview";
         // what it does to the Smart View's blocks comes before what it says of itself; in one
-        // column, the details first, right under what the merge box says of it
-        const under = aside && narrow;
-        const card = <SmartCard ctx={ctx} m={m} said={under && m.state === "opened"} aside={aside} />;
+        // column, right under what the merge box says of it
+        const card = <SmartCard ctx={ctx} m={m} said={narrow && m.state === "opened"} aside={aside || narrow} />;
         return (
           <div className="stack" style={{ gap: 0 }}>
             <DetailHead
@@ -536,11 +535,16 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
             {/* readiness and details belong to the overview; commits and changes get the full width */}
             <div className={`mr-layout ${aside ? "with-panel" : ""} ${tab === "diffs" ? "wide" : ""}`}>
               <div className="mr-main">
-                {tab === "overview" && <Overview ctx={ctx} m={m} card={!under && card} editing={editing && canEdit} setEditing={setEditing} />}
+                {tab === "overview" && <Overview ctx={ctx} m={m} card={card} narrow={narrow} editing={editing && canEdit} setEditing={setEditing} />}
                 {tab === "commits" && <MrCommits ctx={ctx} iid={iid} />}
                 {tab === "diffs" && <Changes ctx={ctx} m={m} />}
               </div>
-              {aside && <MrAside ctx={ctx} m={m} card={under && card} />}
+              {aside && (
+                <aside className="mr-aside" aria-label={t("facts.details")}>
+                  <MergeState ctx={ctx} m={m} />
+                  <MrFacts ctx={ctx} m={m} />
+                </aside>
+              )}
             </div>
           </div>
         );
@@ -595,15 +599,18 @@ function useMrPipelines(ctx: Ctx, m: S["MrDetail"]) {
   });
 }
 
-function Overview({ ctx, m, card, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode; editing: boolean; setEditing: (e: boolean) => void }) {
+/** What it says and what was said of it; in one column (`narrow`), whether it can merge first, then
+ *  its details right under its description. */
+function Overview({ ctx, m, card, narrow, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode; narrow: boolean; editing: boolean; setEditing: (e: boolean) => void }) {
   const { t } = useTranslation("mergeRequests");
   const notes = useNotes(ctx, m.iid);
   const refresh = useMrRefresh(ctx, m.iid);
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   return (
     <div className="stack" style={{ gap: 28 }}>
+      {narrow && <MergeState ctx={ctx} m={m} card={card} />}
       <StackMap ctx={ctx} m={m} />
-      {card}
+      {!narrow && card}
       {editing ? (
         <EditMr projectId={ctx.p.id} m={m} path={path} refresh={refresh} close={() => setEditing(false)} />
       ) : (
@@ -612,6 +619,11 @@ function Overview({ ctx, m, card, editing, setEditing }: { ctx: Ctx; m: S["MrDet
         </section>
       )}
       <ReactionBar base={path} />
+      {narrow && (
+        <aside className="mr-aside" aria-label={t("facts.details")}>
+          <MrFacts ctx={ctx} m={m} />
+        </aside>
+      )}
       <MrTestSummary ctx={ctx} iid={m.iid} />
       <MrCoverage ctx={ctx} iid={m.iid} target={m.target_branch} />
       <MrSecurity ctx={ctx} iid={m.iid} />
@@ -620,159 +632,160 @@ function Overview({ ctx, m, card, editing, setEditing }: { ctx: Ctx; m: S["MrDet
   );
 }
 
-/** Right column: merge readiness (open MRs) or outcome, then facts and actions; `card`, what goes
- *  under the first. */
-function MrAside({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode }) {
+/** Whether it can merge (open), or how it ended; `card`, what goes under. */
+function MergeState({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card?: ReactNode }) {
+  const { t } = useTranslation("mergeRequests");
+  if (m.state === "opened") return <Readiness ctx={ctx} m={m} card={card} />;
+  return (
+    <>
+      <section className="mr-card">
+        <h2 className="mr-card-title">{m.state === "merged" ? t("merged") : t("closed")}</h2>
+        <p className="small muted" style={{ margin: "6px 0 0" }}>
+          {m.state === "merged" ? (
+            <>
+              <Trans
+                t={t}
+                i18nKey={m.merge_commit_sha ? "facts.merged_as" : "facts.merged"}
+                values={{ target: m.target_branch, sha: m.merge_commit_sha?.slice(0, 8) }}
+                components={{ code: <code />, a: <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`} /> }}
+              />
+              {m.merged_at && ` · ${ago(m.merged_at)}`}
+            </>
+          ) : (
+            m.closed_at && ago(m.closed_at)
+          )}
+        </p>
+      </section>
+      {card}
+    </>
+  );
+}
+
+/** Its details, and what is done from them. */
+function MrFacts({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const { t } = useTranslation("mergeRequests");
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   const act = useMrAct(ctx, m.iid);
   return (
-    <aside className="mr-aside" aria-label={t("facts.details")}>
-      {m.state === "opened" ? (
-        <Readiness ctx={ctx} m={m} card={card} />
-      ) : (
-        <>
-          <section className="mr-card">
-            <h2 className="mr-card-title">{m.state === "merged" ? t("merged") : t("closed")}</h2>
-            <p className="small muted" style={{ margin: "6px 0 0" }}>
-              {m.state === "merged" ? (
-                <>
-                  <Trans
-                    t={t}
-                    i18nKey={m.merge_commit_sha ? "facts.merged_as" : "facts.merged"}
-                    values={{ target: m.target_branch, sha: m.merge_commit_sha?.slice(0, 8) }}
-                    components={{ code: <code />, a: <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`} /> }}
-                  />
-                  {m.merged_at && ` · ${ago(m.merged_at)}`}
-                </>
-              ) : (
-                m.closed_at && ago(m.closed_at)
-              )}
-            </p>
-          </section>
-          {card}
-        </>
-      )}
-      <section className="mr-facts">
-        <div className="fact">
-          <span className="fact-label">{t("facts.approvals")}</span>
-          <div className="fact-value">
-            {m.approvals.length === 0 ? (
-              // merged or closed, none will come
-              <span className="muted">{m.state === "opened" ? t("facts.none_yet") : t("facts.no_approval")}</span>
-            ) : (
-              <span className="avatars">
-                {m.approvals.map((a) => (
-                  <Avatar key={a.user_id} name={a.name || a.username} username={a.username} ok title={t("facts.approved_when", { name: a.name || a.username, when: ago(a.created_at) })} />
-                ))}
-              </span>
-            )}
-            {m.can_approve &&
-              (m.approved_by_me ? (
-                <button className="btn small" onClick={() => act(() => api.post(`${path}/unapprove`), t("facts.revoked"))}>
-                  {t("facts.revoke")}
-                </button>
-              ) : (
-                <button className="btn small primary" onClick={() => act(() => api.post(`${path}/approve`), t("facts.approved"))}>
-                  {t("facts.approve")}
-                </button>
+    <section className="mr-facts">
+      <div className="fact">
+        <span className="fact-label">{t("facts.approvals")}</span>
+        <div className="fact-value">
+          {m.approvals.length === 0 ? (
+            // merged or closed, none will come
+            <span className="muted">{m.state === "opened" ? t("facts.none_yet") : t("facts.no_approval")}</span>
+          ) : (
+            <span className="avatars">
+              {m.approvals.map((a) => (
+                <Avatar key={a.user_id} name={a.name || a.username} username={a.username} ok title={t("facts.approved_when", { name: a.name || a.username, when: ago(a.created_at) })} />
               ))}
-            {m.can_approve && <RequestChanges onSubmit={async (body) => void (await act(() => api.post(`${path}/request_changes`, { body }), t("facts.changes_requested")))} />}
-          </div>
+            </span>
+          )}
+          {m.can_approve &&
+            (m.approved_by_me ? (
+              <button className="btn small" onClick={() => act(() => api.post(`${path}/unapprove`), t("facts.revoked"))}>
+                {t("facts.revoke")}
+              </button>
+            ) : (
+              <button className="btn small primary" onClick={() => act(() => api.post(`${path}/approve`), t("facts.approved"))}>
+                {t("facts.approve")}
+              </button>
+            ))}
+          {m.can_approve && <RequestChanges onSubmit={async (body) => void (await act(() => api.post(`${path}/request_changes`, { body }), t("facts.changes_requested")))} />}
         </div>
-        <div className="fact">
-          <span className="fact-label">{t("assignees")}</span>
-          <div className="fact-value column">
-            <PeopleList people={m.assignees} />
-            {m.can_edit && m.state !== "merged" && (
-              <PeoplePicker
-                projectId={ctx.p.id}
-                label={t("assignees")}
-                selected={m.assignees}
-                onChange={(ids) => act(() => api.put(path, { assignee_ids: ids }), t("facts.assignees_updated"))}
-                trigger={<EditPeopleButton />}
-              />
-            )}
-          </div>
-        </div>
-        <div className="fact">
-          <span className="fact-label">{t("reviewers")}</span>
-          <div className="fact-value column">
-            <ReviewerList
-              reviewers={m.reviewers}
-              onRerequest={m.can_edit && m.state === "opened" ? (r) => act(() => api.post(`${path}/reviewers/${r.id}/rerequest`), t("facts.asked_again", { name: r.username })) : undefined}
+      </div>
+      <div className="fact">
+        <span className="fact-label">{t("assignees")}</span>
+        <div className="fact-value column">
+          <PeopleList people={m.assignees} />
+          {m.can_edit && m.state !== "merged" && (
+            <PeoplePicker
+              projectId={ctx.p.id}
+              label={t("assignees")}
+              selected={m.assignees}
+              onChange={(ids) => act(() => api.put(path, { assignee_ids: ids }), t("facts.assignees_updated"))}
+              trigger={<EditPeopleButton />}
             />
-            {m.can_edit && m.state !== "merged" && (
-              <PeoplePicker
-                projectId={ctx.p.id}
-                label={t("reviewers")}
-                selected={m.reviewers}
-                leaveOut={m.author_id ? [m.author_id] : []}
-                onChange={(ids) => act(() => api.put(path, { reviewer_ids: ids }), t("facts.reviewers_updated"))}
-                trigger={<EditPeopleButton />}
-              />
-            )}
-          </div>
+          )}
         </div>
-        <CodeOwnersFact ctx={ctx} m={m} />
-        <BlocksFact ctx={ctx} m={m} />
+      </div>
+      <div className="fact">
+        <span className="fact-label">{t("reviewers")}</span>
+        <div className="fact-value column">
+          <ReviewerList
+            reviewers={m.reviewers}
+            onRerequest={m.can_edit && m.state === "opened" ? (r) => act(() => api.post(`${path}/reviewers/${r.id}/rerequest`), t("facts.asked_again", { name: r.username })) : undefined}
+          />
+          {m.can_edit && m.state !== "merged" && (
+            <PeoplePicker
+              projectId={ctx.p.id}
+              label={t("reviewers")}
+              selected={m.reviewers}
+              leaveOut={m.author_id ? [m.author_id] : []}
+              onChange={(ids) => act(() => api.put(path, { reviewer_ids: ids }), t("facts.reviewers_updated"))}
+              trigger={<EditPeopleButton />}
+            />
+          )}
+        </div>
+      </div>
+      <CodeOwnersFact ctx={ctx} m={m} />
+      <BlocksFact ctx={ctx} m={m} />
+      <div className="fact">
+        <span className="fact-label">{t("facts.versions")}</span>
+        <div className="fact-value column">
+          {m.versions.map((v) => (
+            <span key={v.id} className="small">
+              v{v.version} · <code>{v.head_sha.slice(0, 8)}</code> <span className="faint">{ago(v.created_at)}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="fact">
+        <span className="fact-label">{t("facts.labels")}</span>
+        <div className="fact-value column">
+          {m.labels.length === 0 ? <span className="muted">{t("facts.no_labels")}</span> : <LabelList labels={m.labels} />}
+          {ctx.p.can_push && m.state !== "merged" && (
+            <LabelPicker
+              projectId={ctx.p.id}
+              manage={`${ctx.web}/-/labels`}
+              value={m.labels.map((l) => l.name)}
+              onChange={(names) => act(() => api.put(`${path}/labels`, { labels: names }), t("facts.labels_updated"))}
+              trigger={<EditLabelsButton />}
+            />
+          )}
+        </div>
+      </div>
+      <MilestoneFact
+        ctx={ctx}
+        current={m.milestone_id}
+        title={m.milestone_title}
+        canEdit={ctx.p.can_push && m.state !== "merged"}
+        onChange={(id) => act(() => api.put(path, { milestone_id: id }), t("facts.milestone_updated"))}
+      />
+      {m.closes_issues.length > 0 && (
         <div className="fact">
-          <span className="fact-label">{t("facts.versions")}</span>
-          <div className="fact-value column">
-            {m.versions.map((v) => (
-              <span key={v.id} className="small">
-                v{v.version} · <code>{v.head_sha.slice(0, 8)}</code> <span className="faint">{ago(v.created_at)}</span>
-              </span>
+          <span className="fact-label">{t("facts.closes")}</span>
+          <div className="fact-value column related-mrs">
+            {m.closes_issues.map((i) => (
+              <Link key={i.iid} to={`${ctx.web}/-/issues/${i.iid}`} className="related-mr" title={t("facts.closes_hint")}>
+                <StateMark look={issueLook(i.state)} size={14} />
+                <span className="ellipsis">{i.title}</span>
+                <span className="faint nowrap">#{i.iid}</span>
+              </Link>
             ))}
           </div>
         </div>
-        <div className="fact">
-          <span className="fact-label">{t("facts.labels")}</span>
-          <div className="fact-value column">
-            {m.labels.length === 0 ? <span className="muted">{t("facts.no_labels")}</span> : <LabelList labels={m.labels} />}
-            {ctx.p.can_push && m.state !== "merged" && (
-              <LabelPicker
-                projectId={ctx.p.id}
-                manage={`${ctx.web}/-/labels`}
-                value={m.labels.map((l) => l.name)}
-                onChange={(names) => act(() => api.put(`${path}/labels`, { labels: names }), t("facts.labels_updated"))}
-                trigger={<EditLabelsButton />}
-              />
-            )}
-          </div>
+      )}
+      <StackOnFact ctx={ctx} m={m} />
+      <div className="fact">
+        <span className="fact-label">{t("facts.author")}</span>
+        <div className="fact-value">
+          <Avatar name={authorOf(m)} username={m.author_username} />
+          <AuthorLink x={m} />
+          <ImportedMark x={m} />
         </div>
-        <MilestoneFact
-          ctx={ctx}
-          current={m.milestone_id}
-          title={m.milestone_title}
-          canEdit={ctx.p.can_push && m.state !== "merged"}
-          onChange={(id) => act(() => api.put(path, { milestone_id: id }), t("facts.milestone_updated"))}
-        />
-        {m.closes_issues.length > 0 && (
-          <div className="fact">
-            <span className="fact-label">{t("facts.closes")}</span>
-            <div className="fact-value column related-mrs">
-              {m.closes_issues.map((i) => (
-                <Link key={i.iid} to={`${ctx.web}/-/issues/${i.iid}`} className="related-mr" title={t("facts.closes_hint")}>
-                  <StateMark look={issueLook(i.state)} size={14} />
-                  <span className="ellipsis">{i.title}</span>
-                  <span className="faint nowrap">#{i.iid}</span>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-        <StackOnFact ctx={ctx} m={m} />
-        <div className="fact">
-          <span className="fact-label">{t("facts.author")}</span>
-          <div className="fact-value">
-            <Avatar name={authorOf(m)} username={m.author_username} />
-            <AuthorLink x={m} />
-            <ImportedMark x={m} />
-          </div>
-        </div>
-      </section>
-    </aside>
+      </div>
+    </section>
   );
 }
 

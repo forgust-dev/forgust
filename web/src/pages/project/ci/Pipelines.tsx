@@ -46,6 +46,10 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
           </span>
         )}
       </div>
+      {/* on a phone its state is its icon, as an issue's, and its time one of its facts */}
+      <Link to={to} className="row-icon narrow-only">
+        <StatusIcon status={p.status} />
+      </Link>
       <div className="grow" style={{ minWidth: 0 }}>
         <Link to={to} className="row-title">
           <span className="ellipsis">{p.commit_title || p.sha.slice(0, 8)}</span>
@@ -59,6 +63,11 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
           <Link to={`${ctx.web}/-/commit/${p.sha}`} className="sha">
             {p.sha.slice(0, 8)}
           </Link>
+          {p.duration != null && (
+            <span className="narrow-only">
+              <Lasted of={p} />
+            </span>
+          )}
           {/* two pipelines of one push differ by it */}
           {workflow && p.workflow && <span title={p.workflow_file || undefined}>{p.workflow}</span>}
           <span>{sourceWord(p.source)}</span>

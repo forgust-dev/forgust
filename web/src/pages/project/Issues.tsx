@@ -16,6 +16,7 @@ import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
 import { usePref } from "../../shell/theme";
+import { useOneColumn } from "../../shell/media";
 import type { Ctx } from "./Project";
 import { DueDateFact, MilestoneFact, overdue, useMilestones } from "./Milestones";
 import { reactionsOf, ReactionBar } from "../../components/Reactions";
@@ -260,6 +261,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   useAhead(reactionsOf(path));
   const labels = useLabels(ctx.p.id);
   const [editing, setEditing] = useState(false);
+  const narrow = useOneColumn();
   // ends once the issue and its comments are read again
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["issues", ctx.p.id] });
@@ -275,6 +277,83 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
       toast.error(e);
     }
   };
+  // beside what the issue says; in one column, right under it
+  const facts = (i: S["IssueDetail"]) => (
+    <aside className="mr-aside" aria-label={t("details")}>
+      <section className="mr-facts">
+        <div className="fact">
+          <span className="fact-label">{t("assignees")}</span>
+          <div className="fact-value column">
+            <PeopleList people={i.assignees} />
+            {i.can_assign && (
+              <PeoplePicker projectId={ctx.p.id} label={t("assignees")} selected={i.assignees} onChange={(ids) => update({ assignee_ids: ids })} trigger={<EditPeopleButton />} />
+            )}
+          </div>
+        </div>
+        <div className="fact">
+          <span className="fact-label">{t("labels_title")}</span>
+          <div className="fact-value column">
+            {i.labels.length === 0 ? <span className="muted">{t("no_labels")}</span> : <LabelList labels={i.labels} to={(l) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`} />}
+            {i.can_label && (
+              <LabelPicker
+                projectId={ctx.p.id}
+                manage={`${ctx.web}/-/labels`}
+                value={i.labels.map((l) => l.name)}
+                onChange={(names) => update({ labels: names })}
+                trigger={<EditLabelsButton />}
+              />
+            )}
+          </div>
+        </div>
+        <MilestoneFact ctx={ctx} current={i.milestone_id} title={i.milestone_title} canEdit={i.can_label} onChange={(id) => update({ milestone_id: id })} />
+        {i.merge_requests.length > 0 && (
+          <div className="fact stacked">
+            <span className="fact-label">{t("mrs.title")}</span>
+            <div className="fact-value column related-mrs">
+              {i.merge_requests.map((m) => (
+                <Link key={m.iid} to={`${ctx.web}/-/merge_requests/${m.iid}`} className="related-mr" title={t(m.closes ? "mrs.closes_hint" : "mrs.mentions_hint")}>
+                  <MrStateMark state={m.state} />
+                  <span className="ellipsis">{m.title}</span>
+                  <span className="faint nowrap">!{m.iid}</span>
+                  {m.closes && <Badge>{t("mrs.closes")}</Badge>}
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+        {(i.can_set_confidential || i.confidential) && (
+          <div className="fact">
+            <span className="fact-label">{t("visibility")}</span>
+            <div className="fact-value column">
+              {i.can_set_confidential ? (
+                <Switch checked={i.confidential} onChange={(v) => update({ confidential: v }, t(v ? "made_confidential" : "made_visible"))}>
+                  {t("confidential")}
+                </Switch>
+              ) : (
+                <span>{t("confidential")}</span>
+              )}
+              <span className="muted small">{t(whoSees(i.confidential))}</span>
+            </div>
+          </div>
+        )}
+        <DueDateFact value={i.due_date} open={i.state === "opened"} canEdit={i.can_edit} onChange={(d) => update({ due_date: d })} />
+        <div className="fact">
+          <span className="fact-label">{t("author")}</span>
+          <div className="fact-value">
+            <Avatar name={authorOf(i)} username={i.author_username} />
+            <AuthorLink x={i} name />
+            <ImportedMark x={i} />
+          </div>
+        </div>
+        <div className="fact">
+          <span className="fact-label">{t("created")}</span>
+          <div className="fact-value" title={moment(i.created_at)}>
+            {day(i.created_at)}
+          </div>
+        </div>
+      </section>
+    </aside>
+  );
   return (
     <Q q={q}>
       {(i) => (
@@ -306,7 +385,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             }
             edit={i.can_edit && !editing && { label: t("head.edit"), onClick: () => setEditing(true) }}
           />
-          <div className="mr-layout with-panel issue-layout">
+          <div className={narrow ? "mr-layout" : "mr-layout with-panel"}>
             <div className="mr-main">
               <div className="stack" style={{ gap: 28 }}>
                 {editing ? (
@@ -317,83 +396,11 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                   </section>
                 )}
                 <ReactionBar base={path} />
+                {narrow && facts(i)}
                 <Q q={notes}>{(list) => <IssueActivity ctx={ctx} i={i} notes={list} labels={labels.data} refresh={refresh} />}</Q>
               </div>
             </div>
-            <aside className="mr-aside" aria-label={t("details")}>
-              <section className="mr-facts">
-                <div className="fact">
-                  <span className="fact-label">{t("assignees")}</span>
-                  <div className="fact-value column">
-                    <PeopleList people={i.assignees} />
-                    {i.can_assign && (
-                      <PeoplePicker projectId={ctx.p.id} label={t("assignees")} selected={i.assignees} onChange={(ids) => update({ assignee_ids: ids })} trigger={<EditPeopleButton />} />
-                    )}
-                  </div>
-                </div>
-                <div className="fact">
-                  <span className="fact-label">{t("labels_title")}</span>
-                  <div className="fact-value column">
-                    {i.labels.length === 0 ? <span className="muted">{t("no_labels")}</span> : <LabelList labels={i.labels} to={(l) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`} />}
-                    {i.can_label && (
-                      <LabelPicker
-                        projectId={ctx.p.id}
-                        manage={`${ctx.web}/-/labels`}
-                        value={i.labels.map((l) => l.name)}
-                        onChange={(names) => update({ labels: names })}
-                        trigger={<EditLabelsButton />}
-                      />
-                    )}
-                  </div>
-                </div>
-                <MilestoneFact ctx={ctx} current={i.milestone_id} title={i.milestone_title} canEdit={i.can_label} onChange={(id) => update({ milestone_id: id })} />
-                {i.merge_requests.length > 0 && (
-                  <div className="fact stacked">
-                    <span className="fact-label">{t("mrs.title")}</span>
-                    <div className="fact-value column related-mrs">
-                      {i.merge_requests.map((m) => (
-                        <Link key={m.iid} to={`${ctx.web}/-/merge_requests/${m.iid}`} className="related-mr" title={t(m.closes ? "mrs.closes_hint" : "mrs.mentions_hint")}>
-                          <MrStateMark state={m.state} />
-                          <span className="ellipsis">{m.title}</span>
-                          <span className="faint nowrap">!{m.iid}</span>
-                          {m.closes && <Badge>{t("mrs.closes")}</Badge>}
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {(i.can_set_confidential || i.confidential) && (
-                  <div className="fact">
-                    <span className="fact-label">{t("visibility")}</span>
-                    <div className="fact-value column">
-                      {i.can_set_confidential ? (
-                        <Switch checked={i.confidential} onChange={(v) => update({ confidential: v }, t(v ? "made_confidential" : "made_visible"))}>
-                          {t("confidential")}
-                        </Switch>
-                      ) : (
-                        <span>{t("confidential")}</span>
-                      )}
-                      <span className="muted small">{t(whoSees(i.confidential))}</span>
-                    </div>
-                  </div>
-                )}
-                <DueDateFact value={i.due_date} open={i.state === "opened"} canEdit={i.can_edit} onChange={(d) => update({ due_date: d })} />
-                <div className="fact">
-                  <span className="fact-label">{t("author")}</span>
-                  <div className="fact-value">
-                    <Avatar name={authorOf(i)} username={i.author_username} />
-                    <AuthorLink x={i} name />
-                    <ImportedMark x={i} />
-                  </div>
-                </div>
-                <div className="fact">
-                  <span className="fact-label">{t("created")}</span>
-                  <div className="fact-value" title={moment(i.created_at)}>
-                    {day(i.created_at)}
-                  </div>
-                </div>
-              </section>
-            </aside>
+            {!narrow && facts(i)}
           </div>
         </div>
       )}

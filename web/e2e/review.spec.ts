@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { test, expect, ADMIN, P, at, freshProject, isMobile } from "./fixtures";
 
 const MR = `${P}/-/merge_requests/1`;
@@ -10,8 +11,13 @@ test("diff is syntax highlighted, with a file list and sticky header", async ({ 
   if (isMobile(page)) {
     await expect(page.locator(".diff-tree")).toHaveCount(0);
     await expect(page.locator(".seg")).toHaveCount(0);
+    // one column of numbers: each line's own
+    await expect(page.locator(".diff-line.add").first().locator(".n")).toHaveCount(1);
+    await expect(page.locator(".diff-line.add").first().locator(".n")).toContainText(/\d/);
+    await expect(page.locator(".diff-line.del").first().locator(".n")).toContainText(/\d/);
     return;
   }
+  await expect(page.locator(".diff-line.add").first().locator(".n")).toHaveCount(2);
   const tree = page.locator(".diff-tree");
   await expect(tree.locator(".diff-tree-item")).toHaveCount(9);
   await tree.locator(".diff-tree-item", { hasText: "app.ts" }).click();
@@ -100,8 +106,13 @@ test("details panel collapses; actions confirm with a toast", async ({ page }) =
   await expect(head.getByRole("button", { name: "Reopen merge request" })).toBeVisible();
   await activity.getByRole("button", { name: "Reopen merge request" }).click();
   await expect(head.getByRole("button", { name: "Close merge request" })).toBeVisible();
-  // on a phone they are under the rest, always: no button folds them
+  // on a phone: whether it can merge, what it says, then its details, always: no button folds them
   if (isMobile(page)) {
+    const top = async (l: Locator) => (await l.boundingBox())!.y;
+    const says = page.getByRole("region", { name: "Description" });
+    expect(await top(page.locator(".readiness"))).toBeLessThan(await top(says));
+    expect(await top(says)).toBeLessThan(await top(panel));
+    expect(await top(panel)).toBeLessThan(await top(activity));
     await expect(page.getByRole("button", { name: "Toggle details panel" })).toHaveCount(0);
     return;
   }

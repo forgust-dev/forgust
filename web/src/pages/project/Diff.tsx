@@ -71,6 +71,7 @@ const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home
 const HEIGHT: Record<Row["kind"], number> = { file: 40, note: 40, image: 240, hunk: 20, line: 20, pair: 20, said: 41, thread: 120, composer: 140, bar: 14, gap: 20 };
 /** Gutter widths, in px (see .diff-line .n / .s). */
 const NUM = 48;
+const NUM_ONE = 40;
 const SIGN = 20;
 const PAD = 24;
 
@@ -257,8 +258,14 @@ export function DiffView({
   const mainRef = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
   const ch = useCharWidth();
+  // on a phone one column of numbers, a line's own: the new one, or the old one of what is gone. As
+  // wide as its longest number
+  const one = useMemo(() => {
+    const longest = Math.max(0, ...diff.files.flatMap((f) => f.hunks.slice(-1).flatMap((h) => h.lines.slice(-2).map((l) => l.new ?? l.old ?? 0))));
+    return Math.max(NUM_ONE, Math.ceil(String(longest).length * ch) + 10);
+  }, [diff, ch]);
   // the code column: what is left of a line (or half a line) after its gutters
-  const codePx = Math.max(0, (isSplit ? (width - 1) / 2 - NUM : width - 2 * NUM) - SIGN);
+  const codePx = Math.max(0, (isSplit ? (width - 1) / 2 - NUM : width - (narrow ? one : 2 * NUM)) - SIGN);
   // no wrap: each file scrolls sideways on its own, as far as its longest line
   const widest = useMemo(() => diff.files.map((f) => f.hunks.reduce((m, h) => h.lines.reduce((mm, l) => Math.max(mm, cols(l)), m), 0)), [diff]);
   const ranges = useMemo(() => widest.map((w) => (wrap || width === 0 ? 0 : Math.max(0, Math.ceil(w * ch + PAD - codePx)))), [widest, wrap, width, ch, codePx]);
@@ -558,7 +565,7 @@ export function DiffView({
               </div>
             )}
           </div>
-          <div ref={ref} className={`diff-rows ${isSplit ? "diff-split" : ""} ${wrap ? "diff-wrap" : "diff-nowrap"}`} style={{ height: v.getTotalSize() }}>
+          <div ref={ref} className={`diff-rows ${isSplit ? "diff-split" : ""} ${wrap ? "diff-wrap" : "diff-nowrap"}`} style={{ height: v.getTotalSize(), ...(narrow && { "--num": `${one}px` }) } as CSSProperties}>
             {items.map((vi) => {
               const r = all[vi.index];
               // wrapped lines, threads and composers vary in height, and what is said on a phone:
@@ -638,7 +645,7 @@ export function DiffView({
                 return (
                   <div key={vi.key} {...common} className="diff-line hunk">
                     <span className="n" />
-                    {!isSplit && <span className="n" />}
+                    {!isSplit && !narrow && <span className="n" />}
                     <span className="t">{r.text}</span>
                   </div>
                 );
@@ -671,10 +678,10 @@ export function DiffView({
               const cls = l.kind === "add" ? "add" : l.kind === "del" ? "del" : l.kind === "nonewline" ? "eof" : "";
               return (
                 <div key={vi.key} {...common} className={`diff-line ${cls}${selClass(vi.index)}`} onMouseDown={(e) => (e.target as HTMLElement).closest(".n") && gutterDown(e, vi.index)} onMouseEnter={() => rowEnter(vi.index)}>
-                  <span className="n">{l.old ?? ""}</span>
+                  {!narrow && <span className="n">{l.old ?? ""}</span>}
                   <span {...covered(t, coverage, r.file, l)}>
                     {r.key && plus(r.file, { line: l, key: r.key })}
-                    {l.new ?? ""}
+                    {l.new ?? (narrow && l.old) ?? ""}
                   </span>
                   <span className="s">{sign(l)}</span>
                   <span className="t">
