@@ -554,7 +554,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
               <section ref={pane} className="job-pane" aria-label={t("job.label", { name: j.name })}>
                 <div className="job-pane-head">
                   <StatusIcon status={j.status} allowFailure={j.allow_failure} size={18} />
-                  <div className="grow job-name">
+                  <div className="grow job-pane-name">
                     <h2>{j.name}</h2>
                     <JobState j={j} />
                   </div>

@@ -12,6 +12,10 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const graph = page.getByRole("list", { name: "Pipeline graph" });
   await expect(graph.locator(`.job-card[data-job="build"]`)).toBeVisible();
+  // a name too long for its card ends in "…"
+  const name = graph.getByRole("link", { name: "build" });
+  await expect(name).toHaveCSS("text-overflow", "ellipsis");
+  await expect(name).toHaveCSS("display", "block");
   await expect(graph.locator(`.job-card[data-job="build"]`).getByRole("img", { name: "passed" })).toBeVisible();
   await expect(graph.locator(`.job-card[data-job="test"]`).getByRole("img", { name: "pending" })).toBeVisible();
 

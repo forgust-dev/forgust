@@ -7985,7 +7985,7 @@ button.time-part:hover {
   font-weight: 600;
 }
 /* its state in words after its name: why it failed, in its tone; on a second line where it has no room */
-.job-name {
+.job-pane-name {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
