@@ -18,7 +18,9 @@ test("dependency updates: turn on, run now, turn off", async ({ page }) => {
     await expect(section.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await expect(section.getByText(`@renovate-bot-${project.id}`)).toBeVisible();
     await section.getByRole("button", { name: "Run now" }).click();
-    await expect(section.getByText(/Started pipeline #\d+/)).toBeVisible();
+    // the first run is due at once: the scheduler, every minute, may have started it just before
+    await expect(section.getByText(/Started pipeline #\d+|a run is already going/)).toBeVisible();
+    await page.reload();
     // no runner here: the run waits; its pipeline is linked
     await expect(section.locator("a.status-badge")).toBeVisible();
     await page.goto(`${web}/-/members`);

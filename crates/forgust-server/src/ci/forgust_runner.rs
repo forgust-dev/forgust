@@ -29,6 +29,7 @@ use forgust_runner_protocol::message::{
 };
 use forgust_runner_protocol::register::{RegisterError, RegisterRequest, RegisterResponse};
 use forgust_runner_protocol::{PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
+use futures::FutureExt;
 use tokio::sync::mpsc;
 
 use crate::auth::ClientIp;
@@ -205,6 +206,9 @@ const LOOK_EVERY_TICKS: u32 = 10;
 /// A session sends jobs for this long, then listens to its runner before it goes
 /// on: preparing one may wait for the secret storage.
 const DISPATCH_FOR: Duration = Duration::from_secs(2);
+/// Most messages of a runner read before a dispatch: one that never stops
+/// talking still gets jobs.
+const READ_FIRST: usize = 256;
 
 /// When an offer made at `at` counts as made, once nothing the runner said
 /// between `began` and `now` was read.
@@ -308,6 +312,20 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let mut heard = Instant::now();
     let end = loop {
         if std::mem::take(&mut s.look) {
+            // what it said during the last dispatch comes before the next one: each may
+            // be long, and the turns below are taken at random
+            let mut said = Ok(());
+            for _ in 0..READ_FIRST {
+                let Some(msg) = socket.recv().now_or_never() else { break };
+                heard = Instant::now();
+                said = s.said(&mut socket, msg).await;
+                if said.is_err() {
+                    break;
+                }
+            }
+            if let Err(e) = said {
+                break e;
+            }
             let began = Instant::now();
             if let Err(e) = s.dispatch(&mut socket).await {
                 break e;
@@ -334,24 +352,8 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
             },
             msg = socket.recv() => {
                 heard = Instant::now();
-                let replies = match msg {
-                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break "closed",
-                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<RunnerMsg>(&text) {
-                        Ok(m) => s.handle(m).await,
-                        // a newer runner's message: ignored
-                        Err(e) => {
-                            tracing::debug!(runner, error = %e, "ignoring a runner message");
-                            vec![]
-                        }
-                    },
-                    Some(Ok(Message::Binary(data))) => {
-                        s.log_frame(data).await;
-                        vec![]
-                    }
-                    Some(Ok(_)) => vec![],
-                };
-                if send_all(&mut socket, replies).await.is_err() {
-                    break "send failed";
+                if let Err(e) = s.said(&mut socket, msg).await {
+                    break e;
                 }
             }
             Some(m) = log_answers.recv() => {
@@ -420,6 +422,28 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
 }
 
 impl Session {
+    /// Something came from the runner (or its connection ended): handled and
+    /// answered. `Err`: why the session ends.
+    async fn said(&mut self, socket: &mut WebSocket, msg: Option<Result<Message, axum::Error>>) -> Result<(), &'static str> {
+        let replies = match msg {
+            None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return Err("closed"),
+            Some(Ok(Message::Text(text))) => match serde_json::from_str::<RunnerMsg>(&text) {
+                Ok(m) => self.handle(m).await,
+                // a newer runner's message: ignored
+                Err(e) => {
+                    tracing::debug!(runner = self.runner, error = %e, "ignoring a runner message");
+                    vec![]
+                }
+            },
+            Some(Ok(Message::Binary(data))) => {
+                self.log_frame(data).await;
+                vec![]
+            }
+            Some(Ok(_)) => vec![],
+        };
+        send_all(socket, replies).await.map_err(|_| "send failed")
+    }
+
     /// Send the runner jobs while it has free slots.
     async fn dispatch(&mut self, socket: &mut WebSocket) -> Result<(), &'static str> {
         let began = Instant::now();

@@ -169,6 +169,12 @@ jobs:
 
     let mut runner = project_runner_of(&f.srv, &f.owner, f.project, &[], true).await;
     let build = runner.next().await;
+    // the runner has the job a moment before its pipeline says it runs
+    eventually("the pipeline to start", Duration::from_secs(10), || async {
+        let p = f.owner.ok_get(&format!("{base}/pipelines/1")).await;
+        (p["status"] == "running").then_some(())
+    })
+    .await;
     later(40).await;
     is(lasted().await, ("running", 40.0, true));
     build.complete(&f.srv, &[], Outcome::Success).await;

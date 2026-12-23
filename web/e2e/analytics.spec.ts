@@ -67,6 +67,8 @@ test("a project's analytics: response times, weekly activity, open ages, the per
     await expect(toMetrics).not.toBeChecked();
     await toMetrics.click();
     await expect(toMetrics).toBeChecked();
+    // it shows on before its save went through, which a reload would cut
+    await expect(page.locator(".save-row", { has: toMetrics }).getByRole("status")).toHaveText("Saved");
     await page.reload();
     await expect(toMetrics).toBeChecked();
 
