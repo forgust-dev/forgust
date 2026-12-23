@@ -178,11 +178,10 @@ pub async fn build_state(
     })))
 }
 
-/// git >= 2.45.3 is required: `--ref-format`, `rev-parse --show-ref-format`,
-/// `merge-tree --write-tree`, `replay` (architecture: Git version). 2.45.0 to
-/// 2.45.2 read the attributes of a bare repository's HEAD, so a pushed
-/// `.gitattributes` reached the overflow of CVE-2026-105437 in `merge-tree`.
-const MIN_GIT: (u32, u32, u32) = (2, 45, 3);
+/// git >= 2.54.1 is required: `last-modified` with `-z` and `--max-depth`
+/// (2.54), and the fixes of October 2026's CVEs, `merge-tree`'s overflow
+/// (CVE-2026-105437) among them. The image ships its own.
+const MIN_GIT: (u32, u32, u32) = (2, 54, 1);
 
 pub fn check_git_version(git: &std::path::Path) -> anyhow::Result<()> {
     let out = std::process::Command::new(git).arg("--version").output()?;
@@ -454,10 +453,10 @@ mod postgres_tests {
 
     #[test]
     fn git_versions_are_compared_to_the_patch() {
-        for old in ["2.39.5", "2.45.0", "2.45.2", "1.9", ""] {
+        for old in ["2.39.5", "2.47.3", "2.54.0", "1.9", ""] {
             assert!(super::git_version(old) < super::MIN_GIT, "{old}");
         }
-        for ok in ["2.45.3", "2.46.0", "2.47.3", "2.50.1.windows.1", "2.98.0-rc1", "3.0.0"] {
+        for ok in ["2.54.1", "2.55.0", "2.56.1.windows.2", "2.98.0-rc1", "3.0.0"] {
             assert!(super::git_version(ok) >= super::MIN_GIT, "{ok}");
         }
     }

@@ -4629,11 +4629,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * The last commit of each entry of a directory (a `git log -1 -- <path>` per
-         *     entry, fast with the commit-graph's changed-path filters). Cached per
-         *     commit once complete.
-         */
+        /** The last commit of each entry of a directory. Cached per commit once complete. */
         get: operations["last_commits"];
         put?: never;
         post?: never;

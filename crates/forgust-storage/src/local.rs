@@ -1,6 +1,6 @@
 //! In-process storage backend: bare repos on local disk.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -980,6 +980,50 @@ impl Storage for LocalStorage {
             other => other,
         })?;
         Ok(parse_log(&out.stdout))
+    }
+
+    async fn last_commits(
+        &self,
+        repo: i64,
+        commit: &str,
+        dir: &str,
+        only: &[String],
+        budget: Duration,
+    ) -> Result<(HashMap<String, CommitInfo>, bool)> {
+        self.ensure(repo).await?;
+        // `only` are names of the tree, which can be odd ones: literal, after `--`
+        if !validate_rev(commit) || !validate_path(dir) || only.iter().any(|p| p.is_empty() || p.contains('\0')) {
+            return Err(StorageError::Invalid("bad revision or path".into()));
+        }
+        // one walk for the whole directory, which writes each path as it finds it
+        let mut c = self.git(repo);
+        c.env("GIT_LITERAL_PATHSPECS", "1").args(["last-modified", "-z", "--show-trees", "--max-depth=0", commit, "--"]);
+        if !only.is_empty() {
+            c.args(only);
+        } else if !dir.is_empty() {
+            c.arg(format!("{dir}/"));
+        }
+        let (out, complete) = cli::run_for(c, 16 << 20, budget).await?;
+        let text = String::from_utf8_lossy(&out);
+        // `<oid>\t<path>\0`; what follows the last NUL was cut
+        let whole = text.rfind('\0').map_or("", |end| &text[..end]);
+        // the entries of `dir`: git also gives the folders that lead to it
+        let found: Vec<(&str, &str)> = whole
+            .split('\0')
+            .filter_map(|l| l.split_once('\t'))
+            .filter(|(_, path)| path.rsplit_once('/').map_or("", |(parent, _)| parent) == dir)
+            .map(|(oid, path)| (oid.trim_start_matches('^'), path))
+            .collect();
+        let ids: HashSet<&str> = found.iter().map(|(oid, _)| *oid).collect();
+        if ids.is_empty() {
+            return Ok((HashMap::new(), complete));
+        }
+        let mut c = self.git(repo);
+        c.args(["log", "--no-walk=unsorted", "--stdin", LOG_FORMAT]);
+        let ids = ids.into_iter().collect::<Vec<_>>().join("\n") + "\n";
+        let out = cli::run_input(c, ids.into_bytes(), 64 << 20, LONG).await?;
+        let commits: HashMap<String, CommitInfo> = parse_log(&out.stdout).into_iter().map(|c| (c.id.clone(), c)).collect();
+        Ok((found.into_iter().filter_map(|(oid, path)| Some((path.to_string(), commits.get(oid)?.clone()))).collect(), complete))
     }
 
     async fn commit_count(&self, repo: i64, rev: &str) -> Result<u64> {

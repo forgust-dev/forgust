@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Forgust: one binary + the web UI. Runtime needs git >= 2.45.3; the
+# Forgust: one binary + the web UI. Runtime needs git >= 2.54.1; the
 # image has its own, built from its release (the `git` stage).
 #
 # Base images are pinned by digest (Dependabot moves the tag and the digest

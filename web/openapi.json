@@ -8011,7 +8011,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "The last commit of each entry of a directory (a `git log -1 -- <path>` per\nentry, fast with the commit-graph's changed-path filters). Cached per\ncommit once complete.",
+        "summary": "The last commit of each entry of a directory. Cached per commit once complete.",
         "operationId": "last_commits",
         "responses": {
           "200": {

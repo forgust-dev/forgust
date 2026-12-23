@@ -167,6 +167,43 @@ pub async fn run_input(mut cmd: Command, input: Vec<u8>, cap: usize, timeout: Du
     }
 }
 
+/// Run a command for at most `budget`, and return what it wrote until then
+/// (at most `cap` bytes) with whether it finished: for output of which a part
+/// is worth having.
+pub async fn run_for(mut cmd: Command, cap: usize, budget: Duration) -> Result<(Vec<u8>, bool), StorageError> {
+    let deadline = tokio::time::Instant::now() + budget;
+    let Ok(_slot) = permit(budget).await else { return Ok((Vec::new(), false)) };
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let mut stdout = child.stdout.take().expect("piped");
+    let mut stderr = child.stderr.take().expect("piped");
+    let errors = tokio::spawn(async move {
+        let mut err = Vec::new();
+        let _ = stderr.read_to_end(&mut err).await;
+        err
+    });
+    let mut buf = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        match tokio::time::timeout_at(deadline, stdout.read(&mut chunk)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) if buf.len() + n <= cap => buf.extend_from_slice(&chunk[..n]),
+            Ok(Err(e)) => return Err(e.into()),
+            // out of time, or too much
+            Ok(Ok(_)) | Err(_) => {
+                let _ = child.kill().await;
+                return Ok((buf, false));
+            }
+        }
+    }
+    let status = child.wait().await?;
+    if !status.success() {
+        let msg = String::from_utf8_lossy(&errors.await.unwrap_or_default()).trim().to_string();
+        return Err(StorageError::Git(if msg.is_empty() { format!("exit {status}") } else { msg }));
+    }
+    Ok((buf, true))
+}
+
 /// Run a command and only report whether it exited 0 (stderr ignored).
 pub async fn status(mut cmd: Command, timeout: Duration) -> Result<bool, StorageError> {
     let _slot = permit(timeout).await?;
@@ -200,6 +237,21 @@ pub async fn run_raw(mut cmd: Command, cap: usize, timeout: Duration) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_command_out_of_time_gives_what_it_wrote() {
+        let sh = |script: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", script]);
+            c
+        };
+        let started = std::time::Instant::now();
+        let out = run_for(sh("printf one; exec sleep 30"), 1024, Duration::from_secs(2)).await.unwrap();
+        assert_eq!(out, (b"one".to_vec(), false));
+        assert!(started.elapsed() < Duration::from_secs(20));
+        assert_eq!(run_for(sh("printf two"), 1024, Duration::from_secs(20)).await.unwrap(), (b"two".to_vec(), true));
+        assert!(matches!(run_for(sh("echo no >&2; exit 3"), 1024, Duration::from_secs(20)).await, Err(StorageError::Git(m)) if m == "no"));
+    }
 
     #[tokio::test]
     async fn git_speaks_english_whatever_the_language() {
