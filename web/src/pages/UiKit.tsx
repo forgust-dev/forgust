@@ -1,13 +1,13 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, HardDrive, Loader2, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Container, Copy, GitBranch, GitMerge, HardDrive, Loader2, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
-import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, ListHead, Lost, Section, StateBadge, Stat, WaysBack, type Copied, type Tone } from "../components/ui";
+import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, StateBadge, Stat, WaysBack, type Copied, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { DetailHead } from "../components/DetailHead";
 import { LabelChip, LabelLine } from "../components/labels";
-import { RowActions, Segmented, Select, Suggest } from "../components/controls";
+import { Choices, RowActions, Segmented, Select, Suggest } from "../components/controls";
 import { DecideCard, Ring } from "../components/decide";
 import { Visibility, VisibilityBadge } from "../components/visibility";
 import { ProjectRow } from "./Dashboard";
@@ -1003,10 +1003,11 @@ function FieldsDemo() {
   const [text, setText] = useState("Carts keep their items for 30 days.");
   const [scan, setScan] = useState(true);
   const [method, setMethod] = useState("merge");
+  const [does, setDoes] = useState("pull_code");
   return (
     <Section
       title="Fields"
-      description="What is typed is lighter than its label; a text area takes the fields' font, mono for what a machine reads. A box stands on the first line of its words. A segment too long for its share keeps its own width. What folds opens by its chevron."
+      description="What is typed is lighter than its label; a text area takes the fields' font, mono for what a machine reads. A box stands on the first line of its words. A segment too long for its share keeps its own width. Choices that each need a line of detail are cards; about several things, each has the icon of its own, two to a row, those about the same thing side by side. What folds opens by its chevron."
     >
       <div className="stack">
         <Field label="Description">
@@ -1026,6 +1027,22 @@ function FieldsDemo() {
             onChange={setMethod}
             options={["Merge", "Squash", "Rebase", "Fast-forward"].map((label) => ({ value: label.toLowerCase(), label }))}
           />
+        </div>
+        <div style={{ maxWidth: 514 }}>
+          <FieldGroup label="What does it need to do?">
+            <Choices
+              label="What does it need to do?"
+              value={does}
+              onChange={setDoes}
+              pairs
+              options={[
+                { value: "pull_code", icon: <Code2 size={16} aria-hidden />, label: "Pull code", hint: "A server that clones or updates" },
+                { value: "push_code", icon: <Code2 size={16} aria-hidden />, label: "Push code", hint: "A script that commits" },
+                { value: "pull_images", icon: <Container size={16} aria-hidden />, label: "Pull images", hint: "Docker, Compose, Kubernetes" },
+                { value: "push_images", icon: <Container size={16} aria-hidden />, label: "Push images", hint: "A build outside Forgust" },
+              ]}
+            />
+          </FieldGroup>
         </div>
         <details className="more-rules">
           <summary>Advanced rules: patterns for commit messages, author emails and branch names</summary>

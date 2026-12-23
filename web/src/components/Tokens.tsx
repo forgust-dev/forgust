@@ -27,7 +27,7 @@ export function useCrudList<T, N = unknown>(queryKey: unknown[], url: string, on
 
 export function ScopePicker({ scopes, onChange, options = SCOPES }: { scopes: string[]; onChange: (s: string[]) => void; options?: string[] }) {
   return (
-    <div className="row wrap" style={{ gap: 16 }}>
+    <div className="scopes">
       {options.map((s) => (
         <label key={s} className="check">
           <input type="checkbox" checked={scopes.includes(s)} onChange={(e) => onChange(e.target.checked ? [...scopes, s] : scopes.filter((x) => x !== s))} />

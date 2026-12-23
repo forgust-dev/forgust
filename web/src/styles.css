@@ -886,6 +886,24 @@ a.dropdown-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* what it is about, before its name and its detail; once chosen, as the menu's current entry */
+.choice:has(> svg) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  column-gap: 10px;
+}
+.choice > svg {
+  grid-row: span 2;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+.choice[data-checked] > svg {
+  color: var(--accent);
+}
+.choices.pairs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .choice-label {
   font-weight: 600;
 }
@@ -9909,6 +9927,18 @@ a.row-title:hover,
   font-size: 12px;
   font-weight: 400;
 }
+/* what a machine's access is about: its icon stays with the first of its words */
+.access-does > svg {
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+/* a token's scopes, two to a row, reading and writing the same thing side by side; one where a
+   name has no room for two */
+.scopes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(145px, 40%), 1fr));
+  gap: 10px 12px;
+}
 a.item.group-row {
   color: var(--text);
 }
@@ -13323,6 +13353,12 @@ mark {
 }
 .list > .item.wrap > .grow {
   min-width: 12rem;
+}
+/* a machine's access says too much to share its lines with its buttons there */
+@media (max-width: 600px) {
+  .list > .item.access-row > .grow {
+    flex-basis: 100%;
+  }
 }
 /* a failed job's buttons, below what it says where there is no room: together, at the end of their line */
 .list > .item.failed-group > .failed-actions {

@@ -321,11 +321,13 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
   );
 }
 
-/** Radio cards: a few options, each with a line of detail under its name. Enter sends their form, as on any field. */
-export function Choices<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: (Option & { value: T })[]; label: string }) {
+/** Radio cards: a few options, each with a line of detail under its name, and the icon of what it is about
+ *  when they are about several things (`pairs`: two to a row, those about the same thing side by side).
+ *  Enter sends their form, as on any field. */
+export function Choices<T extends string>({ value, onChange, options, label, pairs }: { value: T; onChange: (v: T) => void; options: (Option & { value: T; icon?: ReactNode })[]; label: string; pairs?: boolean }) {
   return (
     <RadioGroup
-      className="choices"
+      className={`choices${pairs ? " pairs" : ""}`}
       aria-label={label}
       value={value}
       onValueChange={(v) => onChange(v as T)}
@@ -335,6 +337,7 @@ export function Choices<T extends string>({ value, onChange, options, label }: {
     >
       {options.map((o) => (
         <Radio.Root key={o.value} value={o.value} className="choice" disabled={o.disabled}>
+          {o.icon}
           <span className="choice-label">{o.label}</span>
           {o.hint && <span className="choice-hint">{o.hint}</span>}
         </Radio.Root>
