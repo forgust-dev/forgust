@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Forgust: one binary + the web UI. Runtime needs git >= 2.45 (trixie ships 2.47).
+# Forgust: one binary + the web UI. Runtime needs git >= 2.45.3 (trixie ships 2.47).
 #
 # Base images are pinned by digest (Dependabot moves the tag and the digest
 # together). The image's SBOM (`docker buildx build --sbom=true`) lists the

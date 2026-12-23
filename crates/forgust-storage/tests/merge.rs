@@ -67,6 +67,28 @@ async fn merge_tree_clean_and_conflicting() {
     }
 }
 
+/// A pushed `.gitattributes` never sets the size of the conflict markers, even
+/// where the repository's attributes are read from its HEAD, in a repository
+/// made before Forgust saw to it; an administrator's own lines stay.
+#[tokio::test]
+async fn pushed_attributes_do_not_size_conflict_markers() {
+    let (_r, w, st) = setup(ObjectFormat::Sha1).await;
+    let (w, repo) = (w.path(), st.repo_path(1));
+    std::fs::write(w.join(".gitattributes"), "* conflict-marker-size=20\n").unwrap();
+    git(w, &["add", "."]);
+    git(w, &["commit", "-q", "-m", "attributes"]);
+    git(w, &["push", "-q", repo.to_str().unwrap(), "main"]);
+    git(&repo, &["--git-dir=.", "config", "attr.tree", "HEAD"]);
+    let attributes = repo.join("info/attributes");
+    std::fs::write(&attributes, "*.bin -diff").unwrap();
+    for _ in 0..2 {
+        let r = st.merge_tree(1, "main", "clash", None).await.unwrap();
+        let merged = git(&repo, &["--git-dir=.", "cat-file", "-p", &format!("{}:shared.txt", r.tree)]);
+        assert!(merged.contains("\n<<<<<<< main\n"), "{merged}");
+    }
+    assert_eq!(std::fs::read_to_string(&attributes).unwrap(), "*.bin -diff\n* conflict-marker-size=7\n");
+}
+
 #[tokio::test]
 async fn merge_commit_and_compare_and_swap() {
     for format in FORMATS {
@@ -124,7 +146,14 @@ async fn full_maintenance_prunes_old_unreachable_objects() {
     let (_r, _w, st) = setup(ObjectFormat::Sha1).await;
     let repo = st.repo_path(1);
     let has = |oid: &str| {
-        Command::new("git").arg("-C").arg(&repo).args(["cat-file", "-e", oid]).env("GIT_CONFIG_NOSYSTEM", "1").status().unwrap().success()
+        Command::new("git")
+            .arg("--git-dir")
+            .arg(&repo)
+            .args(["cat-file", "-e", oid])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success()
     };
     let old = st.merge_tree(1, "main", "topic", None).await.unwrap().tree;
     let loose = repo.join("objects").join(&old[..2]).join(&old[2..]);
@@ -137,7 +166,7 @@ async fn full_maintenance_prunes_old_unreachable_objects() {
     assert!(!has(&old), "a month-old unreachable tree is deleted");
     assert!(has(&fresh), "a fresh one stays");
     // what the refs reach is all there
-    git(&repo, &["fsck", "--connectivity-only", "--no-progress"]);
+    git(&repo, &["--git-dir=.", "fsck", "--connectivity-only", "--no-progress"]);
     assert!(st.merge_tree(1, "main", "topic", None).await.unwrap().clean());
     assert_eq!(st.rev_list(1, "main", "topic", false).await.unwrap().len(), 20);
 }
@@ -245,8 +274,8 @@ async fn a_signed_commit_is_what_git_makes() {
             let mut made = Vec::new();
             for st in [&plain, &signing] {
                 let oid = st.commit_tree(1, &tree, &parents, message, &author, &bot()).await.unwrap();
-                git(&dir, &["fsck", "--strict", &oid]);
-                let raw = Command::new("git").current_dir(&dir).args(["cat-file", "commit", &oid]).output().unwrap().stdout;
+                git(&dir, &["--git-dir=.", "fsck", "--strict", &oid]);
+                let raw = Command::new("git").arg("--git-dir").arg(&dir).args(["cat-file", "commit", &oid]).output().unwrap().stdout;
                 made.push(String::from_utf8(raw).unwrap());
             }
             let header = if format == ObjectFormat::Sha256 { "gpgsig-sha256" } else { "gpgsig" };

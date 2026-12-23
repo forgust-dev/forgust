@@ -16,6 +16,8 @@ use crate::types::*;
 use crate::{RefChange, Result, Storage, StorageError, cli};
 use forgust_diff::{Diff, DiffOptions, parse_numstat_z, parse_unified_diff};
 
+/// The line of `info/attributes` that [`LocalStorage::guard_merges`] sees to.
+const MERGE_ATTRIBUTES: &str = "* conflict-marker-size=7";
 const SHORT: Duration = Duration::from_secs(30);
 const LONG: Duration = Duration::from_secs(600);
 /// How old an unreachable loose object is before the full maintenance deletes
@@ -248,6 +250,7 @@ impl LocalStorage {
         // fast path: `git replay` (experimental in git; we pin the version). It needs
         // a branch (refs/heads/) as the tip and prints the update instead of applying
         // it; the temporary branch is hidden from clients and refused on push.
+        self.guard_merges(repo).await?;
         let tmp = format!(
             "{REBASE_PREFIX}{}-{}",
             commits.last().unwrap(),
@@ -419,6 +422,31 @@ impl LocalStorage {
             c.args(["config", k, v]);
             cli::run(c, 1024, SHORT).await?;
         }
+        self.guard_merges(repo).await
+    }
+
+    /// Conflict markers of git's own size, whatever a pushed `.gitattributes`
+    /// says: a huge one overflows the merge's buffer in a git without the fix
+    /// of CVE-2026-105437. `info/attributes` comes before the pushed files;
+    /// what else an administrator wrote there stays. Asked before each merge,
+    /// for the repositories made before this.
+    async fn guard_merges(&self, repo: i64) -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let info = self.repo_path(repo).join("info");
+        let file = info.join("attributes");
+        let has = match tokio::fs::read(&file).await {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e.into()),
+        };
+        if String::from_utf8_lossy(&has).lines().any(|l| l == MERGE_ATTRIBUTES) {
+            return Ok(());
+        }
+        tokio::fs::create_dir_all(&info).await?;
+        let mut f = tokio::fs::OpenOptions::new().create(true).append(true).open(&file).await?;
+        // a line of its own, after a last line without its end
+        f.write_all(format!("\n{MERGE_ATTRIBUTES}\n").as_bytes()).await?;
+        f.flush().await?;
         Ok(())
     }
 
@@ -1369,6 +1397,7 @@ impl Storage for LocalStorage {
         if !validate_rev(ours) || !validate_rev(theirs) || merge_base.is_some_and(|b| !validate_rev(b)) {
             return Err(StorageError::Invalid("bad revision".into()));
         }
+        self.guard_merges(repo).await?;
         let mut c = self.git(repo);
         c.args(["merge-tree", "--write-tree", "--name-only", "--no-messages"]);
         if let Some(b) = merge_base {
