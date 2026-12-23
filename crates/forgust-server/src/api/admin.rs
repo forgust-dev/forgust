@@ -321,7 +321,7 @@ pub async fn health(State(state): State<AppState>, Admin(..): Admin) -> ApiResul
     match sqlx::query(
         "SELECT count(*) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts AND run_at < now()) AS due,
                 min(run_at) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts AND run_at < now()) AS oldest,
-                count(*) FILTER (WHERE attempts >= max_attempts AND updated_at > now() - interval '7 days') AS failed
+                count(*) FILTER (WHERE locked_at IS NULL AND attempts >= max_attempts AND updated_at > now() - interval '7 days') AS failed
            FROM graphile_worker.jobs",
     )
     .fetch_one(&state.db)
@@ -435,12 +435,15 @@ pub async fn drop_job(State(state): State<AppState>, Admin(_, p): Admin, Path(id
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-/// The scheduled tasks an administrator may run now.
+/// The tasks an administrator may run now: all the scheduled ones (`every_scheduled_task_can_be_run`), and
+/// a few that run on demand only. The web app says them in its own words (`jobs.about` in admin.json).
 const RUNNABLE: &[(&str, &str)] = &[
     ("job_leases", "Temporary credentials the secret storage made for jobs: renewed while they run, revoked once they ended"),
     ("ci_sweep", "CI housekeeping: stuck jobs, log archiving, expired artifacts, registry cleanup and garbage collection"),
     ("maintenance_sweep", "Repository maintenance (full repack of repositories pushed to) and repository sizes"),
     ("cleanup", "Expired sessions and tokens, idle git processes"),
+    ("mirror_sweep", "Pull mirrors: those due for an update"),
+    ("refresh_project_metrics", "Project metrics, for the projects that expose them"),
     ("measure_repositories", "Repository sizes for Storage"),
     ("reindex_code", "Code search: index every project again from its repository"),
     ("update_check", "Ask GitHub for the latest Forgust release (unless turned off in Settings)"),
@@ -451,15 +454,26 @@ const RUNNABLE: &[(&str, &str)] = &[
 pub struct Runnable {
     pub task: String,
     pub description: String,
+    /// When it runs on its own, as a cron line (UTC); null for one that runs on demand only.
+    pub schedule: Option<String>,
+    /// When its schedule last queued it.
+    pub last_scheduled_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// The scheduled tasks an administrator may run now.
+/// The tasks an administrator may run now, with when each runs on its own.
 #[utoipa::path(get, path = "/api/v1/admin/tasks", responses((status = 200, body = [Runnable])), tag = "admin")]
-pub async fn runnable(Admin(..): Admin) -> Json<Vec<Runnable>> {
-    Json(RUNNABLE.iter().map(|(t, d)| Runnable { task: (*t).into(), description: (*d).into() }).collect())
+pub async fn runnable(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<Vec<Runnable>>> {
+    let last: std::collections::HashMap<_, _> = forgust_db::admin::last_scheduled(&state.db).await?.into_iter().collect();
+    let tasks = RUNNABLE.iter().map(|(t, d)| Runnable {
+        task: (*t).into(),
+        description: (*d).into(),
+        schedule: crate::jobs::schedule_of(t),
+        last_scheduled_at: last.get(*t).copied(),
+    });
+    Ok(Json(tasks.collect()))
 }
 
-/// Run a scheduled task now (queued; at most one waits at a time).
+/// Run a task now (queued; at most one waits at a time).
 #[utoipa::path(post, path = "/api/v1/admin/tasks/{task}", responses((status = 200)), tag = "admin")]
 pub async fn run_task(State(state): State<AppState>, Admin(_, p): Admin, Path(task): Path<String>) -> ApiResult<Json<serde_json::Value>> {
     let Some((name, _)) = RUNNABLE.iter().find(|(t, _)| *t == task) else { return Err(ApiError::NotFound) };
@@ -467,7 +481,7 @@ pub async fn run_task(State(state): State<AppState>, Admin(_, p): Admin, Path(ta
         task: name,
         job_key: Some(format!("admin:{name}")),
         max_attempts: Some(1),
-        payload: serde_json::Value::Null,
+        payload: json!({}),
         ..Default::default()
     };
     let mut conn = state.db.acquire().await?;
@@ -680,14 +694,8 @@ async fn backups_check(state: &AppState) -> HealthCheck {
 /// Backups made from here (the database and the repositories; not the blob store).
 #[utoipa::path(get, path = "/api/v1/admin/backups", responses((status = 200, body = Backups)), tag = "admin")]
 pub async fn backups(State(state): State<AppState>, Admin(..): Admin) -> ApiResult<Json<Backups>> {
-    use sqlx::Row;
     let list = list_backups(&state).await?;
-    let running =
-        sqlx::query("SELECT count(*) AS n FROM graphile_worker.jobs WHERE task_identifier = 'backup' AND attempts < max_attempts")
-            .fetch_one(&state.db)
-            .await
-            .map(|r| r.try_get::<i64, _>("n").unwrap_or(0) > 0)
-            .unwrap_or(false);
+    let running = forgust_db::admin::is_active(&state.db, "backup").await.unwrap_or(false);
     Ok(Json(Backups { location: state.cfg.backups_dir().display().to_string(), running, backups: list }))
 }
 
@@ -1385,4 +1393,14 @@ pub async fn remove_user_email(
     let u = person(&state, id).await?;
     services::emails::remove(&state, &p, &u, email_id).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_scheduled_task_can_be_run() {
+        for task in crate::jobs::scheduled() {
+            assert!(super::RUNNABLE.iter().any(|(t, _)| *t == task), "{task} is not in RUNNABLE");
+        }
+    }
 }

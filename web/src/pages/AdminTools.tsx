@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import i18next from "i18next";
+import i18next, { type TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "../api/query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
@@ -414,79 +414,47 @@ export function AdminStorage() {
   );
 }
 
+/** A cron line of the server's own schedule, in words; as it is written when it is none of these. */
+function howOften(t: TFunction<"admin">, cron: string) {
+  const [minute, hour, ...days] = cron.split(" ");
+  const every = (f: string) => Number(/^\*\/(\d+)$/.exec(f)?.[1]) || null;
+  if (days.every((d) => d === "*")) {
+    if (hour === "*" && minute === "*") return t("jobs.every_minutes", { count: 1 });
+    if (hour === "*" && every(minute)) return t("jobs.every_minutes", { count: every(minute)! });
+    if (/^\d+$/.test(minute) && hour === "*") return t("jobs.every_hours", { count: 1 });
+    if (/^\d+$/.test(minute) && every(hour)) return t("jobs.every_hours", { count: every(hour)! });
+  }
+  return cron;
+}
+
 export function AdminJobs() {
   const { t } = useTranslation("admin");
   const qc = useQueryClient();
   const confirm = useConfirm();
   const q = useQuery({ queryKey: ["admin-jobs"], queryFn: () => api.get<S["JobsOverview"]>("/admin/jobs"), refetchInterval: 10_000 });
-  const tasks = useQuery({ queryKey: ["admin-tasks"], queryFn: () => api.get<S["Runnable"][]>("/admin/tasks") });
-  const act = useAct(() => qc.invalidateQueries({ queryKey: ["admin-jobs"] }), { always: true });
+  const tasks = useQuery({ queryKey: ["admin-tasks"], queryFn: () => api.get<S["Runnable"][]>("/admin/tasks"), refetchInterval: 60_000 });
+  const run = useAct(() => qc.invalidateQueries({ queryKey: ["admin-jobs"] }), { always: true });
+  // one at a time: a second click would find nothing left to act on
+  const [busy, setBusy] = useState(false);
+  const act = async (...what: Parameters<typeof run>) => {
+    setBusy(true);
+    await run(...what);
+    setBusy(false);
+  };
+  // on a whole group, as it is now: it may have grown, or gone, since the page read it
+  const onGroup = (g: S["FailedGroup"], what: "retry" | "drop") => {
+    let count = 0;
+    return act(
+      async () => (count = (await api.post<S["FailedGroupDone"]>(`/admin/jobs/failed/${what}`, { task: g.task, key: g.key })).count),
+      () => (count === 0 ? t("jobs.gone") : t(what === "retry" ? "jobs.retried" : "jobs.dropped", { count, task: g.task })),
+    );
+  };
   return (
     <Q q={q}>
-      {(j) => (
-        <div className="stack" style={{ gap: 20 }}>
-          <Card title={t("jobs.by_task")}>
-            {j.queues.length === 0 ? (
-              <p className="small muted" style={{ margin: 0 }}>
-                {t("jobs.nothing")}
-              </p>
-            ) : (
-              <table className="table small phone-rows">
-                <thead>
-                  <tr>
-                    <th>{t("jobs.task")}</th>
-                    <th className="num">{t("jobs.queued")}</th>
-                    <th className="num">{t("words.running")}</th>
-                    <th className="num">{t("jobs.retrying")}</th>
-                    <th className="num">{t("words.failed")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {j.queues.map((x) => (
-                    <tr key={x.task}>
-                      <td className="mono">{x.task}</td>
-                      <td className="num" data-label={t("jobs.queued")}>
-                        {x.queued}
-                      </td>
-                      <td className="num" data-label={t("words.running")}>
-                        {x.running}
-                      </td>
-                      <td className="num" data-label={t("jobs.retrying")}>
-                        {x.retrying}
-                      </td>
-                      <td className={`num ${x.failed ? "error-text strong" : ""}`} data-label={t("words.failed")}>
-                        {x.failed}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            <p className="small muted" style={{ margin: "8px 0 0" }}>
-              {t("jobs.scheduled")}
-            </p>
-          </Card>
-          <Card title={t("jobs.run_now")}>
-            <Q q={tasks}>
-              {(list) => (
-                <div className="list">
-                  {list.map((x) => (
-                    <div className="item small wrap" key={x.task}>
-                      <div className="grow" style={{ minWidth: 0 }}>
-                        <code>{x.task}</code>
-                        <div className="muted">{x.description}</div>
-                      </div>
-                      <button className="btn small" onClick={() => act(() => api.post(`/admin/tasks/${x.task}`), t("jobs.task_queued", { task: x.task }))}>
-                        {t("jobs.run_now")}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Q>
-          </Card>
-          {/* a row per task and error, in words: hundreds failed the same way are one row, retried or dropped together */}
-          <Card title={t("jobs.failed")}>
+      {(j) => {
+        /* a row per task and error, in words: hundreds failed the same way are one row, retried or dropped together */
+        const failed = (
+          <Card key="failed" title={t("jobs.failed")}>
             {j.failed_groups.length === 0 ? (
               <p className="small muted" style={{ margin: 0 }}>
                 {t("jobs.none_failed")}
@@ -495,7 +463,6 @@ export function AdminJobs() {
               <div className="list">
                 {j.failed_groups.map((g) => {
                   const one = g.count === 1;
-                  const group = { task: g.task, key: g.key };
                   return (
                     <div className="item small wrap failed-group" key={`${g.task} ${g.key}`}>
                       <XCircle size={14} className="ic-danger" />
@@ -513,11 +480,12 @@ export function AdminJobs() {
                         </div>
                       </div>
                       <div className="row failed-actions" style={{ gap: 6 }}>
-                        <button className="btn small" onClick={() => act(() => api.post("/admin/jobs/failed/retry", group), t("jobs.retried", { count: g.count, task: g.task }))}>
+                        <button className="btn small" disabled={busy} aria-busy={busy} onClick={() => onGroup(g, "retry")}>
                           {one ? t("jobs.retry") : t("jobs.retry_all")}
                         </button>
                         <button
                           className="btn small danger"
+                          disabled={busy}
                           onClick={async () => {
                             const ok = await confirm({
                               title: t("jobs.drop_title", { count: g.count, task: g.task }),
@@ -525,7 +493,7 @@ export function AdminJobs() {
                               action: one ? t("jobs.drop_job") : t("jobs.drop_all"),
                               danger: true,
                             });
-                            if (ok) act(() => api.post("/admin/jobs/failed/drop", group), t("jobs.dropped", { count: g.count }));
+                            if (ok) await onGroup(g, "drop");
                           }}
                         >
                           {one ? t("jobs.drop") : t("jobs.drop_all")}
@@ -537,8 +505,90 @@ export function AdminJobs() {
               </div>
             )}
           </Card>
-        </div>
-      )}
+        );
+        const broken = j.failed_groups.length > 0;
+        return (
+          <div className="stack" style={{ gap: 20 }}>
+            {/* what failed comes first; when nothing did, it says so last */}
+            {broken && failed}
+            <Card title={t("jobs.by_task")}>
+              {j.queues.length === 0 ? (
+                <p className="small muted" style={{ margin: 0 }}>
+                  {t("jobs.nothing")}
+                </p>
+              ) : (
+                <table className="table small phone-rows">
+                  <thead>
+                    <tr>
+                      <th>{t("jobs.task")}</th>
+                      <th className="num">{t("jobs.queued")}</th>
+                      <th className="num">{t("words.running")}</th>
+                      <th className="num">{t("jobs.retrying")}</th>
+                      <th className="num">{t("words.failed")}</th>
+                      <th className="num">{t("jobs.oldest")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {j.queues.map((x) => (
+                      <tr key={x.task}>
+                        <td className="mono">{x.task}</td>
+                        <td className="num" data-label={t("jobs.queued")}>
+                          {figure(x.queued)}
+                        </td>
+                        <td className="num" data-label={t("words.running")}>
+                          {figure(x.running)}
+                        </td>
+                        <td className="num" data-label={t("jobs.retrying")}>
+                          {figure(x.retrying)}
+                        </td>
+                        <td className={`num ${x.failed ? "error-text strong" : ""}`} data-label={t("words.failed")}>
+                          {figure(x.failed)}
+                        </td>
+                        <td className="num nowrap" data-label={t("jobs.oldest")} title={x.waiting_since ? moment(x.waiting_since) : undefined}>
+                          {x.waiting_since ? ago(x.waiting_since) : "–"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Card>
+            <Card title={t("jobs.tasks")}>
+              <Q q={tasks}>
+                {(list) => (
+                  <div className="list">
+                    {list.map((x) => (
+                      <div className="item small wrap" key={x.task}>
+                        <div className="grow" style={{ minWidth: 0 }}>
+                          <code>{x.task}</code>
+                          {/* one the catalogs do not know yet: the server's English */}
+                          <div className="muted">{t(`jobs.about.${x.task as "cleanup"}`, { defaultValue: x.description })}</div>
+                          <div className="faint" title={x.last_scheduled_at ? moment(x.last_scheduled_at) : undefined}>
+                            {!x.schedule
+                              ? t("jobs.on_demand")
+                              : x.last_scheduled_at
+                                ? t("jobs.often_last", { often: howOften(t, x.schedule), last: ago(x.last_scheduled_at) })
+                                : howOften(t, x.schedule)}
+                          </div>
+                        </div>
+                        <button
+                          className="btn small"
+                          disabled={busy}
+                          aria-label={t("jobs.run_task", { task: x.task })}
+                          onClick={() => act(() => api.post(`/admin/tasks/${x.task}`), t("jobs.task_queued", { task: x.task }))}
+                        >
+                          {t("jobs.run_now")}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Q>
+            </Card>
+            {!broken && failed}
+          </div>
+        );
+      }}
     </Q>
   );
 }

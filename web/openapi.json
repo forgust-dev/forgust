@@ -993,7 +993,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The scheduled tasks an administrator may run now.",
+        "summary": "The tasks an administrator may run now, with when each runs on its own.",
         "operationId": "runnable",
         "responses": {
           "200": {
@@ -1016,7 +1016,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Run a scheduled task now (queued; at most one waits at a time).",
+        "summary": "Run a task now (queued; at most one waits at a time).",
         "operationId": "run_task",
         "responses": {
           "200": {}
@@ -25871,6 +25871,21 @@
           "description": {
             "type": "string"
           },
+          "last_scheduled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its schedule last queued it."
+          },
+          "schedule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it runs on its own, as a cron line (UTC); null for one that runs on demand only."
+          },
           "task": {
             "type": "string"
           }
@@ -28021,12 +28036,12 @@
           "queued": {
             "type": "integer",
             "format": "int64",
-            "description": "Waiting to run (now or later)."
+            "description": "Waiting for their first run (now or later)."
           },
           "retrying": {
             "type": "integer",
             "format": "int64",
-            "description": "Failed at least once, will try again."
+            "description": "Failed at least once, waiting to try again."
           },
           "running": {
             "type": "integer",
@@ -28035,6 +28050,14 @@
           },
           "task": {
             "type": "string"
+          },
+          "waiting_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the oldest that could run now waits for a worker; null when none does."
           }
         }
       },

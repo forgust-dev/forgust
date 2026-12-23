@@ -217,6 +217,56 @@ async fn failed_jobs_are_grouped_and_retried_or_dropped_together(pool: sqlx::PgP
     assert!(audit.contains("failed_jobs_dropped") && audit.contains("failed_jobs_retried"), "{audit}");
 }
 
+/// A worker counts an attempt as it takes a job: one on its last attempt has not failed while it
+/// runs, a first run is no retry, and a backup that runs is said to.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_job_on_its_last_attempt_runs_until_its_worker_lets_go(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let admin = srv.user("root", true).await;
+    let db = &srv.state.db;
+    // run_at ahead: the worker of the test leaves them alone
+    let add = "SELECT (graphile_worker.add_job($1, '{}'::json, max_attempts => $2, run_at => now() + interval '1 day')).id";
+    let mut ids = Vec::new();
+    for (task, max) in [("backup", 1), ("ping", 1), ("ping", 25), ("ping", 25), ("ping", 25)] {
+        ids.push(sqlx::query_scalar::<_, i64>(add).bind(task).bind(max).fetch_one(db).await.unwrap());
+    }
+    let set = |id: i64, attempts: i16, held: bool| {
+        sqlx::query("UPDATE graphile_worker._private_jobs SET attempts = $2, locked_at = CASE WHEN $3 THEN now() END, locked_by = CASE WHEN $3 THEN 'test' END WHERE id = $1")
+            .bind(id)
+            .bind(attempts)
+            .bind(held)
+            .execute(db)
+    };
+    // held: the backup and a ping on their only attempt, a ping on its first of 25; then one that
+    // failed once and waits; the last never ran
+    for (id, attempts, held) in [(ids[0], 1, true), (ids[1], 1, true), (ids[2], 1, true), (ids[3], 1, false)] {
+        set(id, attempts, held).await.unwrap();
+    }
+    let j = admin.ok_get("/api/v1/admin/jobs").await;
+    let of = |j: &serde_json::Value, task: &str| {
+        let q = j["queues"].as_array().unwrap().iter().find(|q| q["task"] == task).unwrap_or_else(|| panic!("{j}")).clone();
+        ["queued", "running", "retrying", "failed"].map(|k| q[k].as_i64().unwrap())
+    };
+    assert_eq!(of(&j, "ping"), [1, 2, 1, 0], "{j}");
+    assert_eq!(of(&j, "backup"), [0, 1, 0, 0], "{j}");
+    assert_eq!((&j["failed"], &j["failed_groups"]), (&json!([]), &json!([])));
+    assert_eq!(admin.ok_get("/api/v1/admin/backups").await["running"], true);
+    let health = admin.ok_get("/api/v1/admin/health").await.to_string();
+    assert!(!health.contains("failed in the last 7 days") && !health.contains("the last one failed"), "{health}");
+
+    // let go on its last attempt: now it failed
+    set(ids[0], 1, false).await.unwrap();
+    let j = admin.ok_get("/api/v1/admin/jobs").await;
+    assert_eq!(of(&j, "backup"), [0, 0, 0, 1], "{j}");
+    assert_eq!(j["failed_groups"][0]["task"], "backup");
+    assert_eq!(admin.ok_get("/api/v1/admin/backups").await["running"], false);
+
+    // what runs on its own says when, what does not says nothing
+    let tasks = admin.ok_get("/api/v1/admin/tasks").await;
+    let schedule = |t: &str| tasks.as_array().unwrap().iter().find(|x| x["task"] == t).unwrap()["schedule"].clone();
+    assert_eq!((schedule("mirror_sweep"), schedule("reindex_code")), (json!("*/5 * * * *"), json!(null)));
+}
+
 /// Slice 2: actions on people, jobs, scheduled tasks, the banner.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn admin_actions(pool: sqlx::PgPool) {
@@ -298,7 +348,7 @@ async fn admin_actions(pool: sqlx::PgPool) {
 
     // scheduled tasks run now
     assert!(admin.ok_get("/api/v1/admin/tasks").await.as_array().unwrap().iter().any(|t| t["task"] == "ci_sweep"));
-    for t in ["cleanup", "measure_repositories", "ci_sweep", "maintenance_sweep"] {
+    for t in ["cleanup", "measure_repositories", "ci_sweep", "maintenance_sweep", "mirror_sweep", "refresh_project_metrics"] {
         admin.ok_post(&format!("/api/v1/admin/tasks/{t}"), json!({})).await;
     }
     wait_jobs(&srv.state).await;

@@ -34,6 +34,13 @@ test("admin: overview, storage, jobs and health", async ({ page, errors }) => {
 
   await adminNav(page, "Jobs");
   await expect(page.getByText("Failed jobs")).toBeVisible();
+  // each task says how often it runs on its own, from the server's schedule
+  const task = (name: string) => page.locator(".item", { has: page.getByText(name, { exact: true }) });
+  await expect(task("mirror_sweep")).toContainText("Every 5 minutes");
+  await expect(task("update_check")).toContainText("Every 6 hours");
+  await expect(task("reindex_code")).toContainText("On demand only");
+  await page.getByRole("button", { name: "Run cleanup now" }).click();
+  await expect(page.getByText("cleanup queued")).toBeVisible();
 
   // from a page of the area to another, the tab still says which area
   await adminNav(page, "Secret storage");
