@@ -993,7 +993,14 @@ async fn job_definitions_are_stored_once(pool: sqlx::PgPool) {
     .unwrap();
     assert_eq!(count(inline).await, 4);
     assert_eq!(job_page().await, before);
-    forgust_server::ci::sweep(&f.srv.state).await.unwrap();
+    // a sweep leaves the jobs another transaction holds to the next one
+    for _ in 0..50 {
+        forgust_server::ci::sweep(&f.srv.state).await.unwrap();
+        if count(inline).await == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!((count(inline).await, count(definitions).await), (0, 3));
     assert_eq!(job_page().await, before);
     for b in forgust_db::ci::builds_of_pipeline(&db, pipeline).await.unwrap() {
