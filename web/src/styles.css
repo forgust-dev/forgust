@@ -14385,6 +14385,13 @@ button.block-chip {
 .parts-stage {
   position: relative;
   padding: 30px 26px 26px;
+  /* aside of the details that would hide the part chosen (useClear) */
+  transition: transform 200ms var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .parts-stage {
+    transition: none;
+  }
 }
 .parts-lines {
   position: absolute;
@@ -14662,6 +14669,26 @@ button.block-chip {
 }
 .parts-frame.listed .parts-with {
   grid-column: 1 / -1;
+}
+/* the details over the cards' right side follow the page as it goes down the list */
+@media (min-width: 901px) {
+  .parts-frame.listed {
+    display: grid;
+  }
+  .parts-frame.listed > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .parts-frame.listed > .smart-panel {
+    position: sticky;
+    top: calc(var(--topbar-h) + 12px);
+    right: auto;
+    bottom: auto;
+    align-self: start;
+    justify-self: end;
+    max-height: calc(100vh - var(--topbar-h) - 24px);
+    margin: 12px 12px 0 0;
+  }
 }
 /* a project of a single part: that part, large */
 .part-one {

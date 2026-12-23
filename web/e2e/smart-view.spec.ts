@@ -176,7 +176,22 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(part("api")).toContainText("Serves the shop");
     await expect(part("core")).toBeVisible();
     await expect(page.locator(".parts-runs")).toContainText("PostgreSQLDatabase");
-    if (!isMobile(page)) await expect(page.locator(".parts-lines g")).toHaveCount(1);
+    if (!isMobile(page)) {
+      await expect(page.locator(".parts-lines g")).toHaveCount(1);
+      // the part chosen on the right shows beside its details, not under them; back once they close
+      const size = page.viewportSize()!;
+      await page.setViewportSize({ width: 960, height: 800 });
+      const edges = async () => ((r) => ({ left: r!.x, right: r!.x + r!.width }))(await part("core").boundingBox());
+      const { right } = await edges();
+      await part("core").click();
+      const side = (await page.locator(".smart-panel").boundingBox())!;
+      expect(right).toBeGreaterThan(side.x);
+      await expect.poll(async () => (await edges()).right).toBeLessThan(side.x);
+      expect((await edges()).left).toBeGreaterThan((await page.locator(".parts-frame").boundingBox())!.x);
+      await page.keyboard.press("Escape");
+      await expect.poll(async () => (await edges()).right).toBeCloseTo(right, 0);
+      await page.setViewportSize(size);
+    }
     // every block, on the other tab
     await page.getByRole("radio", { name: /^All/ }).click();
     await expect(page).toHaveURL(/[?&]view=all\b/);
