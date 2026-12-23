@@ -3,7 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type S } from "../../api/client";
-import { NotFound, UserLink } from "../../components/ui";
+import { NotFound, UserLink, levelName } from "../../components/ui";
 import { useSession } from "../../session";
 import { usePageTitle } from "../../shell/title";
 
@@ -11,7 +11,6 @@ import { usePageTitle } from "../../shell/title";
 export type Role = "reporter" | "developer" | "maintainer" | "owner";
 
 const LEVEL: Record<string, number> = { guest: 10, reporter: 20, developer: 30, maintainer: 40, owner: 50 };
-const named = (role: string) => role[0].toUpperCase() + role.slice(1);
 
 /**
  * What someone sees at the address of a project's page their role does not show, the same on
@@ -55,15 +54,15 @@ export function NoAccess({ p, needs }: { p: S["ProjectDetail"]; needs: Role }) {
   return (
     <div className="empty">
       <h2>{t("no_access.heading")}</h2>
-      <p>{mine ? t(`no_access.member.${needs}`, { role: named(p.access_level), name: p.name }) : t(`no_access.stranger.${needs}`, { name: p.name })}</p>
+      <p>{mine ? t(`no_access.member.${needs}`, { role: levelName(p.access_level), name: p.name }) : t(`no_access.stranger.${needs}`, { name: p.name })}</p>
       <p>
         {shown.length === 0 ? (
-          t(needs === "owner" ? "no_access.an_owner" : "no_access.a_maintainer", { name: p.name, role: named(needs) })
+          t(needs === "owner" ? "no_access.an_owner" : "no_access.a_maintainer", { name: p.name, role: levelName(needs) })
         ) : (
           <Trans
             t={t}
             i18nKey={givers.length === shown.length ? "no_access.these" : needs === "owner" ? "no_access.these_or_owner" : "no_access.these_or_maintainer"}
-            values={{ role: named(needs) }}
+            values={{ role: levelName(needs) }}
             components={{
               people: (
                 <>

@@ -76,12 +76,12 @@
     "attach_hint": "Joindre des fichiers (ou les coller, ou les déposer)",
     "attach": "Joindre un fichier",
     "files": "Fichiers à joindre",
-    "uploading_one": "Envoi de {{count}} fichier…",
-    "uploading_many": "Envoi de {{count}} fichiers…",
-    "uploading_other": "Envoi de {{count}} fichiers…",
-    "upload_failed": "échec de l’envoi",
+    "uploading_one": "Téléversement de {{count}} fichier…",
+    "uploading_many": "Téléversement de {{count}} de fichiers…",
+    "uploading_other": "Téléversement de {{count}} fichiers…",
+    "upload_failed": "échec du téléversement",
     "suggestions": "Suggestions",
-    "ai": "ia",
+    "ai": "IA",
     "empty": "Rien à afficher.",
     "rendering": "Préparation de l’aperçu…",
     "unavailable": "Aperçu indisponible."
@@ -124,11 +124,11 @@
     "imported": "importé",
     "imported_hint": "Importé : cette personne n’a pas de compte ici",
     "confidential": "Confidentiel",
-    "confidential_hint": "Confidentiel : visible seulement à partir du rôle Reporter, par l’auteur et par les personnes assignées",
+    "confidential_hint": "Confidentiel : visible seulement à partir du rôle Rapporteur, par l’auteur et par les personnes assignées",
     "internal": "Interne",
-    "internal_hint": "Interne : commentaire visible seulement à partir du rôle Reporter",
+    "internal_hint": "Interne : commentaire visible seulement à partir du rôle Rapporteur",
     "internal_comment": "Commentaire interne",
-    "internal_comment_hint": "Visible seulement à partir du rôle Reporter"
+    "internal_comment_hint": "Visible seulement à partir du rôle Rapporteur"
   },
   "people": {
     "none": "Personne",
@@ -204,11 +204,11 @@
     "confidential": "a rendu le ticket confidentiel",
     "visible": "a rendu le ticket visible par tous",
     "approved": "a approuvé",
-    "unapproved": "a retiré son approbation",
+    "unapproved": "a révoqué son approbation",
     "requested_changes": "a demandé des modifications",
     "merged": "a fusionné dans {{target}} ({{sha}})",
     "version_one": "a ajouté la version {{n}} ({{count}} commit)",
-    "version_many": "a ajouté la version {{n}} ({{count}} commits)",
+    "version_many": "a ajouté la version {{n}} ({{count}} de commits)",
     "version_other": "a ajouté la version {{n}} ({{count}} commits)",
     "suggestion": "a appliqué une suggestion à {{path}} ({{sha}})",
     "auto": "a activé la fusion automatique : fusion dès que toutes les vérifications réussissent",
@@ -295,7 +295,7 @@
     "chart": "Graphique",
     "week_of": "Semaine du {{day}}",
     "weeks_one": "{{count}} semaine",
-    "weeks_many": "{{count}} semaines",
+    "weeks_many": "{{count}} de semaines",
     "weeks_other": "{{count}} semaines",
     "keys": "Les valeurs, avec les touches fléchées",
     "said": "{{title}} : {{values}}",
@@ -345,7 +345,7 @@
   "quota": {
     "used": "{{used}} sur {{quota}} ({{percent}} %)",
     "percent": "{{percent}} %",
-    "tiny": "<1 %",
+    "tiny": "< 1 %",
     "share": "{{size}}, {{share}} de {{total}}"
   },
   "form_dialog": {
@@ -388,5 +388,19 @@
     "draft": "Brouillon",
     "merged": "Fusionnée",
     "closed": "Fermée"
+  },
+  "role": {
+    "guest": "Invité",
+    "reporter": "Rapporteur",
+    "developer": "Développeur",
+    "maintainer": "Mainteneur",
+    "owner": "Propriétaire"
+  },
+  "role_mark": {
+    "guest": "invité",
+    "reporter": "rapporteur",
+    "developer": "développeur",
+    "maintainer": "mainteneur",
+    "owner": "propriétaire"
   }
 }

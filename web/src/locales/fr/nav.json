@@ -127,7 +127,7 @@
     "today": "{{name}} aujourd’hui",
     "tomorrow": "{{name}} demain",
     "in_days_one": "{{name}} dans {{count}} jour",
-    "in_days_many": "{{name}} dans {{count}} jours",
+    "in_days_many": "{{name}} dans {{count}} de jours",
     "in_days_other": "{{name}} dans {{count}} jours",
     "assigned_one": "{{count}} vous est assigné",
     "assigned_many": "{{count}} vous sont assignés",
@@ -136,15 +136,15 @@
     "to_review_many": "{{count}} à relire",
     "to_review_other": "{{count}} à relire",
     "failed_count_one": "{{count}} échec",
-    "failed_count_many": "{{count}} échecs",
+    "failed_count_many": "{{count}} d’échecs",
     "failed_count_other": "{{count}} échecs",
     "not_committed_one": "{{count}} fichier non commité",
-    "not_committed_many": "{{count}} fichiers non commités",
+    "not_committed_many": "{{count}} de fichiers non commités",
     "not_committed_other": "{{count}} fichiers non commités"
   },
   "banner": {
-    "impersonation": "Vous êtes connecté en tant que <name/> (@{{username}}) par usurpation, depuis le compte {{admin}}. Tout ce que vous faites est audité à votre nom ; les clés, les jetons et les paramètres du compte sont inaccessibles.",
-    "stop_impersonating": "Arrêter l’usurpation",
+    "impersonation": "Vous incarnez <name/> (@{{username}}) depuis le compte {{admin}}. Tout ce que vous faites est consigné à votre nom dans le journal d’audit ; les clés, les jetons et les paramètres du compte sont inaccessibles.",
+    "stop_impersonating": "Arrêter d’incarner",
     "confirm_email": "Confirmez <strong>{{email}}</strong> : ouvrez le lien que nous avons envoyé. D’ici là, vous ne recevez aucune notification par e-mail.",
     "resend": "Renvoyer le lien",
     "resent": "Lien envoyé à {{email}}"
@@ -166,7 +166,7 @@
     "unread": "Non lue"
   },
   "crumb": {
-    "new": "Nouveau",
+    "new": "Création",
     "edit": "Modifier"
   },
   "settings_sections": {

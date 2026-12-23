@@ -39,8 +39,8 @@
     "none_direct_above": "Aucun membre direct : tout le monde ici vient des groupes parents.",
     "none_direct": "Aucun membre direct : l’accès peut être hérité des groupes parents.",
     "bot": "bot",
-    "since": "arrivée {{when}}",
-    "above": "Venant des groupes parents",
+    "since": "accès donné {{when}}",
+    "above": "Hérités des groupes parents",
     "above_description": {
       "group": "Les membres des groupes parents ont aussi accès à ce groupe et à ses projets, avec le rôle qu’ils y ont. Il se change dans le groupe en question.",
       "project": "Les membres des groupes parents ont aussi accès à ce projet, avec le rôle qu’ils y ont. Il se change dans le groupe en question."
@@ -58,7 +58,7 @@
   },
   "picture": {
     "change": "Changer l’image",
-    "upload": "Envoyer une image",
+    "upload": "Téléverser une image",
     "removed": "Image supprimée",
     "remove": "Supprimer",
     "hint": "PNG, JPEG, GIF ou WebP, jusqu’à 5 Mo. Elle est recadrée en carré et affichée {{where}}.",
@@ -70,7 +70,7 @@
     "off": "Le registre de conteneurs est désactivé sur ce serveur.",
     "empty": "Aucune image pour l’instant. Poussez-en une avec les commandes ci-dessus, ou depuis la CI avec {{image}}.",
     "push": "Pousser une image",
-    "how": "Connectez-vous avec votre nom d’utilisateur et un jeton d’accès personnel (ou votre mot de passe, sans double authentification). Les jobs de CI utilisent {{user}} et {{password}}.",
+    "how": "Connectez-vous avec votre nom d’utilisateur et un jeton d’accès personnel (ou votre mot de passe, sans double authentification). Les jobs CI utilisent {{user}} et {{password}}.",
     "image": "Image {{name}}",
     "tags_one": "{{count}} tag",
     "tags_many": "{{count}} de tags",
@@ -94,8 +94,8 @@
     "enable": "Nettoyer les tags tous les jours",
     "keep": "Garder les plus récents",
     "keep_hint": "tags de chaque image (vide : aucun minimum)",
-    "older": "Supprimer les tags plus vieux que, en jours",
-    "older_hint": "vide : tout âge",
+    "older": "Âge minimal des tags à supprimer, en jours",
+    "older_hint": "vide : aucun minimum",
     "names": "Tags qui peuvent être supprimés",
     "names_hint": "une expression régulière sur le nom entier, par ex. .* ou v.+",
     "kept": "Tags toujours conservés",
@@ -112,49 +112,49 @@
     "archived": "Ce projet est <strong>archivé</strong> : tout reste lisible, rien ne peut changer (code, tickets, merge requests, CI, paramètres).",
     "unarchived": "Désarchivé",
     "unarchive": "Désarchiver",
-    "full": "Le stockage de ce projet est <strong>plein</strong> : les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers sont refusés jusqu’à ce que quelque chose soit supprimé ou que le quota soit augmenté.",
-    "filling": "Le stockage de ce projet est plein à {{level}} % : une fois plein, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers seront refusés.",
-    "shared_full": "Le stockage de <name/> est <strong>plein</strong> : les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers sont refusés jusqu’à ce que quelque chose soit supprimé ou que le quota soit augmenté.",
-    "shared_filling": "Le stockage de <name/> est plein à {{level}} % : une fois plein, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers seront refusés.",
+    "full": "Le stockage de ce projet est <strong>plein</strong> : les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements sont refusés jusqu’à ce que quelque chose soit supprimé ou que le quota soit augmenté.",
+    "filling": "Le stockage de ce projet est plein à {{level}} % : une fois plein, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements seront refusés.",
+    "shared_full": "Le stockage de <name/> est <strong>plein</strong> : les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements sont refusés jusqu’à ce que quelque chose soit supprimé ou que le quota soit augmenté.",
+    "shared_filling": "Le stockage de <name/> est plein à {{level}} % : une fois plein, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements seront refusés.",
     "see_storage": "Voir ce qu’il conserve"
   },
-  "no_code": "Vous pouvez voir ce projet, mais pas son code. Demandez le rôle Reporter à un Maintainer.",
+  "no_code": "Vous pouvez voir ce projet, mais pas son code. Demandez le rôle Rapporteur à un mainteneur.",
   "empty_repo": {
     "title": "Ce dépôt est vide",
     "push": "Pousser un dépôt existant :",
     "push_sha256": "Pousser un dépôt SHA-256 existant :",
     "start": "Ou en créer un, dans un nouveau dossier :",
     "no_sha1": "Un dépôt SHA-1, celui que <code>git init</code> crée par défaut, est refusé.",
-    "protected": "La branche par défaut <branch/> est protégée : les Maintainers y poussent, les Developers poussent les autres branches.",
+    "protected": "La branche par défaut <branch/> est protégée : les mainteneurs y poussent, les développeurs poussent les autres branches.",
     "nothing": "Rien n’a encore été poussé."
   },
   "no_access": {
-    "title": "Pas pour votre rôle",
+    "title": "Rôle insuffisant",
     "sign_in": "Connectez-vous pour voir cette page",
     "heading": "Votre rôle ne donne pas accès à cette page",
     "page_for": {
-      "reporter": "Cette page de {{name}} est accessible à partir du rôle Reporter.",
-      "developer": "Cette page de {{name}} est accessible à partir du rôle Developer.",
-      "maintainer": "Cette page de {{name}} est réservée aux Maintainers et aux Owners.",
-      "owner": "Cette page de {{name}} est réservée à ses Owners."
+      "reporter": "Cette page de {{name}} est accessible à partir du rôle Rapporteur.",
+      "developer": "Cette page de {{name}} est accessible à partir du rôle Développeur.",
+      "maintainer": "Cette page de {{name}} est réservée aux mainteneurs et aux propriétaires.",
+      "owner": "Cette page de {{name}} est réservée à ses propriétaires."
     },
     "member": {
-      "reporter": "Vous avez le rôle {{role}} dans {{name}} : cette page est accessible à partir du rôle Reporter.",
-      "developer": "Vous avez le rôle {{role}} dans {{name}} : cette page est accessible à partir du rôle Developer.",
-      "maintainer": "Vous avez le rôle {{role}} dans {{name}} : cette page est réservée aux Maintainers et aux Owners.",
-      "owner": "Vous avez le rôle {{role}} dans {{name}} : cette page est réservée à ses Owners."
+      "reporter": "Vous avez le rôle {{role}} dans {{name}} : cette page est accessible à partir du rôle Rapporteur.",
+      "developer": "Vous avez le rôle {{role}} dans {{name}} : cette page est accessible à partir du rôle Développeur.",
+      "maintainer": "Vous avez le rôle {{role}} dans {{name}} : cette page est réservée aux mainteneurs et aux propriétaires.",
+      "owner": "Vous avez le rôle {{role}} dans {{name}} : cette page est réservée à ses propriétaires."
     },
     "stranger": {
-      "reporter": "Vous n’êtes pas membre de {{name}} : cette page est accessible à partir du rôle Reporter.",
-      "developer": "Vous n’êtes pas membre de {{name}} : cette page est accessible à partir du rôle Developer.",
-      "maintainer": "Vous n’êtes pas membre de {{name}} : cette page est réservée aux Maintainers et aux Owners.",
-      "owner": "Vous n’êtes pas membre de {{name}} : cette page est réservée à ses Owners."
+      "reporter": "Vous n’êtes pas membre de {{name}} : cette page est accessible à partir du rôle Rapporteur.",
+      "developer": "Vous n’êtes pas membre de {{name}} : cette page est accessible à partir du rôle Développeur.",
+      "maintainer": "Vous n’êtes pas membre de {{name}} : cette page est réservée aux mainteneurs et aux propriétaires.",
+      "owner": "Vous n’êtes pas membre de {{name}} : cette page est réservée à ses propriétaires."
     },
-    "an_owner": "Un Owner de {{name}} peut vous donner le rôle {{role}}.",
-    "a_maintainer": "Un Maintainer de {{name}} peut vous donner le rôle {{role}}.",
+    "an_owner": "Un propriétaire de {{name}} peut vous donner le rôle {{role}}.",
+    "a_maintainer": "Un mainteneur de {{name}} peut vous donner le rôle {{role}}.",
     "these": "<people/> peut vous donner le rôle {{role}}.",
-    "these_or_owner": "<people/> ou un autre Owner peut vous donner le rôle {{role}}.",
-    "these_or_maintainer": "<people/> ou un autre Maintainer peut vous donner le rôle {{role}}.",
+    "these_or_owner": "<people/> ou un autre propriétaire peut vous donner le rôle {{role}}.",
+    "these_or_maintainer": "<people/> ou un autre mainteneur peut vous donner le rôle {{role}}.",
     "or": "ou"
   }
 }

@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Lock, Pencil, Plus, Server, Trash2, TriangleAlert } from "lucide-react";
 import { api, type S } from "../../../api/client";
 import { ago, size } from "../../../words";
-import { AS_TYPED, Commands, Section, ErrorBox, Field, FieldGroup, Q, StateBadge, levelName } from "../../../components/ui";
+import { AS_TYPED, Commands, Section, ErrorBox, Field, FieldGroup, Q, StateBadge } from "../../../components/ui";
 import { Choices } from "../../../components/controls";
 import { EmptyRow } from "../../../components/settings";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
@@ -31,7 +31,7 @@ export function RunnerStatus({ r }: { r: S["RunnerDto"] }) {
   const { t } = useTranslation("ci");
   return (
     <StateBadge tone={r.status === "online" ? "ok" : r.status === "paused" || awaited(r) ? "warn" : "neutral"}>
-      {t(`runner.status.${r.status as "online"}`, { defaultValue: levelName(r.status) })}
+      {t(`runner.status.${r.status as "online"}`, { defaultValue: r.status })}
     </StateBadge>
   );
 }

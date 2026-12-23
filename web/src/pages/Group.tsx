@@ -7,7 +7,7 @@ import { fetchers, keys } from "../prefetch";
 import { api, type S } from "../api/client";
 import { menu } from "../locales/en/nav.json";
 import { ago, size } from "../words";
-import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun } from "../components/ui";
+import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun, levelMark } from "../components/ui";
 import { AS_TYPED, Select } from "../components/controls";
 import { SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { usePrompt } from "../shell/dialog";
@@ -51,7 +51,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                     <VisibilityBadge v={group.visibility} />
                     {group.is_org && <span className="pill">{t("head.organization")}</span>}
                     <span className="grow" />
-                    {group.access_level !== "none" && <Badge>{group.access_level}</Badge>}
+                    {group.access_level !== "none" && <Badge>{levelMark(group.access_level)}</Badge>}
                   </div>
                   {group.description && <p className="repo-desc">{group.description}</p>}
                 </div>
@@ -183,7 +183,7 @@ function GroupAbout({ group }: { group: S["GroupDetail"] }) {
                 <UserLink username={m.username} className="grow ellipsis">
                   {m.name || m.username}
                 </UserLink>
-                <span className="faint small">{m.access_level}</span>
+                <span className="faint small">{levelMark(m.access_level)}</span>
               </li>
             ))}
           </ul>

@@ -26,11 +26,6 @@
   },
   "role": {
     "none": "aucun",
-    "10": "Guest",
-    "20": "Reporter",
-    "30": "Developer",
-    "40": "Maintainer",
-    "50": "Owner",
     "level": "niveau {{level}}"
   },
   "right": {
@@ -65,7 +60,7 @@
     "no_merge": "push à partir du rôle {{push}}, personne ne peut fusionner",
     "no_merge_force": "push à partir du rôle {{push}}, personne ne peut fusionner, push forcé autorisé"
   },
-  "impersonated": "<said/>, pendant qu’un administrateur agissait en son nom",
+  "impersonated": "<said/>, pendant qu’un administrateur incarnait ce compte",
   "repeated_one": "<said/> (encore {{count, number}} fois)",
   "repeated_many": "<said/> (encore {{count, number}} de fois)",
   "repeated_other": "<said/> (encore {{count, number}} fois)",
@@ -82,10 +77,10 @@
     "between_other": "<who/> a utilisé des droits d’administration<in> dans <about/></in> : {{rights}} · {{count}} fois entre {{first}} et {{last}}"
   },
   "ended": {
-    "idle_at_one": "{{count}} session de <whose/> a pris fin : inutilisées depuis trop longtemps · à {{last}}",
+    "idle_at_one": "{{count}} session de <whose/> a pris fin : inutilisée depuis trop longtemps · à {{last}}",
     "idle_at_many": "{{count}} de sessions de <whose/> ont pris fin : inutilisées depuis trop longtemps · à {{last}}",
     "idle_at_other": "{{count}} sessions de <whose/> ont pris fin : inutilisées depuis trop longtemps · à {{last}}",
-    "idle_between_one": "{{count}} session de <whose/> a pris fin : inutilisées depuis trop longtemps · entre {{first}} et {{last}}",
+    "idle_between_one": "{{count}} session de <whose/> a pris fin : inutilisée depuis trop longtemps · entre {{first}} et {{last}}",
     "idle_between_many": "{{count}} de sessions de <whose/> ont pris fin : inutilisées depuis trop longtemps · entre {{first}} et {{last}}",
     "idle_between_other": "{{count}} sessions de <whose/> ont pris fin : inutilisées depuis trop longtemps · entre {{first}} et {{last}}",
     "limit_at_one": "{{count}} session de <whose/> a pris fin : durée maximale atteinte · à {{last}}",
@@ -129,9 +124,9 @@
       "other": "<who/> a fermé une session de <about/>"
     },
     "sessions_revoked": {
-      "self_one": "<who/> a fermé {{count, number}} autre de ses sessions",
-      "self_many": "<who/> a fermé {{count, number}} d’autres de ses sessions",
-      "self_other": "<who/> a fermé {{count, number}} autres de ses sessions",
+      "self_one": "<who/> a fermé {{count, number}} autre session de son compte",
+      "self_many": "<who/> a fermé {{count, number}} d’autres sessions de son compte",
+      "self_other": "<who/> a fermé les {{count, number}} autres sessions de son compte",
       "other_one": "<who/> a fermé toutes les sessions de <about/> ({{count, number}} session)",
       "other_many": "<who/> a fermé toutes les sessions de <about/> ({{count, number}} de sessions)",
       "other_other": "<who/> a fermé toutes les sessions de <about/> ({{count, number}} sessions)"
@@ -139,9 +134,9 @@
     "recovery_code_used_one": "<who/> a utilisé un code de récupération ({{count}} restant)",
     "recovery_code_used_many": "<who/> a utilisé un code de récupération ({{count}} restants)",
     "recovery_code_used_other": "<who/> a utilisé un code de récupération ({{count}} restants)",
-    "impersonation_started": "<who/> a ouvert une session en tant que <about/>",
-    "impersonation_stopped": "<who/> a cessé d’agir en tant que <about/>",
-    "impersonated_request": "<who/> a fait une modification pendant qu’un administrateur agissait en son nom ({{method}} <code>{{path}}</code>)",
+    "impersonation_started": "<who/> a commencé à incarner <about/>",
+    "impersonation_stopped": "<who/> a cessé d’incarner <about/>",
+    "impersonated_request": "<who/> a fait une modification pendant qu’un administrateur incarnait son compte ({{method}} <code>{{path}}</code>)",
     "webauthn_clone_suspected": "Une clé de sécurité de <about/> a peut-être été copiée : son compteur a reculé",
     "oauth_authorized": "<who/> a autorisé « {{client}} » à agir en son nom",
     "first_admin_created": {
@@ -275,7 +270,7 @@
     "backup_started": "<who/> a lancé une sauvegarde",
     "backup_deleted": "<who/> a supprimé la sauvegarde <code>{{name}}</code>",
     "blob_scan_started": "<who/> a lancé une vérification des fichiers stockés",
-    "repository_maintenance": "<who/> a mis en file la maintenance du dépôt de <about/>",
+    "repository_maintenance": "<who/> a mis en file d’attente la maintenance du dépôt de <about/>",
     "task_run": "<who/> a lancé immédiatement la tâche <code>{{task}}</code>",
     "job_retried": "<who/> a relancé un job d’arrière-plan en échec",
     "job_dropped": "<who/> a abandonné un job d’arrière-plan en échec",
@@ -315,18 +310,18 @@
     "install_line_shown": "<who/> a réaffiché la commande d’installation de {{name}}<in> dans <about/></in>",
     "install_package_added": "<who/> a ajouté le paquet {{name}} à la carte Installer<in> de <about/></in>",
     "install_package_removed": "<who/> a retiré le paquet {{name}} de la carte Installer<in> de <about/></in>",
-    "import_started_one": "<who/> a lancé l’import de {{count, number}} projet depuis {{origin}} dans <about/>",
-    "import_started_many": "<who/> a lancé l’import de {{count, number}} de projets depuis {{origin}} dans <about/>",
-    "import_started_other": "<who/> a lancé l’import de {{count, number}} projets depuis {{origin}} dans <about/>",
+    "import_started_one": "<who/> a lancé l’importation de {{count, number}} projet depuis {{origin}} dans <about/>",
+    "import_started_many": "<who/> a lancé l’importation de {{count, number}} de projets depuis {{origin}} dans <about/>",
+    "import_started_other": "<who/> a lancé l’importation de {{count, number}} projets depuis {{origin}} dans <about/>",
     "pages_removed": "<who/> a supprimé le site Pages<in> de <about/></in>",
-    "mirror_added": "<who/> a ajouté un miroir ({{direction}}) de {{url}}<in> dans <about/></in>",
-    "mirror_removed": "<who/> a supprimé le miroir ({{direction}}) de {{url}}<in> dans <about/></in>",
+    "mirror_added": "<who/> a ajouté un miroir {{direction}} de {{url}}<in> dans <about/></in>",
+    "mirror_removed": "<who/> a supprimé le miroir {{direction}} de {{url}}<in> dans <about/></in>",
     "mirror_changed": {
       "paused": "<who/> a mis en pause un miroir<in> dans <about/></in>",
       "resumed": "<who/> a relancé un miroir<in> dans <about/></in>",
       "changed": "<who/> a modifié un miroir<in> dans <about/></in>"
     },
-    "org_policy_updated": "<who/> a modifié la politique de <about/>",
+    "org_policy_updated": "<who/> a modifié les règles de <about/>",
     "member_set": {
       "added": "<who/> a ajouté <user/> avec le rôle {{role}}<in> dans <about/></in>",
       "changed": "<who/> a donné à <user/> le rôle {{role}}<in> dans <about/></in> (avant : {{was}})"
@@ -378,12 +373,12 @@
     "lfs_lock_removed": "<who/> a retiré le verrou de <user/> sur <code>{{path}}</code><in> dans <about/></in>",
     "merge_request_opened": "<who/> a ouvert <mr/><in> dans <about/></in>",
     "merge_request_merged": "<who/> a fusionné <mr/><in> dans <about/></in>",
-    "merge_train_added": "<who/> a mis <mr/> dans le train de fusion<in> dans <about/></in>",
+    "merge_train_added": "<who/> a ajouté <mr/> au train de fusion<in> dans <about/></in>",
     "milestone_created": "<who/> a créé le jalon « {{title}} »<in> dans <about/></in>",
     "milestone_deleted": "<who/> a supprimé le jalon « {{title}} »<in> dans <about/></in>",
     "release_created": "<who/> a publié la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "release_deleted": "<who/> a supprimé la version <ref>{{tag}}</ref><in> dans <about/></in>",
-    "push_rejected": "<who/> a tenté un push, refusé<in> dans <about/></in> : {{reason}}",
+    "push_rejected": "<who/> a tenté de pousser<in> vers <about/></in>, sans succès : {{reason}}",
     "repository_read": {
       "archive": "<who/> a téléchargé une archive de <about/>",
       "git": "<who/> a cloné ou récupéré <about/> en {{protocol}}"
@@ -407,7 +402,7 @@
     },
     "sbom_on_tags_enabled": "<who/> a activé les SBOM des nouveaux tags<in> dans <about/></in>",
     "sbom_on_tags_disabled": "<who/> a désactivé les SBOM des nouveaux tags<in> dans <about/></in>",
-    "security_finding_dismissed": "<who/> a ignoré une alerte de sécurité<in> dans <about/></in><why> : {{reason}}</why>",
+    "security_finding_dismissed": "<who/> a rejeté une alerte de sécurité<in> dans <about/></in><why> : {{reason}}</why>",
     "security_finding_reopened": "<who/> a rouvert une alerte de sécurité<in> dans <about/></in>",
     "bot_enabled": "<who/> a activé le bot Forgust<in> dans <about/></in>",
     "bot_disabled": "<who/> a désactivé le bot Forgust<in> dans <about/></in>",
@@ -423,7 +418,7 @@
       "refused_mr": "<who/> a refusé <code>/{{command}}</code> sur <mr/><in> dans <about/></in><why> : {{reason}}</why>",
       "refused_issue": "<who/> a refusé <code>/{{command}}</code> sur #{{issue}}<in> dans <about/></in><why> : {{reason}}</why>"
     },
-    "bot_labels": "<who/> a mis des labels à <mr/><in> dans <about/></in>",
+    "bot_labels": "<who/> a ajouté des labels à <mr/><in> dans <about/></in>",
     "bot_reviewers": "<who/> a demandé à {{people}} de relire <mr/><in> dans <about/></in>",
     "ai_review_enabled": "<who/> a activé la relecture par IA<in> dans <about/></in>",
     "ai_review_disabled": "<who/> a désactivé la relecture par IA<in> dans <about/></in>",

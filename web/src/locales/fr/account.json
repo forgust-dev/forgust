@@ -6,7 +6,7 @@
     "reads": "Elle veut utiliser Forgust en tant que <me/>, pour lire ce que vous pouvez voir : projets, code, tickets, merge requests et pipelines (pas les jetons, les clés, les variables CI ni la sécurité de votre compte, mais les pipelines qu’elle lance voient les variables CI du projet, comme les vôtres).",
     "write": "L’autoriser aussi à faire des modifications en votre nom",
     "write_asked": "L’autoriser aussi à faire des modifications en votre nom (elle le demande)",
-    "write_what": "— commenter, ouvrir, modifier et fusionner des tickets et des merge requests, pousser des commits, des branches et des tags, lancer des pipelines, publier des versions. Jamais les paramètres, les membres ni les identifiants.",
+    "write_what": "— commenter, ouvrir et modifier des tickets et des merge requests, fusionner des merge requests, pousser des commits, des branches et des tags, lancer des pipelines, publier des versions. Jamais les paramètres, les membres ni les identifiants.",
     "after": "Elle reçoit un jeton, listé dans Profil → Jetons d’accès ; révoquez-le à cet endroit pour lui retirer l’accès. N’autorisez que des assistants de confiance : ce qu’ils lisent peut contenir du code privé.",
     "allow": "Autoriser",
     "deny": "Refuser"
@@ -17,10 +17,10 @@
     "year_many": "<strong>{{count, number}}</strong> de contributions sur les 12 derniers mois",
     "year_other": "<strong>{{count, number}}</strong> contributions sur les 12 derniers mois",
     "grid": "Contributions par jour",
-    "none_on": "Aucune contribution : {{date}}",
-    "on_one": "{{count}} contribution : {{date}}",
-    "on_many": "{{count}} de contributions : {{date}}",
-    "on_other": "{{count}} contributions : {{date}}",
+    "none_on": "Aucune contribution le {{date}}",
+    "on_one": "{{count}} contribution le {{date}}",
+    "on_many": "{{count}} de contributions le {{date}}",
+    "on_other": "{{count}} contributions le {{date}}",
     "less": "Moins",
     "more": "Plus",
     "recent": "Activité récente"
@@ -63,7 +63,7 @@
     "about": "Là où votre compte est connecté. Chaque session se termine d’elle-même après un temps d’inactivité ou une durée fixés par vos administrateurs ; déconnectez celles que vous ne reconnaissez pas, puis changez votre mot de passe.",
     "unknown_browser": "Navigateur inconnu",
     "device": "{{browser}} sur {{os}}",
-    "impersonation": "Un administrateur (à votre place)",
+    "impersonation": "Un administrateur qui vous incarne",
     "none": "Aucune session.",
     "ask": "Déconnecter {{name}} ?",
     "ask_admin": "Déconnecter la session de l’administrateur ?",
@@ -96,25 +96,25 @@
     },
     "level_hint": {
       "watch": "Tout : nouveaux tickets et merge requests, chaque commentaire et modification",
-      "participating": "Ce à quoi vous participez, ce qui vous est assigné ou dont on vous demande la relecture, et les mentions",
+      "participating": "Ce à quoi vous participez, ce qui vous est assigné, ce qu’on vous demande de relire, et les mentions",
       "mention": "Seulement quand quelqu’un vous @mentionne",
       "disabled": "Rien",
       "global": "Comme dans vos paramètres"
     },
     "hear_here": {
-      "watch": "Ici, vous êtes au courant de tout : nouveaux tickets et merge requests, chaque commentaire et modification.",
-      "participating": "Ici, vous êtes au courant de ce à quoi vous participez, de ce qui vous est assigné ou dont on vous demande la relecture, et de vos mentions.",
-      "mention": "Ici, vous êtes au courant seulement quand quelqu’un vous @mentionne.",
+      "watch": "Ici, vous recevez des notifications pour tout : nouveaux tickets et merge requests, chaque commentaire et modification.",
+      "participating": "Ici, vous recevez des notifications pour ce à quoi vous participez, ce qui vous est assigné, ce qu’on vous demande de relire et vos mentions.",
+      "mention": "Ici, vous recevez une notification seulement quand quelqu’un vous @mentionne.",
       "disabled": "Ici, vous ne recevez aucune notification."
     },
     "hear_everywhere": {
-      "watch": "Dans vos projets, vous êtes au courant de tout : nouveaux tickets et merge requests, chaque commentaire et modification. La cloche d’un projet peut en décider autrement.",
-      "participating": "Dans vos projets, vous êtes au courant de ce à quoi vous participez, de ce qui vous est assigné ou dont on vous demande la relecture, et de vos mentions. La cloche d’un projet peut en décider autrement.",
-      "mention": "Dans vos projets, vous êtes au courant seulement quand quelqu’un vous @mentionne. La cloche d’un projet peut en décider autrement.",
+      "watch": "Dans vos projets, vous recevez des notifications pour tout : nouveaux tickets et merge requests, chaque commentaire et modification. La cloche d’un projet peut en décider autrement.",
+      "participating": "Dans vos projets, vous recevez des notifications pour ce à quoi vous participez, ce qui vous est assigné, ce qu’on vous demande de relire et vos mentions. La cloche d’un projet peut en décider autrement.",
+      "mention": "Dans vos projets, vous recevez une notification seulement quand quelqu’un vous @mentionne. La cloche d’un projet peut en décider autrement.",
       "disabled": "Dans vos projets, vous ne recevez aucune notification. La cloche d’un projet peut en décider autrement."
     },
     "by_default": "Par défaut : {{level}}",
-    "what": "Ce dont vous êtes au courant",
+    "what": "Ce qui vous est notifié",
     "what_about": "Votre réglage par défaut pour tous les projets. Pour en décider autrement dans un projet, utilisez la cloche sur sa page. « Tout suivre » par défaut concerne les projets dont vous êtes membre.",
     "default_level": "Niveau de notification par défaut",
     "kind": {
@@ -185,7 +185,7 @@
     "remove_body": "Les commits faits avec elle n’apparaîtront plus comme les vôtres.",
     "remove_body_of": "Les commits faits avec elle n’apparaîtront plus comme ceux de {{name}}.",
     "remove": "Supprimer l’adresse",
-    "admin": "Les commits, les contributions importées et les commits signés faits avec une adresse confirmée sont attribués à {{name}}, comme les propriétaires du code désignés par cette adresse. Ne confirmez qu’une adresse dont vous savez qu’elle est la sienne.",
+    "admin": "Les commits, signés ou non, et les contributions importées sous une adresse confirmée sont attribués à {{name}}, qui devient aussi propriétaire du code là où cette adresse est indiquée. Ne confirmez qu’une adresse dont vous savez qu’elle est la sienne.",
     "confirm": "Confirmer",
     "confirmed_done": "{{email}} confirmée",
     "removed_done": "{{email}} supprimée"
@@ -216,7 +216,7 @@
     "token_note": "Créez le jeton dans <a>Jetons d’accès</a> : <code>mcp</code> pour lire, <code>api</code> pour modifier aussi. Placez-le dans <code>FORGUST_TOKEN</code> là où l’assistant s’exécute.",
     "read_write": "lecture et écriture",
     "read_only": "lecture seule",
-    "at_work": "au travail",
+    "at_work": "actif en ce moment",
     "by_browser": "connecté par le navigateur",
     "by_token": "jeton {{name}}",
     "last_call": "dernier appel <when/>",
@@ -259,7 +259,7 @@
     "email": "E-mail",
     "email_at_once": "Cette instance n’envoie pas d’e-mails : une nouvelle adresse prend effet immédiatement, sans lien de confirmation.",
     "email_unconfirmed": "Pas encore confirmée : les e-mails attendent que vous ouvriez le lien que nous avons envoyé.",
-    "email_change": "La modifier envoie un lien de confirmation à la nouvelle adresse ; l’actuelle est conservée d’ici là.",
+    "email_change": "Si vous la modifiez, un lien de confirmation est envoyé à la nouvelle adresse ; l’actuelle est conservée d’ici là.",
     "password_hint": "Nécessaire pour changer l’adresse (comptes à authentification unique : laissez vide dans les 10 minutes qui suivent votre connexion)",
     "pending": "<strong>{{email}}</strong> attend d’être confirmée : ouvrez le lien que nous y avons envoyé. D’ici là, {{current}} reste votre adresse."
   },
@@ -280,7 +280,7 @@
     "your_id": "identifiant de votre clé"
   },
   "ssh": {
-    "about": "Clés publiques qui vous permettent de pousser et de tirer par SSH en votre nom (authentification), et qui vérifient les commits que vous signez avec elles (signature).",
+    "about": "Clés publiques qui vous permettent de pousser et de récupérer du code via SSH en votre nom (authentification), et qui vérifient les commits que vous signez avec elles (signature).",
     "add": "Ajouter une clé SSH",
     "key": "Clé",
     "key_hint": "Contenu de ~/.ssh/id_ed25519.pub (ou d’une autre clé publique)",
@@ -298,16 +298,16 @@
     "none": "Aucune clé SSH pour l’instant.",
     "delete_label": "Supprimer la clé SSH {{name}}",
     "delete_title": "Supprimer la clé SSH « {{name}} » ?",
-    "delete_auth": "Les machines qui l’utilisent ne pourront plus tirer ni pousser par SSH.",
-    "delete_both": "Les machines qui l’utilisent ne pourront plus tirer ni pousser par SSH, et les commits signés avec elle n’apparaîtront plus comme vérifiés."
+    "delete_auth": "Les machines qui l’utilisent ne pourront plus récupérer ni pousser de code via SSH.",
+    "delete_both": "Les machines qui l’utilisent ne pourront plus récupérer ni pousser de code via SSH, et les commits signés avec elle n’apparaîtront plus comme vérifiés."
   },
   "tokens": {
     "title": "Jetons d’accès personnels",
-    "about": "Jetons pour les scripts, l’API et Git par HTTPS, qui agissent en votre nom dans la limite de leurs portées. Les jetons révoqués passent aux archives ci-dessous 7 jours après leur révocation, les jetons expirés 45 jours après leur expiration, ce qui est vérifié à chaque chargement de cette page. Personne d’autre que vous ne les supprime.",
+    "about": "Jetons pour les scripts, l’API et Git via HTTPS, qui agissent en votre nom dans la limite de leurs portées. Les jetons révoqués passent aux archives ci-dessous 7 jours après leur révocation, les jetons expirés 45 jours après leur expiration, ce qui est vérifié à chaque chargement de cette page. Personne d’autre que vous ne les supprime.",
     "add": "Créer un jeton",
     "created": "Jeton créé",
     "expiry": "Expiration",
-    "note": "Utilisez le jeton comme mot de passe pour git par HTTPS une fois la double authentification activée. Pour un assistant IA, un jeton <code>mcp</code> lit, un jeton <code>api</code> modifie aussi : <a>Assistants IA</a> montre comment en connecter un.",
+    "note": "Utilisez le jeton comme mot de passe pour git via HTTPS une fois la double authentification activée. Pour un assistant IA, un jeton <code>mcp</code> lit, un jeton <code>api</code> modifie aussi : <a>Assistants IA</a> montre comment en connecter un.",
     "submit": "Créer le jeton",
     "used_mcp": "utilisé par un assistant IA (MCP) {{when}}",
     "revoked_on": "révoqué le {{date}}",
@@ -411,7 +411,7 @@
   },
   "sso": {
     "title": "Authentification unique",
-    "about": "Connectez-vous par un fournisseur au lieu de votre mot de passe. L’association vous emmène chez le fournisseur pour vous y connecter.",
+    "about": "Connectez-vous via un fournisseur au lieu de votre mot de passe. L’association vous emmène chez le fournisseur pour vous y connecter.",
     "now_linked": "{{name}} est associé : vous pouvez l’utiliser pour vous connecter.",
     "password_hint": "Nécessaire pour associer ou dissocier (comptes sans mot de passe : laissez vide dans les 10 minutes qui suivent votre connexion)",
     "linked": "Associé {{when}}",

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, LEVELS, type S } from "../api/client";
 import { ago, day } from "../words";
-import { Badge, ErrorBox, Field, LevelSelect, NewSecret, Q, StateBadge } from "./ui";
+import { Badge, ErrorBox, Field, LevelSelect, NewSecret, Q, StateBadge, levelMark } from "./ui";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
 import { Ban } from "lucide-react";
@@ -102,7 +102,7 @@ export function AccessTokens({ base, title, description }: { base: string; title
                     <strong>{tok.name}</strong> <span className="faint small">@{tok.bot_username}</span>
                     <div className="small muted">{tok.scopes.join(", ")}</div>
                   </div>
-                  <Badge>{tok.access_level}</Badge>
+                  <Badge>{levelMark(tok.access_level)}</Badge>
                   {tok.revoked ? (
                     <StateBadge tone="neutral" icon={Ban}>
                       {t("tokens.revoked")}

@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Archive, GitMerge, Plus, Star } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, moment } from "../words";
-import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced } from "../components/ui";
+import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced, levelMark } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
@@ -129,7 +129,7 @@ const nsOf = (p: { full_path: string }) => p.full_path.slice(0, p.full_path.last
 
 /** A project of yours in the list: your role when you do not own it, how it is doing. */
 function MyProjectRow({ p, st }: { p: S["MyProject"]; st?: S["ProjectState"] }) {
-  return <ProjectRow p={p} level={p.access_level === "owner" ? undefined : p.access_level} aside={<ProjectStateBadges p={p} st={st} />} />;
+  return <ProjectRow p={p} level={p.access_level === "owner" ? undefined : levelMark(p.access_level)} aside={<ProjectStateBadges p={p} st={st} />} />;
 }
 
 /** The list cut by namespace: each organization, subgroup or personal namespace with

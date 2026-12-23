@@ -11,7 +11,7 @@
   "scope": {
     "label": "Quels projets",
     "all": "Tous",
-    "owned": "Dont vous êtes Owner",
+    "owned": "Propriétaire",
     "personal": "Personnels",
     "archived": "Archivés"
   },
@@ -34,7 +34,7 @@
   "other_projects": "Autres projets",
   "none": {
     "match": "Aucun projet ne correspond à « {{term}} ».",
-    "owned": "Vous n’êtes Owner d’aucun projet pour l’instant.",
+    "owned": "Vous n’êtes propriétaire d’aucun projet pour l’instant.",
     "personal": "Vous n’avez aucun projet personnel.",
     "archived": "Aucun projet archivé.",
     "all": "Aucun projet pour l’instant. <new>Créez-en un</new>, <import>importez-en un</import> ou demandez à rejoindre une organisation.",
@@ -73,7 +73,7 @@
     "you": "{{name}} (vous)",
     "standard_storage": "Stockage standard, {{hash}}",
     "reftable_storage": "Stockage reftable, {{hash}}",
-    "ref_storage": "Stockage des refs",
+    "ref_storage": "Stockage des références",
     "ref_storage_hint": "Reftable convient à un dépôt avec un très grand nombre de branches et de tags ; files est le plus rapide à parcourir.",
     "default": "Par défaut",
     "object_format": "Format des objets",

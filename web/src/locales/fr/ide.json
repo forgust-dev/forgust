@@ -33,7 +33,7 @@
     "control": "Un chemin ne peut pas contenir de caractères de contrôle",
     "exists": "{{path}} existe déjà",
     "same_name": "Un fichier et un dossier ne peuvent pas avoir le même nom",
-    "under_file": "{{path}} est un fichier : rien ne peut aller dessous",
+    "under_file": "{{path}} est un fichier : rien ne peut être placé dedans",
     "renamed_here": "{{path}} est renommé ici, et encore dans le commit : commitez d’abord le renommage",
     "in_commit": "{{path}} est dans le commit : aucun fichier ne peut prendre ce nom"
   },
@@ -97,9 +97,9 @@
     "title_one": "{{count, number}} fichier a aussi changé sur {{ref}}",
     "title_many": "{{count, number}} de fichiers ont aussi changé sur {{ref}}",
     "title_other": "{{count, number}} fichiers ont aussi changé sur {{ref}}",
-    "drops_one": "Mettre à jour abandonne les modifications que vous y avez faites : <code>{{files}}</code>.",
-    "drops_many": "Mettre à jour abandonne les modifications que vous y avez faites : <code>{{files}}</code>.",
-    "drops_other": "Mettre à jour abandonne les modifications que vous y avez faites : <code>{{files}}</code>.",
+    "drops_one": "La mise à jour abandonnera les modifications que vous y avez faites : <code>{{files}}</code>.",
+    "drops_many": "La mise à jour abandonnera les modifications que vous y avez faites : <code>{{files}}</code>.",
+    "drops_other": "La mise à jour abandonnera les modifications que vous y avez faites : <code>{{files}}</code>.",
     "keep": "Pour tout garder, annulez et commitez sur une nouvelle branche : la merge request montrera le conflit.",
     "action_one": "L’abandonner et mettre à jour",
     "action_many": "Les abandonner et mettre à jour",
@@ -107,7 +107,7 @@
     "done": "Mis à jour vers {{sha}}"
   },
   "bar": {
-    "commit": "Le commit d’où ces fichiers sont lus",
+    "commit": "Le commit dont proviennent ces fichiers",
     "now_at": "{{ref}} est maintenant à {{sha}}",
     "moved": "{{ref}} a avancé depuis le début de ces modifications",
     "vim": "Les modes et les touches de Vim dans l’éditeur",
