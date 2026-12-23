@@ -178,7 +178,7 @@ impl Mirrors {
 
     /// An empty repository in `dir`, bare or not, of the object format of
     /// commit `sha` (the flag only for SHA-256, so an older git still makes
-    /// SHA-1 ones).
+    /// SHA-1 ones: [`Mirrors::git`] says so to git 3).
     async fn init(&self, dir: &Path, sha: &str, bare: bool) -> Result<()> {
         let mut init = vec!["init", "--quiet", "--template="];
         if bare {
@@ -257,6 +257,10 @@ impl Mirrors {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_LFS_SKIP_SMUDGE", "1")
+            // not git 3's defaults (SHA-256, reftable): a seed is read by the
+            // git of the job's image, which can be older
+            .env("GIT_DEFAULT_HASH", "sha1")
+            .env("GIT_DEFAULT_REF_FORMAT", "files")
             .env("LC_ALL", "C")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -264,7 +268,12 @@ impl Mirrors {
             .kill_on_drop(true);
         // a fetch that stalls gives up after a minute: the project's next
         // jobs wait for it, and fetch by themselves after
-        let mut config = vec![("http.lowSpeedLimit".to_owned(), "1".to_owned()), ("http.lowSpeedTime".to_owned(), "60".to_owned())];
+        let mut config = vec![
+            ("http.lowSpeedLimit".to_owned(), "1".to_owned()),
+            ("http.lowSpeedTime".to_owned(), "60".to_owned()),
+            // `dir` can be a mirror, a bare repository: git 3 refuses one it finds by itself
+            ("safe.bareRepository".to_owned(), "all".to_owned()),
+        ];
         if let Some(a) = auth {
             config.push((
                 format!("http.{}.extraHeader", a.base),
@@ -430,6 +439,7 @@ mod tests {
             .args(args)
             .current_dir(dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_DEFAULT_HASH", "sha1")
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@t")
             .env("GIT_COMMITTER_NAME", "t")

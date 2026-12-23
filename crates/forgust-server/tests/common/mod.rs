@@ -282,6 +282,8 @@ pub async fn git_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> GitOut 
         .env("GIT_COMMITTER_EMAIL", "ada@example.com")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // git 3's default is SHA-256, a project's is SHA-1
+        .env("GIT_DEFAULT_HASH", "sha1")
         .env("HOME", dir);
     for (k, v) in env {
         c.env(k, v);
