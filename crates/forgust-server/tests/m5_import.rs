@@ -444,7 +444,18 @@ async fn import_a_gitlab_project(pool: sqlx::PgPool) {
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("partners")), "{warnings:?}");
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("@ghosty")), "unmatched members are reported: {warnings:?}");
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("environment scope")), "{warnings:?}");
-    assert!(done["users"].as_array().unwrap().iter().any(|u| u["username"] == "jane" && u["local_username"] == "jane"));
+    // people: who has an account here comes with the import, the others are counted, their names on demand
+    assert_eq!(done["people"], json!({ "matched": 1, "unmatched": 1, "unmatched_with_email": 1 }), "{done}");
+    let with: Vec<_> = done["users"].as_array().unwrap().iter().map(|u| (u["username"].clone(), u["local_username"].clone())).collect();
+    assert_eq!(with, [(json!("jane"), json!("jane"))]);
+    let now = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
+    assert_eq!(now["people"]["matched"], 2, "ghosty confirmed their address since");
+    sqlx::query("UPDATE import_users SET user_id = NULL WHERE username = 'ghosty'").execute(&srv.state.db).await.unwrap();
+    for (matched, name) in [(true, "jane"), (false, "ghosty")] {
+        let named = owner.ok_get(&format!("/api/v1/imports/{id}/users?matched={matched}")).await;
+        assert_eq!((named.as_array().unwrap().len(), named[0]["username"].as_str()), (1, Some(name)), "{named}");
+    }
+    assert_eq!(gina.get(&format!("/api/v1/imports/{id}/users?matched=false")).await.0, 404, "another person's import");
 
     // a second run (as after a crash) imports nothing twice
     sqlx::query("UPDATE imports SET status = 'running', token_enc = $2 WHERE id = $1")
@@ -509,6 +520,10 @@ async fn import_refuses_internal_addresses_by_default(pool: sqlx::PgPool) {
     assert!(r.1["message"].as_str().unwrap_or_default().contains("internal address"), "{}", r.1);
     let r = owner.post("/api/v1/imports/connect", json!({ "source": "gitlab", "url": "file:///etc/passwd", "token": "x" })).await;
     assert_eq!(r.0, 400);
+    // nor to suggest projects
+    let (inside, hits) = mock_lists(vec![("/api/v4/groups/acme/projects", "", json!([]), false)]).await;
+    let r = owner.ok_post("/api/v1/imports/suggest", json!({ "source": "gitlab", "url": inside, "path": "acme/" })).await;
+    assert_eq!((r, hits_on(&hits, |_| true)), (json!({ "projects": [], "more": false }), 0));
 }
 
 /// A fake GitHub Enterprise `/api/v3`: JSON per path, `?page=N` pages chained
@@ -858,6 +873,141 @@ async fn import_a_public_github_repository_without_a_token(pool: sqlx::PgPool) {
     assert!(pr.as_array().unwrap().iter().any(|n| n["body"] == "Nice"), "{pr}");
     assert_eq!(hits_on(&hits, |p| p.contains("/users/")), 0, "no email lookups");
     assert_eq!(hits_on(&hits, |p| p.ends_with("/reviews")), 0, "no review summaries");
+}
+
+/// What an imported project says of itself with GitHub's addresses leads to the same thing here,
+/// when it is here and the reader may see it; the rest stays on GitHub. The texts are as imported.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn links_to_the_project_itself_lead_here(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let org = owner.ok_post("/api/v1/groups", json!({ "name": "Open", "path": "open", "visibility": "public" })).await;
+    owner.ok_post("/api/v1/projects", json!({ "name": "Pub", "path": "pub", "namespace_id": org["id"], "visibility": "public" })).await;
+    let work = srv.work_dir("gh-links");
+    seed_repo(&work).await;
+    let on = "https://github.com/someone/pub";
+    let readme = format!(
+        "# Pub\n\n[Guide]({on}/blob/main/docs/guide.md#usage), {on}/issues/1, [CI]({on}/actions) and [gone]({on}/blob/main/nope.md)\n"
+    );
+    commit_file(&work, "docs/guide.md", "# Usage\n", "docs").await;
+    commit_file(&work, "README.md", &readme, "readme").await;
+    let remote = srv.http_url("olivia", "open/pub");
+    must(git(&work, &["push", "-q", &remote, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "feature/topic"]).await);
+    commit_file(&work, "a.txt", "one\n", "add a").await;
+    must(git(&work, &["push", "-q", &remote, "feature/topic"]).await);
+    let topic = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    wait_jobs(&srv.state).await;
+
+    let someone = json!({ "id": 3, "login": "someone" });
+    let issue = |id: i64, number: i64, title: &str, body: String, state: &str| {
+        json!({ "id": id, "number": number, "title": title, "body": body, "user": someone, "state": state, "labels": [],
+                "created_at": "2024-01-01T00:00:00Z", "updated_at": "2024-01-01T00:00:00Z" })
+    };
+    let first = format!(
+        "See {on}/pull/2 and [the fix](https://www.github.com/Someone/Pub/pull/2/files#diff-1), as #2 says.\n\n\
+         {on}/blob/main/docs/guide.md#L1-L1 {on}/tree/feature/topic {on}/blob/feature/topic/a.txt {on}/commit/{topic} \
+         {on}/compare/main...feature/topic {on}/issues/2#issuecomment-22\n\n\
+         {on}/issues/4 {on}/releases/tag/v1 https://github.com/someone/pub-api/issues/1 {on}/files/9/log.txt"
+    );
+    let routes = pub_routes(
+        &srv,
+        vec![
+            (
+                "/api/v3/repos/someone/pub/issues",
+                json!([
+                    issue(11, 1, "Secret plan", first.clone(), "closed"),
+                    issue(13, 3, "Asked", format!("{on}/issues/1 and {on}/pull/2, #2"), "open")
+                ]),
+            ),
+            (
+                "/api/v3/repos/someone/pub/issues/comments",
+                json!([{ "id": 22, "issue_url": "https://api.github.example/repos/someone/pub/issues/2", "body": format!("Fixes {on}/issues/1"),
+                         "user": someone, "created_at": "2024-01-02T01:00:00Z" }]),
+            ),
+            (
+                "/api/v3/repos/someone/pub/pulls",
+                json!([{ "id": 12, "number": 2, "title": "The <fix>", "body": "", "user": someone, "state": "closed", "draft": false, "labels": [],
+                     "created_at": "2024-01-02T00:00:00Z", "updated_at": "2024-01-02T00:00:00Z", "closed_at": "2024-01-03T00:00:00Z",
+                     "head": { "ref": "feature/topic", "sha": topic, "repo": { "full_name": "someone/pub" } }, "base": { "ref": "main", "sha": "x" } }]),
+            ),
+        ],
+    );
+    let (github, _) = mock_github(routes, true).await;
+    let id = plan_pub_import(&srv, &owner, &github).await;
+    owner.ok_post(&format!("/api/v1/imports/{id}/start"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    let done = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
+    assert_eq!(done["projects"][0]["status"], "finished", "{done}");
+    let pid = done["projects"][0]["project_id"].as_i64().unwrap();
+    let api = format!("/api/v1/projects/{pid}");
+    let text = async |who: &Client, path: &str, field: &str| who.ok_get(&format!("{api}{path}")).await[field].as_str().unwrap().to_string();
+
+    // the mock's own address is not what its texts say: they stay
+    let html = text(&owner, "/issues/1", "description_html").await;
+    assert!(html.contains(&format!(r#"<a href="{on}/pull/2" rel="noopener noreferrer">{on}/pull/2</a>"#)), "{html}");
+    // imported from GitHub, they lead here, with nothing written again
+    sqlx::query("UPDATE imports SET base_url = 'https://github.com/' WHERE id = $1").bind(id).execute(&srv.state.db).await.unwrap();
+    let html = text(&owner, "/issues/1", "description_html").await;
+    let own = "/imported/pub/-";
+    let mr = format!(r#"<a href="{own}/merge_requests/2" class="gfm-ref ref-mr closed" title="The &lt;fix&gt;">"#);
+    assert!(html.contains(&format!("See {mr}!2</a>")), "{html}");
+    assert!(
+        html.contains(&format!(r#"<a href="{own}/merge_requests/2/diffs" rel="noopener noreferrer">the fix</a>"#)),
+        "its own words: {html}"
+    );
+    assert!(html.contains(&format!("as {mr}#2</a> says")), "a number is a pull request's too: {html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/blob/main/docs/guide.md#L1"><code>docs/guide.md:1</code></a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/tree/feature/topic"><code>feature/topic</code></a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/blob/feature/topic/a.txt"><code>feature/topic:a.txt</code></a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/commit/{topic}"><code>{}</code></a>"#, &topic[..8])), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/compare/main...feature/topic"><code>main...feature/topic</code></a>"#)), "{html}");
+    assert_eq!(html.matches("!2</a>").count(), 2, "an issue's address leads to the pull request of its number: {html}");
+    // not here, or another project's
+    for there in ["/issues/4", "/releases/tag/v1", "-api/issues/1", "/files/9/log.txt"] {
+        assert!(html.contains(&format!(r#"<a href="{on}{there}""#)), "{there}: {html}");
+    }
+    let stored = text(&owner, "/issues/1", "description").await;
+    assert_eq!(stored, first, "the text is as it was imported");
+    // number 4 is made here since: GitHub's 4 is another one
+    owner.ok_post(&format!("{api}/issues"), json!({ "title": "New here" })).await;
+    assert!(text(&owner, "/issues/1", "description_html").await.contains(&format!(r#"<a href="{on}/issues/4""#)));
+
+    // comments, a preview, the README and its file, read twice (from the cache)
+    let notes = owner.ok_get(&format!("{api}/merge_requests/2/notes")).await;
+    assert!(notes.to_string().contains(&format!("Fixes <a href=\\\"{own}/issues/1\\\"")), "{notes}");
+    let preview = owner.ok_post(&format!("{api}/markdown"), json!({ "text": format!("{on}/issues/3") })).await;
+    assert!(preview["html"].as_str().unwrap().contains(r#"title="Asked">#3</a>"#), "{preview}");
+    for (path, field) in [("/repository/readme", "html"), ("/repository/blob?path=README.md", "markdown_html")] {
+        for title in ["Secret plan", "Public plan"] {
+            sqlx::query("UPDATE issues SET title = $2 WHERE project_id = $1 AND iid = 1")
+                .bind(pid)
+                .bind(title)
+                .execute(&srv.state.db)
+                .await
+                .unwrap();
+            let html = text(&owner, path, field).await;
+            assert!(
+                html.contains(&format!(r#"<a href="{own}/blob/main/docs/guide.md#usage" rel="noopener noreferrer">Guide</a>"#)),
+                "{html}"
+            );
+            assert!(html.contains(&format!(r#"class="gfm-ref ref-issue closed" title="{title}">#1</a>"#)), "as it is now: {html}");
+            assert!(
+                html.contains(&format!(r#"<a href="{on}/actions""#)) && html.contains(&format!(r#"<a href="{on}/blob/main/nope.md""#)),
+                "{html}"
+            );
+        }
+    }
+
+    // a Guest sees no merge request, no code, no confidential issue: GitHub's addresses stay as
+    // they were written, and say nothing more
+    sqlx::query("UPDATE issues SET confidential = true WHERE project_id = $1 AND iid = 1").bind(pid).execute(&srv.state.db).await.unwrap();
+    let guest = srv.user("gil", false).await;
+    owner.ok_post(&format!("{api}/members"), json!({ "username": "gil", "access_level": "guest" })).await;
+    let html = text(&guest, "/issues/3", "description_html").await;
+    let bare = |to: &str| format!(r#"<a href="{to}" rel="noopener noreferrer">{to}</a>"#);
+    assert_eq!(html.trim(), format!("<p>{} and {}, #2</p>", bare(&format!("{on}/issues/1")), bare(&format!("{on}/pull/2"))));
+    assert_eq!(text(&owner, "/issues/3", "description_html").await.matches("gfm-ref").count(), 3);
 }
 
 /// An import that fails halfway through the issues keeps the source's numbers:
@@ -1496,6 +1646,126 @@ async fn import_a_forgejo_repository(pool: sqlx::PgPool) {
     let branches = owner.ok_get(&format!("/api/v1/projects/{pid}/repository/branches")).await;
     let names: Vec<&str> = branches.as_array().unwrap().iter().map(|b| b["name"].as_str().unwrap()).collect();
     assert!(names.contains(&"topic") && names.contains(&"main"), "{names:?}");
+}
+
+/// A source answering lists by path and the search in their query (`q`, `search`, or none), said to
+/// have another page after them or not; the rest is over its limit. What it was asked.
+async fn mock_lists(answers: Vec<(&'static str, &'static str, Value, bool)>) -> (String, Hits) {
+    let hits: Hits = Default::default();
+    let seen = hits.clone();
+    let answers = Arc::new(answers);
+    let app = axum::Router::new().fallback(move |req: axum::extract::Request| {
+        let (answers, seen) = (answers.clone(), seen.clone());
+        async move {
+            let path = req.uri().path().to_string();
+            let query: HashMap<String, String> =
+                url::form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes()).into_owned().collect();
+            let search = query.get("q").or(query.get("search")).cloned().unwrap_or_default();
+            seen.lock().unwrap().push(format!("{path} {search}"));
+            let Some((_, _, v, more)) = answers.iter().find(|(p, s, ..)| *p == path && *s == search) else {
+                return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "3600")], "{}").into_response();
+            };
+            if v.is_null() {
+                return (StatusCode::NOT_FOUND, "{}").into_response();
+            }
+            let mut r = v.to_string().into_response();
+            if *more {
+                r.headers_mut().insert("link", format!("<http://x{path}?page=2>; rel=\"next\"").parse().unwrap());
+            }
+            r
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{addr}"), hits)
+}
+
+/// The project field of the form: what the source suggests as one types, in one request at most
+/// (two for a GitLab user), and nothing when it refuses.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn suggests_the_projects_of_a_source(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let (of, started) = (&owner, std::time::Instant::now());
+    let ask = async |source: &str, url: &str, token: &str, path: &str| {
+        let got = of.ok_post("/api/v1/imports/suggest", json!({ "source": source, "url": url, "token": token, "path": path })).await;
+        let paths: Vec<String> = got["projects"].as_array().unwrap().iter().map(|p| p["full_path"].as_str().unwrap().into()).collect();
+        (paths.join(" "), got["more"] == true, got)
+    };
+    let asked = |hits: &Hits| std::mem::take(&mut *hits.lock().unwrap()).join(", ");
+
+    let repo = |full: &str, private: bool| {
+        json!({ "full_name": full, "name": full.split('/').next_back(), "description": "Sells things", "private": private,
+                "clone_url": format!("https://x/{full}.git"), "html_url": format!("https://x/{full}") })
+    };
+    let (github, hits) = mock_lists(vec![
+        (
+            "/api/v3/search/repositories",
+            "user:acme fork:true",
+            json!({ "items": [repo("acme/shop", false), repo("acme/api", true)] }),
+            true,
+        ),
+        ("/api/v3/search/repositories", "sho in:name user:acme fork:true", json!({ "items": [repo("acme/shop", false)] }), false),
+        ("/api/v3/search/repositories", "shop front", json!({ "items": [repo("other/shop-front", false)] }), true),
+        ("/api/v3/user/repos", "", json!([repo("olivia/dotfiles", true)]), false),
+    ])
+    .await;
+    let (paths, more, got) = ask("github", &github, "", "acme/").await;
+    assert_eq!((paths.as_str(), more), ("acme/shop acme/api", true), "an owner's, once its slash is typed");
+    assert_eq!(got["projects"][1], json!({ "full_path": "acme/api", "description": "Sells things", "visibility": "private" }));
+    assert_eq!(ask("github", &github, "", "acme/sho").await.0, "acme/shop");
+    assert_eq!(ask("github", &github, "", "shop front").await.0, "other/shop-front");
+    assert_eq!(ask("github", &github, "t", "").await.0, "olivia/dotfiles", "the token's own");
+    asked(&hits);
+    for path in ["", "sh", "https://github.com/acme/shop", "user:acme shop"] {
+        assert_eq!(ask("github", &github, "", path).await.0, "", "{path:?}");
+    }
+    assert_eq!(asked(&hits), "", "nothing to ask the source");
+    // over its limit: nothing, at once, and it is asked once
+    assert_eq!(ask("github", &github, "", "limited/").await.0, "");
+    assert_eq!(asked(&hits), "/api/v3/search/repositories user:limited fork:true");
+
+    let project = |id: i64, full: &str, visibility: &str| {
+        json!({ "id": id, "path_with_namespace": full, "name": full, "path": full.split('/').next_back(), "description": null,
+                "visibility": visibility, "http_url_to_repo": "https://x", "web_url": "https://x" })
+    };
+    let (gitlab, hits) = mock_lists(vec![
+        ("/api/v4/groups/acme%2Ftools/projects", "", json!([project(1, "acme/tools/cli", "internal")]), false),
+        ("/api/v4/groups/olivia/projects", "", Value::Null, false),
+        ("/api/v4/users/olivia/projects", "", json!([project(2, "olivia/notes", "public")]), false),
+        ("/api/v4/projects", "", json!([project(3, "acme/mine", "private")]), false),
+        ("/api/v4/projects", "runner", json!([project(4, "gitlab-org/gitlab-runner", "public")]), true),
+    ])
+    .await;
+    let (paths, _, got) = ask("gitlab", &gitlab, "", "acme/tools/").await;
+    assert_eq!((paths.as_str(), got["projects"][0]["visibility"].as_str()), ("acme/tools/cli", Some("internal")));
+    asked(&hits);
+    assert_eq!(ask("gitlab", &gitlab, "", "olivia/").await.0, "olivia/notes");
+    assert_eq!(asked(&hits), "/api/v4/groups/olivia/projects , /api/v4/users/olivia/projects ", "a user, not a group");
+    assert_eq!(ask("gitlab", &gitlab, "t", "").await.0, "acme/mine");
+    assert_eq!(ask("gitlab", &gitlab, "", "runner").await.0, "gitlab-org/gitlab-runner");
+
+    let (forgejo, _) = mock_lists(vec![
+        ("/api/v1/users/acme/repos", "", json!([repo("acme/shop", false)]), true),
+        (
+            "/api/v1/repos/search",
+            "acme/sh",
+            json!({ "ok": true, "data": [repo("acme/shop", false), repo("acme-labs/shell", false)] }),
+            false,
+        ),
+        ("/api/v1/user/repos", "", json!([repo("olivia/dotfiles", true)]), false),
+    ])
+    .await;
+    assert_eq!(ask("forgejo", &forgejo, "", "acme/").await.0, "acme/shop");
+    assert_eq!(ask("forgejo", &forgejo, "", "acme/sh").await.0, "acme/shop", "this owner's only");
+    assert_eq!(ask("gitea", &forgejo, "t", "").await.0, "olivia/dotfiles");
+    assert_eq!(ask("forgejo", "http://127.0.0.1:9", "", "acme/").await.0, "", "nobody answers there");
+    assert!(started.elapsed() < std::time::Duration::from_secs(60), "never waits for a limit to end");
+
+    // signed in only
+    let body = json!({ "source": "github", "url": github, "path": "acme/" });
+    assert_eq!(Client::new(&srv.base).post("/api/v1/imports/suggest", body).await.0, 401);
 }
 
 /// A server older than the importer supports is refused when it says its version.

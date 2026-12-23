@@ -740,6 +740,9 @@ pub struct RefTargets {
     /// iid → (title, state)
     pub issues: std::collections::HashMap<i64, (String, String)>,
     pub mrs: std::collections::HashMap<i64, (String, String)>,
+    /// Merge requests `#45` names: written on a forge where issues and pull requests share their
+    /// numbers.
+    pub numbered: std::collections::HashMap<i64, (String, String)>,
 }
 
 /// References a Markdown text makes in prose: not in code, not in links.
@@ -788,7 +791,7 @@ fn each_prose_text(html: &str, mut f: impl FnMut(&str)) {
 /// Turn references into links in sanitized HTML: text outside `<a>`, `<code>`
 /// and `<pre>` only, and only references that exist.
 pub fn link_refs(html: &str, t: &RefTargets) -> String {
-    if t.users.is_empty() && t.issues.is_empty() && t.mrs.is_empty() {
+    if t.users.is_empty() && t.issues.is_empty() && t.mrs.is_empty() && t.numbered.is_empty() {
         return html.to_string();
     }
     let mut out = String::with_capacity(html.len() + 64);
@@ -838,9 +841,9 @@ fn link_text(text: &str, t: &RefTargets) -> String {
         } else {
             let (Some(kind), Some(n)) = (c.get(2), c.get(3)) else { continue };
             let iid: i64 = n.as_str().parse().unwrap_or(0);
-            let (map, path, class) =
-                if kind.as_str() == "#" { (&t.issues, "issues", "ref-issue") } else { (&t.mrs, "merge_requests", "ref-mr") };
-            let Some((title, state)) = map.get(&iid) else { continue };
+            let (issue, mr) = if kind.as_str() == "#" { (t.issues.get(&iid), t.numbered.get(&iid)) } else { (None, t.mrs.get(&iid)) };
+            let issue = issue.map(|i| (i, "issues", "ref-issue"));
+            let Some(((title, state), path, class)) = issue.or(mr.map(|m| (m, "merge_requests", "ref-mr"))) else { continue };
             let link = format!(
                 r#"<a href="{}/-/{path}/{iid}" class="gfm-ref {class} {state}" title="{}">{}{iid}</a>"#,
                 t.project_url,
@@ -855,6 +858,85 @@ fn link_text(text: &str, t: &RefTargets) -> String {
     }
     out.push_str(&text[last..]);
     out
+}
+
+/// Where an address of the forge the project came from leads here (`services::origin_links`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HereLink {
+    pub href: String,
+    /// HTML: what a link reads as here when its words are its address.
+    pub text: String,
+    /// Its class and its title then, as a reference (`#12`) has.
+    pub class: Option<String>,
+    pub title: Option<String>,
+}
+
+/// The other sites' addresses the links of sanitized HTML lead to, each once, in order.
+pub fn outside_links(html: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let tags = html.match_indices("<a ").map(|(at, _)| &html[at..]);
+    let hrefs = tags.filter_map(|tag| href_of(&tag[..tag.find('>')?]).map(|(from, to)| unescape(&tag[from..to])));
+    hrefs.filter(|a| a.starts_with("http://") || a.starts_with("https://")).filter(|a| seen.insert(a.clone())).collect()
+}
+
+/// Sanitized HTML whose links to an address of `here` lead to its place instead: one whose words
+/// are its address reads as the place, another keeps its own words.
+pub fn link_here(html: &str, here: &std::collections::HashMap<String, HereLink>) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find("<a ") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some((tag, after)) = rest.find('>').map(|end| rest.split_at(end + 1)) else { break };
+        rest = after;
+        let place = href_of(tag).and_then(|(from, to)| Some((from, to, here.get(&unescape(&tag[from..to]))?)));
+        let Some((from, to, place)) = place else {
+            out.push_str(tag);
+            continue;
+        };
+        let href = escape_html(&place.href);
+        match after.split_once("</a>") {
+            Some((words, _)) if same_address(words, &tag[from..to]) => {
+                let attr =
+                    |name: &str, v: &Option<String>| v.as_ref().map(|v| format!(" {name}=\"{}\"", escape_html(v))).unwrap_or_default();
+                out.push_str(&format!("<a href=\"{href}\"{}{}>{}", attr("class", &place.class), attr("title", &place.title), place.text));
+                rest = &after[words.len()..];
+            }
+            _ => {
+                out.push_str(&tag[..from]);
+                out.push_str(&href);
+                out.push_str(&tag[to..]);
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where the `href` of an `<a …>` is in its tag: ammonia writes every value in double quotes, and
+/// escapes those it holds.
+fn href_of(tag: &str) -> Option<(usize, usize)> {
+    let mut at = tag.find(' ')?;
+    loop {
+        let from = at + tag[at..].find("=\"")? + 2;
+        let to = from + tag[from..].find('"')?;
+        if tag[at..from - 2].trim_start() == "href" {
+            return Some((from, to));
+        }
+        at = to + 1;
+    }
+}
+
+/// The text ammonia wrote as `s`.
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&nbsp;", "\u{a0}").replace("&amp;", "&")
+}
+
+/// Whether a link's words are its address: as written (`www.` ones too), or percent-encoded.
+fn same_address(words: &str, href: &str) -> bool {
+    let decoded = |s: &str| percent_encoding::percent_decode_str(&unescape(s)).decode_utf8_lossy().into_owned();
+    let (words, href) = (decoded(words), decoded(href));
+    !words.is_empty() && (words == href || href.strip_prefix("http://") == Some(&words))
 }
 
 #[derive(Clone)]
@@ -1007,6 +1089,65 @@ mod tests {
         assert!(out.contains("<code>#12</code>"), "{out}");
         assert_eq!(out.matches("/-/issues/12").count(), 1, "{out}");
         assert!(out.contains("#99 and @nobody"), "{out}");
+    }
+
+    #[test]
+    fn a_number_shared_with_merge_requests() {
+        let mut t = RefTargets { project_url: "/acme/api".into(), ..Default::default() };
+        t.issues.insert(12, ("Crash".into(), "opened".into()));
+        t.numbered.insert(45, ("Fix".into(), "merged".into()));
+        t.numbered.insert(12, ("Never: the issue is #12".into(), "merged".into()));
+        let out = link_refs("<p>#45 for #12, not !45</p>", &t);
+        assert_eq!(
+            out,
+            r#"<p><a href="/acme/api/-/merge_requests/45" class="gfm-ref ref-mr merged" title="Fix">#45</a> for <a href="/acme/api/-/issues/12" class="gfm-ref ref-issue opened" title="Crash">#12</a>, not !45</p>"#
+        );
+    }
+
+    #[test]
+    fn links_lead_here() {
+        let md = "See https://github.com/acme/shop/issues/12?a=1&b=\"2, www.github.com/acme/shop/wiki,\n[the *fix*](https://github.com/acme/shop/pull/45 \"href=\") and https://github.com/acme/shop/blob/main/é.md.\n\n`https://github.com/acme/shop/issues/12`";
+        let html = markdown(md, "/x/shop", "main", "");
+        let to = outside_links(&html);
+        assert_eq!(
+            to,
+            [
+                "https://github.com/acme/shop/issues/12?a=1&b=%222",
+                "http://www.github.com/acme/shop/wiki",
+                "https://github.com/acme/shop/pull/45",
+                "https://github.com/acme/shop/blob/main/%C3%A9.md",
+            ],
+            "{html}"
+        );
+        let place = |href: &str, text: &str| HereLink { href: href.into(), text: text.into(), class: None, title: None };
+        let here = std::collections::HashMap::from([
+            (
+                to[0].clone(),
+                HereLink {
+                    class: Some("gfm-ref ref-issue closed".into()),
+                    title: Some("A \"<b>\"".into()),
+                    ..place("/x/shop/-/issues/12", "#12")
+                },
+            ),
+            (to[1].clone(), place("/x/shop/-/wiki", "wiki")),
+            (to[2].clone(), place("/x/shop/-/merge_requests/45", "!45")),
+            (to[3].clone(), place("/x/shop/-/blob/main/%C3%A9.md", "<code>é.md</code>")),
+        ]);
+        let out = link_here(&html, &here);
+        assert!(
+            out.starts_with(
+                r#"<p>See <a href="/x/shop/-/issues/12" class="gfm-ref ref-issue closed" title="A &quot;&lt;b&gt;&quot;">#12</a>, "#
+            ),
+            "{out}"
+        );
+        assert!(out.contains(r#"<a href="/x/shop/-/wiki">wiki</a>"#), "{out}");
+        assert!(
+            out.contains(r#"<a href="/x/shop/-/merge_requests/45" title="href=" rel="noopener noreferrer">the <em>fix</em></a>"#),
+            "its own words and title stay: {out}"
+        );
+        assert!(out.contains(r#"<a href="/x/shop/-/blob/main/%C3%A9.md"><code>é.md</code></a>."#), "{out}");
+        assert!(out.contains("<code>https://github.com/acme/shop/issues/12</code>"), "code is left alone: {out}");
+        assert_eq!(link_here(&html, &Default::default()), html);
     }
 
     #[test]

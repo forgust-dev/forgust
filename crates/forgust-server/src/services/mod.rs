@@ -28,6 +28,7 @@ pub mod message_signatures;
 pub mod milestones;
 pub mod mr;
 pub mod notify;
+pub mod origin_links;
 pub mod paths;
 pub mod people;
 pub mod project_metrics;

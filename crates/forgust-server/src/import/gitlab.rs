@@ -389,6 +389,31 @@ impl Source for GitLab {
         Ok(self.http.get::<GProject>(&format!("projects/{}", urlencode(id)), &[]).await?.source())
     }
 
+    async fn suggest(&self, typed: Typed<'_>) -> Result<Suggested> {
+        let (list, more): (Vec<GProject>, bool) = match typed {
+            Typed::Mine => {
+                let mine = [("membership", "true"), ("simple", "true"), ("order_by", "last_activity_at"), ("sort", "desc")];
+                self.http.first("projects", &mine, SUGGEST_ALL).await?
+            }
+            Typed::Under { owner, name } => {
+                let n = if name.is_empty() { SUGGEST_ALL } else { SUGGEST_FEW };
+                let order = [("search", name), ("simple", "true"), ("order_by", "star_count"), ("sort", "desc")];
+                let group = [[("include_subgroups", "true"), ("with_shared", "false")].as_slice(), &order].concat();
+                match self.http.first(&format!("groups/{}/projects", urlencode(owner)), &group, n).await {
+                    // not a group: a user's personal projects
+                    Err(SourceError::NotFound(_)) => self.http.first(&format!("users/{}/projects", urlencode(owner)), &order, n).await?,
+                    r => r?,
+                }
+            }
+            // the best known first: by creation (GitLab's order), the word finds copies and tests
+            Typed::Words(words) => {
+                let order = [("search", words), ("simple", "true"), ("order_by", "star_count"), ("sort", "desc")];
+                self.http.first("projects", &order, SUGGEST_FEW).await?
+            }
+        };
+        Ok((list.iter().map(GProject::source).collect(), more))
+    }
+
     async fn mr_diff_refs(&self, p: &SourceProject, mr: &SourceMergeRequest) -> Result<Option<DiffRefs>> {
         match self.http.get::<GMergeRequest>(&format!("{}/merge_requests/{}", pid(p), mr.iid), &[]).await {
             Ok(full) => Ok(full.diff_refs.and_then(GDiffRefs::complete)),

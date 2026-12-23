@@ -7995,7 +7995,7 @@ button.time-part:hover {
   }
 }
 /* its state in words after its name: why it failed, in its tone; on a second line where it has no room */
-.job-name {
+.job-pane-name {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -10807,9 +10807,8 @@ a.label-chip:hover {
 
 /* ================================================================ imports */
 
-/* the form, the steps after it and the earlier imports share one column */
-.page.import-page {
-  max-width: 800px;
+.import-page .list-sub svg {
+  vertical-align: -2px;
 }
 /* the projects to choose take all of it: their names and where they land are read whole */
 .settings-section:has(.import-choose) {
@@ -10832,6 +10831,13 @@ a.label-chip:hover {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg);
+}
+.import-find {
+  display: block;
+  min-width: 0;
+}
+.inline-form .import-find {
+  flex: 1 1 220px;
 }
 .import-connected {
   display: flex;
@@ -10986,6 +10992,16 @@ input.import-path {
   height: 100%;
   background: var(--info);
 }
+/* on two lines (a phone), its words start under each other */
+.import-warnings > .link-btn {
+  display: inline-flex;
+  gap: 5px;
+  text-align: start;
+}
+.import-warnings > .link-btn > svg {
+  flex: none;
+  margin-top: 3px;
+}
 .import-warnings ul {
   margin: 6px 0 0;
   padding-left: 20px;
@@ -10998,25 +11014,50 @@ input.import-path {
 .error-text {
   color: var(--danger);
 }
+/* who the import met on the source: a sentence for those with an account here, then who they
+   are; one for the others, their names as text once asked for */
+.import-people {
+  gap: 10px;
+}
+.import-people > p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
 .import-users {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 .import-user {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
   padding: 2px 9px;
-  border: 1px dashed var(--border-strong);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  color: var(--text-muted);
+  color: var(--text);
   font: 12px var(--mono);
   font-variant-ligatures: none;
+  overflow-wrap: anywhere;
 }
-.import-user.matched {
-  border-style: solid;
-  color: var(--text);
+.import-user > svg {
+  flex: none;
+}
+.import-fold {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+}
+.import-people > .import-names {
+  font: 12px/1.7 var(--mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
 }
 a.item.import-row {
   color: var(--text);
@@ -13273,8 +13314,13 @@ mark {
   padding-left: 8px;
 }
 /* "nothing matches" is always there for assistive tech; empty, it takes no room */
-.suggest .combo-empty:empty {
+.suggest .combo-empty:empty,
+.suggest.quiet[data-empty] {
   display: none;
+}
+/* another server's: as wide as the field, however long a description */
+.suggest.quiet {
+  max-width: max(var(--anchor-width, 0px), min(300px, var(--available-width, 300px)));
 }
 .suggest-item .select-text {
   flex: 1;

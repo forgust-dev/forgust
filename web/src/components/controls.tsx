@@ -187,7 +187,8 @@ export function Combobox({
  * A text field that suggests as you type, for one among many (a person, a group): `items` are
  * the server's answer for what is typed, shown as they come. The first is highlighted; Enter or
  * a click puts its `itemValue` in the field, and the next Enter sends the form. A suggestion
- * fills the field, it does not gate it: what is typed stays valid.
+ * fills the field, it does not gate it: what is typed stays valid. Without `empty` (another
+ * server's answer, slow or refused at times), the list is closed while there is nothing in it.
  */
 export function Suggest<T>({
   value,
@@ -209,7 +210,7 @@ export function Suggest<T>({
   render: (item: T) => ReactNode;
   placeholder?: string;
   /** said when nothing matches */
-  empty: string;
+  empty?: string;
   /** the first answer is on its way */
   loading?: boolean;
   /** its name, when no label holds it */
@@ -219,8 +220,12 @@ export function Suggest<T>({
   const { t } = useTranslation();
   const layer = usePositioner();
   const font = useBoxFont<HTMLInputElement>();
+  // an open list hides the rest of the page from assistive tech: never for an empty one
+  const [wanted, setWanted] = useState(false);
+  const open = empty === undefined ? wanted && items.length > 0 : undefined;
   return (
     <BAutocomplete.Root
+      open={open}
       items={items}
       value={value}
       onValueChange={(v) => onChange(v)}
@@ -229,12 +234,15 @@ export function Suggest<T>({
       filter={null}
       autoHighlight
       openOnInputClick
-      onOpenChange={font.onOpenChange}
+      onOpenChange={(opens) => {
+        setWanted(opens);
+        font.onOpenChange(opens);
+      }}
     >
-      <BAutocomplete.Input ref={font.ref} placeholder={placeholder} autoComplete="off" aria-label={label} autoFocus={autoFocus} {...AS_TYPED} />
+      <BAutocomplete.Input ref={font.ref} placeholder={placeholder} autoComplete="off" aria-label={label} autoFocus={autoFocus} onBlur={() => open === false && setWanted(false)} {...AS_TYPED} />
       <BAutocomplete.Portal>
         <BAutocomplete.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
-          <BAutocomplete.Popup className="select-menu suggest" style={font.style}>
+          <BAutocomplete.Popup className={`select-menu suggest${empty === undefined ? " quiet" : ""}`} style={font.style}>
             <BAutocomplete.Empty className="combo-empty">{loading ? t("select.searching") : empty}</BAutocomplete.Empty>
             <BAutocomplete.List>
               {(item: T) => (

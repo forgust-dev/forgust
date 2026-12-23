@@ -71,6 +71,12 @@ impl Kind {
         }
     }
 
+    /// Issues and merge requests share one sequence of numbers (all but GitLab): a new issue here
+    /// then never takes a number a pull request had, which `#N` written there still names.
+    pub fn shares_numbers(self) -> bool {
+        self != Kind::Gitlab
+    }
+
     /// Projects nest in groups and subgroups (GitLab); elsewhere a project is
     /// `owner/repo`.
     pub fn nested(self) -> bool {
@@ -124,6 +130,25 @@ pub struct SourceProject {
     #[serde(default)]
     pub object_format: Option<String>,
 }
+
+/// What a project field holds while one types in it, as a source is asked for projects like it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typed<'a> {
+    /// Nothing yet: those of the token's user, the latest first.
+    Mine,
+    /// `owner/`, then the beginning of a name, or none yet.
+    Under { owner: &'a str, name: &'a str },
+    /// Words of a name.
+    Words(&'a str),
+}
+
+/// Projects of the source for what is typed, and whether it has others.
+pub type Suggested = (Vec<SourceProject>, bool);
+
+/// An owner's projects asked for at once, to narrow as one types.
+pub const SUGGEST_ALL: usize = 100;
+/// Those asked for by name.
+pub const SUGGEST_FEW: usize = 10;
 
 /// Where projects live on the source: a user's own, or a group (GitLab) or
 /// organization's.
@@ -403,6 +428,9 @@ pub trait Source: Send + Sync {
     /// the token can read when it is empty; optionally matching a search.
     async fn list_projects(&self, owner: &str, search: &str) -> Result<Vec<SourceProject>>;
     async fn project(&self, id: &str) -> Result<SourceProject>;
+    /// Projects to suggest for what is typed, the best known first: the first page of one list,
+    /// never waited for (a limit is an error at once).
+    async fn suggest(&self, typed: Typed<'_>) -> Result<Suggested>;
     /// git configuration (as `GIT_CONFIG_*` pairs) that authenticates a fetch.
     fn git_auth(&self) -> Vec<(String, String)>;
     /// Where the source keeps merge request heads (`refs/merge-requests/*/head`).
@@ -451,12 +479,6 @@ pub trait Source: Send + Sync {
     /// How many requests to have in flight at once.
     fn concurrency(&self) -> usize {
         8
-    }
-    /// Issues and merge requests share one sequence of numbers (GitHub): a new
-    /// issue here then never takes a number a pull request had, which `#N`
-    /// written on the source still names.
-    fn shared_numbers(&self) -> bool {
-        false
     }
 }
 

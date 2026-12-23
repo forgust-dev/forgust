@@ -87,7 +87,7 @@
     "project": "Projet",
     "project_hint": "Son chemin, ou son URL (une URL d’une autre forge remplit l’adresse).",
     "people_gitlab": "Un jeton d’administrateur permet à Forgust de lire les e-mails des personnes et de les associer aux comptes de cette instance ; sinon, leurs noms sont conservés sous forme de texte.",
-    "people": "Les personnes sont associées aux comptes de cette instance par l’e-mail qu’elles affichent ; les autres gardent leur nom sous forme de texte.",
+    "people_token": "Avec un jeton, les personnes sont associées aux comptes de cette instance par l’e-mail qu’elles affichent ; les autres gardent leur nom sous forme de texte.",
     "find": "Trouver le projet",
     "connect": "Se connecter",
     "enterprise": "{{version}}+ (Enterprise)"
@@ -168,9 +168,24 @@
     "submit": "Réessayer"
   },
   "people": {
-    "title": "Personnes · comptes trouvés : {{matched}}, noms conservés : {{unmatched}}",
-    "about": "Les auteurs sont associés aux comptes de cette instance par e-mail. Les autres gardent leur nom de {{source}}, avec la mention « importé ».",
-    "no_email": "aucun e-mail partagé"
+    "heading": "Personnes",
+    "matched_one": "{{count, number}} personne a un compte ici, associé par e-mail.",
+    "matched_many": "{{count, number}} de personnes ont un compte ici, associé par e-mail.",
+    "matched_other": "{{count, number}} personnes ont un compte ici, associé par e-mail.",
+    "more_one": "Afficher {{count, number}} autre",
+    "more_many": "Afficher {{count, number}} d’autres",
+    "more_other": "Afficher {{count, number}} autres",
+    "unmatched_one": "Aucun compte trouvé ici pour {{count, number}} personne : ce qu’elle a écrit garde son nom, avec la mention « importé ».",
+    "unmatched_many": "Aucun compte trouvé ici pour {{count, number}} de personnes : ce qu’elles ont écrit garde leur nom, avec la mention « importé ».",
+    "unmatched_other": "Aucun compte trouvé ici pour {{count, number}} personnes : ce qu’elles ont écrit garde leur nom, avec la mention « importé ».",
+    "theirs_one": "Cela lui revient dès qu’elle a un compte ici avec l’e-mail affiché sur {{source}}.",
+    "theirs_many": "Cela leur revient dès qu’elles ont un compte ici avec l’e-mail affiché sur {{source}}.",
+    "theirs_other": "Cela leur revient dès qu’elles ont un compte ici avec l’e-mail affiché sur {{source}}.",
+    "names": "Afficher leurs noms",
+    "hide": "Masquer leurs noms",
+    "and_more_one": "et {{count, number}} autre",
+    "and_more_many": "et {{count, number}} d’autres",
+    "and_more_other": "et {{count, number}} autres"
   },
   "stop": {
     "title": "Arrêter cette importation ?",

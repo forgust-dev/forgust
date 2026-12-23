@@ -3210,12 +3210,42 @@
         }
       }
     },
+    "/api/v1/imports/suggest": {
+      "post": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Projects of the source for what is typed so far (`path`): an owner's once it says `owner/` (100\nat most, to narrow while typing), those of that name after it (10), or by words (10); nothing\ntyped, the token's own. Never waits: a source that refuses, has reached its limit or is slow\nsuggests nothing.",
+        "operationId": "suggest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/imports/{id}": {
       "get": {
         "tags": [
           "imports"
         ],
-        "summary": "One import with its projects and the source users seen so far (its creator or an administrator).",
+        "summary": "One import with its projects and how many people it matched here (its creator or an administrator).",
         "operationId": "show",
         "responses": {
           "200": {
@@ -3303,6 +3333,40 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/imports/{id}/users": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "The source's people an import has seen so far, matched to an account here or not, by username (2000 at most).",
+        "operationId": "users",
+        "parameters": [
+          {
+            "name": "matched",
+            "in": "path",
+            "description": "Those matched to an account here, or the others.",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportUser"
+                  }
                 }
               }
             }
@@ -17708,9 +17772,14 @@
             "type": "object",
             "required": [
               "projects",
+              "people",
               "users"
             ],
             "properties": {
+              "people": {
+                "$ref": "#/components/schemas/ImportPeople",
+                "description": "How many of the source's people were seen so far, and have an account here."
+              },
               "projects": {
                 "type": "array",
                 "items": {
@@ -17722,11 +17791,37 @@
                 "items": {
                   "$ref": "#/components/schemas/ImportUser"
                 },
-                "description": "Source users seen so far and who they are here."
+                "description": "The first 20 matched to an account here, by username (`/imports/{id}/users` has the others)."
               }
             }
           }
         ]
+      },
+      "ImportPeople": {
+        "type": "object",
+        "description": "How many of the source's people an import has seen so far.",
+        "required": [
+          "matched",
+          "unmatched",
+          "unmatched_with_email"
+        ],
+        "properties": {
+          "matched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Matched to an account here, by their email."
+          },
+          "unmatched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With no account here: what they wrote keeps their name."
+          },
+          "unmatched_with_email": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `unmatched` whose email the source shows: what they wrote becomes theirs once an\naccount here confirms it."
+          }
+        }
       },
       "ImportProject": {
         "type": "object",
@@ -27922,6 +28017,45 @@
           "uploads_count": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SuggestedProject": {
+        "type": "object",
+        "required": [
+          "full_path",
+          "description",
+          "visibility"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "full_path": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "private / internal / public"
+          }
+        }
+      },
+      "Suggestions": {
+        "type": "object",
+        "required": [
+          "projects",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean",
+            "description": "The source has others: asking with more of the name finds them."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedProject"
+            }
           }
         }
       },
