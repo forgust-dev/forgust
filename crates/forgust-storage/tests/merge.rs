@@ -67,6 +67,38 @@ async fn merge_tree_clean_and_conflicting() {
     }
 }
 
+/// Every entry of a directory gets the commit `git log -1` says, whatever its
+/// name; a few asked by name too.
+#[tokio::test]
+async fn last_commits_are_those_of_git_log() {
+    use std::time::Duration;
+    for format in FORMATS {
+        let (_r, w, st) = setup(format).await;
+        let w = w.path();
+        std::fs::create_dir_all(w.join("a dir/deeper")).unwrap();
+        for (i, f) in ["a dir/é \"x\".txt", "a dir/:(top)*", "a dir/deeper/one", "a dir/tab\there", "top"].iter().enumerate() {
+            std::fs::write(w.join(f), "x").unwrap();
+            git(w, &["add", "."]);
+            git(w, &["commit", "-q", "-m", &format!("file {i}")]);
+        }
+        git(w, &["push", "-q", st.repo_path(1).to_str().unwrap(), "main"]);
+        let head = st.resolve(1, "main").await.unwrap().unwrap();
+        for dir in ["", "a dir", "a dir/deeper"] {
+            let (found, complete) = st.last_commits(1, &head, dir, &[], Duration::from_secs(30)).await.unwrap();
+            assert!(complete);
+            for e in st.tree(1, &head, dir).await.unwrap() {
+                let log = git(w, &["--literal-pathspecs", "log", "-1", "--format=%H", "main", "--", &e.path]);
+                assert_eq!(found.get(&e.path).map(|c| &c.id), Some(&log), "{}", e.path);
+            }
+        }
+        let only = ["a dir/:(top)*".to_string(), "a dir/deeper".to_string(), "a dir/tab\there".to_string()];
+        let (found, complete) = st.last_commits(1, &head, "a dir", &only, Duration::from_secs(30)).await.unwrap();
+        assert!(complete);
+        assert_eq!(only.each_ref().map(|p| found[p].subject.as_str()), ["file 1", "file 2", "file 3"]);
+        assert_eq!(found.len(), 3);
+    }
+}
+
 /// A pushed `.gitattributes` never sets the size of the conflict markers, even
 /// where the repository's attributes are read from its HEAD, in a repository
 /// made before Forgust saw to it; an administrator's own lines stay.
