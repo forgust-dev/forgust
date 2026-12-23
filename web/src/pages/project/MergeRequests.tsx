@@ -1319,6 +1319,7 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
   const start = root.start_new_line ?? root.start_old_line;
   const end = root.start_new_line != null ? root.new_line : root.old_line;
   const span = start != null && end != null && start !== end ? `${start}–${end}` : null;
+  const last = replies.at(-1) ?? root;
   return (
     <div id={`note_${root.id}`} className={`thread ${boxed ? "boxed" : "plain"} ${root.resolved_at ? "resolved" : ""} ${root.review ? "review" : ""} ${root.internal ? "internal" : ""}`}>
       {root.review === "requested_changes" && (
@@ -1365,27 +1366,29 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                 {n.internal && (n.id === root.id ? !boxed : !root.internal) && <InternalMark />}
                 <ImportedMark x={n} />
                 {/* as on an issue: its author edits it; they, or a Maintainer, delete it */}
-                {user?.id === n.author_id && editing !== n.id && (
-                  <button className="link-btn small" onClick={() => (setDraft(n.body), edit.setError(null), setEditing(n.id))}>
-                    {t("common:actions.edit")}
-                  </button>
-                )}
-                {(user?.id === n.author_id || ctx.p.can_admin) && (
-                  <button
-                    className="link-btn small danger"
-                    aria-label={t("thread.delete")}
-                    onClick={async () => {
-                      // the first one goes with its replies
-                      const more = n.id === root.id ? replies.length : 0;
-                      const body = more ? t("thread.delete_replies", { count: more }) : undefined;
-                      if (!(await confirm({ title: t("thread.delete_title"), body, action: t("thread.delete"), danger: true }))) return;
-                      await api.del(`${path}/notes/${n.id}`).catch(setError);
-                      refresh();
-                    }}
-                  >
-                    {t("common:actions.delete")}
-                  </button>
-                )}
+                <span className="note-acts">
+                  {user?.id === n.author_id && editing !== n.id && (
+                    <button className="link-btn small" onClick={() => (setDraft(n.body), edit.setError(null), setEditing(n.id))}>
+                      {t("common:actions.edit")}
+                    </button>
+                  )}
+                  {(user?.id === n.author_id || ctx.p.can_admin) && (
+                    <button
+                      className="link-btn small danger"
+                      aria-label={t("thread.delete")}
+                      onClick={async () => {
+                        // the first one goes with its replies
+                        const more = n.id === root.id ? replies.length : 0;
+                        const body = more ? t("thread.delete_replies", { count: more }) : undefined;
+                        if (!(await confirm({ title: t("thread.delete_title"), body, action: t("thread.delete"), danger: true }))) return;
+                        await api.del(`${path}/notes/${n.id}`).catch(setError);
+                        refresh();
+                      }}
+                    >
+                      {t("common:actions.delete")}
+                    </button>
+                  )}
+                </span>
               </div>
               {editing === n.id ? (
                 <form
@@ -1410,7 +1413,6 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
               ) : (
                 <Markdown className="markdown" html={n.body_html} />
               )}
-              <ReactionBar base={path} noteId={n.id} />
               {n.author_bot && <AiDescriptionApply ctx={ctx} m={m} noteId={n.id} />}
               {hasSuggestion(n.body) &&
                 (n.suggestion_applied_sha ? (
@@ -1444,11 +1446,19 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                     </button>
                   )
                 ))}
+              <div className="note-foot">
+                <ReactionBar base={path} noteId={n.id} />
+                {n === last && !open && (
+                  <button className="link-btn small" onClick={() => setOpen(true)}>
+                    {t("thread.reply")}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         ))}
         <ErrorBox error={error} />
-        {open ? (
+        {open && (
           <form className="stack" style={{ gap: 6 }} onSubmit={answer}>
             <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={reply} onChange={setReply} placeholder={root.internal ? t("thread.reply_internal") : t("thread.reply_placeholder")} label={t("thread.reply_label")} commands="merge_request" />
             <div className="row">
@@ -1460,12 +1470,6 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
               </button>
             </div>
           </form>
-        ) : (
-          <div>
-            <button className="link-btn small" onClick={() => setOpen(true)}>
-              {t("thread.reply")}
-            </button>
-          </div>
         )}
       </div>
     </div>
@@ -1763,52 +1767,70 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
     };
   }, [smart, from, version, latest, ctx.web, m.iid]);
 
+  // one version has nothing to be compared with
+  const compare = m.versions.length > 1 && (
+    <span className="diff-compare">
+      <span className="hide-narrow">{t("versions.compare")}</span>
+      <Select
+        style={{ width: "auto" }}
+        value={String(from)}
+        onChange={(v) => setFrom(v === "" ? "" : Number(v))}
+        label={t("versions.base")}
+        options={[
+          { value: "", label: t("versions.target", { target: m.target_branch }) },
+          ...m.versions.filter((v) => v.version < version).map((v) => ({ value: String(v.version), label: t("versions.n", { n: v.version }) })),
+        ]}
+      />
+      <span>{t("versions.and")}</span>
+      <Select
+        style={{ width: "auto" }}
+        value={String(version)}
+        onChange={(v) => setVersion(Number(v))}
+        label={t("versions.version")}
+        options={m.versions.map((v) => ({ value: String(v.version), label: t(v.version === latest ? "versions.latest" : "versions.n", { n: v.version }) }))}
+      />
+    </span>
+  );
+  const legend = coverage && cov.data?.pipeline_iid != null && (
+    <span className="cov-legend muted">
+      <span className="dot ic-ok" aria-hidden="true" />
+      {t("versions.covered")}
+      <span className="dot ic-danger" aria-hidden="true" />
+      {t("versions.not_covered")}
+      <span className="faint">·</span>
+      <Link to={`${ctx.web}/-/pipelines/${cov.data.pipeline_iid}`}>{t("versions.pipeline", { iid: cov.data.pipeline_iid })}</Link>
+    </span>
+  );
   return (
-    <div className="stack">
-      <div className="row wrap small">
-        <span>{t("versions.compare")}</span>
-        <Select
-          style={{ width: "auto" }}
-          value={String(from)}
-          onChange={(v) => setFrom(v === "" ? "" : Number(v))}
-          label={t("versions.base")}
-          options={[
-            { value: "", label: t("versions.target", { target: m.target_branch }) },
-            ...m.versions.filter((v) => v.version < version).map((v) => ({ value: String(v.version), label: t("versions.n", { n: v.version }) })),
-          ]}
-        />
-        <span>{t("versions.and")}</span>
-        <Select
-          style={{ width: "auto" }}
-          value={String(version)}
-          onChange={(v) => setVersion(Number(v))}
-          label={t("versions.version")}
-          options={m.versions.map((v) => ({ value: String(v.version), label: t(v.version === latest ? "versions.latest" : "versions.n", { n: v.version }) }))}
-        />
-        {from !== "" && <span className="muted">{t("versions.no_comments")}</span>}
-        {coverage && cov.data?.pipeline_iid != null && (
-          <span className="cov-legend muted">
-            <span className="dot ic-ok" aria-hidden="true" />
-            {t("versions.covered")}
-            <span className="dot ic-danger" aria-hidden="true" />
-            {t("versions.not_covered")}
-            <span className="faint">·</span>
-            <Link to={`${ctx.web}/-/pipelines/${cov.data.pipeline_iid}`}>{t("versions.pipeline", { iid: cov.data.pipeline_iid })}</Link>
-          </span>
-        )}
-      </div>
-      {outdated.length > 0 && (
-        <details className="card card-body">
-          <summary>{t("versions.outdated", { count: outdated.length })}</summary>
-          <div className="stack" style={{ marginTop: 10 }}>
-            {outdated.map((n) => (
-              <Thread key={n.id} ctx={ctx} m={m} root={n} replies={replies.get(n.id) ?? []} boxed />
-            ))}
-          </div>
-        </details>
-      )}
-      <PagedDiff web={ctx.web} url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`} review={review} coverage={coverage} says={says} hold={waiting} />
-    </div>
+    <PagedDiff
+      web={ctx.web}
+      url={(offset) => `${path}/diff${qs({ version, from_version: from === "" ? undefined : from, offset })}`}
+      review={review}
+      coverage={coverage}
+      says={says}
+      hold={waiting}
+      tools={
+        (compare || legend) && (
+          <>
+            {compare}
+            {from !== "" && <span className="muted">{t("versions.no_comments")}</span>}
+            {legend}
+          </>
+        )
+      }
+      lead={
+        outdated.length > 0 && (
+          <details className="card card-body">
+            <summary>{t("versions.outdated", { count: outdated.length })}</summary>
+            <div className="stack" style={{ marginTop: 10 }}>
+              {outdated.map((n) => (
+                <Thread key={n.id} ctx={ctx} m={m} root={n} replies={replies.get(n.id) ?? []} boxed />
+              ))}
+            </div>
+          </details>
+        )
+      }
+    />
   );
 }
 

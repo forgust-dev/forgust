@@ -1796,7 +1796,6 @@ ul.mcp-calls {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
 }
 .cov-legend .dot.ic-danger {
   margin-left: 6px;
@@ -1906,9 +1905,18 @@ ul.mcp-calls {
 }
 .note-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 0 8px;
   font-size: 13px;
+}
+/* Edit and Delete: together, under the name where it leaves them no room */
+.note-acts {
+  display: inline-flex;
+  gap: 8px;
+}
+.note-acts:empty {
+  display: none;
 }
 .note {
   display: flex;
@@ -4584,8 +4592,42 @@ details[open] > summary:not(.markdown *)::before {
 
 /* ---- diffs: toolbar, file tree, split view, sticky header */
 
+/* a diff's one line of tools: what it holds, which version it is, how it is read. Where they have no
+   room side by side the versions go under */
 .diff-toolbar {
-  position: relative;
+  container: diff-toolbar / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.diff-facts,
+.diff-tools,
+.diff-reading,
+.diff-compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.diff-tools {
+  flex: 1;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.diff-reading {
+  margin-left: auto;
+}
+@container diff-toolbar (max-width: 1080px) {
+  .diff-tools {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+/* another version on its way: the one there steps back, unless it is quick to come */
+.diff-layout[aria-busy="true"] {
+  opacity: 0.55;
+  transition: opacity 150ms var(--ease-out) 250ms;
 }
 .diff-layout.with-tree {
   display: grid;
@@ -12043,6 +12085,20 @@ span.ide-deleted {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
+}
+/* a comment's last line: its reactions, then Reply under a thread's last one */
+.note-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 6px;
+}
+.note-foot:empty {
+  display: none;
+}
+.note-foot > .reactions {
+  margin-top: 0;
 }
 .reaction {
   display: inline-flex;

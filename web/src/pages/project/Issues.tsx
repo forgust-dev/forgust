@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { useAhead, useQuery, useQueryClient, keepPreviousData } from "../../api/query";
@@ -543,6 +543,7 @@ function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(false);
   const { busy, error, send } = useSend();
+  const last = replies.at(-1) ?? root;
   const answer = (e: FormEvent) => {
     e.preventDefault();
     void send(
@@ -557,36 +558,36 @@ function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S
     <div id={`note_${root.id}`} className={`thread plain ${root.internal ? "internal" : ""}`}>
       <div className="thread-notes">
         {[root, ...replies].map((n) => (
-          <IssueComment key={n.id} ctx={ctx} i={i} n={n} root={root} replies={n.id === root.id ? replies.length : 0} refresh={refresh} toast={toast} />
-        ))}
-        <ErrorBox error={error} />
-        {user &&
-          (open ? (
-            <form className="stack" style={{ gap: 6 }} onSubmit={answer}>
-              <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={reply} onChange={setReply} placeholder={t(root.internal ? "comment.reply_internal" : "comment.reply_placeholder")} label={t("comment.reply_label")} commands="issue" />
-              <div className="row">
-                <button className="btn primary small" aria-busy={busy} disabled={busy || !reply.trim()}>
-                  {t("comment.reply")}
-                </button>
-                <button type="button" className="btn small" onClick={() => setOpen(false)}>
-                  {t("common:actions.cancel")}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <div>
+          <IssueComment key={n.id} ctx={ctx} i={i} n={n} root={root} replies={n.id === root.id ? replies.length : 0} refresh={refresh} toast={toast}>
+            {user && !open && n === last && (
               <button className="link-btn small" onClick={() => setOpen(true)}>
                 {t("comment.reply")}
               </button>
+            )}
+          </IssueComment>
+        ))}
+        <ErrorBox error={error} />
+        {open && (
+          <form className="stack" style={{ gap: 6 }} onSubmit={answer}>
+            <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={reply} onChange={setReply} placeholder={t(root.internal ? "comment.reply_internal" : "comment.reply_placeholder")} label={t("comment.reply_label")} commands="issue" />
+            <div className="row">
+              <button className="btn primary small" aria-busy={busy} disabled={busy || !reply.trim()}>
+                {t("comment.reply")}
+              </button>
+              <button type="button" className="btn small" onClick={() => setOpen(false)}>
+                {t("common:actions.cancel")}
+              </button>
             </div>
-          ))}
+          </form>
+        )}
       </div>
     </div>
   );
 }
 
-/** One comment of a thread: its author edits it; they, or a Maintainer, delete it (the first one with its replies). */
-function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; root: S["IssueNoteDto"]; replies: number; refresh: () => Promise<unknown>; toast: ReturnType<typeof useToast> }) {
+/** One comment of a thread: its author edits it; they, or a Maintainer, delete it (the first one with
+ *  its replies). `children`: what ends its reactions' line (Reply, under the last). */
+function IssueComment({ ctx, i, n, root, replies, refresh, toast, children }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; root: S["IssueNoteDto"]; replies: number; refresh: () => Promise<unknown>; toast: ReturnType<typeof useToast>; children?: ReactNode }) {
   const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const confirm = useConfirm();
@@ -608,25 +609,27 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; 
           {/* replies to an internal thread are internal too: its tint says so */}
           {n.internal && (n.id === root.id || !root.internal) && <InternalMark />}
           <ImportedMark x={n} />
-          {own && !editing && (
-            <button className="link-btn small" onClick={() => setEditing(true)}>
-              {t("common:actions.edit")}
-            </button>
-          )}
-          {(own || ctx.p.can_admin) && (
-            <button
-              className="link-btn small danger"
-              aria-label={t("comment.delete")}
-              onClick={async () => {
-                const body = replies ? t("comment.delete_replies", { count: replies }) : undefined;
-                if (!(await confirm({ title: t("comment.delete_title"), body, action: t("comment.delete"), danger: true }))) return;
-                await api.del(path).catch(toast.error);
-                refresh();
-              }}
-            >
-              {t("common:actions.delete")}
-            </button>
-          )}
+          <span className="note-acts">
+            {own && !editing && (
+              <button className="link-btn small" onClick={() => setEditing(true)}>
+                {t("common:actions.edit")}
+              </button>
+            )}
+            {(own || ctx.p.can_admin) && (
+              <button
+                className="link-btn small danger"
+                aria-label={t("comment.delete")}
+                onClick={async () => {
+                  const body = replies ? t("comment.delete_replies", { count: replies }) : undefined;
+                  if (!(await confirm({ title: t("comment.delete_title"), body, action: t("comment.delete"), danger: true }))) return;
+                  await api.del(path).catch(toast.error);
+                  refresh();
+                }}
+              >
+                {t("common:actions.delete")}
+              </button>
+            )}
+          </span>
         </div>
         {editing ? (
           <form
@@ -651,7 +654,10 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; 
         ) : (
           <>
             <Markdown className="markdown" html={n.body_html} />
-            <ReactionBar base={`/projects/${ctx.p.id}/issues/${i.iid}`} noteId={n.id} />
+            <div className="note-foot">
+              <ReactionBar base={`/projects/${ctx.p.id}/issues/${i.iid}`} noteId={n.id} />
+              {children}
+            </div>
           </>
         )}
       </div>

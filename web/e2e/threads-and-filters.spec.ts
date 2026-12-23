@@ -9,6 +9,12 @@ test("an issue's comment takes replies, and its activity shows its comments or i
     await page.goto(`${web}/-/issues/${issue.iid}`);
     const thread = () => page.locator(".thread", { hasText: "It crashes on start" });
 
+    // a comment ends with one line: its reactions, then Reply
+    const middle = async (name: string) => {
+      const box = (await thread().getByRole("button", { name, exact: true }).boundingBox())!;
+      return box.y + box.height / 2;
+    };
+    expect(Math.abs((await middle("Reply")) - (await middle("Add a reaction")))).toBeLessThan(3);
     // Reply opens a box under the comment; the reply stays in its thread
     await thread().getByRole("button", { name: "Reply", exact: true }).click();
     await thread().getByRole("textbox", { name: "Reply" }).fill("On which version?");
