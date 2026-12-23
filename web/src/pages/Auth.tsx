@@ -32,8 +32,9 @@ function useEnter() {
 /** The frame of the pages that let someone in: the mark, a title and the form
  *  on a card, over paper that glows like a forge. Signed in (a confirmation
  *  link), it is the plain card. `tab`: the page's name in the browser's tab, when its
- *  title already says "Forgust". */
-function AuthLayout({ title, tab, lede, children }: { title: string; tab?: string; lede?: ReactNode; children: ReactNode }) {
+ *  title already says "Forgust". `long`: a form longer than the others, which takes less
+ *  room in a low window to show whole. */
+function AuthLayout({ title, tab, lede, long, children }: { title: string; tab?: string; lede?: ReactNode; long?: boolean; children: ReactNode }) {
   const { user } = useSession();
   const version = useSetup().data?.version;
   usePageTitle(tab ?? title);
@@ -47,7 +48,7 @@ function AuthLayout({ title, tab, lede, children }: { title: string; tab?: strin
     );
   }
   return (
-    <div className="auth">
+    <div className={`auth${long ? " long" : ""}`}>
       <div className="auth-glow" aria-hidden="true" />
       <div className="auth-top">
         <LanguageButton />
@@ -349,7 +350,7 @@ export function SignUp() {
     }
   };
   return (
-    <AuthLayout title={t("sign_up.title")} tab={t("sign_up.tab")}>
+    <AuthLayout title={t("sign_up.title")} tab={t("sign_up.tab")} long={setup.data?.signup !== false}>
       {setup.data && !setup.data.signup ? (
         <div className="stack">
           <p>{t("sign_up.closed")}</p>
@@ -415,7 +416,7 @@ export function Setup() {
   };
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
   return (
-    <AuthLayout title={t("setup.title")} lede={t("setup.lede")}>
+    <AuthLayout title={t("setup.title")} lede={t("setup.lede")} long>
       <form className="stack auth-stack" onSubmit={submit}>
         <ErrorBox error={error} />
         <Field label={t("setup.token")} hint={t("setup.token_hint")}>

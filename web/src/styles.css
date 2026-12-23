@@ -10281,33 +10281,25 @@ a.item.group-row:hover .row-title {
   }
 }
 .auth-top {
-  position: absolute;
-  top: 20px;
-  right: 24px;
   display: flex;
+  justify-content: flex-end;
+  padding: 20px 24px 0;
 }
-/* as tall on each of these pages as signing up, the longest, needs: their cards start at one height
-   and grow downwards */
 .auth-center {
-  --tall: 760px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
+  gap: 28px;
   width: 100%;
   max-width: 400px;
-  min-height: min(var(--tall), 100svh);
   margin: auto;
-  padding: 24px 16px;
+  padding: 24px 16px 48px;
   box-sizing: border-box;
 }
-/* a title longer than the card stays on one line where the window lets it */
 .auth-head {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: max-content;
-  max-width: calc(100vw - 32px);
   text-align: center;
 }
 .auth-tile {
@@ -10327,7 +10319,6 @@ a.item.group-row:hover .row-title {
   letter-spacing: -0.035em;
 }
 .auth-lede {
-  max-width: 368px;
   margin: 6px 0 0;
   color: var(--text-muted);
 }
@@ -10419,89 +10410,56 @@ a.item.group-row:hover .row-title {
 }
 @media (max-width: 500px) {
   .auth-top {
-    top: 14px;
-    right: 16px;
+    padding: 14px 16px 0;
+  }
+  .auth-center {
+    margin-top: 4vh;
   }
   .auth-card {
     padding: 24px 20px;
   }
 }
-/* the site's address in the window's corner, where it stays from a page to the next; with no room
-   beside the card, under it */
-@media (min-width: 1000px) {
-  .auth-foot {
+/* signing up, a longer form: in a low window (a laptop's, a phone's) it has less around its card, then in
+   it, to show whole without scrolling */
+@media (max-height: 860px) {
+  .auth.long .auth-top {
     position: absolute;
-    bottom: 20px;
-    left: 24px;
-    max-width: calc(50% - 224px);
-    overflow-wrap: anywhere;
+    right: 0;
+  }
+  .auth.long .auth-center {
+    margin-block: auto;
+    padding-bottom: 24px;
+  }
+  .auth.long .auth-foot {
+    display: none;
   }
 }
-/* a low window, a laptop's or a phone's: less around the card, then in it, so that signing up fits
-   without scrolling */
-@media (max-height: 760px) {
-  .auth-center {
-    --tall: 700px;
+@media (max-height: 740px) {
+  .auth.long .auth-center {
     gap: 18px;
-    padding-block: 16px;
+    padding-block: 12px;
   }
-  .auth-tile {
+  .auth.long .auth-tile {
     width: 52px;
     height: 52px;
     margin-bottom: 10px;
     border-radius: 14px;
   }
-  .auth-tile .logo {
+  .auth.long .auth-tile .logo {
     width: 32px;
     height: 32px;
   }
-  .auth-head h1 {
+  .auth.long .auth-head h1 {
     font-size: 28px;
   }
-}
-@media (max-height: 700px) {
-  .auth-center {
-    --tall: 640px;
-    padding-block: 12px;
-  }
-  .auth-card {
+  .auth.long .auth-card {
     padding-block: 24px;
   }
-  .auth-card > .stack {
+  .auth.long .auth-card > .stack {
     gap: 12px;
   }
-  .auth-switch {
+  .auth.long .auth-switch {
     margin-top: 14px;
-  }
-}
-@media (max-height: 700px) and (max-width: 999px) {
-  .auth-foot {
-    display: none;
-  }
-}
-/* the logo beside the title (not on a phone, where the two buttons of the corner are) */
-@media (max-height: 640px) and (min-width: 701px) {
-  .auth-center {
-    --tall: 590px;
-  }
-  .auth-head {
-    display: grid;
-    grid-template-columns: auto auto;
-    place-items: center;
-    column-gap: 12px;
-  }
-  .auth-tile {
-    width: 40px;
-    height: 40px;
-    margin: 0;
-    border-radius: 11px;
-  }
-  .auth-tile .logo {
-    width: 26px;
-    height: 26px;
-  }
-  .auth-lede {
-    grid-column: 1 / -1;
   }
 }
 .list-head + .tabs {

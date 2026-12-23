@@ -430,13 +430,8 @@ test("forgot password, reset and email links", async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const page = await ctx.newPage();
   await page.goto("/login");
-  // one height for the card of each of these pages: nothing jumps from one to the other
-  const card = async () => (await page.locator(".auth-card").boundingBox())!.y;
-  const top = await card();
   await page.getByLabel("Username or email").fill("root");
   await page.getByRole("link", { name: "Forgot password?" }).click();
-  await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
-  expect(await card()).toBe(top);
   // a server without email (email.smtp_url) promises no link: it says whom to ask
   const { email_enabled } = await (await page.request.get("/api/v1/setup")).json();
   if (email_enabled) {

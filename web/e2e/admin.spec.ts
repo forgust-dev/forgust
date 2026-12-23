@@ -204,13 +204,17 @@ test("admin: open sign-up makes an account from the sign-in page", async ({ page
   await admin("put", "/admin/settings", { ...(await admin("get", "/admin/settings")), signup_enabled: true });
   try {
     await guest.goto("/login");
-    const card = async () => (await guest.locator(".auth-card").boundingBox())!.y;
+    // each page is centered in the window by itself (a phone's starts near the top)
+    const centered = async () => {
+      const [above, below] = await guest.locator(".auth-center").evaluate((e) => [getComputedStyle(e).marginTop, getComputedStyle(e).marginBottom]);
+      if (!isMobile(guest)) expect(above).toBe(below);
+    };
     await expect(guest.getByRole("link", { name: "Create an account" })).toBeVisible();
-    const top = await card();
+    await centered();
     await guest.getByRole("link", { name: "Create an account" }).click();
     await expect(guest.getByRole("heading", { name: "Create your account" })).toBeVisible();
-    // a longer card, at the height of the one before, and whole without scrolling in a laptop's window or a phone's
-    expect(await card()).toBe(top);
+    await centered();
+    // the longer form shows whole, without scrolling, in a laptop's window or a phone's
     const size = guest.viewportSize()!;
     for (const height of [780, 730, 660]) {
       await guest.setViewportSize({ width: size.width, height });

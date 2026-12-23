@@ -157,7 +157,7 @@ paths:
 - Ctrl+K only grows while it is open: less found leaves room, and its foot stays where it is
 - Bringing a part of the page into view is `glideTo` (`shell/scroll.ts`), at once for whoever asked for less motion
 - A page opens at its top, however far down the one before was read (`PageTop`, `shell/scroll.ts`, once for all pages: none scrolls to its top by itself); a page's tabs with addresses of their own keep their place (`TABBED` there), as do the files beside their tree and a job beside its pipeline's others (`OWN_PLACE`); Back and an #anchor bring theirs
-- Signing in and out are one change each: the form stays as it is until the page it opens is there (`useEnter`, `pages/Auth.tsx`), and the sign-in card comes whole (`prefetchSignIn`, `prefetch.ts`); signing in, signing up and a forgotten password have their card at one height, which grows downwards (`.auth-center`, as tall as signing up, the longest, needs: its `--tall`), and signing up shows whole, without scrolling, in a laptop's window and a phone's (a low one has less around the card, then in it); the site's address stays in the window's corner, where there is room beside the card
+- Signing in and out are one change each: the form stays as it is until the page it opens is there (`useEnter`, `pages/Auth.tsx`), and the sign-in card comes whole (`prefetchSignIn`, `prefetch.ts`); each signed-out page is centered in the window by itself, however tall its card (`.auth-center`; on a phone, it starts near the top), and signing up, a longer form (`long`), takes less room in a low window, to show whole without scrolling
 - A picture that was seen once comes with the page (`Photo`, `components/ui.tsx`), not after its letter
 
 # Widths
