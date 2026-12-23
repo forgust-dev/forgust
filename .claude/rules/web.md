@@ -32,6 +32,7 @@ paths:
 - Progress takes the tone of what it counts (green done, blue running)
 - Never a hex color in a component (except data with its own colors: labels, code highlighting, the Smart View's kinds and logos); text on a filled tone uses `--on-tone` (or `--accent-text` on orange), never `#fff`; a QR code (`.qr`) is black on white in both themes: phones read nothing else as well
 - README alerts keep GitHub's colors; a job log keeps its terminal palette (its base green and red are the site's)
+- The colors of code are the server's (`render.rs`, `/api/v1/highlight.css`), one for a file, a diff and a block in a text, light and dark, and the web editor's are the same (`.tok-*`): never under 4.5 to 1 on what is behind them, a diff's added and removed lines too; one of a theme's too close to it is darkened, or lightened in dark, as little as it takes, its hue kept
 - A dot standing for a state or a series (a stage, a legend) is round, 8 px: `.dot`, `--dot`
 - On `--bg-side` (sidebar, top bar, job list) a hover uses `--side-hover`; a hovered row on a card uses `--row-hover`
 - `Loader2` always has `className="spin"`

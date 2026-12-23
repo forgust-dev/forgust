@@ -11563,7 +11563,6 @@ a.item.import-row:hover {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* the editor's syntax colors are those of the highlighted files (InspiredGitHub, base16-ocean.dark) */
 /* what differs from the original, when the editor compares: the theme's own colors, in both schemes */
 .code-editor .cm-editor.cm-merge-b .cm-content :is(.cm-changedLine, .cm-inlineChangedLine) {
   background: color-mix(in srgb, var(--ok) 12%, transparent);
@@ -11583,8 +11582,10 @@ a.item.import-row:hover {
 .code-editor .cm-editor .cm-gutters .cm-deletedLineGutter {
   background: var(--danger);
 }
+/* the editor's syntax colors are those of the highlighted files, as `/api/v1/highlight.css` has them on a page
+   (InspiredGitHub and base16-ocean.dark, dark or light enough to be read: `render.rs`, whose test compares) */
 .code-editor .tok-comment {
-  color: light-dark(#969896, #65737e);
+  color: light-dark(#6f706f, #77848d);
 }
 .code-editor .tok-keyword {
   color: light-dark(#a71d5d, #b48ead);
@@ -11593,22 +11594,22 @@ a.item.import-row:hover {
   color: light-dark(#183691, #a3be8c);
 }
 .code-editor .tok-constant {
-  color: light-dark(#0086b3, #d08770);
+  color: light-dark(#007ba5, #d08770);
 }
 .code-editor .tok-function {
   color: light-dark(#795da3, #8fa1b3);
 }
 .code-editor .tok-type {
-  color: light-dark(#0086b3, #ebcb8b);
+  color: light-dark(#007ba5, #ebcb8b);
 }
 .code-editor .tok-tag {
-  color: light-dark(#63a35c, #bf616a);
+  color: light-dark(#4b7c46, #c26770);
 }
 .code-editor .tok-attribute {
   color: light-dark(#795da3, #d08770);
 }
 .code-editor .tok-escape {
-  color: light-dark(#0086b3, #96b5b4);
+  color: light-dark(#007ba5, #96b5b4);
 }
 .code-editor .tok-strong {
   font-weight: 600;
