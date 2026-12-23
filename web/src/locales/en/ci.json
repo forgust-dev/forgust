@@ -564,6 +564,7 @@
     "queued": "Queued",
     "finished": "Finished",
     "attempt": "Attempt",
+    "attempt_n": "Attempt {{n}}",
     "stops": "Stops",
     "deploys_to": "Deploys to",
     "newer": "A newer attempt exists",
@@ -578,6 +579,7 @@
     "kept_until": "kept until {{date}}"
   },
   "log": {
+    "line": "Line {{n}}",
     "timestamps": "Timestamps",
     "wrap": "Wrap",
     "wrap_hint": "Wrap long lines",

@@ -7984,6 +7984,16 @@ button.time-part:hover {
   font-size: 17px;
   font-weight: 600;
 }
+.attempts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+@media (pointer: coarse) {
+  .attempts > a {
+    min-width: 32px;
+  }
+}
 /* its state in words after its name: why it failed, in its tone; on a second line where it has no room */
 .job-name {
   display: flex;
@@ -8136,6 +8146,7 @@ button.time-part:hover {
   scroll-margin-top: calc(var(--topbar-h) + 8px);
   background: var(--bg-hover);
   font-weight: 600;
+  cursor: pointer;
 }
 /* placed one by one (a long log): nothing between them but their heights */
 .log-header[data-index] {
@@ -8152,6 +8163,16 @@ button.time-part:hover {
   text-align: right;
   color: var(--text-faint);
   user-select: none;
+}
+.log-n:hover {
+  color: var(--text);
+}
+/* the line its address names: the row's tint, and its number in the tone of what is chosen */
+.log-line.chosen {
+  background: var(--accent-soft);
+}
+.log-line.chosen .log-n {
+  color: var(--accent);
 }
 .log-time {
   flex: none;
