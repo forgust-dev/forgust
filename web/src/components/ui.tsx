@@ -7,7 +7,7 @@ import { useConfirm, type Ask } from "../shell/dialog";
 import { usePageTitle } from "../shell/title";
 import { useAvatarVersions } from "../prefetch";
 import i18next from "i18next";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 /** How long a wait goes unmarked: a page that comes sooner never shows a loader. */
 export const SPINNER_DELAY = 400;
@@ -406,14 +406,15 @@ export function Commands({ text }: { text: string }) {
  *  refused), in one cell: the button keeps its width, nothing beside it moves, and one fades into
  *  the other (`.copy-swap`, as `CopyIcon`). */
 export function CopyLabel({ copied }: { copied: Copied }) {
+  const { t } = useTranslation();
   return (
     <span className="copy-swap copy-label" data-copied={copied ?? undefined}>
-      <span className="copy-idle">Copy</span>
+      <span className="copy-idle">{t("copy.copy")}</span>
       <span className="copy-done">
-        <Check size={13} aria-hidden /> Copied
+        <Check size={13} aria-hidden /> {t("copy.copied")}
       </span>
       <span className="copy-fail">
-        <X size={13} aria-hidden /> Failed<span className="visually-hidden"> to copy</span>
+        <X size={13} aria-hidden /> <Trans t={t} i18nKey="copy.failed" components={{ more: <span className="visually-hidden" /> }} />
       </span>
     </span>
   );
@@ -722,37 +723,41 @@ export function noteAuthor(x: Authored) {
 
 /** Marks content whose author has no account here (it came from an import). */
 export function ImportedMark({ x }: { x: Authored }) {
+  const { t } = useTranslation();
   return !x.author_username && x.imported_author ? (
-    <span className="pill" title="Imported: this person has no account here">
-      imported
+    <span className="pill" title={t("marks.imported_hint")}>
+      {t("marks.imported")}
     </span>
   ) : null;
 }
 
 /** A confidential issue: seen only by Reporters and up, its author and its assignees. */
 export function ConfidentialMark() {
+  const { t } = useTranslation();
   return (
-    <span className="pill confidential-mark" title="Confidential: only Reporters and up, the author and assignees can see it">
-      <Lock size={11} aria-hidden /> Confidential
+    <span className="pill confidential-mark" title={t("marks.confidential_hint")}>
+      <Lock size={11} aria-hidden /> {t("marks.confidential")}
     </span>
   );
 }
 
 /** An internal comment: seen only by the project's Reporters and up. */
 export function InternalMark() {
+  const { t } = useTranslation();
   return (
-    <span className="pill internal-mark" title="Internal: only Reporters and up can see this comment">
-      <EyeOff size={11} aria-hidden /> Internal
+    <span className="pill internal-mark" title={t("marks.internal_hint")}>
+      <EyeOff size={11} aria-hidden /> {t("marks.internal")}
     </span>
   );
 }
 
 /** The "Internal comment" checkbox of a comment form; render it only when the viewer may comment internally. */
 export function InternalToggle({ checked, onChange, grow }: { checked: boolean; onChange: (checked: boolean) => void; grow?: boolean }) {
+  const { t } = useTranslation();
   return (
-    <label className={grow ? "check grow small" : "check small"} title="Only Reporters and up see it">
+    <label className={grow ? "check grow small" : "check small"} title={t("marks.internal_comment_hint")}>
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      Internal comment
+      {t("marks.internal_comment")}
     </label>
   );
 }
@@ -761,16 +766,17 @@ export function InternalToggle({ checked, onChange, grow }: { checked: boolean; 
  * Previous / next for lists paged without a total: shown once there is more than
  * one page (`count` items on this page of `perPage`).
  */
-export function Pager({ page, count, perPage, onPage, labels = ["Previous", "Next"] }: { page: number; count: number; perPage: number; onPage: (p: number) => void; labels?: [string, string] }) {
+export function Pager({ page, count, perPage, onPage, labels }: { page: number; count: number; perPage: number; onPage: (p: number) => void; labels?: [string, string] }) {
+  const { t } = useTranslation();
   if (page === 1 && count < perPage) return null;
   return (
     <div className="pager">
       <button className="btn" disabled={page === 1} onClick={() => onPage(page - 1)}>
-        {labels[0]}
+        {labels?.[0] ?? t("pager.previous")}
       </button>
-      <span className="faint small">Page {page}</span>
+      <span className="faint small">{t("pager.page", { page })}</span>
       <button className="btn" disabled={count < perPage} onClick={() => onPage(page + 1)}>
-        {labels[1]}
+        {labels?.[1] ?? t("pager.next")}
       </button>
     </div>
   );

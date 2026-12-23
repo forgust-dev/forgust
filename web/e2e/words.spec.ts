@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, isMobile, P } from "./fixtures";
+import { test, expect, apiCall, isMobile, P } from "./fixtures";
 
 // The translated pages, in the test language (src/pseudo.ts): its words are all in accents, so
 // what shows in plain letters is not in the catalogs. A page goes here once it is translated,
@@ -7,7 +7,7 @@ import { test, expect, isMobile, P } from "./fixtures";
 // `npm run words` reads the code for the same thing.
 
 /** Plain words that are right: names, each language in its own, and what `Intl` writes (it has no test language). */
-const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|[AP]M)\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g];
+const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|[AP]M)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
 
 /** The strings the API answered with, longest first: names, titles, what the server says. A state
  *  or a kind among them is a word the page has to say in its own language. */
@@ -15,6 +15,8 @@ function answers(page: Page) {
   const said = new Set<string>();
   const keep = (v: unknown, key = "") => {
     if (Array.isArray(v)) for (const x of v) keep(x, key);
+    // what Forgust writes in an activity is said in the page's language (noteWords)
+    else if (v && typeof v === "object" && "system" in v && v.system) keep({ ...v, system: false, body: "", body_html: "" });
     else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) keep(x, k);
     else if (typeof v === "string" && /[a-z]{2}/i.test(v) && !/state|status|kind|type|role|visibility|action/.test(key)) said.add(v);
   };
@@ -141,6 +143,74 @@ test("the frame says nothing outside the catalogs, on a project, a group, the ad
     await page.waitForTimeout(250);
     expect.soft(await plain(page, "body", await said())).toEqual([]);
     await page.keyboard.press("Escape");
+  }
+});
+
+test("issues, labels and milestones say nothing outside the catalogs", async ({ page }) => {
+  test.slow();
+  const said = answers(page);
+  const call = await apiCall(page);
+  const id = (await call("get", `/projects/${encodeURIComponent(P.slice(1))}`)).id;
+  const at = `/projects/${id}`;
+  const n = Date.now() % 100000;
+  const due = (days: number) => ago(-days).slice(0, 10);
+  const label = await call("post", `${at}/labels`, { name: `zz${n}`, color: "#22c55e", description: "" });
+  const late = await call("post", `${at}/milestones`, { title: `M${n}`, description: "", start_date: due(-9), due_date: due(-2) });
+  const empty = await call("post", `${at}/milestones`, { title: `N${n}`, description: "", start_date: "", due_date: "" });
+  const issue = await call("post", `${at}/issues`, { title: `I${n}`, description: "", labels: [label.name], milestone_id: late.id, due_date: due(-1), confidential: true });
+  const note = (i: number, body: string, more: object = {}) => ({ id: i, body, body_html: body, system: true, internal: false, parent_id: null, author_id: 1, author_username: "root", author_name: "Root", author_bot: false, imported_author: null, created_at: ago(20 - i / 2), ...more });
+  const system = [
+    "closed", "closed via merge request !1", "reopened", "assigned to @ann, @bob and @cyd", "unassigned @ann", "assigned to @ann and unassigned @bob", "added ~\"q1\"", "removed ~\"q1\"", "added ~\"q1\" and removed ~\"q2\"",
+    "changed milestone to %\"q3\"", "removed milestone %\"q3\"", "changed due date to June 1, 2031", "removed due date", "mentioned in !1",
+  ].map((b, i) => note(i + 1, b));
+  const people = { system: false, body: "Q1", body_html: "Q1" };
+  await page.route(/\/issues\/\d+\/notes$/, (r) =>
+    r.request().method() === "GET" ? r.fulfill({ json: [...system, note(30, "", people), note(31, "", { ...people, parent_id: 30 }), note(32, "", { ...people, internal: true, author_id: null, author_username: null, author_name: null, imported_author: "Q2" })] }) : r.continue(),
+  );
+  // names of the test's own, which the mocked notes hold
+  const names = ["ann", "bob", "cyd", "root", "Root"];
+  const check = async (what: string) => expect.soft(await plain(page, "body", [...(await said()), ...names]), what).toEqual([]);
+  const open = async (path: string) => {
+    await page.goto(`${P}/-/${path}`);
+    await expect(page.locator("main h1").first()).toBeAttached();
+    await expect(page.locator("main .spinner")).toHaveCount(0);
+    await check(path);
+  };
+  try {
+    await open(`issues?milestone=M${n}`);
+    for (const path of ["issues?state=closed&label=q9", "issues/new", `issues/${issue.iid}`]) await open(path);
+    // editing, a reply, the pickers, a question
+    await page.locator(".detail-actions .icon-btn").first().click();
+    await page.locator(".thread .link-btn").last().click();
+    await check("an issue being edited");
+    await page.locator(".md-tabs [role=tab]").nth(1).click();
+    await check("a preview");
+    for (const b of await page.locator(".mr-facts .link-btn, .mr-facts .date-field .icon-btn").all()) {
+      await b.click();
+      await page.waitForTimeout(250);
+      await check("a picker");
+      await page.keyboard.press("Escape");
+    }
+    await page.locator(".thread .link-btn.danger").first().click();
+    await check("deleting a comment");
+    await page.keyboard.press("Escape");
+
+    await open("labels");
+    await page.locator(".label-row .icon-btn").first().click();
+    await check("a label being edited");
+    await page.keyboard.press("Escape");
+    await page.locator(".label-row .icon-btn").nth(1).click();
+    await check("deleting a label");
+    await page.keyboard.press("Escape");
+
+    for (const path of ["milestones", "milestones?state=closed", "milestones/new", `milestones/${late.id}`, `milestones/${late.id}/edit`, `milestones/${empty.id}`]) await open(path);
+    await call("put", `${at}/issues/${issue.iid}`, { state_event: "close" });
+    await open(`milestones/${late.id}`);
+    await open("milestones");
+  } finally {
+    await call("delete", `${at}/milestones/${late.id}`);
+    await call("delete", `${at}/milestones/${empty.id}`);
+    await call("delete", `${at}/labels/${label.id}`);
   }
 });
 

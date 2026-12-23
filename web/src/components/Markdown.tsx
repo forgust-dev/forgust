@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import { TableOfContents } from "lucide-react";
 import { useToast } from "../shell/toast";
 import { Menu } from "./controls";
@@ -54,7 +56,7 @@ export function Markdown({ html, className }: { html: string; className?: string
       // (refused, the address bar holds it)
       if (a.classList.contains("anchor")) {
         const name = a.parentElement?.textContent?.trim();
-        void copyText(location.href).then((copied) => copied && ok(name ? `Link to “${name}” copied` : "Link copied"));
+        void copyText(location.href).then((copied) => copied && ok(name ? i18next.t("copy.link_to", { name }) : i18next.t("copy.link")));
       }
     };
     // an address typed or followed to a section of this text (of the first, when several
@@ -158,8 +160,8 @@ function copyButtons(root: HTMLElement) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "icon-btn small-icon code-copy";
-    b.title = "Copy";
-    b.setAttribute("aria-label", "Copy the code");
+    b.title = i18next.t("copy.copy");
+    b.setAttribute("aria-label", i18next.t("copy.code"));
     box.append(b);
   }
 }
@@ -170,7 +172,7 @@ async function copyCode(b: HTMLButtonElement) {
   const copied = await copyText((pre?.textContent ?? "").replace(/\n$/, ""));
   // refused: the code is selected, to copy by hand
   if (!copied) selectText(pre?.querySelector("code") ?? null);
-  const word = copied ? "Copied" : "Copy failed";
+  const word = copied ? i18next.t("copy.copied") : i18next.t("copy.code_failed");
   // the states `.copy-swap` takes too (`Copied`)
   b.dataset.copied = copied ? "copied" : "failed";
   b.title = word;
@@ -180,8 +182,8 @@ async function copyCode(b: HTMLButtonElement) {
     setTimeout(
       () => {
         delete b.dataset.copied;
-        b.title = "Copy";
-        b.setAttribute("aria-label", "Copy the code");
+        b.title = i18next.t("copy.copy");
+        b.setAttribute("aria-label", i18next.t("copy.code"));
       },
       copied ? 1500 : COPY_FAILED_MS,
     ),
@@ -195,6 +197,7 @@ function themePictures(root: ParentNode) {
   for (const s of root.querySelectorAll<HTMLSourceElement>("picture > source[media]")) {
     const scheme = (s.dataset.scheme ??= /prefers-color-scheme:\s*(dark|light)/.exec(s.media)?.[1] ?? "");
     if (!scheme) continue;
+    // not words: a media query
     const media = picked === "dark" || picked === "light" ? (picked === scheme ? "all" : "not all") : `(prefers-color-scheme: ${scheme})`;
     if (s.media !== media) s.media = media;
   }
@@ -212,6 +215,7 @@ function watchTheme() {
 /** A text's sections, to go to one: a menu of its headings (a long README's, as on GitHub),
  * from three of them on. */
 export function Outline({ html }: { html: string }) {
+  const { t } = useTranslation();
   const heads = useMemo(() => {
     const doc = new DOMParser().parseFromString(html, "text/html");
     return Array.from(doc.querySelectorAll<HTMLElement>("h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]"), (h) => ({
@@ -226,7 +230,7 @@ export function Outline({ html }: { html: string }) {
   return (
     <Menu
       trigger={
-        <button type="button" className="icon-btn small-icon" title="Outline" aria-label="Outline">
+        <button type="button" className="icon-btn small-icon" title={t("outline")} aria-label={t("outline")}>
           <TableOfContents size={16} />
         </button>
       }
@@ -284,7 +288,7 @@ export async function enhance(root: HTMLElement) {
         pre.replaceWith(div);
       } catch (e) {
         pre.classList.add("mermaid-error");
-        pre.title = `Not a valid diagram: ${e instanceof Error ? e.message : String(e)}`;
+        pre.title = i18next.t("bad_diagram", { error: e instanceof Error ? e.message : String(e) });
       }
     }
   }

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { api, type S } from "../api/client";
 import { Select } from "./controls";
@@ -19,6 +20,7 @@ export function useTemplates(projectId: number, kind: Kind) {
  * description by itself; the others are picked from a list.
  */
 export function TemplatePicker({ projectId, kind, description, setDescription }: { projectId: number; kind: Kind; description: string; setDescription: (d: string) => void }) {
+  const { t } = useTranslation();
   const q = useTemplates(projectId, kind);
   const confirm = useConfirm();
   const list = q.data ?? [];
@@ -33,17 +35,16 @@ export function TemplatePicker({ projectId, kind, description, setDescription }:
   const current = list.find((t) => t.content === description)?.name ?? "";
   return (
     <Select
-      label="Description template"
+      label={t("template.label")}
       value={current}
       onChange={async (name) => {
-        const t = list.find((x) => x.name === name);
-        const next = t?.content ?? "";
+        const next = list.find((x) => x.name === name)?.content ?? "";
         // what you wrote yourself (not another template) is asked about first
         const yours = description.trim() && description !== next && !list.some((x) => x.content === description);
-        if (yours && !(await confirm({ title: "Replace the description?", body: "What you wrote is replaced by this template.", action: "Replace", danger: true }))) return;
+        if (yours && !(await confirm({ title: t("template.replace_title"), body: t("template.replace_body"), action: t("template.replace"), danger: true }))) return;
         setDescription(next);
       }}
-      options={[{ value: "", label: "No template" }, ...list.map((t) => ({ value: t.name, label: t.name }))]}
+      options={[{ value: "", label: t("template.none") }, ...list.map((x) => ({ value: x.name, label: x.name }))]}
     />
   );
 }

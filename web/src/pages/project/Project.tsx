@@ -1,4 +1,5 @@
 import { Suspense, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
@@ -24,11 +25,13 @@ import { Members } from "../../components/Members";
 import { RecentBranchBanner } from "./MrStack";
 import { settingsPage } from "./settingsPages";
 import { chunk } from "../../lazy";
+import { withWords } from "../../i18n";
+import { menu } from "../../locales/en/nav.json";
 import type { AnalyticsTab } from "./Analytics";
 
 // each section loads with its first visit (the repository's home needs none of these)
 const mrs = chunk(() => import("./MergeRequests"));
-const issues = chunk(() => import("./Issues"));
+const issues = chunk(withWords(["issues"], () => import("./Issues")));
 const pipelines = chunk(() => import("./ci/Pipelines"));
 const releases = chunk(() => import("./Releases"));
 const MergeRequestList = mrs.page((m) => m.MergeRequestList);
@@ -115,34 +118,35 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
 
 export type Ctx = { p: S["ProjectDetail"]; base: string; web: string; setRef?: (r: string) => void };
 
+// what the menu calls them, in English: the breadcrumbs say it as the menu does (Shell.tsx)
 const SECTIONS: Record<string, string> = {
-  tree: "Files",
-  blob: "Files",
+  tree: menu.files,
+  blob: menu.files,
   // a file's blame is its page, Blame chosen
-  blame: "Files",
-  smart_view: "Smart View",
-  commits: "Commits",
-  commit: "Commits",
-  branches: "Branches",
-  tags: "Tags",
-  releases: "Releases",
-  container_registry: "Container registry",
-  security: "Security",
-  audit: "Audit log",
-  compare: "Compare",
-  members: "Members",
-  merge_requests: "Merge requests",
-  issues: "Issues",
-  labels: "Labels",
-  milestones: "Milestones",
-  settings: "Settings",
-  pipelines: "Pipelines",
+  blame: menu.files,
+  smart_view: menu.smart_view,
+  commits: menu.commits,
+  commit: menu.commits,
+  branches: menu.branches,
+  tags: menu.tags,
+  releases: menu.releases,
+  container_registry: menu.container_registry,
+  security: menu.security,
+  audit: menu.audit_log,
+  compare: menu.compare,
+  members: menu.members,
+  merge_requests: menu.merge_requests,
+  issues: menu.issues,
+  labels: menu.labels,
+  milestones: menu.milestones,
+  settings: menu.settings,
+  pipelines: menu.pipelines,
   // a job is in its pipeline, under Pipelines: the menu has no page of jobs
-  jobs: "Pipelines",
-  pipeline_schedules: "Schedules",
-  environments: "Environments",
-  ide: "Web IDE",
-  analytics: "Analytics",
+  jobs: menu.pipelines,
+  pipeline_schedules: menu.schedules,
+  environments: menu.environments,
+  ide: menu.web_ide,
+  analytics: menu.analytics,
 };
 
 /** Sections with no breadcrumb: the project's home and the file editor's actions. */
@@ -151,6 +155,7 @@ const knownSection = (section: string) => UNTITLED.includes(section) || Object.h
 
 /** Sidebar + breadcrumbs for a project page. */
 function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; gitRef?: string }) {
+  const { t } = useTranslation(["nav", "milestones"]);
   const [section, ...more] = rest.split("/");
   const crumbs: { label: string; to?: string }[] = [];
   // a job's page reads it; its crumbs follow (nothing fetched here)
@@ -166,7 +171,7 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   if (section === "audit") crumbs.push({ label: "Security", to: `${web}/-/security` });
   if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" || section === "blame" ? filesLink(web, gitRef ?? p.default_branch ?? "main") : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
   if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `!${more[0]}` });
-  if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `#${more[0]}` });
+  if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? t("crumb.new") : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
   if (section === "pipelines" && more[0] && more[0] !== "new") crumbs.push({ label: `#${more[0]}` });
   if (section === "jobs" && more[0]) {
@@ -180,16 +185,16 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
     const page = settingsPage(more[0]);
     if (page) crumbs.push({ label: page.label });
   }
-  if (section === "milestones" && more[0] === "new") crumbs.push({ label: "New" });
+  if (section === "milestones" && more[0] === "new") crumbs.push({ label: t("crumb.new") });
   if (msId) {
-    crumbs.push({ label: ms.data?.title ?? "Milestone", to: more[1] ? `${web}/-/milestones/${msId}` : undefined });
-    if (more[1] === "edit") crumbs.push({ label: "Edit" });
+    crumbs.push({ label: ms.data?.title ?? t("milestones:fact.label"), to: more[1] ? `${web}/-/milestones/${msId}` : undefined });
+    if (more[1] === "edit") crumbs.push({ label: t("crumb.edit") });
   }
   if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? "New" : more.at(-1) === "edit" ? `Edit ${more.slice(0, -1).join("/")}` : more.join("/") });
   // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
   const tail = more.join("/");
   const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
-  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name, env.data?.name, ms.data?.title]);
+  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name, env.data?.name, ms.data?.title, t]);
   return null;
 }
 

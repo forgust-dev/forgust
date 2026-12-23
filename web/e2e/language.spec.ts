@@ -1,4 +1,4 @@
-import { test, expect, isMobile } from "./fixtures";
+import { test, expect, apiCall, isMobile, P } from "./fixtures";
 
 test.describe("signed out", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -52,6 +52,27 @@ test.describe("in French", () => {
     await expect(page.locator("main")).not.toContainText(/ ago\b|Waiting for|opened by|updated |Your |No to-do/);
   });
 
+  test("an issue speaks it, down to what happened to it", async ({ page }) => {
+    const call = await apiCall(page);
+    const { id } = await call("get", `/projects/${encodeURIComponent(P.slice(1))}`);
+    const title = `Langue ${Date.now()}`;
+    const { iid } = await call("post", `/projects/${id}/issues`, { title, description: "" });
+    await call("put", `/projects/${id}/issues/${iid}`, { due_date: "2031-06-01" });
+    await page.goto(`${P}/-/issues/${iid}`);
+    await expect(page).toHaveTitle(`${title} · Ticket #${iid} · ${P.slice(1)} · Forgust`);
+    await expect(page.locator(".tl-body", { hasText: "a fixé l’échéance au 1 juin 2031" })).toBeVisible();
+    await page.getByRole("button", { name: "Fermer le ticket" }).last().click();
+    await expect(page.locator(".mr-state.closed")).toHaveText("Fermé");
+    await expect(page.locator(".tl-body", { hasText: "a fermé" })).toBeVisible();
+
+    // from the menu, whose entry and the page's title are the same words
+    await page.goto(`${P}/-/issues?state=closed`);
+    await expect(page.locator("main h1")).toHaveText("Tickets");
+    if (!isMobile(page)) await expect(page.locator("main h1")).toHaveClass("visually-hidden");
+    await page.goto(`${P}/-/issues/new`);
+    await expect(page.locator("main h1")).toHaveText("Nouveau ticket");
+  });
+
   test("a page not translated yet keeps its sentences in English", async ({ page }) => {
     await page.goto("/e2e/shop");
     const pipeline = page.locator("main").getByText(/^\s*Pipeline #\d+ /).first();
@@ -79,8 +100,8 @@ test.describe("in French", () => {
     await side.getByRole("link", { name: "Tickets" }).click();
     await expect(page).toHaveURL(/\/-\/issues$/);
     await expect(side.getByRole("link", { name: "Jalons" })).toBeVisible();
-    // the menu names the page, in French; its own title, in English still, is not said again
-    await expect(page.getByRole("heading", { name: "Issues", level: 1 })).toHaveClass(/visually-hidden/);
+    // the menu names the page: its own title is not said again
+    await expect(page.getByRole("heading", { name: "Tickets", level: 1 })).toHaveClass(/visually-hidden/);
     await side.getByRole("link", { name: "Vue d’ensemble" }).click();
     await side.getByRole("link", { name: "Paramètres" }).click();
     await expect(side.getByRole("link", { name: "Dépôt" })).toBeVisible();

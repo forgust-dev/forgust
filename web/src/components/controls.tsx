@@ -1,6 +1,7 @@
 // Form controls on Base UI primitives (keyboard, focus and ARIA handled there),
 // styled by `styles.css` (`.select`, `.switch`, `.segmented`, `.choices`, `.dropdown`).
 import { createContext, useContext, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Autocomplete as BAutocomplete } from "@base-ui/react/autocomplete";
 import { Combobox as BCombobox } from "@base-ui/react/combobox";
 import { Menu as BMenu } from "@base-ui/react/menu";
@@ -21,7 +22,7 @@ export const AS_TYPED = { autoCapitalize: "none", autoCorrect: "off", spellCheck
 /** Inside a window (FormDialog): the popups its fields open show above it. */
 export const InWindow = createContext(false);
 /** A popup's layer: above the window it was opened from, if any (styles.css, `.positioner`). */
-const usePositioner = () => (useContext(InWindow) ? "positioner over-window" : "positioner");
+const usePositioner = () => (useContext(InWindow) ? "positioner over-window" : "positioner"); // not words: class names
 
 export type Option = { value: string; label: ReactNode; hint?: ReactNode; disabled?: boolean; group?: string };
 
@@ -137,6 +138,7 @@ export function Combobox({
   label: string;
   style?: CSSProperties;
 }) {
+  const { t } = useTranslation();
   const layer = usePositioner();
   // the items are the options themselves: the box shows the chosen one's label,
   // the filter matches labels; a value no option has shows as it is
@@ -162,8 +164,8 @@ export function Combobox({
       <BCombobox.Portal>
         <BCombobox.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
           <BCombobox.Popup className="select-menu combo" aria-label={label} style={font.style}>
-            <BCombobox.Input type="search" placeholder="Filter…" aria-label={`Filter: ${label}`} />
-            <BCombobox.Empty className="combo-empty">Nothing matches</BCombobox.Empty>
+            <BCombobox.Input type="search" placeholder={t("select.filter")} aria-label={t("select.filter_label", { name: label })} />
+            <BCombobox.Empty className="combo-empty">{t("select.empty")}</BCombobox.Empty>
             <BCombobox.List className="combo-list">
               {(o: { value: string; label: string }) => (
                 <BCombobox.Item key={o.value} value={o} className="select-item">
@@ -214,6 +216,7 @@ export function Suggest<T>({
   label?: string;
   autoFocus?: boolean;
 }) {
+  const { t } = useTranslation();
   const layer = usePositioner();
   const font = useBoxFont<HTMLInputElement>();
   return (
@@ -232,7 +235,7 @@ export function Suggest<T>({
       <BAutocomplete.Portal>
         <BAutocomplete.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
           <BAutocomplete.Popup className="select-menu suggest" style={font.style}>
-            <BAutocomplete.Empty className="combo-empty">{loading ? "Searching…" : empty}</BAutocomplete.Empty>
+            <BAutocomplete.Empty className="combo-empty">{loading ? t("select.searching") : empty}</BAutocomplete.Empty>
             <BAutocomplete.List>
               {(item: T) => (
                 <BAutocomplete.Item key={itemValue(item)} value={item} className="select-item suggest-item">
@@ -346,10 +349,11 @@ export function Menu({ trigger, items, align = "end" }: { trigger: ReactElement;
 
 /** A row's actions under its ⋯ (a list's or a table's row): a `Menu`, its button named after the row. */
 export function RowActions({ name, items }: { name: string; items: MenuItem[] }) {
+  const { t } = useTranslation();
   return (
     <Menu
       trigger={
-        <button type="button" className="icon-btn bordered" aria-label={`Actions for ${name}`} title="Actions">
+        <button type="button" className="icon-btn bordered" aria-label={t("select.actions_for", { name })} title={t("select.actions")}>
           <MoreHorizontal size={15} />
         </button>
       }

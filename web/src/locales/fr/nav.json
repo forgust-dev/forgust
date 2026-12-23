@@ -164,5 +164,9 @@
     "settings": "Paramètres",
     "empty": "Rien pour l’instant. Vos relectures, mentions et pipelines s’afficheront ici.",
     "unread": "Non lue"
+  },
+  "crumb": {
+    "new": "Nouveau",
+    "edit": "Modifier"
   }
 }

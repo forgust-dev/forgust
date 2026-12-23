@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import { CalendarClock, Check, CircleCheck, Dot, FileWarning, GitCommitHorizontal, GitMerge, Link2, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
+import { inLocale, moment } from "../words";
 import { Segmented } from "./controls";
 
 /** A time of day, on 24 hours. */
@@ -10,14 +13,14 @@ export function dayLabel(at: string) {
   const d = new Date(at);
   const today = new Date();
   const days = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
-  if (days === 0) return "Today";
-  if (days === 1) return "Yesterday";
-  return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+  if (days === 0) return i18next.t("date.today");
+  if (days === 1) return i18next.t("date.yesterday");
+  return inLocale(d, { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
 /** The icon of a system note (what Forgust writes of a merge request or an issue), and its tone:
  *  a closed issue is done, grey and ticked as its state, a closed merge request is dropped. */
-export function systemEvent(body: string, of: "issue" | "merge request" = "merge request"): { icon: ReactNode; tone: string } {
+export function systemEvent(body: string, of: "issue" | "merge request" = "merge request"): { icon: ReactNode; tone: string } { // not words: a kind
   if (body.startsWith("merged")) return { icon: <GitMerge size={12} />, tone: "merged" };
   if (body === "approved") return { icon: <Check size={12} />, tone: "ok-solid" };
   if (body.startsWith("added version")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
@@ -39,11 +42,11 @@ type Note = { system: boolean; body: string; created_at: string; author_username
  *  unassigned @b" (services/people.rs), "added ~"a" and removed ~"b"" (services/issues.rs). */
 type SetKind = { on: string; off: string; items: (s: string) => string[]; join: (xs: string[]) => string; back: (xs: string) => string };
 const people = (s: string) => s.match(/@[\w.-]*\w/g) ?? [];
-const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`); // not words: the server's (noteWords says them)
 const SET_KINDS: Record<string, SetKind> = {
-  assignees: { on: "assigned to", off: "unassigned", items: people, join: listed, back: (xs) => `assigned and unassigned ${xs}` },
-  reviewers: { on: "requested review from", off: "removed review request for", items: people, join: listed, back: (xs) => `requested review from ${xs} and took it back` },
-  labels: { on: "added", off: "removed", items: (s) => s.match(/~"[^"]+"/g) ?? [], join: (xs) => xs.join(" "), back: (xs) => `added and removed ${xs}` },
+  assignees: { on: "assigned to", off: "unassigned", items: people, join: listed, back: (xs) => `assigned and unassigned ${xs}` }, // not words: the server's (noteWords says them)
+  reviewers: { on: "requested review from", off: "removed review request for", items: people, join: listed, back: (xs) => `requested review from ${xs} and took it back` }, // not words: the server's (noteWords says them)
+  labels: { on: "added", off: "removed", items: (s) => s.match(/~"[^"]+"/g) ?? [], join: (xs) => xs.join(" "), back: (xs) => `added and removed ${xs}` }, // not words: the server's (noteWords says them)
 };
 
 function setChange(body: string): { kind: string; on: string[]; off: string[] } | null {
@@ -82,7 +85,7 @@ function netBody(kind: string, changes: { on: string[]; off: string[] }[]) {
       }
   const on = [...last].filter(([x, v]) => v && first.get(x)).map(([x]) => x);
   const off = [...last].filter(([x, v]) => !v && !first.get(x)).map(([x]) => x);
-  if (on.length && off.length) return `${k.on} ${k.join(on)} and ${k.off} ${k.join(off)}`;
+  if (on.length && off.length) return `${k.on} ${k.join(on)} and ${k.off} ${k.join(off)}`; // not words: the server's (noteWords says them)
   if (on.length) return `${k.on} ${k.join(on)}`;
   if (off.length) return `${k.off} ${k.join(off)}`;
   return k.back(k.join([...last.keys()]));
@@ -143,18 +146,19 @@ export type ActivityShows = "all" | "comments" | "history";
 
 /** An issue's or a merge request's activity head: its title, then what it shows. */
 export function ActivityHead({ shows, onShow }: { shows: ActivityShows; onShow: (v: ActivityShows) => void }) {
+  const { t } = useTranslation();
   return (
     <div className="activity-head">
-      <h2>Activity</h2>
+      <h2>{t("activity.title")}</h2>
       <span className="rule" />
       <Segmented
-        label="Show"
+        label={t("activity.show")}
         value={shows}
         onChange={onShow}
         options={[
-          { value: "all", label: "All" },
-          { value: "comments", label: "Comments" },
-          { value: "history", label: "History" },
+          { value: "all", label: t("activity.all") },
+          { value: "comments", label: t("activity.comments") },
+          { value: "history", label: t("activity.history") },
         ]}
       />
     </div>
@@ -171,11 +175,12 @@ export function threadsOf<T extends { id: number; parent_id?: number | null }>(n
 
 /** Entries by day, each with its time and icon: the activity of a merge request,
  *  an issue or a person, oldest or newest first as given. */
-export function Timeline({ entries, empty = "Nothing yet." }: { entries: LogEntry[]; empty?: ReactNode }) {
+export function Timeline({ entries, empty }: { entries: LogEntry[]; empty?: ReactNode }) {
+  const { t } = useTranslation();
   let lastDay = "";
   return (
     <div className="timeline">
-      {entries.length === 0 && <p className="muted small">{empty}</p>}
+      {entries.length === 0 && <p className="muted small">{empty ?? t("activity.empty")}</p>}
       {entries.map((e) => {
         const day = dayLabel(e.at);
         const sep = day !== lastDay;
@@ -184,7 +189,7 @@ export function Timeline({ entries, empty = "Nothing yet." }: { entries: LogEntr
           <div key={e.key}>
             {sep && <div className="tl-day">{day}</div>}
             <div className={`tl-row ${e.boxed ? "boxed" : ""}`}>
-              <time dateTime={e.at} title={new Date(e.at).toLocaleString()}>
+              <time dateTime={e.at} title={moment(e.at)}>
                 {hhmm(e.at)}
               </time>
               <span className={`tl-icon ${e.tone ?? ""}`}>{e.icon}</span>

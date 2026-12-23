@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, CalendarDays, CheckCircle2, CircleDot, GitMerge, Milestone as MilestoneIcon, Plus, RotateCcw } from "lucide-react";
-import { api, plural, qs, type S } from "../../api/client";
+import { api, qs, type S } from "../../api/client";
+import { day, listed } from "../../words";
 import { closable, daysUntil, localIso, nextDue } from "../../dates";
 import { ConfidentialMark, Empty, Field, FilterTabs, ListHead, Q, StateBadge, useNamed } from "../../components/ui";
 import { DecideCard, Ring, type DecideRow } from "../../components/decide";
@@ -19,14 +22,11 @@ import { usePageTitle } from "../../shell/title";
 
 type M = S["Milestone"];
 
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "milestones");
+
 export function useMilestones(projectId: number, state: "active" | "closed" | "all" = "active") {
   return useQuery({ queryKey: ["milestones", projectId, state], queryFn: () => api.get<M[]>(`/projects/${projectId}/milestones${qs({ state })}`) });
-}
-
-/** A date (`YYYY-MM-DD`) as people read it, without a time zone shift. */
-export function day(d: string) {
-  const [y, m, dd] = d.split("-").map(Number);
-  return new Date(y, m - 1, dd).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** Past due (and still open). */
@@ -40,8 +40,8 @@ export function overdue(d?: string | null) {
 export function progressOf(m: M) {
   const issues = m.open_issues + m.closed_issues;
   const mrs = m.open_merge_requests + m.merged_merge_requests;
-  const title = [issues > 0 && `${m.closed_issues} of ${plural(issues, "issue")} closed`, mrs > 0 && `${m.merged_merge_requests} of ${plural(mrs, "merge request")} merged`].filter(Boolean).join(", ");
-  return { done: m.closed_issues + m.merged_merge_requests, total: issues + mrs, title: title || "Nothing in it yet" };
+  const title = [issues > 0 && say("issues_closed", { done: m.closed_issues, count: issues }), mrs > 0 && say("mrs_merged", { done: m.merged_merge_requests, count: mrs })].filter(Boolean).join(", ");
+  return { done: m.closed_issues + m.merged_merge_requests, total: issues + mrs, title: title || say("empty") };
 }
 
 /** What is still open in a milestone. */
@@ -52,22 +52,21 @@ export const canClose = (m: M) => m.state === "active" && closable(m.due_date, l
 
 function dueIn(d: string) {
   const n = daysUntil(d);
-  if (n < 0) return `Past due by ${plural(-n, "day")}`;
-  if (n === 0) return "Due today";
-  if (n === 1) return "Due tomorrow";
-  return `Due in ${plural(n, "day")}`;
+  if (n < 0) return say("late_by", { count: -n });
+  if (n === 0) return say("due_today");
+  if (n === 1) return say("due_tomorrow");
+  return say("due_in", { count: n });
 }
-
 
 /** What is left in a milestone, in words. */
 function leftText(m: M) {
-  const parts = [m.open_issues > 0 && plural(m.open_issues, "issue"), m.open_merge_requests > 0 && plural(m.open_merge_requests, "merge request")].filter(Boolean);
-  return parts.join(" and ");
+  return listed([m.open_issues > 0 && say("issues", { count: m.open_issues }), m.open_merge_requests > 0 && say("mrs", { count: m.open_merge_requests })].filter((x) => x !== false));
 }
 
 /** The open milestone due first that still has work in it (late ones too): what it still needs;
  *  when nothing is left in it, closing it. */
 function NextMilestone({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () => void }) {
+  const { t } = useTranslation("milestones");
   const issues = useQuery({
     queryKey: ["issues", ctx.p.id, "milestone", m.id, "opened"],
     queryFn: () => api.get<S["IssueList"]>(`/projects/${ctx.p.id}/issues${qs({ milestone: m.title, state: "opened", per_page: 4 })}`),
@@ -98,11 +97,11 @@ function NextMilestone({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () => voi
   const close = canClose(m);
   return (
     <DecideCard
-      label={`Next milestone: ${m.title}`}
+      label={t("next.label", { title: m.title })}
       eyebrow={
         close && p.done > 0 ? (
           <>
-            <CheckCircle2 size={14} aria-hidden /> Everything is done
+            <CheckCircle2 size={14} aria-hidden /> {t("next.done")}
           </>
         ) : (
           <>
@@ -114,58 +113,60 @@ function NextMilestone({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () => voi
       late={left > 0 && daysUntil(m.due_date!) < 0}
       ring={<Ring done={p.done} total={p.total} title={p.title} />}
       title={m.title}
-      sub={left > 0 ? `${leftText(m)} left` : p.done > 0 ? "Everything is done: it can be closed." : "Nothing is in it and its date has passed: it can be closed."}
+      sub={left > 0 ? t("left", { what: leftText(m) }) : t(p.done > 0 ? "next.done_close" : "next.empty_close")}
       actions={
         close ? (
           ctx.p.can_push && (
             <button type="button" className="btn run" onClick={onClose}>
-              Close {m.title}
+              {t("next.close", { title: m.title })}
             </button>
           )
         ) : (
           <Link className="btn run" to={`${ctx.web}/-/milestones/${m.id}`}>
-            Open {m.title}
+            {t("next.open", { title: m.title })}
           </Link>
         )
       }
-      rowsTitle={rows.length > 0 ? "Still open" : undefined}
+      rowsTitle={rows.length > 0 ? t("next.still") : undefined}
       rows={rows}
-      foot={left > rows.length && rows.length > 0 ? `And ${left - rows.length} more.` : undefined}
+      foot={left > rows.length && rows.length > 0 ? t("next.more", { count: left - rows.length }) : undefined}
     />
   );
 }
 
 function Progress({ m }: { m: M }) {
+  const { t } = useTranslation("milestones");
   const { done, total, title } = progressOf(m);
   // an empty one has no progress to draw
   if (total === 0)
     return (
       <div className="ms-progress">
-        <span className="small faint nowrap">Nothing in it yet</span>
+        <span className="small faint nowrap">{t("empty")}</span>
       </div>
     );
   const pct = Math.round((done / total) * 100);
   return (
     <div className="ms-progress" title={title}>
-      <div className="ms-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${m.title} progress`}>
+      <div className="ms-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("progress", { title: m.title })}>
         <span style={{ width: `${pct}%` }} />
       </div>
-      <span className="small muted nowrap ms-pct">{pct}% complete</span>
+      <span className="small muted nowrap ms-pct">{t("complete", { pct })}</span>
     </div>
   );
 }
 
 function Dates({ m }: { m: M }) {
-  if (!m.start_date && !m.due_date) return <span className="faint">No dates</span>;
+  const { t } = useTranslation("milestones");
+  if (!m.start_date && !m.due_date) return <span className="faint">{t("no_dates")}</span>;
   // late: open, past its date, with work left (with none left, it can be closed)
   const late = m.state === "active" && overdue(m.due_date) && leftOf(m) > 0;
   return (
     <span className={late ? "error-text" : undefined}>
       {m.start_date && day(m.start_date)}
       {m.start_date && m.due_date && " – "}
-      {m.due_date && (m.start_date ? day(m.due_date) : `Due ${day(m.due_date)}`)}
-      {late && " (past due)"}
-      {canClose(m) && <span className="muted"> · can be closed</span>}
+      {m.due_date && (m.start_date ? day(m.due_date) : t("due", { date: day(m.due_date) }))}
+      {late && ` ${t("late")}`}
+      {canClose(m) && <span className="muted"> · {t("closable")}</span>}
     </span>
   );
 }
@@ -174,6 +175,7 @@ function Dates({ m }: { m: M }) {
 export const nextMilestone = (list: M[]) => nextDue(list.filter((m) => m.state === "active"), leftOf);
 
 export function MilestonesPage({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("milestones");
   const [params, setParams] = useSearchParams();
   const state = (params.get("state") as "active" | "closed" | "all") || "active";
   const q = useMilestones(ctx.p.id, state);
@@ -187,33 +189,33 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
       await api.put(`/projects/${ctx.p.id}/milestones/${m.id}`, { state: "closed" });
       qc.invalidateQueries({ queryKey: ["milestones", ctx.p.id] });
       qc.invalidateQueries({ queryKey: ["milestone", ctx.p.id, m.id] });
-      toast.ok(`Milestone ${m.title} closed`);
+      toast.ok(t("closed_done", { title: m.title }));
     } catch (e) {
       toast.error(e);
     }
   };
   // the menu names the page: the button ends the filter row (useNamed)
-  const named = useNamed("Milestones");
+  const named = useNamed(t("title"));
   const newMilestone = ctx.p.can_push && (
     <Link className="btn primary" to={`${ctx.web}/-/milestones/new`}>
-      <Plus size={14} /> New milestone
+      <Plus size={14} /> {t("new")}
     </Link>
   );
   return (
     <div className="stack list-page">
-      <ListHead title="Milestones" sub="Goals with dates that issues and merge requests work towards.">
+      <ListHead title={t("title")} sub={t("sub")}>
         {!named && newMilestone}
       </ListHead>
       {next && <NextMilestone ctx={ctx} m={next} onClose={() => close(next)} />}
       <div className="list-toolbar plain">
         <FilterTabs
-          label="State"
+          label={t("state")}
           value={state}
           onChange={(v) => setParams(v === "active" ? {} : { state: v }, { replace: true })}
           options={[
-            { value: "active", label: "Open" },
-            { value: "closed", label: "Closed" },
-            { value: "all", label: "All" },
+            { value: "active", label: t("tabs.open") },
+            { value: "closed", label: t("tabs.closed") },
+            { value: "all", label: t("tabs.all") },
           ]}
         />
         {named && newMilestone && <div className="toolbar-end">{newMilestone}</div>}
@@ -221,7 +223,7 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>{state === "active" ? "No open milestones." : "No milestones."}</Empty>
+            <Empty>{t(state === "active" ? "none_open" : "none")}</Empty>
           ) : (
             <div className="list rows">
               {list.map((m) => (
@@ -236,14 +238,14 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
                       </Link>
                       {m.state === "closed" && (
                         <StateBadge tone="neutral" icon={CheckCircle2}>
-                          Closed
+                          {t("closed")}
                         </StateBadge>
                       )}
                     </div>
                     <div className="row-meta">
                       <Dates m={m} />
                       <span>
-                        {plural(m.open_issues + m.closed_issues, "issue")} · {plural(m.open_merge_requests + m.merged_merge_requests, "merge request")}
+                        {t("issues", { count: m.open_issues + m.closed_issues })} · {t("mrs", { count: m.open_merge_requests + m.merged_merge_requests })}
                       </span>
                     </div>
                   </div>
@@ -268,25 +270,26 @@ function complete(m: M) {
  * done, or move its date once it is past due with work left. Nothing otherwise.
  */
 function MilestoneDecision({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () => void }) {
+  const { t } = useTranslation("milestones");
   if (m.state !== "active") return null;
   const left = m.open_issues + m.open_merge_requests;
   const p = progressOf(m);
   if (complete(m)) {
     return (
       <DecideCard
-        label="Everything is done"
+        label={t("next.done")}
         eyebrow={
           <>
-            <CheckCircle2 size={14} aria-hidden /> Everything is done
+            <CheckCircle2 size={14} aria-hidden /> {t("next.done")}
           </>
         }
         ring={<Ring done={p.done} total={p.total} title={p.title} />}
-        title={`${m.title} is complete`}
-        sub={`${[m.closed_issues > 0 && plural(m.closed_issues, "issue") + " closed", m.merged_merge_requests > 0 && plural(m.merged_merge_requests, "merge request") + " merged"].filter(Boolean).join(", ")}.`}
+        title={t("decide.complete", { title: m.title })}
+        sub={`${[m.closed_issues > 0 && t("decide.issues_closed", { count: m.closed_issues }), m.merged_merge_requests > 0 && t("decide.mrs_merged", { count: m.merged_merge_requests })].filter(Boolean).join(", ")}.`}
         actions={
           ctx.p.can_push && (
             <button type="button" className="btn run" onClick={onClose}>
-              Close milestone
+              {t("close")}
             </button>
           )
         }
@@ -296,7 +299,7 @@ function MilestoneDecision({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () =>
   if (m.due_date && overdue(m.due_date) && left > 0) {
     return (
       <DecideCard
-        label="Past due"
+        label={t("decide.late")}
         late
         eyebrow={
           <>
@@ -304,12 +307,12 @@ function MilestoneDecision({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () =>
           </>
         }
         ring={<Ring done={p.done} total={p.total} title={p.title} />}
-        title={`${leftText(m)} left`}
-        sub={`${m.title} was due ${day(m.due_date)}: finish what is left, or give it a new date.`}
+        title={t("left", { what: leftText(m) })}
+        sub={t("decide.late_text", { title: m.title, date: day(m.due_date) })}
         actions={
           ctx.p.can_push && (
             <Link className="btn run" to={`${ctx.web}/-/milestones/${m.id}/edit`}>
-              Change the due date
+              {t("decide.change")}
             </Link>
           )
         }
@@ -320,13 +323,14 @@ function MilestoneDecision({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () =>
 }
 
 export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
+  const { t } = useTranslation(["milestones", "common"]);
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const path = `/projects/${ctx.p.id}/milestones/${id}`;
   const q = useQuery({ queryKey: ["milestone", ctx.p.id, id], queryFn: () => api.get<S["MilestoneDetail"]>(path) });
-  usePageTitle(q.data && `${q.data.title} · Milestone`);
+  usePageTitle(q.data && t("page_title", { title: q.data.title }));
   const issues = useQuery({
     queryKey: ["issues", ctx.p.id, "milestone", id, q.data?.title],
     queryFn: () => api.get<S["IssueList"]>(`/projects/${ctx.p.id}/issues${qs({ milestone: q.data!.title, state: "all", per_page: 100 })}`),
@@ -351,16 +355,16 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
   };
   const remove = async (m: M) => {
     const ok = await confirm({
-      title: `Delete the milestone “${m.title}”?`,
-      body: "Its dates and description go; its issues and merge requests stay, without a milestone.",
-      action: "Delete milestone",
+      title: t("delete_title", { title: m.title }),
+      body: t("delete_body"),
+      action: t("delete"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.del(path);
       qc.invalidateQueries({ queryKey: ["milestones", ctx.p.id] });
-      toast.ok(`Milestone ${m.title} deleted`);
+      toast.ok(t("deleted", { title: m.title }));
       nav(`${ctx.web}/-/milestones`);
     } catch (e) {
       toast.error(e);
@@ -384,24 +388,24 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
               !complete(m) && (
                 <button className="btn" onClick={() => setState(m.state === "active" ? "closed" : "active")}>
                   {m.state === "active" ? <CheckCircle2 size={14} /> : <RotateCcw size={14} />}
-                  {m.state === "active" ? "Close milestone" : "Reopen milestone"}
+                  {t(m.state === "active" ? "close" : "reopen")}
                 </button>
               )
             }
-            edit={ctx.p.can_push && { label: `Edit milestone ${m.title}`, title: "Edit", to: `${ctx.web}/-/milestones/${m.id}/edit` }}
-            remove={ctx.p.can_push && { label: `Delete milestone ${m.title}`, title: "Delete", onClick: () => remove(m) }}
+            edit={ctx.p.can_push && { label: t("edit_named", { title: m.title }), title: t("common:actions.edit"), to: `${ctx.web}/-/milestones/${m.id}/edit` }}
+            remove={ctx.p.can_push && { label: t("delete_named", { title: m.title }), title: t("common:actions.delete"), onClick: () => remove(m) }}
           />
           <MilestoneDecision ctx={ctx} m={m} onClose={() => setState("closed")} />
           <Progress m={m} />
           {m.description && <Markdown className="markdown" html={m.description_html} />}
-          <section className="stack" style={{ gap: 8 }} aria-label="Issues">
+          <section className="stack" style={{ gap: 8 }} aria-label={t("issues_title")}>
             <h2 className="section-title">
-              Issues <span className="section-count">{m.open_issues + m.closed_issues}</span>
+              {t("issues_title")} <span className="section-count">{m.open_issues + m.closed_issues}</span>
             </h2>
             <Q q={issues}>
               {(d) =>
                 d.issues.length === 0 ? (
-                  <Empty>No issues on this milestone.</Empty>
+                  <Empty>{t("no_issues")}</Empty>
                 ) : (
                   <div className="list rows">
                     {/* the open ones first, as what is left is read first */}
@@ -425,14 +429,14 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
             </Q>
           </section>
           {ctx.p.can_read_code && (
-            <section className="stack" style={{ gap: 8 }} aria-label="Merge requests">
+            <section className="stack" style={{ gap: 8 }} aria-label={t("mrs_title")}>
               <h2 className="section-title">
-                Merge requests <span className="section-count">{m.open_merge_requests + m.merged_merge_requests}</span>
+                {t("mrs_title")} <span className="section-count">{m.open_merge_requests + m.merged_merge_requests}</span>
               </h2>
               <Q q={mrs}>
                 {(list) =>
                   list.length === 0 ? (
-                    <Empty>No merge requests on this milestone.</Empty>
+                    <Empty>{t("no_mrs")}</Empty>
                   ) : (
                     <div className="list rows">
                       {[...list]
@@ -467,6 +471,7 @@ export function MilestoneForm({ ctx, id }: { ctx: Ctx; id?: number }) {
 }
 
 function Form({ ctx, m }: { ctx: Ctx; m?: M }) {
+  const { t } = useTranslation("milestones");
   const nav = useNavigate();
   const qc = useQueryClient();
   const [title, setTitle] = useState(m?.title ?? "");
@@ -482,25 +487,25 @@ function Form({ ctx, m }: { ctx: Ctx; m?: M }) {
   };
   return (
     <CreatePage
-      title={m ? `Edit ${m.title}` : "New milestone"}
-      sub={!m && "A goal, its date, and what it takes to reach it."}
-      action={m ? "Save changes" : "Create milestone"}
+      title={m ? t("form.edit", { title: m.title }) : t("new")}
+      sub={!m && t("form.sub")}
+      action={t(m ? "form.save" : "form.create")}
       ready={!!title.trim()}
       submit={save}
       back={m ? `${ctx.web}/-/milestones/${m.id}` : `${ctx.web}/-/milestones`}
       side={
         <>
-          <Choice label="Start date">
-            <DateField label="Start date" value={start} onChange={setStart} />
+          <Choice label={t("start_date")}>
+            <DateField label={t("start_date")} value={start} onChange={setStart} />
           </Choice>
-          <Choice label="Due date">
-            <DateField label="Due date" value={due} onChange={setDue} />
+          <Choice label={t("due_date")}>
+            <DateField label={t("due_date")} value={due} onChange={setDue} />
           </Choice>
         </>
       }
     >
-      <Field label="Title">
-        <input className="create-name" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="v1.0" />
+      <Field label={t("form.title")}>
+        <input className="create-name" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("form.title_example")} />
       </Field>
       <MarkdownField projectId={ctx.p.id} rows={10} value={description} onChange={setDescription} />
     </CreatePage>
@@ -509,21 +514,22 @@ function Form({ ctx, m }: { ctx: Ctx; m?: M }) {
 
 /** Sidebar fact: the milestone, editable by those who may set labels. */
 export function MilestoneFact({ ctx, current, title, canEdit, onChange }: { ctx: Ctx; current?: number | null; title?: string | null; canEdit: boolean; onChange: (id: number) => void }) {
+  const { t } = useTranslation("milestones");
   const list = useMilestones(ctx.p.id, "active");
-  const options = [{ value: "0", label: "No milestone" }, ...(list.data ?? []).map((m) => ({ value: String(m.id), label: m.title }))];
+  const options = [{ value: "0", label: t("fact.no_milestone") }, ...(list.data ?? []).map((m) => ({ value: String(m.id), label: m.title }))];
   if (current && title && !options.some((o) => o.value === String(current))) options.push({ value: String(current), label: title });
   return (
     <div className="fact">
-      <span className="fact-label">Milestone</span>
+      <span className="fact-label">{t("fact.label")}</span>
       <div className="fact-value column">
         {canEdit ? (
-          <Select label="Milestone" value={String(current ?? 0)} onChange={(v) => onChange(Number(v))} options={options} />
+          <Select label={t("fact.label")} value={String(current ?? 0)} onChange={(v) => onChange(Number(v))} options={options} />
         ) : current && title ? (
           <Link to={`${ctx.web}/-/milestones/${current}`}>
             <MilestoneIcon size={13} /> {title}
           </Link>
         ) : (
-          <span className="muted">None</span>
+          <span className="muted">{t("fact.none")}</span>
         )}
       </div>
     </div>
@@ -532,13 +538,14 @@ export function MilestoneFact({ ctx, current, title, canEdit, onChange }: { ctx:
 
 /** Sidebar fact: an issue's due date. */
 export function DueDateFact({ value, open, canEdit, onChange }: { value?: string | null; open: boolean; canEdit: boolean; onChange: (d: string) => void }) {
+  const { t } = useTranslation("milestones");
   return (
     <div className="fact">
-      <span className="fact-label">Due date</span>
+      <span className="fact-label">{t("due_date")}</span>
       <div className="fact-value column">
         {canEdit ? (
           <>
-            <DateField label="Due date" value={value ?? ""} onChange={onChange} />
+            <DateField label={t("due_date")} value={value ?? ""} onChange={onChange} />
             {/* past, and still open: said in red, as the list does */}
             {open && value && overdue(value) && <span className="error-text small">{dueIn(value)}</span>}
           </>
@@ -547,7 +554,7 @@ export function DueDateFact({ value, open, canEdit, onChange }: { value?: string
             <CalendarDays size={13} /> {day(value)}
           </span>
         ) : (
-          <span className="muted">None</span>
+          <span className="muted">{t("fact.no_date")}</span>
         )}
       </div>
     </div>

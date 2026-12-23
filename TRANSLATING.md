@@ -42,6 +42,10 @@ Each file of `web/src/locales/en/` is a namespace in the app and a document in A
   shown with `<Trans>`.
 - A string that counts has every plural form one of our languages needs, in English
   too (`files_one`, `files_many`, `files_other`), as Accent only knows the keys English has.
+- The catalogs every page needs (`common`, `nav`, `shell`, `home`, `auth`) are in the main bundle.
+  A page's own load with its code: `chunk(withWords(["issues"], () => import("./Issues")))`, its
+  file named in `PageWords` (`web/src/i18n.ts`). A component several pages share has its words in
+  `common`, and is translated with the first of them.
 - `npm run locales`, in `web/`, checks every catalog and counts what is left. A string not
   translated shows in English.
 - `npm run words` fails on words written in the code. A new file has its words in the

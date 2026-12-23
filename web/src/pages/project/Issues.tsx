@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { api, plural, qs, timeAgo, type S } from "../../api/client";
+import { api, qs, type S } from "../../api/client";
+import { ago, day, moment } from "../../words";
 import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed } from "../../components/ui";
 import { Select, Switch } from "../../components/controls";
 import { TemplatePicker } from "../../components/templates";
@@ -15,7 +17,7 @@ import { useConfirm } from "../../shell/dialog";
 import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
 import { usePref } from "../../shell/theme";
 import type { Ctx } from "./Project";
-import { DueDateFact, MilestoneFact, day, overdue, useMilestones } from "./Milestones";
+import { DueDateFact, MilestoneFact, overdue, useMilestones } from "./Milestones";
 import { ReactionBar } from "../../components/Reactions";
 import { Markdown } from "../../components/Markdown";
 import { StateMark, StateOf, issueLook } from "../../components/states";
@@ -33,6 +35,7 @@ function IssueIcon({ state }: { state: string }) {
 const PER_PAGE = 50;
 
 export function IssueList({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const [params, setParams] = useSearchParams();
   const state = (params.get("state") as State) || "opened";
@@ -57,46 +60,47 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
   });
   const labelTo = (l: S["Label"]) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`;
   // the menu names the page: the button ends the filter row (useNamed)
-  const named = useNamed("Issues");
+  const named = useNamed(t("title"));
   const newIssue = user && (
     <Link className="btn primary" to={`${ctx.web}/-/issues/new`}>
-      <Plus size={14} /> New issue
+      <Plus size={14} /> {t("new")}
     </Link>
   );
   return (
     <div className="stack list-page">
-      <ListHead title="Issues">{!named && newIssue}</ListHead>
+      <ListHead title={t("title")}>{!named && newIssue}</ListHead>
       <div className="list-toolbar">
         <FilterTabs
-          label="State"
+          label={t("state")}
           value={state}
           onChange={(v) => set("state", v === "opened" ? "" : v)}
           options={[
-            { value: "opened", label: "Open", count: q.data?.opened },
-            { value: "closed", label: "Closed", count: q.data?.closed },
-            { value: "all", label: "All", count: q.data && q.data.opened + q.data.closed },
+            { value: "opened", label: t("tabs.open"), count: q.data?.opened },
+            { value: "closed", label: t("tabs.closed"), count: q.data?.closed },
+            { value: "all", label: t("tabs.all"), count: q.data && q.data.opened + q.data.closed },
           ]}
         />
         <div className="toolbar-end">
           {(labels.data?.length ?? 0) > 0 && (
             <Select
-              label="Label"
+              label={t("filter.label")}
               value={label}
               onChange={(v) => set("label", v)}
-              options={[{ value: "", label: "Any label" }, ...(labels.data ?? []).map((l) => ({ value: l.name, label: l.name }))]}
+              options={[{ value: "", label: t("filter.any_label") }, ...(labels.data ?? []).map((l) => ({ value: l.name, label: l.name }))]}
               style={{ width: 170 }}
             />
           )}
           {(milestones.data?.length ?? 0) > 0 && (
             <Select
-              label="Milestone"
+              label={t("filter.milestone")}
               value={milestone}
               onChange={(v) => set("milestone", v)}
-              options={[{ value: "", label: "Any milestone" }, { value: "None", label: "No milestone" }, ...(milestones.data ?? []).map((m) => ({ value: m.title, label: m.title }))]}
+              // not words: the server's name for issues on none
+              options={[{ value: "", label: t("filter.any_milestone") }, { value: "None", label: t("filter.no_milestone") }, ...(milestones.data ?? []).map((m) => ({ value: m.title, label: m.title }))]}
               style={{ width: 170 }}
             />
           )}
-          <SearchField value={search} onChange={(v) => (setSearch(v), setPage(1))} placeholder="Filter by title or #number" />
+          <SearchField value={search} onChange={(v) => (setSearch(v), setPage(1))} placeholder={t("filter.search")} />
           {named && newIssue}
         </div>
       </div>
@@ -105,18 +109,15 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
           d.issues.length === 0 ? (
             <Empty>
               {search || label || milestone ? (
-                "No issue matches."
+                t("none.match")
               ) : state === "opened" ? (
-                <>
-                  No open issues.{" "}
-                  {user && (
-                    <Link to={`${ctx.web}/-/issues/new`} className="strong-link">
-                      Open one
-                    </Link>
-                  )}
-                </>
+                user ? (
+                  <Trans t={t} i18nKey="none.open_link" components={{ new: <Link to={`${ctx.web}/-/issues/new`} className="strong-link" /> }} />
+                ) : (
+                  t("none.open")
+                )
               ) : (
-                `No ${state === "all" ? "" : `${state} `}issues.`
+                t(state === "all" ? "none.all" : "none.closed")
               )}
             </Empty>
           ) : (
@@ -135,7 +136,11 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
                     <div className="row-meta">
                       <span>#{i.iid}</span>
                       <span>
-                        {i.state === "closed" && i.closed_at ? `closed ${timeAgo(i.closed_at)}` : `opened ${timeAgo(i.created_at)}`} by <AuthorLink x={i} />
+                        {i.state === "closed" && i.closed_at ? (
+                          <Trans t={t} i18nKey="row.closed" values={{ when: ago(i.closed_at) }} components={{ who: <AuthorLink x={i} /> }} />
+                        ) : (
+                          <Trans t={t} i18nKey="row.opened" values={{ when: ago(i.created_at) }} components={{ who: <AuthorLink x={i} /> }} />
+                        )}
                       </span>
                       {i.milestone_title && (
                         <span>
@@ -143,20 +148,20 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
                         </span>
                       )}
                       {i.due_date && (
-                        <span className={i.state === "opened" && overdue(i.due_date) ? "error-text nowrap" : "nowrap"} title="Due date">
-                          due {day(i.due_date)}
+                        <span className={i.state === "opened" && overdue(i.due_date) ? "error-text nowrap" : "nowrap"} title={t("row.due_title")}>
+                          {t("row.due", { date: day(i.due_date) })}
                         </span>
                       )}
                     </div>
                   </div>
-                  <PeopleAvatars people={i.assignees} label="Assignee" />
+                  <PeopleAvatars people={i.assignees} label={t("assignee")} />
                   {i.notes_count > 0 && (
-                    <span className="row-comments" title={`${i.notes_count} comment${i.notes_count === 1 ? "" : "s"}`}>
+                    <span className="row-comments" title={t("row.comments", { count: i.notes_count })}>
                       <MessageSquare size={14} /> {i.notes_count}
                     </span>
                   )}
-                  <span className="row-time" title={new Date(i.updated_at).toLocaleString()}>
-                    {timeAgo(i.updated_at)}
+                  <span className="row-time" title={moment(i.updated_at)}>
+                    {ago(i.updated_at)}
                   </span>
                 </div>
               ))}
@@ -164,12 +169,13 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
           )
         }
       </Q>
-      <Pager page={page} count={q.data?.issues.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={["Newer", "Older"]} />
+      <Pager page={page} count={q.data?.issues.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
     </div>
   );
 }
 
 export function NewIssue({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["issues", "common"]);
   const nav = useNavigate();
   const qc = useQueryClient();
   // prefilled from elsewhere (`?title=&description=`): the Smart View's "Open an issue"
@@ -198,36 +204,36 @@ export function NewIssue({ ctx }: { ctx: Ctx }) {
   };
   return (
     <CreatePage
-      title="New issue"
-      sub="Report a bug, propose a change, or ask a question."
-      action="Create issue"
+      title={t("new")}
+      sub={t("create.sub")}
+      action={t("create.action")}
       ready={!!title.trim()}
       submit={create}
       back={`${ctx.web}/-/issues`}
       side={
         <>
-          <PeopleChoice projectId={ctx.p.id} label="Assignees" people={assignees} onChange={setAssignees} />
+          <PeopleChoice projectId={ctx.p.id} label={t("assignees")} people={assignees} onChange={setAssignees} />
           {/* labels and milestones sort the work: for those who do it */}
           {ctx.p.can_push && (
             <>
-              <Choice label="Labels">
+              <Choice label={t("labels_title")}>
                 <LabelList labels={(all.data ?? []).filter((l) => labels.includes(l.name))} />
-                <LabelPicker projectId={ctx.p.id} manage={`${ctx.web}/-/labels`} value={labels} onChange={setLabels} trigger={<EditLabelsButton>{labels.length > 0 ? "Edit" : "Choose"}</EditLabelsButton>} />
+                <LabelPicker projectId={ctx.p.id} manage={`${ctx.web}/-/labels`} value={labels} onChange={setLabels} trigger={<EditLabelsButton>{labels.length > 0 ? t("common:actions.edit") : t("common:actions.choose")}</EditLabelsButton>} />
               </Choice>
               <MilestoneFact ctx={ctx} current={milestone} canEdit onChange={setMilestone} />
             </>
           )}
           <DueDateFact value={due} open canEdit onChange={setDue} />
-          <Choice label="Visibility" hint={whoSees(confidential)}>
+          <Choice label={t("visibility")} hint={t(whoSees(confidential))}>
             <Switch checked={confidential} onChange={setConfidential}>
-              Confidential
+              {t("confidential")}
             </Switch>
           </Choice>
         </>
       }
     >
-      <Field label="Title">
-        <input className="create-name" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What is wrong, or what you would like" />
+      <Field label={t("create.name")}>
+        <input className="create-name" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("create.placeholder")} />
       </Field>
       <MarkdownField
         projectId={ctx.p.id}
@@ -241,14 +247,15 @@ export function NewIssue({ ctx }: { ctx: Ctx }) {
 }
 
 /** Who sees an issue, under its Confidential switch. */
-const whoSees = (confidential: boolean) => (confidential ? "Only Reporters and up, the author and assignees can see it." : "Everyone who can see the project can see it.");
+const whoSees = (confidential: boolean) => (confidential ? "sees_confidential" : "sees_everyone");
 
 export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
+  const { t } = useTranslation(["issues", "common"]);
   const qc = useQueryClient();
   const toast = useToast();
   const path = `/projects/${ctx.p.id}/issues/${iid}`;
   const q = useQuery({ queryKey: ["issue", ctx.p.id, iid], queryFn: () => api.get<S["IssueDetail"]>(path) });
-  usePageTitle(q.data && `${q.data.title} · Issue #${iid}`);
+  usePageTitle(q.data && t("page_title", { title: q.data.title, iid }));
   const notes = useQuery({ queryKey: ["issue", ctx.p.id, iid, "notes"], queryFn: () => api.get<S["IssueNoteDto"][]>(`${path}/notes`) });
   const labels = useLabels(ctx.p.id);
   const [editing, setEditing] = useState(false);
@@ -278,12 +285,12 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 <span>#{i.iid}</span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  <AuthorLink x={i} /> opened {timeAgo(i.created_at)}
+                  <Trans t={t} i18nKey="head.opened" values={{ when: ago(i.created_at) }} components={{ who: <AuthorLink x={i} /> }} />
                 </span>
                 {i.updated_at !== i.created_at && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span>updated {timeAgo(i.updated_at)}</span>
+                    <span>{t("head.updated", { when: ago(i.updated_at) })}</span>
                   </>
                 )}
               </>
@@ -292,16 +299,16 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             words={
               i.can_edit &&
               (i.state === "opened" ? (
-                <button className="btn" onClick={() => update({ state_event: "close" }, "Issue closed")}>
-                  <CheckCircle2 size={14} /> Close issue
+                <button className="btn" onClick={() => update({ state_event: "close" }, t("closed_done"))}>
+                  <CheckCircle2 size={14} /> {t("close")}
                 </button>
               ) : (
-                <button className="btn" onClick={() => update({ state_event: "reopen" }, "Issue reopened")}>
-                  <RotateCcw size={14} /> Reopen issue
+                <button className="btn" onClick={() => update({ state_event: "reopen" }, t("reopened_done"))}>
+                  <RotateCcw size={14} /> {t("reopen")}
                 </button>
               ))
             }
-            edit={i.can_edit && !editing && { label: "Edit title and description", onClick: () => setEditing(true) }}
+            edit={i.can_edit && !editing && { label: t("head.edit"), onClick: () => setEditing(true) }}
           />
           <div className="mr-layout with-panel issue-layout">
             <div className="mr-main">
@@ -309,29 +316,29 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 {editing ? (
                   <EditIssue projectId={ctx.p.id} i={i} path={path} done={() => (setEditing(false), refresh())} />
                 ) : (
-                  <section className="mr-description markdown" aria-label="Description">
-                    {i.description ? <Markdown html={i.description_html} /> : <p className="muted">No description.</p>}
+                  <section className="mr-description markdown" aria-label={t("description")}>
+                    {i.description ? <Markdown html={i.description_html} /> : <p className="muted">{t("no_description")}</p>}
                   </section>
                 )}
                 <ReactionBar base={path} />
                 <Q q={notes}>{(list) => <IssueActivity ctx={ctx} i={i} notes={list} labels={labels.data} refresh={refresh} />}</Q>
               </div>
             </div>
-            <aside className="mr-aside" aria-label="Issue details">
+            <aside className="mr-aside" aria-label={t("details")}>
               <section className="mr-facts">
                 <div className="fact">
-                  <span className="fact-label">Assignees</span>
+                  <span className="fact-label">{t("assignees")}</span>
                   <div className="fact-value column">
                     <PeopleList people={i.assignees} />
                     {i.can_assign && (
-                      <PeoplePicker projectId={ctx.p.id} label="Assignees" selected={i.assignees} onChange={(ids) => update({ assignee_ids: ids })} trigger={<EditPeopleButton />} />
+                      <PeoplePicker projectId={ctx.p.id} label={t("assignees")} selected={i.assignees} onChange={(ids) => update({ assignee_ids: ids })} trigger={<EditPeopleButton />} />
                     )}
                   </div>
                 </div>
                 <div className="fact">
-                  <span className="fact-label">Labels</span>
+                  <span className="fact-label">{t("labels_title")}</span>
                   <div className="fact-value column">
-                    {i.labels.length === 0 ? <span className="muted">None</span> : <LabelList labels={i.labels} to={(l) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`} />}
+                    {i.labels.length === 0 ? <span className="muted">{t("no_labels")}</span> : <LabelList labels={i.labels} to={(l) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`} />}
                     {i.can_label && (
                       <LabelPicker
                         projectId={ctx.p.id}
@@ -346,14 +353,14 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 <MilestoneFact ctx={ctx} current={i.milestone_id} title={i.milestone_title} canEdit={i.can_label} onChange={(id) => update({ milestone_id: id })} />
                 {i.merge_requests.length > 0 && (
                   <div className="fact stacked">
-                    <span className="fact-label">Merge requests</span>
+                    <span className="fact-label">{t("mrs.title")}</span>
                     <div className="fact-value column related-mrs">
                       {i.merge_requests.map((m) => (
-                        <Link key={m.iid} to={`${ctx.web}/-/merge_requests/${m.iid}`} className="related-mr" title={m.closes ? `Closes this issue when it merges` : `Mentions this issue`}>
+                        <Link key={m.iid} to={`${ctx.web}/-/merge_requests/${m.iid}`} className="related-mr" title={t(m.closes ? "mrs.closes_hint" : "mrs.mentions_hint")}>
                           <MrStateMark state={m.state} />
                           <span className="ellipsis">{m.title}</span>
                           <span className="faint nowrap">!{m.iid}</span>
-                          {m.closes && <Badge>closes</Badge>}
+                          {m.closes && <Badge>{t("mrs.closes")}</Badge>}
                         </Link>
                       ))}
                     </div>
@@ -361,22 +368,22 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 )}
                 {(i.can_set_confidential || i.confidential) && (
                   <div className="fact">
-                    <span className="fact-label">Visibility</span>
+                    <span className="fact-label">{t("visibility")}</span>
                     <div className="fact-value column">
                       {i.can_set_confidential ? (
-                        <Switch checked={i.confidential} onChange={(v) => update({ confidential: v }, v ? "Issue made confidential" : "Issue made visible to everyone")}>
-                          Confidential
+                        <Switch checked={i.confidential} onChange={(v) => update({ confidential: v }, t(v ? "made_confidential" : "made_visible"))}>
+                          {t("confidential")}
                         </Switch>
                       ) : (
-                        <span>Confidential</span>
+                        <span>{t("confidential")}</span>
                       )}
-                      <span className="muted small">{whoSees(i.confidential)}</span>
+                      <span className="muted small">{t(whoSees(i.confidential))}</span>
                     </div>
                   </div>
                 )}
                 <DueDateFact value={i.due_date} open={i.state === "opened"} canEdit={i.can_edit} onChange={(d) => update({ due_date: d })} />
                 <div className="fact">
-                  <span className="fact-label">Author</span>
+                  <span className="fact-label">{t("author")}</span>
                   <div className="fact-value">
                     <Avatar name={authorOf(i)} username={i.author_username} />
                     <AuthorLink x={i} />
@@ -384,9 +391,9 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                   </div>
                 </div>
                 <div className="fact">
-                  <span className="fact-label">Created</span>
-                  <div className="fact-value" title={new Date(i.created_at).toLocaleString()}>
-                    {new Date(i.created_at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}
+                  <span className="fact-label">{t("created")}</span>
+                  <div className="fact-value" title={moment(i.created_at)}>
+                    {day(i.created_at)}
                   </div>
                 </div>
               </section>
@@ -399,6 +406,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
 }
 
 function EditIssue({ projectId, i, path, done }: { projectId: number; i: S["IssueDetail"]; path: string; done: () => void }) {
+  const { t } = useTranslation(["issues", "common"]);
   const [title, setTitle] = useState(i.title);
   const [description, setDescription] = useState(i.description);
   const [error, setError] = useState<unknown>(null);
@@ -416,18 +424,18 @@ function EditIssue({ projectId, i, path, done }: { projectId: number; i: S["Issu
       }}
     >
       <ErrorBox error={error} />
-      <Field label="Title">
+      <Field label={t("create.name")}>
         <input value={title} onChange={(e) => setTitle(e.target.value)} />
       </Field>
-      <Field label="Description">
-        <MarkdownEditor projectId={projectId} rows={8} value={description} onChange={setDescription} label="Description" />
+      <Field label={t("description")}>
+        <MarkdownEditor projectId={projectId} rows={8} value={description} onChange={setDescription} label={t("description")} />
       </Field>
       <div className="row">
         <button className="btn primary" disabled={!title.trim()}>
-          Save
+          {t("common:actions.save")}
         </button>
         <button type="button" className="btn" onClick={done}>
-          Cancel
+          {t("common:actions.cancel")}
         </button>
       </div>
     </form>
@@ -435,6 +443,7 @@ function EditIssue({ projectId, i, path, done }: { projectId: number; i: S["Issu
 }
 
 function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["IssueDetail"]; notes: S["IssueNoteDto"][]; labels?: S["LabelWithCounts"][]; refresh: () => void }) {
+  const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const milestones = useMilestones(ctx.p.id, "all");
   const toast = useToast();
@@ -490,7 +499,7 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
     });
   }
   return (
-    <section className="activity" aria-label="Activity">
+    <section className="activity" aria-label={t("common:activity.title")}>
       <ActivityHead shows={shows} onShow={setShows} />
       <Timeline entries={entries} />
       {user ? (
@@ -502,22 +511,22 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
           }}
         >
           <ErrorBox error={error} />
-          <MarkdownEditor projectId={ctx.p.id} rows={3} placeholder={internal ? "Leave an internal comment" : "Leave a comment"} value={body} onChange={setBody} label="Comment" commands="issue" />
+          <MarkdownEditor projectId={ctx.p.id} rows={3} placeholder={t(internal ? "comment.leave_internal" : "comment.leave")} value={body} onChange={setBody} label={t("comment.label")} commands="issue" />
           <div className="row wrap" style={{ justifyContent: "flex-end" }}>
             {i.can_comment_internal && <InternalToggle grow checked={internal} onChange={setInternal} />}
             {i.can_edit && (
               <button type="button" className="btn" onClick={() => send(i.state === "opened")}>
-                {i.state === "opened" ? (body.trim() ? "Close with comment" : "Close issue") : body.trim() ? "Reopen with comment" : "Reopen issue"}
+                {t(i.state === "opened" ? (body.trim() ? "close_with" : "close") : body.trim() ? "reopen_with" : "reopen")}
               </button>
             )}
             <button className="btn primary" disabled={!body.trim()}>
-              Comment
+              {t("comment.send")}
             </button>
           </div>
         </form>
       ) : (
         <p className="muted small">
-          <Link to={`/login?next=${encodeURIComponent(location.pathname)}`}>Sign in</Link> to comment.
+          <Trans t={t} i18nKey="comment.sign_in" components={{ in: <Link to={`/login?next=${encodeURIComponent(location.pathname)}`} /> }} />
         </p>
       )}
     </section>
@@ -529,6 +538,7 @@ function IssueActivity({ ctx, i, notes, labels, refresh }: { ctx: Ctx; i: S["Iss
  * a reply is as internal as its thread.
  */
 function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; root: S["IssueNoteDto"]; replies: S["IssueNoteDto"][]; refresh: () => void; toast: ReturnType<typeof useToast> }) {
+  const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(false);
@@ -555,20 +565,20 @@ function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S
         {user &&
           (open ? (
             <form className="stack" style={{ gap: 6 }} onSubmit={send}>
-              <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={reply} onChange={setReply} placeholder={root.internal ? "Reply internally…" : "Reply…"} label="Reply" commands="issue" />
+              <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={reply} onChange={setReply} placeholder={t(root.internal ? "comment.reply_internal" : "comment.reply_placeholder")} label={t("comment.reply_label")} commands="issue" />
               <div className="row">
                 <button className="btn primary small" disabled={!reply.trim()}>
-                  Reply
+                  {t("comment.reply")}
                 </button>
                 <button type="button" className="btn small" onClick={() => setOpen(false)}>
-                  Cancel
+                  {t("common:actions.cancel")}
                 </button>
               </div>
             </form>
           ) : (
             <div>
               <button className="link-btn small" onClick={() => setOpen(true)}>
-                Reply
+                {t("comment.reply")}
               </button>
             </div>
           ))}
@@ -579,6 +589,7 @@ function IssueThread({ ctx, i, root, replies, refresh, toast }: { ctx: Ctx; i: S
 
 /** One comment of a thread: its author edits it; they, or a Maintainer, delete it (the first one with its replies). */
 function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; i: S["IssueDetail"]; n: S["IssueNoteDto"]; root: S["IssueNoteDto"]; replies: number; refresh: () => void; toast: ReturnType<typeof useToast> }) {
+  const { t } = useTranslation(["issues", "common"]);
   const { user } = useSession();
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
@@ -594,27 +605,27 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; 
           <strong>
             <AuthorLink x={n} />
           </strong>{" "}
-          <span className="faint">{timeAgo(n.created_at)}</span>
+          <span className="faint">{ago(n.created_at)}</span>
           {/* replies to an internal thread are internal too: its tint says so */}
           {n.internal && (n.id === root.id || !root.internal) && <InternalMark />}
           <ImportedMark x={n} />
           {own && !editing && (
             <button className="link-btn small" onClick={() => setEditing(true)}>
-              Edit
+              {t("common:actions.edit")}
             </button>
           )}
           {(own || ctx.p.can_admin) && (
             <button
               className="link-btn small danger"
-              aria-label="Delete comment"
+              aria-label={t("comment.delete")}
               onClick={async () => {
-                const body = replies ? `${replies === 1 ? "Its reply goes" : `Its ${replies} replies go`} with it.` : undefined;
-                if (!(await confirm({ title: "Delete this comment?", body, action: "Delete comment", danger: true }))) return;
+                const body = replies ? t("comment.delete_replies", { count: replies }) : undefined;
+                if (!(await confirm({ title: t("comment.delete_title"), body, action: t("comment.delete"), danger: true }))) return;
                 await api.del(path).catch(toast.error);
                 refresh();
               }}
             >
-              Delete
+              {t("common:actions.delete")}
             </button>
           )}
         </div>
@@ -633,13 +644,13 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; 
               }
             }}
           >
-            <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={body} onChange={setBody} label="Edit comment" />
+            <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={body} onChange={setBody} label={t("comment.edit")} />
             <div className="row">
               <button className="btn primary small" disabled={!body.trim()}>
-                Save
+                {t("common:actions.save")}
               </button>
               <button type="button" className="btn small" onClick={() => setEditing(false)}>
-                Cancel
+                {t("common:actions.cancel")}
               </button>
             </div>
           </form>
@@ -657,6 +668,7 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast }: { ctx: Ctx; 
 // ------------------------------------------------------------------ labels page
 
 export function LabelsPage({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["issues", "common"]);
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
@@ -672,18 +684,18 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
   const target = typeof editing === "number" ? labels.data?.find((l) => l.id === editing) : undefined;
   const close = () => setEditing(null);
   // the menu names the page: the button ends the filter row (useNamed)
-  const named = useNamed("Labels");
+  const named = useNamed(t("labels.title"));
   const addLabel = ctx.p.can_push && (
     <button className="btn primary" onClick={() => setEditing("new")}>
-      <Plus size={14} /> Add a label
+      <Plus size={14} /> {t("labels.add_a")}
     </button>
   );
   return (
     <div className="stack list-page">
-      <ListHead title="Labels" sub="Sort issues and merge requests by topic, priority or team.">
+      <ListHead title={t("labels.title")} sub={t("labels.sub")}>
         {!named && addLabel}
       </ListHead>
-      <FormDialog open={editing != null} onClose={close} title={editing === "new" ? "Add a label" : "Edit the label"}>
+      <FormDialog open={editing != null} onClose={close} title={t(editing === "new" ? "labels.add_a" : "labels.edit_title")}>
         {(editing === "new" || target) && (
           <LabelForm
             key={String(editing)}
@@ -699,13 +711,13 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
         )}
       </FormDialog>
       <div className="list-toolbar plain">
-        <SearchField value={search} onChange={setSearch} placeholder="Filter labels" />
+        <SearchField value={search} onChange={setSearch} placeholder={t("labels.filter")} />
         {named && addLabel && <div className="toolbar-end">{addLabel}</div>}
       </div>
       <Q q={labels}>
         {(all) => {
           const list = all.filter((l) => l.name.toLowerCase().includes(search.toLowerCase()) || l.description.toLowerCase().includes(search.toLowerCase()));
-          if (list.length === 0) return <Empty>{search ? "No label matches." : ctx.p.can_push ? "No labels yet. Create one to sort issues and merge requests." : "No labels yet."}</Empty>;
+          if (list.length === 0) return <Empty>{t(search ? "labels.no_match" : ctx.p.can_push ? "labels.none_create" : "labels.none")}</Empty>;
           return (
             <div className="list rows">
               {list.map((l) => (
@@ -716,24 +728,24 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
                     <span className="grow muted small ellipsis">{l.description}</span>
                     {/* what it is on, in words; the issues it is on are a click away */}
                     <span className="label-row-counts muted">
-                      {l.open_issues > 0 ? <Link to={`${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`}>{plural(l.open_issues, "open issue")}</Link> : <span>{plural(0, "open issue")}</span>}
+                      {l.open_issues > 0 ? <Link to={`${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`}>{t("labels.open_issues", { count: l.open_issues })}</Link> : <span>{t("labels.open_issues", { count: 0 })}</span>}
                       <span className="faint">·</span>
-                      <span>{plural(l.open_merge_requests, "open merge request")}</span>
+                      <span>{t("labels.open_mrs", { count: l.open_merge_requests })}</span>
                     </span>
                     {ctx.p.can_push && (
                       <>
-                        <button className="icon-btn" aria-label={`Edit ${l.name}`} title="Edit" onClick={() => setEditing(l.id)}>
+                        <button className="icon-btn" aria-label={t("labels.edit", { name: l.name })} title={t("common:actions.edit")} onClick={() => setEditing(l.id)}>
                           <Pencil size={15} />
                         </button>
                         <button
                           className="icon-btn"
-                          aria-label={`Delete ${l.name}`}
-                          title="Delete"
+                          aria-label={t("labels.delete", { name: l.name })}
+                          title={t("common:actions.delete")}
                           onClick={async () => {
                             const ok = await confirm({
-                              title: `Delete the label “${l.name}”?`,
-                              body: "It is removed from every issue and merge request.",
-                              action: "Delete label",
+                              title: t("labels.delete_title", { name: l.name }),
+                              body: t("labels.delete_body"),
+                              action: t("labels.delete_action"),
                               danger: true,
                             });
                             if (!ok) return;
@@ -763,6 +775,7 @@ const SWATCHES = ["#6366f1", "#0ea5e9", "#14b8a6", "#22c55e", "#eab308", "#f9731
 
 /** A label to add or change, in its window: its chip shows as it is typed. */
 function LabelForm({ ctx, label, onSaved, onCancel }: { ctx: Ctx; label?: S["LabelWithCounts"]; onSaved: (name: string) => void; onCancel: () => void }) {
+  const { t } = useTranslation(["issues", "common"]);
   const [name, setName] = useState(label?.name ?? "");
   const [color, setColor] = useState(label?.color ?? SWATCHES[Math.floor(Math.random() * SWATCHES.length)]);
   const [description, setDescription] = useState(label?.description ?? "");
@@ -780,27 +793,27 @@ function LabelForm({ ctx, label, onSaved, onCancel }: { ctx: Ctx; label?: S["Lab
   return (
     <form className="stack" onSubmit={submit}>
       <ErrorBox error={error} />
-        <Field label="Name">
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="bug" />
+        <Field label={t("labels.name")}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("labels.name_example")} />
         </Field>
-        <Field label="Description">
-          <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Something does not work" />
+        <Field label={t("labels.description")}>
+          <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("labels.description_example")} />
         </Field>
-        <FieldGroup label="Color">
+        <FieldGroup label={t("labels.color")}>
           <div className="swatches">
             {SWATCHES.map((s) => (
               <button key={s} type="button" className={`swatch ${s === color ? "on" : ""}`} style={{ background: s }} aria-label={s} aria-pressed={s === color} onClick={() => setColor(s)} />
             ))}
-            <input className="swatch-hex" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Hex color" />
+            <input className="swatch-hex" value={color} onChange={(e) => setColor(e.target.value)} aria-label={t("labels.hex")} />
           </div>
         </FieldGroup>
       <div className="modal-actions">
         <span className="grow">{name.trim() && <LabelChip label={{ name: name.trim(), color: /^#[0-9a-f]{6}$/i.test(color) ? color : "var(--text-faint)", description }} />}</span>
         <button type="button" className="btn" onClick={onCancel}>
-          Cancel
+          {t("common:actions.cancel")}
         </button>
         <button className="btn primary" disabled={!name.trim()}>
-          {label ? "Save" : "Add label"}
+          {label ? t("common:actions.save") : t("labels.add")}
         </button>
       </div>
     </form>
@@ -809,7 +822,8 @@ function LabelForm({ ctx, label, onSaved, onCancel }: { ctx: Ctx; label?: S["Lab
 
 /** A merge request's state as a small colored icon. */
 function MrStateMark({ state }: { state: string }) {
-  if (state === "merged") return <GitMerge size={14} className="mr-mark merged" aria-label="Merged" />;
-  if (state === "closed") return <GitPullRequestClosed size={14} className="mr-mark closed" aria-label="Closed" />;
-  return <GitPullRequestArrow size={14} className="mr-mark opened" aria-label="Open" />;
+  const { t } = useTranslation();
+  if (state === "merged") return <GitMerge size={14} className="mr-mark merged" aria-label={t("state.merged")} />;
+  if (state === "closed") return <GitPullRequestClosed size={14} className="mr-mark closed" aria-label={t("state.closed")} />;
+  return <GitPullRequestArrow size={14} className="mr-mark opened" aria-label={t("state.opened")} />;
 }
