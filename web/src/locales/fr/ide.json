@@ -1,1 +1,131 @@
-{}
+{
+  "title": "IDE web",
+  "intro": "Choisissez un fichier dans la liste, ou créez-en un. Vos modifications restent dans ce navigateur jusqu’à ce que vous les commitiez.",
+  "status": {
+    "added": "nouveau",
+    "modified": "modifié",
+    "deleted": "supprimé",
+    "renamed": "renommé"
+  },
+  "side": {
+    "label": "Fichiers et modifications",
+    "panel": "Panneau latéral",
+    "files": "Fichiers",
+    "changes": "Modifications",
+    "go_to": "Aller au fichier",
+    "go_to_keys": "Aller au fichier ({{keys}}+P)"
+  },
+  "tabs": {
+    "label": "Fichiers ouverts",
+    "close": "Fermer",
+    "close_named": "Fermer {{path}}",
+    "preview": "Aperçu",
+    "preview_hint": "Afficher les fichiers Markdown tels qu’ils seront lus",
+    "diff": "Afficher les modifications",
+    "diff_hint": "Afficher ce qui a changé dans les fichiers"
+  },
+  "path": {
+    "label": "Chemin du fichier",
+    "missing": "Donnez un chemin au fichier",
+    "no_name": "Donnez un nom au fichier après le dossier",
+    "slashes": "Un chemin est fait de noms séparés par une seule barre oblique",
+    "git": "Rien ne peut s’appeler .git",
+    "control": "Un chemin ne peut pas contenir de caractères de contrôle",
+    "exists": "{{path}} existe déjà",
+    "same_name": "Un fichier et un dossier ne peuvent pas avoir le même nom",
+    "under_file": "{{path}} est un fichier : rien ne peut aller dessous",
+    "renamed_here": "{{path}} est renommé ici, et encore dans le commit : commitez d’abord le renommage",
+    "in_commit": "{{path}} est dans le commit : aucun fichier ne peut prendre ce nom"
+  },
+  "new": {
+    "title": "Nouveau fichier",
+    "action": "Créer",
+    "here": "Nouveau fichier ici",
+    "in": "Nouveau fichier dans {{path}}"
+  },
+  "rename": {
+    "named": "Renommer {{name}}",
+    "action": "Renommer",
+    "hint": "Renommer ou déplacer (F2)",
+    "body": "Un nouveau dossier dans le chemin y déplace le fichier."
+  },
+  "delete": {
+    "title": "Supprimer {{name}} ?",
+    "named": "Supprimer {{path}}",
+    "hint": "Supprimer (Suppr)"
+  },
+  "discard": {
+    "title": "Abandonner les modifications de {{name}} ?",
+    "action": "Abandonner",
+    "one": "Abandonner les modifications",
+    "named": "Abandonner les modifications de {{path}}",
+    "lost_new": "Le fichier n’a jamais été commité : il sera perdu définitivement.",
+    "lost_text": "Ce que vous avez saisi sera perdu définitivement.",
+    "all": "Tout abandonner",
+    "all_title": "Abandonner toutes les modifications ?",
+    "all_body_one": "{{count, number}} fichier reviendra à ce que contient le commit. Ce que vous avez saisi sera perdu définitivement.",
+    "all_body_many": "{{count, number}} de fichiers reviendront à ce que contient le commit. Ce que vous avez saisi sera perdu définitivement.",
+    "all_body_other": "{{count, number}} fichiers reviendront à ce que contient le commit. Ce que vous avez saisi sera perdu définitivement."
+  },
+  "restore": {
+    "action": "Restaurer",
+    "named": "Restaurer {{path}}",
+    "it": "Le restaurer"
+  },
+  "tree": {
+    "failed": "Impossible de lister ce dossier",
+    "empty": "Aucun fichier pour l’instant",
+    "has_changes": "Contient des modifications"
+  },
+  "changes": {
+    "empty": "Aucune modification pour l’instant. Modifiez, ajoutez, renommez ou supprimez des fichiers : ils se rassemblent ici pour être commités ensemble.",
+    "label": "Fichiers modifiés",
+    "too_many": "Un commit accepte {{max}} fichiers au plus : il y en a {{n}}. Commitez-les en plusieurs fois depuis un clone.",
+    "blocked": "a de nouveaux commits",
+    "moved": "<code>{{ref}}</code> a de nouveaux commits depuis que vous avez commencé. Reportez-y vos modifications, ou commitez sur une nouvelle branche.",
+    "moved_empty": "<code>{{ref}}</code> a de nouveaux commits depuis que vous avez commencé. Mettez à jour pour lire ses fichiers tels qu’ils sont maintenant.",
+    "updating": "Mise à jour…",
+    "update": "Mettre à jour vers {{sha}}",
+    "message": "Message de commit",
+    "committing": "Commit en cours…",
+    "commit_one": "Commiter {{count, number}} fichier",
+    "commit_many": "Commiter {{count, number}} de fichiers",
+    "commit_other": "Commiter {{count, number}} fichiers",
+    "committed": "Commit créé sur {{branch}}"
+  },
+  "update": {
+    "title_one": "{{count, number}} fichier a aussi changé sur {{ref}}",
+    "title_many": "{{count, number}} de fichiers ont aussi changé sur {{ref}}",
+    "title_other": "{{count, number}} fichiers ont aussi changé sur {{ref}}",
+    "drops_one": "Mettre à jour abandonne les modifications que vous y avez faites : <code>{{files}}</code>.",
+    "drops_many": "Mettre à jour abandonne les modifications que vous y avez faites : <code>{{files}}</code>.",
+    "drops_other": "Mettre à jour abandonne les modifications que vous y avez faites : <code>{{files}}</code>.",
+    "keep": "Pour tout garder, annulez et commitez sur une nouvelle branche : la merge request montrera le conflit.",
+    "action_one": "L’abandonner et mettre à jour",
+    "action_many": "Les abandonner et mettre à jour",
+    "action_other": "Les abandonner et mettre à jour",
+    "done": "Mis à jour vers {{sha}}"
+  },
+  "bar": {
+    "commit": "Le commit d’où ces fichiers sont lus",
+    "now_at": "{{ref}} est maintenant à {{sha}}",
+    "moved": "{{ref}} a avancé depuis le début de ces modifications",
+    "vim": "Les modes et les touches de Vim dans l’éditeur",
+    "none": "Aucune modification",
+    "kept": "Conservés dans ce navigateur jusqu’à ce que vous les commitiez",
+    "changed_one": "{{count, number}} fichier modifié",
+    "changed_many": "{{count, number}} de fichiers modifiés",
+    "changed_other": "{{count, number}} fichiers modifiés"
+  },
+  "pane": {
+    "content": "Contenu de {{path}}",
+    "deleted": "<code>{{path}}</code> est supprimé par vos modifications.",
+    "renamed": "<code>{{path}}</code> est renommé par vos modifications.",
+    "open": "Ouvrir {{path}}",
+    "absent": "Il n’y a pas de <code>{{path}}</code> dans ce commit.",
+    "binary": "Ce fichier n’est pas du texte : il ne peut pas être modifié ici.",
+    "lfs": "Ce fichier est stocké dans Git LFS : il ne peut pas être modifié ici.",
+    "large": "Ce fichier est trop volumineux pour être modifié ici ({{size}}).",
+    "view": "Le voir dans le dépôt"
+  }
+}

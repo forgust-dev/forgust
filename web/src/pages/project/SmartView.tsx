@@ -2,6 +2,8 @@ import { Fragment, createContext, useCallback, useContext, useEffect, useId, use
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -50,7 +52,8 @@ import {
 import "@xyflow/react/dist/base.css";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
-import { api, listAnd, qs, refLink, timeAgo, type S } from "../../api/client";
+import { api, qs, refLink, type S } from "../../api/client";
+import { ago, day as dayOf, inLocale, listed as listedAnd } from "../../words";
 import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, authorOf, awaiting, type Tone } from "../../components/ui";
 import { Segmented, Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
@@ -61,11 +64,11 @@ import { useNarrow } from "../../shell/media";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
-import { BlockMark, KIND, ROLE, kindAndRole, kindColor, kindName, preloadLogos } from "./blockMark";
-import { LINK_VERB, blockTitle, blockTo, ownerPath } from "./blocks";
+import { BlockMark, kindAndRole, kindColor, kindName, kindWord, preloadLogos, roleWord } from "./blockMark";
+import { blockTitle, blockTo, linkVerb, ownerPath } from "./blocks";
 import { BrokenBand, whatFails, type Broken } from "./broken";
 import { useTags } from "./Code";
-import { StatusIcon, duration, statusLabel } from "./ci/Status";
+import { StatusIcon, duration, statusWord } from "./ci/Status";
 import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
 import { NoMap } from "./mapWords";
@@ -75,6 +78,11 @@ import { PartsKey, PartsView, fits, useBlocksNow, type BlocksNow } from "./parts
 import { onMap, type MapMark, type MapWire, type MrSmart, type OnMap } from "./mrSmart";
 import { chapterTitle, linkKey, replay, size, stories, storyOf, type Chapter, type Event, type Step, type Told } from "./mapHistory";
 import type { Ctx } from "./Project";
+
+// read as it is said, in the language chosen then: what shows it calls `useTranslation`
+const say = i18next.getFixedT(null, "smartView");
+/** A count as the language chosen writes it: `1,204`. */
+const num = (n: number) => n.toLocaleString(i18next.language);
 
 type Block = S["MapBlock"];
 /** The open merge requests that may break a block, by its id: amber on the map until somebody who
@@ -152,19 +160,18 @@ const CORNER_MAP = { w: 15 + 58 + 122 + 8, h: 15 + 86 + 8 };
 const LIST_BELOW = 560;
 
 /** A phone's list, by what the blocks are: what runs first, the data last. */
-const GROUPS: [title: string, kinds: S["MapKind"][]][] = [
-  ["Services", ["service"]],
-  ["Images", ["docker"]],
-  ["Infrastructure", ["helm", "kubernetes", "ansible", "terraform", "pulumi"]],
-  ["Code", ["rust", "node", "python", "go", "code"]],
-  ["Schemas", ["migrations"]],
-  ["CI and docs", ["ci", "docs"]],
-  ["Other", ["other"]],
+const GROUPS: [name: "services" | "images" | "infrastructure" | "code" | "schemas" | "ci_docs" | "other", kinds: S["MapKind"][]][] = [
+  ["services", ["service"]],
+  ["images", ["docker"]],
+  ["infrastructure", ["helm", "kubernetes", "ansible", "terraform", "pulumi"]],
+  ["code", ["rust", "node", "python", "go", "code"]],
+  ["schemas", ["migrations"]],
+  ["ci_docs", ["ci", "docs"]],
+  ["other", ["other"]],
 ];
 /** That one person knows a block only says something once it changed this many times. */
 const SOLO_FROM = 5;
 const solo = (b: Block) => b.bus_factor === 1 && b.people.reduce((n, p) => n + p.commits, 0) >= SOLO_FROM;
-const SOLO = "Only one person made a fifth or more of its recent changes";
 
 /** Full screen (the last button of the Smart View's bar): the page over the whole screen, and its
  *  canvas as tall as the room left under what is above it. */
@@ -174,17 +181,17 @@ const FULL_FOOT = 16;
 
 /** A block's title: its name, but its id when the name is only its path (an image, a schema). */
 const title = blockTitle;
-const where = (path: string) => (path === "." ? "whole repository" : path);
+const where = (path: string) => (path === "." ? say("whole") : path);
 const place = (b: Block) =>
   b.roots.length
     ? where(b.roots[0].path) + (b.roots.length > 1 ? ` +${b.roots.length - 1}` : "")
     : (b.image?.replace(/@sha256:[0-9a-f]+$/, "") ?? b.manifests.map((m) => m.path).join(", "));
-const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /** The project's code as blocks (what is built, run or deployed apart), what each needs, and
  *  the people to ask: the latest map the server made of the default branch, or, from a merge
  *  request (`?mr=`), of its head once it has one. */
 export function SmartView({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const [params, setParams] = useSearchParams();
   const mr = params.get("mr");
   const of = mr && /^\d+$/.test(mr) ? mr : undefined;
@@ -217,7 +224,7 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const waiting = going.waiting;
   const [words, setWords] = useState("");
   // the blocks the words find, in the order the graph shows them
-  const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words]);
+  const found = useMemo(() => (q.data?.map && q.data.lay && words.trim() ? findBlocks(q.data.map, q.data.lay, words) : null), [q.data, words, t]);
   const map = q.data?.map;
   // the main parts (the default branch's alone), else every block; what the address asks, else the
   // parts unless the block it names is none of theirs, or the map of then is asked
@@ -226,14 +233,14 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
   const chosen = params.get("block");
   const partOf = (id: string | null) => (id ? parts?.parts.find((p) => p.blocks.includes(id))?.id : undefined);
   const tab: Tab = !parts || ["history", "share", "impact"].some((k) => params.has(k)) ? "all" : asked === "all" || asked === "parts" ? asked : !chosen || partOf(chosen) ? "parts" : "all";
-  const setTab = (t: Tab) =>
+  const setTab = (to: Tab) =>
     setParams(
       (n) => {
         const next = new URLSearchParams(n);
-        next.set("view", t);
+        next.set("view", to);
         for (const k of ["history", "share", "impact"]) next.delete(k);
         // a block none of the parts stands for is not on their picture
-        if (t === "parts" && !partOf(next.get("block"))) next.delete("block");
+        if (to === "parts" && !partOf(next.get("block"))) next.delete("block");
         return next;
       },
       { replace: true },
@@ -343,9 +350,9 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
         ref={setPage}
         role={full ? "dialog" : undefined}
         aria-modal={full || undefined}
-        aria-label={full ? "Smart View" : undefined}
+        aria-label={full ? t("title") : undefined}
       >
-        <ListHead title="Smart View" sub={ctx.p.description || "The parts of this code, what each needs, and who to ask about them."} />
+        <ListHead title={t("title")} sub={ctx.p.description || t("sub")} />
         <Q q={q}>
           {({ view, map, lay }) =>
             waiting || (of && (awaiting(m) || awaiting(blocks))) ? (
@@ -358,16 +365,16 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
                   <div className="parts-bar smart-tools">
                     {parts && (
                       <Segmented<Tab>
-                        label="What to show"
+                        label={t("bar.show")}
                         value={tab}
                         onChange={setTab}
                         options={[
-                          { value: "parts", label: "Main parts" },
+                          { value: "parts", label: t("bar.main") },
                           {
                             value: "all",
                             label: (
                               <>
-                                All <span className="tab-count">{map.blocks.length.toLocaleString()}</span>
+                                {t("bar.all")} <span className="tab-count">{num(map.blocks.length)}</span>
                               </>
                             ),
                           },
@@ -379,13 +386,13 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
                         type="button"
                         className="btn"
                         aria-pressed={past}
-                        aria-label={`History: ${plural(changes.chapters.length, "change")}`}
-                        title={`The map after each commit of the default branch that changed it: ${plural(changes.chapters.length, "change")} since ${month(changes.start?.at ?? changes.chapters[0].at)}`}
+                        aria-label={t("bar.history_label", { count: changes.chapters.length })}
+                        title={t("bar.history_hint", { count: changes.chapters.length, month: month(changes.start?.at ?? changes.chapters[0].at) })}
                         onClick={() => show("history", past ? null : changes.chapters[changes.chapters.length - 1].commit)}
                       >
                         <HistoryIcon size={14} aria-hidden />
-                        History
-                        <span className="tab-count">{changes.chapters.length.toLocaleString()}</span>
+                        {t("bar.history")}
+                        <span className="tab-count">{num(changes.chapters.length)}</span>
                       </button>
                     )}
                     {alone > 0 && (
@@ -393,13 +400,13 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
                         type="button"
                         className="btn"
                         aria-pressed={sharing}
-                        aria-label={`Known by one person: ${plural(alone, "block")}`}
-                        title={`The blocks only one person knows. ${SOLO}`}
+                        aria-label={t("bar.alone_label", { count: alone })}
+                        title={t("bar.alone_hint")}
                         onClick={() => show("share", sharing ? null : "1")}
                       >
                         <HandHeart size={14} aria-hidden />
-                        Known by one person
-                        <span className="tab-count">{alone.toLocaleString()}</span>
+                        {t("bar.alone")}
+                        <span className="tab-count">{num(alone)}</span>
                       </button>
                     )}
                     <span className="grow" />
@@ -408,12 +415,12 @@ export function SmartView({ ctx }: { ctx: Ctx }) {
                       type="button"
                       ref={toggle}
                       className="btn"
-                      aria-label={full ? "Exit full screen" : "Full screen"}
-                      title={full ? "Exit full screen (Esc)" : "Full screen"}
+                      aria-label={t(full ? "bar.exit" : "bar.full")}
+                      title={t(full ? "bar.exit_hint" : "bar.full")}
                       onClick={() => setFull(!full)}
                     >
                       {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-                      <span className="hide-narrow">{full ? "Exit full screen" : "Full screen"}</span>
+                      <span className="hide-narrow">{t(full ? "bar.exit" : "bar.full")}</span>
                     </button>
                   </div>
                 )}
@@ -461,17 +468,18 @@ const sentenceEnd = (s: string) => {
 /** What stands between the page and an up-to-date map: the Smart View is off, a commit is being
  *  mapped, or the last one could not be. Nothing when the map shown is the latest. */
 function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
+  const { t } = useTranslation("smartView");
   if (!view.enabled) return <TurnOn ctx={ctx} available={view.available} />;
   const run = view.run;
   if (!run) {
-    return view.map ? null : <Empty>No map yet: the default branch is mapped at its next commit.</Empty>;
+    return view.map ? null : <Empty>{t("run.no_map")}</Empty>;
   }
-  const commit = <code>{run.commit.slice(0, 8)}</code>;
+  const commit = run.commit.slice(0, 8);
   if (run.state === "pending") {
     return (
       <div className="banner info" role="status">
         <span className="grow small">
-          {view.map ? <>A newer commit ({commit}) is being mapped: this is the map of the one before.</> : <>The code is being mapped: the map shows here when it is done.</>}
+          {view.map ? <Trans t={t} i18nKey="run.newer" values={{ commit }} components={{ code: <code /> }} /> : t("run.pending")}
         </span>
       </div>
     );
@@ -480,8 +488,8 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
     <div className="banner danger" role="alert">
       <AlertTriangle size={16} />
       <span className="grow small">
-        The commit {commit} could not be mapped{run.error ? <>: {sentenceEnd(run.error)}</> : "."}
-        {view.map && " This is the map of an earlier one."}
+        <Trans t={t} i18nKey={run.error ? "run.failed_why" : "run.failed"} values={{ commit, why: run.error ? sentenceEnd(run.error) : "" }} components={{ code: <code /> }} />
+        {view.map && ` ${t("run.earlier")}`}
       </span>
     </div>
   );
@@ -489,6 +497,7 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
 
 /** The Smart View off: what it shows once on, and turning it on from here. */
 function TurnOn({ ctx, available }: { ctx: Ctx; available: boolean }) {
+  const { t } = useTranslation("smartView");
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const run = useAct(() => {
@@ -497,7 +506,7 @@ function TurnOn({ ctx, available }: { ctx: Ctx; available: boolean }) {
   });
   const on = async () => {
     setBusy(true);
-    await run(() => api.put(`/projects/${ctx.p.id}/smart_view`, { enabled: true }), "Smart View turned on");
+    await run(() => api.put(`/projects/${ctx.p.id}/smart_view`, { enabled: true }), t("off.done"));
     setBusy(false);
   };
   return (
@@ -514,19 +523,19 @@ function TurnOn({ ctx, available }: { ctx: Ctx; available: boolean }) {
         </div>
       ))}
       <div className="smart-off-words">
-        <h2 id="smart-off">See what {ctx.p.name} is made of</h2>
-        <p>Its parts on one picture: what each does, what is broken, and who to ask.</p>
+        <h2 id="smart-off">{t("off.title", { name: ctx.p.name })}</h2>
+        <p>{t("off.text")}</p>
         {!available ? (
-          <p className="muted small">This instance does not offer the Smart View.</p>
+          <p className="muted small">{t("off.unavailable")}</p>
         ) : ctx.p.can_admin ? (
           <>
             <button type="button" className="btn primary large" disabled={busy} aria-busy={busy} onClick={on}>
-              Turn on the Smart View
+              {t("off.turn_on")}
             </button>
-            <p className="muted small">Usually ready in a few seconds. Nothing leaves this server.</p>
+            <p className="muted small">{t("off.note")}</p>
           </>
         ) : (
-          <p className="muted small">A Maintainer of the project can turn it on.</p>
+          <p className="muted small">{t("off.maintainer")}</p>
         )}
       </div>
     </section>
@@ -535,16 +544,17 @@ function TurnOn({ ctx, available }: { ctx: Ctx; available: boolean }) {
 
 /** Words that find blocks by their name, what they are for, where they are or what they are. */
 function FindBlock({ value, onChange, found, onNext, part }: { value: string; onChange: (v: string) => void; found: number; onNext: () => void; part?: boolean }) {
+  const { t } = useTranslation("smartView");
   return (
     <label className="search-field smart-find">
       <Search size={14} aria-hidden />
       <input
         type="search"
         value={value}
-        placeholder={part ? "Find a part" : "Find a block"}
-        aria-label={part ? "Find a part" : "Find a block"}
+        placeholder={t(part ? "find.part" : "find.block")}
+        aria-label={t(part ? "find.part" : "find.block")}
         {...AS_TYPED}
-        aria-description="Enter chooses the next one"
+        aria-description={t("find.keys")}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (composing(e)) return;
@@ -560,7 +570,7 @@ function FindBlock({ value, onChange, found, onNext, part }: { value: string; on
       />
       {value.trim() && (
         <span className="smart-find-count" aria-live="polite">
-          {found ? plural(found, part ? "part" : "block") : "none"}
+          {found ? t(part ? "count.parts" : "count.blocks", { count: found }) : t("find.none")}
         </span>
       )}
     </label>
@@ -580,7 +590,7 @@ function findBlocks(map: S["RepoMap"], lay: Plan, words: string): string[] {
   const score = (b: Block) => {
     const name = [b.id, b.name];
     const about = [...name, b.description ?? "", ...b.roots.map((r) => r.path), b.image ?? ""];
-    return has(name) ? 0 : has(about) ? 1 : has([...about, kindName(b), b.role ? ROLE[b.role] : ""]) ? 2 : -1;
+    return has(name) ? 0 : has(about) ? 1 : has([...about, kindName(b), b.role ? roleWord(b.role) : ""]) ? 2 : -1;
   };
   return map.blocks
     .map((b) => ({ id: b.id, score: score(b) }))
@@ -637,6 +647,7 @@ type MapViewProps = {
 };
 
 function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks, now: going, tab, listed, toAll, mr, over }: MapViewProps) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const [params, setParams] = useSearchParams();
   const byId = useMemo(() => new Map(map.blocks.map((b) => [b.id, b])), [map]);
   const [main, room] = useWidth();
@@ -803,7 +814,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
   if (!map.blocks.length) {
     return (
       <Empty>
-        No blocks found: nothing here is code, a manifest or a deployment the Smart View can draw. An <code>assay.toml</code> at the top of the repository can declare some.
+        <Trans t={t} i18nKey="empty" components={{ code: <code /> }} />
       </Empty>
     );
   }
@@ -863,8 +874,8 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
     const usedBy = lay.edges.filter((e) => e.to === id && mine(e)).length;
     const holder = lay.edges.find((e) => e.to === id && e.kind === "part")?.from;
     const holds = lay.edges.filter((e) => e.from === id && e.kind === "part").length;
-    const said = [needs && `needs ${needs}`, usedBy && `used by ${usedBy}`, holder && `part of ${title(byId.get(holder)!)}`, holds && `contains ${holds}`].filter(Boolean);
-    return said.length ? said.join(" · ") : "not linked to other blocks";
+    const said = [needs && t("tied.needs", { n: needs }), usedBy && t("tied.used_by", { n: usedBy }), holder && t("tied.part_of", { name: title(byId.get(holder)!) }), holds && t("tied.contains", { n: holds })].filter(Boolean);
+    return said.length ? said.join(" · ") : t("tied.none");
   };
   const rank = new Map([...lay.order, ...lay.loose].map((id, i) => [id, i]));
   return (
@@ -873,9 +884,9 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
         <div className="smart-bar">
           {/* what the map holds; History and the blocks one person knows are buttons of the bar above */}
           <span className="row-meta smart-facts">
-            <span>{plural(map.blocks.length, "block")}</span>
-            <span>{plural(map.links.length, "link")}</span>
-            <span>{plural(map.unassigned, "file")} in no block</span>
+            <span>{t("count.blocks", { count: map.blocks.length })}</span>
+            <span>{t("count.links", { count: map.links.length })}</span>
+            <span>{t("in_no_block", { count: map.unassigned })}</span>
           </span>
           {!list && lay.drawn.length > 0 && <Legend />}
         </div>
@@ -887,27 +898,27 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
             <div className="smart-visit" role="status">
               <HistoryIcon size={15} aria-hidden />
               <span className="grow">
-                {plural(fresh.length, "change")} since your last visit: {visitWords(fresh, (id) => (byId.get(id) ? title(byId.get(id)!) : id))}
+                {t("visit.since", { count: fresh.length, what: visitWords(fresh, (id) => (byId.get(id) ? title(byId.get(id)!) : id)) })}
               </span>
               <button type="button" className="btn small" onClick={() => setAt(fresh[0].commit)}>
-                Show them
+                {t("visit.show")}
               </button>
-              <button type="button" className="icon-btn" aria-label="Hide" title="Hide" onClick={() => setQuiet(true)}>
+              <button type="button" className="icon-btn" aria-label={t("visit.hide")} title={t("visit.hide")} onClick={() => setQuiet(true)}>
                 <X size={14} />
               </button>
             </div>
           )}
           {share && !over && <ToShare ctx={ctx} map={map} lay={lay} select={select} me={user?.username} fix={ctx.p.can_write_repository ? fix : undefined} onClose={() => setParam("share", null)} />}
-          {!over && <p className="smart-guide">{framed && "From left to right: what runs, what it is built from, the code, its data. "}Choose a block to see what it needs and who to ask.</p>}
+          {!over && <p className="smart-guide">{framed && `${t("guide.order")} `}{t("guide.choose")}</p>}
           {/* the details: over the canvas when there is one, else beside the blocks */}
           <div className={`smart-layout${details && room > 0 && !framed ? " open" : ""}`}>
             <div className="smart-main" ref={main}>
-              {(["Broken", "May break"] as const).map((name) => {
-                const ids = first.filter((id) => (name === "Broken" ? broken : risky).has(id));
+              {(["broken", "risk"] as const).map((name) => {
+                const ids = first.filter((id) => (name === "broken" ? broken : risky).has(id));
                 return (
                   ids.length > 0 && (
-                    <section key={name} className="smart-group" aria-label={name}>
-                      <h2>{name}</h2>
+                    <section key={name} className="smart-group" aria-label={t(`mark.${name}`)}>
+                      <h2>{t(`mark.${name}`)}</h2>
                       <div className={`smart-grid${list ? " lines" : ""}`}>{ids.map((id) => card(byId.get(id)!, list ? counts(id) : undefined))}</div>
                     </section>
                   )
@@ -934,22 +945,22 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
                   on={on}
                 />
               )}
-              {list && found?.length === 0 && <Empty>No block has “{words.trim()}” in its name, what it is for or where it is.</Empty>}
+              {list && found?.length === 0 && <Empty>{t("find.no_match", { words: words.trim() })}</Empty>}
               {list
                 ? GROUPS.map(([group, kinds]) => {
                     const here = map.blocks.filter((b) => kinds.includes(b.kind) && shown(b) && !first.includes(b.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
                     return (
                       here.length > 0 && (
-                        <section key={group} className="smart-group" aria-label={group}>
-                          <h2>{group}</h2>
+                        <section key={group} className="smart-group" aria-label={t(`group.${group}`)}>
+                          <h2>{t(`group.${group}`)}</h2>
                           <div className="smart-grid lines">{here.map((b) => card(b, marked ? undefined : counts(b.id)))}</div>
                         </section>
                       )
                     );
                   })
                 : loose.length > 0 && (
-                    <section className="smart-group" aria-label="Not linked to other blocks">
-                      <h2>Not linked to other blocks</h2>
+                    <section className="smart-group" aria-label={t("not_linked")}>
+                      <h2>{t("not_linked")}</h2>
                       <div className="smart-grid">{loose.map((id) => card(byId.get(id)!))}</div>
                     </section>
                   )}
@@ -1005,16 +1016,16 @@ type CardMark = Mark | MapMark | "broken";
 /** A block or a link on a canvas that shows a history: not there yet (or no more), there, or marked. */
 type NodeState = "absent" | "present" | Mark;
 const markOf = (s?: NodeState): Mark | undefined => (s === "added" || s === "removed" || s === "changed" ? s : undefined);
-/** What a mark says: what is broken, a commit's, then a merge request's shown over the map (`MapMark`). */
-const MARK: Record<CardMark, [label: string, tone: Tone]> = {
-  broken: ["Broken", "danger"],
-  added: ["New", "ok"],
-  removed: ["Gone", "danger"],
-  changed: ["Changed", "warn"],
-  touched: ["Changed", "neutral"],
-  new: ["New", "ok"],
-  data: ["Data deleted", "warn"],
-  risk: ["May break", "warn"],
+/** What a mark says (`mark.…`): what is broken, a commit's, then a merge request's shown over the map (`MapMark`). */
+const MARK: Record<CardMark, [word: "broken" | "new" | "gone" | "changed" | "data" | "risk", tone: Tone]> = {
+  broken: ["broken", "danger"],
+  added: ["new", "ok"],
+  removed: ["gone", "danger"],
+  changed: ["changed", "warn"],
+  touched: ["changed", "neutral"],
+  new: ["new", "ok"],
+  data: ["data", "warn"],
+  risk: ["risk", "warn"],
 };
 const ofMergeRequest = (m?: CardMark): m is MapMark => m === "touched" || m === "new" || m === "data" || m === "risk";
 /** A line's id on the canvas. */
@@ -1126,6 +1137,7 @@ function Canvas(props: CanvasProps) {
 }
 
 function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, select, room, panel, states, edgeStates, broken, risky, on, follow, tall, frame }: CanvasProps & { tall?: number; frame?: Ref<HTMLDivElement> }) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const flow = useReactFlow();
   const arrow = useId();
   // the frame's border takes 2px; its height: the graph's, within FRAME_MIN and FRAME_MAX, or in
@@ -1230,7 +1242,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         const state = follow ? edgeStates?.get(edgeId(e)) : undefined;
         const step = state === "added" ? "ok" : state === "removed" ? "gone" : undefined;
         const look = w?.tone ?? step ?? ((own && !follow) || (joined && both(e)) ? (quiet ? "near" : "hl") : lit ? "dim" : "");
-        const verb = e.kind !== "part" && own && (follow ? step : !quiet) ? LINK_VERB[e.kind] : undefined;
+        const verb = e.kind !== "part" && own && (follow ? step : !quiet) ? linkVerb(e.kind) : undefined;
         return line(
           edgeId(e),
           e,
@@ -1239,16 +1251,17 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         );
       }),
       ...others.map((w) =>
+        // not words: a line's id
         line(`mr ${w.from}>${w.to}:${w.tone}`, w, {
           kind: "declared",
           look: w.tone,
           word: w.verb,
-          tip: `${title(byId.get(w.from)!)} ${w.verb || "uses"} ${title(byId.get(w.to)!)}`,
+          tip: t("tip.link", { from: title(byId.get(w.from)!), verb: w.verb || linkVerb("uses"), to: title(byId.get(w.to)!) }),
           sides: { from: lay.at.get(w.from)!.w, to: lay.at.get(w.to)!.w },
         }),
       ),
     ];
-  }, [lay, chosen, joined, lit, byId, arrow, edgeStates, on, follow]);
+  }, [lay, chosen, joined, lit, byId, arrow, edgeStates, on, follow, t]);
 
   // a block chosen out of sight, or under the panel: brought to the middle of what is in view (not one
   // a history's step has not). Over a merge request, with those its links tie to it, and only as far
@@ -1298,6 +1311,17 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
     // fitted once, and a resize leaves the view where it was moved to
   }, [fitKey, lay, flow, follow, follow && width, follow && height]);
 
+  // the names of the canvas' buttons
+  const names = useMemo(
+    () => ({
+      "controls.ariaLabel": t("canvas.controls"),
+      "controls.zoomIn.ariaLabel": t("canvas.zoom_in"),
+      "controls.zoomOut.ariaLabel": t("canvas.zoom_out"),
+      "controls.fitView.ariaLabel": t("canvas.fit"),
+    }),
+    [t],
+  );
+
   return (
     <div ref={frame} className={`smart-frame${on ? " over" : ""}`} style={{ height }}>
       <svg className="smart-defs" aria-hidden>
@@ -1314,6 +1338,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
         edges={edges}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
+        ariaLabelConfig={names}
         defaultViewport={open.start}
         minZoom={ZOOM.min}
         maxZoom={ZOOM.max}
@@ -1347,7 +1372,7 @@ function Flow({ lay, byId, jobs, waitsOn, chosen, joined, lit, fit: shown, selec
             zoomable
             position="bottom-left"
             style={{ width: 120, height: 76, marginLeft: 58 }}
-            ariaLabel="Where the view is in the whole graph"
+            ariaLabel={t("canvas.minimap")}
             nodeClassName={(n) => n.className ?? ""}
           />
         )}
@@ -1419,15 +1444,16 @@ const EDGE_TYPES = { link: LinkEdgeView };
 /** What a link says, in a sentence. */
 function tip(e: Edge, byId: Map<string, Block>) {
   const name = (id: string) => (byId.has(id) ? title(byId.get(id)!) : id);
-  if (e.kind === "part") return `${name(e.to)} is part of ${name(e.from)}`;
-  return `${name(e.from)} ${LINK_VERB[e.kind]} ${name(e.to)}${e.via ? ` · ${e.via}` : ""}${e.inferred ? " (a guess)" : ""}`;
+  if (e.kind === "part") return say("tip.part", { child: name(e.to), parent: name(e.from) });
+  return `${say("tip.link", { from: name(e.from), verb: linkVerb(e.kind), to: name(e.to) })}${e.via ? ` · ${e.via}` : ""}${e.inferred ? ` ${say("tip.guess")}` : ""}`;
 }
 
-/** Whose a merge request is, said before "change": `your`, else its author's (`@alice's`). */
-const whose = (m: S["MrListItem"], me?: string) => (m.author_username && m.author_username === me ? "your" : `@${authorOf(m)}'s`);
+/** Whether a merge request is by who is looking. */
+const isMine = (m: S["MrListItem"], me?: string) => !!m.author_username && m.author_username === me;
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told, broken, risk }: CardData) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const mark: CardMark | undefined = broken ? "broken" : risk ? "risk" : told;
   const color = kindColor(b);
   // of code no manifest tells, its kind says its language already
@@ -1452,20 +1478,20 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told,
         <span className={over ? "visually-hidden" : undefined}>{kindAndRole(b)}</span>
         {(solo(b) || status || waits || mark) && (
           <span className="smart-flags">
-            {mark && <span className={`smart-mark-tag tone-${MARK[mark][1]}`}>{MARK[mark][0]}</span>}
+            {mark && <span className={`smart-mark-tag tone-${MARK[mark][1]}`}>{t(`mark.${MARK[mark][0]}`)}</span>}
             {!over && !broken && !risk && solo(b) && (
-              <span className="smart-solo" title={SOLO}>
-                1 person
+              <span className="smart-solo" title={t("solo.hint")}>
+                {t("solo.tag")}
               </span>
             )}
             {!over && waits && (
-              <span className="smart-wait" title={`Waits on ${waits}, which is broken`}>
+              <span className="smart-wait" title={t("waits.hint", { name: waits })}>
                 <Hourglass size={11} aria-hidden />
-                Waits<span className="visually-hidden"> on {waits}</span>
+                <Trans t={t} i18nKey="waits.tag" values={{ name: waits }} components={{ more: <span className="visually-hidden" /> }} />
               </span>
             )}
             {!over && !broken && !risk && status && (
-              <span title={`CI: ${statusLabel(status)}`}>
+              <span title={t("ci.status", { status: statusWord(status) })}>
                 <StatusIcon status={status} size={13} />
               </span>
             )}
@@ -1489,10 +1515,10 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told,
           </span>
         ) : risk ? (
           <span className="smart-files warn-text" title={risk.map((m) => `!${m.iid} ${m.title}`).join("\n")}>
-            {risk.length > 1 ? `By ${risk.length} changes` : `By ${whose(risk[0], me)} change`}
+            {risk.length > 1 ? t("risk.by_many", { n: risk.length }) : isMine(risk[0], me) ? t("risk.by_yours") : t("risk.by", { name: authorOf(risk[0]) })}
           </span>
         ) : (
-          b.files > 0 && <span className="smart-files">{`${plural(b.files, "file")}${lang ? ` · ${lang.name}` : ""}`}</span>
+          b.files > 0 && <span className="smart-files">{`${t("count.files", { count: b.files })}${lang ? ` · ${lang.name}` : ""}`}</span>
         )}
         <span className="smart-people">
           {b.people.slice(0, 3).map((p) => (
@@ -1536,6 +1562,7 @@ type DetailsProps = {
 };
 
 function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, chain, setChain, select, me, fix, over, history }: DetailsProps) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const byId = new Map(map.blocks.map((x) => [x.id, x]));
   const ci = useRef<HTMLElement>(null);
   const go = (id: string) => (
@@ -1555,14 +1582,14 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
         {what && (
           <span className="smart-tie">
             <span className="meta">{what}</span>
-            {e?.inferred && <span className="smart-tag">a guess</span>}
+            {e?.inferred && <span className="smart-tag">{t("details.guess")}</span>}
             {since && (
               <span className="meta smart-since">
-                since <ChapterLink ctx={ctx} c={since} short />
+                <Trans t={t} i18nKey="details.since" components={{ chapter: <ChapterLink ctx={ctx} c={since} short /> }} />
               </span>
             )}
             {e?.via && (
-              <Link className="smart-via" to={refLink(ctx.web, "blob", gitRef, e.via)} title={`From ${e.via}`} aria-label={`From ${e.via}`}>
+              <Link className="smart-via" to={refLink(ctx.web, "blob", gitRef, e.via)} title={t("details.via", { file: e.via })} aria-label={t("details.via", { file: e.via })}>
                 <FileText size={13} aria-hidden />
               </Link>
             )}
@@ -1571,7 +1598,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
       </li>
     );
   };
-  const verb = (e: Edge) => (e.kind === "part" ? undefined : LINK_VERB[e.kind]);
+  const verb = (e: Edge) => (e.kind === "part" ? undefined : linkVerb(e.kind));
   const needs = lay.edges.filter((e) => e.from === b.id && e.kind !== "part");
   const holds = lay.edges.filter((e) => e.from === b.id && e.kind === "part");
   const neededBy = lay.edges.filter((e) => e.to === b.id && e.kind !== "part");
@@ -1591,7 +1618,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
     ...b.manifests
       .filter((m) => !b.roots.some((r) => r.path === m.path))
       .map((m) => (
-        <Link key={m.path} to={at(m)} title={`Found in ${m.path}`}>
+        <Link key={m.path} to={at(m)} title={t("details.found_in", { file: m.path })}>
           {inBlock(m.path)}
         </Link>
       )),
@@ -1599,7 +1626,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
   const own = blockStatus(b, jobs);
   // what its tests run of its files, how its tests went, and what the security scans found in them
   const covered = checks?.coverage?.blocks.find((c) => c.block === b.id && c.lines > 0);
-  const tested = checks?.tests?.blocks.find((t) => t.block === b.id && t.total > 0);
+  const tested = checks?.tests?.blocks.find((x) => x.block === b.id && x.total > 0);
   const found = checks?.findings?.blocks.find((f) => f.block === b.id);
   const open = found ? found.severities.reduce((n, x) => n + x.count, 0) : 0;
   // the pipelines that last ran its jobs, each with those jobs (each once, though the block may
@@ -1619,8 +1646,8 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
   const active = new Set([...committers, ...onlyReviewed.map((r) => r.username)].map((u) => u.toLowerCase()));
   const isMe = (username?: string | null) => !!me && !!username && username.toLowerCase() === me.toLowerCase();
   const declared = (
-    <span className="smart-tag" title="Named in CODEOWNERS or assay.toml">
-      declared
+    <span className="smart-tag" title={t("details.declared_hint")}>
+      {t("details.declared")}
     </span>
   );
   const person = (p: Block["people"][number]) => {
@@ -1637,14 +1664,14 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
           </span>
           <span className="smart-sub">
             <span title={last}>
-              {plural(p.commits, "commit")}
-              {r && ` · ${plural(r.reviews, "review")}`} · {timeAgo(last)}
+              {t("count.commits", { count: p.commits })}
+              {r && ` · ${t("count.reviews", { count: r.reviews })}`} · {ago(last)}
             </span>
             {fix && isMe(p.username) && (
               <>
                 {" · "}
-                <button type="button" className="smart-me" title="Leave yourself out of the people to ask, under all your names and addresses" onClick={() => fix({ kind: "exclude", who: p.name })}>
-                  Leave me out
+                <button type="button" className="smart-me" title={t("details.leave_hint")} onClick={() => fix({ kind: "exclude", who: p.name })}>
+                  {t("details.leave")}
                 </button>
               </>
             )}
@@ -1662,7 +1689,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
           {isNamed(r.username) && declared}
         </span>
         <span className="smart-sub" title={r.last}>
-          {plural(r.reviews, "review")} · {timeAgo(r.last)}
+          {t("count.reviews", { count: r.reviews })} · {ago(r.last)}
         </span>
       </span>
     </li>
@@ -1691,9 +1718,9 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
   ];
   const total = b.languages.reduce((n, l) => n + l.files, 0) || 1;
   const langs = b.languages.slice(0, 5);
-  const pct = (n: number) => Math.max(1, Math.round((100 * n) / total));
+  const pctOf = (n: number) => percent(Math.max(1, Math.round((100 * n) / total)));
   return (
-    <Panel b={b} says="details" close={() => select(null)}>
+    <Panel b={b} says={t("details.says")} close={() => select(null)}>
       {broken && <BrokenBand web={ctx.web} b={broken} />}
       <div className="smart-intro">
         {b.description && <p className="smart-about">{b.description}</p>}
@@ -1711,26 +1738,30 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
             )}
           </div>
         )}
-        {b.parent && <div className="muted small">Part of {go(b.parent)}</div>}
+        {b.parent && <div className="muted small">
+            <Trans t={t} i18nKey="details.part_of" components={{ block: go(b.parent) }} />
+          </div>}
         {own && !(broken && own === "failed") && (
           <div className="smart-states">
             <button
               type="button"
               className={`smart-state ${own}`}
-              title="See its jobs"
+              title={t("ci.see_jobs")}
               onClick={() => ci.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })}
             >
               <span aria-hidden>
                 <StatusIcon status={own} size={13} />
               </span>
-              CI {statusLabel(own)}
+              {t("ci.state", { status: statusWord(own) })}
             </button>
           </div>
         )}
         {waits && (
           <p className="smart-note smart-waits">
             <Hourglass size={14} aria-hidden />
-            <span>Waits on {go(waits)}, which is broken.</span>
+            <span>
+              <Trans t={t} i18nKey="waits.note" components={{ block: go(waits) }} />
+            </span>
           </p>
         )}
         {/* what it would take away, and who to ask, on that merge request's map */}
@@ -1738,53 +1769,58 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
           <p key={m.iid} className="smart-note smart-risk">
             <CircleAlert size={14} aria-hidden />
             <span>
-              {capital(whose(m, me))} change may break it: <Link to={blockTo(ctx.web, b.id, m.iid)}>{m.title}</Link> (!{m.iid}).
+              <Trans
+                t={t}
+                i18nKey={isMine(m, me) ? "risk.yours" : "risk.theirs"}
+                values={{ name: authorOf(m), title: m.title, iid: m.iid }}
+                components={{ a: <Link to={blockTo(ctx.web, b.id, m.iid)} /> }}
+              />
             </span>
           </p>
         ))}
       </div>
       {over && <MrDoes ctx={ctx} m={over.m} s={over.s} b={b} />}
       {b.files > 0 && (
-        <Part icon={FileCode} title="Files" count={b.files}>
-          <div className="lang-bar" role="img" aria-label={langs.map((l) => `${l.name} ${pct(l.files)}%`).join(", ")}>
+        <Part icon={FileCode} title={t("details.files")} count={b.files}>
+          <div className="lang-bar" role="img" aria-label={langs.map((l) => `${l.name} ${pctOf(l.files)}`).join(", ")}>
             {langs.map((l) => (
-              <span key={l.name} style={{ flexGrow: l.files, background: l.color ?? "var(--text-faint)" }} title={`${l.name} ${pct(l.files)}%`} />
+              <span key={l.name} style={{ flexGrow: l.files, background: l.color ?? "var(--text-faint)" }} title={`${l.name} ${pctOf(l.files)}`} />
             ))}
           </div>
           <div className="smart-langs">
             {langs.map((l) => (
               <span key={l.name}>
                 <span className="lang-dot" style={{ background: l.color ?? "var(--text-faint)" }} />
-                {l.name} <span className="muted">{pct(l.files)}%</span>
+                {l.name} <span className="muted">{pctOf(l.files)}</span>
               </span>
             ))}
           </div>
         </Part>
       )}
       {people.length > 0 && (
-        <Part icon={Users} title="People to ask" count={people.length}>
+        <Part icon={Users} title={t("details.people")} count={people.length}>
           <ul>{people}</ul>
-          {solo(b) && <p className="smart-note">{SOLO}: worth sharing what they know.</p>}
+          {solo(b) && <p className="smart-note">{t("solo.note")}</p>}
           {(b.people.length > 0 || b.reviewers.length > 0) && (
             <p className="muted small">
-              From the {b.reviewers.length > 0 ? "commits and reviews" : "commits"} of the last {plural(map.days, "day")}.
+              {t(b.reviewers.length > 0 ? "details.from_reviews" : "details.from_commits", { count: map.days })}
             </p>
           )}
         </Part>
       )}
       {(b.jobs.length > 0 || covered || tested) && (
-        <Part icon={Workflow} title="CI" count={ran.reduce((n, p) => n + p.jobs.length, notRun.length) || undefined} at={ci}>
+        <Part icon={Workflow} title={t("ci.title")} count={ran.reduce((n, p) => n + p.jobs.length, notRun.length) || undefined} at={ci}>
           {/* the foot names the jobs' pipeline: the coverage and the tests name theirs only when it is another */}
           {covered && (
             <p className="smart-coverage">
-              <strong>{percent(covered.covered, covered.lines)}</strong> of its lines covered
+              <Trans t={t} i18nKey="ci.covered" values={{ percent: percent(covered.covered, covered.lines) }} components={{ strong: <strong /> }} />
               <span className="smart-sub">
-                In {plural(covered.files, "file")}
+                {t("ci.in_files", { count: covered.files })}
                 <ReadFrom ctx={ctx} r={covered} commit={map.commit} named={only} />
               </span>
             </p>
           )}
-          {tested && <BlockTests ctx={ctx} t={tested} commit={map.commit} named={only} />}
+          {tested && <BlockTests ctx={ctx} tests={tested} commit={map.commit} named={only} />}
           {/* each workflow has its own pipeline, and a job runs only when its paths change */}
           {ran.map((p) => (
             <Fragment key={p.iid}>
@@ -1797,14 +1833,19 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
                     </span>
                     {/* how long it took once done */}
                     <span className="meta">
-                      {j.duration != null && !["running", "pending", "created", "manual", "scheduled"].includes(j.status) ? duration(j.duration) : statusLabel(j.status, j.allow_failure)}
+                      {j.duration != null && !["running", "pending", "created", "manual", "scheduled"].includes(j.status) ? duration(j.duration) : statusWord(j.status, j.allow_failure)}
                     </span>
                   </li>
                 ))}
               </ul>
               <p className="muted small smart-from">
-                From <Link to={`${ctx.web}/-/pipelines/${p.iid}`}>pipeline #{p.iid}</Link> ({p.workflow}){p.commit !== map.commit && ", of an earlier commit"}
-                {` · ${statusLabel(p.status)}${p.status === "failed" && !p.jobs.some(broke) ? " on other jobs" : ""} · ${timeAgo(p.created_at)}`}
+                <Trans
+                  t={t}
+                  i18nKey={p.commit !== map.commit ? "ci.from_earlier" : "ci.from"}
+                  values={{ iid: p.iid, workflow: p.workflow }}
+                  components={{ a: <Link to={`${ctx.web}/-/pipelines/${p.iid}`} /> }}
+                />
+                {` · ${p.status === "failed" && !p.jobs.some(broke) ? t("ci.other_jobs", { status: statusWord(p.status) }) : statusWord(p.status)} · ${ago(p.created_at)}`}
               </p>
             </Fragment>
           ))}
@@ -1815,7 +1856,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
                   <span className="grow">
                     <code>{name}</code>
                   </span>
-                  {checks && <span className="meta">not run on this branch</span>}
+                  {checks && <span className="meta">{t("ci.not_run")}</span>}
                 </li>
               ))}
             </ul>
@@ -1823,7 +1864,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
         </Part>
       )}
       {found && (
-        <Part icon={ShieldAlert} title="Findings" count={open}>
+        <Part icon={ShieldAlert} title={t("findings.title")} count={open}>
           <ul className="smart-findings">
             {found.first.map((f) => (
               <li key={f.id}>
@@ -1842,28 +1883,30 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
           <p className="muted small">
             {open > found.first.length ? (
               <>
-                <Link to={`${ctx.web}/-/security`}>{(open - found.first.length).toLocaleString()} more</Link>
+                <Link to={`${ctx.web}/-/security`}>{t("findings.more", { count: open - found.first.length })}</Link>
                 {" · "}
-                {found.severities.map((x) => `${x.count.toLocaleString()} ${x.severity}`).join(", ")}, open on the default branch
+                {t("findings.open_list", {
+                  list: found.severities.map((x) => t(`findings.${x.severity as "critical"}`, { count: x.count, defaultValue: `${num(x.count)} ${x.severity}` })).join(", "),
+                })}
               </>
             ) : (
-              "Open on the default branch"
+              t("findings.open")
             )}
           </p>
         </Part>
       )}
       {needs.length > 0 && (
-        <Part icon={ArrowRight} title="Needs" count={needs.length}>
+        <Part icon={ArrowRight} title={t("needs")} count={needs.length}>
           <ul>{needs.map((e) => row(e.to, verb(e), e))}</ul>
         </Part>
       )}
       {holds.length > 0 && (
-        <Part icon={Boxes} title="Contains" count={holds.length}>
+        <Part icon={Boxes} title={t("details.contains")} count={holds.length}>
           <ul>{holds.map((e) => row(e.to))}</ul>
         </Part>
       )}
       {neededBy.length > 0 && (
-        <Part icon={ArrowLeft} title="Used by" count={neededBy.length}>
+        <Part icon={ArrowLeft} title={t("used_by")} count={neededBy.length}>
           <ul>{neededBy.map((e) => row(e.from, verb(e), e))}</ul>
         </Part>
       )}
@@ -1879,6 +1922,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
 /** A chosen block's panel: its name stays at the top, over what is told of it; once that scrolls, a
  *  line parts them. `says`: what is told, after its name, for assistive tech. */
 function Panel({ b, says, close, children }: { b: Block; says: string; close: () => void; children: ReactNode }) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const [scrolled, setScrolled] = useState(false);
   return (
     <aside className={`side-card smart-panel${scrolled ? " scrolled" : ""}`} aria-label={`${title(b)}, ${says}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
@@ -1888,10 +1932,10 @@ function Panel({ b, says, close, children }: { b: Block; says: string; close: ()
           <h2>{title(b)}</h2>
           <div className="smart-panel-kind">
             {kindAndRole(b)}
-            {b.configured && " · from assay.toml"}
+            {b.configured && ` · ${t("details.from_file")}`}
           </div>
         </div>
-        <button type="button" className="icon-btn" aria-label="Close" title="Close (Esc)" onClick={close}>
+        <button type="button" className="icon-btn" aria-label={t("details.close")} title={t("details.close_hint")} onClick={close}>
           <X size={14} />
         </button>
       </header>
@@ -1901,12 +1945,18 @@ function Panel({ b, says, close, children }: { b: Block; says: string; close: ()
 }
 
 /** A day, as a chapter of the history says when it came: `24 Nov 2026`. */
-// one formatter each, not one a call: a timeline's dots each have their date
-const LONG_DATE = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
-const MONTH = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
-const longDate = (at: string) => LONG_DATE.format(new Date(at));
+// written once each: a timeline's dots each have their date, on every render
+const dates = new Map<string, string>();
+const longDate = (at: string) => {
+  const key = `${i18next.language} ${at}`;
+  const known = dates.get(key);
+  if (known) return known;
+  const said = dayOf(at);
+  dates.set(key, said);
+  return said;
+};
 /** `Nov 2026`. */
-const month = (at: string) => MONTH.format(new Date(at));
+const month = (at: string) => inLocale(new Date(at), { month: "short", year: "numeric" });
 
 /** Someone by name, a link to their profile when they have an account here. */
 function Person({ p }: { p: { name: string; username?: string | null } }) {
@@ -1916,6 +1966,7 @@ function Person({ p }: { p: { name: string; username?: string | null } }) {
 /** Where a chapter of the history comes from: its merge request (`!12 Its title`), else its
  *  commit's title. `short`: the merge request's number, or the commit's start, alone. */
 function ChapterLink({ ctx, c, short }: { ctx: Ctx; c: Chapter; short?: boolean }) {
+  useTranslation(); // longDate, again as the language changes
   const mr = c.merge_request;
   const tip = `${mr ? `!${mr.iid} ${mr.title}` : c.title} · ${c.author.name} · ${longDate(c.at)}`;
   if (mr) {
@@ -1934,24 +1985,24 @@ function ChapterLink({ ctx, c, short }: { ctx: Ctx; c: Chapter; short?: boolean 
 }
 
 /** What a chapter did to a block, in a few words. */
-function say(e: Event, name: (id: string) => string): string {
-  switch (e.what) {
+function eventWords(e: Event, name: (id: string) => string): string {
+  switch (e.did) {
     case "added":
-      return "Added";
+      return say("event.added");
     case "removed":
-      return "Removed";
+      return say("event.removed");
     case "renamed":
-      return `Renamed from ${e.from}`;
+      return say("event.renamed", { name: e.from });
     case "kind":
-      return `${KIND[e.from][0]} → ${KIND[e.to][0]}`;
+      return `${kindWord(e.from)} → ${kindWord(e.to)}`;
     case "needs":
-      return `Now ${LINK_VERB[e.link.kind]} ${name(e.link.to)}`;
+      return `${capital(linkVerb(e.link.kind, "now"))} ${name(e.link.to)}`;
     case "drops":
-      return `No longer ${LINK_VERB[e.link.kind]} ${name(e.link.to)}`;
+      return `${capital(linkVerb(e.link.kind, "gone"))} ${name(e.link.to)}`;
     case "used":
-      return `${name(e.link.from)} now ${LINK_VERB[e.link.kind]} it`;
+      return say(`event.used.${e.link.kind}`, { name: name(e.link.from) });
     case "unused":
-      return `${name(e.link.from)} no longer ${LINK_VERB[e.link.kind]} it`;
+      return say(`event.unused.${e.link.kind}`, { name: name(e.link.from) });
   }
 }
 
@@ -1984,10 +2035,11 @@ function BlockHistory({
   /** Whether that day is a map: a phone has its words alone. */
   drawn?: boolean;
 }) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const [all, setAll] = useState(false);
-  const here = told.findIndex((t) => t.chapter.commit === at);
+  const here = told.findIndex((x) => x.chapter.commit === at);
   const shown = all || here >= SHOWN_CHAPTERS ? told : told.slice(0, SHOWN_CHAPTERS);
-  const added = told.some((t) => t.events.some((e) => e.what === "added"));
+  const added = told.some((x) => x.events.some((e) => e.did === "added"));
   // the day shown stays in sight in its panel, which alone scrolls for it
   const day = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -2000,7 +2052,7 @@ function BlockHistory({
     else if (panel.scrollTop < bottom) panel.scrollTop = Math.min(top, bottom);
   }, [at]);
   return (
-    <Part icon={HistoryIcon} title="History" count={told.length || undefined}>
+    <Part icon={HistoryIcon} title={t("bar.history")} count={told.length || undefined}>
       {shown.length > 0 && (
         <ul className="smart-told">
           {shown.map(({ chapter: c, events }, i) => {
@@ -2008,17 +2060,17 @@ function BlockHistory({
             return (
               <li key={`${c.commit}:${c.at}`} ref={i === here ? day : undefined} className={i === here ? "current" : undefined} aria-current={i === here || undefined}>
                 {events.slice(0, whole).map((e, n) => (
-                  <span key={n}>{say(e, name)}</span>
+                  <span key={n}>{eventWords(e, name)}</span>
                 ))}
-                {events.length > whole && <span className="muted">and {events.length - whole} more</span>}
+                {events.length > whole && <span className="muted">{t("history.more", { count: events.length - whole })}</span>}
                 <span className="smart-sub">
                   <ChapterLink ctx={ctx} c={c} /> · <Person p={c.author} />
                 </span>
                 {i === here ? (
-                  <span className="smart-sub">The map shows this day</span>
+                  <span className="smart-sub">{t("history.this_day")}</span>
                 ) : (
                   <button type="button" className="link-btn small" onClick={() => open(c.commit)}>
-                    {drawn ? "See the map on" : "All that changed on"} {longDate(c.at)}
+                    {t(drawn ? "history.see_map" : "history.see_all", { date: longDate(c.at) })}
                   </button>
                 )}
               </li>
@@ -2028,35 +2080,39 @@ function BlockHistory({
       )}
       {told.length > shown.length && (
         <button type="button" className="smart-go small" onClick={() => setAll(true)}>
-          {plural(told.length - shown.length, "older change")}
+          {t("history.older", { count: told.length - shown.length })}
         </button>
       )}
-      {start && !added && <p className="muted small">Here before {longDate(start.at)}, where the history read starts.</p>}
+      {start && !added && <p className="muted small">{t("history.here_before", { date: longDate(start.at) })}</p>}
     </Part>
   );
 }
 
 /** Names in a line: `a, b and c`; past `max`, `a, b, c and 9 more`. */
-const names = (list: string[], max = 6) => (list.length > max ? `${list.slice(0, max - 1).join(", ")} and ${list.length - max + 1} more` : listAnd(list));
+const names = (list: string[], max = 6) => (list.length > max ? say("history.names_more", { names: list.slice(0, max - 1).join(", "), count: list.length - max + 1 }) : listedAnd(list));
 
 /** What a chapter changed, in words: the blocks that came or went together in a line, and the
  *  links of a block that came or went alike (an image built from the whole repository's). */
 function chapterLines(c: Chapter, name: (id: string) => string): string[] {
   const ch = c.changes;
   // a block it added, as the map has it; one it removed, as the chapter knew it
-  const blocks = (verb: string, list: S["ChapterBlock"][], call: (b: S["ChapterBlock"]) => string) =>
-    list.length === 1 ? [`${verb} ${call(list[0])} (${KIND[list[0].kind][0]})`] : list.length ? [`${verb} ${plural(list.length, "block")}: ${names(list.map(call))}`] : [];
+  const blocks = (did: "adds" | "removes", list: S["ChapterBlock"][], call: (b: S["ChapterBlock"]) => string) =>
+    list.length === 1
+      ? [say(`history.${did}`, { name: call(list[0]), kind: kindWord(list[0].kind) })]
+      : list.length
+        ? [say(`history.${did}_many`, { count: list.length, names: names(list.map(call)) })]
+        : [];
   const out = [
-    ...blocks("Adds", ch.blocks_added, (b) => name(b.id)),
-    ...blocks("Removes", ch.blocks_removed, chapterTitle),
-    ...ch.blocks_renamed.map((r) => `Renames ${chapterTitle(r.from)} to ${chapterTitle(r.to)}`),
-    ...ch.kinds_changed.map((k) => `${name(k.id)}: ${KIND[k.from][0]} → ${KIND[k.to][0]}`),
+    ...blocks("adds", ch.blocks_added, (b) => name(b.id)),
+    ...blocks("removes", ch.blocks_removed, chapterTitle),
+    ...ch.blocks_renamed.map((r) => say("history.renames", { from: chapterTitle(r.from), to: chapterTitle(r.to) })),
+    ...ch.kinds_changed.map((k) => say("history.kind", { name: name(k.id), from: kindWord(k.from), to: kindWord(k.to) })),
   ];
   const links = (list: S["MapLink"][], now: boolean) => {
     const alike = new Map<string, S["MapLink"][]>();
     for (const l of list) alike.set(`${l.from} ${l.kind}`, [...(alike.get(`${l.from} ${l.kind}`) ?? []), l]);
     for (const [first, ...more] of alike.values()) {
-      out.push(`${name(first.from)} ${now ? "now" : "no longer"} ${LINK_VERB[first.kind]} ${names([first, ...more].map((l) => name(l.to)))}`);
+      out.push(say("tip.link", { from: name(first.from), verb: linkVerb(first.kind, now ? "now" : "gone"), to: names([first, ...more].map((l) => name(l.to))) }));
     }
   };
   links(ch.links_added, true);
@@ -2074,8 +2130,14 @@ const PLAY_STEP = 1400;
 /** The history in a line: from how many blocks, when, to how many now, by how many changes and
  *  people. */
 function storyLine(h: S["MapHistory"], now: number) {
-  const t = storyOf(h, now);
-  return `From ${plural(t.from, "block")} in ${t.since ? month(t.since) : "the start"} to ${plural(now, "block")} now: ${plural(t.changes, "change")} by ${plural(t.people, "person", "people")}.`;
+  const s = storyOf(h, now);
+  const said = {
+    from: say("count.blocks", { count: s.from }),
+    now: say("count.blocks", { count: now }),
+    changes: say("count.changes", { count: s.changes }),
+    people: say("count.people", { count: s.people }),
+  };
+  return s.since ? say("history.story", { ...said, month: month(s.since) }) : say("history.story_start", said);
 }
 
 /** What a browser last saw of a project's history: the commit it was read to, its latest chapter, and
@@ -2109,7 +2171,7 @@ function useLastVisit(projectId: number, h: S["MapHistory"] | undefined): Chapte
 /** The first changes of a few chapters, in words. */
 function visitWords(chapters: Chapter[], name: (id: string) => string) {
   const lines = chapters.flatMap((c) => chapterLines(c, name));
-  return `${lines.slice(0, 2).join("; ")}${lines.length > 2 ? "…" : "."}`;
+  return `${lines.length > 1 ? say("visit.two", { a: lines[0], b: lines[1] }) : (lines[0] ?? "")}${lines.length > 2 ? "…" : "."}`;
 }
 
 /** What a chapter did to each block and link, by the ids they keep: what the step after it has that
@@ -2152,6 +2214,7 @@ type HistoryProps = {
  *  faded, and the view goes to a change out of sight; what it changed is said in words, with why
  *  (its merge request's description). It plays too, a step after another. */
 function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, chosen: asked, select }: HistoryProps) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const chapters = history.chapters;
   const found = chapters.findIndex((c) => c.commit === at);
   const index = found >= 0 ? found : chapters.length - 1;
@@ -2210,8 +2273,8 @@ function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, ch
       return;
     }
     restart.current = false;
-    const t = window.setTimeout(() => setAt(next.commit), PLAY_STEP);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setAt(next.commit), PLAY_STEP);
+    return () => window.clearTimeout(timer);
   }, [playing, index, chapters, setAt]);
   // a step chosen stops the playing
   const go = (i: number) => {
@@ -2234,7 +2297,7 @@ function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, ch
   };
   // the releases: the tags every page reads (one query, one cache)
   const tags = useTags(ctx);
-  const releases = useMemo(() => (tags.data ?? []).flatMap((t) => (t.commit ? [{ name: t.name, at: t.commit.committed_at }] : [])), [tags.data]);
+  const releases = useMemo(() => (tags.data ?? []).flatMap((x) => (x.commit ? [{ name: x.name, at: x.commit.committed_at }] : [])), [tags.data]);
   // a block this chapter removed or renamed is named as it was
   const gone = new Map([...c.changes.blocks_removed.map((b): [string, string] => [b.id, chapterTitle(b)]), ...c.changes.blocks_renamed.map((r): [string, string] => [r.from.id, chapterTitle(r.from)])]);
   const then = new Map([...before.blocks, ...step.blocks].map(([, b]) => [b.id, b]));
@@ -2250,29 +2313,29 @@ function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, ch
   const framed = !!drawn?.graph.length;
   const b = asked ? byId.get(asked) : undefined;
   const panel = b && (
-    <Panel key={asked} b={b} says="history" close={() => select(null)}>
-      {states.get(asked!) === "absent" && <p className="muted small">It was not there on {when}.</p>}
+    <Panel key={asked} b={b} says={t("history.says")} close={() => select(null)}>
+      {states.get(asked!) === "absent" && <p className="muted small">{t("history.absent", { date: when })}</p>}
       <BlockHistory ctx={ctx} told={of.get(asked!) ?? []} start={history.start} name={(id) => (byId.get(id) ? title(byId.get(id)!) : id)} at={c.commit} open={setAt} />
     </Panel>
   );
   return (
-    <div className="smart-history" role="region" aria-label="The map's history" ref={measure}>
+    <div className="smart-history" role="region" aria-label={t("history.title")} ref={measure}>
       <div className="smart-history-bar">
-        <button type="button" className="icon-btn" aria-label={playing ? "Pause" : "Play the history"} title={playing ? "Pause" : "Play the history"} onClick={play}>
+        <button type="button" className="icon-btn" aria-label={t(playing ? "history.pause" : "history.play")} title={t(playing ? "history.pause" : "history.play")} onClick={play}>
           {playing ? <Pause size={15} /> : <Play size={15} />}
         </button>
-        <button type="button" className="icon-btn" aria-label="The change before" title="The change before" disabled={index === 0} onClick={() => go(index - 1)}>
+        <button type="button" className="icon-btn" aria-label={t("history.before")} title={t("history.before")} disabled={index === 0} onClick={() => go(index - 1)}>
           <ChevronLeft size={15} />
         </button>
         <Timeline chapters={chapters} index={index} onChange={go} releases={releases} />
-        <button type="button" className="icon-btn" aria-label="The change after" title="The change after" disabled={index === chapters.length - 1} onClick={() => go(index + 1)}>
+        <button type="button" className="icon-btn" aria-label={t("history.after")} title={t("history.after")} disabled={index === chapters.length - 1} onClick={() => go(index + 1)}>
           <ChevronRight size={15} />
         </button>
         <span className="meta">
-          {index + 1} of {chapters.length}
+          {t("history.of", { n: index + 1, total: chapters.length })}
         </span>
         <button type="button" className="btn small" onClick={() => setAt(null)}>
-          Back to now
+          {t("history.back")}
         </button>
       </div>
       <p className="smart-history-story">{storyLine(history, map.blocks.length)}</p>
@@ -2283,21 +2346,21 @@ function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, ch
           <span className="meta"><Person p={c.author} /></span>
           {mr && mr.comments > 0 && (
             <Link className="meta" to={`${ctx.web}/-/merge_requests/${mr.iid}`}>
-              {plural(mr.comments, "comment")}
+              {t("count.comments", { count: mr.comments })}
             </Link>
           )}
         </div>
         {mr?.description && <p className="smart-history-why">{mr.description}</p>}
         {first ? (
           <p>
-            The first map: {plural(step.blocks.size, "block")} and {plural(step.links.size, "link")}.
+            {t("history.first", { blocks: t("count.blocks", { count: step.blocks.size }), links: t("count.links", { count: step.links.size }) })}
           </p>
         ) : (
           <ul>
             {lines.slice(0, SHOWN_LINES).map((l) => (
               <li key={l}>{l}</li>
             ))}
-            {lines.length > SHOWN_LINES && <li className="muted">and {lines.length - SHOWN_LINES} more</li>}
+            {lines.length > SHOWN_LINES && <li className="muted">{t("history.more", { count: lines.length - SHOWN_LINES })}</li>}
           </ul>
         )}
       </div>
@@ -2324,8 +2387,8 @@ function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, ch
               />
             )}
             {loose.length > 0 && (
-              <section className="smart-group" aria-label="Not linked to other blocks">
-                <h2>Not linked to other blocks</h2>
+              <section className="smart-group" aria-label={t("not_linked")}>
+                <h2>{t("not_linked")}</h2>
                 <div className="smart-grid">
                   {loose.map((id) => (
                     <BlockCard key={id} b={byId.get(id)!} status={null} chosen={id === asked} dim={!lit.has(id) && id !== asked} mark={markOf(states.get(id))} onSelect={() => select(id)} />
@@ -2354,6 +2417,7 @@ const chapterName = (c: Chapter) => c.merge_request?.title ?? c.title;
  *  years (or the months) below. A slider: the arrows, Page Up and Down, Home and End move it, a
  *  click or a drag too. */
 function Timeline({ chapters, index, onChange, releases }: { chapters: Chapter[]; index: number; onChange: (i: number) => void; releases: { name: string; at: number }[] }) {
+  const { t } = useTranslation("smartView");
   const track = useRef<HTMLDivElement>(null);
   const n = chapters.length;
   const pos = useCallback((i: number) => (n > 1 ? (i / (n - 1)) * 100 : 50), [n]);
@@ -2367,7 +2431,7 @@ function Timeline({ chapters, index, onChange, releases }: { chapters: Chapter[]
   }, [sizes, pos]);
   const ticks = useMemo(() => {
     const years = new Set(chapters.map((c) => new Date(c.at).getFullYear())).size > 1;
-    const label = (at: string) => new Date(at).toLocaleDateString(undefined, years ? { year: "numeric" } : { month: "short" });
+    const label = (at: string) => inLocale(new Date(at), years ? { year: "numeric" } : { month: "short" });
     const out: { i: number; label: string }[] = [];
     chapters.forEach((c, i) => {
       const l = label(c.at);
@@ -2376,7 +2440,7 @@ function Timeline({ chapters, index, onChange, releases }: { chapters: Chapter[]
       out.push({ i, label: l });
     });
     return out;
-  }, [chapters, pos]);
+  }, [chapters, pos, t]);
   // a release between the commits it came between
   const flags = useMemo(() => {
     const first = Date.parse(chapters[0].at) / 1000;
@@ -2420,11 +2484,11 @@ function Timeline({ chapters, index, onChange, releases }: { chapters: Chapter[]
         className="smart-timeline-track"
         role="slider"
         tabIndex={0}
-        aria-label="Move through the map's history"
+        aria-label={t("history.slider")}
         aria-valuemin={1}
         aria-valuemax={n}
         aria-valuenow={index + 1}
-        aria-valuetext={`${longDate(c.at)}: ${chapterName(c)}`}
+        aria-valuetext={t("history.dated", { date: longDate(c.at), name: chapterName(c) })}
         onKeyDown={(e) => {
           const move = keys[e.key];
           if (!move) return;
@@ -2442,7 +2506,7 @@ function Timeline({ chapters, index, onChange, releases }: { chapters: Chapter[]
         <span className="smart-timeline-line" />
         <span className="smart-timeline-done" style={{ transform: `scaleX(${pos(index) / 100})` }} />
         {flags.map((f) => (
-          <span key={f.name} className="smart-timeline-flag" style={{ left: `${f.x}%` }} title={`Release ${f.name}`} />
+          <span key={f.name} className="smart-timeline-flag" style={{ left: `${f.x}%` }} title={t("history.release", { name: f.name })} />
         ))}
         {chapters.map((ch, i) => {
           const r = 3 + 4 * Math.sqrt(sizes[i] / most);
@@ -2451,16 +2515,16 @@ function Timeline({ chapters, index, onChange, releases }: { chapters: Chapter[]
               key={`${ch.commit}:${i}`}
               className={`smart-timeline-dot${i <= index ? " past" : ""}`}
               style={{ left: `${pos(i)}%`, width: 2 * r, height: 2 * r }}
-              title={`${longDate(ch.at)}: ${chapterName(ch)}`}
+              title={t("history.dated", { date: longDate(ch.at), name: chapterName(ch) })}
             />
           );
         })}
         <span className="smart-timeline-thumb" style={{ left: `${pos(index)}%` }} />
       </div>
       <div className="smart-timeline-dates" aria-hidden>
-        {ticks.map((t) => (
-          <span key={t.i} className={pin(pos(t.i))} style={{ left: `${pos(t.i)}%` }}>
-            {t.label}
+        {ticks.map((x) => (
+          <span key={x.i} className={pin(pos(x.i))} style={{ left: `${pos(x.i)}%` }}>
+            {x.label}
           </span>
         ))}
       </div>
@@ -2471,13 +2535,14 @@ function Timeline({ chapters, index, onChange, releases }: { chapters: Chapter[]
 /** Corrections of the map, each opening assay.toml in the editor with it written in: checked
  *  there before it is committed. */
 function Fix({ b, map, me, fix }: { b: Block; map: S["RepoMap"]; me?: string; fix: (edit: AssayEdit) => void }) {
+  const { t } = useTranslation("smartView");
   const [open, setOpen] = useState<"rename" | "merge" | null>(null);
   const [name, setName] = useState(b.name);
   const [about, setAbout] = useState(b.description ?? "");
   const others = map.blocks.filter((x) => x.id !== b.id).sort((x, y) => title(x).localeCompare(title(y)));
   const [into, setInto] = useState(others[0]?.id ?? "");
   const known = !!me && b.owners.some((o) => o.toLowerCase() === `@${me.toLowerCase()}`);
-  const t = title(b);
+  const called = title(b);
   const keys: Record<string, string> = {};
   if (name.trim() && name.trim() !== b.name) keys.name = name.trim();
   if (about.trim() !== (b.description ?? "")) keys.description = about.trim();
@@ -2487,24 +2552,24 @@ function Fix({ b, map, me, fix }: { b: Block; map: S["RepoMap"]; me?: string; fi
       <div className="smart-part-head">
         <h3>
           <Pencil size={14} aria-hidden />
-          Correct the map
+          {t("fix.title")}
         </h3>
       </div>
       <div className="row">
         <button type="button" className={`btn small${open === "rename" ? " on" : ""}`} aria-expanded={open === "rename"} onClick={() => toggle("rename")}>
-          Rename or describe
+          {t("fix.rename")}
         </button>
         {others.length > 0 && (
           <button type="button" className={`btn small${open === "merge" ? " on" : ""}`} aria-expanded={open === "merge"} onClick={() => toggle("merge")}>
-            Merge into…
+            {t("fix.merge")}
           </button>
         )}
-        <button type="button" className="btn small" title="Its files go to the block around it" onClick={() => fix({ kind: "set", block: b.id, title: t, keys: { ignore: true } })}>
-          Not a block
+        <button type="button" className="btn small" title={t("fix.ignore_hint")} onClick={() => fix({ kind: "set", block: b.id, title: called, keys: { ignore: true } })}>
+          {t("fix.ignore")}
         </button>
         {me && !known && (
-          <button type="button" className="btn small" title="Name yourself among the people to ask about it" onClick={() => fix({ kind: "referent", block: b.id, title: t, who: `@${me}` })}>
-            I know it
+          <button type="button" className="btn small" title={t("fix.know_hint")} onClick={() => fix({ kind: "referent", block: b.id, title: called, who: `@${me}` })}>
+            {t("fix.know")}
           </button>
         )}
       </div>
@@ -2512,20 +2577,20 @@ function Fix({ b, map, me, fix }: { b: Block; map: S["RepoMap"]; me?: string; fi
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (Object.keys(keys).length) fix({ kind: "set", block: b.id, title: t, keys });
+            if (Object.keys(keys).length) fix({ kind: "set", block: b.id, title: called, keys });
           }}
         >
           <label>
-            Name
+            {t("fix.name")}
             <input value={name} onChange={(e) => setName(e.target.value)} />
           </label>
           <label>
-            What it is for
-            <input value={about} placeholder="In a line" onChange={(e) => setAbout(e.target.value)} />
+            {t("fix.about")}
+            <input value={about} placeholder={t("fix.about_hint")} onChange={(e) => setAbout(e.target.value)} />
           </label>
           <div className="row">
             <button className="btn small primary" disabled={!Object.keys(keys).length}>
-              Write it in assay.toml
+              {t("fix.write")}
             </button>
           </div>
         </form>
@@ -2534,21 +2599,21 @@ function Fix({ b, map, me, fix }: { b: Block; map: S["RepoMap"]; me?: string; fi
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (into) fix({ kind: "set", block: b.id, title: t, keys: { merge_into: into } });
+            if (into) fix({ kind: "set", block: b.id, title: called, keys: { merge_into: into } });
           }}
         >
           <label>
-            Part of
-            <Select value={into} onChange={setInto} options={others.map((x) => ({ value: x.id, label: title(x) }))} label="The block it is part of" />
+            {t("part_of")}
+            <Select value={into} onChange={setInto} options={others.map((x) => ({ value: x.id, label: title(x) }))} label={t("fix.into")} />
           </label>
           <div className="row">
             <button className="btn small primary" disabled={!into}>
-              Write it in assay.toml
+              {t("fix.write")}
             </button>
           </div>
         </form>
       )}
-      <p className="muted small">Each opens assay.toml with the change written in, to check before it is committed.</p>
+      <p className="muted small">{t("fix.note")}</p>
     </section>
   );
 }
@@ -2572,25 +2637,25 @@ function Impact({
   setChain: (on: boolean) => void;
   go: (id: string) => ReactNode;
 }) {
+  const { t } = useTranslation("smartView");
   const deps = dependents(lay.edges, [b.id]);
   if (!deps.size) return null;
   // reached straight from it, not using it: what holds it
   const more = [...deps].filter(([id]) => !usedBy.has(id));
   const jobs = [...new Set([...deps.keys()].flatMap((id) => byId.get(id)?.jobs ?? []))];
   const name = (id: string) => (byId.has(id) ? title(byId.get(id)!) : id);
-  const reach = `It reaches ${plural(deps.size, "block")}`;
   return (
     <Part
       icon={Zap}
-      title="If it changes"
+      title={t("impact.title")}
       className="smart-impact"
       action={
         <button type="button" className={`btn small${chain ? " on" : ""}`} aria-pressed={chain} onClick={() => setChain(!chain)}>
-          Light them up
+          {t("impact.light")}
         </button>
       }
     >
-      <p className="smart-lead">{!usedBy.size ? `${reach}:` : more.length ? `${reach}: those that use it, and these:` : `${reach}: those that use it.`}</p>
+      <p className="smart-lead">{t(!usedBy.size ? "impact.reach" : more.length ? "impact.reach_both" : "impact.reach_users", { count: deps.size })}</p>
       {more.length > 0 && (
         <ul>
           {more.map(([id, through]) => {
@@ -2600,7 +2665,7 @@ function Impact({
                 <RowMark b={d} />
                 <span className="grow">
                   <span className="smart-line">{go(id)}</span>
-                  <span className="smart-sub">{through ? `through ${name(through)}` : "holds it"}</span>
+                  <span className="smart-sub">{through ? t("impact.through", { name: name(through) }) : t("impact.holds")}</span>
                 </span>
                 {d && d.people.length > 0 && (
                   <span className="smart-people">
@@ -2616,7 +2681,7 @@ function Impact({
       )}
       {jobs.length > 0 && (
         <p className="smart-jobs">
-          <span>Their CI jobs:</span>
+          <span>{t("impact.jobs")}</span>
           {jobs.map((j) => (
             <code key={j}>{j}</code>
           ))}
@@ -2650,7 +2715,7 @@ function Part({
         <h3>
           <Icon size={14} aria-hidden />
           {heading}
-          {count != null && <span className="smart-count">{count.toLocaleString()}</span>}
+          {count != null && <span className="smart-count">{num(count)}</span>}
         </h3>
         {action}
       </div>
@@ -2669,6 +2734,7 @@ function RowMark({ b }: { b?: Block }) {
 }
 
 function Legend() {
+  const { t } = useTranslation("smartView");
   const sample = (dash?: string) => (
     <svg width="22" height="6" aria-hidden>
       <line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.5" strokeDasharray={dash} />
@@ -2676,10 +2742,16 @@ function Legend() {
   );
   return (
     <span className="smart-legend">
-      <span>{sample()} declared</span>
-      <span>{sample("5 3")} a guess</span>
-      <span>{sample("2 3")} part of</span>
-      <span>arrows point to what is needed</span>
+      <span>
+        {sample()} {t("details.declared")}
+      </span>
+      <span>
+        {sample("5 3")} {t("details.guess")}
+      </span>
+      <span>
+        {sample("2 3")} {t("legend.part")}
+      </span>
+      <span>{t("legend.arrows")}</span>
     </span>
   );
 }
@@ -2704,6 +2776,7 @@ function ToShare({
   fix?: (edit: AssayEdit) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation("smartView");
   // a walk of the links per block: once per map, not on each render of the page
   const rows = useMemo(
     () =>
@@ -2713,24 +2786,23 @@ function ToShare({
         .sort((x, y) => y.reach - x.reach || title(x.b).localeCompare(title(y.b))),
     [map.blocks, lay.edges],
   );
+  // in English, as all that is written into a project: who reads it may have another language
   const issue = (b: Block, who?: Block["people"][number]) =>
     `${ctx.web}/-/issues/new${qs({
-      title: `Share what we know of ${title(b)}`,
+      title: `Share what we know of ${title(b)}`, // not words: an issue's text
       description: `Only ${who?.username ? `@${who.username}` : (who?.name ?? "one person")} made a fifth or more of the recent changes to **${title(b)}**${b.roots[0] ? ` (\`${b.roots[0].path}\`)` : ""}, and no one else is named for it.\n\nA walk through it, a README, or a second person to review its changes would help.`,
     })}`;
   return (
-    <section className="smart-share" aria-label="To share">
+    <section className="smart-share" aria-label={t("share.title")}>
       <div className="smart-share-head">
         <HandHeart size={15} aria-hidden />
-        <h2 className="grow">To share</h2>
-        <button type="button" className="icon-btn" aria-label="Close" title="Close" onClick={onClose}>
+        <h2 className="grow">{t("share.title")}</h2>
+        <button type="button" className="icon-btn" aria-label={t("details.close")} title={t("details.close")} onClick={onClose}>
           <X size={14} />
         </button>
       </div>
       <p className="meta">
-        {rows.length
-          ? "Blocks only one person knows, and no one else is named for: what most depends on them first. A second person who knows them makes them safer to change."
-          : "Every block one person knows has someone else named for it."}
+        {t(rows.length ? "share.why" : "share.none")}
       </p>
       {rows.length > 0 && (
         <ul>
@@ -2745,17 +2817,17 @@ function ToShare({
                 </span>
                 <span className="smart-sub">
                   {who && <Person p={who} />}
-                  {who && ` · ${plural(who.commits, "commit")}`}
-                  {` · ${reach ? `${plural(reach, "block")} depend on it` : "nothing depends on it"}`}
+                  {who && ` · ${t("count.commits", { count: who.commits })}`}
+                  {` · ${reach ? t("share.reach", { count: reach }) : t("share.no_reach")}`}
                 </span>
               </span>
               {fix && me && who?.username !== me && (
-                <button type="button" className="btn small ghost" title="Name yourself among the people to ask about it" onClick={() => fix({ kind: "referent", block: b.id, title: title(b), who: `@${me}` })}>
-                  I know it
+                <button type="button" className="btn small ghost" title={t("fix.know_hint")} onClick={() => fix({ kind: "referent", block: b.id, title: title(b), who: `@${me}` })}>
+                  {t("fix.know")}
                 </button>
               )}
               <Link className="btn small ghost" to={issue(b, who)}>
-                Open an issue
+                {t("share.issue")}
               </Link>
             </li>
           ))}
@@ -2768,48 +2840,50 @@ function ToShare({
 /** Where a block's coverage or tests were read: the pipeline, when it is not the one the CI part's
  *  foot names (`named`), and whether it ran an earlier commit than the map's. */
 function ReadFrom({ ctx, r, commit, named }: { ctx: Ctx; r: { pipeline_iid: number; commit: string }; commit: string; named?: number }) {
+  const { t } = useTranslation("smartView");
   if (r.pipeline_iid === named) return null;
   return (
     <>
       {" · "}
-      <Link to={`${ctx.web}/-/pipelines/${r.pipeline_iid}`}>pipeline #{r.pipeline_iid}</Link>
-      {r.commit !== commit && ", of an earlier commit"}
+      <Trans t={t} i18nKey={r.commit !== commit ? "ci.pipeline_earlier" : "ci.pipeline"} values={{ iid: r.pipeline_iid }} components={{ a: <Link to={`${ctx.web}/-/pipelines/${r.pipeline_iid}`} /> }} />
     </>
   );
 }
 
 /** How a block's tests went, in the pipeline they are read from, and the first that failed. */
-function BlockTests({ ctx, t, commit, named }: { ctx: Ctx; t: S["BlockTests"]; commit: string; named?: number }) {
-  const passed = t.total - t.failed - t.skipped;
-  const pipeline = <Link to={`${ctx.web}/-/pipelines/${t.pipeline_iid}`}>pipeline #{t.pipeline_iid}</Link>;
+function BlockTests({ ctx, tests, commit, named }: { ctx: Ctx; tests: S["BlockTests"]; commit: string; named?: number }) {
+  const { t } = useTranslation("smartView");
+  const passed = tests.total - tests.failed - tests.skipped;
   return (
     <>
       <p className="smart-coverage">
-        {t.failed > 0 ? (
-          <>
-            <strong>{t.failed.toLocaleString()}</strong> of {plural(t.total, "test")} failing
-          </>
+        {tests.failed > 0 ? (
+          <Trans t={t} i18nKey="ci.failing" count={tests.total} values={{ failed: tests.failed }} components={{ strong: <strong /> }} />
         ) : (
-          <>
-            <strong>{passed.toLocaleString()}</strong> {passed === 1 ? "test" : "tests"} passing
-          </>
+          <Trans t={t} i18nKey="ci.passing" count={passed} components={{ strong: <strong /> }} />
         )}
         <span className="smart-sub">
-          In {plural(t.jobs, "job")}
-          <ReadFrom ctx={ctx} r={t} commit={commit} named={named} />
-          {t.skipped > 0 && ` · ${t.skipped.toLocaleString()} skipped`}
+          {t("ci.in_jobs", { count: tests.jobs })}
+          <ReadFrom ctx={ctx} r={tests} commit={commit} named={named} />
+          {tests.skipped > 0 && ` · ${t("ci.skipped", { count: tests.skipped })}`}
         </span>
       </p>
-      {t.failures.length > 0 && (
+      {tests.failures.length > 0 && (
         <ul className="test-failures smart-failures">
-          {t.failures.map((f, i) => (
+          {tests.failures.map((f, i) => (
             <Failure key={i} c={f} job={f.job} />
           ))}
         </ul>
       )}
-      {t.failed > t.failures.length && (
+      {tests.failed > tests.failures.length && (
         <p className="muted small">
-          {(t.failed - t.failures.length).toLocaleString()} more failing in {pipeline}
+          <Trans
+            t={t}
+            i18nKey="ci.more_failing"
+            count={tests.failed - tests.failures.length}
+            values={{ iid: tests.pipeline_iid }}
+            components={{ a: <Link to={`${ctx.web}/-/pipelines/${tests.pipeline_iid}`} /> }}
+          />
         </p>
       )}
     </>
@@ -2819,11 +2893,12 @@ function BlockTests({ ctx, t, commit, named }: { ctx: Ctx; t: S["BlockTests"]; c
 /** The files in no block, what the CI's reports name out of them, what could not be read, and
  *  how to correct the map; over a merge request, only what its map may miss. */
 function Notes({ ctx, gitRef, map, checks, over }: { ctx: Ctx; gitRef: string; map: S["RepoMap"]; checks?: S["MapCi"]; over: boolean }) {
+  const { t } = useTranslation("smartView");
   const coverage = checks?.coverage;
   const findings = checks?.findings;
   const unread = map.warnings.length > 0 && (
     <div>
-      <p>Not read:</p>
+      <p>{t("notes.unread")}</p>
       <ul>
         {map.warnings.map((w) => (
           <li key={w}>
@@ -2838,7 +2913,7 @@ function Notes({ ctx, gitRef, map, checks, over }: { ctx: Ctx; gitRef: string; m
     <div className="smart-notes">
       {map.unassigned > 0 && (
         <details className="smart-unassigned">
-          <summary>{plural(map.unassigned, "file is", "files are")} in no block</summary>
+          <summary>{t("notes.unassigned", { count: map.unassigned })}</summary>
           <p>
             {map.unassigned_sample.map((f, i) => (
               <span key={f}>
@@ -2854,24 +2929,34 @@ function Notes({ ctx, gitRef, map, checks, over }: { ctx: Ctx; gitRef: string; m
       )}
       {coverage?.elsewhere && (
         <p>
-          The coverage report of <Link to={`${ctx.web}/-/pipelines/${coverage.elsewhere.pipeline_iid}`}>pipeline #{coverage.elsewhere.pipeline_iid}</Link> also names {plural(coverage.elsewhere.files, "file")} in no block.
+          <Trans
+            t={t}
+            i18nKey="notes.coverage"
+            count={coverage.elsewhere.files}
+            values={{ iid: coverage.elsewhere.pipeline_iid }}
+            components={{ a: <Link to={`${ctx.web}/-/pipelines/${coverage.elsewhere.pipeline_iid}`} /> }}
+          />
         </p>
       )}
       {checks?.tests?.elsewhere && (
         <p>
-          {plural(checks.tests.elsewhere.tests, "test")} of{" "}
-          <Link to={`${ctx.web}/-/pipelines/${checks.tests.elsewhere.pipeline_iid}`}>pipeline #{checks.tests.elsewhere.pipeline_iid}</Link>{" "}
-          {checks.tests.elsewhere.tests === 1 ? "is" : "are"} in no block: in a file out of them, or their report does not say which file holds them.
+          <Trans
+            t={t}
+            i18nKey="notes.tests"
+            count={checks.tests.elsewhere.tests}
+            values={{ iid: checks.tests.elsewhere.pipeline_iid }}
+            components={{ a: <Link to={`${ctx.web}/-/pipelines/${checks.tests.elsewhere.pipeline_iid}`} /> }}
+          />
         </p>
       )}
       {findings && findings.elsewhere > 0 && (
         <p>
-          <Link to={`${ctx.web}/-/security`}>{plural(findings.elsewhere, "open finding")}</Link> {findings.elsewhere === 1 ? "is" : "are"} in no block: in a file out of them, or in an image.
+          <Trans t={t} i18nKey="notes.findings" count={findings.elsewhere} components={{ a: <Link to={`${ctx.web}/-/security`} /> }} />
         </p>
       )}
       {unread}
       <p>
-        The blocks come from the manifests, and from the folders of code no manifest tells. An <code>assay.toml</code> at the top of the repository renames, merges, ignores or adds blocks and links, and names who to ask.
+        <Trans t={t} i18nKey="notes.about" components={{ code: <code /> }} />
       </p>
     </div>
   );

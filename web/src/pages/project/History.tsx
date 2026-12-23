@@ -1,11 +1,13 @@
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
-import { api, encPath, qs, refName, timeAgo, type S } from "../../api/client";
+import { api, encPath, qs, refName, type S } from "../../api/client";
+import { ago, inLocale } from "../../words";
 import { Avatar, Empty, GitPerson, ListHead, Q, ShaCopy, Pager, StateBadge } from "../../components/ui";
 import { PagedDiff } from "./Diff";
-import { PathCrumbs, RefPicker, useResolved } from "./Code";
+import { iso, PathCrumbs, RefPicker, useResolved } from "./Code";
 import type { Ctx } from "./Project";
 import { useCiLive } from "../../shell/live";
 import { StatusIcon } from "./ci/Status";
@@ -25,7 +27,9 @@ export function useCommitStatuses(ctx: Ctx, shas: string[]) {
 }
 
 export function CommitRow({ ctx, c, status, signature }: { ctx: Ctx; c: S["CommitInfo"]; status?: S["CommitStatus"]; signature?: S["Verification"] }) {
+  const { t } = useTranslation("code");
   const to = `${ctx.web}/-/commit/${c.id}`;
+  const pipeline = status && t(`pipeline_is.${status.status as "success"}`, { defaultValue: `Pipeline ${status.status}` }); // not words: a status the catalogs lack
   const coAuthored = c.committer.name !== c.author.name;
   return (
     <div className="item commit-row">
@@ -36,17 +40,12 @@ export function CommitRow({ ctx, c, status, signature }: { ctx: Ctx; c: S["Commi
         </Link>
         <div className="row-meta">
           <span>
-            <strong>
-              <GitPerson p={c.author} />
-            </strong>{" "}
-            {coAuthored ? (
-              <>
-                authored, <GitPerson p={c.committer} /> committed
-              </>
-            ) : (
-              "committed"
-            )}{" "}
-            {timeAgo(c.committer.time)}
+            <Trans
+              t={t}
+              i18nKey={coAuthored ? "commits.authored_committed" : "commits.committed"}
+              values={{ when: ago(iso(c.committer.time)) }}
+              components={{ strong: <strong />, who: <GitPerson p={c.author} />, by: <GitPerson p={c.committer} /> }}
+            />
           </span>
         </div>
       </div>
@@ -54,12 +53,12 @@ export function CommitRow({ ctx, c, status, signature }: { ctx: Ctx; c: S["Commi
       <div className="commit-row-end">
         <SignatureBadge v={signature} />
         {status && (
-          <Link to={`${ctx.web}/-/pipelines/${status.pipeline_iid}`} aria-label={`Pipeline ${status.status}`} title={`Pipeline ${status.status}`}>
+          <Link to={`${ctx.web}/-/pipelines/${status.pipeline_iid}`} aria-label={pipeline} title={pipeline}>
             <StatusIcon status={status.status} size={18} />
           </Link>
         )}
         <ShaCopy sha={c.id} to={to} />
-        <Link to={`${ctx.web}/-/tree/${c.id}`} className="icon-btn" title="Browse the files at this commit" aria-label="Browse the files at this commit">
+        <Link to={`${ctx.web}/-/tree/${c.id}`} className="icon-btn" title={t("commits.browse")} aria-label={t("commits.browse")}>
           <FolderCode size={16} />
         </Link>
       </div>
@@ -67,10 +66,11 @@ export function CommitRow({ ctx, c, status, signature }: { ctx: Ctx; c: S["Commi
   );
 }
 
-const day = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" });
+const day = (secs: number) => inLocale(new Date(secs * 1000), { weekday: "short", year: "numeric", month: "short", day: "numeric" });
 
 /** Commits grouped by the day they were committed. */
 export function CommitList({ ctx, list }: { ctx: Ctx; list: S["CommitInfo"][] }) {
+  const { t, i18n } = useTranslation("code");
   const statuses = useCommitStatuses(ctx, list.map((c) => c.id));
   const signatures = useSignatures(ctx, list.map((c) => c.id));
   const groups = useMemo(() => {
@@ -81,13 +81,15 @@ export function CommitList({ ctx, list }: { ctx: Ctx; list: S["CommitInfo"][] })
       else out.push({ day: d, commits: [c] });
     }
     return out;
-  }, [list]);
+    // the days are in words: again as the language changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, i18n.language]);
   return (
     <div className="commit-days">
       {groups.map((g) => (
         <section key={g.day} className="commit-day">
           <h2 className="commit-day-head">
-            <GitCommitHorizontal size={15} /> Commits on {g.day}
+            <GitCommitHorizontal size={15} /> {t("commits.on_day", { day: g.day })}
           </h2>
           <div className="list rows commit-list">
             {g.commits.map((c) => (
@@ -103,6 +105,7 @@ export function CommitList({ ctx, list }: { ctx: Ctx; list: S["CommitInfo"][] })
 const PER_PAGE = 40;
 
 export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
+  const { t } = useTranslation(["code", "common"]);
   const r = useResolved(ctx, refAndPath);
   const [page, setPage] = useState(1);
   const q = useQuery({
@@ -114,15 +117,15 @@ export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
     <Q q={r}>
       {(res) => (
         <div className="stack list-page">
-          <ListHead title="Commits" />
+          <ListHead title={t("commits.title")} />
           <div className="repo-toolbar">
             <RefPicker ctx={ctx} current={res.ref} path={res.path} kind="commits" />
             {res.path && <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />}
             <div className="spacer" />
             <CompareButton ctx={ctx} gitRef={res.ref} />
           </div>
-          <Q q={q}>{(list) => (list.length === 0 ? <Empty>No commits.</Empty> : <CommitList ctx={ctx} list={list} />)}</Q>
-          <Pager page={page} count={q.data?.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={["Newer", "Older"]} />
+          <Q q={q}>{(list) => (list.length === 0 ? <Empty>{t("commits.none")}</Empty> : <CommitList ctx={ctx} list={list} />)}</Q>
+          <Pager page={page} count={q.data?.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
         </div>
       )}
     </Q>
@@ -132,15 +135,16 @@ export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
 /** To the Compare page: what the ref read has that the default branch has not; from the default
  *  branch, the page to pick the other side. */
 function CompareButton({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+  const { t } = useTranslation("code");
   const base = ctx.p.default_branch;
   const other = !!base && gitRef !== base;
   return (
     <Link
       className="btn"
       to={other ? `${ctx.web}/-/compare/${encPath(`${base}...${gitRef}`)}` : `${ctx.web}/-/compare`}
-      title={other ? `Compare ${refName(gitRef)} with ${base}` : "Compare two branches, tags or commits"}
+      title={other ? t("commits.compare_with", { ref: refName(gitRef), base }) : t("commits.compare_two")}
     >
-      <ArrowLeftRight size={14} /> Compare
+      <ArrowLeftRight size={14} /> {t("compare.title")}
     </Link>
   );
 }
@@ -165,6 +169,7 @@ function Refs({ text, web }: { text: string; web: string }) {
 }
 
 function CommitBody({ body, web }: { body: string; web: string }) {
+  const { t } = useTranslation("code");
   const lines = body.replace(/\s+$/, "").split("\n");
   const long = lines.length > 8;
   const [open, setOpen] = useState(false);
@@ -177,11 +182,11 @@ function CommitBody({ body, web }: { body: string; web: string }) {
         <button className="link-btn small" onClick={() => setOpen(!open)}>
           {open ? (
             <>
-              <ChevronUp size={14} /> Show less
+              <ChevronUp size={14} /> {t("commit.less")}
             </>
           ) : (
             <>
-              <ChevronDown size={14} /> Show {lines.length - 6} more lines
+              <ChevronDown size={14} /> {t("commit.more_lines", { count: lines.length - 6 })}
             </>
           )}
         </button>
@@ -191,8 +196,9 @@ function CommitBody({ body, web }: { body: string; web: string }) {
 }
 
 export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
+  const { t } = useTranslation("code");
   const c = useQuery({ queryKey: ["commit", ctx.p.id, sha], queryFn: () => api.get<S["CommitInfo"]>(`${ctx.base}/commits/${sha}`) });
-  usePageTitle(c.data && `${c.data.subject} · Commit ${c.data.id.slice(0, 8)}`);
+  usePageTitle(c.data && t("commit.page_title", { subject: c.data.subject, sha: c.data.id.slice(0, 8) }));
   const statuses = useCommitStatuses(ctx, c.data ? [c.data.id] : []);
   const signatures = useSignatures(ctx, c.data ? [c.data.id] : []);
   return (
@@ -205,18 +211,18 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
             <header className="mr-head commit-head">
               <div className="mr-status">
                 <StateBadge tone="neutral" icon={GitCommitHorizontal} className="mr-state">
-                  Commit
+                  {t("ref.commit")}
                 </StateBadge>
                 <span>{commit.id.slice(0, 8)}</span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  <GitPerson p={commit.author} /> authored {timeAgo(commit.author.time)}
+                  <Trans t={t} i18nKey="commit.authored" values={{ when: ago(iso(commit.author.time)) }} components={{ who: <GitPerson p={commit.author} /> }} />
                 </span>
                 {other && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span>
-                      <GitPerson p={commit.committer} /> committed {timeAgo(commit.committer.time)}
+                      <Trans t={t} i18nKey="commit.committed" values={{ when: ago(iso(commit.committer.time)) }} components={{ who: <GitPerson p={commit.committer} /> }} />
                     </span>
                   </>
                 )}
@@ -231,7 +237,7 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
                 <SignatureBadge v={signatures[commit.id]} />
                 {commit.parents.length > 0 && (
                   <span className="commit-parents">
-                    {commit.parents.length === 1 ? "parent" : `${commit.parents.length} parents`}
+                    {t("commit.parents", { count: commit.parents.length })}
                     {commit.parents.map((p) => (
                       <Link key={p} to={`${ctx.web}/-/commit/${p}`} className="sha">
                         {p.slice(0, 8)}
@@ -241,19 +247,19 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
                 )}
                 {status && (
                   <Link to={`${ctx.web}/-/pipelines/${status.pipeline_iid}`} className="commit-pipeline">
-                    <StatusIcon status={status.status} size={16} /> Pipeline #{status.pipeline_iid}
+                    <StatusIcon status={status.status} size={16} /> {t("commit.pipeline", { iid: status.pipeline_iid })}
                   </Link>
                 )}
                 <span className="grow" />
                 <Link to={`${ctx.web}/-/tree/${commit.id}`} className="btn">
-                  <FolderCode size={15} /> Browse files
+                  <FolderCode size={15} /> {t("commit.browse")}
                 </Link>
               </div>
             </header>
             <PagedDiff
               url={(offset) => `${ctx.base}/commits/${commit.id}/diff${qs({ offset })}`}
               web={ctx.web}
-              empty={commit.parents.length > 1 ? "This merge brought nothing new: what it merged was already there." : "This commit changes no file."}
+              empty={t(commit.parents.length > 1 ? "commit.empty_merge" : "commit.empty")}
             />
           </div>
         );

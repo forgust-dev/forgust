@@ -1,6 +1,7 @@
 /* What Forgust writes in an activity ("assigned to @bob"), in the language chosen. The server keeps
  * these notes in English, in a few fixed forms (services/issues.rs, people.rs, milestones.rs,
- * refs.rs); a form this does not know shows as it is written. */
+ * refs.rs, and for merge requests mr.rs, auto_merge.rs, merge_train.rs, stack.rs, suggestions.rs and
+ * bot/mod.rs); a form this does not know shows as it is written. */
 import i18next from "i18next";
 import { inLocale, listed } from "../words";
 
@@ -11,7 +12,38 @@ const people = (s: string) => listed(s.match(/@[\w.-]*\w/g) ?? []);
 const PEOPLE = String.raw`@[\w.-]*\w(?:(?:, | and )@[\w.-]*\w)*`;
 const LABELS = String.raw`~"[^"]+"(?: ~"[^"]+")*`;
 
-const FORMS: [RegExp, (m: RegExpExecArray) => string][] = [
+/** Why Forgust canceled an auto-merge, or took a merge request off its merge train. */
+const WHY: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^the target branch changed$/, () => t("note.why.target")],
+  [/^the person who set it can no longer merge$/, () => t("note.why.setter")],
+  [/^new commits were pushed$/, () => t("note.why.pushed")],
+  [/^there are merge conflicts$/, () => t("note.why.conflicts")],
+  [/^the pipeline failed$/, () => t("note.why.pipeline_failed")],
+  [/^the pipeline canceled$/, () => t("note.why.pipeline_canceled")],
+  [/^the merge failed \((.*)\)$/s, (m) => t("note.why.merge_failed", { why: m[1] })],
+  [/^its target branch changed$/, () => t("note.why.train_target")],
+  [/^it was closed$/, () => t("note.why.closed")],
+  [/^it is on hold$/, () => t("note.why.hold")],
+  [/^its source branch is gone$/, () => t("note.why.source_gone")],
+  [/^its source branch was updated; add it again$/, () => t("note.why.source_updated")],
+  [/^no common history with its target$/, () => t("note.why.no_history")],
+  [/^it is no longer open$/, () => t("note.why.not_open")],
+  [/^who added it is gone$/, () => t("note.why.adder_gone")],
+  [/^its latest commit says to skip ci, so no pipeline tests it$/, () => t("note.why.skip_ci")],
+  [/^its pipeline failed$/, () => t("note.why.train_failed")],
+  [/^its pipeline canceled$/, () => t("note.why.train_canceled")],
+  [/^its pipeline skipped$/, () => t("note.why.train_skipped")],
+  [/^it does not rebase onto the merge requests ahead of it \((.*)\)$/s, (m) => t("note.why.not_rebase", { why: m[1] })],
+  [/^it conflicts with the merge requests ahead of it \((.*)\)$/s, (m) => t("note.why.ahead", { files: m[1] })],
+  [/^it could not merge \((.*)\)$/s, (m) => t("note.why.not_merged", { why: m[1] })],
+];
+/** The note with its reason in words; none (it shows as it is written) when the reason is not known here. */
+const because = (why: string, note: (why: string) => string) => {
+  const said = inWords(WHY, why);
+  return said === undefined ? undefined : note(said);
+};
+
+const FORMS: [RegExp, (m: RegExpExecArray) => string | undefined][] = [
   [/^closed$/, () => t("note.closed")],
   [/^closed via merge request (!\d+)$/, (m) => t("note.closed_via", { ref: m[1] })],
   [/^reopened$/, () => t("note.reopened")],
@@ -33,12 +65,40 @@ const FORMS: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^changed due date to (\w+ \d+, \d+)$/, (m) => t("note.due", { to: inLocale(new Date(m[1]), { day: "numeric", month: "long", year: "numeric" }) })],
   [/^removed due date$/, () => t("note.no_due")],
   [/^mentioned in (\S+)$/, (m) => t("note.mentioned", { ref: m[1] })],
+  [/^approved$/, () => t("note.approved")],
+  [/^revoked approval$/, () => t("note.unapproved")],
+  [/^requested changes$/, () => t("note.requested_changes")],
+  [/^made the issue confidential$/, () => t("note.confidential")],
+  [/^made the issue visible to everyone$/, () => t("note.visible")],
+  [/^set auto-merge: it merges when every check passes$/, () => t("note.auto")],
+  [/^canceled auto-merge$/, () => t("note.auto_off")],
+  [/^removed from its stack$/, () => t("note.unstacked")],
+  [/^added this merge request to the merge train$/, () => t("note.train")],
+  [/^added this merge request to the merge train \(squashed\)$/, () => t("note.train_squashed")],
+  [/^added this merge request to the merge train \(rebased\)$/, () => t("note.train_rebased")],
+  [/^removed this merge request from the merge train$/, () => t("note.train_off")],
+  [/^put this merge request on hold$/, () => t("note.hold")],
+  [/^took this merge request off hold$/, () => t("note.unhold")],
+  [/^took this merge request off hold: the Forgust bot was turned off$/, () => t("note.unhold_off")],
+  // "`main`", which SystemText shows as a branch
+  [/^merged into (`.+`) \(([0-9a-f]+)\)$/, (m) => t("note.merged", { target: m[1], sha: m[2] })],
+  [/^added version (\d+) \((\d+) commits?\)$/, (m) => t("note.version", { n: m[1], count: Number(m[2]) })],
+  [/^applied a suggestion to (`.+`) \(([0-9a-f]+)\)$/, (m) => t("note.suggestion", { path: m[1], sha: m[2] })],
+  [/^stacked on (!\d+)$/, (m) => t("note.stacked", { ref: m[1] })],
+  [/^(!\d+) stacked on top$/, (m) => t("note.stacked_on_top", { ref: m[1] })],
+  [/^retargeted to (`.+`) after (!\d+) merged$/, (m) => t("note.retargeted", { target: m[1], ref: m[2] })],
+  [/^could not be rebased after (!\d+) merged \((.*)\): use Rebase stack$/s, (m) => t("note.not_rebased", { ref: m[1], why: m[2] })],
+  [/^canceled auto-merge: (.+)$/s, (m) => because(m[1], (why) => t("note.auto_off_why", { why }))],
+  [/^removed this merge request from the merge train: (.+)$/s, (m) => because(m[1], (why) => t("note.train_off_why", { why }))],
 ];
 
-export function noteWords(body: string): string {
-  for (const [form, say] of FORMS) {
+/** What the first form that fits says; none when none does. */
+function inWords(forms: [RegExp, (m: RegExpExecArray) => string | undefined][], body: string): string | undefined {
+  for (const [form, say] of forms) {
     const m = form.exec(body);
     if (m) return say(m);
   }
-  return body;
+  return undefined;
 }
+
+export const noteWords = (body: string): string => inWords(FORMS, body) ?? body;

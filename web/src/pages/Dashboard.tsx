@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { useTranslation } from "react-i18next";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Archive, GitMerge, Plus, Star } from "lucide-react";
-import { api, qs, timeAgo, type S } from "../api/client";
+import { api, qs, type S } from "../api/client";
+import { ago, moment } from "../words";
 import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { Visibility } from "../components/visibility";
@@ -13,6 +15,7 @@ import { usePref } from "../shell/theme";
 import { StatusIcon, statusWord } from "./project/ci/Status";
 
 export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: string; aside?: ReactNode }) {
+  const { t } = useTranslation("dashboard");
   const pf = usePrefetch({ kind: "project", id: p.id, path: p.full_path });
   const slash = p.full_path.lastIndexOf("/");
   return (
@@ -29,7 +32,7 @@ export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: st
           {/* read-only now: said in every list, as its page does */}
           {p.archived && (
             <StateBadge tone="neutral" icon={Archive}>
-              Archived
+              {t("archived")}
             </StateBadge>
           )}
           {level && <span className="pill">{level}</span>}
@@ -38,8 +41,8 @@ export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: st
       </div>
       <Stars p={p} />
       {aside}
-      <span className="row-time" title={new Date(p.last_activity_at).toLocaleString()}>
-        {timeAgo(p.last_activity_at)}
+      <span className="row-time" title={moment(p.last_activity_at)}>
+        {ago(p.last_activity_at)}
       </span>
     </div>
   );
@@ -51,7 +54,7 @@ export function Stars({ p }: { p: { star_count: number } }) {
   if (p.star_count <= 0) return null;
   return (
     <span className="project-stars" title={t("projects.stars", { count: p.star_count })}>
-      <Star size={13} aria-hidden /> {p.star_count.toLocaleString()}
+      <Star size={13} aria-hidden /> {p.star_count.toLocaleString(i18next.language)}
     </span>
   );
 }
@@ -132,6 +135,7 @@ function MyProjectRow({ p, st }: { p: S["MyProject"]; st?: S["ProjectState"] }) 
 /** The list cut by namespace: each organization, subgroup or personal namespace with
  *  its projects, in the list's order (the one with the first project first). */
 function ByNamespace({ list, stateOf, groups, username }: { list: S["MyProject"][]; stateOf: Map<number, S["ProjectState"]>; groups: S["GroupDto"][]; username?: string }) {
+  const { t } = useTranslation("dashboard");
   const sections = new Map<string, S["MyProject"][]>();
   for (const p of list) sections.set(nsOf(p), [...(sections.get(nsOf(p)) ?? []), p]);
   // each organization where its first project comes, its subgroups right under it
@@ -150,7 +154,7 @@ function ByNamespace({ list, stateOf, groups, username }: { list: S["MyProject"]
             <div className="dash-ns-head">
               <Tile name={g?.name ?? ns.split("/").at(-1) ?? ns} src={g?.avatar_url} group={!personal} />
               <Link to={`/${ns}`} className="dash-ns-name">
-                {personal ? "Personal" : (g?.name ?? ns)}
+                {personal ? t("personal") : (g?.name ?? ns)}
               </Link>
               {personal && <span className="dash-ns-path">{ns}</span>}
               <span className="section-count">{projects.length}</span>
@@ -178,6 +182,7 @@ function ProjectRows({ list, stateOf }: { list: S["MyProject"][]; stateOf: Map<n
 }
 
 function ProjectsTab() {
+  const { t } = useTranslation(["dashboard", "nav"]);
   const { user } = useSession();
   const [search, setSearch] = useState("");
   const term = useDebounced(search, 250);
@@ -206,20 +211,11 @@ function ProjectsTab() {
   const counted = (v: Scope) => (q.data ? lists[v].length : undefined);
   // a filter with nothing in it only shows while it is chosen
   const shown = (v: Scope) => v === "all" || v === "owned" || v === scope || lists[v].length > 0;
-  const options = (
-    [
-      { value: "all", label: "All" },
-      { value: "owned", label: "Owned" },
-      { value: "personal", label: "Personal" },
-      { value: "archived", label: "Archived" },
-    ] as { value: Scope; label: string }[]
-  )
-    .filter((o) => shown(o.value))
-    .map((o) => ({ ...o, count: counted(o.value) }));
+  const options = (["all", "owned", "personal", "archived"] as const).filter(shown).map((v) => ({ value: v, label: t(`scope.${v}`), count: counted(v) }));
   return (
     <div className="stack" style={{ gap: 14 }}>
       <div className="list-toolbar plain dash-toolbar">
-        <nav className="scope-chips" aria-label="Which projects">
+        <nav className="scope-chips" aria-label={t("scope.label")}>
           {options.map((o) => (
             <button key={o.value} type="button" aria-pressed={o.value === scope} onClick={() => setScope(o.value)}>
               {o.label}
@@ -229,32 +225,32 @@ function ProjectsTab() {
         </nav>
         <div className="dash-controls">
           <Select
-            label="Sort by"
+            label={t("sort.label")}
             value={sort}
             onChange={(v) => setSort(v as Sort)}
             options={[
-              { value: "activity", label: "Last active first" },
-              { value: "name", label: "Name, A to Z" },
-              { value: "created", label: "Newest first" },
+              { value: "activity", label: t("sort.activity") },
+              { value: "name", label: t("sort.name") },
+              { value: "created", label: t("sort.created") },
             ]}
           />
           <Segmented
-            label="Show"
+            label={t("view.label")}
             value={view}
             onChange={setView}
             options={[
-              { value: "list", label: "List" },
-              { value: "namespace", label: "By organization" },
+              { value: "list", label: t("view.list") },
+              { value: "namespace", label: t("view.namespace") },
             ]}
           />
-          <SearchField value={search} onChange={setSearch} placeholder="Filter projects" />
+          <SearchField value={search} onChange={setSearch} placeholder={t("filter.projects")} />
         </div>
       </div>
       {starred.length > 0 && (
-        <section className="stack" aria-label="Starred" style={{ gap: 8 }}>
+        <section className="stack" aria-label={t("nav:lists.starred")} style={{ gap: 8 }}>
           <div className="section-head">
             <h2 className="section-title">
-              Starred<span className="section-count"> {starred.length}</span>
+              {t("nav:lists.starred")}<span className="section-count"> {starred.length}</span>
             </h2>
           </div>
           <div className="list rows">
@@ -271,27 +267,25 @@ function ProjectsTab() {
           starred.length > 0 && list.length === 0 ? null : list.length === 0 ? (
             <Empty>
               {search ? (
-                <>No project matches “{search}”.</>
+                t("none.match", { term: search })
               ) : scope === "owned" ? (
-                <>You don't own a project yet.</>
+                t("none.owned")
               ) : scope === "personal" ? (
-                <>You have no personal project.</>
+                t("none.personal")
               ) : scope === "archived" ? (
-                <>No archived project.</>
+                t("none.archived")
               ) : (
-                <>
-                  No projects yet. <Link to="/new/project">Create one</Link>, <Link to="/import">import one</Link> or ask to be added to an organization.
-                </>
+                <Trans t={t} i18nKey="none.all" components={{ new: <Link to="/new/project" />, import: <Link to="/import" /> }} />
               )}
             </Empty>
           ) : view === "namespace" ? (
             <ByNamespace list={list} stateOf={stateOf} groups={groups.data ?? []} username={user?.username} />
           ) : starred.length > 0 ? (
             // under the starred ones, the others have a title of their own
-            <section className="stack" aria-label="Other projects" style={{ gap: 8 }}>
+            <section className="stack" aria-label={t("other_projects")} style={{ gap: 8 }}>
               <div className="section-head">
                 <h2 className="section-title">
-                  Other projects<span className="section-count"> {list.length}</span>
+                  {t("other_projects")}<span className="section-count"> {list.length}</span>
                 </h2>
               </div>
               <ProjectRows list={list} stateOf={stateOf} />
@@ -307,6 +301,7 @@ function ProjectsTab() {
 
 /** An organization as a card: its picture, what it is, how many of your projects it holds. */
 function OrgCard({ g, projects }: { g: S["GroupDto"]; projects: number }) {
+  const { t } = useTranslation("dashboard");
   const pf = usePrefetch({ kind: "group", id: g.id, path: g.full_path });
   return (
     <Link to={`/${g.full_path}`} className="project-card" title={g.full_path} {...pf}>
@@ -317,24 +312,25 @@ function OrgCard({ g, projects }: { g: S["GroupDto"]; projects: number }) {
           <span className="project-card-ns ellipsis">{g.full_path}</span>
         </span>
       </span>
-      <span className={`project-card-desc${g.description ? "" : " none"}`}>{g.description || "No description"}</span>
+      <span className={`project-card-desc${g.description ? "" : " none"}`}>{g.description || t("card.no_description")}</span>
       <span className="project-card-foot">
         <Visibility v={g.visibility} />
         <span className="grow" />
-        <span>{projects === 0 ? "None of your projects" : `${projects} of your project${projects === 1 ? "" : "s"}`}</span>
+        <span>{projects === 0 ? t("card.none_yours") : t("card.yours", { count: projects })}</span>
       </span>
     </Link>
   );
 }
 
 function OrganizationsTab({ groups, projects }: { groups: ReturnType<typeof useGroups>; projects: S["MyProject"][] }) {
+  const { t } = useTranslation("dashboard");
   const [search, setSearch] = useState("");
   const match = (s: string) => s.toLowerCase().includes(search.trim().toLowerCase());
   return (
     <div className="stack" style={{ gap: 14 }}>
       {(groups.data?.length ?? 0) > 6 && (
         <div className="list-toolbar plain">
-          <SearchField value={search} onChange={setSearch} placeholder="Filter organizations" />
+          <SearchField value={search} onChange={setSearch} placeholder={t("filter.organizations")} />
         </div>
       )}
       <Q q={groups}>
@@ -343,10 +339,10 @@ function OrganizationsTab({ groups, projects }: { groups: ReturnType<typeof useG
           if (all.length === 0)
             return (
               <Empty>
-                No organizations yet. <Link to="/new/group">Create one</Link> to share projects with a team.
+                <Trans t={t} i18nKey="none.organizations" components={{ new: <Link to="/new/group" /> }} />
               </Empty>
             );
-          if (list.length === 0) return <Empty>No organization matches “{search}”.</Empty>;
+          if (list.length === 0) return <Empty>{t("none.organization_match", { term: search })}</Empty>;
           return (
             <div className="project-cards">
               {list.map((g) => (
@@ -360,12 +356,8 @@ function OrganizationsTab({ groups, projects }: { groups: ReturnType<typeof useG
   );
 }
 
-/** Each tab's title and what it shows. */
-const TABS = {
-  projects: { title: "Projects", sub: "Every project you are a member of, and how it is doing." },
-  groups: { title: "Organizations", sub: "The organizations you can see, and your projects in each." },
-  explore: { title: "Explore", sub: "What others share: the internal and public projects." },
-};
+/** Each tab's name in the menu. */
+const TABS = { projects: "projects", groups: "organizations", explore: "explore" } as const;
 
 /**
  * The projects page, in three tabs: your projects (/dashboard/projects) and how each is
@@ -373,37 +365,40 @@ const TABS = {
  * as cards; and what others share (/explore).
  */
 export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
+  const { t } = useTranslation(["dashboard", "nav"]);
   // the whole lists, for the tabs' counts (the projects tab filters its own)
   const projects = useMyProjects();
   const groups = useGroups();
   const live = projects.data?.filter((p) => !p.archived).length;
   return (
     <div className="page stack list-page">
-      <ListHead title={TABS[tab].title} sub={TABS[tab].sub}>
+      <ListHead title={t(`nav:menu.${TABS[tab]}`)} sub={t(`sub.${tab}`)}>
         {tab !== "groups" ? (
           <>
             <Link to="/import" className="btn">
-              Import
+              {t("import")}
             </Link>
             <Link to="/new/project" className="btn primary">
-              <Plus size={14} /> New project
+              <Plus size={14} /> {t("nav:new.project")}
             </Link>
           </>
         ) : (
           <Link to="/new/group" className="btn primary">
-            <Plus size={14} /> New organization
+            <Plus size={14} /> {t("nav:new.organization")}
           </Link>
         )}
       </ListHead>
-      <nav className="tabs dash-tabs" aria-label="Projects, organizations and what others share">
+      <nav className="tabs dash-tabs" aria-label={t("tabs")}>
         <NavLink to="/dashboard/projects" end>
-          Projects{live != null && <span className="tab-count">{live}</span>}
+          {t("nav:menu.projects")}
+          {live != null && <span className="tab-count">{live}</span>}
         </NavLink>
         <NavLink to="/dashboard/groups" end>
-          Organizations{groups.data && <span className="tab-count">{groups.data.length}</span>}
+          {t("nav:menu.organizations")}
+          {groups.data && <span className="tab-count">{groups.data.length}</span>}
         </NavLink>
         <NavLink to="/explore" end>
-          Explore
+          {t("nav:menu.explore")}
         </NavLink>
       </nav>
       {tab === "projects" ? <ProjectsTab /> : tab === "groups" ? <OrganizationsTab groups={groups} projects={projects.data ?? []} /> : <ExploreList />}
@@ -413,18 +408,19 @@ export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
 
 /** What others share: the instance's internal and public projects, to search. */
 function ExploreList() {
+  const { t } = useTranslation("dashboard");
   const [search, setSearch] = useState("");
   const term = useDebounced(search, 250);
   const q = useQuery({ queryKey: ["explore", term], queryFn: () => api.get<S["ProjectDto"][]>(`/projects${qs({ search: term, per_page: 100 })}`) });
   return (
     <div className="stack" style={{ gap: 14 }}>
       <div className="list-toolbar plain">
-        <SearchField value={search} onChange={setSearch} placeholder="Search projects" />
+        <SearchField value={search} onChange={setSearch} placeholder={t("filter.explore")} />
       </div>
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>{search ? <>No project matches “{search}”.</> : "Nothing to explore yet."}</Empty>
+            <Empty>{search ? t("none.match", { term: search }) : t("none.explore")}</Empty>
           ) : (
             <div className="list rows">
               {list.map((p) => (
@@ -440,10 +436,11 @@ function ExploreList() {
 
 /** Explore for someone signed out: the public projects, on their own. */
 function Explore() {
+  const { t } = useTranslation(["dashboard", "nav"]);
   return (
     <div className="page stack list-page">
       {/* signed out, only the public ones show: internal ones are for those signed in */}
-      <ListHead title="Explore" sub="Public projects. Sign in to see the instance's internal ones too." />
+      <ListHead title={t("nav:menu.explore")} sub={t("sub.explore_public")} />
       <ExploreList />
     </div>
   );

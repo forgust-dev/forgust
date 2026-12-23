@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { api, type S } from "../api/client";
 import { Plus, Trash2 } from "lucide-react";
 import { AS_TYPED, ErrorBox, Field, Q } from "./ui";
@@ -13,7 +14,7 @@ import { SecretField } from "./SecretField";
 export function HostRules({
   base,
   empty: emptyText,
-  title = "Private registries",
+  title: named,
   section,
 }: {
   base: string;
@@ -21,6 +22,8 @@ export function HostRules({
   title?: string;
   section?: { id: string; description: ReactNode };
 }) {
+  const { t } = useTranslation(["settings", "common"]);
+  const title = named ?? t("registries.title");
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["renovate-host-rules", base];
@@ -57,19 +60,19 @@ export function HostRules({
                 <div className={"item" + fresh.fresh(h.match_host)} key={h.id}>
                   <code className="grow">{h.match_host}</code>
                   <span className="small faint">
-                    {h.host_type || "any type"}
+                    {h.host_type || t("registries.any_type")}
                     {h.username && ` · ${h.username}`}
                   </span>
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Delete"
-                    aria-label={`Delete ${h.match_host}`}
+                    title={t("common:actions.delete")}
+                    aria-label={t("registries.delete_name", { name: h.match_host })}
                     onClick={async () => {
                       const ok = await confirm({
-                        title: `Delete the registry ${h.match_host}?`,
-                        body: "Dependency updates no longer sign in to it: what it holds privately is no longer updated.",
-                        action: "Delete registry",
+                        title: t("registries.delete_title", { name: h.match_host }),
+                        body: t("registries.delete_body"),
+                        action: t("registries.delete"),
                         danger: true,
                       });
                       if (ok) del.mutate(h.id);
@@ -96,23 +99,23 @@ export function HostRules({
         >
         <ErrorBox error={error} />
         <div className="grid2">
-          <Field label="Host">
+          <Field label={t("registries.host")}>
             <input value={r.match_host} placeholder="npm.example.com" onChange={(e) => setR({ ...r, match_host: e.target.value })} />
           </Field>
-          <Field label="Type" hint="docker, npm, maven, pypi… (empty: any)">
+          <Field label={t("registries.type")} hint={t("registries.type_hint")}>
             <input value={r.host_type} onChange={(e) => setR({ ...r, host_type: e.target.value })} />
           </Field>
-          <Field label="Username">
+          <Field label={t("mirrors.username")}>
             <input value={r.username} autoComplete="off" {...AS_TYPED} onChange={(e) => setR({ ...r, username: e.target.value })} />
           </Field>
-          <SecretField label="Password or token" hint="Stored encrypted, never shown again." whose={base.startsWith("/admin/") ? "admin" : "projects"} value={r.password} onChange={(e) => setR({ ...r, password: e.target.value })} />
+          <SecretField label={t("registries.password")} hint={t("registries.password_hint")} whose={base.startsWith("/admin/") ? "admin" : "projects"} value={r.password} onChange={(e) => setR({ ...r, password: e.target.value })} />
         </div>
-        <FormActions label="Add registry" busy={add.isPending} disabled={!r.match_host || !r.password} onCancel={close} />
+        <FormActions label={t("registries.add_registry")} busy={add.isPending} disabled={!r.match_host || !r.password} onCancel={close} />
         </form>
   );
   if (section)
     return (
-      <ListSection id={section.id} title={title} description={section.description} add="Add a registry" adding={adding} onAdd={() => setAdding(true)} onClose={close} form={form}>
+      <ListSection id={section.id} title={title} description={section.description} add={t("registries.add")} adding={adding} onAdd={() => setAdding(true)} onClose={close} form={form}>
         {list}
       </ListSection>
     );
@@ -122,10 +125,10 @@ export function HostRules({
       {list}
       <div>
         <button type="button" className="btn small" onClick={() => setAdding(true)}>
-          <Plus size={14} /> Add a registry
+          <Plus size={14} /> {t("registries.add")}
         </button>
       </div>
-      <FormDialog open={adding} onClose={close} title="Add a registry">
+      <FormDialog open={adding} onClose={close} title={t("registries.add")}>
         {form}
       </FormDialog>
     </div>

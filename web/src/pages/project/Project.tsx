@@ -1,5 +1,5 @@
 import { Suspense, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
@@ -30,10 +30,10 @@ import { menu } from "../../locales/en/nav.json";
 import type { AnalyticsTab } from "./Analytics";
 
 // each section loads with its first visit (the repository's home needs none of these)
-const mrs = chunk(() => import("./MergeRequests"));
+const mrs = chunk(withWords(["ci", "code", "mergeRequests", "security", "smartView"], () => import("./MergeRequests")));
 const issues = chunk(withWords(["issues"], () => import("./Issues")));
-const pipelines = chunk(() => import("./ci/Pipelines"));
-const releases = chunk(() => import("./Releases"));
+const pipelines = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./ci/Pipelines")));
+const releases = chunk(withWords(["code", "mergeRequests", "smartView"], () => import("./Releases")));
 const MergeRequestList = mrs.page((m) => m.MergeRequestList);
 const MergeRequestPage = mrs.page((m) => m.MergeRequestPage);
 const NewMergeRequest = mrs.page((m) => m.NewMergeRequest);
@@ -46,29 +46,29 @@ const PipelinePage = pipelines.page((m) => m.PipelinePage);
 const ReleaseForm = releases.page((m) => m.ReleaseForm);
 const ReleasePage = releases.page((m) => m.ReleasePage);
 const Releases = releases.page((m) => m.Releases);
-const job = chunk(() => import("./ci/Job"));
+const job = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./ci/Job")));
 const JobPage = job.page((m) => m.JobPage);
-const artifacts = chunk(() => import("./ci/Artifacts"));
+const artifacts = chunk(withWords(["ci"], () => import("./ci/Artifacts")));
 const ArtifactBrowser = artifacts.page((m) => m.ArtifactBrowser);
-const schedules = chunk(() => import("./ci/Schedules"));
+const schedules = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./ci/Schedules")));
 const Schedules = schedules.page((m) => m.Schedules);
-const environments = chunk(() => import("./ci/Environments"));
+const environments = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./ci/Environments")));
 const Environments = environments.page((m) => m.Environments);
 const EnvironmentPage = environments.page((m) => m.EnvironmentPage);
-const settings = chunk(() => import("./Settings"));
+const settings = chunk(withWords(["code", "project", "settings", "smartView"], () => import("./Settings")));
 const ProjectSettings = settings.page((m) => m.ProjectSettings);
-const audit = chunk(() => import("./Audit"));
+const audit = chunk(withWords(["audit"], () => import("./Audit")));
 const ProjectAuditLog = audit.page((m) => m.ProjectAuditLog);
-const security = chunk(() => import("./Security"));
+const security = chunk(withWords(["code", "mergeRequests", "security", "smartView"], () => import("./Security")));
 const SecurityPage = security.page((m) => m.SecurityPage);
-const registry = chunk(() => import("./Registry"));
+const registry = chunk(withWords(["project"], () => import("./Registry")));
 const Registry = registry.page((m) => m.Registry);
-const edit = chunk(() => import("./Edit"));
+const edit = chunk(withWords(["code", "smartView"], () => import("./Edit")));
 const EditFile = edit.page((m) => m.EditFile);
-const smartView = chunk(() => import("./SmartView"));
+const smartView = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./SmartView")));
 const SmartView = smartView.page((m) => m.SmartView);
-const ide = chunk(() => import("./ide/Ide"));
-const analytics = chunk(() => import("./Analytics"));
+const ide = chunk(withWords(["code", "ide", "smartView"], () => import("./ide/Ide")));
+const analytics = chunk(withWords(["analytics", "ci", "code", "mergeRequests", "smartView"], () => import("./Analytics")));
 const Analytics = analytics.page((m) => m.Analytics);
 const Ide = ide.page((m) => m.Ide);
 
@@ -155,7 +155,7 @@ const knownSection = (section: string) => UNTITLED.includes(section) || Object.h
 
 /** Sidebar + breadcrumbs for a project page. */
 function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; gitRef?: string }) {
-  const { t } = useTranslation(["nav", "milestones"]);
+  const { t } = useTranslation(["nav", "milestones", "project"]);
   const [section, ...more] = rest.split("/");
   const crumbs: { label: string; to?: string }[] = [];
   // a job's page reads it; its crumbs follow (nothing fetched here)
@@ -168,19 +168,19 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   const ms = useQuery({ queryKey: ["milestone", p.id, msId], queryFn: () => api.get<S["MilestoneDetail"]>(`/projects/${p.id}/milestones/${msId}`), enabled: false });
   const web = `/${p.full_path}`;
   // the audit log is shown under Security
-  if (section === "audit") crumbs.push({ label: "Security", to: `${web}/-/security` });
+  if (section === "audit") crumbs.push({ label: menu.security, to: `${web}/-/security` });
   if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" || section === "blame" ? filesLink(web, gitRef ?? p.default_branch ?? "main") : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
-  if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `!${more[0]}` });
+  if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? t("crumb.new") : `!${more[0]}` });
   if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? t("crumb.new") : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
   if (section === "pipelines" && more[0] && more[0] !== "new") crumbs.push({ label: `#${more[0]}` });
   if (section === "jobs" && more[0]) {
     // under its pipeline, once the job page has read it
     if (job.data) crumbs.push({ label: `#${job.data.pipeline_iid}`, to: `${web}/-/pipelines/${job.data.pipeline_iid}` });
-    crumbs.push({ label: job.data?.name ?? `Job #${more[0]}`, to: more[1] ? `${web}/-/jobs/${more[0]}` : undefined });
-    if (more[1] === "artifacts") crumbs.push({ label: "Artifacts" });
+    crumbs.push({ label: job.data?.name ?? t("project:crumb.job", { id: more[0] }), to: more[1] ? `${web}/-/jobs/${more[0]}` : undefined });
+    if (more[1] === "artifacts") crumbs.push({ label: t("project:crumb.artifacts") });
   }
-  if (envId) crumbs.push({ label: env.data?.name ?? "Environment" });
+  if (envId) crumbs.push({ label: env.data?.name ?? t("project:crumb.environment") });
   if (section === "settings" && more.length === 1) {
     const page = settingsPage(more[0]);
     if (page) crumbs.push({ label: page.label });
@@ -190,7 +190,7 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
     crumbs.push({ label: ms.data?.title ?? t("milestones:fact.label"), to: more[1] ? `${web}/-/milestones/${msId}` : undefined });
     if (more[1] === "edit") crumbs.push({ label: t("crumb.edit") });
   }
-  if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? "New" : more.at(-1) === "edit" ? `Edit ${more.slice(0, -1).join("/")}` : more.join("/") });
+  if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? t("crumb.new") : more.at(-1) === "edit" ? t("project:crumb.edit", { name: more.slice(0, -1).join("/") }) : more.join("/") });
   // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
   const tail = more.join("/");
   const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
@@ -326,6 +326,7 @@ function canOpenSettings(p: S["ProjectDetail"], more: string[]) {
 
 /** On every page of an archived project: it is read-only; its Owner unarchives it here. */
 function ArchivedBanner({ p }: { p: S["ProjectDetail"] }) {
+  const { t } = useTranslation("project");
   const qc = useQueryClient();
   const toast = useToast();
   if (!p.archived) return null;
@@ -333,7 +334,7 @@ function ArchivedBanner({ p }: { p: S["ProjectDetail"] }) {
     <div className="banner neutral" role="status">
       <Archive size={16} />
       <span className="grow small">
-        This project is <strong>archived</strong>: everything stays readable, nothing can change (code, issues, merge requests, CI, settings).
+        <Trans t={t} i18nKey="banner.archived" components={{ strong: <strong /> }} />
       </span>
       {p.can_own && (
         <button
@@ -341,14 +342,14 @@ function ArchivedBanner({ p }: { p: S["ProjectDetail"] }) {
           onClick={async () => {
             try {
               await api.post(`/projects/${p.id}/unarchive`);
-              toast.ok("Unarchived");
+              toast.ok(t("banner.unarchived"));
               qc.invalidateQueries();
             } catch (e) {
               toast.error(e);
             }
           }}
         >
-          Unarchive
+          {t("banner.unarchive")}
         </button>
       )}
     </div>
@@ -357,21 +358,23 @@ function ArchivedBanner({ p }: { p: S["ProjectDetail"] }) {
 
 /** For who can push: the storage quota (the project's, or its namespace's) is 80% or 100% full. */
 function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
+  const { t } = useTranslation("project");
   const w = p.storage_warning;
   if (!w || p.archived) return null;
-  const what = w.scope === "namespace" ? <>The storage of <strong>{w.namespace}</strong></> : <>This project's storage</>;
   return (
     <div className={`banner${w.level >= 100 ? " danger" : ""}`} role="status">
       <HardDrive size={16} />
       <span className="grow small">
-        {what} is {w.level >= 100 ? <strong>full</strong> : <>{w.level}% full</>}
-        {w.level >= 100
-          ? ": new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused until something is deleted or the quota is raised."
-          : ": once it is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused."}
+        <Trans
+          t={t}
+          i18nKey={w.scope === "namespace" ? (w.level >= 100 ? "banner.shared_full" : "banner.shared_filling") : w.level >= 100 ? "banner.full" : "banner.filling"}
+          values={{ level: w.level }}
+          components={{ name: <strong>{w.namespace}</strong>, strong: <strong /> }}
+        />
         {p.can_admin && (
           <>
             {" "}
-            <Link to={`/${p.full_path}/-/settings#storage`}>See what it keeps</Link>
+            <Link to={`/${p.full_path}/-/settings#storage`}>{t("banner.see_storage")}</Link>
           </>
         )}
       </span>
@@ -388,6 +391,7 @@ function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
  * one's comes.
  */
 function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
+  const { t } = useTranslation("nav");
   const { p } = ctx;
   const { wide } = useFilesTree();
   const r = useResolved(ctx, refAndPath, true);
@@ -418,7 +422,7 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
       {(res) => (
         <div className="stack files-page">
           {/* the menu names the page; assistive tech gets its title */}
-          {res.path === "" && <h1 className="visually-hidden">Files</h1>}
+          {res.path === "" && <h1 className="visually-hidden">{t("menu.files")}</h1>}
           {res.path === "" && <RecentBranchBanner ctx={ctx} />}
           {wide ? <FolderAside ctx={ctx} res={res} about={stale ? undefined : about.data} /> : <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />}
         </div>
@@ -436,38 +440,46 @@ export function CloneBox({ p }: { p: S["ProjectDetail"] }) {
   );
 }
 
-const NoCode = () => <p className="muted">You can see this project but not its code. Ask a maintainer for the Reporter role.</p>;
+function NoCode() {
+  const { t } = useTranslation("project");
+  return <p className="muted">{t("no_code")}</p>;
+}
 
 function EmptyRepo({ p }: { p: S["ProjectDetail"] }) {
+  const { t } = useTranslation("project");
   const branch = p.default_branch ?? "main";
   const sha256 = p.object_format === "sha256";
   return (
     <div className="stack">
       <div className="card">
         <div className="card-head">
-          <strong className="grow">This repository is empty</strong>
+          <strong className="grow">{t("empty_repo.title")}</strong>
         </div>
         <div className="card-body stack">
           <CloneBox p={p} />
           {p.can_push ? (
             <>
-              <p style={{ margin: 0 }}>Push an existing {sha256 && "SHA-256 "}repository:</p>
-              <Commands text={`git remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`} />
+              <p style={{ margin: 0 }}>{t(sha256 ? "empty_repo.push_sha256" : "empty_repo.push")}</p>
+              <Commands
+                text={`git remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`} // not words: commands
+              />
               {sha256 && (
                 <>
-                  <p style={{ margin: 0 }}>Or start one, in a new folder:</p>
-                  <Commands text={`git init --object-format=sha256 -b ${branch}\ngit commit --allow-empty -m "First commit"\ngit remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`} />
+                  <p style={{ margin: 0 }}>{t("empty_repo.start")}</p>
+                  <Commands
+                    text={`git init --object-format=sha256 -b ${branch}\ngit commit --allow-empty -m "First commit"\ngit remote add origin ${p.ssh_url}\ngit push -u origin ${branch}`} // not words: commands
+                  />
                   <p className="muted small" style={{ margin: 0 }}>
-                    A SHA-1 repository, which <code>git init</code> makes by default, is refused.
+                    <Trans t={t} i18nKey="empty_repo.no_sha1" components={{ code: <code /> }} />
                   </p>
                 </>
               )}
               <p className="muted small" style={{ margin: 0 }}>
-                The default branch <code>{branch}</code> is protected: Maintainers push to it, Developers push other branches.
+                <Trans t={t} i18nKey="empty_repo.protected" components={{ branch: <code>{branch}</code> }} />
               </p>
             </>
           ) : (
-            <p className="muted">Nothing has been pushed yet.</p>
+            <p className="muted">{t("empty_repo.nothing")}</p>
           )}
         </div>
       </div>

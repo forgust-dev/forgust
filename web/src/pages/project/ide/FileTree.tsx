@@ -1,4 +1,5 @@
 import { memo, useMemo, type KeyboardEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, FilePlus2, Pencil, Trash2, Undo2 } from "lucide-react";
 import { FileIcon } from "../../../components/FileIcon";
@@ -26,18 +27,14 @@ export type TreeOps = {
   discard: (path: string) => void;
 };
 
-const STATUS: Record<Status, { letter: string; label: string }> = {
-  added: { letter: "A", label: "new" },
-  modified: { letter: "M", label: "modified" },
-  deleted: { letter: "D", label: "deleted" },
-  renamed: { letter: "R", label: "renamed" },
-};
+const LETTER: Record<Status, string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
 /** The letter that says how a file differs from the base commit. */
 export function StatusMark({ status }: { status: Status }) {
+  const { t } = useTranslation("ide");
   return (
-    <span className={`ide-status ide-${status}`} title={STATUS[status].label} aria-label={STATUS[status].label}>
-      {STATUS[status].letter}
+    <span className={`ide-status ide-${status}`} title={t(`status.${status}`)} aria-label={t(`status.${status}`)}>
+      {LETTER[status]}
     </span>
   );
 }
@@ -52,14 +49,16 @@ const items = (el: Element) => Array.from(el.closest("[role=tree]")?.querySelect
 
 /** The repository's files, with the changes over them. Arrows move, Enter opens, F2 renames, Delete removes. */
 export const FileTree = memo(function FileTree({ ops }: { ops: TreeOps }) {
+  const { t } = useTranslation("ide");
   return (
-    <div className="ide-tree" role="tree" aria-label="Files">
+    <div className="ide-tree" role="tree" aria-label={t("side.files")}>
       <Dir ops={ops} dir="" depth={1} tracked />
     </div>
   );
 });
 
 function Dir({ ops, dir, depth, tracked }: { ops: TreeOps; dir: string; depth: number; tracked: boolean }) {
+  const { t } = useTranslation(["ide", "common"]);
   const q = useQuery({
     queryKey: keys.tree(ops.projectId, ops.base, dir),
     queryFn: () => fetchers.tree(ops.projectId, ops.base, dir),
@@ -77,20 +76,21 @@ function Dir({ ops, dir, depth, tracked }: { ops: TreeOps; dir: string; depth: n
       ))}
       {tracked && q.isLoading && (
         <div className="ide-row muted" style={indent(depth)}>
-          Loading…
+          {t("common:loading")}
         </div>
       )}
       {tracked && q.isError && (
         <div className="ide-row ide-deleted" style={indent(depth)}>
-          Could not list this folder
+          {t("tree.failed")}
         </div>
       )}
-      {dir === "" && q.isSuccess && rows.length === 0 && <div className="ide-row muted">No files yet</div>}
+      {dir === "" && q.isSuccess && rows.length === 0 && <div className="ide-row muted">{t("tree.empty")}</div>}
     </>
   );
 }
 
 function TreeRow({ ops, row, depth, tabbable }: { ops: TreeOps; row: Row; depth: number; tabbable: boolean }) {
+  const { t } = useTranslation("ide");
   const dir = isDir(row);
   const open = dir && ops.expanded.has(row.path);
   const changed = dir && touches(ops.drafts, row.path);
@@ -129,7 +129,7 @@ function TreeRow({ ops, row, depth, tabbable }: { ops: TreeOps; row: Row; depth:
         aria-level={depth}
         aria-expanded={dir ? open : undefined}
         aria-selected={row.path === ops.active}
-        aria-label={row.status ? `${row.name}, ${STATUS[row.status].label}` : row.name}
+        aria-label={row.status ? `${row.name}, ${t(`status.${row.status}`)}` : row.name}
         tabIndex={tabbable ? 0 : -1}
         className={`ide-row ${row.status ? `ide-${row.status}` : ""}`}
         data-active={row.path === ops.active || undefined}
@@ -142,26 +142,26 @@ function TreeRow({ ops, row, depth, tabbable }: { ops: TreeOps; row: Row; depth:
       >
         <span className="ide-row-icon">{dir ? open ? <ChevronDown size={15} /> : <ChevronRight size={15} /> : <FileIcon name={row.path} kind={row.kind} size={15} />}</span>
         <span className="ide-row-name ellipsis">{row.name}</span>
-        {changed && <span className="dot ic-warn" title="Has changes" />}
+        {changed && <span className="dot ic-warn" title={t("tree.has_changes")} />}
         {/* the keyboard has F2 and Delete: the buttons are the mouse's */}
         <span className="ide-row-actions" onClick={(e) => e.stopPropagation()}>
           {dir && (
-            <button type="button" className="icon-btn" tabIndex={-1} title="New file here" aria-label={`New file in ${row.path}`} onClick={() => ops.create(row.path)}>
+            <button type="button" className="icon-btn" tabIndex={-1} title={t("new.here")} aria-label={t("new.in", { path: row.path })} onClick={() => ops.create(row.path)}>
               <FilePlus2 size={14} />
             </button>
           )}
           {editable && (
             <>
-              <button type="button" className="icon-btn" tabIndex={-1} title="Rename or move (F2)" aria-label={`Rename ${row.path}`} onClick={() => ops.rename(row.path)}>
+              <button type="button" className="icon-btn" tabIndex={-1} title={t("rename.hint")} aria-label={t("rename.named", { name: row.path })} onClick={() => ops.rename(row.path)}>
                 <Pencil size={14} />
               </button>
-              <button type="button" className="icon-btn" tabIndex={-1} title="Delete (Del)" aria-label={`Delete ${row.path}`} onClick={() => ops.remove(row.path)}>
+              <button type="button" className="icon-btn" tabIndex={-1} title={t("delete.hint")} aria-label={t("delete.named", { path: row.path })} onClick={() => ops.remove(row.path)}>
                 <Trash2 size={14} />
               </button>
             </>
           )}
           {row.status && (
-            <button type="button" className="icon-btn" tabIndex={-1} title={row.status === "deleted" ? "Restore" : "Discard the changes"} aria-label={`${row.status === "deleted" ? "Restore" : "Discard the changes of"} ${row.path}`} onClick={() => ops.discard(row.path)}>
+            <button type="button" className="icon-btn" tabIndex={-1} title={t(row.status === "deleted" ? "restore.action" : "discard.one")} aria-label={t(row.status === "deleted" ? "restore.named" : "discard.named", { path: row.path })} onClick={() => ops.discard(row.path)}>
               <Undo2 size={14} />
             </button>
           )}

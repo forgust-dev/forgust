@@ -56,7 +56,7 @@ export function useTreeRows(pid: number, commit: string, open: ReadonlySet<strin
     const walk = (dir: string, depth: number) => {
       const got = of.get(dir);
       if (!got?.entries) {
-        out.push({ note: got?.error ? "error" : "loading", dir, depth });
+        out.push({ note: got?.error ? "error" : "loading", dir, depth }); // not words: a kind of row
         return;
       }
       const shown = cap ? got.entries.slice(0, cap) : got.entries;
@@ -64,7 +64,7 @@ export function useTreeRows(pid: number, commit: string, open: ReadonlySet<strin
         out.push({ e, depth });
         if (e.kind === "tree" && open.has(e.path)) walk(e.path, depth + 1);
       }
-      if (cap && got.entries.length > cap) out.push({ note: "more", dir, depth, count: got.entries.length - cap });
+      if (cap && got.entries.length > cap) out.push({ note: "more", dir, depth, count: got.entries.length - cap }); // not words: a kind of row
     };
     walk("", 0);
     return out;

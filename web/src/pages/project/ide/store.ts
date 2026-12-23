@@ -21,7 +21,7 @@ function open(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error("blocked"));
+    req.onblocked = () => reject(new Error("blocked")); // not words: never shown
   });
 }
 

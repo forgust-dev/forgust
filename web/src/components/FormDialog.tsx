@@ -1,5 +1,6 @@
 // Adding a row to a list, or changing one, in a window: .claude/rules/web.md, "Adding things", says when.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Dialog } from "@base-ui/react/dialog";
 import { Check } from "lucide-react";
 import { InWindow } from "./controls";
@@ -17,6 +18,7 @@ const FIRST = 'input:not([type="hidden"]):not([disabled]), textarea:not([disable
  * The confirmation's look and entry, wider; its buttons stay in view while a long form scrolls.
  */
 export function FormDialog({ open, onClose, title, result, steps, keep, children }: FormDialogProps) {
+  const { t } = useTranslation();
   const popup = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLButtonElement>(null);
   const [typed, setTyped] = useState(false);
@@ -59,7 +61,7 @@ export function FormDialog({ open, onClose, title, result, steps, keep, children
                 {view.result}
                 <div className="modal-actions">
                   <button ref={done} type="button" className="btn primary" onClick={onClose}>
-                    Done
+                    {t("form_dialog.done")}
                   </button>
                 </div>
               </div>
@@ -85,14 +87,14 @@ type FormDialogProps = {
 
 /** A window's steps, all named from the first: those done, the one it is at, those to come. */
 export function Steps({ names, at }: { names: string[]; at: number }) {
+  const { t } = useTranslation();
   return (
     <ol className="steps">
       {names.map((name, i) => (
         <li key={name} className={i < at ? "done" : undefined} aria-current={i === at ? "step" : undefined}>
           <i aria-hidden>{i < at ? <Check size={12} /> : i + 1}</i>
           <span>
-            {name}
-            {i < at && <span className="visually-hidden">, done</span>}
+            {i < at ? <Trans t={t} i18nKey="form_dialog.step_done" values={{ name }} components={{ more: <span className="visually-hidden" /> }} /> : name}
           </span>
         </li>
       ))}
@@ -102,10 +104,11 @@ export function Steps({ names, at }: { names: string[]; at: number }) {
 
 /** A window's buttons, at the bottom of its form: Cancel, then what it does. */
 export function FormActions({ label, disabled, busy, onCancel }: { label: string; disabled?: boolean; busy?: boolean; onCancel: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="modal-actions">
       <button type="button" className="btn" onClick={onCancel}>
-        Cancel
+        {t("actions.cancel")}
       </button>
       <button className="btn primary" aria-busy={busy} disabled={disabled || busy}>
         {label}

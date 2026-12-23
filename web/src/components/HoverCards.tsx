@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, CalendarDays, GitBranch, GitCommitHorizontal, Lock, ShieldAlert, ShieldCheck, Tag, Timer } from "lucide-react";
-import { api, isFullSha, timeAgo, type S } from "../api/client";
+import { api, isFullSha, type S } from "../api/client";
+import { ago, inLocale } from "../words";
 import { fetchers, keys } from "../prefetch";
-import { Avatar } from "./ui";
+import { Avatar, When } from "./ui";
 import { LabelList } from "./labels";
-import { Lasted, StatusIcon, isActive, sourceWord, statusLabel } from "../pages/project/ci/Status";
+import { Lasted, StatusIcon, isActive, sourceWord, statusWord } from "../pages/project/ci/Status";
 import { signatureText } from "../pages/project/Signatures";
 import { StateMark, StateOf, issueLook, mrLook } from "./states";
 
@@ -295,9 +297,9 @@ export function HoverCards() {
       ) : card.target.kind === "branch" ? (
         <BranchCard path={card.target.path} name={card.target.name} />
       ) : card.target.kind === "pipeline" || card.target.kind === "job" ? (
-        <CiCard t={card.target} />
+        <CiCard of={card.target} />
       ) : (
-        <ItemCard t={card.target as Item & { kind: "mr" | "issue" }} />
+        <ItemCard of={card.target as Item & { kind: "mr" | "issue" }} />
       )}
     </div>,
     document.body,
@@ -305,26 +307,33 @@ export function HoverCards() {
 }
 
 function Loading() {
-  return <div className="hover-card-body faint small">Loading…</div>;
+  const { t } = useTranslation();
+  return <div className="hover-card-body faint small">{t("loading")}</div>;
+}
+
+function Unavailable() {
+  const { t } = useTranslation("search");
+  return <div className="hover-card-body faint small">{t("card.unavailable")}</div>;
 }
 
 /** A pipeline (status, title, ref, columns) or a job (status, pipeline, runner). */
-function CiCard({ t }: { t: Item }) {
-  const { pid, error: projectError } = useProjectId(t.path);
+function CiCard({ of }: { of: Item }) {
+  const { t } = useTranslation(["search", "common"]);
+  const { pid, error: projectError } = useProjectId(of.path);
   const pipeline = useQuery({
-    queryKey: ["pipeline", pid, t.iid],
-    queryFn: () => api.get<S["PipelineDetail"]>(`/projects/${pid}/pipelines/${t.iid}`),
-    enabled: t.kind === "pipeline" && !!pid,
+    queryKey: ["pipeline", pid, of.iid],
+    queryFn: () => api.get<S["PipelineDetail"]>(`/projects/${pid}/pipelines/${of.iid}`),
+    enabled: of.kind === "pipeline" && !!pid,
     staleTime: 15_000,
   });
   const job = useQuery({
-    queryKey: ["job", pid, t.iid],
-    queryFn: () => api.get<S["JobDetail"]>(`/projects/${pid}/jobs/${t.iid}`),
-    enabled: t.kind === "job" && !!pid,
+    queryKey: ["job", pid, of.iid],
+    queryFn: () => api.get<S["JobDetail"]>(`/projects/${pid}/jobs/${of.iid}`),
+    enabled: of.kind === "job" && !!pid,
     staleTime: 15_000,
   });
-  if (projectError || pipeline.error || job.error) return <div className="hover-card-body faint small">Not available.</div>;
-  if (t.kind === "pipeline") {
+  if (projectError || pipeline.error || job.error) return <Unavailable />;
+  if (of.kind === "pipeline") {
     const p = pipeline.data;
     if (!p) return <Loading />;
     const live = p.jobs.filter((j) => !j.retried);
@@ -332,10 +341,10 @@ function CiCard({ t }: { t: Item }) {
       <div className="hover-card-body">
         <div className="hover-card-top">
           <span className="hover-card-status">
-            <StatusIcon status={p.status} size={15} /> {statusLabel(p.status)}
+            <StatusIcon status={p.status} size={15} /> {statusWord(p.status)}
           </span>
           <span className="faint mono small">
-            {t.path} pipeline #{t.iid}
+            {t("card.pipeline", { project: of.path, iid: of.iid })}
           </span>
         </div>
         {p.commit_title && (
@@ -361,13 +370,13 @@ function CiCard({ t }: { t: Item }) {
           })}
         </div>
         <div className="hover-card-meta faint small">
-          {sourceWord(p.source)} by {p.username ?? "someone"} {timeAgo(p.created_at)} · {live.length} job{live.length === 1 ? "" : "s"}
-          {p.duration != null && (
-            <>
-              {" "}
-              · <Timer size={11} /> <Lasted of={p} />
-            </>
-          )}
+          <Trans
+            t={t}
+            i18nKey="card.started"
+            count={live.length}
+            values={{ source: sourceWord(p.source), who: p.username ?? t("card.someone"), when: ago(p.created_at) }}
+            components={{ time: <When on={p.duration != null} />, icon: <Timer size={11} />, lasted: <Lasted of={p} /> }}
+          />
         </div>
       </div>
     );
@@ -378,45 +387,44 @@ function CiCard({ t }: { t: Item }) {
     <div className="hover-card-body">
       <div className="hover-card-top">
         <span className="hover-card-status">
-          <StatusIcon status={j.status} size={15} allowFailure={j.allow_failure} /> {statusLabel(j.status)}
+          <StatusIcon status={j.status} size={15} allowFailure={j.allow_failure} /> {statusWord(j.status)}
         </span>
         <span className="faint mono small">
-          {t.path} job #{t.iid}
+          {t("card.job", { project: of.path, iid: of.iid })}
         </span>
       </div>
       <div className="hover-card-title">
         <span>{j.name}</span>
       </div>
       <div className="hover-card-refs">
-        <span className="small faint">pipeline #{j.pipeline_iid}</span>
+        <span className="small faint">{t("card.in_pipeline", { iid: j.pipeline_iid })}</span>
         <span className="ref-chip small">{j.ref}</span>
       </div>
       <div className="hover-card-meta faint small">
         {j.duration != null ? (
-          <>
-            {isActive(j.status) ? "running for" : "ran"} <Lasted of={j} />
-          </>
+          <Trans t={t} i18nKey={isActive(j.status) ? "card.running" : "card.ran"} components={{ lasted: <Lasted of={j} /> }} />
         ) : (
-          `created ${timeAgo(j.created_at)}`
+          t("card.created", { when: ago(j.created_at) })
         )}
-        {j.runner_description && ` · on ${j.runner_description}`}
-        {j.failure_reason && ` · ${j.failure_reason.replace(/_/g, " ")}`}
+        {j.runner_description && ` · ${t("card.on_runner", { runner: j.runner_description })}`}
+        {j.failure_reason && ` · ${t(`common:failure.${j.failure_reason as "script_failure"}`, { defaultValue: j.failure_reason.replace(/_/g, " ") })}`}
       </div>
     </div>
   );
 }
 
-function ItemCard({ t }: { t: { kind: "mr" | "issue"; path: string; iid: number } }) {
-  const { pid, error: projectError } = useProjectId(t.path);
-  const mr = useQuery({ queryKey: pid ? keys.mr(pid, t.iid) : ["none"], queryFn: () => fetchers.mr(pid!, t.iid), enabled: t.kind === "mr" && !!pid, staleTime: 30_000 });
+function ItemCard({ of }: { of: { kind: "mr" | "issue"; path: string; iid: number } }) {
+  const { t } = useTranslation("search");
+  const { pid, error: projectError } = useProjectId(of.path);
+  const mr = useQuery({ queryKey: pid ? keys.mr(pid, of.iid) : ["none"], queryFn: () => fetchers.mr(pid!, of.iid), enabled: of.kind === "mr" && !!pid, staleTime: 30_000 });
   const issue = useQuery({
-    queryKey: ["issue", pid, t.iid],
-    queryFn: () => api.get<S["IssueDetail"]>(`/projects/${pid}/issues/${t.iid}`),
-    enabled: t.kind === "issue" && !!pid,
+    queryKey: ["issue", pid, of.iid],
+    queryFn: () => api.get<S["IssueDetail"]>(`/projects/${pid}/issues/${of.iid}`),
+    enabled: of.kind === "issue" && !!pid,
     staleTime: 30_000,
   });
-  if (projectError || mr.error || issue.error) return <div className="hover-card-body faint small">Not available.</div>;
-  if (t.kind === "mr") {
+  if (projectError || mr.error || issue.error) return <Unavailable />;
+  if (of.kind === "mr") {
     const m = mr.data;
     if (!m) return <Loading />;
     return (
@@ -424,7 +432,7 @@ function ItemCard({ t }: { t: { kind: "mr" | "issue"; path: string; iid: number 
         <div className="hover-card-top">
           <StateOf look={mrLook(m.state, m.draft)} />
           <span className="faint mono small">
-            {t.path}!{t.iid}
+            {of.path}!{of.iid}
           </span>
         </div>
         <div className="hover-card-title">
@@ -438,9 +446,9 @@ function ItemCard({ t }: { t: { kind: "mr" | "issue"; path: string; iid: number 
         </div>
         {m.labels.length > 0 && <LabelList labels={m.labels} />}
         <div className="hover-card-meta faint small">
-          {m.author_username ?? m.imported_author ?? "ghost"} opened {timeAgo(m.created_at)}
-          {m.versions[0] && ` · ${m.versions[0].files_count} file${m.versions[0].files_count === 1 ? "" : "s"}, +${m.versions[0].additions} −${m.versions[0].deletions}`}
-          {m.approvals.length > 0 && ` · ${m.approvals.length} approval${m.approvals.length === 1 ? "" : "s"}`}
+          {t("card.mr_opened", { who: m.author_username ?? m.imported_author ?? "ghost", when: ago(m.created_at) })}
+          {m.versions[0] && ` · ${t("card.files", { count: m.versions[0].files_count, added: m.versions[0].additions, removed: m.versions[0].deletions })}`}
+          {m.approvals.length > 0 && ` · ${t("card.approvals", { count: m.approvals.length })}`}
         </div>
       </div>
     );
@@ -452,7 +460,7 @@ function ItemCard({ t }: { t: { kind: "mr" | "issue"; path: string; iid: number 
       <div className="hover-card-top">
         <StateOf look={issueLook(i.state)} />
         <span className="faint mono small">
-          {t.path}#{t.iid}
+          {of.path}#{of.iid}
         </span>
       </div>
       <div className="hover-card-title">
@@ -461,9 +469,9 @@ function ItemCard({ t }: { t: { kind: "mr" | "issue"; path: string; iid: number 
       </div>
       {i.labels.length > 0 && <LabelList labels={i.labels} />}
       <div className="hover-card-meta faint small">
-        {i.author_username ?? i.imported_author ?? "ghost"} opened {timeAgo(i.created_at)}
-        {i.notes_count > 0 && ` · ${i.notes_count} comment${i.notes_count === 1 ? "" : "s"}`}
-        {i.assignees.length > 0 && ` · assigned to ${i.assignees.map((a) => a.username).join(", ")}`}
+        {t("card.issue_opened", { who: i.author_username ?? i.imported_author ?? "ghost", when: ago(i.created_at) })}
+        {i.notes_count > 0 && ` · ${t("card.comments", { count: i.notes_count })}`}
+        {i.assignees.length > 0 && ` · ${t("card.assigned", { people: i.assignees.map((a) => a.username).join(", ") })}`}
       </div>
     </div>
   );
@@ -471,20 +479,21 @@ function ItemCard({ t }: { t: { kind: "mr" | "issue"; path: string; iid: number 
 
 /** A commit's signature: verified or not and why, whose key, and which. */
 function SignatureCard({ v }: { v: S["Verification"] }) {
+  const { t } = useTranslation(["search", "common"]);
   const ok = v.verification_status === "verified";
   return (
     <div className="hover-card-body">
       <div className="hover-card-top">
         <span className="hover-card-status">
-          {ok ? <ShieldCheck size={15} className="ic-ok" /> : <ShieldAlert size={15} className="ic-warn" />} {ok ? "Verified" : "Unverified"}
+          {ok ? <ShieldCheck size={15} className="ic-ok" /> : <ShieldAlert size={15} className="ic-warn" />} {t(ok ? "common:signature.verified" : "common:signature.unverified")}
         </span>
-        <span className="faint small">{v.signature_type} signature</span>
+        <span className="faint small">{t("card.signature", { type: v.signature_type })}</span>
       </div>
       <div className="small">{signatureText(v)}</div>
       {v.signer && (
         <div className="hover-card-refs">
           <Avatar name={v.signer} username={v.signer} />
-          <span className="small">Key of @{v.signer}</span>
+          <span className="small">{t("card.key_of", { name: v.signer })}</span>
         </div>
       )}
       {v.key_fingerprint && <div className="hover-card-meta faint small mono hover-card-key">{v.key_fingerprint}</div>}
@@ -493,8 +502,9 @@ function SignatureCard({ v }: { v: S["Verification"] }) {
 }
 
 function UserCard({ username }: { username: string }) {
+  const { t } = useTranslation("search");
   const q = useQuery({ queryKey: ["profile", username], queryFn: () => api.get<S["Profile"]>(`/users/${encodeURIComponent(username)}`), staleTime: 60_000 });
-  if (q.error) return <div className="hover-card-body faint small">Not available.</div>;
+  if (q.error) return <Unavailable />;
   const p = q.data;
   if (!p) return <Loading />;
   return (
@@ -506,12 +516,15 @@ function UserCard({ username }: { username: string }) {
         </div>
         <div className="faint small">@{p.username}</div>
         <div className="hover-card-meta faint small">
-          <CalendarDays size={12} /> Member since {new Date(p.member_since).toLocaleDateString(undefined, { month: "long", year: "numeric" })}
+          <CalendarDays size={12} /> {t("card.member_since", { when: inLocale(new Date(p.member_since), { month: "long", year: "numeric" }) })}
         </div>
       </div>
     </div>
   );
 }
+
+/** How long ago, from a commit's own time (seconds since 1970). */
+const agoAt = (time: number) => ago(new Date(time * 1000).toISOString());
 
 function useProjectId(path: string) {
   const project = useQuery({ queryKey: keys.pathResolve(path), queryFn: () => fetchers.pathResolve(path), staleTime: 60_000 });
@@ -520,6 +533,7 @@ function useProjectId(path: string) {
 
 /** The latest pipeline of a commit, if it has one. */
 function CommitPipeline({ pid, sha }: { pid: number; sha: string }) {
+  const { t } = useTranslation("search");
   const q = useQuery({
     queryKey: ["commit-status", pid, sha],
     queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${pid}/commit_statuses?shas=${sha}`),
@@ -530,13 +544,14 @@ function CommitPipeline({ pid, sha }: { pid: number; sha: string }) {
   if (!st) return null;
   return (
     <span className="small">
-      <StatusIcon status={st.status} size={12} /> pipeline #{st.pipeline_iid} {statusLabel(st.status).toLowerCase()}
+      <StatusIcon status={st.status} size={12} /> {t("card.pipeline_status", { iid: st.pipeline_iid, status: statusWord(st.status).toLowerCase() })}
     </span>
   );
 }
 
 /** A commit: subject, the start of its message, author, when, its pipeline. */
 function CommitCard({ path, sha }: { path: string; sha: string }) {
+  const { t } = useTranslation("search");
   const { pid, error } = useProjectId(path);
   const q = useQuery({
     queryKey: ["commit", pid, sha],
@@ -544,7 +559,7 @@ function CommitCard({ path, sha }: { path: string; sha: string }) {
     enabled: !!pid,
     staleTime: 300_000,
   });
-  if (error || q.error) return <div className="hover-card-body faint small">Not available.</div>;
+  if (error || q.error) return <Unavailable />;
   const c = q.data;
   if (!c) return <Loading />;
   const body = c.body.trim().split("\n").slice(0, 3).join(" ");
@@ -552,7 +567,7 @@ function CommitCard({ path, sha }: { path: string; sha: string }) {
     <div className="hover-card-body">
       <div className="hover-card-top">
         <span className="faint small">
-          <GitCommitHorizontal size={13} /> Commit
+          <GitCommitHorizontal size={13} /> {t("card.commit")}
         </span>
         <span className="faint mono small">
           {path}@{c.id.slice(0, 8)}
@@ -564,8 +579,8 @@ function CommitCard({ path, sha }: { path: string; sha: string }) {
       {body && <div className="small muted hover-card-excerpt">{body.length > 180 ? `${body.slice(0, 180)}…` : body}</div>}
       <div className="hover-card-refs">{pid && <CommitPipeline pid={pid} sha={c.id} />}</div>
       <div className="hover-card-meta faint small">
-        {c.author.username ?? c.author.name} authored {timeAgo(c.author.time)}
-        {c.parents.length > 1 && " · merge commit"}
+        {t("card.authored", { who: c.author.username ?? c.author.name, when: agoAt(c.author.time) })}
+        {c.parents.length > 1 && ` · ${t("card.merge_commit")}`}
       </div>
     </div>
   );
@@ -573,6 +588,7 @@ function CommitCard({ path, sha }: { path: string; sha: string }) {
 
 /** A branch: its last commit and pipeline, default or protected. */
 function BranchCard({ path, name }: { path: string; name: string }) {
+  const { t } = useTranslation("search");
   const { pid, error } = useProjectId(path);
   const q = useQuery({
     queryKey: ["branch", pid, name],
@@ -580,7 +596,7 @@ function BranchCard({ path, name }: { path: string; name: string }) {
     enabled: !!pid,
     staleTime: 15_000,
   });
-  if (error || q.error) return <div className="hover-card-body faint small">Not available.</div>;
+  if (error || q.error) return <Unavailable />;
   if (!q.data) return <Loading />;
   const b = q.data.find((x) => x.name === name);
   if (!b) {
@@ -589,7 +605,7 @@ function BranchCard({ path, name }: { path: string; name: string }) {
         <div className="hover-card-title">
           <GitBranch size={14} className="faint" /> <span>{name}</span>
         </div>
-        <div className="hover-card-meta faint small">No longer exists (deleted or merged).</div>
+        <div className="hover-card-meta faint small">{t("card.branch_gone")}</div>
       </div>
     );
   }
@@ -597,13 +613,8 @@ function BranchCard({ path, name }: { path: string; name: string }) {
     <div className="hover-card-body">
       <div className="hover-card-top">
         <span className="faint small">
-          <GitBranch size={13} /> Branch{b.default && " · default"}
-          {b.protected && (
-            <>
-              {" "}
-              · <Lock size={11} /> protected
-            </>
-          )}
+          <GitBranch size={13} />{" "}
+          <Trans t={t} i18nKey="card.branch" components={{ default: <When on={b.default} />, protected: <When on={b.protected} />, icon: <Lock size={11} /> }} />
         </span>
         <span className="faint mono small">{path}</span>
       </div>
@@ -618,7 +629,7 @@ function BranchCard({ path, name }: { path: string; name: string }) {
           </div>
           <div className="hover-card-refs">{pid && <CommitPipeline pid={pid} sha={b.commit.id} />}</div>
           <div className="hover-card-meta faint small">
-            {b.commit.author_name} committed {timeAgo(b.commit.committed_at)}
+            {t("card.committed", { who: b.commit.author_name, when: agoAt(b.commit.committed_at) })}
           </div>
         </>
       )}

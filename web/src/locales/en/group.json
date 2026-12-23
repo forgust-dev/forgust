@@ -1,1 +1,98 @@
-{}
+{
+  "head": {
+    "organization": "Organization",
+    "members_sub": "Who can reach {{group}} and its projects, and what they can do."
+  },
+  "about": {
+    "label": "About {{group}}",
+    "title": "About",
+    "members_one": "{{count, number}} member",
+    "members_many": "{{count, number}} members",
+    "members_other": "{{count, number}} members",
+    "projects_one": "{{count, number}} project",
+    "projects_many": "{{count, number}} projects",
+    "projects_other": "{{count, number}} projects",
+    "subgroups_one": "{{count, number}} subgroup",
+    "subgroups_many": "{{count, number}} subgroups",
+    "subgroups_other": "{{count, number}} subgroups",
+    "created": "Created {{when}}",
+    "all_members_one": "All {{count}} member",
+    "all_members_many": "All {{count}} members",
+    "all_members_other": "All {{count}} members"
+  },
+  "list": {
+    "filter": "Filter subgroups and projects",
+    "no_match": "Nothing matches “{{term}}”.",
+    "empty_group": "This group is empty.",
+    "empty_namespace": "This namespace is empty."
+  },
+  "ci_cd": {
+    "sub": "Runners and variables of this group, for its projects and subgroups.",
+    "runners_note": "Runners shared by every project in this group and its subgroups."
+  },
+  "automation": {
+    "sub": "Dependency updates and security scanning for the group's projects.",
+    "updates_description": "Turn on Renovate for the group's projects: every project that never chose, and every new one. Each project can still turn it off.",
+    "updates_switch": "Dependency updates for the group's projects",
+    "scanning_description": "Turn on the built-in scanners for the group's projects: every project that never chose, and every new one. Each project can still turn them off.",
+    "scanning_switch": "Security scanning for the group's projects",
+    "turned_on": "On for new projects; turned on for {{projects}} project(s).",
+    "updates_off": "New projects no longer get dependency updates.",
+    "scanning_off": "New projects no longer get security scanning.",
+    "updates_unavailable": "This instance does not offer dependency updates."
+  },
+  "integrations": {
+    "sub": "Webhooks and tokens for scripts and other services, across the group's projects.",
+    "webhooks": "Call a URL when something happens in any project of the group.",
+    "access_tokens": "Tokens for scripts and integrations, acting as a bot member of this group.",
+    "deploy_tokens": "Credentials to clone the group's repositories without a user account."
+  },
+  "general": {
+    "sub": "Name, picture and place of the {{group}} group.",
+    "picture": "The group's picture in lists and on its page.",
+    "picture_where": "in lists and on the group's page",
+    "title": "General",
+    "description": "Name, description and who can see the group.",
+    "name": "Name",
+    "visibility_hint": "Cannot be wider than the parent group, nor narrower than what is inside."
+  },
+  "place": {
+    "description": "Where the group lives: its address, and the group it sits in.",
+    "path": "Path",
+    "path_hint": "Old addresses and clone remotes keep working: they lead here.",
+    "change": "Change path",
+    "changed": "Path changed. Old URLs keep redirecting.",
+    "move_to": "Move to another group",
+    "move_hint": "Empty, the group becomes a top-level organization.",
+    "move": "Move",
+    "make_organization": "Make it an organization",
+    "moved": "Group moved."
+  },
+  "danger": {
+    "description": "What touches the whole group at once.",
+    "title": "Delete this group",
+    "text": "Only an empty group can go: move or delete its projects and subgroups first.",
+    "delete": "Delete group",
+    "ask": "Delete {{group}}?",
+    "ask_body": "Only an empty group can go: move or delete its projects and subgroups first. This cannot be undone.",
+    "confirm": "Type {{group}} to confirm",
+    "deleted": "Deleted."
+  },
+  "policy": {
+    "sub": "The policy of every subgroup and project of the organization, and the storage they share.",
+    "description": "Rules for every subgroup and project of the organization.",
+    "max_visibility": "Maximum visibility",
+    "max_visibility_hint": "Applies to every subgroup and project in the organization.",
+    "no_limit": "No limit",
+    "two_factor": "Require two-factor authentication for all members",
+    "create_projects": "Who can create projects",
+    "create_subgroups": "Who can create subgroups",
+    "save": "Save policy"
+  },
+  "storage": {
+    "description": "What the organization's projects keep (repositories, LFS, CI artifacts and logs, images, uploads), against its storage quota.",
+    "quota": "Quota of {{group}}, shared by all its projects",
+    "full": "Once it is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused in every project of {{group}}. Administrators set quotas.",
+    "no_quota": "{{group}} keeps <strong>{{size}}</strong>. No storage quota."
+  }
+}

@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, LEVELS, timeAgo, type S } from "../api/client";
+import { useTranslation } from "react-i18next";
+import { api, LEVELS, type S } from "../api/client";
+import { ago, day } from "../words";
 import { Badge, ErrorBox, Field, LevelSelect, NewSecret, Q, StateBadge } from "./ui";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
@@ -32,6 +34,7 @@ export function useCrudList<T, N = unknown>(queryKey: unknown[], url: string, on
 }
 
 export function AccessTokens({ base, title, description }: { base: string; title: string; description: ReactNode }) {
+  const { t } = useTranslation("settings");
   const [name, setName] = useState("");
   const [level, setLevel] = useState("developer");
   const [scopes, setScopes] = useState<string[]>(["read_repository"]);
@@ -54,9 +57,9 @@ export function AccessTokens({ base, title, description }: { base: string; title
       id="access-tokens"
       title={title}
       description={description}
-      add="Create a token"
+      add={t("access_tokens.add")}
       result={created && <NewSecret token={created.token} username={created.username} />}
-      resultTitle="Token created"
+      resultTitle={t("access_tokens.created")}
       adding={adding}
       onClose={close}
       onAdd={() => {
@@ -66,7 +69,7 @@ export function AccessTokens({ base, title, description }: { base: string; title
       form={
         <form
           className="stack"
-          aria-label="New access token"
+          aria-label={t("access_tokens.new")}
           onSubmit={(e) => {
             e.preventDefault();
             create.mutate({ name, access_level: level, scopes });
@@ -74,15 +77,15 @@ export function AccessTokens({ base, title, description }: { base: string; title
         >
           <ErrorBox error={error} />
           <div className="grid2">
-            <Field label="Name">
+            <Field label={t("general.name")}>
               <input value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
-            <Field label="Role">
+            <Field label={t("access_tokens.role")}>
               <LevelSelect value={level} onChange={setLevel} levels={LEVELS.slice(0, 4)} />
             </Field>
           </div>
           <ScopePicker scopes={scopes} onChange={setScopes} />
-          <FormActions label="Create token" disabled={!name} busy={create.isPending} onCancel={close} />
+          <FormActions label={t("access_tokens.create")} disabled={!name} busy={create.isPending} onCancel={close} />
         </form>
       }
     >
@@ -90,30 +93,30 @@ export function AccessTokens({ base, title, description }: { base: string; title
       <Q q={list}>
         {(tokens) =>
           tokens.length === 0 ? (
-            <EmptyRow>No access tokens.</EmptyRow>
+            <EmptyRow>{t("access_tokens.empty")}</EmptyRow>
           ) : (
             <div className="list">
-              {tokens.map((t) => (
-                <div className={"item" + fresh.fresh(t.bot_username)} key={t.bot_user_id + t.name}>
+              {tokens.map((tok) => (
+                <div className={"item" + fresh.fresh(tok.bot_username)} key={tok.bot_user_id + tok.name}>
                   <div className="grow">
-                    <strong>{t.name}</strong> <span className="faint small">@{t.bot_username}</span>
-                    <div className="small muted">{t.scopes.join(", ")}</div>
+                    <strong>{tok.name}</strong> <span className="faint small">@{tok.bot_username}</span>
+                    <div className="small muted">{tok.scopes.join(", ")}</div>
                   </div>
-                  <Badge>{t.access_level}</Badge>
-                  {t.revoked ? (
+                  <Badge>{tok.access_level}</Badge>
+                  {tok.revoked ? (
                     <StateBadge tone="neutral" icon={Ban}>
-                      Revoked
+                      {t("tokens.revoked")}
                     </StateBadge>
-                  ) : <span className="faint small">{t.last_used_at ? `used ${timeAgo(t.last_used_at)}` : "never used"}</span>}
-                  {!t.revoked && (
+                  ) : <span className="faint small">{tok.last_used_at ? t("access_tokens.used", { when: ago(tok.last_used_at) }) : t("access_tokens.never_used")}</span>}
+                  {!tok.revoked && (
                     <button
                       className="btn small danger"
                       onClick={async () => {
-                        if (await confirm({ title: `Revoke the token “${t.name}”?`, body: "Scripts and integrations that use it lose access at once.", action: "Revoke token", danger: true }))
-                          revoke.mutate(t.bot_user_id);
+                        if (await confirm({ title: t("access_tokens.revoke_title", { name: tok.name }), body: t("access_tokens.revoke_body"), action: t("tokens.revoke_token"), danger: true }))
+                          revoke.mutate(tok.bot_user_id);
                       }}
                     >
-                      Revoke
+                      {t("tokens.revoke")}
                     </button>
                   )}
                 </div>
@@ -140,6 +143,7 @@ export function ScopePicker({ scopes, onChange, options = SCOPES }: { scopes: st
 }
 
 export function DeployTokens({ base, title, description }: { base: string; title: string; description: ReactNode }) {
+  const { t } = useTranslation("settings");
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(["read_repository"]);
   const [created, setCreated] = useState<S["NewToken"] | null>(null);
@@ -161,9 +165,9 @@ export function DeployTokens({ base, title, description }: { base: string; title
       id="deploy-tokens"
       title={title}
       description={description}
-      add="Create a deploy token"
+      add={t("deploy_tokens.add")}
       result={created && <NewSecret token={created.token} username={created.username} />}
-      resultTitle="Deploy token created"
+      resultTitle={t("deploy_tokens.created")}
       adding={adding}
       onClose={close}
       onAdd={() => {
@@ -173,18 +177,18 @@ export function DeployTokens({ base, title, description }: { base: string; title
       form={
         <form
           className="stack"
-          aria-label="New deploy token"
+          aria-label={t("deploy_tokens.new")}
           onSubmit={(e) => {
             e.preventDefault();
             create.mutate({ name, scopes });
           }}
         >
           <ErrorBox error={error} />
-          <Field label="Name">
+          <Field label={t("general.name")}>
             <input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <ScopePicker scopes={scopes} onChange={setScopes} options={["read_repository", "write_repository"]} />
-          <FormActions label="Create deploy token" disabled={!name} busy={create.isPending} onCancel={close} />
+          <FormActions label={t("deploy_tokens.create")} disabled={!name} busy={create.isPending} onCancel={close} />
         </form>
       }
     >
@@ -192,31 +196,31 @@ export function DeployTokens({ base, title, description }: { base: string; title
       <Q q={list}>
         {(tokens) =>
           tokens.length === 0 ? (
-            <EmptyRow>No deploy tokens.</EmptyRow>
+            <EmptyRow>{t("deploy_tokens.empty")}</EmptyRow>
           ) : (
             <div className="list">
-              {tokens.map((t) => (
-                <div className={"item" + fresh.fresh(t.id)} key={t.id}>
+              {tokens.map((tok) => (
+                <div className={"item" + fresh.fresh(tok.id)} key={tok.id}>
                   <div className="grow">
-                    <strong>{t.name}</strong> <code className="small">{t.username}</code>
+                    <strong>{tok.name}</strong> <code className="small">{tok.username}</code>
                     <div className="small muted">
-                      {t.scopes.includes("write_repository") ? "Can clone and push" : "Can clone"} ·{" "}
-                      {t.expires_at ? `expires ${new Date(t.expires_at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}` : "never expires"}
+                      {t(tok.scopes.includes("write_repository") ? "deploy_tokens.can_push" : "deploy_tokens.can_clone")} ·{" "}
+                      {tok.expires_at ? t("deploy_tokens.expires", { when: day(tok.expires_at) }) : t("deploy_tokens.never_expires")}
                     </div>
                   </div>
-                  {t.revoked ? (
+                  {tok.revoked ? (
                     <StateBadge tone="neutral" icon={Ban}>
-                      Revoked
+                      {t("tokens.revoked")}
                     </StateBadge>
                   ) : (
                     <button
                       className="btn small danger"
                       onClick={async () => {
-                        if (await confirm({ title: `Revoke the deploy token “${t.name}”?`, body: "Machines that clone or push with it lose access at once.", action: "Revoke token", danger: true }))
-                          revoke.mutate(t.id);
+                        if (await confirm({ title: t("deploy_tokens.revoke_title", { name: tok.name }), body: t("deploy_tokens.revoke_body"), action: t("tokens.revoke_token"), danger: true }))
+                          revoke.mutate(tok.id);
                       }}
                     >
-                      Revoke
+                      {t("tokens.revoke")}
                     </button>
                   )}
                 </div>

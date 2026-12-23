@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, ExternalLink, FileArchive, Image, Link2, Package, Paperclip, Pencil, Plus, Tag, Trash2, Clock } from "lucide-react";
-import { api, bytes, enc, plural, refLink, timeAgo, type S } from "../../api/client";
+import { api, enc, refLink, type S } from "../../api/client";
+import { ago, moment, size } from "../../words";
 import { AS_TYPED, AuthorLink, Badge, Empty, ErrorBox, Field, FieldGroup, ListHead, Q, StateBadge } from "../../components/ui";
 import { DateTimeField } from "../../components/DateField";
 import { DecisionCard, useUnreleasedDecision } from "./decisions";
@@ -18,12 +20,7 @@ import { DetailHead } from "../../components/DetailHead";
 import { usePageTitle } from "../../shell/title";
 
 /** What a release's link leads to: its icon there (LinkIcon). */
-const LINK_TYPES = [
-  { value: "other", label: "Other" },
-  { value: "package", label: "Package" },
-  { value: "image", label: "Image" },
-  { value: "runbook", label: "Runbook" },
-];
+const LINK_TYPES = ["other", "package", "image", "runbook"] as const;
 
 function LinkIcon({ type }: { type: string }) {
   const Icon = type === "package" ? Package : type === "image" ? Image : type === "runbook" ? BookOpen : ExternalLink;
@@ -32,16 +29,17 @@ function LinkIcon({ type }: { type: string }) {
 
 /** Notes, assets and sources of one release. */
 function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?: boolean }) {
+  const { t } = useTranslation("code");
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const page = `${ctx.web}/-/releases/${enc(r.tag_name)}`;
   const remove = async () => {
-    if (!(await confirm({ title: `Delete the release “${r.name}”?`, body: `The tag ${r.tag_name} stays.`, action: "Delete release", danger: true }))) return;
+    if (!(await confirm({ title: t("releases.delete_title", { name: r.name }), body: t("releases.delete_body", { tag: r.tag_name }), action: t("releases.delete_action"), danger: true }))) return;
     try {
       await api.del(`/projects/${ctx.p.id}/releases/${enc(r.tag_name)}`);
-      toast.ok(`Release ${r.name} deleted`);
+      toast.ok(t("releases.deleted", { name: r.name }));
       qc.invalidateQueries({ queryKey: ["releases", ctx.p.id] });
       qc.invalidateQueries({ queryKey: ["tags", ctx.p.id] });
       if (single) nav(`${ctx.web}/-/releases`);
@@ -49,12 +47,11 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
       toast.error(e);
     }
   };
-  const date = new Date(r.released_at);
   // its notes, without a first heading that only says its name again
   const notes = useMemo(() => withoutHeading(r.description_html ?? "", r.name), [r.description_html, r.name]);
   const refs = (
     <>
-      <Link className="ref-chip small" to={refLink(ctx.web, "tree", r.tag_name)} title="The tag">
+      <Link className="ref-chip small" to={refLink(ctx.web, "tree", r.tag_name)} title={t("releases.tag")}>
         <Tag size={11} /> {r.tag_name}
       </Link>
       {r.commit && (
@@ -66,17 +63,20 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
   );
   const upcoming = r.upcoming_release ? (
     <StateBadge tone="warn" icon={Clock}>
-      Upcoming
+      {t("releases.upcoming")}
     </StateBadge>
   ) : null;
   const when = (
-    <span title={date.toLocaleString()}>
-      {r.upcoming_release ? "Releases" : "Released"} {timeAgo(r.released_at)}
-      {r.author_username && (
-        <>
-          {" "}
-          by <AuthorLink x={{ author_username: r.author_username, author_name: r.author_name }} name />
-        </>
+    <span title={moment(r.released_at)}>
+      {r.author_username ? (
+        <Trans
+          t={t}
+          i18nKey={r.upcoming_release ? "releases.releases_by" : "releases.released_by"}
+          values={{ when: ago(r.released_at) }}
+          components={{ who: <AuthorLink x={{ author_username: r.author_username, author_name: r.author_name }} name /> }}
+        />
+      ) : (
+        t(r.upcoming_release ? "releases.releases" : "releases.released", { when: ago(r.released_at) })
       )}
     </span>
   );
@@ -90,10 +90,10 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
   const iconBtn = single ? "icon-btn bordered" : "icon-btn";
   const actions = ctx.p.can_push && (
     <div className="row" style={{ gap: 4 }}>
-      <Link className={iconBtn} to={`${page}/edit`} title="Edit this release" aria-label={`Edit release ${r.name}`}>
+      <Link className={iconBtn} to={`${page}/edit`} title={t("releases.edit")} aria-label={t("releases.edit_named", { name: r.name })}>
         <Pencil size={15} />
       </Link>
-      <button className={iconBtn} title="Delete this release" aria-label={`Delete release ${r.name}`} onClick={remove}>
+      <button className={iconBtn} title={t("releases.delete")} aria-label={t("releases.delete_named", { name: r.name })} onClick={remove}>
         <Trash2 size={15} />
       </button>
     </div>
@@ -101,9 +101,9 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
   const body = (
     <>
       {r.description ? <Markdown className="markdown" html={notes} /> : null}
-      <section className="release-assets" aria-label="Assets">
+      <section className="release-assets" aria-label={t("releases.assets")}>
         <h3 className="small muted">
-          Assets <span className="section-count">{r.links.length + r.sources.length}</span>
+          {t("releases.assets")} <span className="section-count">{r.links.length + r.sources.length}</span>
         </h3>
         <ul>
           {r.links.map((l) => (
@@ -112,13 +112,13 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
               <a href={l.direct_asset_url ?? l.href} rel="noopener noreferrer">
                 {l.name}
               </a>
-              {l.link_type !== "other" && <Badge>{l.link_type}</Badge>}
+              {l.link_type !== "other" && <Badge>{t(`link_badge.${l.link_type as "package"}`, { defaultValue: l.link_type })}</Badge>}
             </li>
           ))}
           {r.sources.map((s) => (
             <li key={s.format}>
               <FileArchive size={14} className="faint" />
-              <a href={s.url}>Source code ({s.format})</a>
+              <a href={s.url}>{t("releases.source", { format: s.format })}</a>
             </li>
           ))}
         </ul>
@@ -139,16 +139,16 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
             </>
           }
           title={r.name}
-          edit={ctx.p.can_push && { label: `Edit release ${r.name}`, title: "Edit this release", to: `${page}/edit` }}
-          remove={ctx.p.can_push && { label: `Delete release ${r.name}`, title: "Delete this release", onClick: remove }}
+          edit={ctx.p.can_push && { label: t("releases.edit_named", { name: r.name }), title: t("releases.edit"), to: `${page}/edit` }}
+          remove={ctx.p.can_push && { label: t("releases.delete_named", { name: r.name }), title: t("releases.delete"), onClick: remove }}
         />
-        <article className="card release" aria-label={`Release ${r.name}`}>
+        <article className="card release" aria-label={t("releases.named", { name: r.name })}>
           {body}
         </article>
       </>
     );
   return (
-    <article className="card release" aria-label={`Release ${r.name}`}>
+    <article className="card release" aria-label={t("releases.named", { name: r.name })}>
       <header className="release-head">
         <div className="grow" style={{ minWidth: 0 }}>
           <h2 className="release-title">
@@ -175,6 +175,7 @@ function withoutHeading(html: string, name: string) {
 /** The page's emphasized card, for those who release: what is not released yet (useUnreleasedDecision). */
 /** An older release, in one line: the latest one gets the full card. */
 function ReleaseRow({ ctx, r }: { ctx: Ctx; r: S["ReleaseDto"] }) {
+  const { t } = useTranslation("code");
   const assets = r.links.length + r.sources.length;
   return (
     <div className="item">
@@ -188,30 +189,29 @@ function ReleaseRow({ ctx, r }: { ctx: Ctx; r: S["ReleaseDto"] }) {
           </Link>
           {r.upcoming_release && (
             <StateBadge tone="warn" icon={Clock}>
-              Upcoming
+              {t("releases.upcoming")}
             </StateBadge>
           )}
         </div>
         <div className="row-meta">
           <span>{r.tag_name}</span>
           {r.commit && <span>{r.commit.short_id}</span>}
-          {r.author_username && <span>by {r.author_username}</span>}
-          <span className="row-when" title={new Date(r.released_at).toLocaleString()}>
-            {timeAgo(r.released_at)}
+          {r.author_username && <span>{t("releases.by", { name: r.author_username })}</span>}
+          <span className="row-when" title={moment(r.released_at)}>
+            {ago(r.released_at)}
           </span>
-          <span>
-            {assets} asset{assets === 1 ? "" : "s"}
-          </span>
+          <span>{t("releases.assets_count", { count: assets })}</span>
         </div>
       </div>
-      <span className="row-time" title={new Date(r.released_at).toLocaleString()}>
-        {timeAgo(r.released_at)}
+      <span className="row-time" title={moment(r.released_at)}>
+        {ago(r.released_at)}
       </span>
     </div>
   );
 }
 
 export function Releases({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("code");
   const q = useQuery({ queryKey: ["releases", ctx.p.id], queryFn: () => api.get<S["ReleaseDto"][]>(`/projects/${ctx.p.id}/releases?per_page=50`) });
   // newest first; an upcoming release is not the latest one out
   const latest = q.data ? (q.data.find((r) => !r.upcoming_release) ?? q.data[0]) : undefined;
@@ -219,10 +219,10 @@ export function Releases({ ctx }: { ctx: Ctx }) {
   const unreleased = useUnreleasedDecision(ctx, latest);
   return (
     <div className="stack list-page">
-      <ListHead title="Releases" sub="Versions of this project: notes, files and the source at each tag.">
+      <ListHead title={t("releases.title")} sub={t("releases.sub")}>
         {ctx.p.can_push && (
           <Link className="btn primary" to={`${ctx.web}/-/releases/new`}>
-            <Plus size={14} /> New release
+            <Plus size={14} /> {t("releases.new")}
           </Link>
         )}
       </ListHead>
@@ -233,14 +233,14 @@ export function Releases({ ctx }: { ctx: Ctx }) {
             <>
               {unreleased.decision && <DecisionCard d={unreleased.decision} />}
               {list.length === 0 || !latest ? (
-                <Empty>No releases yet.{ctx.p.can_push && " Create one from a tag, or let a pipeline make it."}</Empty>
+                <Empty>{t(ctx.p.can_push ? "releases.none_create" : "releases.none")}</Empty>
               ) : (
                 <>
                   <ReleaseCard ctx={ctx} r={latest} />
                   {rest.length > 0 && (
-                    <section className="stack" style={{ gap: 8, marginTop: 10 }} aria-label="Other releases">
+                    <section className="stack" style={{ gap: 8, marginTop: 10 }} aria-label={t("releases.others")}>
                       <h2 className="section-title">
-                        Other releases<span className="section-count"> {rest.length}</span>
+                        {t("releases.others")}<span className="section-count"> {rest.length}</span>
                       </h2>
                       <div className="list rows">
                         {rest.map((r) => (
@@ -260,8 +260,9 @@ export function Releases({ ctx }: { ctx: Ctx }) {
 }
 
 export function ReleasePage({ ctx, tag }: { ctx: Ctx; tag: string }) {
+  const { t } = useTranslation("code");
   const q = useQuery({ queryKey: ["releases", ctx.p.id, tag], queryFn: () => api.get<S["ReleaseDto"]>(`/projects/${ctx.p.id}/releases/${enc(tag)}`) });
-  usePageTitle(q.data && `${q.data.name} · Release`);
+  usePageTitle(q.data && t("releases.page_title", { name: q.data.name }));
   return (
     <div className="stack list-page">
       <Q q={q}>{(r) => <ReleaseCard ctx={ctx} r={r} single />}</Q>
@@ -294,6 +295,7 @@ const typedLink = (l: NewLink | null): PendingLink | null => (l && l.name.trim()
 
 /** A link to add among a release's files, in its form: Enter adds it, and does not send the release. */
 function AddLink({ link, onChange, onAdd, onCancel }: { link: NewLink; onChange: (l: NewLink) => void; onAdd: () => void; onCancel: () => void }) {
+  const { t } = useTranslation(["code", "common"]);
   const enter = (e: KeyboardEvent) => {
     if (e.key !== "Enter" || composing(e)) return;
     e.preventDefault();
@@ -301,21 +303,21 @@ function AddLink({ link, onChange, onAdd, onCancel }: { link: NewLink; onChange:
   };
   return (
     <div className="release-link">
-      <Field label="Link name">
+      <Field label={t("link_form.name")}>
         <input autoFocus value={link.name} onChange={(e) => onChange({ ...link, name: e.target.value })} onKeyDown={enter} />
       </Field>
-      <Field label="URL">
+      <Field label={t("link_form.url")}>
         <input inputMode="url" {...AS_TYPED} value={link.url} onChange={(e) => onChange({ ...link, url: e.target.value })} onKeyDown={enter} placeholder="https://" />
       </Field>
-      <FieldGroup label="Type">
-        <Select label="Type" value={link.link_type} onChange={(v) => onChange({ ...link, link_type: v })} options={LINK_TYPES} />
+      <FieldGroup label={t("link_form.type")}>
+        <Select label={t("link_form.type")} value={link.link_type} onChange={(v) => onChange({ ...link, link_type: v })} options={LINK_TYPES.map((value) => ({ value, label: t(`link_type.${value}`) }))} />
       </FieldGroup>
       <div className="row">
         <button type="button" className="btn small" disabled={!typedLink(link)} onClick={onAdd}>
-          Add link
+          {t("link_form.add")}
         </button>
         <button type="button" className="btn small ghost" onClick={onCancel}>
-          Cancel
+          {t("common:actions.cancel")}
         </button>
       </div>
     </div>
@@ -323,6 +325,7 @@ function AddLink({ link, onChange, onAdd, onCancel }: { link: NewLink; onChange:
 }
 
 function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
+  const { t } = useTranslation("code");
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -341,11 +344,11 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
   const [uploadError, setUploadError] = useState<unknown>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const t = tag.trim();
+  const named = tag.trim();
   const known = tags.data ?? [];
   // said once the tags are there: one that exists is not called new meanwhile
-  const isNew = !r && !!t && !tags.isLoading && !known.some((x) => x.name === t);
-  const taken = r ? undefined : known.find((x) => x.name === t)?.release;
+  const isNew = !r && !!named && !tags.isLoading && !known.some((x) => x.name === named);
+  const taken = r ? undefined : known.find((x) => x.name === named)?.release;
 
   const files = async (list: File[]) => {
     setUploadError(null);
@@ -372,7 +375,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
     const all = last ? [...links, last] : links;
     if (!r) {
       await api.post(base, {
-        tag_name: t,
+        tag_name: named,
         name: name.trim() || undefined,
         description: notes,
         ref: isNew ? from.trim() : undefined,
@@ -381,7 +384,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
         links: all.map(linkBody),
       });
     } else {
-      const path = `${base}/${enc(t)}`;
+      const path = `${base}/${enc(named)}`;
       // the field shows minutes: a date left as it was keeps its seconds; emptied, it is now
       const dateChanged = date !== toLocal(r.released_at);
       await api.put(path, { name: name.trim() || undefined, description: notes, released_at: dateChanged ? (released_at ?? new Date().toISOString()) : undefined });
@@ -390,46 +393,46 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
     }
     qc.invalidateQueries({ queryKey: ["releases", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["tags", ctx.p.id] });
-    toast.ok(r ? "Release updated" : `Release ${name.trim() || t} created`);
-    nav(`${ctx.web}/-/releases/${enc(t)}`);
+    toast.ok(r ? t("release_form.updated") : t("release_form.created", { name: name.trim() || named }));
+    nav(`${ctx.web}/-/releases/${enc(named)}`);
   };
 
   return (
     <CreatePage
-      title={r ? `Edit ${r.name}` : "New release"}
-      sub={r ? <>on tag <code>{r.tag_name}</code></> : "Name a version and attach what people need to use it."}
-      action={r ? "Save changes" : "Create release"}
-      ready={uploading === 0 && !tags.isLoading && !!t && !taken && (!isNew || !!from.trim())}
+      title={r ? t("edit.edit", { name: r.name }) : t("releases.new")}
+      sub={r ? <Trans t={t} i18nKey="release_form.on_tag" values={{ tag: r.tag_name }} components={{ code: <code /> }} /> : t("release_form.sub")}
+      action={t(r ? "release_form.save" : "release_form.create")}
+      ready={uploading === 0 && !tags.isLoading && !!named && !taken && (!isNew || !!from.trim())}
       submit={save}
       back={r ? `${ctx.web}/-/releases/${enc(r.tag_name)}` : `${ctx.web}/-/releases`}
       lead={
         !r && (
           <>
             <span className="create-lead-part">
-              <span>Tag</span>
+              <span>{t("release_form.tag")}</span>
               {/* one of the project's tags without a release, or a new one: the site's menu, not the browser's */}
               <Suggest
-                label="Tag"
+                label={t("release_form.tag")}
                 autoFocus
                 value={tag}
                 onChange={setTag}
-                items={known.filter((x) => !x.release && x.name.toLowerCase().includes(t.toLowerCase()))}
+                items={known.filter((x) => !x.release && x.name.toLowerCase().includes(named.toLowerCase()))}
                 itemValue={(x) => x.name}
                 render={(x) => x.name}
                 placeholder="v1.0.0"
-                empty={known.length ? "No tag without a release has it: a new one is made" : "A new tag is made"}
+                empty={t(known.length ? "release_form.tag_free" : "release_form.tag_new")}
                 loading={tags.isLoading}
               />
             </span>
             {isNew ? (
               <span className="create-lead-part">
-                <span>new, made from</span>
-                <input aria-label="Create the tag from" value={from} onChange={(e) => setFrom(e.target.value)} placeholder="a branch, tag or commit" {...AS_TYPED} />
+                <span>{t("release_form.new_from")}</span>
+                <input aria-label={t("release_form.from")} value={from} onChange={(e) => setFrom(e.target.value)} placeholder={t("release_form.from_example")} {...AS_TYPED} />
               </span>
             ) : taken ? (
-              <span className="error-text small">This tag already has a release: {taken}.</span>
+              <span className="error-text small">{t("release_form.taken", { name: taken })}</span>
             ) : (
-              <span className="small">{t ? "a tag of the project" : "one of the project's, or a new one"}</span>
+              <span className="small">{t(named ? "release_form.tag_known" : "release_form.tag_any")}</span>
             )}
           </>
         )
@@ -437,31 +440,31 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
       side={
         <>
           {isNew && (
-            <Choice label="Tag message">
-              <input aria-label="Tag message" value={tagMessage} onChange={(e) => setTagMessage(e.target.value)} placeholder="Optional" />
+            <Choice label={t("release_form.tag_message")}>
+              <input aria-label={t("release_form.tag_message")} value={tagMessage} onChange={(e) => setTagMessage(e.target.value)} placeholder={t("release_form.optional")} />
             </Choice>
           )}
-          <Choice label="Release date" hint="Now when empty; later, it shows as upcoming.">
+          <Choice label={t("release_form.date")} hint={t("release_form.date_hint")}>
             <DateTimeField value={date} onChange={setDate} defaultTime="00:00" />
           </Choice>
         </>
       }
     >
-      <Field label="Title">
-        <input className="create-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t || "v1.0.0"} />
+      <Field label={t("release_form.title")}>
+        <input className="create-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={named || "v1.0.0"} />
       </Field>
-      <MarkdownField projectId={ctx.p.id} label="Release notes" rows={11} value={notes} onChange={setNotes} />
-      <FieldGroup label="Files and links">
+      <MarkdownField projectId={ctx.p.id} label={t("release_form.notes")} rows={11} value={notes} onChange={setNotes} />
+      <FieldGroup label={t("release_form.files")}>
         {links.length > 0 && (
           <div className="list release-files">
             {links.map((l) => (
               <div className="item" key={l.key}>
                 <LinkIcon type={l.link_type} />
                 <span className="grow ellipsis">
-                  {l.name} {l.size != null && <span className="faint small">{bytes(l.size)}</span>}
+                  {l.name} {l.size != null && <span className="faint small">{size(l.size)}</span>}
                   {!l.url.startsWith("/-/") && <span className="faint small"> · {l.url}</span>}
                 </span>
-                <button type="button" className="icon-btn" aria-label={`Remove ${l.name}`} title="Remove" onClick={() => setLinks((ls) => ls.filter((x) => x.key !== l.key))}>
+                <button type="button" className="icon-btn" aria-label={t("release_form.remove_named", { name: l.name })} title={t("release_form.remove")} onClick={() => setLinks((ls) => ls.filter((x) => x.key !== l.key))}>
                   <Trash2 size={14} />
                 </button>
               </div>
@@ -482,14 +485,14 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
         ) : (
           <div className="row">
             <button type="button" className="btn small" onClick={() => fileInput.current?.click()}>
-              <Paperclip size={13} /> Upload files
+              <Paperclip size={13} /> {t("release_form.upload")}
             </button>
             <button type="button" className="btn small" onClick={() => setAdding({ name: "", url: "", link_type: "other" })}>
-              <Link2 size={13} /> Add a link
+              <Link2 size={13} /> {t("release_form.add_link")}
             </button>
             {uploading > 0 && (
               <span className="muted small" role="status">
-                Uploading {plural(uploading, "file")}…
+                {t("release_form.uploading", { count: uploading })}
               </span>
             )}
           </div>
@@ -500,7 +503,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
           type="file"
           multiple
           hidden
-          aria-label="Release files"
+          aria-label={t("release_form.file_input")}
           onChange={(e) => {
             files(Array.from(e.target.files ?? []));
             e.target.value = "";

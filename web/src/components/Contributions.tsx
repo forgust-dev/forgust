@@ -1,15 +1,20 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { Link } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot, GitCommitHorizontal, GitMerge, MessageSquare, ThumbsUp } from "lucide-react";
 import { api, enc, qs, type S } from "../api/client";
 import { localIso } from "../dates";
+import { inLocale } from "../words";
 import { Q } from "./ui";
 import { Timeline, type LogEntry } from "./timeline";
 
 const DAY = 86_400_000;
 const WEEKS = 53;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A month or a day of the week in a few letters ("Sep", "Mon"), as the language chosen writes it. */
+const short = (d: Date, what: "month" | "weekday") => new Intl.DateTimeFormat(i18next.language, { [what]: "short" }).format(d); // not words: a format
 
 /** The days' words' column, as in styles.css (`.contrib-grid`). */
 const LABELS = 30;
@@ -47,6 +52,7 @@ function level(n: number, max: number) {
  * the last column; the newest weeks are scrolled into view on narrow screens.
  */
 export function ContributionCalendar({ days }: { days: S["Day"][] }) {
+  const { t } = useTranslation("account");
   const box = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   // the squares' size, measured before the calendar is first painted, then again when the card's
@@ -83,13 +89,13 @@ export function ContributionCalendar({ days }: { days: S["Day"][] }) {
       }
       const first = col[0].date;
       if (w === 0 || first.getDate() <= 7) {
-        const label = MONTHS[first.getMonth()];
+        const label = short(first, "month");
         if (months.length === 0 || months[months.length - 1].label !== label) months.push({ week: w, label });
       }
       weeks.push(col);
     }
     return { weeks, months: months[0]?.week === 0 && months[1]?.week <= 2 ? months.slice(1) : months, max: Math.max(0, ...days.map((d) => d.count)) };
-  }, [days]);
+  }, [days, t]);
   useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollLeft = el.scrollWidth;
@@ -99,20 +105,20 @@ export function ContributionCalendar({ days }: { days: S["Day"][] }) {
   return (
     <figure className="contrib" ref={box} style={sizes}>
       <figcaption className="contrib-caption">
-        <strong>{total.toLocaleString()}</strong> contribution{total === 1 ? "" : "s"} in the last year
+        <Trans t={t} i18nKey="contributions.year" count={total} components={{ strong: <strong /> }} />
       </figcaption>
       <div className="contrib-scroll" ref={scroller}>
         {/* one grid: a label column and 53 week columns that share the width */}
-        <div className="contrib-grid" role="grid" aria-label="Contributions per day">
+        <div className="contrib-grid" role="grid" aria-label={t("contributions.grid")}>
           {months.map((m) => (
             <span key={`${m.week}-${m.label}`} className="contrib-month" aria-hidden="true" style={{ gridColumn: m.week + 2, gridRow: 1 }}>
               {m.label}
             </span>
           ))}
           {/* every row gets a label cell: the column stays opaque when it sticks on phones */}
-          {["", "Mon", "", "Wed", "", "Fri", ""].map((label, d) => (
+          {weeks[0].map(({ date }, d) => (
             <span key={d} className="contrib-weekday" aria-hidden="true" style={{ gridColumn: 1, gridRow: d + 2 }}>
-              {label}
+              {d % 2 === 1 && short(date, "weekday")}
             </span>
           ))}
           {weeks.map((col, w) =>
@@ -125,7 +131,7 @@ export function ContributionCalendar({ days }: { days: S["Day"][] }) {
                   role="gridcell"
                   className={`contrib-cell l${level(count, max)}`}
                   style={{ gridColumn: w + 2, gridRow: d + 2 }}
-                  title={`${count === 0 ? "No" : count} contribution${count === 1 ? "" : "s"} on ${date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}`}
+                  title={t(count === 0 ? "contributions.none_on" : "contributions.on", { count, date: inLocale(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" }) })}
                   aria-label={`${localIso(date)}: ${count}`}
                 />
               ),
@@ -134,52 +140,49 @@ export function ContributionCalendar({ days }: { days: S["Day"][] }) {
         </div>
       </div>
       <div className="contrib-legend" aria-hidden="true">
-        Less
+        {t("contributions.less")}
         {[0, 1, 2, 3, 4].map((l) => (
           <span key={l} className={`contrib-cell l${l}`} />
         ))}
-        More
+        {t("contributions.more")}
       </div>
     </figure>
   );
 }
 
-/** Icon, tone and verb of each kind of activity, as in a merge request's log. */
-const ACTIVITY: Record<string, { icon: ReactElement; verb: string; tone?: string }> = {
-  pushed: { icon: <GitCommitHorizontal size={12} />, verb: "pushed to" },
-  opened_merge_request: { icon: <GitMerge size={12} />, verb: "opened" },
-  merged_merge_request: { icon: <GitMerge size={12} />, verb: "merged", tone: "merged" },
-  opened_issue: { icon: <CircleDot size={12} />, verb: "opened" },
-  closed_issue: { icon: <CircleDot size={12} />, verb: "closed" },
-  commented_merge_request: { icon: <MessageSquare size={12} />, verb: "commented on" },
-  commented_issue: { icon: <MessageSquare size={12} />, verb: "commented on" },
-  approved: { icon: <ThumbsUp size={12} />, verb: "approved", tone: "ok-solid" },
+/** Icon, tone and words (`did`) of each kind of activity, as in a merge request's log. */
+const ACTIVITY: Record<string, { icon: ReactElement; did: "pushed" | "opened" | "merged" | "closed" | "commented" | "approved"; tone?: string }> = {
+  pushed: { icon: <GitCommitHorizontal size={12} />, did: "pushed" },
+  opened_merge_request: { icon: <GitMerge size={12} />, did: "opened" },
+  merged_merge_request: { icon: <GitMerge size={12} />, did: "merged", tone: "merged" },
+  opened_issue: { icon: <CircleDot size={12} />, did: "opened" },
+  closed_issue: { icon: <CircleDot size={12} />, did: "closed" },
+  commented_merge_request: { icon: <MessageSquare size={12} />, did: "commented" },
+  commented_issue: { icon: <MessageSquare size={12} />, did: "commented" },
+  approved: { icon: <ThumbsUp size={12} />, did: "approved", tone: "ok-solid" },
 };
 
 function activityEntry(a: S["Activity"], i: number): LogEntry {
   const k = ACTIVITY[a.action] ?? ACTIVITY.pushed;
   const isMr = a.action.endsWith("merge_request") || a.action === "approved";
-  const target =
-    a.action === "pushed" ? (
-      <>
-        <code>{a.title}</code> ({a.count} commit{a.count === 1 ? "" : "s"})
-      </>
-    ) : (
-      <Link to={`/${a.project_path}/-/${isMr ? "merge_requests" : "issues"}/${a.iid}`}>
-        {isMr ? "!" : "#"}
-        {a.iid} {a.title}
-      </Link>
-    );
+  const project = <Link to={`/${a.project_path}`}>{a.project_path}</Link>;
+  const target = (
+    <Link to={`/${a.project_path}/-/${isMr ? "merge_requests" : "issues"}/${a.iid}`}>
+      {isMr ? "!" : "#"}
+      {a.iid} {a.title}
+    </Link>
+  );
   return {
     at: a.at,
     key: `${i}:${a.at}`,
     icon: k.icon,
     tone: k.tone,
-    body: (
-      <>
-        {k.verb} {target} in <Link to={`/${a.project_path}`}>{a.project_path}</Link>
-      </>
-    ),
+    body:
+      k.did === "pushed" ? (
+        <Trans ns="account" i18nKey="did.pushed" count={a.count} components={{ branch: <code>{a.title}</code>, project }} />
+      ) : (
+        <Trans ns="account" i18nKey={`did.${k.did}`} components={{ target, project }} />
+      ),
   };
 }
 
@@ -195,16 +198,17 @@ export function useContributions(username: string) {
 /** A user's calendar and latest activity (only what the viewer may see), the
  *  activity as a merge request's log: by day, each with its time. */
 export function UserContributions({ username }: { username: string }) {
+  const { t } = useTranslation("account");
   const q = useContributions(username);
   return (
     <Q q={q}>
       {(c) => (
-        <section className="stack user-contrib" aria-label="Contributions">
+        <section className="stack user-contrib" aria-label={t("contributions.title")}>
           <ContributionCalendar days={c.days} />
           {c.activity.length > 0 && (
-            <section className="activity user-activity" aria-label="Recent activity">
+            <section className="activity user-activity" aria-label={t("contributions.recent")}>
               <div className="activity-head">
-                <h2>Recent activity</h2>
+                <h2>{t("contributions.recent")}</h2>
                 <span className="rule" />
               </div>
               <Timeline entries={c.activity.map(activityEntry)} />

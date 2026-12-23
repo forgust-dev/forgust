@@ -1,6 +1,8 @@
 // WebAuthn in the browser: the server's options (JSON, binary fields in
 // base64url) to what navigator.credentials expects, and its answer back to JSON.
 
+import i18next from "i18next";
+
 type Json = Record<string, unknown>;
 
 function fromB64url(s: string): ArrayBuffer {
@@ -35,7 +37,7 @@ export async function createCredential(options: unknown): Promise<Json> {
       excludeCredentials: withIds(o.excludeCredentials) as PublicKeyCredentialDescriptor[],
     },
   })) as PublicKeyCredential | null;
-  if (!cred) throw new Error("No credential was made.");
+  if (!cred) throw new Error(i18next.t("webauthn.none_made"));
   const r = cred.response as AuthenticatorAttestationResponse;
   return {
     id: cred.id,
@@ -60,7 +62,7 @@ export async function getCredential(options: unknown): Promise<Json> {
       allowCredentials: withIds(o.allowCredentials) as PublicKeyCredentialDescriptor[],
     },
   })) as PublicKeyCredential | null;
-  if (!cred) throw new Error("No credential was chosen.");
+  if (!cred) throw new Error(i18next.t("webauthn.none_chosen"));
   const r = cred.response as AuthenticatorAssertionResponse;
   return {
     id: cred.id,

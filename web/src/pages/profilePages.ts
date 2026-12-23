@@ -1,15 +1,17 @@
+import en from "../locales/en/nav.json";
+
 /** Your settings' pages, in the order the sidebar lists them when you are in them; each
- *  one takes its title from here. `path` is under /profile ("" is the profile itself). */
+ *  one takes its title from here (`label`: its English name, whatever the language). `path` is under /profile ("" is the profile itself). */
 export const PROFILE_PAGES = [
-  { path: "", label: "Profile" },
-  { path: "keys", label: "SSH keys" },
-  { path: "gpg_keys", label: "GPG keys" },
-  { path: "tokens", label: "Access tokens" },
-  { path: "assistants", label: "AI assistants" },
-  { path: "security", label: "Password & 2FA" },
-  { path: "sessions", label: "Sessions" },
-  { path: "notifications", label: "Notifications" },
-  { path: "appearance", label: "Appearance" },
+  { path: "", label: en.profile.profile },
+  { path: "keys", label: en.profile.keys },
+  { path: "gpg_keys", label: en.profile.gpg_keys },
+  { path: "tokens", label: en.profile.tokens },
+  { path: "assistants", label: en.profile.assistants },
+  { path: "security", label: en.profile.security },
+  { path: "sessions", label: en.profile.sessions },
+  { path: "notifications", label: en.profile.notifications },
+  { path: "appearance", label: en.profile.appearance },
 ] as const satisfies readonly { path: string; label: string }[];
 
 /** A page's `path`: each has its icon in the sidebar (Shell). */

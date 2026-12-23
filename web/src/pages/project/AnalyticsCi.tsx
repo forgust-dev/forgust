@@ -1,6 +1,8 @@
 import { Link, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, plural, timeAgo, type S } from "../../api/client";
+import { api, type S } from "../../api/client";
+import { ago, size } from "../../words";
 import { Card, Q, Stat } from "../../components/ui";
 import { Select } from "../../components/controls";
 import { ColumnChart, Distribution, LineChart, QueueTimes, day, percent, points, span } from "../../components/charts";
@@ -10,19 +12,13 @@ import { JobsClock } from "./ci/Timeline";
 import type { Ctx } from "./Project";
 import type { Period, Scope } from "./Analytics";
 
-const KINDS: { value: S["RefKind"]; label: string }[] = [
-  { value: "all", label: "Every ref" },
-  { value: "default", label: "Default branch" },
-  { value: "merge_request", label: "Merge requests" },
-  { value: "tag", label: "Tags" },
-  { value: "other", label: "Other branches" },
-];
-
+const KINDS: S["RefKind"][] = ["all", "default", "merge_request", "tag", "other"];
 
 /** A project's CI over the period: pipelines, jobs, runner wait, artifacts. */
 export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
+  const { t } = useTranslation("analytics");
   const [params, setParams] = useSearchParams();
-  const kind = KINDS.find((k) => k.value === params.get("ref"))?.value ?? "all";
+  const kind = KINDS.find((k) => k === params.get("ref")) ?? "all";
   const setKind = (k: S["RefKind"]) =>
     setParams(
       (p) => {
@@ -40,7 +36,7 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
   return (
     <>
       <div className="analytics-filters">
-        <Select label="Pipelines of" value={kind} onChange={(k) => setKind(k as S["RefKind"])} options={KINDS} style={{ width: 200 }} />
+        <Select label={t("refs.label")} value={kind} onChange={(k) => setKind(k as S["RefKind"])} options={KINDS.map((value) => ({ value, label: t(`refs.${value}`) }))} style={{ width: 200 }} />
       </div>
       <Q q={q}>
         {(c) => {
@@ -50,64 +46,65 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
             <>
               <div className="stat-grid analytics-stats">
                 <Stat
-                  label="Pipelines"
+                  label={t("ci.pipelines")}
                   value={pl.total}
-                  hint={`${pl.success} passed · ${pl.failed} failed · ${pl.other} other`}
+                  hint={t("ci.outcomes", { success: pl.success, failed: pl.failed, other: pl.other })}
                   to={scope.ctx ? `${scope.web}/-/pipelines` : undefined}
                 />
-                <Stat label="Success rate" value={percent(pl.success, pl.success + pl.failed)} hint="of the pipelines that passed or failed" />
+                <Stat label={t("ci.success_rate")} value={percent(pl.success, pl.success + pl.failed)} hint={t("ci.success_hint")} />
                 <Stat
-                  label="Duration"
+                  label={t("ci.duration")}
                   value={pl.duration.count ? span(pl.duration.p50) : "–"}
-                  hint={pl.duration.count ? `median · 95% within ${span(pl.duration.p95)}` : "none finished yet"}
+                  hint={pl.duration.count ? t("ci.duration_hint", { span: span(pl.duration.p95) }) : t("ci.none_finished")}
                 />
                 <Stat
-                  label="Waiting for a runner"
+                  label={t("ci.waiting")}
                   value={c.queue.length ? span(Math.max(...c.queue.map((x) => x.wait.p50 ?? 0))) : "–"}
-                  hint={c.queue.length ? "median, for the slowest tags" : "no job picked up yet"}
+                  hint={t(c.queue.length ? "ci.waiting_hint" : "ci.none_picked")}
                 />
               </div>
               <div className="analytics-grid">
-                <Card title="Pipelines">
+                <Card title={t("ci.pipelines")}>
                   <ColumnChart
-                    title="Per week"
-                    sub={`${pl.total} in the period`}
+                    title={t("per_week")}
+                    sub={t("ci.in_period", { total: pl.total })}
                     stacked
                     per="week"
                     series={[
-                      { label: "Passed", tone: "ok" },
-                      { label: "Failed", tone: "danger" },
-                      { label: "Other", tone: "neutral" },
+                      { label: t("ci.passed"), tone: "ok" },
+                      { label: t("ci.failed"), tone: "danger" },
+                      { label: t("ci.other"), tone: "neutral" },
                     ]}
                     points={weeks.map((w) => ({ label: w.label, values: [w.success, w.failed, w.other] }))}
                   />
                 </Card>
-                <Card title="Duration">
+                <Card title={t("ci.duration")}>
                   <LineChart
-                    title="Per week"
+                    title={t("per_week")}
                     per="week"
                     series={[
-                      { label: "Median", tone: "info" },
-                      { label: "95th percentile", tone: "neutral" },
+                      { label: t("ci.median"), tone: "info" },
+                      { label: t("ci.p95"), tone: "neutral" },
                     ]}
                     points={weeks.map((w) => ({ label: w.label, values: [w.duration_p50 ?? null, w.duration_p95 ?? null] }))}
                     format={span}
                   />
                 </Card>
-                <Card title="Failing jobs">
+                <Card title={t("ci.failing")}>
                   {c.failing.length === 0 ? (
                     <p className="small muted" style={{ margin: 0 }}>
-                      No job failed in this period.
+                      {t("ci.none_failed")}
                     </p>
                   ) : (
-                    <div className="analytics-table" role="table" aria-label="Failing jobs">
+                    <div className="analytics-table" role="table" aria-label={t("ci.failing")}>
                       {c.failing.map((j) => (
                         <div className="item small" role="row" key={j.name}>
                           <span className="grow ellipsis" role="cell">
                             <span className="mono-ish">{j.name}</span>
                           </span>
                           <span className="muted" role="cell">
-                            {j.failed} of {j.runs} failed{j.allowed_failures ? ` · ${j.allowed_failures} allowed` : ""}
+                            {t("ci.failed_of", { failed: j.failed, runs: j.runs })}
+                            {j.allowed_failures ? ` · ${t("ci.allowed", { n: j.allowed_failures })}` : ""}
                           </span>
                           <span className="mono" role="cell">
                             {percent(j.failed + j.allowed_failures, j.runs)}
@@ -117,47 +114,46 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
                     </div>
                   )}
                 </Card>
-                <Card title="Slowest jobs">
+                <Card title={t("ci.slowest")}>
                   <Distribution
-                    label="Slowest jobs, median duration"
+                    label={t("ci.slowest_label")}
                     format={span}
                     rows={c.slowest.map((j) => ({ key: j.name, label: <span className="mono-ish">{j.name}</span>, value: j.duration.p50 ?? 0 }))}
                   />
                 </Card>
                 {c.phases.length > 0 && (
-                  <Card title="Forgust runner phases">
+                  <Card title={t("ci.phases")}>
                     <Distribution
-                      label="Phases of Forgust runners' jobs, median duration per job"
+                      label={t("ci.phases_label")}
                       format={span}
                       rows={c.phases.map((p) => ({ key: p.phase, label: PHASE[p.phase] ?? p.phase, value: p.duration.p50 ?? 0 }))}
                     />
                   </Card>
                 )}
-                <Card title="Waiting for a runner">
+                <Card title={t("ci.waiting")}>
                   {c.queue.length === 0 ? (
                     <p className="small muted" style={{ margin: 0 }}>
-                      No job was picked up in this period.
+                      {t("ci.none_queued")}
                     </p>
                   ) : (
-                    <QueueTimes label="Waiting for a runner, by tags" rows={c.queue} />
+                    <QueueTimes label={t("ci.by_tags")} rows={c.queue} />
                   )}
                 </Card>
-                <Card title="Artifacts">
+                <Card title={t("ci.artifacts")}>
                   <ColumnChart
-                    title="Uploaded per week"
+                    title={t("ci.uploaded")}
                     per="week"
-                    sub={bytes(weeks.reduce((n, w) => n + w.artifact_bytes, 0))}
-                    series={[{ label: "Artifacts", tone: "neutral" }]}
+                    sub={size(weeks.reduce((n, w) => n + w.artifact_bytes, 0))}
+                    series={[{ label: t("ci.artifacts"), tone: "neutral" }]}
                     points={weeks.map((w) => ({ label: w.label, values: [w.artifact_bytes] }))}
-                    format={bytes}
+                    format={size}
                   />
                 </Card>
                 {c.caches && <Caches c={c.caches} weeks={weeks} />}
                 {scope.ctx && <CriticalPath ctx={scope.ctx} iid={c.latest_default_pipeline_iid} />}
               </div>
               <p className="small faint" style={{ margin: 0 }}>
-                Forgust&apos;s own pipelines (dependency updates, scanners, AI review) are not counted; a retried job counts by its latest attempt. Job logs are
-                not counted in the artifacts.
+                {t("ci.foot")}
               </p>
             </>
           );
@@ -169,32 +165,33 @@ export function CiTab({ scope, days }: { scope: Scope; days: Period }) {
 
 /** Forgust runners' caches: where restores came from, and what was saved. */
 function Caches({ c, weeks }: { c: S["CacheTotals"]; weeks: (S["CiWeek"] & { label: string })[] }) {
+  const { t } = useTranslation("analytics");
   const restores = c.hits_host + c.hits_shared + c.misses + c.failed;
   return (
-    <Card title="Caches">
+    <Card title={t("caches.title")}>
       <ColumnChart
-        title="Restores per week"
+        title={t("caches.restores")}
         per="week"
-        sub={restores ? `${percent(c.hits_host + c.hits_shared, restores)} hits` : "none"}
+        sub={restores ? t("caches.hits", { percent: percent(c.hits_host + c.hits_shared, restores) }) : t("caches.none")}
         stacked
         series={[
-          { label: "From the runner's host", tone: "ok" },
-          { label: "From the server", tone: "info" },
-          { label: "Missed", tone: "neutral" },
+          { label: t("caches.host"), tone: "ok" },
+          { label: t("caches.server"), tone: "info" },
+          { label: t("caches.missed"), tone: "neutral" },
         ]}
         points={weeks.map((w) => ({ label: w.label, values: [w.cache_hits_host, w.cache_hits_shared, w.cache_misses] }))}
       />
       <ColumnChart
-        title="Saved per week"
+        title={t("caches.saved")}
         per="week"
-        sub={bytes(c.saved_bytes)}
-        series={[{ label: "Caches", tone: "neutral" }]}
+        sub={size(c.saved_bytes)}
+        series={[{ label: t("caches.title"), tone: "neutral" }]}
         points={weeks.map((w) => ({ label: w.label, values: [w.cache_saved_bytes] }))}
-        format={bytes}
+        format={size}
       />
       <p className="small muted" style={{ margin: 0 }}>
-        {bytes(c.restored_bytes)} restored. The server keeps {plural(c.shared_keys, "cache")} ({bytes(c.shared_bytes)}) for every runner to share
-        {c.failed ? `. ${plural(c.failed, "restore")} failed: those jobs went on without their cache` : ""}.
+        {t("caches.kept", { count: c.shared_keys, restored: size(c.restored_bytes), size: size(c.shared_bytes) })}
+        {c.failed ? ` ${t("caches.failed", { count: c.failed })}` : ""}
       </p>
     </Card>
   );
@@ -202,26 +199,27 @@ function Caches({ c, weeks }: { c: S["CacheTotals"]; weeks: (S["CiWeek"] & { lab
 
 /** The jobs that set how long the newest passing pipeline of the default branch took. */
 function CriticalPath({ ctx, iid }: { ctx: Ctx; iid?: number | null }) {
+  const { t } = useTranslation(["analytics", "common"]);
   const q = useQuery({ ...pipelineQuery(ctx.p.id, iid ?? 0), enabled: iid != null });
   const path = q.data ? criticalPath(q.data.jobs) : [];
   return (
     <Card
-      title="Critical path"
+      title={t("path.title")}
       actions={
         iid != null && (
           <Link className="small" to={`${ctx.web}/-/pipelines/${iid}`}>
-            Pipeline #{iid}
+            {t("path.pipeline", { iid })}
           </Link>
         )
       }
     >
       {iid == null ? (
         <p className="small muted" style={{ margin: 0 }}>
-          No pipeline of the default branch has passed yet.
+          {t("path.none")}
         </p>
       ) : path.length === 0 ? (
         <p className="small muted" style={{ margin: 0 }}>
-          {q.isLoading ? "Loading…" : "The jobs of this pipeline have no times."}
+          {q.isLoading ? t("common:loading") : t("path.no_times")}
         </p>
       ) : (
         <JobsClock web={ctx.web} jobs={path} path={path} />
@@ -232,6 +230,7 @@ function CriticalPath({ ctx, iid }: { ctx: Ctx; iid?: number | null }) {
 
 /** A project's coverage over the period: the default branch per day, each job's, each tag's. */
 export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
+  const { t } = useTranslation("analytics");
   const q = useQuery({
     queryKey: ["analytics", ctx.p.id, "coverage", days],
     queryFn: () => api.get<S["CoverageHistory"]>(`/projects/${ctx.p.id}/analytics/coverage?days=${days}`),
@@ -251,8 +250,7 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
           return (
             <Card>
               <p className="small muted" style={{ margin: 0 }}>
-                No pipeline of the default branch reported a coverage in this period. A job reports one with the <code>coverage</code> keyword (read from its log) or a{" "}
-                <code>coverage_report</code> artifact (Cobertura or JaCoCo).
+                <Trans t={t} i18nKey="coverage.empty" components={{ code: <code /> }} />
               </p>
             </Card>
           );
@@ -260,23 +258,23 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
           <>
             <div className="stat-grid analytics-stats">
               <Stat
-                label="Coverage"
+                label={t("coverage.title")}
                 value={percent(value(last))}
                 hint={
                   last
-                    ? `${hasLines && last.lines ? `${last.covered} of ${last.lines} lines · ` : ""}pipeline #${last.pipeline_iid}, ${timeAgo(last.finished_at)}`
-                    : "none in this period"
+                    ? `${hasLines && last.lines ? `${t("coverage.lines_of", { covered: last.covered, lines: last.lines })} · ` : ""}${t("coverage.from", { iid: last.pipeline_iid, when: ago(last.finished_at) })}`
+                    : t("coverage.none")
                 }
                 to={last ? `${ctx.web}/-/pipelines/${last.pipeline_iid}` : undefined}
               />
-              <Stat label="Change" value={change == null ? "–" : points(change)} hint={first ? `since ${label(first.day)}` : "nothing to compare"} />
-              {hasLines && hasLogs && <Stat label="From job logs" value={percent(last?.coverage)} hint="average of the jobs' coverage keyword" />}
+              <Stat label={t("coverage.change")} value={change == null ? "–" : points(change)} hint={first ? t("coverage.since", { day: label(first.day) }) : t("coverage.nothing")} />
+              {hasLines && hasLogs && <Stat label={t("coverage.from_logs")} value={percent(last?.coverage)} hint={t("coverage.from_logs_hint")} />}
             </div>
             <div className="analytics-grid">
-              <Card title="Default branch">
+              <Card title={t("coverage.default")}>
                 <LineChart
-                  title="Per day"
-                  series={[...(hasLines ? [{ label: "Lines", tone: "ok" as const }] : []), ...(hasLogs ? [{ label: "Job logs", tone: "info" as const }] : [])]}
+                  title={t("coverage.per_day")}
+                  series={[...(hasLines ? [{ label: t("coverage.lines"), tone: "ok" as const }] : []), ...(hasLogs ? [{ label: t("coverage.logs"), tone: "info" as const }] : [])]}
                   points={c.days.map((d) => ({
                     label: label(d.day),
                     values: [...(hasLines ? [d.lines ? (d.percent ?? null) : null] : []), ...(hasLogs ? [d.coverage ?? null] : [])],
@@ -287,8 +285,8 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                 />
               </Card>
               {c.jobs.length > 0 && (
-                <Card title="By job">
-                  <div className="analytics-table" role="table" aria-label="Coverage by job">
+                <Card title={t("coverage.by_job")}>
+                  <div className="analytics-table" role="table" aria-label={t("coverage.by_job_label")}>
                     {c.jobs.map((j) => {
                       const a = j.days[0];
                       const b = j.days[j.days.length - 1];
@@ -311,20 +309,20 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
                 </Card>
               )}
               {c.tags.length > 0 && (
-                <Card title="Tags">
-                  <div className="analytics-table" role="table" aria-label="Coverage by tag">
-                    {c.tags.map((t) => (
-                      <div className="item small" role="row" key={t.tag}>
+                <Card title={t("coverage.tags")}>
+                  <div className="analytics-table" role="table" aria-label={t("coverage.by_tag_label")}>
+                    {c.tags.map((x) => (
+                      <div className="item small" role="row" key={x.tag}>
                         <span className="grow" role="cell">
-                          <Link className="ref-chip" to={`${ctx.web}/-/pipelines/${t.pipeline_iid}`}>
-                            {t.tag}
+                          <Link className="ref-chip" to={`${ctx.web}/-/pipelines/${x.pipeline_iid}`}>
+                            {x.tag}
                           </Link>
                         </span>
                         <span className="muted" role="cell">
-                          {timeAgo(t.finished_at)}
+                          {ago(x.finished_at)}
                         </span>
                         <span className="mono" role="cell">
-                          {percent(t.percent)}
+                          {percent(x.percent)}
                         </span>
                       </div>
                     ))}
@@ -333,8 +331,7 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
               )}
             </div>
             <p className="small faint" style={{ margin: 0 }}>
-              Lines: from the coverage reports (a line is covered when a job&apos;s tests ran it). Job logs: the average of what the jobs read with the <code>coverage</code>{" "}
-              keyword. Per day, the last finished pipeline of the default branch.
+              <Trans t={t} i18nKey="coverage.foot" components={{ code: <code /> }} />
             </p>
           </>
         );
@@ -345,6 +342,7 @@ export function CoverageTab({ ctx, days }: { ctx: Ctx; days: Period }) {
 
 /** A group's projects side by side over the period. */
 export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
+  const { t } = useTranslation("analytics");
   const q = useQuery({
     queryKey: ["analytics", scope.api, "projects", days],
     queryFn: () => api.get<S["GroupProjects"]>(`${scope.api}/analytics/projects?days=${days}`),
@@ -356,7 +354,7 @@ export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
         g.projects.length === 0 ? (
           <Card>
             <p className="small muted" style={{ margin: 0 }}>
-              No project of this group whose code you can read.
+              {t("projects.none")}
             </p>
           </Card>
         ) : (
@@ -366,13 +364,13 @@ export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
                 <table className="table small">
                   <thead>
                     <tr>
-                      <th>Project</th>
-                      <th className="num">Merged</th>
-                      <th className="num">Time to merge</th>
-                      <th className="num">Open issues</th>
-                      <th className="num">Open MRs</th>
-                      <th className="num">Pipelines passed</th>
-                      <th className="num">Coverage</th>
+                      <th>{t("projects.project")}</th>
+                      <th className="num">{t("projects.merged")}</th>
+                      <th className="num">{t("timing.to_merge")}</th>
+                      <th className="num">{t("projects.open_issues")}</th>
+                      <th className="num">{t("projects.open_mrs")}</th>
+                      <th className="num">{t("projects.passed")}</th>
+                      <th className="num">{t("coverage.title")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -385,7 +383,7 @@ export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
                         <td className="num">{p.time_to_merge_p50 == null ? "–" : span(p.time_to_merge_p50)}</td>
                         <td className="num">{p.open_issues}</td>
                         <td className="num">{p.open_merge_requests}</td>
-                        <td className="num" title={`${p.pipelines_success} passed · ${p.pipelines_failed} failed`}>
+                        <td className="num" title={t("projects.outcomes", { success: p.pipelines_success, failed: p.pipelines_failed })}>
                           {percent(p.pipelines_success, p.pipelines_success + p.pipelines_failed)}
                         </td>
                         <td className="num">{percent(p.coverage)}</td>
@@ -396,7 +394,7 @@ export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
               </div>
             </Card>
             <p className="small faint" style={{ margin: 0 }}>
-              Projects of this group and its subgroups whose code you can read{g.truncated ? `: the ${g.limit} most active` : ""}. Coverage: the default branch&apos;s latest.
+              {g.truncated ? t("projects.foot_most", { limit: g.limit }) : t("projects.foot")}
             </p>
           </>
         )

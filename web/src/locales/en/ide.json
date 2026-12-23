@@ -1,1 +1,131 @@
-{}
+{
+  "title": "Web IDE",
+  "intro": "Pick a file in the list, or create one. Your changes stay in this browser until you commit them.",
+  "status": {
+    "added": "new",
+    "modified": "modified",
+    "deleted": "deleted",
+    "renamed": "renamed"
+  },
+  "side": {
+    "label": "Files and changes",
+    "panel": "Side panel",
+    "files": "Files",
+    "changes": "Changes",
+    "go_to": "Go to file",
+    "go_to_keys": "Go to file ({{keys}}+P)"
+  },
+  "tabs": {
+    "label": "Open files",
+    "close": "Close",
+    "close_named": "Close {{path}}",
+    "preview": "Preview",
+    "preview_hint": "Show Markdown files as they will read",
+    "diff": "Show changes",
+    "diff_hint": "Show what changed in the files"
+  },
+  "path": {
+    "label": "File path",
+    "missing": "Give the file a path",
+    "no_name": "Give the file a name after the folder",
+    "slashes": "A path is made of names separated by single slashes",
+    "git": "Nothing can be named .git",
+    "control": "A path cannot hold control characters",
+    "exists": "{{path}} already exists",
+    "same_name": "A file and a folder cannot have the same name",
+    "under_file": "{{path}} is a file: nothing can go under it",
+    "renamed_here": "{{path}} is renamed here, and still in the commit: commit the rename first",
+    "in_commit": "{{path}} is in the commit: a file cannot be renamed over it"
+  },
+  "new": {
+    "title": "New file",
+    "action": "Create",
+    "here": "New file here",
+    "in": "New file in {{path}}"
+  },
+  "rename": {
+    "named": "Rename {{name}}",
+    "action": "Rename",
+    "hint": "Rename or move (F2)",
+    "body": "A new folder in the path moves the file there."
+  },
+  "delete": {
+    "title": "Delete {{name}}?",
+    "named": "Delete {{path}}",
+    "hint": "Delete (Del)"
+  },
+  "discard": {
+    "title": "Discard the changes of {{name}}?",
+    "action": "Discard",
+    "one": "Discard the changes",
+    "named": "Discard the changes of {{path}}",
+    "lost_new": "The file was never committed: it is gone for good.",
+    "lost_text": "What you typed is gone for good.",
+    "all": "Discard all",
+    "all_title": "Discard every change?",
+    "all_body_one": "{{count, number}} file go back to what the commit has. What you typed is gone for good.",
+    "all_body_many": "{{count, number}} files go back to what the commit has. What you typed is gone for good.",
+    "all_body_other": "{{count, number}} files go back to what the commit has. What you typed is gone for good."
+  },
+  "restore": {
+    "action": "Restore",
+    "named": "Restore {{path}}",
+    "it": "Restore it"
+  },
+  "tree": {
+    "failed": "Could not list this folder",
+    "empty": "No files yet",
+    "has_changes": "Has changes"
+  },
+  "changes": {
+    "empty": "No changes yet. Edit, add, rename or delete files: they gather here to be committed together.",
+    "label": "Changed files",
+    "too_many": "A commit takes {{max}} files at most: these are {{n}}. Commit them in parts from a clone.",
+    "blocked": "has new commits",
+    "moved": "<code>{{ref}}</code> has new commits since you started. Bring your changes onto them, or commit to a new branch.",
+    "moved_empty": "<code>{{ref}}</code> has new commits since you started. Update to read its files as they are now.",
+    "updating": "Updating…",
+    "update": "Update to {{sha}}",
+    "message": "Commit message",
+    "committing": "Committing…",
+    "commit_one": "Commit {{count, number}} file",
+    "commit_many": "Commit {{count, number}} files",
+    "commit_other": "Commit {{count, number}} files",
+    "committed": "Committed to {{branch}}"
+  },
+  "update": {
+    "title_one": "{{count, number}} file changed on {{ref}} too",
+    "title_many": "{{count, number}} files changed on {{ref}} too",
+    "title_other": "{{count, number}} files changed on {{ref}} too",
+    "drops_one": "Updating drops your changes to it: <code>{{files}}</code>.",
+    "drops_many": "Updating drops your changes to them: <code>{{files}}</code>.",
+    "drops_other": "Updating drops your changes to them: <code>{{files}}</code>.",
+    "keep": "To keep everything, cancel and commit to a new branch: the merge request shows the conflict.",
+    "action_one": "Drop it and update",
+    "action_many": "Drop them and update",
+    "action_other": "Drop them and update",
+    "done": "Updated to {{sha}}"
+  },
+  "bar": {
+    "commit": "The commit these files are read from",
+    "now_at": "{{ref}} is now at {{sha}}",
+    "moved": "{{ref}} has moved since these changes were started",
+    "vim": "Vim's modes and keys in the editor",
+    "none": "No changes",
+    "kept": "Kept in this browser until you commit them",
+    "changed_one": "{{count, number}} changed file",
+    "changed_many": "{{count, number}} changed files",
+    "changed_other": "{{count, number}} changed files"
+  },
+  "pane": {
+    "content": "Content of {{path}}",
+    "deleted": "<code>{{path}}</code> is deleted by your changes.",
+    "renamed": "<code>{{path}}</code> is renamed by your changes.",
+    "open": "Open {{path}}",
+    "absent": "There is no <code>{{path}}</code> in this commit.",
+    "binary": "This file is not text: it cannot be edited here.",
+    "lfs": "This file is kept in Git LFS: it cannot be edited here.",
+    "large": "This file is too large to edit here ({{size}}).",
+    "view": "View it in the repository"
+  }
+}

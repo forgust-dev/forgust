@@ -1,1 +1,90 @@
-{}
+{
+  "kind": {
+    "rust": "Rust crate",
+    "node": "npm package",
+    "python": "Python project",
+    "go": "Go module",
+    "code": "Code",
+    "migrations": "Schema",
+    "docker": "Image",
+    "service": "Service",
+    "helm": "Helm chart",
+    "kubernetes": "Kubernetes",
+    "ansible": "Ansible",
+    "ansible_collection": "Ansible collection",
+    "ansible_role": "Ansible role",
+    "terraform": "Terraform module",
+    "pulumi": "Pulumi project",
+    "ci": "CI",
+    "docs": "Docs",
+    "other": "Block"
+  },
+  "role": {
+    "web": "web",
+    "api": "API",
+    "cli": "CLI",
+    "library": "library",
+    "database": "database",
+    "cache": "cache",
+    "queue": "queue",
+    "search": "search",
+    "storage": "storage",
+    "mail": "mail"
+  },
+  "for": {
+    "database": "Database",
+    "cache": "Cache",
+    "queue": "Queue",
+    "search": "Search",
+    "storage": "Storage",
+    "mail": "Mail"
+  },
+  "verb": {
+    "uses": "uses",
+    "builds": "builds",
+    "runs": "runs",
+    "depends_on": "depends on",
+    "connects": "connects to",
+    "calls": "calls"
+  },
+  "verb_now": {
+    "uses": "now uses",
+    "builds": "now builds",
+    "runs": "now runs",
+    "depends_on": "now depends on",
+    "connects": "now connects to",
+    "calls": "now calls"
+  },
+  "verb_gone": {
+    "uses": "no longer uses",
+    "builds": "no longer builds",
+    "runs": "no longer runs",
+    "depends_on": "no longer depends on",
+    "connects": "no longer connects to",
+    "calls": "no longer calls"
+  },
+  "known_by": "Known by {{people}}",
+  "see": "See it in the Smart View",
+  "broken": {
+    "title": "What is broken",
+    "is_broken": "<a>{{name}}</a> <bad>is broken</bad>",
+    "tests_one": "{{count, number}} test fails",
+    "tests_many": "{{count, number}} tests fail",
+    "tests_other": "{{count, number}} tests fail",
+    "job": "{{job}} failed",
+    "its_job": "Its job <a>{{job}}</a> failed",
+    "tests_in_one": "{{count, number}} test failed in pipeline #{{pipeline}}, its last run",
+    "tests_in_many": "{{count, number}} tests failed in pipeline #{{pipeline}}, its last run",
+    "tests_in_other": "{{count, number}} tests failed in pipeline #{{pipeline}}, its last run",
+    "job_in": "{{job}} failed in pipeline #{{pipeline}}, its last run",
+    "more_tests_one": "and {{count, number}} more",
+    "more_tests_many": "and {{count, number}} more",
+    "more_tests_other": "and {{count, number}} more",
+    "ask": "Ask {{name}}",
+    "ask_title": "Open an issue for {{name}} (@{{username}})",
+    "more_one": "And {{count, number}} more part.",
+    "more_many": "And {{count, number}} more parts.",
+    "more_other": "And {{count, number}} more parts.",
+    "see_job": "See the job"
+  }
+}

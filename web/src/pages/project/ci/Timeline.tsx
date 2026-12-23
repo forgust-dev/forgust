@@ -1,6 +1,9 @@
 import { Link } from "react-router-dom";
-import { timeUntil, type S } from "../../../api/client";
-import { Lasted, StatusIcon, duration, isActive, statusLabel, useNow } from "./Status";
+import type { TFunction } from "i18next";
+import { Trans, useTranslation } from "react-i18next";
+import type { S } from "../../../api/client";
+import { Lasted, StatusIcon, duration, isActive, statusWord, useNow } from "./Status";
+import { until } from "../../../words";
 
 type Job = S["JobDto"];
 type Span = { from: number; to: number };
@@ -63,13 +66,13 @@ function clock(spans: Span[], live: boolean) {
 }
 
 /** Why a job is not on the clock: what it waits for, or that it won't run. */
-function notYet(j: Job, jobs: Job[]): string {
-  if (j.status === "manual") return "waits for someone to start it";
-  if (j.status === "scheduled") return j.scheduled_at ? `starts ${timeUntil(j.scheduled_at)}` : "starts later";
-  if (j.status === "waiting_for_resource") return "waits for another job of its resource group";
-  if (j.status !== "created") return statusLabel(j.status, j.allow_failure);
+function notYet(t: TFunction<"ci">, j: Job, jobs: Job[]): string {
+  if (j.status === "manual") return t("clock.manual");
+  if (j.status === "scheduled") return j.scheduled_at ? t("clock.starts", { when: until(j.scheduled_at) }) : t("clock.starts_later");
+  if (j.status === "waiting_for_resource") return t("clock.resource");
+  if (j.status !== "created") return statusWord(j.status, j.allow_failure);
   const on = jobs.filter((o) => j.needs.includes(o.name) && !o.finished_at);
-  return on.length > 0 ? `after ${on.map((o) => o.name).join(", ")}` : "";
+  return on.length > 0 ? t("after", { name: on.map((o) => o.name).join(", ") }) : "";
 }
 
 /**
@@ -77,6 +80,7 @@ function notYet(j: Job, jobs: Job[]): string {
  * earlier tries; those of `path`, each waiting for the one before, are what made it last.
  */
 export function JobsClock({ web, jobs, path }: { web: string; jobs: Job[]; path: Job[] }) {
+  const { t } = useTranslation("ci");
   const live = jobs.some((j) => j.queued_at && isActive(j.status));
   const now = useNow(live) * 1000;
   const latest = jobs.filter((j) => !j.retried);
@@ -109,7 +113,7 @@ export function JobsClock({ web, jobs, path }: { web: string; jobs: Job[]; path:
             ))}
             {c.cuts.map((k) => (
               <i key={k.at} className="clock-later" style={{ left: pct(k.at + c.cut / 2) }}>
-                {duration(k.secs)} later
+                {t("clock.later", { time: duration(k.secs) })}
               </i>
             ))}
           </span>
@@ -145,20 +149,20 @@ export function JobsClock({ web, jobs, path }: { web: string; jobs: Job[]; path:
               </span>
               <span
                 className="clock-track"
-                title={[tries.length > 1 && `Try ${tries.length}`, `waited ${duration(j.queued_duration) || "0s"} for a runner`, ran && `ran ${duration(j.duration)}`].filter(Boolean).join(", ").replace(/^w/, "W")}
+                title={[tries.length > 1 && t("clock.try", { n: tries.length }), t("clock.waited", { time: duration(j.queued_duration) || "0s" }), ran && t("clock.ran", { time: duration(j.duration) })].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase())}
               >
-                {tries.map((t) => {
-                  const s = spanOf(t, now);
-                  const start = t.started_at ? ms(t.started_at) : s.to;
+                {tries.map((o) => {
+                  const s = spanOf(o, now);
+                  const start = o.started_at ? ms(o.started_at) : s.to;
                   return (
-                    <span key={t.id}>
+                    <span key={o.id}>
                       <i className="wait" style={place({ from: s.from, to: start })} />
-                      {t.started_at && <i className={tone(t)} style={place({ from: start, to: s.to })} />}
+                      {o.started_at && <i className={tone(o)} style={place({ from: start, to: s.to })} />}
                     </span>
                   );
                 })}
               </span>
-              <span className="clock-took">{ran ? <Lasted of={j} /> : isActive(j.status) ? "waiting" : statusLabel(j.status)}</span>
+              <span className="clock-took">{ran ? <Lasted of={j} /> : isActive(j.status) ? t("clock.waiting") : statusWord(j.status)}</span>
             </Link>
           );
         })}
@@ -168,7 +172,7 @@ export function JobsClock({ web, jobs, path }: { web: string; jobs: Job[]; path:
               <StatusIcon status={j.status} allowFailure={j.allow_failure} size={15} />
               <span className="ellipsis">{j.name}</span>
             </span>
-            <span className="clock-track ellipsis">{notYet(j, latest)}</span>
+            <span className="clock-track ellipsis">{notYet(t, j, latest)}</span>
           </Link>
         ))}
       </div>
@@ -178,10 +182,11 @@ export function JobsClock({ web, jobs, path }: { web: string; jobs: Job[]; path:
 
 /** A pipeline's Timeline: how long it took and what made it last, its jobs on one clock, what the tones say. */
 export function PipeTimeline({ web, p, path }: { web: string; p: S["PipelineDetail"]; path: Job[] }) {
+  const { t } = useTranslation("ci");
   const jobs = p.jobs.filter((j) => !j.retried);
   const ran = jobs.filter((j) => j.started_at);
   const longest = path.length > 1 ? path.reduce((a, j) => ((j.duration ?? 0) > (a.duration ?? 0) ? j : a)) : undefined;
-  const waited = path.reduce((t, j) => t + (j.queued_duration ?? 0), 0);
+  const waited = path.reduce((n, j) => n + (j.queued_duration ?? 0), 0);
   // the jobs that run by themselves: the others may never
   const own = jobs.filter((j) => j.status !== "manual" && j.status !== "skipped");
   // it stopped on the way (a job retried, or started by hand): start to end is longer than it ran
@@ -189,47 +194,53 @@ export function PipeTimeline({ web, p, path }: { web: string; p: S["PipelineDeta
   const whole = (Math.max(...done.map((j) => ms(j.finished_at))) - Math.min(...done.map((j) => ms(j.started_at)))) / 1000;
   const stopped = whole >= (p.duration ?? 0) + 1;
   const timed = p.jobs.filter((j) => j.queued_at);
-  const still = timed.length > 0 ? clock(timed.map((j) => spanOf(j, 0)), false).cuts.reduce((t, c) => t + c.secs, 0) : 0;
+  const still = timed.length > 0 ? clock(timed.map((j) => spanOf(j, 0)), false).cuts.reduce((n, c) => n + c.secs, 0) : 0;
   const key = (tone: string, words: string) => (
     <li>
       <i className={`time-key ${tone}`} aria-hidden /> {words}
     </li>
   );
   return (
-    <section className="card pipe-time" aria-label="Timeline">
+    <section className="card pipe-time" aria-label={t("timeline_title")}>
       <p>
         {isActive(p.status) && p.started_at ? (
           // while its jobs wait, its time doesn't go up
-          <>
-            {p.counts_from && "Running for "}
-            <b>
-              <Lasted of={p} />
-            </b>
-            {!p.counts_from && " so far"}, {own.filter((j) => j.finished_at).length} of {own.length} jobs done.
-          </>
+          <Trans
+            t={t}
+            i18nKey={p.counts_from ? "clock.running_for" : "clock.so_far"}
+            count={own.length}
+            values={{ done: own.filter((j) => j.finished_at).length }}
+            components={{
+              time: (
+                <b>
+                  <Lasted of={p} />
+                </b>
+              ),
+            }}
+          />
         ) : path.length === 0 ? (
-          isActive(p.status) ? "No job has started yet." : "No job ran."
+          t(isActive(p.status) ? "clock.not_started" : "clock.none_ran")
         ) : (
           <>
-            <b>{duration(p.duration)}</b> {stopped ? "of work" : "from start to end"}
-            {longest && (
-              <>
-                , <b>{longest.name}</b> the longest with {duration(longest.duration)}
-              </>
-            )}
-            .{waited >= 1 && ` Runners kept it waiting ${duration(waited)}.`}
-            {still > 0 && ` Nothing ran for ${duration(still)}.`}
+            <Trans
+              t={t}
+              i18nKey={longest ? (stopped ? "clock.work_longest" : "clock.whole_longest") : stopped ? "clock.work" : "clock.whole"}
+              values={{ longest: duration(longest?.duration) }}
+              components={{ time: <b>{duration(p.duration)}</b>, job: <b>{longest?.name}</b> }}
+            />
+            {waited >= 1 && ` ${t("clock.kept_waiting", { time: duration(waited) })}`}
+            {still > 0 && ` ${t("clock.nothing_ran", { time: duration(still) })}`}
           </>
         )}
       </p>
       <JobsClock web={web} jobs={p.jobs} path={path} />
       {ran.length > 0 && (
         <ul className="time-said">
-          {path.length > 1 && key("longest", "made it last, each waiting for the one before")}
-          {ran.some((j) => !isActive(j.status) && !path.includes(j)) && key("", path.length > 0 ? "ran beside" : "done")}
-          {ran.some((j) => isActive(j.status)) && key("live", "running")}
-          {timed.some((j) => j.retried) && key("try", "an earlier try")}
-          {timed.some((j) => (j.queued_duration ?? 0) >= 1) && key("wait", "waited for a runner")}
+          {path.length > 1 && key("longest", t("clock.key_longest"))}
+          {ran.some((j) => !isActive(j.status) && !path.includes(j)) && key("", t(path.length > 0 ? "clock.key_beside" : "clock.key_done"))}
+          {ran.some((j) => isActive(j.status)) && key("live", t("clock.key_running"))}
+          {timed.some((j) => j.retried) && key("try", t("clock.key_try"))}
+          {timed.some((j) => (j.queued_duration ?? 0) >= 1) && key("wait", t("clock.key_wait"))}
         </ul>
       )}
     </section>

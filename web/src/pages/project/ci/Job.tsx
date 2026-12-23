@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, queryOptions, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownToLine, ChevronDown, ChevronRight, Download, FileText, Play, RotateCcw, Square, FolderOpen } from "lucide-react";
-import { api, bytes, plural, timeAgo, timeUntil, type S } from "../../../api/client";
+import { api, type S } from "../../../api/client";
+import { ago, inLocale, moment, size, until } from "../../../words";
 import { Q, SPINNER_DELAY, useWaiting } from "../../../components/ui";
 import { useProjectEvents } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
 import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
 import { LogParser, sectionDuration, type LogLine, type Parsed, type Span } from "./log";
-import { Lasted, RETRYABLE, StatusBadge, StatusIcon, duration, isActive } from "./Status";
+import { share, whyFailed } from "./phases";
+import { Lasted, RETRYABLE, StatusBadge, StatusIcon, duration, isActive, statusWord } from "./Status";
 import { TimeStrip, Took, partsOf, stepsOf, type Part } from "./TimeStrip";
 import { PipelineHeader, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
@@ -173,6 +176,7 @@ const NO_LOG: Parsed = { lines: [], sections: new Map() };
 
 /** `times`: how long the parts of the job took, said beside their sections; `to`: the one to go to. */
 function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: boolean; loading: boolean; times: Map<string, Part>; to: { section: string } | null }) {
+  const { t } = useTranslation("ci");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [showTime, setShowTime] = usePref("log.timestamps", false);
   const [follow, setFollow] = useState(true);
@@ -272,12 +276,12 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
     <div className="log">
       <div className="log-bar">
         <label className="check small">
-          <input type="checkbox" checked={showTime} onChange={(e) => setShowTime(e.target.checked)} /> Timestamps
+          <input type="checkbox" checked={showTime} onChange={(e) => setShowTime(e.target.checked)} /> {t("log.timestamps")}
         </label>
         <span className="grow" />
         {live && !follow && (
           <button className="btn small" onClick={() => setFollow(true)}>
-            <ArrowDownToLine size={14} /> Follow
+            <ArrowDownToLine size={14} /> {t("log.follow")}
           </button>
         )}
       </div>
@@ -285,7 +289,7 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
         {visible.length === 0 ? (
           <div className="log-line faint">
             <span className="log-n" />
-            {loading ? "Loading the log…" : live ? "Waiting for the runner…" : "This job has no log."}
+            {t(loading ? "log.loading" : live ? "log.waiting" : "log.none")}
           </div>
         ) : virtual ? (
           <div style={{ height: v.getTotalSize(), position: "relative" }}>
@@ -303,28 +307,29 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
  *  to their digest, actions from git repositories to their commit; when the pipeline was created,
  *  or as the job ran for one a function or an action called by tag. */
 function Functions({ j }: { j: S["JobDetail"] }) {
+  const { t } = useTranslation("ci");
   const nested = j.actions.filter((a) => a.nested).length;
   const actions = j.actions.filter((a) => a.kind === "action").length;
-  const title = actions === 0 ? "Functions" : actions === j.actions.length ? "Actions" : "Actions and functions";
+  const title = t(actions === 0 ? "pins.functions" : actions === j.actions.length ? "pins.actions" : "pins.both");
+  const pinned = t("pins.count", { count: j.actions.length });
   return (
     <details className="artifacts small">
       <summary>
-        {title} · {plural(j.actions.length, "pinned", "pinned")}
-        {nested > 0 ? `, ${nested} as the job ran` : ""}
+        {title} · {nested > 0 ? t("pins.as_ran", { pinned, count: nested }) : pinned}
       </summary>
       <dl className="pins">
         {j.actions.map((a) => {
           // a commit reads best short, a digest after its `sha256:`
           const short = a.digest.startsWith("sha256:") ? a.digest.slice(0, 19) : a.digest.slice(0, 12);
-          const from = a.url ? ` from ${a.url}` : "";
+          const from = (name: string) => (a.url ? t("pins.from", { name, url: a.url }) : name);
           return (
             <div key={`${a.nested}-${a.reference}`}>
-              <dt className="ellipsis mono" title={`${a.reference}${from}`}>
+              <dt className="ellipsis mono" title={from(a.reference)}>
                 {a.reference}
               </dt>
-              <dd className="mono" title={a.nested ? `${a.digest}${from}: called by another one, pinned as the job ran` : `${a.digest}${from}`}>
+              <dd className="mono" title={a.nested ? t("pins.called", { name: from(a.digest) }) : from(a.digest)}>
                 {short}
-                {a.nested && <span className="muted"> · nested</span>}
+                {a.nested && <span className="muted"> · {t("pins.nested")}</span>}
               </dd>
             </div>
           );
@@ -338,17 +343,18 @@ function Functions({ j }: { j: S["JobDetail"] }) {
  *  pipeline's is its Duration): one job after another reads on as a list, a column of several
  *  jobs is set apart by a rule. */
 function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; current: number }) {
+  const { t } = useTranslation("ci");
   const live = p.jobs.filter((j) => !j.retried);
   const columns = p.columns.map((depth) => ({ depth, jobs: live.filter((j) => j.depth === depth) })).filter((c) => c.jobs.length);
   return (
-    <nav className="job-list" aria-label="Jobs">
+    <nav className="job-list" aria-label={t("jobs_title")}>
       {columns.map(({ depth, jobs }, i) => (
         <div key={depth} className={`job-list-column ${i > 0 && (jobs.length > 1 || columns[i - 1].jobs.length > 1) ? "apart" : ""}`}>
           {jobs.map((j) => (
             <Link key={j.id} to={`${ctx.web}/-/jobs/${j.id}`} className={`job-list-item ${j.id === current ? "active" : ""}`} aria-current={j.id === current ? "page" : undefined}>
               <StatusIcon status={j.status} allowFailure={j.allow_failure} size={14} />
               <span className="grow ellipsis">{j.name}</span>
-              <span className="mono faint small">{j.status === "manual" ? "manual" : j.duration != null && <Lasted of={j} />}</span>
+              <span className="mono faint small">{j.status === "manual" ? statusWord("manual") : j.duration != null && <Lasted of={j} />}</span>
             </Link>
           ))}
         </div>
@@ -358,13 +364,14 @@ function JobList({ ctx, p, current }: { ctx: Ctx; p: S["PipelineDetail"]; curren
 }
 
 export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
+  const { t } = useTranslation(["ci", "common"]);
   useJobReady(ctx.p.id, jobId);
   const qc = useQueryClient();
   const confirmRun = useConfirmRun();
   const nav = useNavigate();
   // a job that came after the wait: the last one stays on screen until it arrives
   const q = useQuery({ ...jobQuery(ctx.p.id, jobId), placeholderData: keepPreviousData });
-  usePageTitle(q.data?.id === jobId ? `${q.data.name} · Job #${jobId}` : null);
+  usePageTitle(q.data?.id === jobId ? t("job.page_title", { name: q.data.name, id: jobId }) : null);
   // status changes: through usePipeline's live updates (the "job" queries too)
   const pipeline = usePipeline(ctx, q.data?.pipeline_iid);
   // what its pipeline broke, over the log: the page comes with it
@@ -392,14 +399,15 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
     qc.invalidateQueries({ queryKey: ["pipeline", ctx.p.id] });
   });
   // the job on screen, which is the one left while the next one comes (keepPreviousData)
-  const act = async (j: S["JobDto"], what: "retry" | "play" | "cancel" | "unschedule") => {
+  const send = async (j: S["JobDto"], what: "retry" | "play" | "cancel" | "unschedule") => {
     if (what === "play" && !(await confirmRun(j))) return;
     let retried: number | null = null;
-    const done = what === "retry" ? "Retrying" : what === "play" ? "Started" : what === "unschedule" ? "Unscheduled: it waits for someone to run it" : "Canceling";
+    const done = t(what === "retry" ? "job.retrying" : what === "play" ? "job.started" : what === "unschedule" ? "job.unscheduled" : "job.canceling");
     if (await run(async () => (retried = (await api.post<S["JobDto"]>(`/projects/${ctx.p.id}/jobs/${j.id}/${what}`)).id), done) && what === "retry" && retried != null) {
       nav(`${ctx.web}/-/jobs/${retried}`);
     }
   };
+  const failed = (reason: string, allowed: boolean) => t(allowed ? "job.failed_allowed" : "job.failed", { reason: whyFailed(reason) });
   return (
     <Q q={q} hold={waiting}>
       {(j) => {
@@ -412,66 +420,66 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
             {pipeline.data && <PipelineHeader ctx={ctx} p={pipeline.data} tab="jobs" />}
             <div className="jobs-split">
               {pipeline.data && <JobList ctx={ctx} p={pipeline.data} current={jobId} />}
-              <section ref={pane} className="job-pane" aria-label={`Job ${j.name}`}>
+              <section ref={pane} className="job-pane" aria-label={t("job.label", { name: j.name })}>
                 <div className="job-pane-head">
                   <StatusIcon status={j.status} allowFailure={j.allow_failure} size={18} />
                   <h2 className="grow">{j.name}</h2>
                   {j.can_run && (j.status === "manual" || j.status === "scheduled") && (
-                    <button className="btn primary small" onClick={() => act(j, "play")}>
-                      <Play size={14} /> {j.status === "scheduled" ? "Run now" : "Run"}
+                    <button className="btn primary small" onClick={() => send(j, "play")}>
+                      <Play size={14} /> {t(j.status === "scheduled" ? "run_now" : "job.run")}
                     </button>
                   )}
                   {j.can_run && j.status === "scheduled" && (
-                    <button className="btn small" onClick={() => act(j, "unschedule")}>
-                      Unschedule
+                    <button className="btn small" onClick={() => send(j, "unschedule")}>
+                      {t("job.unschedule")}
                     </button>
                   )}
                   {j.can_run && live && (
-                    <button className="btn small" onClick={() => act(j, "cancel")}>
-                      <Square size={13} /> Cancel
+                    <button className="btn small" onClick={() => send(j, "cancel")}>
+                      <Square size={13} /> {t("common:actions.cancel")}
                     </button>
                   )}
                   {j.can_run && !j.retried && RETRYABLE.includes(j.status) && (
-                    <button className="btn small" onClick={() => act(j, "retry")}>
-                      <RotateCcw size={13} /> Retry
+                    <button className="btn small" onClick={() => send(j, "retry")}>
+                      <RotateCcw size={13} /> {t("retry")}
                     </button>
                   )}
                   {j.artifacts.some((a) => a.file_type === "archive") && (
                     <>
                       <Link className="btn small" to={`${ctx.web}/-/jobs/${j.id}/artifacts`}>
-                        <FolderOpen size={13} /> Browse
+                        <FolderOpen size={13} /> {t("job.browse")}
                       </Link>
                       <a className="btn small" href={`/api/v1/projects/${ctx.p.id}/jobs/${j.id}/artifacts`}>
-                        <Download size={13} /> Artifacts
+                        <Download size={13} /> {t("artifacts_title")}
                       </a>
                     </>
                   )}
                   <a className="btn small" href={`/api/v1/projects/${ctx.p.id}/jobs/${j.id}/raw`} target="_blank" rel="noreferrer">
-                    <FileText size={13} /> Raw
+                    <FileText size={13} /> {t("job.raw")}
                   </a>
                 </div>
                 <dl className="facts-bar">
                   <div>
-                    <dt>Status</dt>
+                    <dt>{t("status_title")}</dt>
                     <dd>
                       <StatusBadge status={j.status} />
                     </dd>
                   </div>
                   {j.runner_description && (
                     <div>
-                      <dt>Runner</dt>
+                      <dt>{t("job.runner")}</dt>
                       <dd>{j.runner_description}</dd>
                     </div>
                   )}
                   {j.image && (
                     <div>
-                      <dt>Image</dt>
+                      <dt>{t("image")}</dt>
                       <dd className="mono">{j.image}</dd>
                     </div>
                   )}
                   {j.duration != null && (
                     <div>
-                      <dt>Duration</dt>
+                      <dt>{t("duration")}</dt>
                       <dd className="timed">
                         <Lasted of={j} />
                       </dd>
@@ -479,7 +487,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   )}
                   {j.queued_duration != null && parts.length === 0 && (
                     <div>
-                      <dt>Queued</dt>
+                      <dt>{t("job.queued")}</dt>
                       {/* until a runner takes it, the wait counts as a job does */}
                       <dd className="timed">
                         <Lasted of={{ status: j.started_at ? "" : j.status, started_at: j.queued_at, duration: j.queued_duration }} />
@@ -488,26 +496,26 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   )}
                   {j.finished_at && (
                     <div>
-                      <dt>Finished</dt>
-                      <dd title={new Date(j.finished_at).toLocaleString()}>{timeAgo(j.finished_at)}</dd>
+                      <dt>{t("job.finished")}</dt>
+                      <dd title={moment(j.finished_at)}>{ago(j.finished_at)}</dd>
                     </div>
                   )}
                   {j.attempt > 1 && (
                     <div>
-                      <dt>Attempt</dt>
+                      <dt>{t("job.attempt")}</dt>
                       <dd>{j.attempt}</dd>
                     </div>
                   )}
                   {j.coverage != null && (
                     <div>
-                      <dt>Coverage</dt>
-                      <dd>{j.coverage.toFixed(2)}%</dd>
+                      <dt>{t("coverage")}</dt>
+                      <dd>{share(j.coverage.toFixed(2))}</dd>
                     </div>
                   )}
                   {j.coverage_report && <CoverageReport r={j.coverage_report} />}
                   {j.environment && (
                     <div>
-                      <dt>{j.environment.action === "stop" ? "Stops" : "Deploys to"}</dt>
+                      <dt>{t(j.environment.action === "stop" ? "job.stops" : "job.deploys_to")}</dt>
                       <dd>
                         <Link to={`${ctx.web}/-/environments${j.environment.id != null ? `/${j.environment.id}` : ""}`}>{j.environment.name}</Link>
                       </dd>
@@ -518,50 +526,44 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                 {j.actions.length > 0 && <Functions j={j} />}
                 {j.retried && j.attempts[0] !== j.id && (
                   <p className="small" style={{ margin: 0 }}>
-                    <Link to={`${ctx.web}/-/jobs/${j.attempts[0]}`}>A newer attempt exists</Link>
+                    <Link to={`${ctx.web}/-/jobs/${j.attempts[0]}`}>{t("job.newer")}</Link>
                   </p>
                 )}
                 {j.failure_reason && j.status === "failed" && (
                   <div className={`alert ${j.allow_failure ? "" : "error"}`}>
-                    {j.allow_failure ? "Failed (allowed to fail)" : "Failed"}: {j.failure_reason.replace(/_/g, " ")}
-                    {j.exit_code != null && ` (exit code ${j.exit_code})`}
+                    {j.exit_code != null ? t("job.exit_code", { failed: failed(j.failure_reason, j.allow_failure), code: j.exit_code }) : failed(j.failure_reason, j.allow_failure)}
                   </div>
                 )}
                 {j.status === "scheduled" && j.scheduled_at && (
-                  <div className="alert">This is a delayed job: it starts {new Date(j.scheduled_at).toLocaleString()} ({timeUntil(j.scheduled_at)}).</div>
+                  <div className="alert">{t("job.delayed", { date: moment(j.scheduled_at), when: until(j.scheduled_at) })}</div>
                 )}
-                {j.status === "waiting_for_resource" && <div className="alert">Waiting for another job of its resource group to finish.</div>}
+                {j.status === "waiting_for_resource" && <div className="alert">{t("job.resource_group")}</div>}
                 {j.status === "pending" && (
                   <div className={j.pending_reason ? "alert warn" : "alert"}>
-                    {j.pending_reason ? (
-                      <>{whyPending(j.pending_reason, j.tags)} </>
-                    ) : (
-                      <>
-                        Waiting for a runner{j.builtin ? <>: Forgust&apos;s own jobs run on the instance&apos;s runners</> : null}.{" "}
-                        {ctx.p.can_admin && <>Make sure one with tags {j.tags.length ? j.tags.map((t) => `"${t}"`).join(", ") : "(none)"} is online in </>}
-                      </>
-                    )}
+                    {j.pending_reason ? <WhyPending reason={j.pending_reason} tags={j.tags} /> : t(j.builtin ? "pending.builtin" : "pending.waiting")}{" "}
                     {/* the runners are in the settings: the way there for those who open them */}
                     {ctx.p.can_admin ? (
-                      <>
-                        {j.pending_reason && "See "}
-                        <Link to={`${ctx.web}/-/settings/ci_cd`}>CI/CD settings</Link>.
-                      </>
+                      <Trans
+                        t={t}
+                        i18nKey={j.pending_reason ? "pending.see" : j.tags.length ? "pending.with_tags" : "pending.any"}
+                        values={{ tags: j.tags.map((tag) => t("pending.tag", { tag })).join(", ") }}
+                        components={{ a: <Link to={`${ctx.web}/-/settings/ci_cd`} /> }}
+                      />
                     ) : (
-                      "A Maintainer of the project sees to its runners."
+                      t("pending.maintainer")
                     )}
                   </div>
                 )}
                 {j.artifacts.length > 0 && (
                   <details className="artifacts small">
                     <summary>
-                      {j.artifacts.length} artifact{j.artifacts.length === 1 ? "" : "s"}
+                      {t("job.artifacts", { count: j.artifacts.length })}
                     </summary>
                     <div className="stack" style={{ gap: 4, marginTop: 6 }}>
                       {j.artifacts.map((a) => (
                         <span key={a.id}>
-                          {a.file_type} · {a.filename} · {bytes(a.size)}
-                          {a.expire_at && <span className="faint"> · kept until {new Date(a.expire_at).toLocaleDateString()}</span>}
+                          {a.file_type} · {a.filename} · {size(a.size)}
+                          {a.expire_at && <span className="faint"> · {t("job.kept_until", { date: inLocale(new Date(a.expire_at), {}) })}</span>}
                         </span>
                       ))}
                     </div>
@@ -579,13 +581,14 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
 
 /** What a job's coverage report held: its files, those the repository lacks, and what went wrong. */
 function CoverageReport({ r }: { r: S["CoverageReportInfo"] }) {
+  const { t } = useTranslation("ci");
+  const files = t("coverage_report.files", { count: r.files });
   return (
     <div>
-      <dt>Coverage report</dt>
+      <dt>{t("coverage_report.title")}</dt>
       <dd>
-        {plural(r.files, "file")}
-        {r.unresolved > 0 && `, ${r.unresolved} not found in the repository`}
-        {r.truncated && <div className="small muted">Read in part: the report or the repository is larger than the limits.</div>}
+        {r.unresolved > 0 ? t("coverage_report.unresolved", { files, count: r.unresolved }) : files}
+        {r.truncated && <div className="small muted">{t("coverage_report.truncated")}</div>}
         {r.error && <div className="small muted">{r.error}</div>}
       </dd>
     </div>
@@ -593,23 +596,21 @@ function CoverageReport({ r }: { r: S["CoverageReportInfo"] }) {
 }
 
 /** Why no runner takes a pending job, in words: the server's reason, with the job's tags. */
-function whyPending(reason: NonNullable<S["JobDetail"]["pending_reason"]>, tags: string[]) {
-  const named = tags.map((t, i) => (
-    <span key={t}>
+function WhyPending({ reason, tags }: { reason: NonNullable<S["JobDetail"]["pending_reason"]>; tags: string[] }) {
+  const { t } = useTranslation("ci");
+  const named = tags.map((tag, i) => (
+    <span key={tag}>
       {i > 0 && ", "}
-      <code>{t}</code>
+      <code>{tag}</code>
     </span>
   ));
   switch (reason) {
     case "no_tags":
-      return <>No runner of this project has the tags {named}.</>;
-    case "untagged_not_taken":
-      return <>No runner of this project takes jobs without tags.</>;
     case "no_host_executor":
-      return <>It has no image: it needs a runner whose jobs run on the machine itself, and none has the tags {named}.</>;
+      return <Trans t={t} i18nKey={`pending.${reason}`} components={{ tags: <>{named}</> }} />;
+    case "untagged_not_taken":
     case "no_image_executor":
-      return <>It has an image, which needs a runner with Docker: those with its tags run their jobs on the machine itself.</>;
     case "offline":
-      return <>The runners that can take it are offline or paused.</>;
+      return t(`pending.${reason}`);
   }
 }

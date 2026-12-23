@@ -1,14 +1,16 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CalendarDays, ChevronDown, ChevronRight, Clock3, ExternalLink, Folder, GitBranch, Layers, Rocket, Server, ShieldCheck, Square, Tag, Timer, CircleCheck, Radio, type LucideIcon } from "lucide-react";
-import { api, refLink, timeAgo, timeUntil, type S } from "../../../api/client";
+import { api, refLink, type S } from "../../../api/client";
+import { ago, moment, until } from "../../../words";
 import { Empty, ListHead, Q, Tabs, StateBadge, type Tone } from "../../../components/ui";
 import { useConfirm } from "../../../shell/dialog";
 import { useToast } from "../../../shell/toast";
 import { useCiLive } from "../../../shell/live";
 import type { Ctx } from "../Project";
-import { StatusIcon, duration, statusLabel } from "./Status";
+import { StatusIcon, duration, statusWord } from "./Status";
 import { DecisionCard, useDeployDecision } from "../decisions";
 import { StateMark, mrLook } from "../../../components/states";
 import { DetailHead } from "../../../components/DetailHead";
@@ -23,17 +25,17 @@ type Deployed = S["DeploymentRow"];
 const TIERS = ["production", "staging", "testing", "development", "other"];
 const tierRank = (t: string) => (TIERS.indexOf(t) + TIERS.length + 1) % (TIERS.length + 1);
 
-const STATE: Record<string, { label: string; tone: Tone; icon: LucideIcon }> = {
-  available: { label: "Available", tone: "ok", icon: CircleCheck },
-  stopping: { label: "Stopping", tone: "neutral", icon: Clock3 },
-  stopped: { label: "Stopped", tone: "neutral", icon: Square },
+const STATE: Record<string, { label: "env.available" | "env.stopping" | "env.stopped"; tone: Tone; icon: LucideIcon }> = {
+  available: { label: "env.available", tone: "ok", icon: CircleCheck },
+  stopping: { label: "env.stopping", tone: "neutral", icon: Clock3 },
+  stopped: { label: "env.stopped", tone: "neutral", icon: Square },
 };
 
 /** Who may deploy to a protected environment, by the role it asks for at least. */
-const DEPLOYERS: Record<string, string> = {
-  developer: "only Developers and above",
-  maintainer: "only Maintainers and Owners",
-  owner: "only Owners",
+const DEPLOYERS: Record<string, "env.only_developer" | "env.only_maintainer" | "env.only_owner"> = {
+  developer: "env.only_developer",
+  maintainer: "env.only_maintainer",
+  owner: "env.only_owner",
 };
 
 /** A link to an environment's site, when it is a web address. */
@@ -47,22 +49,21 @@ const folderOf = (name: string) => {
 
 /** Stopping an environment, asked first in the app's dialog, with what it does. */
 function useStop(ctx: Ctx) {
+  const { t } = useTranslation("ci");
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   return async (e: Env) => {
     const ok = await confirm({
-      title: `Stop ${e.name}?`,
-      body: e.stop_build_id
-        ? "Its stop job runs, as you: the environment is stopped once it is done. Its deployments stay in its history."
-        : "It has no stop job: it is marked stopped at once. Its deployments stay in its history.",
-      action: "Stop environment",
+      title: t("env.stop_title", { name: e.name }),
+      body: t(e.stop_build_id ? "env.stop_job_body" : "env.stop_body"),
+      action: t("env.stop_action"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.post(`/projects/${ctx.p.id}/environments/${e.id}/stop`);
-      toast.ok(e.stop_build_id ? `Stopping ${e.name}` : `${e.name} stopped`);
+      toast.ok(t(e.stop_build_id ? "env.stopping_name" : "env.stopped_name", { name: e.name }));
       qc.invalidateQueries({ queryKey: ["environments", ctx.p.id] });
       qc.invalidateQueries({ queryKey: ["environment", ctx.p.id, e.id] });
     } catch (err) {
@@ -73,6 +74,7 @@ function useStop(ctx: Ctx) {
 
 /** Environments: where jobs deploy, what runs in each, stopping them. */
 export function Environments({ ctx, stopped }: { ctx: Ctx; stopped: boolean }) {
+  const { t } = useTranslation("ci");
   useCiLive(ctx.p.id);
   const stop = useStop(ctx);
   const q = useQuery({
@@ -81,11 +83,11 @@ export function Environments({ ctx, stopped }: { ctx: Ctx; stopped: boolean }) {
   });
   return (
     <div className="stack list-page">
-      <ListHead title="Environments" sub="Where jobs deploy: what runs in each, and since when." />
+      <ListHead title={t("env.title")} sub={t("env.sub")} />
       <Tabs
         items={[
-          { to: `${ctx.web}/-/environments`, label: "Available", end: true },
-          { to: `${ctx.web}/-/environments/stopped`, label: "Stopped" },
+          { to: `${ctx.web}/-/environments`, label: t("env.tab_available"), end: true },
+          { to: `${ctx.web}/-/environments/stopped`, label: t("env.tab_stopped") },
         ]}
       />
       <Q q={q}>
@@ -94,7 +96,7 @@ export function Environments({ ctx, stopped }: { ctx: Ctx; stopped: boolean }) {
             return (
               <Empty>
                 <Server size={28} />
-                <p>{stopped ? "No stopped environments." : "No environments yet. A job with environment: creates one when it runs."}</p>
+                <p>{t(stopped ? "env.none_stopped" : "env.none")}</p>
               </Empty>
             );
           // the ones of their own first, by tier; then each folder (review/…) as a group
@@ -122,6 +124,7 @@ export function Environments({ ctx, stopped }: { ctx: Ctx; stopped: boolean }) {
 
 /** A folder of environments (review apps): open when it holds a few. */
 function EnvFolder({ ctx, name, envs, onStop }: { ctx: Ctx; name: string; envs: S["EnvironmentRow"][]; onStop: (e: Env) => void }) {
+  const { t } = useTranslation("ci");
   const [open, setOpen] = useState(envs.length <= 3);
   const newest = envs.map((e) => e.last_deployment?.created_at ?? "").sort().at(-1);
   const sorted = [...envs].sort((a, b) => (b.last_deployment?.created_at ?? "").localeCompare(a.last_deployment?.created_at ?? ""));
@@ -133,7 +136,7 @@ function EnvFolder({ ctx, name, envs, onStop }: { ctx: Ctx; name: string; envs: 
         <span className="row-title">{name}</span>
         <span className="section-count">{envs.length}</span>
         <span className="grow" />
-        {newest && <span className="row-time kept">last deployed {timeAgo(newest)}</span>}
+        {newest && <span className="row-time kept">{t("env.last_deployed", { when: ago(newest) })}</span>}
       </button>
       {open &&
         sorted.map((e) => (
@@ -144,10 +147,11 @@ function EnvFolder({ ctx, name, envs, onStop }: { ctx: Ctx; name: string; envs: 
 }
 
 function EnvRow({ ctx, e, short, onStop }: { ctx: Ctx; e: S["EnvironmentRow"]; short?: string; onStop: (e: Env) => void }) {
+  const { t } = useTranslation("ci");
   const d = e.last_deployment;
   const site = siteOf(e);
   return (
-    <section className={`item env-row${short ? " in-folder" : ""}`} aria-label={`Environment ${e.name}`}>
+    <section className={`item env-row${short ? " in-folder" : ""}`} aria-label={t("env.label", { name: e.name })}>
       <span className={`row-icon ${d ? `st-${d.status}` : "faint"}`}>{d ? <StatusIcon status={d.status} size={16} /> : <Server size={16} />}</span>
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="row-title">
@@ -155,10 +159,10 @@ function EnvRow({ ctx, e, short, onStop }: { ctx: Ctx; e: S["EnvironmentRow"]; s
             {short ?? e.name}
           </Link>
           {/* production's tier is production: said once */}
-          {e.tier !== (short ?? e.name) && <span className="pill">{e.tier}</span>}
+          {e.tier !== (short ?? e.name) && <span className="pill">{t(`tier.${e.tier as "other"}`, { defaultValue: e.tier })}</span>}
           {e.state !== "available" && (
             <StateBadge tone="neutral" icon={STATE[e.state]?.icon ?? Square}>
-              {STATE[e.state]?.label ?? e.state}
+              {STATE[e.state] ? t(STATE[e.state].label) : e.state}
             </StateBadge>
           )}
         </div>
@@ -166,29 +170,29 @@ function EnvRow({ ctx, e, short, onStop }: { ctx: Ctx; e: S["EnvironmentRow"]; s
           {d ? (
             <>
               <span>
-                #{d.iid} {statusLabel(d.status).toLowerCase()}
+                #{d.iid} {statusWord(d.status).toLowerCase()}
               </span>
               <span>
                 {d.ref} @{d.sha.slice(0, 8)}
               </span>
-              {d.username && <span>by {d.username}</span>}
+              {d.username && <span>{t("by", { name: d.username })}</span>}
               {/* when it went live, as its page and the Overview say */}
-              <span title={new Date(d.finished_at ?? d.created_at).toLocaleString()}>{timeAgo(d.finished_at ?? d.created_at)}</span>
+              <span title={moment(d.finished_at ?? d.created_at)}>{ago(d.finished_at ?? d.created_at)}</span>
             </>
           ) : (
-            <span>never deployed</span>
+            <span>{t("env.never")}</span>
           )}
-          {e.auto_stop_at && e.state === "available" && <span>stops {timeUntil(e.auto_stop_at)}</span>}
+          {e.auto_stop_at && e.state === "available" && <span>{t("env.stops", { when: until(e.auto_stop_at) })}</span>}
         </div>
       </div>
       {site && (
         <a className="btn small" href={site} target="_blank" rel="noreferrer noopener">
-          <ExternalLink size={13} /> Open
+          <ExternalLink size={13} /> {t("env.open")}
         </a>
       )}
       {e.state === "available" && e.can_stop && (
         <button className="btn small" onClick={() => onStop(e)}>
-          Stop
+          {t("env.stop")}
         </button>
       )}
     </section>
@@ -197,13 +201,15 @@ function EnvRow({ ctx, e, short, onStop }: { ctx: Ctx; e: S["EnvironmentRow"]; s
 
 /** An environment's page: what runs there, its deployments, and what to do about it. */
 export function EnvironmentPage({ ctx, id }: { ctx: Ctx; id: number }) {
+  const { t } = useTranslation("ci");
   useCiLive(ctx.p.id);
   const q = useQuery({ queryKey: ["environment", ctx.p.id, id], queryFn: () => api.get<S["EnvironmentDetail"]>(`/projects/${ctx.p.id}/environments/${id}`) });
-  usePageTitle(q.data && `${q.data.name} · Environment`);
+  usePageTitle(q.data && t("env.page_title", { name: q.data.name }));
   return <Q q={q}>{(e) => <EnvironmentView ctx={ctx} e={e} />}</Q>;
 }
 
 function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
+  const { t } = useTranslation("ci");
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -213,18 +219,19 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
   const live = e.state === "available" ? e.deployments.find((d) => d.status === "success") : undefined;
   const last = e.deployments[0];
   const site = siteOf(e);
-  const state = STATE[e.state] ?? { label: e.state, tone: "neutral", icon: Square };
+  const state = STATE[e.state] ?? { tone: "neutral", icon: Square };
+  const tier = t(`tier.${e.tier as "other"}`, { defaultValue: e.tier });
   const remove = async () => {
     const ok = await confirm({
-      title: `Delete the environment ${e.name}?`,
-      body: "Its deployment history goes with it. A job with this environment makes it again.",
-      action: "Delete environment",
+      title: t("env.delete_title", { name: e.name }),
+      body: t("env.delete_body"),
+      action: t("env.delete_action"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.del(`/projects/${ctx.p.id}/environments/${e.id}`);
-      toast.ok(`${e.name} deleted`);
+      toast.ok(t("env.deleted", { name: e.name }));
       qc.invalidateQueries({ queryKey: ["environments", ctx.p.id] });
       nav(`${ctx.web}/-/environments/stopped`);
     } catch (err) {
@@ -237,15 +244,15 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
         state={
           <>
             <StateBadge tone={state.tone} icon={state.icon} className="mr-state">
-              {state.label}
+              {STATE[e.state] ? t(STATE[e.state].label) : e.state}
             </StateBadge>
             {e.tier !== e.name && (
               <>
-                <span>{e.tier}</span>
+                <span>{tier}</span>
                 <span aria-hidden="true">·</span>
               </>
             )}
-            <span>created {timeAgo(e.created_at)}</span>
+            <span>{t("created", { when: ago(e.created_at) })}</span>
           </>
         }
         title={e.name}
@@ -253,27 +260,27 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
           <>
             {e.state === "available" && e.can_stop && (
               <button className="btn" onClick={() => stop(e)}>
-                <Square size={13} /> Stop
+                <Square size={13} /> {t("env.stop")}
               </button>
             )}
             {site && (
               <a className="btn" href={site} target="_blank" rel="noreferrer noopener">
-                <ExternalLink size={14} /> Open
+                <ExternalLink size={14} /> {t("env.open")}
               </a>
             )}
           </>
         }
         // deleting history is a maintainer's, as the API has it
-        remove={e.state === "stopped" && ctx.p.can_admin && { label: `Delete environment ${e.name}`, title: "Delete this environment", onClick: remove }}
+        remove={e.state === "stopped" && ctx.p.can_admin && { label: t("env.delete_label", { name: e.name }), title: t("env.delete_this"), onClick: remove }}
       />
       {last && e.state === "available" && <DeployDecision ctx={ctx} e={e} d={last} />}
       <div className="repo-layout env-layout">
-        <section className="repo-main stack" style={{ gap: 8 }} aria-label="Deployments">
+        <section className="repo-main stack" style={{ gap: 8 }} aria-label={t("env.deployments")}>
           <h2 className="section-title">
-            Deployments<span className="section-count"> {e.deployments.length}</span>
+            {t("env.deployments")}<span className="section-count"> {e.deployments.length}</span>
           </h2>
           {e.deployments.length === 0 ? (
-            <Empty>Nothing deployed here yet.</Empty>
+            <Empty>{t("env.nothing")}</Empty>
           ) : (
             <div className="list rows">
               {e.deployments.map((d) => (
@@ -282,10 +289,10 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
             </div>
           )}
         </section>
-        <aside className="repo-about" aria-label={`About ${e.name}`}>
+        <aside className="repo-about" aria-label={t("env.about_name", { name: e.name })}>
           {live && (
-            <section className="side-card ci-card" aria-label="Deployed now">
-              <h2>Deployed now</h2>
+            <section className="side-card ci-card" aria-label={t("env.now")}>
+              <h2>{t("env.now")}</h2>
               <p className="row wrap" style={{ gap: 6 }}>
                 <span>#{live.iid}</span>
                 <Link className="ref-chip" to={refLink(ctx.web, "tree", live.ref)}>
@@ -296,24 +303,24 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
                   {live.sha.slice(0, 8)}
                 </Link>
                 <span>
-                  {live.username && <>by {live.username} · </>}
-                  {timeAgo(live.finished_at ?? live.created_at)}
+                  {live.username && `${t("by", { name: live.username })} · `}
+                  {ago(live.finished_at ?? live.created_at)}
                 </span>
               </p>
               {(live.pipeline_iid != null || live.merge_request) && (
                 <p className="row wrap small" style={{ gap: 8, margin: 0 }}>
-                  From <DeploymentOrigin ctx={ctx} d={live} />
+                  <Trans t={t} i18nKey="env.from" components={{ origin: <DeploymentOrigin ctx={ctx} d={live} /> }} />
                 </p>
               )}
               {live.build_id && (
                 <Link className="ci-link" to={`${ctx.web}/-/jobs/${live.build_id}`}>
-                  Its deployment job <ArrowRight size={14} />
+                  {t("env.its_job")} <ArrowRight size={14} />
                 </Link>
               )}
             </section>
           )}
           <section className="side-card">
-            <h2>About</h2>
+            <h2>{t("env.about")}</h2>
             <ul>
               {site && (
                 <li>
@@ -325,35 +332,35 @@ function EnvironmentView({ ctx, e }: { ctx: Ctx; e: S["EnvironmentDetail"] }) {
               )}
               <li>
                 <Layers size={15} />
-                <span>Tier: {e.tier}</span>
+                <span>{t("env.tier", { tier })}</span>
               </li>
               {e.protected && (
                 <li>
                   <ShieldCheck size={15} />
-                  <span>Protected: {DEPLOYERS[e.deploy_role ?? ""] ?? "only some roles"} deploy or stop it</span>
+                  <span>{t(DEPLOYERS[e.deploy_role ?? ""] ?? "env.only_some")}</span>
                 </li>
               )}
               <li>
                 <Rocket size={15} />
                 <span>
-                  {e.deployments.length} deployment{e.deployments.length === 1 ? "" : "s"}
+                  {t("env.count", { count: e.deployments.length })}
                 </span>
               </li>
               {e.auto_stop_at && e.state === "available" && (
                 <li>
                   <Timer size={15} />
-                  <span title={new Date(e.auto_stop_at).toLocaleString()}>Stops by itself {timeUntil(e.auto_stop_at)}</span>
+                  <span title={moment(e.auto_stop_at)}>{t("env.stops_itself", { when: until(e.auto_stop_at) })}</span>
                 </li>
               )}
               {e.stop_build_id && (
                 <li>
                   <Square size={15} />
-                  <Link to={`${ctx.web}/-/jobs/${e.stop_build_id}`}>Its stop job</Link>
+                  <Link to={`${ctx.web}/-/jobs/${e.stop_build_id}`}>{t("env.stop_job")}</Link>
                 </li>
               )}
               <li>
                 <CalendarDays size={15} />
-                <span>Created {timeAgo(e.created_at)}</span>
+                <span>{t("env.created", { when: ago(e.created_at) })}</span>
               </li>
             </ul>
           </section>
@@ -372,9 +379,10 @@ function DeployDecision({ ctx, e, d }: { ctx: Ctx; e: S["EnvironmentDetail"]; d:
 /** One deployment: where from, by whom, how it went; the live one is marked. */
 /** The pipeline and merge request a deployment came from, as links. */
 function DeploymentOrigin({ ctx, d }: { ctx: Ctx; d: Deployed }) {
+  const { t } = useTranslation("ci");
   return (
     <>
-      {d.pipeline_iid != null && <Link to={`${ctx.web}/-/pipelines/${d.pipeline_iid}`}>pipeline #{d.pipeline_iid}</Link>}
+      {d.pipeline_iid != null && <Link to={`${ctx.web}/-/pipelines/${d.pipeline_iid}`}>{t("pipeline_ref", { iid: d.pipeline_iid })}</Link>}
       {d.merge_request && (
         <Link to={`${ctx.web}/-/merge_requests/${d.merge_request.iid}`} title={d.merge_request.title}>
           <StateMark look={mrLook(d.merge_request.state)} size={12} /> !{d.merge_request.iid}
@@ -385,6 +393,7 @@ function DeploymentOrigin({ ctx, d }: { ctx: Ctx; d: Deployed }) {
 }
 
 function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployed; live: boolean }) {
+  const { t } = useTranslation("ci");
   // how long its job ran: the wait for someone to start it apart
   const took = d.job_duration ?? null;
   // when it went live (or stopped trying), as the card beside says
@@ -403,30 +412,30 @@ function DeploymentRow({ ctx, d, live }: { ctx: Ctx; d: Deployed; live: boolean 
           </Link>
           {live && (
             <StateBadge tone="ok" icon={Radio}>
-              Live
+              {t("env.live")}
             </StateBadge>
           )}
         </div>
         <div className="row-meta">
-          <span>{statusLabel(d.status).toLowerCase()}</span>
+          <span>{statusWord(d.status).toLowerCase()}</span>
           <Link className="sha" to={`${ctx.web}/-/commit/${d.sha}`}>
             {d.sha.slice(0, 8)}
           </Link>
           <DeploymentOrigin ctx={ctx} d={d} />
-          {d.username && <span>by {d.username}</span>}
-          <span className="row-when" title={new Date(at).toLocaleString()}>
-            {timeAgo(at)}
+          {d.username && <span>{t("by", { name: d.username })}</span>}
+          <span className="row-when" title={moment(at)}>
+            {ago(at)}
           </span>
-          {took != null && took > 0 && <span>took {duration(took)}</span>}
+          {took != null && took > 0 && <span>{t("env.took", { time: duration(took) })}</span>}
         </div>
       </div>
       {d.build_id && (
         <Link className="btn small" to={`${ctx.web}/-/jobs/${d.build_id}`}>
-          Job
+          {t("env.job")}
         </Link>
       )}
-      <span className="row-time" title={new Date(at).toLocaleString()}>
-        {timeAgo(at)}
+      <span className="row-time" title={moment(at)}>
+        {ago(at)}
       </span>
     </div>
   );

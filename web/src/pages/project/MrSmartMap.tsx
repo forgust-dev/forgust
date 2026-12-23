@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { ChevronDown, CircleAlert, CirclePlus, PencilLine, X } from "lucide-react";
-import { nameOf, plural, type S } from "../../api/client";
+import { nameOf, type S } from "../../api/client";
 import { StateMark, mrLook } from "../../components/states";
 import { BlockName, ChipName, kindBefore } from "./blockMark";
 import { andList, andSome } from "./mapWords";
@@ -16,15 +17,15 @@ import type { Ctx } from "./Project";
 
 type Block = S["MapBlock"];
 
-/** Each part of the sentence, and the edge of its blocks' chips; `alone`, when it names none. */
-const SAYS: Record<Said["kind"], { verb: string; chip: string; alone?: string }> = {
-  changes: { verb: "Changes", chip: "" },
-  adds: { verb: "Adds", chip: " new" },
-  removes: { verb: "Removes", chip: " gone" },
-  break: { verb: "May break", chip: " risk" },
-  data: { verb: "Deletes data in", chip: " risk", alone: "Deletes data" },
-  map: { verb: "Breaks the Smart View", chip: "" },
-};
+/** Each part of the sentence (a key of the catalog), and the edge of its blocks' chips. */
+const SAYS = {
+  changes: { verb: "says.changes", chip: "" },
+  adds: { verb: "says.adds", chip: " new" },
+  removes: { verb: "says.removes", chip: " gone" },
+  break: { verb: "says.break", chip: " risk" },
+  data: { verb: "says.data", chip: " risk" },
+  map: { verb: "fact.map", chip: "" },
+} as const satisfies Record<Said["kind"], { verb: string; chip: string }>;
 /** This many blocks of a kind are named; past one more, the others on asking. */
 const NAMED = 4;
 
@@ -42,8 +43,9 @@ type SaysProps = {
 
 /** What a merge request does to the map, in a sentence whose blocks are chosen by a click. */
 export function MrSays({ m, to, said, has, chosen, select, close }: SaysProps) {
+  const { t } = useTranslation("mergeRequests");
   return (
-    <section className="smart-says" aria-label={`What !${m.iid} does`}>
+    <section className="smart-says" aria-label={t("says.label", { iid: m.iid })}>
       <Link className="smart-says-mr" to={to} title={m.title}>
         <StateMark look={mrLook(m.state, m.draft)} size={17} />
         <span className="smart-says-iid">!{m.iid}</span>
@@ -52,8 +54,8 @@ export function MrSays({ m, to, said, has, chosen, select, close }: SaysProps) {
       {said.map((x) => (
         <Says key={x.kind} x={x} has={has} chosen={chosen} select={select} />
       ))}
-      {!said.length && <span className="muted">Changes no block</span>}
-      <button type="button" className="icon-btn" aria-label="Show the whole map" title="Show the whole map" onClick={close}>
+      {!said.length && <span className="muted">{t("says.nothing")}</span>}
+      <button type="button" className="icon-btn" aria-label={t("says.whole_map")} title={t("says.whole_map")} onClick={close}>
         <X size={16} />
       </button>
     </section>
@@ -61,15 +63,16 @@ export function MrSays({ m, to, said, has, chosen, select, close }: SaysProps) {
 }
 
 function Says({ x, has, chosen, select }: { x: Said } & Pick<SaysProps, "has" | "chosen" | "select">) {
+  const { t } = useTranslation("mergeRequests");
   const [all, setAll] = useState(false);
-  const { verb, chip, alone = verb } = SAYS[x.kind];
+  const { verb, chip } = SAYS[x.kind];
   const { tone, icon: Icon } = FACT[x.kind];
   const shown = cut(x.blocks, all, NAMED);
   return (
     <span className="smart-says-set">
       <span className={`smart-says-verb ${tone}`}>
         {Icon && <Icon size={17} aria-hidden />}
-        {x.blocks.length ? verb : alone}
+        {t(x.kind === "data" && !x.blocks.length ? "fact.data" : verb)}
       </span>
       {shown.map((b) =>
         has(b.id) ? (
@@ -84,7 +87,7 @@ function Says({ x, has, chosen, select }: { x: Said } & Pick<SaysProps, "has" | 
       )}
       {x.blocks.length > shown.length && (
         <button type="button" className="smart-says-more" onClick={() => setAll(true)}>
-          and {x.blocks.length - shown.length} more
+          {t("and_more", { count: x.blocks.length - shown.length })}
           <ChevronDown size={14} aria-hidden />
         </button>
       )}
@@ -96,6 +99,7 @@ function Says({ x, has, chosen, select }: { x: Said } & Pick<SaysProps, "has" | 
  *  it; or, of a block it does not change, what it takes from it and who to ask. Nothing when it has
  *  nothing to do with it. */
 export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmart; b: Block }) {
+  const { t } = useTranslation("mergeRequests");
   const askToReview = useAskToReview(ctx, m);
   const to = smartTo(ctx, m);
   const x = toBlock(s, b.id);
@@ -103,15 +107,15 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
   // a file of its own, or one that says what it is or needs
   const own = x.files > 0 || isNew || x.parts.length > 0 || (!!x.alone && !x.alone.state);
   if (!own && !x.reached.length) return null;
-  const risk = x.reached.some(({ t }) => mayBreak(t));
-  const ok = x.reached.find(({ t }) => t.ok)?.t.ok;
-  const iid = `!${m.iid}`;
+  const risk = x.reached.some(({ t: hit }) => mayBreak(hit));
+  const ok = x.reached.find(({ t: hit }) => hit.ok)?.t.ok;
+  const mr = `!${m.iid}`;
   // what its card on the map says: the strongest first
   const { title, tone, icon: Icon } = risk
-    ? { title: `${iid} may break it`, tone: "warn", icon: CircleAlert }
+    ? { title: t("does.break", { mr }), tone: "warn", icon: CircleAlert }
     : isNew
-      ? { title: `Added by ${iid}`, tone: "ok", icon: CirclePlus }
-      : { title: own ? `Changed by ${iid}` : `What ${iid} changes for it`, tone: "", icon: PencilLine };
+      ? { title: t("does.added", { mr }), tone: "ok", icon: CirclePlus }
+      : { title: own ? t("does.changed", { mr }) : t("does.for_it", { mr }), tone: "", icon: PencilLine };
   const name = (y: Block) => <BlockName key={y.id} b={y} to={to(y.id)} />;
   const who = risk && m.can_edit ? askable(s, b) : [];
   const waited = risk ? waitedFor(s, b) : [];
@@ -124,7 +128,7 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
         </h3>
         {x.files > 0 && (
           <Link className="small" to={`${ctx.web}/-/merge_requests/${m.iid}/diffs`}>
-            {plural(x.files, "file")}
+            {t("files", { count: x.files })}
           </Link>
         )}
       </div>
@@ -140,35 +144,37 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
           ),
       )}
       <Hits hits={x.hits} name={name} />
-      {x.reached.map(({ t, from }) =>
-        t.reads ? (
+      {x.reached.map(({ t: hit, from }) =>
+        hit.reads ? (
           from.map((y) =>
             y.parts.map(
               (p) =>
                 p.contract &&
-                t.reads!.paths.includes(p.path) && (
+                hit.reads!.paths.includes(p.path) && (
                   <div key={p.key}>
                     <p>
-                      It uses <code>{nameOf(p.path)}</code>
-                      {y.block && <> of {name(y.block)}</>}
-                      {p.contract.how === "removed" ? `, which ${iid} removes.` : t.reads!.risk ? `. ${iid} removes from it:` : `, which ${iid} changes.`}
+                      <Trans
+                        t={t}
+                        i18nKey={`does.uses_${p.contract.how === "removed" ? "removed" : hit.reads!.risk ? "loses" : "changed"}${y.block ? "_of" : ""}`}
+                        values={{ file: nameOf(p.path), mr }}
+                        components={{ code: <code />, block: <>{y.block && name(y.block)}</> }}
+                      />
                     </p>
                     {/* what it may miss, not what comes */}
-                    {p.contract.how !== "removed" && t.reads!.risk && <Lines lines={contractLines({ ...p.contract, added: [], more_added: 0 })} />}
+                    {p.contract.how !== "removed" && hit.reads!.risk && <Lines lines={contractLines({ ...p.contract, added: [], more_added: 0 })} />}
                   </div>
                 ),
             ),
           )
         ) : (
-          <p key={t.key}>
-            {t.tone === "gone" ? "No longer" : "Now"} used by {andList(from.flatMap((y) => (y.block ? [name(y.block)] : [])))}
+          <p key={hit.key}>
+            <Trans t={t} i18nKey={hit.tone === "gone" ? "does.no_longer_by" : "does.now_by"} components={{ blocks: <>{andList(from.flatMap((y) => (y.block ? [name(y.block)] : [])))}</> }} />
           </p>
         ),
       )}
       {x.along.map(({ part, of }) => (
         <p key={part.key} className="muted">
-          Uses <code>{nameOf(part.path)}</code>
-          {of.length > 0 && <> of {andList(of.map(name))}</>}, also changed here
+          <Trans t={t} i18nKey={of.length > 0 ? "does.along_of" : "does.along"} values={{ file: nameOf(part.path) }} components={{ code: <code />, blocks: <>{andList(of.map(name))}</> }} />
         </p>
       ))}
       {ok && <Approved by={ok} />}
@@ -179,30 +185,31 @@ export function MrDoes({ ctx, m, s, b }: { ctx: Ctx; m: S["MrDetail"]; s: MrSmar
 
 /** Who a change to a block reaches: what it may break, the data that goes, what it needs now. */
 function Hits({ hits, name }: { hits: Target[]; name: (b: Block) => ReactNode }) {
-  const blocks = (of: Target[]) => andSome(of.map((t) => name(t.block!)), 3);
+  const { t } = useTranslation("mergeRequests");
+  const blocks = (of: Target[]) => andSome(of.map((x) => name(x.block!)), 3);
   const risky = hits.filter(mayBreak);
-  const fine = hits.filter((t) => t.reads && !mayBreak(t));
+  const fine = hits.filter((x) => x.reads && !mayBreak(x));
   return (
     <>
-      {risky.length > 0 && <Note care>May break {blocks(risky)}</Note>}
-      {fine.length > 0 && <Note>Used by {blocks(fine)}</Note>}
+      {risky.length > 0 && <Note care><Trans t={t} i18nKey="does.may_break" components={{ blocks: <>{blocks(risky)}</> }} /></Note>}
+      {fine.length > 0 && <Note><Trans t={t} i18nKey="does.used_by" components={{ blocks: <>{blocks(fine)}</> }} /></Note>}
       {hits.map(
-        (t) =>
-          t.data &&
-          (t.ok ? (
-            <Approved key={t.key} by={t.ok} />
+        (x) =>
+          x.data &&
+          (x.ok ? (
+            <Approved key={x.key} by={x.ok} />
           ) : (
-            <Note key={t.key} care>
-              Deletes data: a revert does not bring it back
+            <Note key={x.key} care>
+              {t("does.data")}
             </Note>
           )),
       )}
       {hits.map(
-        (t) =>
-          !t.reads &&
-          t.block && (
-            <p key={t.key}>
-              {t.verb[0].toUpperCase() + t.verb.slice(1)} {name(t.block)}
+        (x) =>
+          !x.reads &&
+          x.block && (
+            <p key={x.key}>
+              {x.verb[0].toUpperCase() + x.verb.slice(1)} {name(x.block)}
             </p>
           ),
       )}
@@ -212,7 +219,8 @@ function Hits({ hits, name }: { hits: Target[]; name: (b: Block) => ReactNode })
 
 /** A block renamed, or of another kind or role. */
 function Became({ a }: { a: Alone }) {
-  if (a.renamed) return <p>It was called {a.renamed}</p>;
+  const { t } = useTranslation("mergeRequests");
+  if (a.renamed) return <p>{t("does.was_called", { name: a.renamed })}</p>;
   const was = a.before && kindBefore(a.before);
-  return was ? <p>It was: {was}</p> : null;
+  return was ? <p>{t("does.was", { was })}</p> : null;
 }

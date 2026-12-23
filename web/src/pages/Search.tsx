@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { FolderGit2 } from "lucide-react";
-import { api, qs, timeAgo, type S } from "../api/client";
+import { api, qs, type S } from "../api/client";
+import { ago } from "../words";
 import { Empty, FilterTabs, ListHead, Q, SearchField, Pager, Spinner, useDebounced } from "../components/ui";
 import { Segmented } from "../components/controls";
 import { CodeSearch } from "./SearchCode";
@@ -11,9 +13,6 @@ import { StateMark, issueLook, mrLook } from "../components/states";
 type Scope = "projects" | "issues" | "merge_requests" | "code";
 const SCOPES: readonly Scope[] = ["issues", "merge_requests", "projects", "code"];
 const PER_PAGE = 20;
-
-/** A state as the state tabs name it. */
-const STATE: Record<string, string> = { opened: "open", closed: "closed", merged: "merged" };
 
 /** `text` with what was searched for marked, as the code results mark theirs (the
  *  search ignores case). */
@@ -26,6 +25,7 @@ function Marked({ text, term }: { text: string; term: string }) {
 
 /** Projects, issues and merge requests across the instance, by title; code by its text. */
 export function SearchPage() {
+  const { t } = useTranslation(["search", "nav"]);
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   // the tab picked; none: the first that finds something, as the server picks it
@@ -73,31 +73,31 @@ export function SearchPage() {
   // other tab lights up on the way)
   const scope: Scope = picked ?? SCOPES.find((s) => s === r.data?.scope) ?? "issues";
   const items = scope === "projects" ? (r.data?.projects.length ?? 0) : scope === "issues" ? (r.data?.issues.length ?? 0) : (r.data?.merge_requests.length ?? 0);
+  // the list's sentences: one a tab, or one for each of its states
+  const listed = scope === "projects" ? "projects" : scope === "merge_requests" ? (`merge_requests.${state === "opened" || state === "merged" || state === "closed" ? state : "all"}` as const) : (`issues.${state === "opened" || state === "closed" ? state : "all"}` as const);
   // what the list holds, in words, and so where the search looks
-  const noun = scope === "projects" ? "projects" : scope === "issues" ? "issues" : "merge requests";
-  const which = scope !== "projects" && state !== "all" ? `${STATE[state] ?? state} ${noun}` : noun;
-  const about = `${which[0].toUpperCase()}${which.slice(1)} with “${q}” in ${scope === "projects" ? "their name or path" : "their title"}`;
+  const about = t(`page.about.${listed}`, { term: q });
   return (
     <div className="page">
       <div className="stack list-page">
-        <ListHead title="Search" />
+        <ListHead title={t("page.title")} />
         <div className="search-page-field">
-          <SearchField value={term} onChange={setTerm} placeholder="Search…" autoFocus={!q} />
+          <SearchField value={term} onChange={setTerm} placeholder={t("page.field")} autoFocus={!q} />
         </div>
         {!q ? (
-          <Empty>Search the titles of the issues, merge requests and projects you can see, and the code of their default branches.</Empty>
+          <Empty>{t("page.empty")}</Empty>
         ) : (
           <>
             <div className="list-toolbar">
               <FilterTabs
-                label="What"
+                label={t("page.what")}
                 value={scope}
                 onChange={(v) => set("scope", v)}
                 options={[
-                  { value: "issues", label: "Issues", count: r.data?.counts.issues },
-                  { value: "merge_requests", label: "Merge requests", count: r.data?.counts.merge_requests },
-                  { value: "projects", label: "Projects", count: r.data?.counts.projects },
-                  { value: "code", label: "Code" },
+                  { value: "issues", label: t("nav:menu.issues"), count: r.data?.counts.issues },
+                  { value: "merge_requests", label: t("nav:menu.merge_requests"), count: r.data?.counts.merge_requests },
+                  { value: "projects", label: t("nav:menu.projects"), count: r.data?.counts.projects },
+                  { value: "code", label: t("nav:menu.code") },
                 ]}
               />
             </div>
@@ -112,14 +112,14 @@ export function SearchPage() {
                   </span>
                   {scope !== "projects" && (
                     <Segmented
-                      label="State"
+                      label={t("page.state")}
                       value={state}
                       onChange={(v) => set("state", v === "all" ? "" : v)}
                       options={[
-                        { value: "all", label: "All" },
-                        { value: "opened", label: "Open" },
-                        ...(scope === "merge_requests" ? [{ value: "merged", label: "Merged" }] : []),
-                        { value: "closed", label: "Closed" },
+                        { value: "all", label: t(`page.filter.${scope}.all`) },
+                        { value: "opened", label: t(`page.filter.${scope}.opened`) },
+                        ...(scope === "merge_requests" ? [{ value: "merged", label: t("page.filter.merge_requests.merged") }] : []),
+                        { value: "closed", label: t(`page.filter.${scope}.closed`) },
                       ]}
                     />
                   )}
@@ -132,15 +132,12 @@ export function SearchPage() {
                     if (r.isPlaceholderData && (list.length === 0 || (picked !== null && d.scope !== titles))) return <Spinner />;
                     if (list.length === 0) {
                       const none = d.counts.issues + d.counts.merge_requests + d.counts.projects === 0;
-                      const what = scope === "projects" ? "project" : `${state === "all" ? "" : `${STATE[state] ?? state} `}${scope === "issues" ? "issue" : "merge request"}`;
                       return none ? (
                         <Empty>
-                          Nothing has “{q}” in its title. <Link to={`/search${qs({ q, scope: "code" })}`}>Search the code</Link> instead.
+                          <Trans t={t} i18nKey="page.nothing" values={{ term: q }} components={{ a: <Link to={`/search${qs({ q, scope: "code" })}`} /> }} />
                         </Empty>
                       ) : (
-                        <Empty>
-                          No {what} matches “{q}”.
-                        </Empty>
+                        <Empty>{t(`page.none.${listed}`, { term: q })}</Empty>
                       );
                     }
                     if (scope === "projects")
@@ -157,7 +154,7 @@ export function SearchPage() {
                                 </div>
                                 {p.description && <div className="row-meta ellipsis">{p.description}</div>}
                               </div>
-                              <span className="row-time">{timeAgo(p.last_activity_at)}</span>
+                              <span className="row-time">{ago(p.last_activity_at)}</span>
                             </div>
                           ))}
                         </div>
@@ -185,11 +182,11 @@ export function SearchPage() {
                                   {sigil}
                                   {i.iid}
                                 </span>
-                                <span>{STATE[i.state] ?? i.state}</span>
-                                {i.author_username && <span>by {i.author_username}</span>}
+                                <span>{t(`page.is.${kind}.${i.state as "opened"}`, { defaultValue: i.state })}</span>
+                                {i.author_username && <span>{t("page.by", { name: i.author_username })}</span>}
                               </div>
                             </div>
-                            <span className="row-time">{timeAgo(i.updated_at)}</span>
+                            <span className="row-time">{ago(i.updated_at)}</span>
                           </div>
                         ))}
                       </div>

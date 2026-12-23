@@ -1,8 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Lock, Pencil, Plus, Server, Trash2, TriangleAlert } from "lucide-react";
-import { api, bytes, plural, timeAgo, type S } from "../../../api/client";
+import { api, type S } from "../../../api/client";
+import { ago, size } from "../../../words";
 import { AS_TYPED, Commands, Section, ErrorBox, Field, FieldGroup, Q, StateBadge, levelName } from "../../../components/ui";
 import { Choices } from "../../../components/controls";
 import { EmptyRow } from "../../../components/settings";
@@ -10,6 +13,9 @@ import { FormActions, FormDialog, useJustAdded } from "../../../components/FormD
 import { careInShort } from "./runnerCare";
 import { useToast } from "../../../shell/toast";
 import { useConfirm } from "../../../shell/dialog";
+
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "ci");
 
 // Runners: a project's, a group's, the instance's (also loaded by Admin and groups).
 
@@ -22,9 +28,10 @@ const ARRIVAL_REFRESH = 2_000;
 const awaited = (r: S["RunnerDto"]) => r.status === "never_contacted";
 
 export function RunnerStatus({ r }: { r: S["RunnerDto"] }) {
+  const { t } = useTranslation("ci");
   return (
     <StateBadge tone={r.status === "online" ? "ok" : r.status === "paused" || awaited(r) ? "warn" : "neutral"}>
-      {awaited(r) ? "Waiting for its machine" : levelName(r.status)}
+      {t(`runner.status.${r.status as "online"}`, { defaultValue: levelName(r.status) })}
     </StateBadge>
   );
 }
@@ -48,24 +55,25 @@ export function slotsOf(m: S["MachineDto"]) {
 /** A runner's page: in the admin area's frame from its list, else on its own. */
 const runnerPath = (from: string, id: number) => (/^\/admin(\/|$)/.test(from) ? `/admin/runners/${id}` : `/-/runners/${id}`);
 
-export const cores = (n: number) => plural(n, "core");
+export const cores = (n: number) => say("runner.cores", { count: n });
 
 /** A runner's machine, on a line; `brief` where its size and its caches are shown apart. */
 export function MachineLine({ m, brief }: { m: S["MachineDto"]; brief?: boolean }) {
+  const { t } = useTranslation("ci");
   const slots = slotsOf(m);
   return (
     <>
-      {m.name || m.ip_address || "machine"} · {m.version || "?"} {m.platform && `· ${m.platform}/${m.architecture}`}
-      {!brief && m.resources && ` · ${cores(m.resources.cpus)}, ${bytes(m.resources.memory_bytes)}`}
+      {m.name || m.ip_address || t("machine.machine")} · {m.version || "?"} {m.platform && `· ${m.platform}/${m.architecture}`}
+      {!brief && m.resources && ` · ${cores(m.resources.cpus)}, ${size(m.resources.memory_bytes)}`}
       {m.connected ? (
         <>
           {" "}
-          · connected{m.connected_at && ` ${timeAgo(m.connected_at)}`}
-          {slots && ` · ${slots.kinds} ${slots.used}/${slots.total} slots busy`}
-          {!brief && m.cache && ` · caches ${bytes(m.cache.bytes)} of ${bytes(m.cache.max_bytes)}`}
+          · {m.connected_at ? t("machine.connected_when", { when: ago(m.connected_at) }) : t("machine.connected")}
+          {slots && ` · ${t("machine.slots", { kinds: slots.kinds, used: slots.used, total: slots.total })}`}
+          {!brief && m.cache && ` · ${t("machine.caches", { used: size(m.cache.bytes), max: size(m.cache.max_bytes) })}`}
         </>
       ) : (
-        <> · disconnected{m.disconnected_at ? ` ${timeAgo(m.disconnected_at)}` : `, seen ${timeAgo(m.contacted_at)}`}</>
+        <> · {m.disconnected_at ? t("machine.disconnected_when", { when: ago(m.disconnected_at) }) : t("machine.disconnected_seen", { when: ago(m.contacted_at) })}</>
       )}
     </>
   );
@@ -75,13 +83,13 @@ export function MachineLine({ m, brief }: { m: S["MachineDto"]; brief?: boolean 
 function registerCommand(token: string) {
   const image = "ghcr.io/forgust-dev/forgust-runner";
   return [
-    "docker run --rm \\",
+    "docker run --rm \\", // not words: a command
     "  -v forgust-runner:/etc/forgust-runner \\",
     `  ${image} \\`,
-    `  register --url ${window.location.origin} \\`,
+    `  register --url ${window.location.origin} \\`, // not words: a command
     `  --token ${token} &&`,
-    "docker run -d --name forgust-runner \\",
-    "  --restart unless-stopped --stop-timeout 3600 \\",
+    "docker run -d --name forgust-runner \\", // not words: a command
+    "  --restart unless-stopped --stop-timeout 3600 \\", // not words: a command
     "  -v /var/run/docker.sock:/var/run/docker.sock \\",
     "  -v forgust-runner:/etc/forgust-runner \\",
     `  ${image}`,
@@ -93,12 +101,12 @@ function registerCommand(token: string) {
  *  rest. Pasted again where a runner runs, nothing of that one changes. */
 function installCommand(token: string, version: string) {
   return [
-    'd=$(mktemp -d) && curl -fsSL \\',
-    `  https://github.com/forgust-dev/forgust/releases/download/v${version}/forgust-runner-${version}-linux-$(uname -m).tar.gz \\`,
+    'd=$(mktemp -d) && curl -fsSL \\', // not words: a command
+    `  https://github.com/forgust-dev/forgust/releases/download/v${version}/forgust-runner-${version}-linux-$(uname -m).tar.gz \\`, // not words: a command
     '  | tar -xz -C "$d" &&',
-    'sudo "$d/bin/forgust-runner" install \\',
+    'sudo "$d/bin/forgust-runner" install \\', // not words: a command
     `  --url ${window.location.origin} \\`,
-    `  --token ${token}`,
+    `  --token ${token}`, // not words: a command
     'rm -rf "$d"',
   ].join("\n");
 }
@@ -118,37 +126,45 @@ const formOf = (r: S["RunnerDto"]): RunnerForm => ({
 
 /** A runner's settings; `where`, as one is added: where its jobs run, which makes its command. */
 function RunnerFields({ form, setForm, where }: { form: RunnerForm; setForm: (f: RunnerForm) => void; where?: ReactNode }) {
+  const { t } = useTranslation("ci");
   const tags = tagsOf(form);
   return (
     <>
       {where}
-      <Field label="Name" hint="Empty: its machine's own">
-        <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. build-01" />
+      <Field label={t("name")} hint={t("runner_form.name_hint")}>
+        <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder={t("runner_form.name_example")} />
       </Field>
       {form.host ? (
         <Field
-          label="Tags"
-          hint={
-            <>
-              At least one. A job asks for this machine by its tag: <code>runs-on: [{tags[0] ?? "bench"}]</code>
-            </>
-          }
+          label={t("tags")}
+          hint={<Trans t={t} i18nKey="runner_form.host_tags" components={{ code: <code>runs-on: [{tags[0] ?? "bench"}]</code> }} />} // not words: code
         >
-          <input value={form.tags} required {...AS_TYPED} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="bench" />
+          <input
+            value={form.tags}
+            required
+            {...AS_TYPED}
+            onChange={(e) => setForm({ ...form, tags: e.target.value })}
+            placeholder="bench" // not words: an example
+          />
         </Field>
       ) : (
         <>
-          <Field label="Tags" hint="Comma-separated; jobs with these tags can run here">
-            <input value={form.tags} {...AS_TYPED} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="docker, linux" />
+          <Field label={t("tags")} hint={t("runner_form.tags_hint")}>
+            <input
+              value={form.tags}
+              {...AS_TYPED}
+              onChange={(e) => setForm({ ...form, tags: e.target.value })}
+              placeholder="docker, linux" // not words: an example
+            />
           </Field>
           {/* without tags, it runs the jobs that have none: there is no other for it */}
           <label className="check">
-            <input type="checkbox" checked={form.run_untagged || !tags.length} disabled={!tags.length} onChange={(e) => setForm({ ...form, run_untagged: e.target.checked })} /> Run jobs without tags too
+            <input type="checkbox" checked={form.run_untagged || !tags.length} disabled={!tags.length} onChange={(e) => setForm({ ...form, run_untagged: e.target.checked })} /> {t("runner_form.untagged")}
           </label>
         </>
       )}
       <label className="check">
-        <input type="checkbox" checked={form.protected_only} onChange={(e) => setForm({ ...form, protected_only: e.target.checked })} /> Protected branches and tags only
+        <input type="checkbox" checked={form.protected_only} onChange={(e) => setForm({ ...form, protected_only: e.target.checked })} /> {t("runner_form.protected_only")}
       </label>
     </>
   );
@@ -157,18 +173,19 @@ function RunnerFields({ form, setForm, where }: { form: RunnerForm; setForm: (f:
 /** Where a new runner's jobs run. On its machine itself, they can read each other's secrets: not
  *  for the instance's runners, which every project may use. */
 function JobsRun({ host, instance, onChange }: { host: boolean; instance?: boolean; onChange: (host: boolean) => void }) {
+  const { t } = useTranslation("ci");
   return (
-    <FieldGroup label="Its jobs run">
+    <FieldGroup label={t("runner_form.jobs_run")}>
       <Choices
-        label="Its jobs run"
+        label={t("runner_form.jobs_run")}
         value={host ? "host" : "containers"}
         onChange={(v) => onChange(v === "host")}
         options={[
-          { value: "containers", label: "In containers", hint: "Jobs with an image. Needs Docker." },
+          { value: "containers", label: t("runner_form.containers"), hint: t("runner_form.containers_hint") },
           {
             value: "host",
-            label: "On the machine itself",
-            hint: instance ? "Not for every project: add it from a project or a group." : "Jobs without an image. No Docker.",
+            label: t("runner_form.host"),
+            hint: t(instance ? "runner_form.host_instance" : "runner_form.host_hint"),
             disabled: instance,
           },
         ]}
@@ -177,7 +194,7 @@ function JobsRun({ host, instance, onChange }: { host: boolean; instance?: boole
   );
 }
 
-const tagsOf = (f: RunnerForm) => f.tags.split(",").map((t) => t.trim()).filter(Boolean);
+const tagsOf = (f: RunnerForm) => f.tags.split(",").map((x) => x.trim()).filter(Boolean);
 const timeoutOf = (f: RunnerForm) => (f.timeout.trim() ? Math.round(Number(f.timeout) * 60) : null);
 
 /** A form's settings as the API takes them: a runner without tags runs untagged jobs, which all
@@ -208,6 +225,7 @@ const timeoutText = (secs: number | null | undefined) => (secs == null ? "" : St
 
 /** Change a runner's settings (who may manage it). */
 export function EditRunnerDialog({ r, onClose, onSaved }: { r: S["RunnerDto"] | null; onClose: () => void; onSaved: () => void }) {
+  const { t } = useTranslation(["ci", "common"]);
   const [form, setForm] = useState<RunnerForm | null>(null);
   const [error, setError] = useState<unknown>(null);
   const toast = useToast();
@@ -231,7 +249,7 @@ export function EditRunnerDialog({ r, onClose, onSaved }: { r: S["RunnerDto"] | 
       // untouched, the timeout keeps its seconds (the field shows whole minutes)
       if (form.timeout === timeoutText(r.maximum_timeout_secs)) body.maximum_timeout_secs = r.maximum_timeout_secs ?? null;
       await api.put(`/runners/${r.id}`, runnerBody(r, body));
-      toast.ok("Runner saved");
+      toast.ok(t("runner.saved"));
       onSaved();
       close();
     } catch (err) {
@@ -239,15 +257,15 @@ export function EditRunnerDialog({ r, onClose, onSaved }: { r: S["RunnerDto"] | 
     }
   };
   return (
-    <FormDialog open={r != null} onClose={close} title={r ? `Edit runner #${r.id}` : "Edit runner"}>
+    <FormDialog open={r != null} onClose={close} title={r ? t("runner.edit_n", { id: r.id }) : t("runner.edit")}>
       {form && (
         <form className="stack" onSubmit={submit}>
           <ErrorBox error={error} />
           <RunnerFields form={form} setForm={setForm} />
-          <Field label="Maximum job timeout" hint="In minutes, at least 10; jobs that ask for longer stop then. Empty: each job's own timeout">
-            <input type="number" min={10} value={form.timeout} onChange={(e) => setForm({ ...form, timeout: e.target.value })} placeholder="none" style={{ maxWidth: 140 }} />
+          <Field label={t("runner_form.timeout")} hint={t("runner_form.timeout_hint")}>
+            <input type="number" min={10} value={form.timeout} onChange={(e) => setForm({ ...form, timeout: e.target.value })} placeholder={t("runner_form.no_timeout")} style={{ maxWidth: 140 }} />
           </Field>
-          <FormActions label="Save" onCancel={close} />
+          <FormActions label={t("common:actions.save")} onCancel={close} />
         </form>
       )}
     </FormDialog>
@@ -261,6 +279,7 @@ export async function setPaused(r: S["RunnerDto"], paused: boolean) {
 
 /** Pause or resume, and delete (once confirmed), a runner; `onDeleted` defaults to `onChanged`. */
 export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) {
+  const { t } = useTranslation("ci");
   const toast = useToast();
   const confirm = useConfirm();
   const pause = async (r: S["RunnerDto"]) => {
@@ -274,15 +293,15 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
   const remove = async (r: S["RunnerDto"]) => {
     const name = runnerName(r);
     const ok = await confirm({
-      title: name ? `Delete the runner “${name}” (#${r.id})?` : `Delete the runner #${r.id}?`,
-      body: "Machines using it stop getting jobs.",
-      action: "Delete runner",
+      title: name ? t("runner.delete_named", { name, id: r.id }) : t("runner.delete_title", { id: r.id }),
+      body: t("runner.delete_body"),
+      action: t("runner.delete"),
       danger: true,
     });
     if (!ok) return;
     try {
       await api.del(`/runners/${r.id}`);
-      toast.ok("Runner deleted");
+      toast.ok(t("runner.deleted"));
       (onDeleted ?? onChanged)();
     } catch (e) {
       toast.error(e);
@@ -293,16 +312,16 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
     const ok =
       !r.machine ||
       (await confirm({
-        title: `Reset the token of runner #${r.id}?`,
-        body: "Its machine is disconnected and its key stops working: register it again with the new token. Its jobs in progress fail.",
-        action: "Reset token",
+        title: t("runner.reset_title", { id: r.id }),
+        body: t("runner.reset_body"),
+        action: t("reset_token"),
         danger: true,
       }));
     if (!ok) return null;
     try {
-      const t = await api.post<S["NewRunnerToken"]>(`/runners/${r.id}/reset_token`, {});
+      const made = await api.post<S["NewRunnerToken"]>(`/runners/${r.id}/reset_token`, {});
       onChanged();
-      return t.token;
+      return made.token;
     } catch (e) {
       toast.error(e);
       return null;
@@ -311,7 +330,7 @@ export function useRunnerActions(onChanged: () => void, onDeleted?: () => void) 
   return { pause, remove, resetToken };
 }
 
-const STEPS = ["Settings", "The machine", "Connected"];
+const STEPS = ["add_runner.step_settings", "add_runner.step_machine", "add_runner.step_connected"] as const;
 
 /** A runner whose machine is still to come, with its new token. */
 type Again = { r: S["RunnerDto"]; token: string };
@@ -326,7 +345,7 @@ type Again = { r: S["RunnerDto"]; token: string };
  */
 export function AddRunner({
   open,
-  title = "Add a runner",
+  title,
   create,
   instance,
   again,
@@ -339,6 +358,7 @@ export function AddRunner({
   again?: Again;
   onClose: (id: number | null) => void;
 }) {
+  const { t } = useTranslation("ci");
   const qc = useQueryClient();
   const toast = useToast();
   const loc = useLocation();
@@ -392,7 +412,7 @@ export function AddRunner({
     onClose(made?.id ?? null);
   };
   return (
-    <FormDialog open={open} onClose={cancel} title={title} steps={{ names: STEPS, at }} keep={made != null && at < 2}>
+    <FormDialog open={open} onClose={cancel} title={title ?? t("add_runner.title")} steps={{ names: STEPS.map((s) => t(s)), at }} keep={made != null && at < 2}>
       {at === 0 ? (
         <form className="stack" onSubmit={next}>
           <ErrorBox error={error} />
@@ -400,17 +420,17 @@ export function AddRunner({
           {form.host && (
             <div className="alert warn">
               <TriangleAlert size={15} aria-hidden />
-              Nothing separates these jobs: each can read the files and secrets of the others. For code you trust only.
+              {t("add_runner.trust")}
             </div>
           )}
-          <FormActions label="Next" busy={busy} onCancel={cancel} />
+          <FormActions label={t("add_runner.next")} busy={busy} onCancel={cancel} />
         </form>
       ) : (
         <div className="stack">
           {at === 1 && (
             <>
               <span className="small">
-                On the machine that will run the jobs, {form.host ? "a Linux one with git" : "with Docker"}, paste this{again && " (the command given before no longer works)"}:
+                {t(form.host ? (again ? "add_runner.paste_host_again" : "add_runner.paste_host") : again ? "add_runner.paste_docker_again" : "add_runner.paste_docker")}
               </span>
               {!form.host && <Commands text={registerCommand(made!.token)} />}
               {form.host && server.data && <Commands text={installCommand(made!.token, server.data.version)} />}
@@ -423,47 +443,41 @@ export function AddRunner({
           {at === 1 && (
             <span className="small muted">
               {form.host ? (
-                <>
-                  The jobs run as a new user, <code>forgust-ci</code>, with the tools that machine has.
-                </>
+                <Trans t={t} i18nKey="add_runner.host_user" components={{ code: <code /> }} />
               ) : (
-                "The Docker socket gives root on that machine: use one meant for CI, or rootless Podman."
+                t("add_runner.docker_socket")
               )}
             </span>
           )}
           {at === 2 && form.host && (
             <span className="small muted">
               {tagsOf(form).length === 1 ? (
-                <>
-                  It takes the jobs that have <code>runs-on: [{tagsOf(form)[0]}]</code> and no image.
-                </>
+                <Trans t={t} i18nKey="add_runner.takes_tag" components={{ code: <code>runs-on: [{tagsOf(form)[0]}]</code> }} /> // not words: code
               ) : (
-                <>
-                  It takes the jobs that have no image and ask in <code>runs-on</code> for some of its tags: {tagsOf(form).join(", ")}.
-                </>
+                <Trans t={t} i18nKey="add_runner.takes_tags" values={{ tags: tagsOf(form).join(", ") }} components={{ code: <code /> }} />
               )}
             </span>
           )}
           <div className="modal-actions">
             {at === 1 ? (
               <>
-                <button type="button" className="btn ghost" style={{ marginRight: "auto" }} title="It stays in the list, which gives the command again" onClick={() => onClose(made!.id)}>
-                  Finish later
+                <button type="button" className="btn ghost" style={{ marginRight: "auto" }} title={t("add_runner.later_hint")} onClick={() => onClose(made!.id)}>
+                  {t("add_runner.later")}
                 </button>
                 <button type="button" className="btn" onClick={() => setSettings(true)}>
-                  Back
+                  {t("add_runner.back")}
                 </button>
                 <button type="button" className="btn primary" disabled>
-                  Next
+                  {t("add_runner.next")}
                 </button>
               </>
             ) : (
               <>
                 <Link className="btn" to={runnerPath(loc.pathname, made!.id)} state={{ from: loc.pathname }}>
-                  Open the runner
+                  {t("add_runner.open")}
                 </Link>
                 <button type="button" className="btn primary" onClick={() => onClose(made!.id)}>
-                  Done
+                  {t("add_runner.done")}
                 </button>
               </>
             )}
@@ -477,18 +491,19 @@ export function AddRunner({
 /** What is known of the machine a window waits for: nothing yet, that it registered, then that it
  *  connected, and how many jobs it takes. */
 function Arrival({ m }: { m?: S["MachineDto"] | null }) {
-  const name = <b>{m?.name || "The machine"}</b>;
+  const { t } = useTranslation("ci");
+  const name = <b>{m?.name || t("add_runner.step_machine")}</b>;
   if (!m?.connected) {
     return (
       <>
-        <Loader2 size={15} className="spin" aria-hidden /> {m ? <>{name} has registered. Waiting for it to start…</> : "Waiting for the machine…"}
+        <Loader2 size={15} className="spin" aria-hidden /> {m ? <Trans t={t} i18nKey="add_runner.registered" components={{ name }} /> : t("add_runner.waiting")}
       </>
     );
   }
   const jobs = slotsOf(m)?.total;
   return (
     <>
-      <CheckCircle2 size={15} aria-hidden /> {name} is connected.{jobs && (jobs === 1 ? " It runs one job at a time." : ` It runs up to ${jobs} jobs at once.`)}
+      <CheckCircle2 size={15} aria-hidden /> <Trans t={t} i18nKey="add_runner.connected" components={{ name }} />{jobs && ` ${t("add_runner.takes", { count: jobs })}`}
     </>
   );
 }
@@ -498,7 +513,7 @@ export function RunnersPanel({
   list,
   create,
   instance,
-  title = "Runners",
+  title,
   note,
   children,
 }: {
@@ -509,6 +524,7 @@ export function RunnersPanel({
   note?: string;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation(["ci", "common"]);
   const qc = useQueryClient();
   const loc = useLocation();
   const q = useQuery({ queryKey: ["runners", list], queryFn: () => api.get<S["RunnerDto"][]>(list), refetchInterval: RUNNER_REFRESH });
@@ -526,12 +542,12 @@ export function RunnersPanel({
   return (
     <Section
       id="runners"
-      title={title}
-      description={note ?? "Machines that pick up and run the jobs."}
+      title={title ?? t("runners.title")}
+      description={note ?? t("runners.note")}
       actions={
         create && (
           <button className="btn small" onClick={() => add()}>
-            <Plus size={14} /> Add a runner
+            <Plus size={14} /> {t("add_runner.title")}
           </button>
         )
       }
@@ -555,7 +571,7 @@ export function RunnersPanel({
         <Q q={q}>
           {(rs) =>
             rs.length === 0 ? (
-              <EmptyRow>No runners yet.</EmptyRow>
+              <EmptyRow>{t("runners.empty")}</EmptyRow>
             ) : (
               <div className="list">
                 {rs.map((r) => (
@@ -565,28 +581,28 @@ export function RunnersPanel({
                       <span>
                         {r.can_manage ? (
                           <Link to={runnerPath(loc.pathname, r.id)} state={{ from: loc.pathname }}>
-                            <strong>#{r.id}</strong> {runnerName(r) || <span className="faint">no name yet</span>}
+                            <strong>#{r.id}</strong> {runnerName(r) || <span className="faint">{t("runners.no_name")}</span>}
                           </Link>
                         ) : (
                           <>
-                            <strong>#{r.id}</strong> {runnerName(r) || <span className="faint">no name yet</span>}
+                            <strong>#{r.id}</strong> {runnerName(r) || <span className="faint">{t("runners.no_name")}</span>}
                           </>
                         )}{" "}
-                        <RunnerStatus r={r} /> <span className="badge">{r.kind}</span>
+                        <RunnerStatus r={r} /> <span className="badge">{t(`runner.kind.${r.kind as "project"}`, { defaultValue: r.kind })}</span>
                         {r.protected_only && (
                           <span className="badge">
-                            <Lock size={10} /> protected
+                            <Lock size={10} /> {t("protected")}
                           </span>
                         )}
                       </span>
                       <span className="small muted">
-                        {r.running_jobs > 0 && <strong>{r.running_jobs === 1 ? "1 job running" : `${r.running_jobs} jobs running`} · </strong>}
-                        {r.tags.length ? `tags: ${r.tags.join(", ")}` : "no tags"}
-                        {r.host ? " · without Docker" : r.run_untagged ? " · runs untagged jobs" : ""}
+                        {r.running_jobs > 0 && <strong>{t("runners.running", { count: r.running_jobs })} · </strong>}
+                        {r.tags.length ? t("runners.tags", { tags: r.tags.join(", ") }) : t("runners.no_tags")}
+                        {r.host ? ` · ${t("runners.no_docker")}` : r.run_untagged ? ` · ${t("runners.untagged")}` : ""}
                         {/* none once spent: its machine has a key */}
-                        {r.token_last4 && ` · token …${r.token_last4}`}
-                        {r.contacted_at && ` · seen ${timeAgo(r.contacted_at)}`}
-                        {awaited(r) && ` · added ${timeAgo(r.created_at)}`}
+                        {r.token_last4 && ` · ${t("runners.token", { last: r.token_last4 })}`}
+                        {r.contacted_at && ` · ${t("seen", { when: ago(r.contacted_at) })}`}
+                        {awaited(r) && ` · ${t("runners.added", { when: ago(r.created_at) })}`}
                       </span>
                       {r.machine && (
                         <span className="small faint">
@@ -605,17 +621,17 @@ export function RunnersPanel({
                       <div className="row">
                         {awaited(r) ? (
                           <button className="btn small" onClick={() => showCommand(r)}>
-                            Show the command
+                            {t("runners.show_command")}
                           </button>
                         ) : (
                           <button className="btn small" onClick={() => pause(r)}>
-                            {r.paused ? "Resume" : "Pause"}
+                            {t(r.paused ? "resume" : "pause")}
                           </button>
                         )}
-                        <button className="icon-btn" title="Edit" aria-label={`Edit runner ${r.id}`} onClick={() => setEditing(r)}>
+                        <button className="icon-btn" title={t("common:actions.edit")} aria-label={t("runner.edit_label", { id: r.id })} onClick={() => setEditing(r)}>
                           <Pencil size={15} />
                         </button>
-                        <button className="icon-btn" title="Delete" aria-label={`Delete runner ${r.id}`} onClick={() => remove(r)}>
+                        <button className="icon-btn" title={t("common:actions.delete")} aria-label={t("runner.delete_label", { id: r.id })} onClick={() => remove(r)}>
                           <Trash2 size={15} />
                         </button>
                       </div>

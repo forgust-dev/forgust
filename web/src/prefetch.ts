@@ -1,5 +1,6 @@
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
+import i18next from "i18next";
 import { ApiError, api, qs, type S } from "./api/client";
 import { useSession } from "./session";
 
@@ -104,7 +105,11 @@ const base = (pid: number) => `/projects/${pid}/repository`;
 /** A file as it is at a ref, byte for byte: the one way the app reads one (its copy, its preview,
  *  an edit, the IDE). Refused, an `ApiError` as `api`'s, so a 4xx is not tried again. */
 const rawFile = (pid: number, ref: string, path: string, signal?: AbortSignal) =>
-  fetch(`/api/v1${base(pid)}/raw${qs({ ref, path })}`, { credentials: "same-origin", signal }).then((r) => (r.ok ? r : Promise.reject(new ApiError(r.status, "error", `Could not load the file (${r.status})`))));
+  fetch(`/api/v1${base(pid)}/raw${qs({ ref, path })}`, { credentials: "same-origin", signal }).then((r) => {
+    if (r.ok) return r;
+    const said = i18next.t("file_failed", { status: r.status });
+    throw new ApiError(r.status, "error", said); // not words: a code
+  });
 
 export const fetchers = {
   resolve: (pid: number, refAndPath: string) => api.get<S["RefResolved"]>(`${base(pid)}/resolve${qs({ path: refAndPath })}`),

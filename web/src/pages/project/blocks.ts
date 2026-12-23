@@ -1,3 +1,4 @@
+import i18next from "i18next";
 import { qs, type S } from "../../api/client";
 
 // What the Smart View's pages and the others (a file's, a merge request's) say of a block. Kept
@@ -48,5 +49,8 @@ export const isWhole = (b: S["MapBlock"]) => b.roots.some((r) => r.path === ".")
 /** The same, by username or name. */
 export const whoKnows = (b: S["MapBlock"], max: number): string[] => experts(b, max).map((p) => p.username ?? p.name);
 
-/** What a link does, as a sentence says it: `web uses db`. */
-export const LINK_VERB: Record<S["MapLinkKind"], string> = { uses: "uses", builds: "builds", runs: "runs", depends_on: "depends on", connects: "connects to", calls: "calls" };
+const say = i18next.getFixedT(null, "blocks");
+
+/** What a link does, as a sentence says it: `web uses db`; come or gone (`when`): `now uses`,
+ *  `no longer uses`. In the language chosen: a component that calls it also calls `useTranslation`. */
+export const linkVerb = (kind: S["MapLinkKind"], when?: "now" | "gone") => say(when ? `verb_${when}.${kind}` : `verb.${kind}`);

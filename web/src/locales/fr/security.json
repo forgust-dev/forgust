@@ -1,1 +1,102 @@
-{}
+{
+  "kind": {
+    "sast": "Code",
+    "secret_detection": "Secret",
+    "dependency_scanning": "Dépendance",
+    "container_scanning": "Conteneur"
+  },
+  "reason": {
+    "false_positive": "Faux positif",
+    "acceptable_risk": "Risque acceptable",
+    "used_in_tests": "Utilisé dans les tests",
+    "mitigating_control": "Atténué ailleurs",
+    "not_applicable": "Ne s’applique pas"
+  },
+  "scans": {
+    "sast": "son code",
+    "secret_detection": "secrets",
+    "dependency_scanning": "dépendances",
+    "iac": "fichiers d’infrastructure",
+    "container_scanning": "images de conteneurs"
+  },
+  "no_scan": {
+    "title": "Aucune analyse de sécurité pour l’instant",
+    "every_day": "tous les jours",
+    "on": "L’analyse de sécurité est activée. Ses alertes s’affichent ici.",
+    "on_next": "L’analyse de sécurité est activée : la première a lieu {{when}}. Ses alertes s’affichent ici.",
+    "can": "Forgust peut analyser ce projet lui-même : {{what}}.",
+    "can_every": "Forgust peut analyser ce projet lui-même, {{every}} : {{what}}.",
+    "ask": "Un Maintainer l’active dans les paramètres du projet.",
+    "turn_on": "Activer l’analyse de sécurité",
+    "reports": "Les jobs peuvent aussi envoyer leurs rapports : <code>artifacts:reports:sast</code>, <code>secret_detection</code>, <code>dependency_scanning</code> ou <code>container_scanning</code> (au format de GitLab, ou SARIF de CodeQL, Semgrep, Trivy et d’autres).",
+    "every_hour": "toutes les heures",
+    "every_hours": "toutes les {{hours}} heures"
+  },
+  "row": {
+    "dismissed_by": "écartée par {{name}}",
+    "dismissed_by_someone": "écartée par quelqu’un",
+    "fixed": "corrigée {{when}}",
+    "first_seen": "vue pour la première fois {{when}}",
+    "fixed_in": "→ corrigée dans {{version}}"
+  },
+  "page": {
+    "sub": "Les alertes des analyses de sécurité de la branche par défaut.",
+    "sub_latest": "Les alertes des analyses de la branche par défaut (la dernière dans le <a>pipeline #{{pipeline}}</a>).",
+    "by_severity": "Par gravité",
+    "state": "État",
+    "open": "Ouvertes",
+    "dismissed": "Écartées",
+    "fixed": "Corrigées",
+    "all": "Toutes",
+    "kind": "Type",
+    "every_kind": "Tous les types",
+    "filter": "Filtrer par titre, fichier, paquet ou règle",
+    "none_open": "Aucune alerte ouverte.",
+    "none_match": "Aucune alerte ouverte ne correspond.",
+    "nothing": "Rien ici."
+  },
+  "action": {
+    "detected": "Détectée",
+    "dismissed": "Écartée",
+    "reopened": "Rouverte",
+    "resolved": "Corrigée : plus trouvée",
+    "redetected": "Trouvée de nouveau"
+  },
+  "event": {
+    "alone": "<what/>",
+    "by": "<what/> par {{name}}",
+    "in": "<what/> dans le <a>pipeline #{{pipeline}}</a>",
+    "by_in": "<what/> par {{name}} dans le <a>pipeline #{{pipeline}}</a>",
+    "note": " : {{note}}"
+  },
+  "detail": {
+    "solution": "Solution :",
+    "rule": "Règle",
+    "fix": "Correctif :",
+    "fix_merged": "(fusionnée : l’alerte sera corrigée à la prochaine analyse de la branche par défaut)",
+    "reopen": "Rouvrir",
+    "reason": "Raison",
+    "comment": "Commentaire",
+    "why": "Pourquoi (facultatif)",
+    "dismiss": "Écarter"
+  },
+  "mr": {
+    "new_one": "{{count}} nouvelle",
+    "new_many": "{{count}} de nouvelles",
+    "new_other": "{{count}} nouvelles",
+    "fixed_one": "{{count}} corrigée",
+    "fixed_many": "{{count}} corrigées",
+    "fixed_other": "{{count}} corrigées",
+    "pipeline": "pipeline #{{pipeline}}",
+    "against": "Par rapport à la branche par défaut (pipeline #{{pipeline}}), pour les analyses : {{kinds}}.",
+    "kind": {
+      "sast": "code",
+      "secret_detection": "secrets",
+      "dependency_scanning": "dépendances",
+      "container_scanning": "conteneurs"
+    },
+    "no_base": "Aucune analyse de la branche par défaut à laquelle comparer : tout ce qui est trouvé est nouveau.",
+    "new_title": "Nouvelles",
+    "fixed_title": "Corrigées"
+  }
+}

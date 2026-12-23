@@ -1,8 +1,10 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { AlertTriangle, ArrowRight, CircleX, GitPullRequest, UserRound } from "lucide-react";
-import { api, filesLink, plural, type S } from "../../api/client";
+import { api, filesLink, type S } from "../../api/client";
 import { Avatar, UserLink, authorOf, useWaiting } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, BlockTile, withLogos } from "./blockMark";
 import { blockTitle, blockTo, experts, firstName, isWhole } from "./blocks";
@@ -15,6 +17,9 @@ import type { Ctx } from "./Project";
 // in place of every block. Which they are, what each needs and what the code runs with is the
 // server's to say (`MapParts`, by assay's rules, measured); this draws it and says what is going on
 // with each part now. Kept apart from SmartView.tsx, which brings the graph's libraries with it.
+
+// read as it is said, in the language chosen then: what shows it calls `useTranslation`
+const say = i18next.getFixedT(null, "smartView");
 
 type Block = S["MapBlock"];
 type Mr = S["MrListItem"];
@@ -93,31 +98,33 @@ export function shownParts(told: S["MapParts"], blocks: Block[], now?: BlocksNow
   });
 }
 
-/** Who wrote a merge request, as a sentence starts with them. */
-export type Who = (m: Mr) => string;
+/** Who wrote a merge request, as a sentence names them; none for who is looking ("you"). */
+export type Who = (m: Mr) => string | null;
 
-/** "You", the author's first name when the map knows them (who knows a block of `blocks`), else
+/** None for `me`, the author's first name when the map knows them (who knows a block of `blocks`), else
  *  their username. */
 export function namer(blocks: Block[], me?: string): Who {
   const names = new Map(blocks.flatMap((b) => b.people.flatMap((x) => (x.username ? [[x.username, x.name] as const] : []))));
   return (m) => {
     const name = m.author_username ? names.get(m.author_username) : undefined;
-    return m.author_username && m.author_username === me ? "You" : name ? firstName(name) : `@${authorOf(m)}`;
+    return m.author_username && m.author_username === me ? null : name ? firstName(name) : `@${authorOf(m)}`;
   };
 }
 
 /** What open merge requests may do to a part, in the same words wherever it is told. */
 export function mayBreak(risk: Mr[], who: Who) {
-  if (risk.length > 1) return `${plural(risk.length, "change")} may break it`;
-  const by = who(risk[0]);
-  return `${by === "You" ? "Your" : `${by}'s`} change may break it`;
+  if (risk.length > 1) return say("now.many_break", { count: risk.length });
+  const name = who(risk[0]);
+  return name === null ? say("now.yours_breaks") : say("now.breaks", { name });
 }
 
 /** Who is changing a part: the authors of the merge requests. */
 export function changingIt(mrs: Mr[], who: Who) {
   const by = [...new Set(mrs.map(who))];
-  const named = by.length > 2 ? `${by.slice(0, 2).join(", ")} and ${plural(by.length - 2, "other")}` : by.join(" and ");
-  return `${named} ${by.length > 1 || by[0] === "You" ? "are" : "is"} changing it`;
+  const [a, b] = by.map((name) => name ?? say("now.you"));
+  if (by.length > 2) return say("now.more_change", { names: `${a}, ${b}`, count: by.length - 2 });
+  if (by.length > 1) return say("now.both_change", { a, b });
+  return by[0] === null ? say("now.you_change") : say("now.changes", { name: a });
 }
 
 /** Broken first, then what a change may break, then the others: where the parts are a list. */
@@ -252,13 +259,14 @@ function Lines({ stage: el, needs, lit, bright }: { stage: HTMLDivElement | null
 /** What is going on with a part now, the loudest first: broken, then what may break it, then who
  *  is changing it. A band across the bottom of its card. */
 function Now({ p, who }: { p: ShownPart; who: Who }) {
+  const { t } = useTranslation("smartView");
   if (p.broken) {
     const who = p.broken.ask;
     return (
       <span className="part-now bad">
         <CircleX size={16} aria-hidden />
         <span className="ellipsis">{whatFails(p.broken)}</span>
-        {who && <span className="part-who">Ask {firstName(who.name || who.username)}</span>}
+        {who && <span className="part-who">{t("parts.ask", { name: firstName(who.name || who.username) })}</span>}
       </span>
     );
   }
@@ -318,12 +326,16 @@ export function PartCard({ p, on, dim, who, onSelect }: { p: ShownPart; on: bool
   );
 }
 
+/** What the server says a product is (`Database`), in the language chosen. */
+const whatWord = (what: string) => say(`what.${what.toLowerCase() as "database"}`, { defaultValue: what });
+
 /** What the code runs with, by product: a database, a cache, a queue, a search, a store of files, a
  *  mail catcher. */
 function RunsWith({ runs, byId, className }: { runs: S["RunsWith"][]; byId: Map<string, Block>; className: string }) {
+  const { t } = useTranslation("smartView");
   return (
     <div className={className}>
-      <span className="parts-with">Runs with</span>
+      <span className="parts-with">{t("parts.runs_with")}</span>
       {runs.map((r) => {
         const b = byId.get(r.id);
         return (
@@ -331,7 +343,7 @@ function RunsWith({ runs, byId, className }: { runs: S["RunsWith"][]; byId: Map<
             {b && <BlockTile b={b} />}
             <span>
               <b>{r.name}</b>
-              {r.what && r.what !== r.name && <small>{r.what}</small>}
+              {r.what && r.what !== r.name && <small>{whatWord(r.what)}</small>}
             </span>
           </span>
         );
@@ -342,11 +354,12 @@ function RunsWith({ runs, byId, className }: { runs: S["RunsWith"][]; byId: Map<
 
 /** The kinds of deployment files, each with its logo. */
 function DeployedWith({ map }: { map: S["RepoMap"] }) {
+  const { t } = useTranslation("smartView");
   const kinds = map.parts?.deployed_with ?? [];
   if (!kinds.length) return null;
   return (
     <p className="parts-deploy">
-      <span className="parts-with">Deployed with</span>
+      <span className="parts-with">{t("parts.deployed_with")}</span>
       {kinds.map((k) => {
         const b = map.blocks.find((x) => x.kind === k.toLowerCase());
         return (
@@ -363,6 +376,7 @@ function DeployedWith({ map }: { map: S["RepoMap"] }) {
 /** The blocks broken now, or that a change may break, that no part shown stands for: told on
  *  arrival all the same, each leading to it among all the blocks. */
 function Elsewhere({ web, map, parts, now }: { web: string; map: S["RepoMap"]; parts: ShownPart[]; now: BlocksNow }) {
+  const { t } = useTranslation("smartView");
   const byId = new Map(map.blocks.map((b) => [b.id, b]));
   const outside = (ids: Iterable<string>) => [...ids].filter((id) => byId.has(id) && !parts.some((p) => p.blocks.includes(id)));
   const broken = outside(now.broken.keys());
@@ -379,13 +393,17 @@ function Elsewhere({ web, map, parts, now }: { web: string; map: S["RepoMap"]; p
       {broken.length > 0 && (
         <p className="parts-elsewhere danger-text" role="status">
           <CircleX size={15} aria-hidden />
-          <span>Also broken: {names(broken)}</span>
+          <span>
+            <Trans t={t} i18nKey="parts.also_broken" components={{ blocks: <>{names(broken)}</> }} />
+          </span>
         </p>
       )}
       {risky.length > 0 && (
         <p className="parts-elsewhere warn-text" role="status">
           <AlertTriangle size={15} aria-hidden />
-          <span>A change may also break {names(risky)}</span>
+          <span>
+            <Trans t={t} i18nKey="parts.also_risky" components={{ blocks: <>{names(risky)}</> }} />
+          </span>
         </p>
       )}
     </>
@@ -394,13 +412,14 @@ function Elsewhere({ web, map, parts, now }: { web: string; map: S["RepoMap"]; p
 
 /** The key of the picture: what an arrow says, what the faces are. */
 export function PartsKey({ arrows, faces }: { arrows: boolean; faces: boolean }) {
+  const { t } = useTranslation("smartView");
   if (!arrows && !faces) return null;
   return (
     <span className="parts-key">
       {arrows && (
         <span className="parts-key-arrow">
           <i />
-          needs
+          {t("parts.key_needs")}
           <svg width="26" height="10" viewBox="0 0 26 10" aria-hidden="true">
             <path d="M0 5 H19" stroke="currentColor" strokeWidth="1.6" fill="none" />
             <path d="M18 0.5 L26 5 L18 9.5 z" fill="currentColor" />
@@ -413,7 +432,7 @@ export function PartsKey({ arrows, faces }: { arrows: boolean; faces: boolean })
           <span className="parts-key-face">
             <UserRound size={12} aria-hidden />
           </span>
-          who to ask
+          {t("parts.key_ask")}
         </span>
       )}
     </span>
@@ -443,6 +462,7 @@ type PartsViewProps = {
  *  needs, then what the code runs with and is deployed with, and what the list leaves out. A
  *  project of a single part is that part; one with no code says so. */
 export function PartsView({ web, map, now, chosen, select, panel, found, toAll, listed, me }: PartsViewProps) {
+  const { t } = useTranslation("smartView");
   const told = map.parts!;
   const parts = useMemo(() => shownParts(told, map.blocks, now), [told, map.blocks, now]);
   const byId = useMemo(() => new Map(map.blocks.map((b) => [b.id, b])), [map]);
@@ -464,14 +484,14 @@ export function PartsView({ web, map, now, chosen, select, panel, found, toAll, 
     return (
       <>
         {elsewhere}
-        <p className="parts-say">There is no code here to show.</p>
+        <p className="parts-say">{t("parts.nothing")}</p>
       </>
     );
   if (told.says === "single") return <SinglePart web={web} map={map} p={parts[0]} now={now} elsewhere={elsewhere} />;
   return (
     <>
       {elsewhere}
-      {told.says === "tools" && <p className="parts-say">This project has no code of its own but its tools:</p>}
+      {told.says === "tools" && <p className="parts-say">{t("parts.tools")}</p>}
       <div className={`smart-frame parts-frame${listed ? " listed" : ""}`}>
         <div className="parts-stage" ref={setStage}>
           {listed ? (
@@ -498,14 +518,10 @@ export function PartsView({ web, map, now, chosen, select, panel, found, toAll, 
         <p className="parts-more">
           {told.smaller > 0 && (
             <>
-              Also here:{" "}
-              <button type="button" className="link-btn" onClick={toAll}>
-                {plural(told.smaller, "smaller part")}
-              </button>
-              .{" "}
+              <Trans t={t} i18nKey="parts.smaller" count={told.smaller} components={{ a: <button type="button" className="link-btn" onClick={toAll} /> }} />{" "}
             </>
           )}
-          {told.not_counted && <span className="muted">Not counted: folders named for tests, examples, demos, docs or tools.</span>}
+          {told.not_counted && <span className="muted">{t("parts.not_counted")}</span>}
         </p>
       )}
       <DeployedWith map={map} />
@@ -515,6 +531,7 @@ export function PartsView({ web, map, now, chosen, select, panel, found, toAll, 
 
 /** A project that is a single part: that part, large, with who to ask and what is under way. */
 function SinglePart({ web, map, p, now, elsewhere }: { web: string; map: S["RepoMap"]; p: ShownPart; now: BlocksNow; elsewhere: ReactNode }) {
+  const { t } = useTranslation("smartView");
   const byId = new Map(map.blocks.map((b) => [b.id, b]));
   const who = experts(p.b, 3);
   // the whole project: every merge request is under way in it
@@ -523,7 +540,7 @@ function SinglePart({ web, map, p, now, elsewhere }: { web: string; map: S["Repo
   return (
     <>
       {elsewhere}
-      <p className="parts-say">This project is a single part.</p>
+      <p className="parts-say">{t("parts.single")}</p>
       <section className="card part-one" aria-label={p.name}>
         <div className="part-one-head">
           <BlockTile b={p.b} />
@@ -539,7 +556,7 @@ function SinglePart({ web, map, p, now, elsewhere }: { web: string; map: S["Repo
           <dl className="part-facts">
             {who.length > 0 && (
               <>
-                <dt>Ask</dt>
+                <dt>{t("ask")}</dt>
                 <dd>
                   {who.map((x) => (
                     <span key={x.username ?? x.name}>
@@ -558,16 +575,16 @@ function SinglePart({ web, map, p, now, elsewhere }: { web: string; map: S["Repo
             )}
             {mrs.length > 0 && (
               <>
-                <dt>Under way</dt>
+                <dt>{t("parts.under_way")}</dt>
                 <dd>
                   {mrs.slice(0, SHOWN).map((m) => (
                     <Link key={m.iid} className="part-link" to={`${web}/-/merge_requests/${m.iid}`}>
                       <GitPullRequest size={15} className="part-open" aria-hidden />
                       {m.title}
-                      {p.risk.some((r) => r.iid === m.iid) && <span className="part-care">may break it</span>}
+                      {p.risk.some((r) => r.iid === m.iid) && <span className="part-care">{t("parts.may_break")}</span>}
                     </Link>
                   ))}
-                  {mrs.length > SHOWN && <span className="muted">+{mrs.length - SHOWN} more</span>}
+                  {mrs.length > SHOWN && <span className="muted">{t("parts.more", { count: mrs.length - SHOWN })}</span>}
                 </dd>
               </>
             )}
@@ -583,6 +600,7 @@ function SinglePart({ web, map, p, now, elsewhere }: { web: string; map: S["Repo
 /** A part as a row of the Overview's card: its logo, its name leading to it in the Smart View,
  *  what it is for or what goes on with it, and who knows it (who to ask, when it is broken). */
 function PartRow({ web, p, who }: { web: string; p: ShownPart; who: Who }) {
+  useTranslation(["smartView", "blocks"]); // mayBreak and whatFails, again as the language changes
   const tone = p.broken ? " bad" : p.risk.length ? " care" : "";
   const words = about(p);
   return (
@@ -631,6 +649,7 @@ export const partsToShow = (told?: S["MapParts"] | null): told is S["MapParts"] 
  *  what a change may break, then the others biggest first; under them what the code runs with,
  *  and Files. */
 export function PartRows({ web, told, blocks, now, gitRef, me }: { web: string; told: S["MapParts"]; blocks: Block[]; now: BlocksNow; gitRef: string; me?: string }) {
+  const { t } = useTranslation("smartView");
   const parts = useMemo(() => shownParts(told, blocks, now), [told, blocks, now]);
   const who = namer(blocks, me);
   const rows = [...parts].sort((a, b) => rank(a) - rank(b));
@@ -650,14 +669,14 @@ export function PartRows({ web, told, blocks, now, gitRef, me }: { web: string; 
         {runs.map((r) => {
           const b = byId.get(r.id);
           return (
-            <span key={r.id} title={r.what ?? undefined}>
+            <span key={r.id} title={r.what ? whatWord(r.what) : undefined}>
               {b && <BlockMark b={b} />}
               {r.name}
             </span>
           );
         })}
         <Link className="part-files" to={filesLink(web, gitRef)}>
-          Browse the files <ArrowRight size={13} aria-hidden />
+          {t("parts.browse")} <ArrowRight size={13} aria-hidden />
         </Link>
       </div>
     </>
