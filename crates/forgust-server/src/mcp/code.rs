@@ -650,6 +650,7 @@ mod tests {
         ("POST", "/api/v1/imports/connect"),
         ("POST", "/api/v1/imports/lookup"),
         ("POST", "/api/v1/imports/projects"),
+        ("POST", "/api/v1/imports/suggest"),
         ("POST", "/api/v1/imports/{id}/cancel"),
         ("POST", "/api/v1/imports/{id}/retry"),
         ("POST", "/api/v1/imports/{id}/start"),
