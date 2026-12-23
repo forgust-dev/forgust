@@ -217,7 +217,7 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
 
 /** What a machine reads, shown as it is: addresses, paths, scopes, events, variables, keys, commits, and
  *  what the other specs leave behind (`e2e-…`). */
-const TYPED = [/\b[0-9a-f]{8}\b/g, /\be2e-[\w./-]+/g, /SHA256:\S+|sha256=HMAC\(.*?\)|ssh-ed25519 \S+/g, /\^\(.*/g, /\S*[a-z0-9][_/@=.:\\|]+[a-z0-9]\S*/gi, /\$\w+/g, /-----[A-Z ]+-----/g, /@\w+\S*/g];
+const TYPED = [/\b[0-9a-f]{8}\b/g, /\be2e-[\w./-]+/g, /SHA256:\S+|sha256=HMAC\(.*?\)|ssh-ed25519 \S+|\bwhsec_/g, /\^\(.*/g, /\S*[a-z0-9][_/@=.:\\|]+[a-z0-9]\S*/gi, /\$\w+/g, /-----[A-Z ]+-----/g, /@\w+\S*/g];
 /** Said the same in every language: products, the examples of a form, an event's name. */
 const NAMES = /\b(UTC|SSH|X-Forgust-Signature|docker|linux|login|Claude Code|GitLab|Git|Vim|Web IDE|Playwright|SHA|HMAC|HH|MM|Acme|Marketplace|you|AAAA)\b/g;
 
