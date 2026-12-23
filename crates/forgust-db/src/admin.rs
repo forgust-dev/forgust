@@ -701,14 +701,16 @@ pub async fn set_banner(e: impl PgExecutor<'_>, b: &Banner) -> Result<()> {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct TaskQueue {
     pub task: String,
-    /// Waiting to run (now or later).
+    /// Waiting for their first run (now or later).
     pub queued: i64,
     /// Locked by a worker.
     pub running: i64,
     /// Out of attempts: they stay until retried or dropped.
     pub failed: i64,
-    /// Failed at least once, will try again.
+    /// Failed at least once, waiting to try again.
     pub retrying: i64,
+    /// Since when the oldest that could run now waits for a worker; null when none does.
+    pub waiting_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -739,15 +741,20 @@ pub struct FailedGroup {
     pub last_at: DateTime<Utc>,
 }
 
-/// The background job queue per task. The graphile_worker schema is made at
-/// worker start, so these queries are checked at run time.
+/// The background job queue per task, each job counted once. The graphile_worker
+/// schema is made at worker start, so these queries are checked at run time.
+///
+/// A worker counts an attempt as it takes the job, not as the job fails: one
+/// on its last attempt (its only one, for a backup or a task run by hand) is
+/// out of attempts while it runs. It failed only once no worker holds it.
 pub async fn job_queues(e: impl PgExecutor<'_>) -> Result<Vec<TaskQueue>> {
     let rows = sqlx::query(
         "SELECT task_identifier,
-                count(*) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts) AS queued,
+                count(*) FILTER (WHERE locked_at IS NULL AND attempts = 0) AS queued,
                 count(*) FILTER (WHERE locked_at IS NOT NULL) AS running,
-                count(*) FILTER (WHERE attempts >= max_attempts) AS failed,
-                count(*) FILTER (WHERE attempts > 0 AND attempts < max_attempts) AS retrying
+                count(*) FILTER (WHERE locked_at IS NULL AND attempts >= max_attempts) AS failed,
+                count(*) FILTER (WHERE locked_at IS NULL AND attempts > 0 AND attempts < max_attempts) AS retrying,
+                min(run_at) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts AND run_at < now()) AS waiting_since
            FROM graphile_worker.jobs GROUP BY task_identifier ORDER BY task_identifier",
     )
     .fetch_all(e)
@@ -760,16 +767,35 @@ pub async fn job_queues(e: impl PgExecutor<'_>) -> Result<Vec<TaskQueue>> {
                 running: r.try_get("running")?,
                 failed: r.try_get("failed")?,
                 retrying: r.try_get("retrying")?,
+                waiting_since: r.try_get("waiting_since")?,
             })
         })
         .collect()
+}
+
+/// Whether a job of `task` waits or runs.
+pub async fn is_active(e: impl PgExecutor<'_>, task: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM graphile_worker.jobs
+                         WHERE task_identifier = $1 AND (locked_at IS NOT NULL OR attempts < max_attempts))",
+    )
+    .bind(task)
+    .fetch_one(e)
+    .await
+}
+
+/// When the schedule last queued each of its tasks (none before the first time).
+pub async fn last_scheduled(e: impl PgExecutor<'_>) -> Result<Vec<(String, DateTime<Utc>)>> {
+    sqlx::query_as("SELECT identifier, last_execution FROM graphile_worker._private_known_crontabs WHERE last_execution IS NOT NULL")
+        .fetch_all(e)
+        .await
 }
 
 /// The latest job of `task` that ran out of attempts, if any is still there.
 pub async fn last_failed(e: impl PgExecutor<'_>, task: &str) -> Result<Option<FailedJob>> {
     let row = sqlx::query(
         "SELECT id, task_identifier, attempts, created_at, updated_at, coalesce(last_error, '') AS last_error
-           FROM graphile_worker.jobs WHERE task_identifier = $1 AND attempts >= max_attempts ORDER BY updated_at DESC LIMIT 1",
+           FROM graphile_worker.jobs WHERE task_identifier = $1 AND locked_at IS NULL AND attempts >= max_attempts ORDER BY updated_at DESC LIMIT 1",
     )
     .bind(task)
     .fetch_optional(e)
@@ -791,7 +817,7 @@ pub async fn last_failed(e: impl PgExecutor<'_>, task: &str) -> Result<Option<Fa
 pub async fn failed_jobs(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<FailedJob>> {
     let rows = sqlx::query(
         "SELECT id, task_identifier, attempts, created_at, updated_at, coalesce(last_error, '') AS last_error
-           FROM graphile_worker.jobs WHERE attempts >= max_attempts ORDER BY updated_at DESC LIMIT $1",
+           FROM graphile_worker.jobs WHERE locked_at IS NULL AND attempts >= max_attempts ORDER BY updated_at DESC LIMIT $1",
     )
     .bind(limit)
     .fetch_all(e)
@@ -817,7 +843,7 @@ pub async fn failed_groups(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<Fai
         "SELECT task_identifier, md5(split_part(coalesce(last_error, ''), chr(10), 1)) AS key,
                 min(split_part(coalesce(last_error, ''), chr(10), 1)) AS line, count(*) AS n,
                 min(created_at) AS since, max(updated_at) AS last_at
-           FROM graphile_worker.jobs WHERE attempts >= max_attempts
+           FROM graphile_worker.jobs WHERE locked_at IS NULL AND attempts >= max_attempts
           GROUP BY task_identifier, md5(split_part(coalesce(last_error, ''), chr(10), 1))
           ORDER BY max(updated_at) DESC LIMIT $1",
     )

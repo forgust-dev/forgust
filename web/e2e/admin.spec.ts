@@ -33,6 +33,13 @@ test("admin: overview, storage, jobs and health", async ({ page }) => {
 
   await adminNav(page, "Jobs");
   await expect(page.getByText("Failed jobs")).toBeVisible();
+  // each task says how often it runs on its own, from the server's schedule
+  const task = (name: string) => page.locator(".item", { has: page.getByText(name, { exact: true }) });
+  await expect(task("mirror_sweep")).toContainText("Every 5 minutes");
+  await expect(task("update_check")).toContainText("Every 6 hours");
+  await expect(task("reindex_code")).toContainText("On demand only");
+  await page.getByRole("button", { name: "Run cleanup now" }).click();
+  await expect(page.getByText("cleanup queued")).toBeVisible();
 
   await adminNav(page, "Health");
   for (const name of ["Database", "Blob store", "Git"]) {

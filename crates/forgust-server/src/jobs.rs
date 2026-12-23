@@ -61,6 +61,20 @@ pub const SCHEMA: &str = "graphile_worker";
 /// gives (none is `null`): `scheduled_tasks_read_their_payload` checks it.
 const CRONTAB: &str = "*/5 * * * * cleanup\n17 * * * * maintenance_sweep\n* * * * * ci_sweep\n* * * * * job_leases\n43 */6 * * * update_check {report:false}\n29 */6 * * * mirror_vulnerability_dbs {report:false}\n*/5 * * * * mirror_sweep\n*/15 * * * * refresh_project_metrics {}";
 
+/// The tasks that run on their own.
+#[cfg(test)]
+pub(crate) fn scheduled() -> impl Iterator<Item = &'static str> {
+    CRONTAB.lines().filter_map(|l| l.split_whitespace().nth(5))
+}
+
+/// When `task` runs on its own, as a cron line; None when nothing schedules it.
+pub(crate) fn schedule_of(task: &str) -> Option<String> {
+    CRONTAB.lines().find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        (f.get(5) == Some(&task)).then(|| f[..5].join(" "))
+    })
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct JobRequest {
     pub task: &'static str,
@@ -1150,9 +1164,6 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .schema(SCHEMA)
         // its jobs use the pool of the requests (`state.db`), the worker its own
         .pg_pool(crate::app::worker_pool(&state.db))
-        // a worker that stopped without a word (killed, its machine gone) gives its jobs back
-        // within minutes, and the queues they held, rather than after graphile's four hours
-        .worker_recovery(graphile_worker::WorkerRecoveryConfig { enabled: true, ..Default::default() })
         .define_job::<PostReceive>()
         .define_job::<Maintenance>()
         .define_job::<MaintenanceSweep>()

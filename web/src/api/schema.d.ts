@@ -556,7 +556,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The scheduled tasks an administrator may run now. */
+        /** The tasks an administrator may run now, with when each runs on its own. */
         get: operations["runnable"];
         put?: never;
         post?: never;
@@ -575,7 +575,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run a scheduled task now (queued; at most one waits at a time). */
+        /** Run a task now (queued; at most one waits at a time). */
         post: operations["run_task"];
         delete?: never;
         options?: never;
@@ -11716,6 +11716,13 @@ export interface components {
         };
         Runnable: {
             description: string;
+            /**
+             * Format: date-time
+             * @description When its schedule last queued it.
+             */
+            last_scheduled_at?: string | null;
+            /** @description When it runs on its own, as a cron line (UTC); null for one that runs on demand only. */
+            schedule?: string | null;
             task: string;
         };
         Runner: {
@@ -12500,12 +12507,12 @@ export interface components {
             failed: number;
             /**
              * Format: int64
-             * @description Waiting to run (now or later).
+             * @description Waiting for their first run (now or later).
              */
             queued: number;
             /**
              * Format: int64
-             * @description Failed at least once, will try again.
+             * @description Failed at least once, waiting to try again.
              */
             retrying: number;
             /**
@@ -12514,6 +12521,11 @@ export interface components {
              */
             running: number;
             task: string;
+            /**
+             * Format: date-time
+             * @description Since when the oldest that could run now waits for a worker; null when none does.
+             */
+            waiting_since?: string | null;
         };
         TestCaseBrief: {
             classname: string;
