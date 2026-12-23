@@ -23,11 +23,10 @@ import { SecretStorageAdmin } from "./AdminSecretStorage";
 import { RunnerPage } from "./RunnerPage";
 
 export function Admin() {
-  const { t } = useTranslation("nav");
+  useTranslation("nav"); // adminTitle, again as the language changes
   const { user } = useSession();
   const loc = useLocation();
-  const area = t("menu.admin_area");
-  usePageTitle(!user?.is_admin ? null : adminPage(loc.pathname) ? `${adminTitle(loc.pathname)} · ${area}` : area);
+  usePageTitle(user?.is_admin ? adminTitle(loc.pathname) : null);
   if (!user?.is_admin) return <NotFound />;
   // a runner opened from the list: its own page, with its own head, in the area's frame
   if (/^\/admin\/runners\/\d+$/.test(loc.pathname))

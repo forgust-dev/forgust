@@ -11,6 +11,7 @@ async function adminNav(page: Page, name: string) {
 
 test("admin: overview, storage, jobs and health", async ({ page, errors }) => {
   await page.goto("/admin");
+  await expect(page).toHaveTitle("Overview · Admin area · Forgust");
   await expect(page.locator(".side-facts dt", { hasText: /^Projects$/ })).toBeVisible();
   await expect(page.getByLabel(/Pipelines per day/)).toBeVisible();
 
@@ -34,7 +35,11 @@ test("admin: overview, storage, jobs and health", async ({ page, errors }) => {
   await adminNav(page, "Jobs");
   await expect(page.getByText("Failed jobs")).toBeVisible();
 
+  // from a page of the area to another, the tab still says which area
+  await adminNav(page, "Secret storage");
+  await expect(page).toHaveTitle("Secret storage · Admin area · Forgust");
   await adminNav(page, "Health");
+  await expect(page).toHaveTitle("Health · Admin area · Forgust");
   for (const name of ["Database", "Blob store", "Git"]) {
     await expect(page.locator(".item", { hasText: name }).getByLabel("OK")).toBeVisible();
   }
