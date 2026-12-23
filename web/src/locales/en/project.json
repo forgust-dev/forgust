@@ -83,7 +83,8 @@
     "delete_tag": "Delete tag",
     "delete_tag_name": "Delete tag {{name}}",
     "delete_tag_title": "Delete the tag {{name}}?",
-    "delete_tag_body": "{{image}} can no longer be pulled."
+    "delete_tag_body": "{{image}} can no longer be pulled.",
+    "from_server": "Pull from a server"
   },
   "cleanup": {
     "title": "Cleanup policy",

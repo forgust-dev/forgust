@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Container, Trash2 } from "lucide-react";
+import { Container, KeyRound, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, type S } from "../../api/client";
 import { ago, size } from "../../words";
 import { AS_TYPED, Badge, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
 import type { Ctx } from "./Project";
+import { giveAccessLink } from "../../machineAccessLink";
 import { useConfirm } from "../../shell/dialog";
 import { Switch } from "../../components/controls";
 import { SaveRow, useSaved } from "../../components/settings";
@@ -16,7 +18,13 @@ export function Registry({ ctx }: { ctx: Ctx }) {
   const q = useQuery({ queryKey: ["registry", ctx.p.id], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry`) });
   return (
     <div className="stack">
-      <ListHead title={t("nav:menu.container_registry")} sub={t("registry.sub")} />
+      <ListHead title={t("nav:menu.container_registry")} sub={t("registry.sub")}>
+        {ctx.p.can_admin && !ctx.p.archived && q.data?.enabled && (
+          <Link className="btn" to={giveAccessLink(ctx.web, "pull_images")}>
+            <KeyRound size={14} /> {t("registry.from_server")}
+          </Link>
+        )}
+      </ListHead>
       <Q q={q}>
         {(info) =>
           !info.enabled ? (

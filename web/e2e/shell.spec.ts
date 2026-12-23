@@ -162,10 +162,10 @@ test("pages and numbers in the palette", async ({ page }) => {
   await expect(page.locator(".page-head h1")).toBeVisible();
   await page.keyboard.press("Control+k");
   await dialog.locator("input").fill("deploy key");
-  await expect(dialog.getByRole("option").first()).toHaveText("Settings › Deploy keys");
+  await expect(dialog.getByRole("option").first()).toHaveText("Settings › Machine access");
   await page.keyboard.press("Enter");
-  await at(page, `${P}/-/settings/repository#deploy-keys`);
-  await expect(page.locator("#deploy-keys")).toBeInViewport();
+  await at(page, `${P}/-/settings/machine_access`);
+  await expect(page.locator("#machine-access")).toBeInViewport();
   // a merge request by its number, from elsewhere: its title once found
   await page.keyboard.press("Control+k");
   await dialog.locator("input").fill(`${SEED.group}/${SEED.project}!1`);

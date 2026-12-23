@@ -17,6 +17,7 @@ export const SETTINGS_PAGES = [
   { slug: "merge_requests", label: en.settings.merge_requests },
   { slug: "ci_cd", label: en.settings.ci_cd },
   { slug: "automation", label: en.settings.automation },
+  { slug: "machine_access", label: en.settings.machine_access },
   { slug: "integrations", label: en.settings.integrations },
 ] as const;
 
@@ -69,9 +70,6 @@ export const SETTINGS_SECTIONS = named<{ slug: SettingsSlug; id: SectionId; word
   { slug: "repository", id: "protected-tags", words: "protect release" },
   { slug: "repository", id: "push-rules", words: "commit messages regex secrets signed signatures file size" },
   { slug: "repository", id: "locked-files", words: "lfs lock" },
-  // no "ssh": that is your own SSH keys, too often added as a deploy key
-  { slug: "repository", id: "deploy-keys" },
-  { slug: "repository", id: "deploy-tokens", words: "clone credentials" },
   { slug: "repository", id: "mirroring", words: "mirrors push pull sync github gitlab" },
   { slug: "merge_requests", id: "merge-checks", words: "pipeline must succeed merge trains security findings" },
   { slug: "merge_requests", id: "approvals", words: "approvals approve" },
@@ -88,7 +86,6 @@ export const SETTINGS_SECTIONS = named<{ slug: SettingsSlug; id: SectionId; word
   { slug: "automation", id: "bot", words: "commands quick actions slash label assign merge reviewers" },
   { slug: "automation", id: "smart-view", words: "map blocks" },
   { slug: "integrations", id: "webhooks", words: "hooks slack discord teams matrix mattermost" },
-  { slug: "integrations", id: "access-tokens", words: "tokens api bot" },
   { slug: "integrations", id: "prometheus-metrics", words: "metrics prometheus grafana analytics monitoring" },
 ]);
 
@@ -103,6 +100,7 @@ export const GROUP_SETTINGS_PAGES = [
   { slug: "organization", label: en.settings.organization, org: true },
   { slug: "ci_cd", label: en.settings.ci_cd, group: true },
   { slug: "automation", label: en.settings.automation },
+  { slug: "machine_access", label: en.settings.machine_access },
   { slug: "integrations", label: en.settings.integrations },
 ] as const;
 
@@ -130,8 +128,6 @@ export const GROUP_SETTINGS_SECTIONS = named<{ slug: GroupSettingsSlug; id: Sect
   { slug: "automation", id: "dependency-updates", words: "renovate" },
   { slug: "automation", id: "security-scanning", words: "sast secrets dependencies sbom trivy semgrep" },
   { slug: "integrations", id: "webhooks", words: "hooks slack discord teams matrix mattermost" },
-  { slug: "integrations", id: "access-tokens", words: "tokens api bot" },
-  { slug: "integrations", id: "deploy-tokens", words: "clone credentials" },
 ]);
 
 /** The sections of the settings pages this group has. */
@@ -139,3 +135,7 @@ export function groupSettingsSections(g: { is_org: boolean; kind: string }) {
   const pages = new Set<string>(groupSettingsPages(g).map((s) => s.slug));
   return GROUP_SETTINGS_SECTIONS.filter((s) => pages.has(s.slug));
 }
+
+/** An old link to the deploy keys, deploy tokens or access tokens, each a section of another page
+ *  before Machine access held them all. */
+export const toMachineAccess = (page: string, hash: string) => page !== "machine_access" && ["#deploy-keys", "#deploy-tokens", "#access-tokens"].includes(hash);

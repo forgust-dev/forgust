@@ -42,10 +42,8 @@
     "updates_unavailable": "This instance does not offer dependency updates."
   },
   "integrations": {
-    "sub": "Webhooks and tokens for scripts and other services, across the group's projects.",
-    "webhooks": "Call a URL when something happens in any project of the group.",
-    "access_tokens": "Tokens for scripts and integrations, acting as a bot member of this group.",
-    "deploy_tokens": "Credentials to clone the group's repositories without a user account."
+    "about": "Webhooks for other services, across the group's projects.",
+    "webhooks": "Call a URL when something happens in any project of the group."
   },
   "general": {
     "sub": "Name, picture and place of the {{group}} group.",

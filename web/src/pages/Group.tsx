@@ -13,11 +13,11 @@ import { SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/
 import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
 import { useTopOnSwitch } from "../shell/scroll";
-import { groupSettingsPages, groupSettingsSections, settingsTitle } from "./project/settingsPages";
+import { groupSettingsPages, groupSettingsSections, settingsTitle, toMachineAccess } from "./project/settingsPages";
 import { VariablesPanel } from "./project/ci/Settings";
 import { RunnersPanel } from "./project/ci/Runners";
 import { Members, PlaceField } from "../components/Members";
-import { AccessTokens, DeployTokens } from "../components/Tokens";
+import { MachineAccess } from "../components/MachineAccess";
 import { Webhooks } from "../components/Webhooks";
 import { GroupRow, ProjectRow, ProjectStateBadges } from "./Dashboard";
 import { VisibilityBadge } from "../components/visibility";
@@ -251,10 +251,11 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
  * (`settings#webhooks`) leads to the page holding it now.
  */
 function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string }) {
-  const { t } = useTranslation(["group", "nav"]);
+  const { t } = useTranslation(["group", "nav", "settings"]);
   useTopOnSwitch(page);
   useHashSection();
   const { hash } = useLocation();
+  if (toMachineAccess(page, hash)) return <Navigate to={`/${group.full_path}/-/settings/machine_access`} replace />;
   const found = groupSettingsPages(group).find((s) => s.slug === page);
   const moved = page === "" ? groupSettingsSections(group).find((s) => s.slug !== "" && `#${s.id}` === hash) : undefined;
   if (moved) return <Navigate to={`/${group.full_path}/-/settings/${moved.slug}${hash}`} replace />;
@@ -292,13 +293,28 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
           </Section>
         </div>
       );
+    case "machine_access":
+      return (
+        <div className="stack settings-page">
+          <ListHead title={settingsTitle("machine_access")} sub={t("settings:machine_access.group_sub")} />
+          <MachineAccess
+            description={t("settings:machine_access.group_description")}
+            place={{
+              base: `/groups/${group.id}`,
+              // not words: the part to replace
+              httpUrl: `${window.location.origin}/${group.full_path}/PROJECT.git`,
+              registry: group.registry_host ? { host: group.registry_host, image: `${group.registry_host}/${group.full_path}/PROJECT` } : undefined,
+              apiUrl: `${window.location.origin}/api/v1/groups/${group.id}`,
+              bots: group.kind === "group",
+            }}
+          />
+        </div>
+      );
     case "integrations":
       return (
         <div className="stack settings-page">
-          <ListHead title={settingsTitle("integrations")} sub={t("integrations.sub")} />
+          <ListHead title={settingsTitle("integrations")} sub={t("integrations.about")} />
           <Webhooks base={`/groups/${group.id}`} title={t("nav:settings_sections.webhooks")} description={t("integrations.webhooks")} />
-          <AccessTokens base={`/groups/${group.id}`} title={t("nav:settings_sections.access_tokens")} description={t("integrations.access_tokens")} />
-          <DeployTokens base={`/groups/${group.id}`} title={t("nav:settings_sections.deploy_tokens")} description={t("integrations.deploy_tokens")} />
         </div>
       );
   }

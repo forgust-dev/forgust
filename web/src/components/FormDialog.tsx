@@ -7,6 +7,11 @@ import { InWindow } from "./controls";
 
 /** The field a window starts on: its first one that can be typed in or chosen. */
 const FIRST = 'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [role="combobox"]:not([disabled])';
+/** Among choices, the one chosen: its ring on another would show two. */
+const first = (popup: HTMLElement | null) => {
+  const field = popup?.querySelector<HTMLElement>(FIRST);
+  return field?.closest('[role="radiogroup"]')?.querySelector<HTMLElement>('[role="radio"][data-checked]') ?? field;
+};
 
 /**
  * A window that adds a row to a list or changes one: its title, then its form (the fields, then
@@ -37,7 +42,7 @@ export function FormDialog({ open, onClose, title, result, steps, keep, children
   const at = view.steps?.at;
   const was = useRef(at);
   useEffect(() => {
-    if (open && was.current !== at) (popup.current?.querySelector<HTMLElement>(FIRST) ?? popup.current?.querySelector<HTMLElement>("button:not([disabled])"))?.focus();
+    if (open && was.current !== at) (first(popup.current) ?? popup.current?.querySelector<HTMLElement>("button:not([disabled])"))?.focus();
     was.current = at;
   }, [open, at]);
   return (
@@ -52,7 +57,7 @@ export function FormDialog({ open, onClose, title, result, steps, keep, children
     >
       <Dialog.Portal>
         <Dialog.Backdrop className="modal-backdrop" />
-        <Dialog.Popup ref={popup} className="modal form-modal" initialFocus={() => popup.current?.querySelector<HTMLElement>(FIRST) ?? true} onInput={() => setTyped(true)}>
+        <Dialog.Popup ref={popup} className="modal form-modal" initialFocus={() => first(popup.current) ?? true} onInput={() => setTyped(true)}>
           <InWindow.Provider value>
             <Dialog.Title className="modal-title">{view.title}</Dialog.Title>
             {view.steps && <Steps {...view.steps} />}

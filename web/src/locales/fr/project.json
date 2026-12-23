@@ -83,7 +83,8 @@
     "delete_tag": "Supprimer le tag",
     "delete_tag_name": "Supprimer le tag {{name}}",
     "delete_tag_title": "Supprimer le tag {{name}} ?",
-    "delete_tag_body": "{{image}} ne pourra plus être récupérée."
+    "delete_tag_body": "{{image}} ne pourra plus être récupérée.",
+    "from_server": "Récupérer depuis un serveur"
   },
   "cleanup": {
     "title": "Règles de nettoyage",

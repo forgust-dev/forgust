@@ -12,8 +12,9 @@ import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
 import { navAttrs } from "./CodeNav";
-import { BookOpen, ChevronDown, ChevronRight, Code2, Download, FileText, Folder, FolderOpen, History, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, Code2, Download, FileText, Folder, FolderOpen, History, KeyRound, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
+import { giveAccessLink } from "../../machineAccessLink";
 import { fetchers, keys, prefetch, rawQuery, usePrefetch } from "../../prefetch";
 import { openPalette, useShortcuts } from "../../shell/palette";
 import { usePref } from "../../shell/theme";
@@ -150,6 +151,14 @@ export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; sm
             ))}
           </div>
         </div>
+        {ctx.p.can_admin && !ctx.p.archived && (
+          <div className="clone-row">
+            <span className="muted small">{t("clone.server")}</span>
+            <Link className="btn small" to={giveAccessLink(ctx.web, "pull_code")}>
+              <KeyRound size={13} /> {t("clone.give")}
+            </Link>
+          </div>
+        )}
         <div className="clone-row">
           <span className="muted small">{t("clone.download", { ref: refName(gitRef) })}</span>
           <a className="btn small" href={`/api/v1${ctx.base}/archive${qs({ ref: gitRef, format: "zip" })}`}>

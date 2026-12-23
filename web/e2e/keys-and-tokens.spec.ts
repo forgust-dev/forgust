@@ -1,19 +1,7 @@
 // Taking access away asks first, saying who loses what: an SSH key, a deploy key, a deploy token
 // and a project's access token, each kept by Cancel, then gone by the confirmation.
-import { generateKeyPairSync } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { test, expect, P, apiCall, csrfHeaders } from "./fixtures";
-
-/** A fresh public key, as `ssh-keygen -t ed25519` writes it. */
-function sshKey(): string {
-  const raw = Buffer.from(generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x!, "base64url");
-  const part = (b: Buffer) => {
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(b.length);
-    return Buffer.concat([length, b]);
-  };
-  return `ssh-ed25519 ${Buffer.concat([part(Buffer.from("ssh-ed25519")), part(raw)]).toString("base64")} e2e`;
-}
+import { test, expect, P, apiCall, csrfHeaders, sshKey } from "./fixtures";
 
 /** The row holding `text` goes by its button `button`: the window titled `title` asks first,
  *  Cancel keeps the row, `action` takes it away. */
@@ -42,23 +30,12 @@ test("deleting a key or revoking a token asks first; Cancel keeps it", async ({ 
   try {
     await page.goto("/profile/keys");
     await askedFirst(page, `e2e ssh ${n}`, `Delete SSH key e2e ssh ${n}`, `Delete the SSH key “e2e ssh ${n}”?`, "Delete key");
-    await page.goto(`${P}/-/settings/repository`);
-    await askedFirst(page, `e2e deploy key ${n}`, `Delete deploy key e2e deploy key ${n}`, `Delete the deploy key “e2e deploy key ${n}”?`, "Delete key");
-    // a revoked token stays listed, marked so
-    const deploy = page.locator(".item", { hasText: `e2e-deploy-${n}` });
-    await deploy.getByRole("button", { name: "Revoke", exact: true }).click();
-    await expect(page.getByRole("alertdialog")).toContainText(`Revoke the deploy token “e2e-deploy-${n}”?`);
-    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
-    await expect(deploy.getByRole("button", { name: "Revoke", exact: true })).toBeVisible();
-    await deploy.getByRole("button", { name: "Revoke", exact: true }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Revoke token", exact: true }).click();
-    await expect(deploy).toContainText("Revoked");
-    await page.goto(`${P}/-/settings/integrations`);
-    const access = page.locator(".item", { hasText: `e2e-access-${n}` });
-    await access.getByRole("button", { name: "Revoke", exact: true }).click();
-    await expect(page.getByRole("alertdialog")).toContainText(`Revoke the token “e2e-access-${n}”?`);
-    await page.getByRole("alertdialog").getByRole("button", { name: "Revoke token", exact: true }).click();
-    await expect(access).toContainText("Revoked");
+    await page.goto(`${P}/-/settings/machine_access`);
+    await askedFirst(page, `e2e deploy key ${n}`, `Revoke e2e deploy key ${n}`, `Revoke the access “e2e deploy key ${n}”?`, "Revoke access");
+    for (const name of [`e2e-deploy-${n}`, `e2e-access-${n}`]) await askedFirst(page, name, `Revoke ${name}`, `Revoke the access “${name}”?`, "Revoke access");
+    // a revoked token stays, apart from what still works
+    await page.getByRole("button", { name: /that no longer works?$/ }).click();
+    for (const name of [`e2e-deploy-${n}`, `e2e-access-${n}`]) await expect(page.locator(".item", { hasText: name })).toContainText("Revoked");
   } finally {
     // what a failure half-way left behind; each call may find it gone already
     const headers = await csrfHeaders(page);

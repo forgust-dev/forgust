@@ -21,12 +21,12 @@ test("a group's settings are pages, with the project's sub-menu", async ({ page 
     await at(page, `${web}/-/settings`);
     // its pages under its name, Back to the group's Overview first (the drawer stays open on them)
     const pages = menu.getByRole("group", { name: "Settings" });
-    await expect(pages.getByRole("link")).toHaveText(["General", "Organization", "CI/CD", "Automation", "Integrations"]);
+    await expect(pages.getByRole("link")).toHaveText(["General", "Organization", "CI/CD", "Automation", "Machine access", "Integrations"]);
     await expect(menu.locator(".side-link.back")).toHaveText("Overview");
     await expect(pages.getByRole("link", { name: "General" })).toHaveClass(/active/);
     await pages.getByRole("link", { name: "Integrations" }).click();
     await at(page, `${web}/-/settings/integrations`);
-    for (const name of ["Webhooks", "Access tokens", "Deploy tokens"]) await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Webhooks", exact: true })).toBeVisible();
     // the rest of the group's pages under them, a click away
     await drawer();
     await expect(menu.locator(".side-bottom .side-link")).toHaveText(["Analytics", "Members"]);
@@ -40,7 +40,7 @@ test("a group's settings are pages, with the project's sub-menu", async ({ page 
     await page.goto(`${web}/team-${k}/-/settings`);
     await expect(page.getByRole("heading", { name: "Path and place" })).toBeVisible();
     await drawer();
-    await expect(menu.getByRole("group", { name: "Settings" }).getByRole("link")).toHaveText(["General", "CI/CD", "Automation", "Integrations"]);
+    await expect(menu.getByRole("group", { name: "Settings" }).getByRole("link")).toHaveText(["General", "CI/CD", "Automation", "Machine access", "Integrations"]);
     await page.goto(`${web}/-/settings/organization`);
     await expect(page.getByRole("heading", { name: "Organization policy" })).toBeVisible();
     await page.goto(`${web}/team-${k}/-/settings/organization`);
@@ -61,10 +61,13 @@ test("the palette finds each section of a group's settings", async ({ page }) =>
     await page.keyboard.press("Control+k");
     const dialog = page.getByRole("dialog", { name: "Search" });
     await dialog.locator("input").fill("deploy token");
-    await expect(dialog.getByRole("option").first()).toHaveText("Settings › Deploy tokens");
+    await expect(dialog.getByRole("option").first()).toHaveText("Settings › Machine access");
     await page.keyboard.press("Enter");
-    await at(page, `/found-${k}/-/settings/integrations#deploy-tokens`);
-    await expect(page.locator("#deploy-tokens")).toBeInViewport();
+    await at(page, `/found-${k}/-/settings/machine_access`);
+    await expect(page.locator("#machine-access")).toBeInViewport();
+    // where the deploy tokens were before
+    await page.goto(`/found-${k}/-/settings/integrations#deploy-tokens`);
+    await at(page, `/found-${k}/-/settings/machine_access`);
   } finally {
     await api("delete", `/groups/${org.id}`);
   }
