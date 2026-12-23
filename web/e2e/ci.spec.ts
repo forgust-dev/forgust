@@ -82,6 +82,10 @@ test("run a pipeline, in a window over the list", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const status = page.getByRole("navigation", { name: "Status" }).getByRole("button", { name: "Canceled" });
   await status.click();
+  // in the address: a reload keeps it
+  await expect(page).toHaveURL(/\/-\/pipelines\?status=canceled$/);
+  await page.reload();
+  await expect(status).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("link", { name: "Run pipeline" }).first().click();
   await expect(run).toBeVisible();
   await at(page, new RegExp(`^${P}/-/pipelines/new$`));

@@ -24,6 +24,8 @@ const KINDS = ["sast", "secret_detection", "dependency_scanning", "container_sca
 const kindName = (k: string) => say(`kind.${k as "sast"}`, { defaultValue: k });
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"] as const;
+/** Which findings the list shows (`?state=`): the open ones unless asked otherwise. */
+const STATES = ["detected", "dismissed", "resolved", "all"] as const;
 
 const REASONS = ["false_positive", "acceptable_risk", "used_in_tests", "mitigating_control", "not_applicable"] as const;
 
@@ -148,12 +150,21 @@ function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
 
 export function SecurityPage({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["security", "nav"]);
-  const [state, setState] = useState<"detected" | "dismissed" | "resolved" | "all">("detected");
-  const [severity, setSeverity] = useState("");
-  const [kind, setKind] = useState("");
+  // all it is filtered by but the search is in the address: a reload, Back or a link keeps it
+  const [params, setParams] = useSearchParams();
+  const state = STATES.find((s) => s === params.get("state")) ?? "detected";
+  const severity = SEVERITIES.find((s) => s === params.get("severity")) ?? "";
+  const kind = KINDS.find((k) => k === params.get("kind")) ?? "";
+  const set = (what: "state" | "severity" | "kind", v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(what, v);
+    else next.delete(what);
+    // the finding the page opened on is another list's
+    next.delete("finding");
+    setParams(next, { replace: true });
+  };
   const [search, setSearch] = useState("");
   // a finding asked for by the address (the Overview's "Look at the first"): open, and gone to
-  const [params] = useSearchParams();
   const asked = Number(params.get("finding")) || null;
   const [open, setOpen] = useState<number | null>(asked);
   // a finding picked in the card: shown open in the list, once it is there
@@ -176,9 +187,7 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
     setFocus(null);
   }, [focus, q.data]);
   const openFinding = (f: Finding) => {
-    setState("detected");
-    setSeverity("");
-    setKind("");
+    setParams({}, { replace: true });
     setSearch("");
     setOpen(f.id);
     setFocus(f.id);
@@ -210,7 +219,7 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
                     type="button"
                     className={`sev-count${severity === sv ? " active" : ""}`}
                     aria-pressed={severity === sv}
-                    onClick={() => setSeverity(severity === sv ? "" : sv)}
+                    onClick={() => set("severity", severity === sv ? "" : sv)}
                   >
                     <SeverityBadge severity={sv} /> <strong>{s.counts[sv]}</strong>
                   </button>
@@ -220,7 +229,7 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
                 <FilterTabs
                   label={t("page.state")}
                   value={state}
-                  onChange={setState}
+                  onChange={(v) => set("state", v === "detected" ? "" : v)}
                   options={[
                     // open: every severity's, as the other tabs count theirs
                     { value: "detected", label: t("page.open"), count: s.counts.critical + s.counts.high + s.counts.medium + s.counts.low + s.counts.info + s.counts.unknown },
@@ -234,7 +243,7 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
                     label={t("page.kind")}
                     style={{ width: 170 }}
                     value={kind}
-                    onChange={setKind}
+                    onChange={(v) => set("kind", v)}
                     options={[{ value: "", label: t("page.every_kind") }, ...KINDS.map((value) => ({ value, label: kindName(value) }))]}
                   />
                   <SearchField value={search} onChange={setSearch} placeholder={t("page.filter")} />
