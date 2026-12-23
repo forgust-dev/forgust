@@ -1907,6 +1907,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Projects of the source for what is typed so far (`path`): an owner's once it says `owner/` (100
+         *     at most, to narrow while typing), those of that name after it (10), or by words (10); nothing
+         *     typed, the token's own. Never waits: a source that refuses, has reached its limit or is slow
+         *     suggests nothing.
+         */
+        post: operations["suggest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports/{id}": {
         parameters: {
             query?: never;
@@ -12506,6 +12528,17 @@ export interface components {
             /** Format: int64 */
             uploads_count: number;
         };
+        SuggestedProject: {
+            description: string;
+            full_path: string;
+            /** @description private / internal / public */
+            visibility: string;
+        };
+        Suggestions: {
+            /** @description The source has others: asking with more of the name finds them. */
+            more: boolean;
+            projects: components["schemas"]["SuggestedProject"][];
+        };
         Tag: {
             /** Format: date-time */
             created_at: string;
@@ -15816,6 +15849,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceInfo"][];
+                };
+            };
+        };
+    };
+    suggest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suggestions"];
                 };
             };
         };

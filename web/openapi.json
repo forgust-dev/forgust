@@ -3210,6 +3210,36 @@
         }
       }
     },
+    "/api/v1/imports/suggest": {
+      "post": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Projects of the source for what is typed so far (`path`): an owner's once it says `owner/` (100\nat most, to narrow while typing), those of that name after it (10), or by words (10); nothing\ntyped, the token's own. Never waits: a source that refuses, has reached its limit or is slow\nsuggests nothing.",
+        "operationId": "suggest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/imports/{id}": {
       "get": {
         "tags": [
@@ -27952,6 +27982,45 @@
           "uploads_count": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SuggestedProject": {
+        "type": "object",
+        "required": [
+          "full_path",
+          "description",
+          "visibility"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "full_path": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "private / internal / public"
+          }
+        }
+      },
+      "Suggestions": {
+        "type": "object",
+        "required": [
+          "projects",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean",
+            "description": "The source has others: asking with more of the name finds them."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedProject"
+            }
           }
         }
       },

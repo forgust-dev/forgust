@@ -17,6 +17,8 @@ use super::model::{Result, SourceError};
 /// hourly); beyond that the job is retried later.
 const MAX_WAIT: Duration = Duration::from_secs(65 * 60);
 const PER_PAGE: usize = 100;
+/// The most of a page [`Http::first`] reads.
+const MAX_FIRST: usize = 8 << 20;
 /// Safety stop for runaway pagination.
 const MAX_PAGES: usize = 2000;
 
@@ -91,6 +93,30 @@ impl Http {
         url.query_pairs_mut().extend_pairs(query);
         let resp = self.send_with(Method::GET, url.clone(), false).await?;
         resp.json::<T>().await.map_err(|e| SourceError::Other(format!("{}: unexpected answer: {e}", url.path())))
+    }
+
+    /// The first page of a list, `n` items at most, and whether it has another: asked once, whatever
+    /// the answer (a limit, an error). For what a form suggests, which nobody waits for.
+    pub async fn first<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)], n: usize) -> Result<(T, bool)> {
+        let mut url = self.url(path)?;
+        url.query_pairs_mut().extend_pairs(query).append_pair(self.page_param, &n.to_string());
+        let failed = |e: reqwest::Error| SourceError::Transient(e.to_string());
+        let mut resp = self.client.get(url.clone()).send().await.map_err(failed)?;
+        match resp.status() {
+            s if s.is_success() => {}
+            StatusCode::NOT_FOUND => return Err(SourceError::NotFound(url.path().to_string())),
+            s => return Err(SourceError::Refused(format!("{}: {s}", url.path()))),
+        }
+        let more = next_link(resp.headers()).is_some();
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(failed)? {
+            if body.len() + chunk.len() > MAX_FIRST {
+                return Err(SourceError::Other(format!("{}: the answer is too large", url.path())));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let page = serde_json::from_slice(&body).map_err(|e| SourceError::Other(format!("{}: unexpected answer: {e}", url.path())))?;
+        Ok((page, more))
     }
 
     async fn send_with(&self, method: Method, url: Url, wait_out_limits: bool) -> Result<reqwest::Response> {

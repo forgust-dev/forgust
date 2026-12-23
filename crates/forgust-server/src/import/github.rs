@@ -341,6 +341,27 @@ impl Source for GitHub {
         Ok(self.http.get::<HRepo>(&format!("repos/{id}"), &[]).await?.source())
     }
 
+    /// Through the search, whose limit is its own: suggestions never use up the requests an import
+    /// without a token counts (60 an hour).
+    async fn suggest(&self, typed: Typed<'_>) -> Result<Suggested> {
+        #[derive(Deserialize)]
+        struct Found {
+            items: Vec<HRepo>,
+        }
+        let (q, n) = match typed {
+            Typed::Mine => {
+                let mine = [("affiliation", "owner,collaborator,organization_member"), ("sort", "pushed")];
+                let (list, more): (Vec<HRepo>, bool) = self.http.first("user/repos", &mine, SUGGEST_ALL).await?;
+                return Ok((list.iter().map(HRepo::source).collect(), more));
+            }
+            Typed::Under { owner, name: "" } => (format!("user:{owner} fork:true"), SUGGEST_ALL),
+            Typed::Under { owner, name } => (format!("{name} in:name user:{owner} fork:true"), SUGGEST_FEW),
+            Typed::Words(words) => (words.to_string(), SUGGEST_FEW),
+        };
+        let (found, more): (Found, bool) = self.http.first("search/repositories", &[("q", &q)], n).await?;
+        Ok((found.items.iter().map(HRepo::source).collect(), more))
+    }
+
     fn git_auth(&self) -> Vec<(String, String)> {
         if self.token.is_empty() {
             return Vec::new();

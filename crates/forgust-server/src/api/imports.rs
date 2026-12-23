@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 use crate::auth::authz::{GroupAction, require_group};
 use crate::auth::{Principal, SignedIn};
 use crate::error::{ApiError, ApiResult};
-use crate::import::model::{Kind, SourceError, SourceNamespace, SourceProject};
+use crate::import::model::{Kind, SourceError, SourceNamespace, SourceProject, Suggested};
 use crate::import::{self, ImportJob, Options};
 use crate::state::AppState;
 
@@ -20,6 +20,9 @@ const MAX_PROJECTS: usize = 300;
 const FIRST_USERS: i64 = 20;
 /// People named when they are asked for.
 const MAX_USERS: i64 = 2000;
+
+/// How long a source has to answer with suggestions: past it, the path is typed by hand sooner.
+const SUGGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn source_error(e: SourceError) -> ApiError {
     match e {
@@ -163,6 +166,40 @@ pub async fn lookup(
         Err(SourceError::NotFound(_)) => Err(ApiError::bad(format!("`{path}` was not found, or is private and the token cannot read it"))),
         Err(e) => Err(source_error(e)),
     }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SuggestedProject {
+    pub full_path: String,
+    pub description: String,
+    /// private / internal / public
+    pub visibility: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Suggestions {
+    pub projects: Vec<SuggestedProject>,
+    /// The source has others: asking with more of the name finds them.
+    pub more: bool,
+}
+
+/// Projects of the source for what is typed so far (`path`): an owner's once it says `owner/` (100
+/// at most, to narrow while typing), those of that name after it (10), or by words (10); nothing
+/// typed, the token's own. Never waits: a source that refuses, has reached its limit or is slow
+/// suggests nothing.
+#[utoipa::path(post, path = "/api/v1/imports/suggest", request_body = LookupBody, responses((status = 200, body = Suggestions)), tag = "imports")]
+pub async fn suggest(State(state): State<AppState>, SignedIn(_, _p): SignedIn, Json(req): Json<LookupBody>) -> Json<Suggestions> {
+    let ask = async {
+        let typed = import::typed(req.source, &req.path, !req.token.trim().is_empty())?;
+        let src = import::connect(&state, req.source, &req.url, &req.token).await.ok()?;
+        src.suggest(typed).await.inspect_err(|e| tracing::debug!(error = %e, "import: nothing to suggest")).ok()
+    };
+    let (projects, more): Suggested = tokio::time::timeout(SUGGEST_WAIT, ask).await.ok().flatten().unwrap_or_default();
+    let projects = projects
+        .into_iter()
+        .map(|p| SuggestedProject { full_path: p.full_path, description: p.description, visibility: p.visibility })
+        .collect();
+    Json(Suggestions { projects, more })
 }
 
 #[derive(Deserialize, ToSchema)]

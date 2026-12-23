@@ -10191,6 +10191,13 @@ a.label-chip:hover {
   border-radius: var(--radius-lg);
   background: var(--bg);
 }
+.import-find {
+  display: block;
+  min-width: 0;
+}
+.inline-form .import-find {
+  flex: 1 1 220px;
+}
 .import-connected {
   display: flex;
   align-items: center;
@@ -12605,8 +12612,13 @@ a.chart-timeline-mark:focus-visible {
   padding-left: 8px;
 }
 /* "nothing matches" is always there for assistive tech; empty, it takes no room */
-.suggest .combo-empty:empty {
+.suggest .combo-empty:empty,
+.suggest.quiet[data-empty] {
   display: none;
+}
+/* another server's: as wide as the field, however long a description */
+.suggest.quiet {
+  max-width: max(var(--anchor-width, 0px), min(300px, var(--available-width, 300px)));
 }
 .suggest-item .select-text {
   flex: 1;

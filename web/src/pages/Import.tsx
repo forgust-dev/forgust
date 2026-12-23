@@ -6,10 +6,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ChevronUp, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, size as sizeOf } from "../words";
-import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, SearchField, Section, StateBadge } from "../components/ui";
-import { Choices, Segmented, Select } from "../components/controls";
+import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, SearchField, Section, StateBadge, useDebounced } from "../components/ui";
+import { Choices, Segmented, Select, Suggest } from "../components/controls";
 import { Steps } from "../components/FormDialog";
-import { VisibilityBadge } from "../components/visibility";
+import { Visibility, VisibilityBadge } from "../components/visibility";
 import { useSession } from "../session";
 import { useAct } from "../shell/toast";
 import { useConfirm } from "../shell/dialog";
@@ -174,7 +174,7 @@ export function ImportPage() {
           </FieldGroup>
           {mode === "one" && (
             <Field label={t("form.project")} hint={t("form.project_hint")}>
-              <input {...AS_TYPED} value={path} onChange={(e) => pastePath(e.target.value)} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
+              <ProjectField conn={conn} value={path} onChange={pastePath} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
             </Field>
           )}
           <p className="small muted" style={{ margin: 0 }}>
@@ -190,6 +190,74 @@ export function ImportPage() {
       )}
       <ImportHistory />
     </div>
+  );
+}
+
+/** What the source suggests for `path` (`owner/`, `owner/name` or words), kept: an owner's projects are
+ * asked for once. An answer with none (its limit, it refused) is soon asked for again. */
+const useSuggested = (conn: Conn, path: string, wanted: boolean) =>
+  useQuery({
+    queryKey: ["import-suggest", conn.source, conn.url, conn.token, path],
+    queryFn: () => api.post<S["Suggestions"]>("/imports/suggest", { ...conn, path }),
+    enabled: wanted,
+    retry: false,
+    staleTime: (q) => (q.state.data?.projects.length ? 300_000 : 10_000),
+    // more of the same name: what the last one found stays until the next comes
+    placeholderData: (last, q) => (String(q?.queryKey.at(-1)).includes("/") === path.includes("/") ? last : undefined),
+  });
+
+/**
+ * A project of the source, suggested as one types: its owner's once `owner/` is there, narrowed here;
+ * without one, the token's own, else by words. It fills the field, it does not gate it: nothing is
+ * said while the source is asked, nor when it refuses, and an address is taken as it is.
+ */
+function ProjectField({ conn, value, onChange, placeholder, label }: { conn: Conn; value: string; onChange: (v: string) => void; placeholder: string; label?: string }) {
+  // asked for while the field is in use: never at each letter of the token, nor of the address
+  const [here, setHere] = useState(false);
+  const typed = value.trim().replace(/^\/+/, "").toLowerCase();
+  const at = typed.lastIndexOf("/") + 1;
+  const asked = here && parseUrl(value) === null;
+  // the owner stands once its slash is typed, whatever is typed after it
+  const owner = useDebounced(typed.slice(0, at), 200);
+  const text = useDebounced(typed, 250);
+  const theirs = useSuggested(conn, owner, asked && (owner !== "" || !!conn.token));
+  const like = (p: S["SuggestedProject"]) => {
+    const path = p.full_path.toLowerCase();
+    return path.startsWith(typed.slice(0, at)) && typed.slice(at).split(/\s+/).every((word) => path.includes(word, at));
+  };
+  const known = (theirs.data?.projects ?? []).filter(like);
+  // by its name: an owner's when they have more than was listed; without one, when the token has none like it
+  const settled = theirs.isFetched && !theirs.isPlaceholderData;
+  const wanted = text.includes("/") ? text !== owner && settled && !!theirs.data?.more : text !== "" && (!conn.token || (settled && known.length === 0));
+  const named = useSuggested(conn, text, asked && wanted);
+  const found = (named.data?.projects ?? []).filter((p) => at === 0 || like(p));
+  const rank = (p: S["SuggestedProject"]) => (p.full_path.toLowerCase() === typed ? 0 : p.full_path.toLowerCase().startsWith(typed) ? 1 : 2);
+  const seen = new Set<string>();
+  const items = (asked && (typed || conn.token) ? [...known, ...found] : [])
+    .filter((p) => !seen.has(p.full_path) && !!seen.add(p.full_path))
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 10);
+  return (
+    <span className="import-find" onFocus={() => setHere(true)} onBlur={() => setHere(false)}>
+      <Suggest
+        value={value}
+        onChange={onChange}
+        // typed whole, there is nothing left to suggest: Enter sends
+        items={items.length === 1 && rank(items[0]) === 0 ? [] : items}
+        itemValue={(p) => p.full_path}
+        placeholder={placeholder}
+        label={label}
+        render={(p) => (
+          <>
+            <span className="select-text">
+              <span>{p.full_path}</span>
+              {p.description && <span className="select-hint">{p.description}</span>}
+            </span>
+            {p.visibility !== "public" && <Visibility v={p.visibility} />}
+          </>
+        )}
+      />
+    </span>
   );
 }
 
@@ -455,15 +523,7 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
         <div className="stack import-choose">
         <ErrorBox error={listing.error} />
         <form className="inline-form" onSubmit={add}>
-          <input
-            className="grow"
-            style={{ minWidth: 220 }}
-            {...AS_TYPED}
-            value={adding}
-            onChange={(e) => setAdding(e.target.value)}
-            placeholder={t(inGroups ? "pick.add_group_example" : "pick.add_owner_example")}
-            aria-label={t("pick.add_label")}
-          />
+          <ProjectField conn={conn} value={adding} onChange={setAdding} placeholder={t(inGroups ? "pick.add_group_example" : "pick.add_owner_example")} label={t("pick.add_label")} />
           <button className="btn" disabled={!adding.trim()}>
             <Plus size={14} /> {t("pick.add")}
           </button>

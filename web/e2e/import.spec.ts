@@ -13,19 +13,74 @@ test("the import form picks its source and mode", async ({ page }) => {
   // one project by default: a project URL on another forge moves the address and source there
   const address = page.getByRole("textbox", { name: /^Address/ });
   await expect(address).toHaveValue("https://gitlab.com");
-  await page.getByRole("textbox", { name: /^Project/ }).fill("https://codeberg.org/forgejo/forgejo/src/branch/forgejo");
+  await page.getByRole("combobox", { name: /^Project/ }).fill("https://codeberg.org/forgejo/forgejo/src/branch/forgejo");
   await expect(address).toHaveValue("https://codeberg.org");
   await expect(sources.getByRole("radio", { name: /Forgejo/ })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("button", { name: "Find the project" })).toBeEnabled();
 
   // several projects: no project field, a connect step instead
   await page.getByRole("radiogroup", { name: "What to import" }).getByRole("radio", { name: "Several projects" }).click();
-  await expect(page.getByRole("textbox", { name: /^Project/ })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: /^Project/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Connect" })).toBeEnabled();
 
   // picking a source starts from its public instance
   await sources.getByRole("radio", { name: /Gitea/ }).click();
   await expect(address).toHaveValue("https://gitea.com");
+});
+
+test("the project field suggests the source's projects", async ({ page }) => {
+  // the sources' answers, made here
+  const project = (full_path: string, description = "", visibility = "public") => ({ full_path, description, visibility });
+  const asked: string[] = [];
+  let refuses = false;
+  await page.route("**/api/v1/imports/suggest", (r) => {
+    const { source, path } = r.request().postDataJSON();
+    asked.push(`${source} ${path}`);
+    const answers: Record<string, { projects: ReturnType<typeof project>[]; more: boolean }> = {
+      "acme/": { projects: [project("acme/api", "The API", "private"), project("acme/shop", "The online store"), project("acme/shop-app")], more: false },
+      "big/": { projects: [project("big/one")], more: true },
+      "big/twen": { projects: [project("big/twenty")], more: false },
+      "shop front": { projects: [project("other/shop-front")], more: true },
+    };
+    return r.fulfill({ json: (!refuses && answers[path]) || { projects: [], more: false } });
+  });
+  await page.goto("/import");
+  await page.getByRole("radio", { name: /GitHub/ }).click();
+  const field = page.getByRole("combobox", { name: /^Project/ });
+  const list = page.getByRole("option");
+
+  // an owner's projects once its slash is typed, narrowed here as the name comes
+  await field.pressSequentially("acme/", { delay: 30 });
+  await expect(list).toHaveText([/^acme\/api.*The API.*Private/, /^acme\/shop.*The online store/, /^acme\/shop-app/]);
+  await field.pressSequentially("shop");
+  await expect(list).toHaveCount(2);
+  // Enter takes the first, and does not send the form; typed whole, nothing is left to suggest
+  await field.press("Enter");
+  await expect(field).toHaveValue("acme/shop");
+  await expect(page.locator(".steps [aria-current=step]")).toContainText("Source");
+  await expect(list).toHaveCount(0);
+  expect(asked).toEqual(["github acme/"]);
+
+  // more than one list holds: by its name; without an owner: by words
+  await field.fill("big/twen");
+  await expect(list).toHaveText([/^big\/twenty/]);
+  await field.fill("shop front");
+  await expect(list).toHaveText([/^other\/shop-front/]);
+  await list.first().click();
+  await expect(field).toHaveValue("other/shop-front");
+
+  // a source that refuses says nothing: no list, no error, and what is typed stays valid
+  refuses = true;
+  await field.fill("limited/thing");
+  await expect.poll(() => asked).toContain("github limited/");
+  await expect(page.locator(".suggest")).toBeHidden();
+  await expect(page.locator(".alert.error")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Find the project" })).toBeEnabled();
+  // an address is taken as it is
+  const before = asked.length;
+  await field.fill("https://github.com/acme/shop");
+  await page.waitForTimeout(500);
+  expect(asked.length, "an address asks for nothing").toBe(before);
 });
 
 test("an import says its steps, from its source to its end", async ({ page }) => {
@@ -52,9 +107,10 @@ test("an import says its steps, from its source to its end", async ({ page }) =>
   });
 
   await page.goto("/import");
+  await page.route("**/api/v1/imports/suggest", (r) => r.fulfill({ json: { projects: [], more: false } }));
   const step = page.locator(".steps [aria-current=step]");
   await expect(step).toContainText("Source");
-  await page.getByRole("textbox", { name: /^Project/ }).fill("acme/shop");
+  await page.getByRole("combobox", { name: /^Project/ }).fill("acme/shop");
   await page.getByRole("button", { name: "Find the project" }).click();
   await expect(step).toContainText("Projects");
   await page.getByRole("button", { name: "Back", exact: true }).click();
