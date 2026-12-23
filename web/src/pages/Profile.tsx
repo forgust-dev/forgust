@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, enc, type S } from "../api/client";
 import { ago, inLocale, moment, until } from "../words";
 import { useSession } from "../session";
-import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PasswordInput, Q, Section, Spinner, useCopy, useFormRun, StateBadge } from "../components/ui";
+import { Avatar, Badge, Card, CopyIcon, CopyLabel, ErrorBox, Field, ListHead, NewSecret, PageName, PasswordInput, Q, Section, Spinner, useCopy, useFormRun, useNamed, StateBadge } from "../components/ui";
 import { ScopePicker, useCrudList } from "../components/Tokens";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { Select } from "../components/controls";
@@ -21,7 +21,6 @@ import { MySessions } from "../components/Sessions";
 import { cancelled, createCredential, webauthnSupported } from "../api/webauthn";
 import { profilePage } from "./profilePages";
 import { AssistantActivity, Assistants } from "./Assistants";
-import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { useLocalSignIn } from "../prefetch";
 import { useConfirm } from "../shell/dialog";
@@ -61,26 +60,29 @@ function Appearance() {
 export function Profile() {
   const { t } = useTranslation(["account", "nav"]);
   const loc = useLocation();
-  useTopOnSwitch(loc.pathname);
   const at = profilePage(loc.pathname);
   const label = at && t(`nav:profile.${at.path || "profile"}`);
   usePageTitle(label ? t("page_title", { page: label }) : t("nav:your_settings"));
+  const title = label ?? t("nav:your_settings");
+  const named = useNamed(title);
   // the pages are in the sidebar while you are here (shell/Shell.tsx): here, which one this is
   return (
     <div className="page">
-      <ListHead title={label ?? t("nav:your_settings")} />
-      <Routes>
-        <Route index element={<ProfileForm />} />
-        <Route path="keys" element={<SshKeys />} />
-        <Route path="gpg_keys" element={<GpgKeys />} />
-        <Route path="tokens" element={<Tokens />} />
-        <Route path="assistants" element={<Assistants />} />
-        <Route path="assistants/:id" element={<AssistantActivity />} />
-        <Route path="security" element={<Security />} />
-        <Route path="sessions" element={<Sessions />} />
-        <Route path="notifications" element={<NotificationDefaults />} />
-        <Route path="appearance" element={<Appearance />} />
-      </Routes>
+      <ListHead title={title} />
+      <PageName.Provider value={named ? null : title}>
+        <Routes>
+          <Route index element={<ProfileForm />} />
+          <Route path="keys" element={<SshKeys />} />
+          <Route path="gpg_keys" element={<GpgKeys />} />
+          <Route path="tokens" element={<Tokens />} />
+          <Route path="assistants" element={<Assistants />} />
+          <Route path="assistants/:id" element={<AssistantActivity />} />
+          <Route path="security" element={<Security />} />
+          <Route path="sessions" element={<Sessions />} />
+          <Route path="notifications" element={<NotificationDefaults />} />
+          <Route path="appearance" element={<Appearance />} />
+        </Routes>
+      </PageName.Provider>
     </div>
   );
 }
@@ -203,6 +205,7 @@ function GpgKeys() {
               <ErrorBox error={error} />
               <Field label={t("gpg.key")} hint={t("gpg.key_hint", { id: t("gpg.your_id") })}>
                 <textarea
+                  className="mono"
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
                   placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----" // not words: an example
@@ -314,6 +317,7 @@ function SshKeys() {
               <ErrorBox error={error} />
               <Field label={t("ssh.key")} hint={t("ssh.key_hint")}>
                 <textarea
+                  className="mono"
                   value={key}
                   onChange={(e) => {
                     // the title follows the key's comment until you type your own

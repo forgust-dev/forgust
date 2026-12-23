@@ -2,12 +2,12 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftRight, ArrowRight, Download, GitBranch, GitMerge, Package, Plus, Tag, Trash2, Shield, Star } from "lucide-react";
 import { api, qs, type S, encPath, filesLink } from "../../api/client";
 import { StatusIcon, statusWord } from "./ci/Status";
 import { ago } from "../../words";
-import { AS_TYPED, Empty, ErrorBox, Field, ListHead, Q, SearchField, useDebounced, useNamed } from "../../components/ui";
+import { AS_TYPED, Empty, ErrorBox, Field, ListHead, Q, SearchField, useDebounced, useNamed, useListed } from "../../components/ui";
 import { useToast } from "../../shell/toast";
 import { PagedDiff } from "./Diff";
 import { CommitList } from "./History";
@@ -90,7 +90,9 @@ export function Branches({ ctx }: { ctx: Ctx }) {
   const q = useQuery({
     queryKey: ["branches", ctx.p.id, term, "details"],
     queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ search: term, per_page: 100, details: true })}`),
+    placeholderData: keepPreviousData,
   });
+  const listed = useListed(q, term);
   const remove = async (name: string) => {
     const ok = await confirm({
       title: t("branches.delete_title", { name }),
@@ -136,9 +138,9 @@ export function Branches({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>{search ? t("branches.no_match", { search }) : t("branches.none")}</Empty>
+            <Empty>{listed ? t("branches.no_match", { search: listed }) : t("branches.none")}</Empty>
           ) : (
-            <div className="list rows">
+            <div className="list rows ref-list">
               {/* the default branch first, whatever the order */}
               {[...list].sort((a, b) => Number(b.default) - Number(a.default)).map((b) => (
                 <div className={"item ref-row" + (b.default ? " ref-default" : "") + fresh.fresh(b.name)} key={b.name}>
@@ -313,7 +315,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
           return list.length === 0 ? (
             <Empty>{search ? t("tags.no_match", { search }) : t("tags.none")}</Empty>
           ) : (
-            <div className="list rows">
+            <div className="list rows ref-list">
               {list.map((tag) => (
                 <div className={"item ref-row" + fresh.fresh(tag.name)} key={tag.name}>
                   <span className="row-icon faint">
@@ -331,7 +333,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                     )}
                     {tag.release && (
                       <Link className="pill" to={`${ctx.web}/-/releases/${encodeURIComponent(tag.name)}`} title={t("tags.release")}>
-                        <Package size={11} /> {tag.release}
+                        <Package size={11} /> <span className="ellipsis">{tag.release}</span>
                       </Link>
                     )}
                   </div>

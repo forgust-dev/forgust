@@ -111,9 +111,9 @@ function Minutes({ label, secs, min, max, onChange }: { label: string; secs: num
   );
 }
 
-/** A note under a switch. */
+/** A note under a switch, as close to it as a field's hint (the sections' rows are 14 px apart). */
 const Note = ({ children }: { children: ReactNode }) => (
-  <p className="small muted" style={{ margin: 0 }}>
+  <p className="small muted" style={{ margin: "-10px 0 0" }}>
     {children}
   </p>
 );

@@ -919,7 +919,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
     staleTime: Infinity,
   });
   const [view, setView] = useState<"preview" | "code">("preview");
-  const [wrap, setWrap] = usePref("code.wrap", false);
+  const [wrap, setWrap] = usePref("code.wrap", true);
   // a phone: a head with three views has Raw and History under ⋯ (styles.css, at 600 px)
   const phone = useMedia("(max-width: 600px)");
   const [copied, copyFile] = useCopy(1500);
@@ -993,7 +993,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                 <span className="blob-view-tools">
                   {preview && blob.markdown_html && <Outline html={blob.markdown_html} />}
                   {text && !preview && (
-                    <button className={`icon-btn ${wrap ? "on" : ""}`} onClick={() => setWrap(!wrap)} aria-pressed={wrap} title={t("file.wrap")} aria-label={t("file.wrap")}>
+                    <button className="icon-btn" onClick={() => setWrap(!wrap)} title={wrap ? t("file.no_wrap") : t("file.wrap")} aria-label={wrap ? t("file.no_wrap") : t("file.wrap")}>
                       <WrapText size={16} />
                     </button>
                   )}

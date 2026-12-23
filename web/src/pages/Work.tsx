@@ -21,7 +21,7 @@ import { BlockTile } from "./project/blockMark";
 import { blockTitle } from "./project/blocks";
 import { whyFailed, yourBroken } from "./project/broken";
 
-const ACTION = { assigned: <UserCheck size={14} />, review_requested: <Eye size={14} />, mentioned: <AtSign size={14} /> };
+const ACTION = { assigned: <UserCheck size={16} />, review_requested: <Eye size={16} />, mentioned: <AtSign size={16} /> };
 /** A to-do's action; one this build does not know yet reads as a mention. */
 const actionOf = (todo: S["Todo"]) => (todo.action in ACTION ? todo.action : "mentioned") as keyof typeof ACTION;
 
@@ -40,6 +40,17 @@ function By({ username }: { username?: string | null }) {
     </span>
   );
 }
+
+/** The words of a text (the server's extract, its Markdown put on one line) without its signs:
+ *  a title's, a list's, a box to tick, bold, code, a link's address, a template's comments. */
+const words = (md: string) =>
+  md
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/!?\[([^\]]*)\]\([^)\s]*\)?/g, "$1")
+    .replace(/(^|\s)(?:#{1,6}|[-*])(?:\s+\[[ xX]\])?(?=\s)/g, "$1")
+    .replace(/\*\*|~~|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
 /** Merge requests whose checks are counted here: each costs a request, as on its page. */
 const STATUS_LIMIT = 12;
@@ -251,11 +262,10 @@ function Todos({ pending, onDone, quiet, clear }: { pending: S["Todo"][]; onDone
                       todo={todo}
                       who={todo.author_username ? <UserLink username={todo.author_username}>{todo.author_name || todo.author_username}</UserLink> : t("asked.someone")}
                     />
-                    {"\u00a0· "}
-                    {ago(todo.created_at)}
                   </span>
+                  <span>{ago(todo.created_at)}</span>
                 </div>
-                {todo.body && <div className="row-desc ellipsis">{todo.body}</div>}
+                {todo.body && <div className="row-desc ellipsis">{words(todo.body)}</div>}
               </div>
               {todo.state === "pending" && (
                 <button className="icon-btn" title={t("todos.done")} aria-label={t("todos.mark_done", { title: todo.target_title })} onClick={() => onDone(`/user/todos/${todo.id}/done`, t("todos.done"))}>

@@ -8,6 +8,7 @@ import { api, type S } from "../../../api/client";
 import { ago, inLocale, moment, size, until } from "../../../words";
 import { Q, SPINNER_DELAY, useWaiting } from "../../../components/ui";
 import { useProjectEvents } from "../../../shell/live";
+import { topbarHeight } from "../../../shell/scroll";
 import { useAct } from "../../../shell/toast";
 import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
@@ -391,7 +392,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
     if (shown.current === trace.job) return;
     shown.current = trace.job;
     const top = pane.current?.getBoundingClientRect().top;
-    const bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--topbar-h")) || 56;
+    const bar = topbarHeight();
     if (top != null && top < bar) window.scrollTo({ top: window.scrollY + top - bar - 16 });
   }, [trace.job]);
   const run = useAct(() => {

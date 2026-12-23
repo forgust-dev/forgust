@@ -7,7 +7,7 @@ import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { DetailHead } from "../components/DetailHead";
 import { LabelChip } from "../components/labels";
-import { RowActions, Select, Suggest } from "../components/controls";
+import { RowActions, Segmented, Select, Suggest } from "../components/controls";
 import { DecideCard, Ring } from "../components/decide";
 import { Visibility, VisibilityBadge } from "../components/visibility";
 import { Lasted, StatusBadge, StatusIcon } from "./project/ci/Status";
@@ -666,7 +666,6 @@ export function UiKit() {
             <>
               <StateOf look={issueLook("opened")} />
               <span>#12</span>
-              <span aria-hidden="true">·</span>
               <span>alice opened 2 days ago</span>
             </>
           }
@@ -704,19 +703,20 @@ export function UiKit() {
           </div>
           <div className="banner info" role="note">
             <Loader2 size={16} className="spin" aria-hidden />
-            <span className="grow small">A newer commit is being mapped: this is the map of the one before.</span>
+            <span className="grow">A newer commit is being mapped: this is the map of the one before.</span>
           </div>
           <div className="banner" role="note">
             <AlertTriangle size={16} aria-hidden />
-            <span className="grow small">This project's storage is 92% full.</span>
+            <span className="grow">This project's storage is 92% full.</span>
           </div>
           <div className="banner neutral" role="note">
             <Archive size={16} aria-hidden />
-            <span className="grow small">This project is archived: everything stays readable, nothing can change.</span>
+            <span className="grow">This project is archived: everything stays readable, nothing can change.</span>
+            <button className="btn small">Unarchive</button>
           </div>
           <div className="banner danger" role="note">
             <CircleX size={16} aria-hidden />
-            <span className="grow small">The commit could not be mapped.</span>
+            <span className="grow">The commit could not be mapped.</span>
           </div>
           <PushedDemo />
           <div className="alert ok">
@@ -728,6 +728,7 @@ export function UiKit() {
         </div>
       </Section>
 
+      <FieldsDemo />
       <CreateDemo />
       <SettingsDemo />
     </div>
@@ -942,6 +943,46 @@ const PEOPLE = [
   { username: "carol", name: "Carol Dupont" },
   { username: "dave", name: "Dave Lee", role: "developer" },
 ];
+
+/** What one types, ticks and chooses (components/ui.tsx, components/controls.tsx). */
+function FieldsDemo() {
+  const [text, setText] = useState("Carts keep their items for 30 days.");
+  const [scan, setScan] = useState(true);
+  const [method, setMethod] = useState("merge");
+  return (
+    <Section
+      title="Fields"
+      description="What is typed is lighter than its label; a text area takes the fields' font, mono for what a machine reads. A box stands on the first line of its words. A segment too long for its share keeps its own width. What folds opens by its chevron."
+    >
+      <div className="stack">
+        <Field label="Description">
+          <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} />
+        </Field>
+        <Field label="Public key" hint="Contents of ~/.ssh/id_ed25519.pub (or another public key)">
+          <textarea className="mono" rows={2} placeholder="ssh-ed25519 AAAA…" />
+        </Field>
+        <label className="check" style={{ maxWidth: 440 }}>
+          <input type="checkbox" checked={scan} onChange={(e) => setScan(e.target.checked)} />
+          <span>Merge requests whose pipeline finds new critical or high security findings can only be merged once those are fixed or dismissed</span>
+        </label>
+        <div style={{ maxWidth: 300 }}>
+          <Segmented
+            label="Method"
+            value={method}
+            onChange={setMethod}
+            options={["Merge", "Squash", "Rebase", "Fast-forward"].map((label) => ({ value: label.toLowerCase(), label }))}
+          />
+        </div>
+        <details className="more-rules">
+          <summary>Advanced rules: patterns for commit messages, author emails and branch names</summary>
+          <p className="small muted" style={{ margin: 0 }}>
+            What almost nobody changes.
+          </p>
+        </details>
+      </div>
+    </Section>
+  );
+}
 
 /** A field for one among many (Suggest, components/controls.tsx), on a few made-up people. */
 function SuggestDemo() {

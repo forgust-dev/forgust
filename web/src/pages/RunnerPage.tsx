@@ -3,8 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Pause, Play, TriangleAlert } from "lucide-react";
-import { api, qs, type S } from "../api/client";
-import { ago, size } from "../words";
+import { api, qs, refLink, type S } from "../api/client";
+import { ago, moment, size } from "../words";
 import { Empty, Q, QuotaBar, Section, StorageKinds } from "../components/ui";
 import { DetailHead } from "../components/DetailHead";
 import { useSetNav } from "../shell/nav";
@@ -23,7 +23,7 @@ import {
 } from "./project/ci/Runners";
 import { phaseLabel, share, whyFailed } from "./project/ci/phases";
 import { holds, nearlyFull, runnerCare } from "./project/ci/runnerCare";
-import { Lasted, StatusBadge, isActive } from "./project/ci/Status";
+import { Lasted, StatusBadge, StatusIcon, isActive } from "./project/ci/Status";
 
 // One runner (who may manage it): its settings, its machine, what it keeps, the jobs it runs and ran.
 
@@ -62,14 +62,8 @@ export function RunnerPage() {
                   <RunnerStatus r={r} />
                   <span>#{r.id}</span>
                   <span className="badge">{t(`runner.kind.${r.kind as "project"}`, { defaultValue: r.kind })}</span>
-                  <span aria-hidden="true">·</span>
                   <span>{t("created", { when: ago(r.created_at) })}</span>
-                  {r.contacted_at && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{t("seen", { when: ago(r.contacted_at) })}</span>
-                    </>
-                  )}
+                  {r.contacted_at && <span>{t("seen", { when: ago(r.contacted_at) })}</span>}
                 </>
               }
               title={runnerName(r) || t("runner.title", { id: r.id })}
@@ -245,25 +239,43 @@ function JobRow({ j }: { j: RowJob }) {
   const { t } = useTranslation("ci");
   const web = `/${j.project_path}/-`;
   const ran = j.started_at && j.finished_at ? (Date.parse(j.finished_at) - Date.parse(j.started_at)) / 1000 : null;
+  const at = j.finished_at ?? j.started_at ?? j.created_at;
   return (
     <div className="item">
-      <span className="runner-job-status">
+      <span className="runner-job-status hide-narrow">
         <StatusBadge status={j.status} to={`${web}/jobs/${j.id}`} />
       </span>
-      <div className="grow stack" style={{ gap: 2, minWidth: 0 }}>
-        <span>
-          <Link to={`${web}/jobs/${j.id}`}>{j.name}</Link> <span className="faint">#{j.id}</span>
-        </span>
+      {/* on a phone its icon alone: the job's facts take the width */}
+      <span className="row-icon narrow-only">
+        <StatusIcon status={j.status} size={16} />
+      </span>
+      <div className="grow" style={{ minWidth: 0 }}>
+        <Link to={`${web}/jobs/${j.id}`} className="row-title">
+          <span className="ellipsis">{j.name}</span>
+        </Link>
         {j.phase && <Where phase={j.phase} step={j.step_name} />}
-        <span className="small muted">
-          <Link to={`/${j.project_path}`}>{j.project_path}</Link> · <Link to={`${web}/pipelines/${j.pipeline_iid}`}>{t("pipeline_ref", { iid: j.pipeline_iid })}</Link> · <code>{j.git_ref}</code>
-          {j.failure_reason && ` · ${whyFailed(j.failure_reason)}`}
-        </span>
+        <div className="row-meta">
+          <span>#{j.id}</span>
+          <Link to={refLink(`/${j.project_path}`, "tree", j.git_ref)} className="ref-chip small">
+            {j.git_ref}
+          </Link>
+          <Link to={`/${j.project_path}`}>{j.project_path}</Link>
+          <Link to={`${web}/pipelines/${j.pipeline_iid}`}>{t("pipeline_ref", { iid: j.pipeline_iid })}</Link>
+          {j.failure_reason && <span>{whyFailed(j.failure_reason)}</span>}
+          {ran != null ? (
+            <span>
+              <Trans t={t} i18nKey="runner_page.took" components={{ time: <Lasted of={{ ...j, duration: ran }} /> }} />
+            </span>
+          ) : (
+            j.started_at && isActive(j.status) && <Lasted of={{ ...j, duration: ran }} />
+          )}
+          <span className="row-when" title={moment(at)}>
+            {ago(at)}
+          </span>
+        </div>
       </div>
-      <span className="small muted" style={{ textAlign: "right" }}>
-        {(ran != null || (j.started_at && isActive(j.status))) && <Lasted of={{ ...j, duration: ran }} />}
-        <br />
-        {ago(j.finished_at ?? j.started_at ?? j.created_at)}
+      <span className="row-time" title={moment(at)}>
+        {ago(at)}
       </span>
     </div>
   );

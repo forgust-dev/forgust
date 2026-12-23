@@ -3,7 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, Lock, Pencil, Plus, Server, Trash2, TriangleAlert } from "lucide-react";
+import { CheckCircle2, CircleCheck, CirclePause, Hourglass, Loader2, Lock, Pencil, Plus, Server, Trash2, TriangleAlert, Unplug, type LucideIcon } from "lucide-react";
 import { api, type S } from "../../../api/client";
 import { ago, size } from "../../../words";
 import { AS_TYPED, Commands, Section, ErrorBox, Field, FieldGroup, Q, StateBadge } from "../../../components/ui";
@@ -27,10 +27,12 @@ const ARRIVAL_REFRESH = 2_000;
 /** Whether its machine has yet to connect, for the first time. */
 const awaited = (r: S["RunnerDto"]) => r.status === "never_contacted";
 
+const STATUS_ICON: Record<string, LucideIcon> = { online: CircleCheck, paused: CirclePause };
+
 export function RunnerStatus({ r }: { r: S["RunnerDto"] }) {
   const { t } = useTranslation("ci");
   return (
-    <StateBadge tone={r.status === "online" ? "ok" : r.status === "paused" || awaited(r) ? "warn" : "neutral"}>
+    <StateBadge tone={r.status === "online" ? "ok" : r.status === "paused" || awaited(r) ? "warn" : "neutral"} icon={awaited(r) ? Hourglass : (STATUS_ICON[r.status] ?? Unplug)}>
       {t(`runner.status.${r.status as "online"}`, { defaultValue: r.status })}
     </StateBadge>
   );
@@ -588,7 +590,7 @@ export function RunnersPanel({
                             <strong>#{r.id}</strong> {runnerName(r) || <span className="faint">{t("runners.no_name")}</span>}
                           </>
                         )}{" "}
-                        <RunnerStatus r={r} /> <span className="badge">{t(`runner.kind.${r.kind as "project"}`, { defaultValue: r.kind })}</span>
+                        <RunnerStatus r={r} /> <span className="badge">{t(`runner.kind.${r.kind as "project"}`, { defaultValue: r.kind })}</span>{" "}
                         {r.protected_only && (
                           <span className="badge">
                             <Lock size={10} /> {t("protected")}
@@ -601,7 +603,8 @@ export function RunnersPanel({
                         {r.host ? ` · ${t("runners.no_docker")}` : r.run_untagged ? ` · ${t("runners.untagged")}` : ""}
                         {/* none once spent: its machine has a key */}
                         {r.token_last4 && ` · ${t("runners.token", { last: r.token_last4 })}`}
-                        {r.contacted_at && ` · ${t("seen", { when: ago(r.contacted_at) })}`}
+                        {/* its machine's line says it too */}
+                        {!r.machine && r.contacted_at && ` · ${t("seen", { when: ago(r.contacted_at) })}`}
                         {awaited(r) && ` · ${t("runners.added", { when: ago(r.created_at) })}`}
                       </span>
                       {r.machine && (

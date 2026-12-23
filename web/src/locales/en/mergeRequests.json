@@ -291,9 +291,9 @@
     "covered": "covered",
     "not_covered": "not covered",
     "pipeline": "pipeline #{{iid}}",
-    "outdated_one": "{{count}} outdated thread(s): their lines changed in this version",
-    "outdated_many": "{{count}} outdated thread(s): their lines changed in this version",
-    "outdated_other": "{{count}} outdated thread(s): their lines changed in this version"
+    "outdated_one": "{{count}} outdated thread: its lines changed in this version",
+    "outdated_many": "{{count}} outdated threads: their lines changed in this version",
+    "outdated_other": "{{count}} outdated threads: their lines changed in this version"
   },
   "composer": {
     "lines": "Commenting on lines {{span}}",

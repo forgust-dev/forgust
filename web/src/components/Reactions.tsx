@@ -70,7 +70,7 @@ export function ReactionBar({ base, noteId }: { base: string; noteId?: number })
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Positioner className="positioner" sideOffset={4} align="start">
-              <Popover.Popup className="reaction-picker">
+              <Popover.Popup className="popover reaction-picker">
                 {Object.entries(EMOJI).map(([name, e]) => (
                   <Popover.Close key={name} aria-label={name} title={`:${name}:`} onClick={() => toggle(name)}>
                     {e}

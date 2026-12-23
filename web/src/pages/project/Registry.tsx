@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, type S } from "../../api/client";
 import { ago, size } from "../../words";
-import { AS_TYPED, Badge, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
+import { AS_TYPED, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
 import type { Ctx } from "./Project";
 import { giveAccessLink } from "../../machineAccessLink";
 import { useConfirm } from "../../shell/dialog";
@@ -101,10 +101,9 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
         <button className="link-btn grow ellipsis mono" onClick={() => setOpen(!open)} aria-expanded={open}>
           {repo.location}
         </button>
-        <Badge>
-          {t("registry.tags", { count: repo.tags_count })}
-        </Badge>
-        <span className="small faint">{size(repo.size)}</span>
+        <span className="small faint">
+          {t("registry.tags", { count: repo.tags_count })} · {size(repo.size)}
+        </span>
         {ctx.p.can_admin && (
           <button
             className="icon-btn"

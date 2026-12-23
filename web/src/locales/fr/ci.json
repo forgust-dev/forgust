@@ -325,6 +325,7 @@
     "no_jobs": "Aucun job pour l’instant.",
     "older": "Jobs plus anciens",
     "now": "En ce moment : <step/>, <time/>",
+    "took": "a duré <time/>",
     "shows_upgraded": "Ses processeurs, sa mémoire et ses disques s’afficheront une fois son runner mis à jour.",
     "shows_connected": "Ses processeurs, sa mémoire et ses disques s’afficheront une fois son runner connecté.",
     "processors": "Processeurs",

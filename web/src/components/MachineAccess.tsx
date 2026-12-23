@@ -373,6 +373,7 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
         <>
           <Field label={t("keys.key")} hint={<Trans t={t} i18nKey="machine_access.keygen" components={{ code: <code /> }} />}>
             <textarea
+              className="mono"
               placeholder="ssh-ed25519 AAAA…" // not words: an example
               value={publicKey}
               {...AS_TYPED}

@@ -6,9 +6,10 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, qs, refLink, type S } from "../../api/client";
 import { ago, listed, until } from "../../words";
-import { Empty, FilterTabs, ListHead, PathCode, Q, SearchField, useDebounced } from "../../components/ui";
+import { Empty, FilterTabs, ListHead, PathCode, Q, SearchField, useDebounced, useListed } from "../../components/ui";
 import { DecisionCard, useTriageDecision } from "./decisions";
 import { Select } from "../../components/controls";
+import { glideTo } from "../../shell/scroll";
 import { useAct } from "../../shell/toast";
 import { BlockFaces, BlockName, withLogos } from "./blockMark";
 import { blockTo } from "./blocks";
@@ -106,35 +107,33 @@ function FindingRow({ ctx, f, open, onToggle, struck, block }: { ctx: Ctx; f: Fi
   );
 }
 
-/** Where a finding is: file and lines (linked to the code), package, or image. */
+/** Where a finding is, as facts of its line (`.row-meta`): file and lines (linked to the code), or
+ *  its package and the file or the image that names it. */
 function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
   const { t } = useTranslation("security");
   const ref = ctx.p.default_branch ?? "main";
   if (f.report_type === "dependency_scanning" && f.package_name) {
     return (
-      <span>
-        <span className="mono">
-          {f.package_name}@{f.package_version ?? "?"}
-        </span>
-        {f.fixed_version && <span className="ok-text"> {t("row.fixed_in", { version: f.fixed_version })}</span>}
-        {/* the dot ends a line rather than starts one */}
-        {f.file && (
-          <span className="faint">
-            {"\u00a0· "}
-            {f.file}
+      <>
+        <span>
+          <span className="mono">
+            {f.package_name}@{f.package_version ?? "?"}
           </span>
-        )}
-      </span>
+          {f.fixed_version && <span className="ok-text"> {t("row.fixed_in", { version: f.fixed_version })}</span>}
+        </span>
+        {f.file && <span className="faint">{f.file}</span>}
+      </>
     );
   }
   if (f.report_type === "container_scanning") {
     return (
-      <span className="mono">
-        {f.image}
-        {"\u00a0· "}
-        {f.package_name}@{f.package_version}
-        {f.fixed_version && <span className="ok-text"> → {f.fixed_version}</span>}
-      </span>
+      <>
+        <span className="mono">{f.image}</span>
+        <span className="mono">
+          {f.package_name}@{f.package_version}
+          {f.fixed_version && <span className="ok-text"> → {f.fixed_version}</span>}
+        </span>
+      </>
     );
   }
   if (!f.file) return null;
@@ -166,12 +165,14 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
     // a filter keeps the list on screen until its own arrives: no spinner flashing in between
     placeholderData: keepPreviousData,
   });
+  const found = useListed(q, { state, filtered: !!(severity || kind || term) });
+  const all = found.state === "detected" && !found.filtered;
   const blockOf = useMemo(() => new Map(q.data?.blocks.flatMap((b) => b.findings.map((id) => [id, b.block]))), [q.data]);
   useEffect(() => {
     if (focus == null) return;
     const el = document.getElementById(`finding-${focus}`);
     if (!el) return;
-    el.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    glideTo(el);
     setFocus(null);
   }, [focus, q.data]);
   const openFinding = (f: Finding) => {
@@ -197,11 +198,11 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(s) =>
           // never scanned: nothing to count or filter, only how findings come
-          s.last_scan_pipeline_iid == null && s.findings.length === 0 && state === "detected" && !severity && !kind && !term ? (
+          s.last_scan_pipeline_iid == null && s.findings.length === 0 && all ? (
             <NoScanYet ctx={ctx} />
           ) : (
             <>
-              <Triage ctx={ctx} counts={s.counts} open={state === "detected" && !severity && !kind && !term ? s.findings : undefined} onOpen={openFinding} />
+              <Triage ctx={ctx} counts={s.counts} open={all ? s.findings : undefined} onOpen={openFinding} />
               <div className="sev-summary" role="group" aria-label={t("page.by_severity")}>
                 {SEVERITIES.filter((sv) => sv !== "unknown" || s.counts.unknown > 0).map((sv) => (
                   <button
@@ -215,7 +216,7 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
                   </button>
                 ))}
               </div>
-              <div className="row wrap" style={{ gap: 8 }}>
+              <div className="list-toolbar">
                 <FilterTabs
                   label={t("page.state")}
                   value={state}
@@ -228,22 +229,22 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
                     { value: "all", label: t("page.all") },
                   ]}
                 />
-              </div>
-              <div className="row wrap" style={{ gap: 8 }}>
-                <Select
-                  label={t("page.kind")}
-                  style={{ width: 170 }}
-                  value={kind}
-                  onChange={setKind}
-                  options={[{ value: "", label: t("page.every_kind") }, ...KINDS.map((value) => ({ value, label: kindName(value) }))]}
-                />
-                <SearchField value={search} onChange={setSearch} placeholder={t("page.filter")} />
+                <div className="toolbar-end">
+                  <Select
+                    label={t("page.kind")}
+                    style={{ width: 170 }}
+                    value={kind}
+                    onChange={setKind}
+                    options={[{ value: "", label: t("page.every_kind") }, ...KINDS.map((value) => ({ value, label: kindName(value) }))]}
+                  />
+                  <SearchField value={search} onChange={setSearch} placeholder={t("page.filter")} />
+                </div>
               </div>
               {s.findings.length === 0 ? (
                 <Empty>
-                  {state === "detected" ? (
+                  {found.state === "detected" ? (
                     <>
-                      <ShieldCheck size={16} className="ic-ok" /> {t(severity || kind || term ? "page.none_match" : "page.none_open")}
+                      <ShieldCheck size={16} className="ic-ok" /> {t(found.filtered ? "page.none_match" : "page.none_open")}
                     </>
                   ) : (
                     t("page.nothing")

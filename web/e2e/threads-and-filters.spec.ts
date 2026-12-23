@@ -94,3 +94,62 @@ test("the merge request list filters by label and by milestone", async ({ page }
     await remove();
   }
 });
+
+test("a list keeps its rows until the next one is here, and its next page starts at the top", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "lists-stay", { "README.md": "# Lists\n" });
+  try {
+    for (let i = 1; i <= 52; i++) await api("post", `/projects/${project.id}/issues`, { title: i === 52 ? "Slow start" : `Issue ${i}` });
+    for (const branch of ["gift-cards", "refunds"]) {
+      await api("post", `/projects/${project.id}/repository/commits`, { branch, start_branch: "main", commit_message: `Start ${branch}`, actions: [{ action: "create", file_path: `${branch}.md`, content: "x\n" }] });
+      await api("post", `/projects/${project.id}/merge_requests`, { source_branch: branch, title: `Work on ${branch}` });
+    }
+    // the answers of a list wait to be let through
+    let hold = false;
+    const held: (() => void)[] = [];
+    const letThrough = () => {
+      hold = false;
+      held.splice(0).forEach((go) => go());
+    };
+    await page.route(/\/api\/v1\/projects\/\d+\/(issues|merge_requests|merge_requests_count)\?/, async (route) => {
+      if (hold) await new Promise<void>((go) => held.push(go));
+      await route.continue();
+    });
+
+    // searched: the merge requests shown stay, and what they are is not said ahead of them
+    await page.goto(`${web}/-/merge_requests`);
+    const mrs = page.locator(".mr-row");
+    await expect(mrs).toHaveCount(2);
+    hold = true;
+    await page.getByRole("searchbox", { name: "Filter by title or branch" }).fill("nothing like it");
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    await expect(mrs).toHaveCount(2);
+    // once that lasts, a line says the next ones are on their way
+    await expect(page.locator("main").getByRole("progressbar", { name: "Loading…" })).toHaveCSS("opacity", "1");
+    letThrough();
+    await expect(page.getByText("No merge request matches “nothing like it”.")).toBeVisible();
+    hold = true;
+    await page.getByRole("searchbox", { name: "Filter by title or branch" }).fill("refunds");
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    await expect(page.getByText("No merge request matches “nothing like it”.")).toBeVisible();
+    letThrough();
+    await expect(mrs).toHaveCount(1);
+
+    // the next page: the one read stays, its buttons waiting, then it starts at its top
+    await page.goto(`${web}/-/issues`);
+    const issues = page.locator(".issue-row");
+    await expect(issues).toHaveCount(50);
+    const older = page.getByRole("button", { name: "Older" });
+    await older.scrollIntoViewIfNeeded();
+    hold = true;
+    await older.click();
+    await expect(older).toBeDisabled();
+    await expect(issues).toHaveCount(50);
+    await expect(page.getByText("Page 1")).toBeVisible();
+    letThrough();
+    await expect(issues).toHaveCount(2);
+    await expect(page.getByText("Page 2")).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  } finally {
+    await remove();
+  }
+});

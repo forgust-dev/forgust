@@ -11,7 +11,7 @@ import { chunk } from "./lazy";
 import { languageReady, soon, withWords } from "./i18n";
 import { PathRoute, pathCode } from "./pages/PathRoute";
 import { ApiError, setOnMineChanged, setOnProjectWrite } from "./api/client";
-import { refreshMine } from "./prefetch";
+import { prefetchSignIn, refreshMine } from "./prefetch";
 import { SessionProvider, useSession, wasSignedIn } from "./session";
 import { PageErrorBoundary, Spinner } from "./components/ui";
 import { RequireUser } from "./components/RequireUser";
@@ -23,6 +23,7 @@ import { Work } from "./pages/Work";
 import { NewGroup, NewProject } from "./pages/New";
 import { Shell, ShellFrame } from "./shell/Shell";
 import { KeepNav, NavProvider } from "./shell/nav";
+import { usePageTop } from "./shell/scroll";
 import { TitleProvider } from "./shell/title";
 import { PaletteHost } from "./shell/palette";
 import { ThemeProvider } from "./shell/theme";
@@ -79,10 +80,10 @@ const mine = (c: { preload: () => Promise<unknown> }): RouteCode => async () => 
 
 const routes = createRoutesFromElements(
   <>
-    <Route path="/login" element={<Login />} />
+    <Route path="/login" handle={prefetchSignIn} element={<Login />} />
     <Route path="/setup" element={<Setup />} />
     {/* GitLab's address: "users" is a reserved name, so no account or group hides behind it */}
-    <Route path="/users/sign_up" element={<SignUp />} />
+    <Route path="/users/sign_up" handle={prefetchSignIn} element={<SignUp />} />
     <Route path="/forgot-password" element={<ForgotPassword />} />
     <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/verify-email" element={<VerifyEmail />} />
@@ -116,6 +117,7 @@ function App() {
   const { loading } = useSession();
   const loc = useLocation();
   const pages = useRoutes(routes);
+  usePageTop();
   const [coded, setCoded] = useState(false);
   useEffect(() => {
     void routeCode.then(() => setCoded(true));
@@ -140,6 +142,13 @@ function App() {
   );
 }
 
+/** The code font once the page has come and the browser is idle: the first path, sha or command shown is in it at once. */
+function codeFont() {
+  const load = () => [400, 500, 600].forEach((weight) => void document.fonts.load(`${weight} 13px "JetBrains Mono"`).catch(() => {}));
+  if ("requestIdleCallback" in window) window.requestIdleCallback(load, { timeout: 2000 });
+  else setTimeout(load, 1000);
+}
+
 // the first frame in the app's own fonts rather than swapping into them: they load
 // meanwhile (a few ms from the cache), 100 ms at most, then the fallback shows as before
 const fonts = Promise.race([
@@ -148,7 +157,7 @@ const fonts = Promise.race([
 ]).catch(() => {});
 
 // and in the language chosen, rather than in English first
-void Promise.all([fonts, soon(languageReady)]).then(() =>
+void Promise.all([fonts, soon(languageReady)]).then(() => {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
@@ -170,5 +179,6 @@ void Promise.all([fonts, soon(languageReady)]).then(() =>
         </BrowserRouter>
       </QueryClientProvider>
     </StrictMode>,
-  ),
-);
+  );
+  codeFont();
+});

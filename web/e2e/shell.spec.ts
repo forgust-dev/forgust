@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { test, expect, P, ADMIN, SEED, apiCall, at, isMobile, freshProject } from "./fixtures";
 
 test("dashboard → project through the sidebar and breadcrumbs", async ({ page }) => {
@@ -186,6 +187,33 @@ test("the user menu works from the keyboard", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(page.locator(".avatar-btn")).toBeFocused();
+});
+
+test("a page opens at its top, even one already loaded; Back finds the list where it was", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "place", { "README.md": "# Place\n" });
+  try {
+    for (let i = 1; i <= 20; i++) await api("post", `/projects/${project.id}/issues`, { title: `Issue number ${i}`, description: "Some words.\n\n".repeat(30) });
+    await page.goto(`${web}/-/issues`);
+    const y = () => page.evaluate(() => Math.round(window.scrollY));
+    // the first one made is the last of the list
+    const issue = page.locator(".issue-row").getByRole("link", { name: "Issue number 1", exact: true });
+    // read once: its data is here, its page takes the list's place in a single frame
+    await issue.click();
+    await expect(page.locator(".mr-title")).toBeVisible();
+    await page.goBack();
+    await issue.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const left = await y();
+    expect(left).toBeGreaterThan(100);
+    await issue.click();
+    await expect(page.locator(".mr-title")).toBeVisible();
+    expect(await y()).toBe(0);
+    await page.goBack();
+    await expect(issue).toBeVisible();
+    await expect.poll(y).toBe(left);
+  } finally {
+    await remove();
+  }
 });
 
 test("tree keyboard navigation and hover prefetch", async ({ page }) => {
@@ -413,6 +441,24 @@ test("tips go with a click, and do not come back when a popover closes", async (
   await expect(tip).toHaveCount(0);
 });
 
+test("Back opens no card by itself: it leaves the pointer on the row that was clicked", async ({ page }) => {
+  test.skip(isMobile(page), "hover needs a pointer");
+  await page.goto(`${P}/-/merge_requests`);
+  const row = page.getByRole("link", { name: "Checkout with discounts" });
+  const card = page.locator(".hover-card");
+  await row.hover();
+  await expect(card).toContainText("Checkout with discounts");
+  await row.click();
+  await expect(page.locator(".mr-title")).toHaveText("Checkout with discounts");
+  await page.goBack();
+  await expect(row).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(card).toHaveCount(0);
+  // the pointer moves, on the same row: its card comes
+  await row.hover({ position: { x: 6, y: 6 } });
+  await expect(card).toContainText("Checkout with discounts");
+});
+
 test("a window's tips are over it, and go with it", async ({ page }) => {
   test.skip(isMobile(page), "hover needs a pointer");
   await page.goto("/profile/security");
@@ -554,5 +600,29 @@ test("adding a member or sharing with a group suggests as you type, and keeps th
     await api("delete", `/groups/${team.id}`);
     await api("delete", `/groups/${group.id}`);
     await remove();
+  }
+});
+
+test("in a small window the names stay whole, a list's button within its list, and the crumbs end on the page", async ({ page }) => {
+  test.skip(isMobile(page), "between a phone and a wide screen, the menu open");
+  for (const width of [920, 1024, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    const whole = async (text: Locator, what: string) => {
+      await expect(text).toBeVisible();
+      expect(await text.evaluate((e) => e.scrollWidth - e.clientWidth), `${what} at ${width} px`).toBeLessThanOrEqual(1);
+    };
+    // the default branch, whatever its marks
+    await page.goto(`${P}/-/branches`);
+    await whole(page.locator(".ref-default .ref-name"), "the branch's name");
+    // the filters give way before the button does
+    await page.goto(`${P}/-/merge_requests`);
+    const list = (await page.locator(".list.rows").first().boundingBox())!;
+    const add = (await page.locator(".list-toolbar").getByRole("link", { name: "New merge request" }).boundingBox())!;
+    expect(add.x + add.width, `New merge request at ${width} px`).toBeLessThanOrEqual(list.x + list.width + 1);
+    // where one is, whole; its first column no narrower than on a phone
+    await page.goto(`${P}/-/merge_requests/1`);
+    await whole(page.locator(".breadcrumbs .current"), "the last crumb");
+    const main = (await page.locator(".mr-main").boundingBox())!;
+    expect(main.width, `the merge request's column at ${width} px`).toBeGreaterThan(358);
   }
 });

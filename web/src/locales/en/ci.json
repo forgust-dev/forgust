@@ -325,6 +325,7 @@
     "no_jobs": "No jobs yet.",
     "older": "Older jobs",
     "now": "Now <step/>, <time/>",
+    "took": "took <time/>",
     "shows_upgraded": "Its processors, memory and disks show once its runner is upgraded.",
     "shows_connected": "Its processors, memory and disks show once its runner connects.",
     "processors": "Processors",

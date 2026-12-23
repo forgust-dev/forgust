@@ -19,7 +19,8 @@ function answers(page: Page) {
     // what Forgust writes in an activity is said in the page's language (noteWords)
     else if (v && typeof v === "object" && "system" in v && v.system) keep({ ...v, system: false, body: "", body_html: "" });
     else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) keep(x, k);
-    else if (typeof v === "string" && /[a-z]{2}/i.test(v) && !/state|status|kind|type|role|visibility|action/.test(key)) said.add(v);
+    // with code in backticks, shown as code (Ticked), it is read in pieces
+    else if (typeof v === "string" && !/state|status|kind|type|role|visibility|action/.test(key)) for (const x of [v, ...v.split("`")]) if (/[a-z]{2}/i.test(x)) said.add(x);
   };
   const reading: Promise<void>[] = [];
   page.on("response", (r) => {
@@ -162,7 +163,7 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
   const note = (i: number, body: string, more: object = {}) => ({ id: i, body, body_html: body, system: true, internal: false, parent_id: null, author_id: 1, author_username: "root", author_name: "Root", author_bot: false, imported_author: null, created_at: ago(20 - i / 2), ...more });
   const system = [
     "closed", "closed via merge request !1", "reopened", "assigned to @ann, @bob and @cyd", "unassigned @ann", "assigned to @ann and unassigned @bob", "added ~\"q1\"", "removed ~\"q1\"", "added ~\"q1\" and removed ~\"q2\"",
-    "changed milestone to %\"q3\"", "removed milestone %\"q3\"", "changed due date to June 1, 2031", "removed due date", "mentioned in !1",
+    "changed milestone to %\"q3\"", "removed milestone %\"q3\"", "changed due date to June 1, 2031", "removed due date", "mentioned in merge request !1", "mentioned in issue #1",
   ].map((b, i) => note(i + 1, b));
   const people = { system: false, body: "Q1", body_html: "Q1" };
   await page.route(/\/issues\/\d+\/notes$/, (r) =>

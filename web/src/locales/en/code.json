@@ -73,6 +73,7 @@
     "lines_many": "{{count}} lines",
     "lines_other": "{{count}} lines",
     "wrap": "Wrap long lines",
+    "no_wrap": "Don't wrap long lines",
     "lfs": "Stored in Git LFS ({{size}}). <a>Download</a>",
     "lfs_missing": "Stored in Git LFS ({{size}}). The object has not been uploaded.",
     "too_large": "This file is too large to display. <a>View raw</a>.",

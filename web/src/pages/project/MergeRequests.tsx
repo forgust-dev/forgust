@@ -1,11 +1,11 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs, refLink, type S } from "../../api/client";
 import { ago, moment } from "../../words";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useWaiting } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useSend, useWaiting, useListed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
@@ -21,7 +21,7 @@ import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { useCiLive } from "../../shell/live";
-import { useNarrow } from "../../shell/media";
+import { useOneColumn } from "../../shell/media";
 import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review, type Says } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
@@ -67,10 +67,13 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const q = useQuery({
     queryKey: ["mrs", ctx.p.id, state, term, label, milestone],
     queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ state, search: term, label, milestone, per_page: 100 })}`),
+    placeholderData: keepPreviousData,
   });
+  const listed = useListed(q, { state, term, picked: !!label || !!milestone });
   const counts = useQuery({
     queryKey: ["mrs", ctx.p.id, "count", term, label, milestone],
     queryFn: () => api.get<S["MrCount"]>(`/projects/${ctx.p.id}/merge_requests_count${qs({ search: term, label, milestone })}`),
+    placeholderData: keepPreviousData,
   });
   const labelTo = (l: S["Label"]) => `${ctx.web}/-/merge_requests?label=${encodeURIComponent(l.name)}`;
   const c = counts.data;
@@ -129,7 +132,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
         {(list) =>
           list.length === 0 ? (
             <Empty>
-              {search ? t("none.search", { search }) : label || milestone ? t("none.match") : t(`none.${state === "opened" ? "open" : state}`)}
+              {listed.term ? t("none.search", { search: listed.term }) : listed.picked ? t("none.match") : t(`none.${listed.state === "opened" ? "open" : listed.state}`)}
             </Empty>
           ) : (
             <div className="list rows">
@@ -153,11 +156,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
                           <Trans t={t} i18nKey="row.opened" values={{ when: ago(m.created_at) }} components={{ who: <AuthorLink x={m} /> }} />
                         )}
                       </span>
-                      {m.milestone_title && (
-                        <span>
-                          <MilestoneChip web={ctx.web} id={m.milestone_id} title={m.milestone_title} />
-                        </span>
-                      )}
+                      {m.milestone_title && <MilestoneChip web={ctx.web} id={m.milestone_id} title={m.milestone_title} />}
                       {lines?.has(m.iid) && <SmartLine s={lines.get(m.iid)!} to={smartTo(ctx, m)} />}
                     </div>
                   </div>
@@ -427,7 +426,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);
-  const narrow = useNarrow();
+  const narrow = useOneColumn();
   const [editing, setEditing] = useState(false);
   const act = useMrAct(ctx, iid);
   return (
@@ -436,7 +435,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
         if (holding && shown !== tab) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
-        // where the details go under (900 px and less) they take no room from the rest: always
+        // where the details go under (1000 px and less) they take no room from the rest: always
         // there, no button hides them
         const aside = (panel || narrow) && tab === "overview";
         // what it does to the Smart View's blocks comes before what it says of itself; in one
@@ -450,16 +449,10 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
                 <>
                   <StateOf look={mrLook(m.state, m.draft)} />
                   <span>!{m.iid}</span>
-                  <span aria-hidden="true">·</span>
                   <span>
                     <Trans t={t} i18nKey="page.opened" values={{ when: ago(m.created_at) }} components={{ who: <AuthorLink x={m} /> }} />
                   </span>
-                  {m.updated_at !== m.created_at && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{t("page.updated", { when: ago(m.updated_at) })}</span>
-                    </>
-                  )}
+                  {m.updated_at !== m.created_at && <span>{t("page.updated", { when: ago(m.updated_at) })}</span>}
                 </>
               }
               title={m.title}
@@ -559,6 +552,21 @@ function useNotes(ctx: Ctx, iid: number, version?: number) {
   });
 }
 
+/** Reads a merge request again after a write, and what waits for the reader (a reviewer's comment
+ *  counts as their review); ends once its head and its comments are there, not the slower rest. */
+function useMrRefresh(ctx: Ctx, iid: number) {
+  const qc = useQueryClient();
+  const pid = ctx.p.id;
+  // stable: the diff's comment boxes hold it (`review`)
+  return useCallback(() => {
+    const mr = ["mr", pid, iid];
+    void qc.invalidateQueries({ queryKey: mr });
+    void qc.invalidateQueries({ queryKey: ["work"] });
+    const joined = { cancelRefetch: false };
+    return Promise.all([qc.refetchQueries({ queryKey: mr, exact: true, type: "active" }, joined), qc.refetchQueries({ queryKey: [...mr, "notes"], type: "active" }, joined)]);
+  }, [qc, pid, iid]);
+}
+
 /** Pipelines of this MR (MR and branch pipelines), newest first. */
 function useMrPipelines(ctx: Ctx, m: S["MrDetail"]) {
   useCiLive(ctx.p.id);
@@ -571,23 +579,14 @@ function useMrPipelines(ctx: Ctx, m: S["MrDetail"]) {
 function Overview({ ctx, m, card, editing, setEditing }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNode; editing: boolean; setEditing: (e: boolean) => void }) {
   const { t } = useTranslation("mergeRequests");
   const notes = useNotes(ctx, m.iid);
-  const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+  const refresh = useMrRefresh(ctx, m.iid);
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
   return (
     <div className="stack" style={{ gap: 28 }}>
       <StackMap ctx={ctx} m={m} />
       {card}
       {editing ? (
-        <EditMr
-          projectId={ctx.p.id}
-          m={m}
-          path={path}
-          done={() => {
-            setEditing(false);
-            refresh();
-          }}
-        />
+        <EditMr projectId={ctx.p.id} m={m} path={path} refresh={refresh} close={() => setEditing(false)} />
       ) : (
         <section className="mr-description markdown" aria-label={t("page.description")}>
           {m.description ? <Markdown html={m.description_html} /> : <p className="muted">{t("page.no_description")}</p>}
@@ -842,24 +841,19 @@ function RequestChanges({ onSubmit }: { onSubmit: (body: string) => Promise<void
   );
 }
 
-function EditMr({ projectId, m, path, done }: { projectId: number; m: S["MrDetail"]; path: string; done: () => void }) {
+function EditMr({ projectId, m, path, refresh, close }: { projectId: number; m: S["MrDetail"]; path: string; refresh: () => Promise<unknown>; close: () => void }) {
   const { t } = useTranslation(["mergeRequests", "common"]);
   const [title, setTitle] = useState(m.title);
   const [description, setDescription] = useState(m.description);
   const [draft, setDraft] = useState(m.draft);
   const [removeSource, setRemoveSource] = useState(m.remove_source_branch);
-  const [error, setError] = useState<unknown>(null);
+  const { busy, error, send } = useSend();
   return (
     <form
       className="mr-card stack"
-      onSubmit={async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
-        try {
-          await api.put(path, { title, description, draft, remove_source_branch: removeSource });
-          done();
-        } catch (err) {
-          setError(err);
-        }
+        void send(() => api.put(path, { title, description, draft, remove_source_branch: removeSource }).then(refresh), close);
       }}
     >
       <ErrorBox error={error} />
@@ -879,8 +873,10 @@ function EditMr({ projectId, m, path, done }: { projectId: number; m: S["MrDetai
         {t("edit.delete_source")}
       </Switch>
       <div className="row">
-        <button className="btn primary">{t("common:actions.save")}</button>
-        <button type="button" className="btn" onClick={done}>
+        <button className="btn primary" aria-busy={busy} disabled={busy || !title.trim()}>
+          {t("common:actions.save")}
+        </button>
+        <button type="button" className="btn" onClick={close}>
           {t("common:actions.cancel")}
         </button>
       </div>
@@ -1262,32 +1258,27 @@ function CheckIcon({ tone }: { tone: Check["tone"] }) {
  */
 function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; root: S["NoteDto"]; replies: S["NoteDto"][]; boxed?: boolean }) {
   const { t } = useTranslation(["mergeRequests", "common"]);
-  const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const { user } = useSession();
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const { busy, error, setError, send } = useSend();
   // the comment of the thread being edited, and what it says meanwhile
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  const edit = useSend();
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
-    // a reviewer's reply counts as their review (what waits for them changes)
-    qc.invalidateQueries({ queryKey: ["work"] });
-  };
-  const send = async (e: FormEvent) => {
+  const refresh = useMrRefresh(ctx, m.iid);
+  const answer = (e: FormEvent) => {
     e.preventDefault();
-    try {
-      await api.post(`${path}/notes`, { body: reply, parent_id: root.id });
-      setReply("");
-      setOpen(false);
-      refresh();
-    } catch (err) {
-      setError(err);
-    }
+    void send(
+      () => api.post(`${path}/notes`, { body: reply, parent_id: root.id }).then(refresh),
+      () => {
+        setReply("");
+        setOpen(false);
+      },
+    );
   };
   const resolvable = root.new_line != null || root.old_line != null;
   const file = root.position?.new_path ?? root.new_path;
@@ -1343,7 +1334,7 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                 <ImportedMark x={n} />
                 {/* as on an issue: its author edits it; they, or a Maintainer, delete it */}
                 {user?.id === n.author_id && editing !== n.id && (
-                  <button className="link-btn small" onClick={() => (setDraft(n.body), setEditing(n.id))}>
+                  <button className="link-btn small" onClick={() => (setDraft(n.body), edit.setError(null), setEditing(n.id))}>
                     {t("common:actions.edit")}
                   </button>
                 )}
@@ -1368,20 +1359,15 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
                 <form
                   className="stack"
                   style={{ gap: 6 }}
-                  onSubmit={async (e) => {
+                  onSubmit={(e) => {
                     e.preventDefault();
-                    try {
-                      await api.put(`${path}/notes/${n.id}`, { body: draft });
-                      setEditing(null);
-                      refresh();
-                    } catch (err) {
-                      toast.error(err);
-                    }
+                    void edit.send(() => api.put(`${path}/notes/${n.id}`, { body: draft }).then(refresh), () => setEditing(null));
                   }}
                 >
+                  <ErrorBox error={edit.error} />
                   <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={draft} onChange={setDraft} label={t("thread.edit")} />
                   <div className="row">
-                    <button className="btn primary small" disabled={!draft.trim()}>
+                    <button className="btn primary small" aria-busy={edit.busy} disabled={edit.busy || !draft.trim()}>
                       {t("common:actions.save")}
                     </button>
                     <button type="button" className="btn small" onClick={() => setEditing(null)}>
@@ -1431,10 +1417,10 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
         ))}
         <ErrorBox error={error} />
         {open ? (
-          <form className="stack" style={{ gap: 6 }} onSubmit={send}>
+          <form className="stack" style={{ gap: 6 }} onSubmit={answer}>
             <MarkdownEditor projectId={ctx.p.id} autoFocus rows={3} value={reply} onChange={setReply} placeholder={root.internal ? t("thread.reply_internal") : t("thread.reply_placeholder")} label={t("thread.reply_label")} commands="merge_request" />
             <div className="row">
-              <button className="btn primary small" disabled={!reply.trim()}>
+              <button className="btn primary small" aria-busy={busy} disabled={busy || !reply.trim()}>
                 {t("thread.reply")}
               </button>
               <button type="button" className="btn small" onClick={() => setOpen(false)}>
@@ -1462,33 +1448,32 @@ function hasSuggestion(body: string) {
 function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["NoteDto"][] }) {
   const { t } = useTranslation("mergeRequests");
   const qc = useQueryClient();
+  const refresh = useMrRefresh(ctx, m.iid);
   const [body, setBody] = useState("");
   const [internal, setInternal] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const { busy, error, send: sendBox } = useSend();
   const [filter, setFilter] = usePref<ActivityShows>("mr.activity", "all");
   const pipelines = useMrPipelines(ctx, m);
   const labels = useLabels(ctx.p.id);
   const milestones = useMilestones(ctx.p.id, "all");
   const { roots, replies } = threadsOf(notes);
   // `close`: closes it (true) or reopens it (false) after the comment, if any, as an issue's box does
-  const send = async (close?: boolean) => {
-    const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
-    try {
-      if (body.trim()) await api.post(`${path}/notes`, { body, internal });
-      if (close != null) await api.post(`${path}/${close ? "close" : "reopen"}`);
-      setBody("");
-      setInternal(false);
-      setError(null);
-      // History hides comments: back to everything, so the new one shows
-      if (filter === "history" && body.trim()) setFilter("all");
-      qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
-      if (close != null) qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
-      // a reviewer's comment counts as their review (what waits for them changes)
-      qc.invalidateQueries({ queryKey: ["work"] });
-    } catch (err) {
-      setError(err);
-    }
-  };
+  const send = (close?: boolean) =>
+    sendBox(
+      async () => {
+        const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
+        if (body.trim()) await api.post(`${path}/notes`, { body, internal });
+        if (close != null) await api.post(`${path}/${close ? "close" : "reopen"}`);
+        // History hides comments: back to everything, so the new one shows
+        if (filter === "history" && body.trim()) setFilter("all");
+        if (close != null) void qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
+        await refresh();
+      },
+      () => {
+        setBody("");
+        setInternal(false);
+      },
+    );
 
   const entries: LogEntry[] = [];
   // one person's changes within a minute: a line for each list they changed (mergeRuns)
@@ -1555,14 +1540,16 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
         <MarkdownEditor projectId={ctx.p.id} rows={3} placeholder={internal ? t("activity.leave_internal") : t("activity.leave")} value={body} onChange={setBody} label={t("activity.label")} commands="merge_request" />
         <div className="row wrap" style={{ justifyContent: "flex-end" }}>
           {m.can_comment_internal && <InternalToggle grow checked={internal} onChange={setInternal} />}
-          {m.can_edit && m.state !== "merged" && (
-            <button type="button" className="btn" onClick={() => send(m.state === "opened")}>
-              {m.state === "opened" ? (body.trim() ? t("activity.close_with") : t("page.close")) : body.trim() ? t("activity.reopen_with") : t("page.reopen")}
+          <div className="row composer-send">
+            {m.can_edit && m.state !== "merged" && (
+              <button type="button" className="btn" disabled={busy} onClick={() => send(m.state === "opened")}>
+                {m.state === "opened" ? (body.trim() ? t("activity.close_with") : t("page.close")) : body.trim() ? t("activity.reopen_with") : t("page.reopen")}
+              </button>
+            )}
+            <button className="btn primary" aria-busy={busy} disabled={busy || !body.trim()}>
+              {t("activity.send")}
             </button>
-          )}
-          <button className="btn primary" disabled={!body.trim()}>
-            {t("activity.send")}
-          </button>
+          </div>
         </div>
       </form>
     </section>
@@ -1632,7 +1619,7 @@ function BlocksFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const to = smartTo(ctx, m);
   const shown = mb.blocks.slice(0, 6);
   return (
-    <div className="fact">
+    <div className="fact stacked">
       <span className="fact-label">{t("blocks.title")}</span>
       <div className="fact-value column">
         {shown.map(({ block: b, files }) => (
@@ -1676,7 +1663,7 @@ function MrCommits({ ctx, iid }: { ctx: Ctx; iid: number }) {
 
 function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const { t } = useTranslation("mergeRequests");
-  const qc = useQueryClient();
+  const refresh = useMrRefresh(ctx, m.iid);
   const latest = m.versions[0]?.version ?? 1;
   const [version, setVersion] = useState(latest);
   const [from, setFrom] = useState<number | "">("");
@@ -1725,16 +1712,11 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
             threads,
             unresolved,
             composer: (_key, pos: NewComment, close) => (
-              <Composer projectId={ctx.p.id} path={path} version={version} pos={pos} canInternal={m.can_comment_internal} close={close} onDone={() => {
-                  qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
-                  // a reviewer's line comment counts as their review
-                  qc.invalidateQueries({ queryKey: ["work"] });
-                }}
-              />
+              <Composer projectId={ctx.p.id} path={path} version={version} pos={pos} canInternal={m.can_comment_internal} close={close} refresh={refresh} />
             ),
           }
         : undefined,
-    [from, threads, unresolved, version, path, ctx.p.id, m.iid, m.can_comment_internal, qc],
+    [from, threads, unresolved, version, path, ctx.p.id, m.can_comment_internal, refresh],
   );
 
   // who still reads what the latest version takes away from its base: the only ones the Smart View
@@ -1805,7 +1787,7 @@ function Composer({
   pos,
   canInternal,
   close,
-  onDone,
+  refresh,
 }: {
   projectId: number;
   path: string;
@@ -1813,26 +1795,20 @@ function Composer({
   pos: NewComment;
   canInternal: boolean;
   close: () => void;
-  onDone: () => void;
+  refresh: () => Promise<unknown>;
 }) {
   const { t } = useTranslation(["mergeRequests", "common"]);
   const [body, setBody] = useState("");
   const [internal, setInternal] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const { busy, error, send } = useSend();
   return (
     <form
       className="thread stack"
       style={{ gap: 6 }}
-      onSubmit={async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
-        try {
-          const { text: _text, above: _above, ...position } = pos;
-          await api.post(`${path}/notes`, { body, internal, position: { version, ...position } });
-          close();
-          onDone();
-        } catch (err) {
-          setError(err instanceof ApiError ? err : String(err));
-        }
+        const { text: _text, above: _above, ...position } = pos;
+        void send(() => api.post(`${path}/notes`, { body, internal, position: { version, ...position } }).then(refresh), close);
       }}
     >
       <ErrorBox error={error} />
@@ -1844,7 +1820,7 @@ function Composer({
       <MarkdownEditor projectId={projectId} autoFocus rows={3} value={body} onChange={setBody} placeholder={t("composer.placeholder")} label={t("composer.label")} commands="merge_request" />
       {canInternal && <InternalToggle checked={internal} onChange={setInternal} />}
       <div className="row">
-        <button className="btn primary small" disabled={!body.trim()}>
+        <button className="btn primary small" aria-busy={busy} disabled={busy || !body.trim()}>
           {t("activity.send")}
         </button>
         {pos.new_line != null && pos.text != null && (

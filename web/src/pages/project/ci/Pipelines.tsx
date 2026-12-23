@@ -2,11 +2,11 @@ import { useLayoutEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, type S } from "../../../api/client";
 import { ago, moment } from "../../../words";
-import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting } from "../../../components/ui";
+import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting, useDebounced, useListed } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { FormActions, FormDialog } from "../../../components/FormDialog";
 import { useCiLive } from "../../../shell/live";
@@ -131,11 +131,15 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
   const nav = useNavigate();
   const overList = useLocation().state === OVER_LIST;
   const [status, setStatus] = useState("");
-  const [gitRef, setRef] = useState("");
+  const [search, setSearch] = useState("");
+  // a request once typing pauses, not per key
+  const gitRef = useDebounced(search.trim(), 250);
   const q = useQuery({
     queryKey: ["pipelines", ctx.p.id, status, gitRef],
     queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${ctx.p.id}/pipelines${qs({ status, ref: gitRef, per_page: 50 })}`),
+    placeholderData: keepPreviousData,
   });
+  const listed = useListed(q, !!(status || gitRef));
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed(t("pipelines_title"));
   const run = ctx.p.can_push && (
@@ -169,7 +173,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
         />
         {/* the search and the button keep together as the row wraps */}
         <div className="toolbar-end">
-          <SearchField value={gitRef} onChange={(v) => setRef(v.trim())} placeholder={t("filter.ref")} />
+          <SearchField value={search} onChange={setSearch} placeholder={t("filter.ref")} />
           {named && run}
         </div>
       </div>
@@ -177,7 +181,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
         {(list) =>
           list.length === 0 ? (
             <Empty>
-              {status || gitRef ? (
+              {listed ? (
                 t("filter.no_match")
               ) : (
                 // how to set it up, for who can: a workflow is pushed, a runner registered in the settings
@@ -413,12 +417,10 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
           <>
             <StatusBadge status={p.status} />
             <span>#{p.iid}</span>
-            <span aria-hidden="true">·</span>
             {/* who and when: what started it, by whom */}
             <span>
               {p.username ? t("header.source_by", { source: sourceWord(p.source), name: p.username }) : sourceWord(p.source)}
             </span>
-            <span aria-hidden="true">·</span>
             <span title={moment(p.created_at)}>{ago(p.created_at)}</span>
           </>
         }
@@ -743,7 +745,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
                 {critical.length > 1 && (
                   <>
                     <span className="grow" />
-                    <button type="button" className="btn small ghost" aria-pressed={showCritical} onClick={() => setShowCritical(!showCritical)}>
+                    <button type="button" className="btn small" aria-pressed={showCritical} onClick={() => setShowCritical(!showCritical)}>
                       <Timer size={13} /> {t("graph.critical")}
                     </button>
                   </>
@@ -752,7 +754,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             )}
             {retried.length > 0 && (
               <div>
-                <button className="btn small ghost" onClick={() => setShowRetried(!showRetried)}>
+                <button className="btn small" onClick={() => setShowRetried(!showRetried)}>
                   {t(showRetried ? "graph.hide_retried" : "graph.show_retried", { count: retried.length })}
                 </button>
                 {showRetried && (

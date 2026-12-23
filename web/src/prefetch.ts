@@ -1,4 +1,4 @@
-import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import i18next from "i18next";
 import { ApiError, api, qs, type S } from "./api/client";
@@ -32,7 +32,7 @@ const myProjectsQuery = (search: string) =>
 
 /** The projects the user is a member of, the latest active first (the dashboard and its
  *  filter, the palette, the sidebar's recent projects, your work's cards). */
-export const useMyProjects = (search = "", enabled = true) => useQuery({ ...myProjectsQuery(search), enabled });
+export const useMyProjects = (search = "", enabled = true) => useQuery({ ...myProjectsQuery(search), enabled, placeholderData: keepPreviousData });
 
 /** The projects the user starred and may still read, the latest starred first: first in the
  *  switcher and on the Projects page. A star given or taken back asks it again, as a project
@@ -60,10 +60,11 @@ export const useWork = (enabled = true) => useQuery({ ...workQuery, enabled });
 export const useNotificationChannels = () =>
   useQuery({ queryKey: ["notifications", "channels"], queryFn: () => api.get<S["ChannelDto"][]>("/user/notification_channels"), staleTime: 60_000 });
 
-/** The sign-in providers configured here (the sign-in page, and who is linked to which). */
-export const useProviders = () => useQuery({ queryKey: ["providers"], queryFn: () => api.get<S["Provider"][]>("/auth/providers") });
+const providersQuery = queryOptions({ queryKey: ["providers"], queryFn: () => api.get<S["Provider"][]>("/auth/providers") });
 
-/** What a signed-out page needs to know of the instance: whether it still waits for its first administrator, whether it sends email. */
+/** The sign-in providers configured here (the sign-in page, and who is linked to which). */
+export const useProviders = () => useQuery(providersQuery);
+
 /** Who has a picture, by username, with its version: `undefined` while it loads (no picture
  *  asked yet), `null` where it cannot be known (signed out: then each is asked). */
 export function useAvatarVersions(): Record<string, number> | null | undefined {
@@ -73,7 +74,14 @@ export function useAvatarVersions(): Record<string, number> | null | undefined {
   return q.data;
 }
 
-export const useSetup = () => useQuery({ queryKey: ["setup"], queryFn: () => api.get<S["SetupStatus"]>("/setup") });
+const setupQuery = queryOptions({ queryKey: ["setup"], queryFn: () => api.get<S["SetupStatus"]>("/setup") });
+
+/** What a signed-out page needs to know of the instance: whether it still waits for its first administrator, whether it sends email. */
+export const useSetup = () => useQuery(setupQuery);
+
+/** What the sign-in pages ask, as it is now: read before they show, their card comes whole, not empty and then taller. */
+export const prefetchSignIn = (qc: QueryClient) => Promise.all([qc.prefetchQuery({ ...setupQuery, staleTime: 0 }), qc.prefetchQuery({ ...providersQuery, staleTime: 0 })]);
+
 /**
  * Password and passkey sign-in are on; off, the providers alone. Undefined until the server
  * says (a failed answer counts as on): a password field shown, then taken away, leaves a
