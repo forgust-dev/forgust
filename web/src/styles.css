@@ -10166,8 +10166,9 @@ a.label-chip:hover {
 /* ================================================================ imports */
 
 /* the form, the steps after it and the earlier imports share one column */
-.page.import-page {
-  max-width: 800px;
+/* it starts where every page does, and stays as narrow as what it asks */
+.import-page > * {
+  max-width: 760px;
 }
 /* the projects to choose take all of it: their names and where they land are read whole */
 .settings-section:has(.import-choose) {
