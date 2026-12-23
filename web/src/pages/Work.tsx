@@ -45,7 +45,7 @@ function By({ username }: { username?: string | null }) {
  *  a title's, a list's, a box to tick, bold, code, a link's address, a template's comments. */
 const words = (md: string) =>
   md
-    .replace(/<!--.*?(?:-->|$)/g, "")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
     .replace(/!?\[([^\]]*)\]\([^)\s]*\)?/g, "$1")
     .replace(/(^|\s)(?:#{1,6}|[-*])(?:\s+\[[ xX]\])?(?=\s)/g, "$1")
     .replace(/\*\*|~~|`/g, "")
