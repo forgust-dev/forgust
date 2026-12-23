@@ -15,6 +15,9 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await graph.getByRole("link", { name: "build" }).click();
   await at(page, new RegExp(`^${P}/-/jobs/\\d+$`));
   await expect(page.locator(".log-header", { hasText: "Executing \"step_script\"" })).toBeVisible();
+  // its state is said once, beside its name
+  const pane = page.getByRole("region", { name: "Job build" });
+  await expect(pane.getByText("passed", { exact: true })).toHaveCount(1);
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toBeVisible();
   // colors come through as styles, not escape codes
   await expect(page.locator(".log-body")).not.toContainText("[32;1m");
@@ -23,6 +26,14 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.locator(".log-header", { hasText: "step_script" }).getByRole("button").click();
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toHaveCount(0);
   await expect(page.locator(".log-line", { hasText: "Job succeeded" })).toBeVisible();
+  // long lines wrap, unless asked to stay whole; the choice is kept
+  const wrap = page.locator(".log-bar").getByRole("button", { name: "Wrap" });
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".log-text").first()).toHaveCSS("white-space", "pre-wrap");
+  await wrap.click();
+  await expect(page.locator(".log-text").first()).toHaveCSS("white-space", "pre");
+  await page.reload();
+  await expect(wrap).toHaveAttribute("aria-pressed", "false");
 });
 
 test("what runs counts its time by itself", async ({ page }) => {

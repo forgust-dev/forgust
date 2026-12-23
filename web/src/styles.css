@@ -7896,8 +7896,53 @@ button.time-part:hover {
   font-size: 17px;
   font-weight: 600;
 }
-.artifacts summary {
+/* its state in words after its name: why it failed, in its tone; on a second line where it has no room */
+.job-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+}
+.job-state {
   color: var(--text-muted);
+}
+/* on a phone, a job's facts are one line over its log: where its time went, and how long. It opens
+   them (JobFacts) */
+.job-facts {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  overflow: clip;
+}
+.job-facts-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px 0 14px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.job-facts-line .time-bar {
+  flex: 1;
+}
+.job-facts-line > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.job-facts > .facts-bar {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
 }
 
 @media (max-width: 1000px) {
@@ -7948,6 +7993,33 @@ button.time-part:hover {
   border-bottom: 1px solid var(--border);
   background: var(--bg-subtle);
 }
+/* a way of reading the code or the log below, on */
+.log-bar .btn[aria-pressed="true"],
+.diff-toolbar .btn[aria-pressed="true"] {
+  background: var(--chip-bg);
+}
+/* what the job made or ran, opened under the bar */
+.log-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.log-more-btn:hover {
+  color: var(--text);
+}
+.log-more {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
 .log-body {
   padding: 6px 0 10px;
   overflow-x: auto;
@@ -7976,6 +8048,10 @@ button.time-part:hover {
   scroll-margin-top: calc(var(--topbar-h) + 8px);
   background: var(--bg-hover);
   font-weight: 600;
+}
+/* placed one by one (a long log): nothing between them but their heights */
+.log-header[data-index] {
+  margin-top: 0;
 }
 .log-header .log-text {
   font-family: var(--sans);
@@ -8014,6 +8090,22 @@ button.time-part:hover {
 }
 .log-text {
   white-space: pre;
+}
+/* long lines wrap, unless asked otherwise: between words, the rest under the line's own text, two
+   columns further in than its indentation (--indent), as a file's (.code-wrap) */
+.log-wrap .log-line {
+  min-width: 0;
+}
+.log-wrap .log-rows {
+  width: auto;
+}
+.log-wrap .log-text {
+  flex: 1;
+  min-width: 0;
+  padding-left: calc((var(--indent, 0) + 2) * 1ch);
+  text-indent: calc((var(--indent, 0) + 2) * -1ch);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* how long a section took, at the right whatever the length of its lines */
 .log-took {

@@ -1,22 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "../../../api/query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDownToLine, ChevronDown, ChevronRight, Download, FileText, Play, RotateCcw, Square, FolderOpen } from "lucide-react";
+import { ArrowDownToLine, ChevronDown, ChevronRight, Clock, Download, FileText, FolderOpen, Play, RotateCcw, Square, WrapText } from "lucide-react";
 import { SPINNER_DELAY, useArriving } from "../../../shell/arrive";
 import { api, type S } from "../../../api/client";
 import { ago, inLocale, moment, size, until } from "../../../words";
 import { Q, useWaiting } from "../../../components/ui";
+import { columns, remeasure, useCharWidth, useWidth } from "../../../components/hscroll";
 import { useProjectEvents } from "../../../shell/live";
+import { useMedia } from "../../../shell/media";
 import { topbarHeight, windowStart } from "../../../shell/scroll";
 import { useAct } from "../../../shell/toast";
 import { usePref } from "../../../shell/theme";
 import type { Ctx } from "../Project";
 import { LogParser, sectionDuration, type LogLine, type Parsed, type Span } from "./log";
 import { share, whyFailed } from "./phases";
-import { Lasted, RETRYABLE, StatusBadge, StatusIcon, duration, isActive, statusWord } from "./Status";
-import { TimeStrip, Took, partsOf, stepsOf, type Part } from "./TimeStrip";
+import { Lasted, RETRYABLE, StatusIcon, duration, isActive, statusWord } from "./Status";
+import { TimeBar, TimeStrip, Took, partsOf, stepsOf, type Part } from "./TimeStrip";
 import { PipelineHeader, pipelineQuery, usePipeline } from "./Pipelines";
 import { useConfirmRun } from "../decisions";
 import { brokenBy } from "../broken";
@@ -178,13 +181,25 @@ function useParsed(job: number, text: string): Parsed {
 
 const NO_LOG: Parsed = { lines: [], sections: new Map() };
 
+/** What a line of a log has before its text, in pixels: its number and its arrow (then its time), and
+ *  what is kept clear after it (styles.css). */
+const LOG_GUTTER = 52 + 18 + 16;
+const LOG_TIME = 70;
+
+/** What a job made or ran, a button each in its log's bar, opened under it. */
+type More = { key: string; label: string; body: ReactNode };
+
 /** `times`: how long the parts of the job took, said beside their sections; `to`: the one to go to. */
-function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: boolean; loading: boolean; times: Map<string, Part>; to: { section: string } | null }) {
+function LogView({ parsed, live, loading, times, to, more }: { parsed: Parsed; live: boolean; loading: boolean; times: Map<string, Part>; to: { section: string } | null; more: More[] }) {
   const { t } = useTranslation("ci");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [showTime, setShowTime] = usePref("log.timestamps", false);
+  const [wrap, setWrap] = usePref("log.wrap", true);
+  const [shown, setShown] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
   const ref = useRef<HTMLDivElement>(null);
+  const width = useWidth(ref);
+  const ch = useCharWidth();
 
   const isOpen = (name: string) => {
     const h = parsed.sections.get(name);
@@ -205,7 +220,16 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
   }, [parsed, open]);
 
   const virtual = visible.length > 1500;
-  const v = useWindowVirtualizer({ initialOffset: windowStart, count: visible.length, estimateSize: () => 20, overscan: 50, scrollMargin: ref.current?.offsetTop ?? 0 });
+  // how many characters of text a row holds: about how tall a line is, until it is measured
+  const perRow = Math.max(8, Math.floor((width - LOG_GUTTER - (showTime ? LOG_TIME : 0)) / ch));
+  const v = useWindowVirtualizer({
+    initialOffset: windowStart,
+    count: visible.length,
+    estimateSize: (i) => (wrap ? 20 * Math.max(1, Math.ceil(visible[i].spans.reduce((n, s) => n + s.text.length, 0) / perRow)) : 20),
+    overscan: 50,
+    scrollMargin: ref.current?.offsetTop ?? 0,
+  });
+  useEffect(() => remeasure(v, ref.current), [wrap, perRow]);
 
   // a step chosen in the job's times: open, under the top bar, the keyboard on it
   useEffect(() => {
@@ -244,12 +268,14 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
     };
   }, [live]);
 
-  const row = (l: LogLine, style?: React.CSSProperties) => {
+  const row = (l: LogLine, i?: number, style?: CSSProperties) => {
     const h = l.header;
     const part = h && times.get(h.name);
     const dur = sectionDuration(h);
+    // how far it is indented: wrapped, it goes on under its own text (styles.css)
+    const indent = wrap ? Math.min(columns(/^[\t ]*/.exec(l.spans[0]?.text ?? "")![0]), Math.floor(perRow / 2)) : 0;
     return (
-      <div key={l.n} className={`log-line ${l.stderr ? "stderr" : ""} ${h ? "log-header" : ""}`} style={style} data-n={l.n}>
+      <div key={l.n} className={`log-line ${l.stderr ? "stderr" : ""} ${h ? "log-header" : ""}`} style={style} data-n={l.n} data-index={i} ref={wrap && i != null ? v.measureElement : undefined}>
         <span className="log-n">{l.n}</span>
         {showTime && <span className="log-time">{l.time ? l.time.slice(11, 19) : ""}</span>}
         {h ? (
@@ -265,9 +291,9 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
         ) : (
           <span className="log-indent" />
         )}
-        <span className="log-text">
-          {l.spans.map((s, i) => (
-            <SpanView key={i} s={s} />
+        <span className="log-text" style={indent ? ({ "--indent": indent } as CSSProperties) : undefined}>
+          {l.spans.map((s, k) => (
+            <SpanView key={k} s={s} />
           ))}
           {!l.spans.length && " "}
         </span>
@@ -277,18 +303,27 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
   };
 
   return (
-    <div className="log">
+    <div className={`log${wrap ? " log-wrap" : ""}`}>
       <div className="log-bar">
-        <label className="check small">
-          <input type="checkbox" checked={showTime} onChange={(e) => setShowTime(e.target.checked)} /> {t("log.timestamps")}
-        </label>
+        <button className="btn small" onClick={() => setShowTime(!showTime)} aria-pressed={showTime}>
+          <Clock size={14} /> {t("log.timestamps")}
+        </button>
+        <button className="btn small" onClick={() => setWrap(!wrap)} aria-pressed={wrap} title={t("log.wrap_hint")}>
+          <WrapText size={15} /> {t("log.wrap")}
+        </button>
         <span className="grow" />
         {live && !follow && (
           <button className="btn small" onClick={() => setFollow(true)}>
             <ArrowDownToLine size={14} /> {t("log.follow")}
           </button>
         )}
+        {more.map((m) => (
+          <button key={m.key} className="log-more-btn" onClick={() => setShown(shown === m.key ? null : m.key)} aria-expanded={shown === m.key}>
+            {m.label} {shown === m.key ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+        ))}
       </div>
+      {more.map((m) => shown === m.key && <div key={m.key} className="log-more small" role="region" aria-label={m.label}>{m.body}</div>)}
       <div className="log-body" ref={ref}>
         {visible.length === 0 ? (
           <div className="log-line faint">
@@ -297,7 +332,7 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
           </div>
         ) : virtual ? (
           <div style={{ height: v.getTotalSize(), position: "relative" }}>
-            {v.getVirtualItems().map((vi) => row(visible[vi.index], { position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${vi.start - v.options.scrollMargin}px)` }))}
+            {v.getVirtualItems().map((vi) => row(visible[vi.index], vi.index, { position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${vi.start - v.options.scrollMargin}px)` }))}
           </div>
         ) : (
           <div className="log-rows">{visible.map((l) => row(l))}</div>
@@ -307,20 +342,21 @@ function LogView({ parsed, live, loading, times, to }: { parsed: Parsed; live: b
   );
 }
 
-/** What a workflow job's `uses:` run, pinned: functions from registries and Docker actions' images
- *  to their digest, actions from git repositories to their commit; when the pipeline was created,
- *  or as the job ran for one a function or an action called by tag. */
-function Functions({ j }: { j: S["JobDetail"] }) {
-  const { t } = useTranslation("ci");
+/** What the `uses:` of a workflow's job run is called, and how many are pinned. */
+function pinsLabel(t: TFunction<"ci">, j: S["JobDetail"]) {
   const nested = j.actions.filter((a) => a.nested).length;
   const actions = j.actions.filter((a) => a.kind === "action").length;
   const title = t(actions === 0 ? "pins.functions" : actions === j.actions.length ? "pins.actions" : "pins.both");
   const pinned = t("pins.count", { count: j.actions.length });
+  return `${title} · ${nested > 0 ? t("pins.as_ran", { pinned, count: nested }) : pinned}`;
+}
+
+/** What a workflow job's `uses:` run, pinned: functions from registries and Docker actions' images
+ *  to their digest, actions from git repositories to their commit; when the pipeline was created,
+ *  or as the job ran for one a function or an action called by tag. */
+function Pins({ j }: { j: S["JobDetail"] }) {
+  const { t } = useTranslation("ci");
   return (
-    <details className="artifacts small">
-      <summary>
-        {title} · {nested > 0 ? t("pins.as_ran", { pinned, count: nested }) : pinned}
-      </summary>
       <dl className="pins">
         {j.actions.map((a) => {
           // a commit reads best short, a digest after its `sha256:`
@@ -339,7 +375,84 @@ function Functions({ j }: { j: S["JobDetail"] }) {
           );
         })}
       </dl>
-    </details>
+  );
+}
+
+/** The files a job kept: what each is, its size, until when. */
+function Kept({ j }: { j: S["JobDetail"] }) {
+  const { t } = useTranslation("ci");
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      {j.artifacts.map((a) => (
+        <span key={a.id}>
+          {a.file_type} · {a.filename} · {size(a.size)}
+          {a.expire_at && <span className="faint"> · {t("job.kept_until", { date: inLocale(new Date(a.expire_at), {}) })}</span>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** A job's state, beside its name: its word, or why it failed. */
+function JobState({ j }: { j: S["JobDetail"] }) {
+  const { t } = useTranslation("ci");
+  if (j.status !== "failed") return <span className="job-state">{statusWord(j.status)}</span>;
+  const reason = j.failure_reason ? whyFailed(j.failure_reason) : statusWord("failed");
+  const why = j.exit_code != null ? t("job.with_code", { reason, code: j.exit_code }) : reason;
+  return <span className={`job-state ${j.allow_failure ? "warn-text" : "danger-text"}`}>{j.allow_failure ? t("job.allowed", { why }) : why}</span>;
+}
+
+/** What a job ran on, how long and when, then where its time went. On a phone they fold onto that, a
+ *  line over its log that opens them. */
+function JobFacts({ ctx, j, parts, onStep }: { ctx: Ctx; j: S["JobDetail"]; parts: Part[]; onStep: (section: string) => void }) {
+  const { t } = useTranslation("ci");
+  const phone = useMedia("(max-width: 760px)");
+  const [open, setOpen] = useState(false);
+  const facts: { key: string; name: string; says: ReactNode; className?: string; title?: string }[] = [];
+  if (j.runner_description) facts.push({ key: "runner", name: t("job.runner"), says: j.runner_description });
+  if (j.image) facts.push({ key: "image", name: t("image"), says: j.image, className: "mono" });
+  if (j.duration != null) facts.push({ key: "duration", name: t("duration"), says: <Lasted of={j} />, className: "timed" });
+  // until a runner takes it, the wait counts as a job does
+  if (j.queued_duration != null && parts.length === 0)
+    facts.push({ key: "queued", name: t("job.queued"), says: <Lasted of={{ status: j.started_at ? "" : j.status, started_at: j.queued_at, duration: j.queued_duration }} />, className: "timed" });
+  if (j.finished_at) facts.push({ key: "finished", name: t("job.finished"), says: ago(j.finished_at), title: moment(j.finished_at) });
+  if (j.attempt > 1) facts.push({ key: "attempt", name: t("job.attempt"), says: j.attempt });
+  if (j.coverage != null) facts.push({ key: "coverage", name: t("coverage"), says: share(j.coverage.toFixed(2)) });
+  if (j.environment)
+    facts.push({
+      key: "environment",
+      name: t(j.environment.action === "stop" ? "job.stops" : "job.deploys_to"),
+      says: <Link to={`${ctx.web}/-/environments${j.environment.id != null ? `/${j.environment.id}` : ""}`}>{j.environment.name}</Link>,
+    });
+  if (!facts.length && !parts.length && !j.coverage_report) return null;
+  const all = (
+    <dl className="facts-bar">
+      {facts.map((f) => (
+        <div key={f.key}>
+          <dt>{f.name}</dt>
+          <dd className={f.className} title={f.title}>
+            {f.says}
+          </dd>
+        </div>
+      ))}
+      {j.coverage_report && <CoverageReport r={j.coverage_report} />}
+      {parts.length > 0 && <TimeStrip parts={parts} allowed={j.allow_failure} onStep={onStep} />}
+    </dl>
+  );
+  if (!phone) return all;
+  return (
+    <div className="job-facts">
+      <button type="button" className="job-facts-line" aria-expanded={open} aria-label={t("job.facts")} onClick={() => setOpen(!open)}>
+        {!open && parts.length > 0 ? <TimeBar parts={parts} allowed={j.allow_failure} /> : <span className="grow">{t("job.facts")}</span>}
+        {!open && j.duration != null && (
+          <span className="mono">
+            <Lasted of={j} />
+          </span>
+        )}
+        {open ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+      </button>
+      {open && all}
+    </div>
   );
 }
 
@@ -414,7 +527,6 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
       nav(`${ctx.web}/-/jobs/${retried}`);
     }
   };
-  const failed = (reason: string, allowed: boolean) => t(allowed ? "job.failed_allowed" : "job.failed", { reason: whyFailed(reason) });
   return (
     <Q q={q} hold={waiting || opening}>
       {(j) => {
@@ -422,6 +534,9 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
         // the log under the job's own header: another job's, while this one's start comes, says it loads
         const log = trace.job === j.id ? { ...trace, parsed } : { job: j.id, parsed: NO_LOG, complete: false, loaded: false };
         const parts = j.phases.length > 0 ? partsOf(j, stepsOf(log.parsed, j)) : [];
+        const more: More[] = [];
+        if (j.actions.length > 0) more.push({ key: "pins", label: pinsLabel(t, j), body: <Pins j={j} /> });
+        if (j.artifacts.length > 0) more.push({ key: "artifacts", label: t("job.artifacts", { count: j.artifacts.length }), body: <Kept j={j} /> });
         return (
           <div className="stack" style={{ gap: 18 }}>
             {pipeline.data && <PipelineHeader ctx={ctx} p={pipeline.data} tab="jobs" />}
@@ -430,7 +545,10 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
               <section ref={pane} className="job-pane" aria-label={t("job.label", { name: j.name })}>
                 <div className="job-pane-head">
                   <StatusIcon status={j.status} allowFailure={j.allow_failure} size={18} />
-                  <h2 className="grow">{j.name}</h2>
+                  <div className="grow job-name">
+                    <h2>{j.name}</h2>
+                    <JobState j={j} />
+                  </div>
                   {j.can_run && (j.status === "manual" || j.status === "scheduled") && (
                     <button className="btn primary small" onClick={() => send(j, "play")}>
                       <Play size={14} /> {t(j.status === "scheduled" ? "run_now" : "job.run")}
@@ -465,81 +583,11 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                     <FileText size={13} /> {t("job.raw")}
                   </a>
                 </div>
-                <dl className="facts-bar">
-                  <div>
-                    <dt>{t("status_title")}</dt>
-                    <dd>
-                      <StatusBadge status={j.status} />
-                    </dd>
-                  </div>
-                  {j.runner_description && (
-                    <div>
-                      <dt>{t("job.runner")}</dt>
-                      <dd>{j.runner_description}</dd>
-                    </div>
-                  )}
-                  {j.image && (
-                    <div>
-                      <dt>{t("image")}</dt>
-                      <dd className="mono">{j.image}</dd>
-                    </div>
-                  )}
-                  {j.duration != null && (
-                    <div>
-                      <dt>{t("duration")}</dt>
-                      <dd className="timed">
-                        <Lasted of={j} />
-                      </dd>
-                    </div>
-                  )}
-                  {j.queued_duration != null && parts.length === 0 && (
-                    <div>
-                      <dt>{t("job.queued")}</dt>
-                      {/* until a runner takes it, the wait counts as a job does */}
-                      <dd className="timed">
-                        <Lasted of={{ status: j.started_at ? "" : j.status, started_at: j.queued_at, duration: j.queued_duration }} />
-                      </dd>
-                    </div>
-                  )}
-                  {j.finished_at && (
-                    <div>
-                      <dt>{t("job.finished")}</dt>
-                      <dd title={moment(j.finished_at)}>{ago(j.finished_at)}</dd>
-                    </div>
-                  )}
-                  {j.attempt > 1 && (
-                    <div>
-                      <dt>{t("job.attempt")}</dt>
-                      <dd>{j.attempt}</dd>
-                    </div>
-                  )}
-                  {j.coverage != null && (
-                    <div>
-                      <dt>{t("coverage")}</dt>
-                      <dd>{share(j.coverage.toFixed(2))}</dd>
-                    </div>
-                  )}
-                  {j.coverage_report && <CoverageReport r={j.coverage_report} />}
-                  {j.environment && (
-                    <div>
-                      <dt>{t(j.environment.action === "stop" ? "job.stops" : "job.deploys_to")}</dt>
-                      <dd>
-                        <Link to={`${ctx.web}/-/environments${j.environment.id != null ? `/${j.environment.id}` : ""}`}>{j.environment.name}</Link>
-                      </dd>
-                    </div>
-                  )}
-                  {parts.length > 0 && <TimeStrip parts={parts} allowed={j.allow_failure} onStep={(section) => setTo({ job: j.id, section })} />}
-                </dl>
-                {j.actions.length > 0 && <Functions j={j} />}
+                <JobFacts ctx={ctx} j={j} parts={parts} onStep={(section) => setTo({ job: j.id, section })} />
                 {j.retried && j.attempts[0] !== j.id && (
                   <p className="small" style={{ margin: 0 }}>
                     <Link to={`${ctx.web}/-/jobs/${j.attempts[0]}`}>{t("job.newer")}</Link>
                   </p>
-                )}
-                {j.failure_reason && j.status === "failed" && (
-                  <div className={`alert ${j.allow_failure ? "" : "error"}`}>
-                    {j.exit_code != null ? t("job.exit_code", { failed: failed(j.failure_reason, j.allow_failure), code: j.exit_code }) : failed(j.failure_reason, j.allow_failure)}
-                  </div>
                 )}
                 {j.status === "scheduled" && j.scheduled_at && (
                   <div className="alert">{t("job.delayed", { date: moment(j.scheduled_at), when: until(j.scheduled_at) })}</div>
@@ -561,22 +609,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                     )}
                   </div>
                 )}
-                {j.artifacts.length > 0 && (
-                  <details className="artifacts small">
-                    <summary>
-                      {t("job.artifacts", { count: j.artifacts.length })}
-                    </summary>
-                    <div className="stack" style={{ gap: 4, marginTop: 6 }}>
-                      {j.artifacts.map((a) => (
-                        <span key={a.id}>
-                          {a.file_type} · {a.filename} · {size(a.size)}
-                          {a.expire_at && <span className="faint"> · {t("job.kept_until", { date: inLocale(new Date(a.expire_at), {}) })}</span>}
-                        </span>
-                      ))}
-                    </div>
-                  </details>
-                )}
-                <LogView key={log.job} parsed={log.parsed} live={live && !log.complete} loading={!log.loaded} times={new Map(parts.flatMap((p) => (p.section ? [[p.section, p]] : [])))} to={to?.job === log.job ? to : null} />
+                <LogView key={log.job} parsed={log.parsed} live={live && !log.complete} loading={!log.loaded} times={new Map(parts.flatMap((p) => (p.section ? [[p.section, p]] : [])))} to={to?.job === log.job ? to : null} more={more} />
               </section>
             </div>
           </div>
