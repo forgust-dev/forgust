@@ -87,7 +87,7 @@
     "project": "Project",
     "project_hint": "Its path, or its URL (a URL on another forge fills in the address).",
     "people_gitlab": "An administrator token lets Forgust read people's emails and match them to accounts here; otherwise their names are kept as text.",
-    "people": "People are matched to accounts here by the email they show; the others keep their name as text.",
+    "people_token": "With a token, people are matched to accounts here by the email they show; the others keep their name as text.",
     "find": "Find the project",
     "connect": "Connect",
     "enterprise": "{{version}}+ (Enterprise)"
@@ -168,9 +168,24 @@
     "submit": "Retry"
   },
   "people": {
-    "title": "People · {{matched}} matched, {{unmatched}} kept as names",
-    "about": "Authors are matched to accounts here by email. The others keep their name from {{source}}, marked “imported”.",
-    "no_email": "no email shared"
+    "heading": "People",
+    "matched_one": "{{count, number}} person has an account here, matched by email.",
+    "matched_many": "{{count, number}} people have an account here, matched by email.",
+    "matched_other": "{{count, number}} people have an account here, matched by email.",
+    "more_one": "Show {{count, number}} more",
+    "more_many": "Show {{count, number}} more",
+    "more_other": "Show {{count, number}} more",
+    "unmatched_one": "No account found here for {{count, number}} person: what they wrote keeps their name, marked “imported”.",
+    "unmatched_many": "No account found here for {{count, number}} people: what they wrote keeps their name, marked “imported”.",
+    "unmatched_other": "No account found here for {{count, number}} people: what they wrote keeps their name, marked “imported”.",
+    "theirs_one": "It becomes theirs once they have an account here with the email they show on {{source}}.",
+    "theirs_many": "It becomes theirs once they have an account here with the email they show on {{source}}.",
+    "theirs_other": "It becomes theirs once they have an account here with the email they show on {{source}}.",
+    "names": "Show their names",
+    "hide": "Hide their names",
+    "and_more_one": "and {{count, number}} more",
+    "and_more_many": "and {{count, number}} more",
+    "and_more_other": "and {{count, number}} more"
   },
   "stop": {
     "title": "Stop this import?",

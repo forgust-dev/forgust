@@ -144,6 +144,7 @@ pub fn router() -> Router<AppState> {
         .route("/imports/projects", post(imports::projects))
         .route("/imports/lookup", post(imports::lookup))
         .route("/imports/{id}", get(imports::show))
+        .route("/imports/{id}/users", get(imports::users))
         .route("/imports/{id}/start", post(imports::start))
         .route("/imports/{id}/cancel", post(imports::cancel))
         .route("/imports/{id}/retry", post(imports::retry))

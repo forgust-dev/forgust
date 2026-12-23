@@ -40,6 +40,7 @@ test("an import says its steps, from its source to its end", async ({ page }) =>
     status,
     has_token: true,
     created_at: new Date().toISOString(),
+    people: { matched: 0, unmatched: 0, unmatched_with_email: 0 },
     users: [],
     projects: [{ id: 1, source_path: "acme/shop", target_path: "shop", status: status === "planning" ? "pending" : status, report: { merge_requests: 1, issues: 12, warnings: [] }, progress: {} }],
   });
@@ -82,4 +83,51 @@ test("an import says its steps, from its source to its end", async ({ page }) =>
   await page.reload();
   await expect(page.locator(".import-status")).toContainText("Canceled");
   await expect(page.locator(".steps")).toHaveCount(0);
+});
+
+test("the people of a big project are a sentence, their names on demand", async ({ page }) => {
+  const person = (n: number, local: string | null) => ({ source_user_id: `${n}`, username: local ?? `contributor-${n}`, name: "", email: local && `${local}@example.com`, user_id: local && n, local_username: local });
+  const others = Array.from({ length: 214 }, (_, i) => person(i + 10, null));
+  let status = "running";
+  let unmatched = 57;
+  const detail = () => ({
+    id: 1,
+    source: "github",
+    base_url: "https://github.com",
+    target_path: "acme",
+    status,
+    has_token: false,
+    created_at: new Date().toISOString(),
+    people: { matched: 2, unmatched, unmatched_with_email: 3 },
+    users: [person(1, "alice"), person(2, "bob")],
+    projects: [{ id: 1, source_path: "acme/shop", target_path: "shop", status, report: { issues: 239, warnings: [] }, progress: {} }],
+  });
+  const asked: string[] = [];
+  await page.route(/\/api\/v1\/imports\/1$/, (r) => r.fulfill({ json: detail() }));
+  await page.route(/\/api\/v1\/imports\/1\/users/, (r) => {
+    asked.push(new URL(r.request().url()).search);
+    return r.fulfill({ json: others });
+  });
+
+  // while it runs, the counts alone: nothing comes and goes under the reader
+  await page.goto("/import/1");
+  const people = page.locator(".import-people");
+  await expect(people).toContainText("2 people have an account here");
+  await expect(people).toContainText("No account found here for 57 people");
+  await expect(people.locator(".import-user")).toHaveCount(0);
+  await expect(people.getByRole("button")).toHaveCount(0);
+
+  // done: who has an account here; the others once asked for, as text
+  unmatched = 214;
+  status = "finished";
+  await expect(people.locator(".import-user")).toHaveText([/@alice.*@alice/, /@bob.*@bob/]);
+  await expect(people).toContainText("No account found here for 214 people: what they wrote keeps their name");
+  await expect(people).toContainText("with the email they show on GitHub");
+  expect(asked, "names nobody asked for").toEqual([]);
+  await expect(people).not.toContainText("@contributor-10");
+  await people.getByRole("button", { name: "Show their names" }).click();
+  await expect(people.locator(".import-names")).toContainText("@contributor-10, @contributor-11");
+  expect(asked).toEqual(["?matched=false"]);
+  await people.getByRole("button", { name: "Hide their names" }).click();
+  await expect(people.locator(".import-names")).toHaveCount(0);
 });

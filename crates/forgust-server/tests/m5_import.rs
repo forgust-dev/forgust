@@ -444,7 +444,18 @@ async fn import_a_gitlab_project(pool: sqlx::PgPool) {
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("partners")), "{warnings:?}");
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("@ghosty")), "unmatched members are reported: {warnings:?}");
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("environment scope")), "{warnings:?}");
-    assert!(done["users"].as_array().unwrap().iter().any(|u| u["username"] == "jane" && u["local_username"] == "jane"));
+    // people: who has an account here comes with the import, the others are counted, their names on demand
+    assert_eq!(done["people"], json!({ "matched": 1, "unmatched": 1, "unmatched_with_email": 1 }), "{done}");
+    let with: Vec<_> = done["users"].as_array().unwrap().iter().map(|u| (u["username"].clone(), u["local_username"].clone())).collect();
+    assert_eq!(with, [(json!("jane"), json!("jane"))]);
+    let now = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
+    assert_eq!(now["people"]["matched"], 2, "ghosty confirmed their address since");
+    sqlx::query("UPDATE import_users SET user_id = NULL WHERE username = 'ghosty'").execute(&srv.state.db).await.unwrap();
+    for (matched, name) in [(true, "jane"), (false, "ghosty")] {
+        let named = owner.ok_get(&format!("/api/v1/imports/{id}/users?matched={matched}")).await;
+        assert_eq!((named.as_array().unwrap().len(), named[0]["username"].as_str()), (1, Some(name)), "{named}");
+    }
+    assert_eq!(gina.get(&format!("/api/v1/imports/{id}/users?matched=false")).await.0, 404, "another person's import");
 
     // a second run (as after a crash) imports nothing twice
     sqlx::query("UPDATE imports SET status = 'running', token_enc = $2 WHERE id = $1")

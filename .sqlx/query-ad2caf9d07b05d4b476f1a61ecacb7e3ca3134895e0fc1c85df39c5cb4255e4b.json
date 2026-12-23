@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT iu.source_user_id, iu.username, iu.name, iu.email, iu.user_id, u.username AS \"local_username?\"\n           FROM import_users iu LEFT JOIN users u ON u.id = iu.user_id\n           WHERE iu.import_id = $1 ORDER BY iu.username",
+  "query": "SELECT iu.source_user_id, iu.username, iu.name, iu.email, iu.user_id, u.username AS \"local_username?\"\n           FROM import_users iu LEFT JOIN users u ON u.id = iu.user_id\n           WHERE iu.import_id = $1 AND (iu.user_id IS NOT NULL) = $2 ORDER BY lower(iu.username) LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -72,6 +72,8 @@
     ],
     "parameters": {
       "Left": [
+        "Int8",
+        "Bool",
         "Int8"
       ]
     },
@@ -84,5 +86,5 @@
       false
     ]
   },
-  "hash": "cc97197efcd4ac9537241b800621bf61e46e28181fcf5ccf3d513c9bd4996bfb"
+  "hash": "ad2caf9d07b05d4b476f1a61ecacb7e3ca3134895e0fc1c85df39c5cb4255e4b"
 }

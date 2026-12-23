@@ -285,15 +285,42 @@ pub async fn user(e: impl PgExecutor<'_>, import_id: i64, source_user_id: &str) 
     .await
 }
 
-pub async fn users(e: impl PgExecutor<'_>, import_id: i64) -> Result<Vec<ImportUser>> {
+/// Those matched to an account here (`matched`), or the others, by username: the first `limit`.
+pub async fn users(e: impl PgExecutor<'_>, import_id: i64, matched: bool, limit: i64) -> Result<Vec<ImportUser>> {
     sqlx::query_as!(
         ImportUser,
         r#"SELECT iu.source_user_id, iu.username, iu.name, iu.email, iu.user_id, u.username AS "local_username?"
            FROM import_users iu LEFT JOIN users u ON u.id = iu.user_id
-           WHERE iu.import_id = $1 ORDER BY iu.username"#,
-        import_id
+           WHERE iu.import_id = $1 AND (iu.user_id IS NOT NULL) = $2 ORDER BY lower(iu.username) LIMIT $3"#,
+        import_id,
+        matched,
+        limit
     )
     .fetch_all(e)
+    .await
+}
+
+/// How many of the source's people an import has seen so far.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ImportPeople {
+    /// Matched to an account here, by their email.
+    pub matched: i64,
+    /// With no account here: what they wrote keeps their name.
+    pub unmatched: i64,
+    /// Those of `unmatched` whose email the source shows: what they wrote becomes theirs once an
+    /// account here confirms it.
+    pub unmatched_with_email: i64,
+}
+
+pub async fn people(e: impl PgExecutor<'_>, import_id: i64) -> Result<ImportPeople> {
+    sqlx::query_as!(
+        ImportPeople,
+        r#"SELECT count(user_id) AS "matched!", count(*) FILTER (WHERE user_id IS NULL) AS "unmatched!",
+                  count(email) FILTER (WHERE user_id IS NULL) AS "unmatched_with_email!"
+           FROM import_users WHERE import_id = $1"#,
+        import_id
+    )
+    .fetch_one(e)
     .await
 }
 

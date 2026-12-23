@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use axum::Json;
-use axum::extract::{Path, State};
-use forgust_db::imports::{self as idb, Import, ImportProject, ImportUser};
+use axum::extract::{Path, Query, State};
+use forgust_db::imports::{self as idb, Import, ImportPeople, ImportProject, ImportUser};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -16,6 +16,10 @@ use crate::import::{self, ImportJob, Options};
 use crate::state::AppState;
 
 const MAX_PROJECTS: usize = 300;
+/// People named with an import, which its page asks for every two seconds while it runs.
+const FIRST_USERS: i64 = 20;
+/// People named when they are asked for.
+const MAX_USERS: i64 = 2000;
 
 fn source_error(e: SourceError) -> ApiError {
     match e {
@@ -187,14 +191,17 @@ pub struct ImportDetail {
     #[serde(flatten)]
     pub import: Import,
     pub projects: Vec<ImportProject>,
-    /// Source users seen so far and who they are here.
+    /// How many of the source's people were seen so far, and have an account here.
+    pub people: ImportPeople,
+    /// The first 20 matched to an account here, by username (`/imports/{id}/users` has the others).
     pub users: Vec<ImportUser>,
 }
 
 async fn detail(state: &AppState, import: Import) -> ApiResult<ImportDetail> {
     let projects = idb::projects(&state.db, import.id).await?;
-    let users = idb::users(&state.db, import.id).await?;
-    Ok(ImportDetail { import, projects, users })
+    let people = idb::people(&state.db, import.id).await?;
+    let users = idb::users(&state.db, import.id, true, FIRST_USERS).await?;
+    Ok(ImportDetail { import, projects, people, users })
 }
 
 fn check_target_path(p: &str) -> ApiResult<()> {
@@ -285,11 +292,29 @@ async fn mine(state: &AppState, p0: &Principal, id: i64) -> ApiResult<Import> {
     Ok(import)
 }
 
-/// One import with its projects and the source users seen so far (its creator or an administrator).
+/// One import with its projects and how many people it matched here (its creator or an administrator).
 #[utoipa::path(get, path = "/api/v1/imports/{id}", responses((status = 200, body = ImportDetail)), tag = "imports")]
 pub async fn show(State(state): State<AppState>, SignedIn(_, p0): SignedIn, Path(id): Path<i64>) -> ApiResult<Json<ImportDetail>> {
     let import = mine(&state, &p0, id).await?;
     Ok(Json(detail(&state, import).await?))
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct UsersQuery {
+    /// Those matched to an account here, or the others.
+    pub matched: bool,
+}
+
+/// The source's people an import has seen so far, matched to an account here or not, by username (2000 at most).
+#[utoipa::path(get, path = "/api/v1/imports/{id}/users", params(UsersQuery), responses((status = 200, body = [ImportUser])), tag = "imports")]
+pub async fn users(
+    State(state): State<AppState>,
+    SignedIn(_, p0): SignedIn,
+    Path(id): Path<i64>,
+    Query(q): Query<UsersQuery>,
+) -> ApiResult<Json<Vec<ImportUser>>> {
+    let import = mine(&state, &p0, id).await?;
+    Ok(Json(idb::users(&state.db, import.id, q.matched, MAX_USERS).await?))
 }
 
 #[derive(Deserialize, ToSchema)]

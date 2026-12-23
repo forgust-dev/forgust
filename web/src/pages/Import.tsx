@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ChevronUp, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, size as sizeOf } from "../words";
 import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, SearchField, Section, StateBadge } from "../components/ui";
@@ -179,7 +179,7 @@ export function ImportPage() {
           )}
           <p className="small muted" style={{ margin: 0 }}>
             <Lock size={12} />{" "}
-            {t(source === "gitlab" ? "form.people_gitlab" : "form.people")}
+            {t(source === "gitlab" ? "form.people_gitlab" : "form.people_token")}
           </p>
           <div className="form-actions">
             <button className="btn primary" aria-busy={busy} disabled={busy || !url.trim() || (mode === "one" && !path.trim())}>
@@ -600,7 +600,6 @@ export function ImportDetailPage() {
           const planned = d.status === "planned";
           const active = ACTIVE.includes(d.status);
           const failed = d.projects.filter((p) => p.status === "failed").length;
-          const unmatched = d.users.filter((u) => !u.user_id).length;
           return (
             <>
               <ListHead
@@ -658,28 +657,6 @@ export function ImportDetailPage() {
                   />
                 ))}
               </div>
-              {d.users.length > 0 && (
-                <section className="stack" style={{ gap: 10 }}>
-                  <h2 className="section-title">
-                    {t("people.title", { matched: d.users.length - unmatched, unmatched })}
-                  </h2>
-                  <p className="small muted" style={{ margin: 0 }}>
-                    {t("people.about", { source: sourceName(d.source) })}
-                  </p>
-                  <div className="import-users">
-                    {d.users.map((u) => (
-                      <span key={u.source_user_id} className={`import-user ${u.user_id ? "matched" : ""}`} title={u.email ?? t("people.no_email")}>
-                        @{u.username}
-                        {u.local_username && (
-                          <>
-                            <ArrowRight size={11} /> @{u.local_username}
-                          </>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                </section>
-              )}
               {(planned || active) && (
                 <div className="form-actions">
                   <button
@@ -698,6 +675,8 @@ export function ImportDetailPage() {
                   )}
                 </div>
               )}
+              {/* last: they come one after the other while it runs, and move nothing */}
+              <ImportPeople d={d} active={active} />
             </>
           );
         }}
@@ -719,6 +698,63 @@ function ImportCounts({ d }: { d: S["ImportDetail"] }) {
       {t("count.projects", { count: d.projects.length })}
       {parts.map((s) => ` · ${t(`count.${s}`, { count: counts.get(s) })}`)}
     </span>
+  );
+}
+
+/** People of the source with an account here, or the others: asked for only once wanted, and again when their count changes. */
+const useImportUsers = (id: number, matched: boolean, count: number, wanted: boolean) =>
+  useQuery({ queryKey: ["import-users", id, matched, count], queryFn: () => api.get<S["ImportUser"][]>(`/imports/${id}/users?matched=${matched}`), enabled: wanted });
+
+/** Who the import met on the source: those with an account here, and how many others (a big project has
+ * hundreds), their names once asked for. While it runs, the counts alone. */
+function ImportPeople({ d, active }: { d: S["ImportDetail"]; active: boolean }) {
+  const { t } = useTranslation("import");
+  const sourceName = useSourceName();
+  const { matched, unmatched, unmatched_with_email } = d.people;
+  const [all, setAll] = useState(false);
+  const [named, setNamed] = useState(false);
+  const accounts = useImportUsers(d.id, true, matched, all && !active);
+  const others = useImportUsers(d.id, false, unmatched, named && !active);
+  if (!matched && !unmatched) return null;
+  const users = accounts.data ?? d.users;
+  const names = named ? others.data : undefined;
+  return (
+    <section className="stack import-people">
+      <h2 className="section-title">{t("people.heading")}</h2>
+      {matched > 0 && <p>{t("people.matched", { count: matched })}</p>}
+      {matched > 0 && !active && (
+        <div className="import-users">
+          {users.map((u) => (
+            <span key={u.source_user_id} className="import-user" title={u.email ?? undefined}>
+              @{u.username} <ArrowRight size={11} /> @{u.local_username}
+            </span>
+          ))}
+          {!all && matched > users.length && (
+            <button type="button" className="link-btn small" onClick={() => setAll(true)}>
+              {t("people.more", { count: matched - users.length })}
+            </button>
+          )}
+        </div>
+      )}
+      {unmatched > 0 && (
+        <p>
+          {t("people.unmatched", { count: unmatched })} {unmatched_with_email > 0 && t("people.theirs", { count: unmatched, source: sourceName(d.source) })}
+        </p>
+      )}
+      {unmatched > 0 && !active && (
+        <button type="button" className="link-btn small import-fold" aria-expanded={!!names} aria-busy={others.isFetching} onClick={() => setNamed(!named)}>
+          {names ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          {t(names ? "people.hide" : "people.names")}
+        </button>
+      )}
+      <ErrorBox error={accounts.error ?? others.error} />
+      {names && (
+        <p className="import-names">
+          {names.map((u) => `@${u.username}`).join(", ")}
+          {unmatched > names.length && ` ${t("people.and_more", { count: unmatched - names.length })}`}
+        </p>
+      )}
+    </section>
   );
 }
 
