@@ -67,6 +67,8 @@ pub struct Inner {
     pub audit_throttle: AuditThrottle,
     /// What signs CI `id_tokens`.
     pub ci_signer: crate::ci::oidc::Signer,
+    /// What signs the requests webhooks make.
+    pub http_signature_keys: tokio::sync::OnceCell<crate::services::message_signatures::Keys>,
     /// Forgust runners connected to this process.
     pub forgust_runners: crate::ci::forgust_runner::Connected,
     /// Canceled when the server stops: answers without an end (a page's events)

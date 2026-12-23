@@ -33,6 +33,9 @@ const eventWords = (e: string) => say(`webhooks.event.${e as "push"}`, { default
 /** The header that signs a delivery. */
 const SIGNATURE = "X-Forgust-Signature: sha256=HMAC(secret, body)"; // not words: a header
 
+/** Where the server's public keys are, for the signatures its deliveries carry. */
+const KEYS = "/.well-known/http-message-signatures-directory"; // not words: a path
+
 /** A new Standard Webhooks secret: `whsec_` and 32 random bytes in base64. */
 const newSecret = () => "whsec_" + btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
@@ -122,7 +125,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
         <Field
           label={t("webhooks.posts")}
           hint={
-            t(format === "generic" ? "webhooks.json_hint" : "webhooks.chat_hint")
+            format === "generic" ? t("webhooks.json_signed", { keys: KEYS }) : t("webhooks.chat_hint")
           }
         >
           <Select label={t("webhooks.posts")} value={format} onChange={setFormat} options={FORMATS.map(({ value, label }) => ({ value, label: label ?? t("webhooks.json") }))} />
@@ -178,7 +181,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
                       </button>
                     </div>
                   </div>
-                  {open === h.id && <Deliveries base={base} id={h.id} />}
+                  {open === h.id && <Deliveries base={base} id={h.id} signed={h.format === "generic"} />}
                 </div>
               ))}
             </div>
@@ -189,11 +192,12 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   );
 }
 
-function Deliveries({ base, id }: { base: string; id: number }) {
+function Deliveries({ base, id, signed }: { base: string; id: number; signed: boolean }) {
   const { t } = useTranslation("settings");
   const q = useQuery({ queryKey: ["deliveries", base, id], queryFn: () => api.get<S["Delivery"][]>(`${base}/hooks/${id}/deliveries`) });
   return (
     <div style={{ padding: "0 14px 10px" }}>
+      {signed && <p className="muted small">{t("webhooks.check_hook_id", { header: `X-Forgust-Hook-Id: ${id}` })}</p>}
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
