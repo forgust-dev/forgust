@@ -1,13 +1,16 @@
-//! Webhooks: signed with HMAC-SHA256, delivered by workers with retries, and
+//! Webhooks: signed with HMAC-SHA256 (`X-Forgust-Signature`, and as Standard
+//! Webhooks says when the secret is one of its own), delivered by workers with retries, and
 //! refused for private, loopback and link-local addresses (SSRF).
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use forgust_db::projects::Project;
 use hmac::{Hmac, Mac};
 use serde_json::Value;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::DeliverWebhook;
@@ -255,6 +258,42 @@ pub fn sign(secret: &str, body: &[u8]) -> String {
     format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
 }
 
+/// What a Standard Webhooks secret starts with; the key follows, in base64.
+const STANDARD_SECRET: &str = "whsec_";
+
+/// The key of a Standard Webhooks secret (`whsec_` and 24 to 64 bytes in
+/// base64); None for any other secret.
+fn standard_key(secret: &str) -> Option<Vec<u8>> {
+    let key = STANDARD.decode(secret.strip_prefix(STANDARD_SECRET)?).ok()?;
+    (24..=64).contains(&key.len()).then_some(key)
+}
+
+/// Refuse a secret that means to be a Standard Webhooks one and is not: its
+/// deliveries would go without the signature the receiver checks.
+pub fn validate_secret(secret: &str) -> ApiResult<()> {
+    if secret.starts_with(STANDARD_SECRET) && standard_key(secret).is_none() {
+        return Err(ApiError::bad("a whsec_ secret must be followed by 24 to 64 bytes in base64"));
+    }
+    Ok(())
+}
+
+/// The `webhook-signature` of a delivery (<https://www.standardwebhooks.com>),
+/// when `secret` is a Standard Webhooks one.
+pub fn sign_standard(secret: &str, id: &str, timestamp: i64, body: &[u8]) -> Option<String> {
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&standard_key(secret)?).expect("any key length works");
+    mac.update(format!("{id}.{timestamp}.").as_bytes());
+    mac.update(body);
+    Some(format!("v1,{}", STANDARD.encode(mac.finalize().into_bytes())))
+}
+
+/// The `webhook-id` of a delivery, the same for each attempt. Deliveries are
+/// numbered from 1 on every instance: a hash of its address tells apart those
+/// of two instances (the address itself has dots, which an id may not have).
+fn message_id(external_url: &str, delivery_id: i64) -> String {
+    let instance = hex::encode(&Sha256::digest(external_url.as_bytes())[..6]);
+    format!("msg_{instance}_{delivery_id}")
+}
+
 /// Deliveries deleted per statement, and statements per cleanup: a backlog
 /// (every delivery used to be kept) goes over several cleanups.
 const PRUNE_BATCH: i64 = 5_000;
@@ -322,6 +361,12 @@ pub async fn deliver(state: &AppState, delivery_id: i64) -> anyhow::Result<()> {
             let owner = hook.project_id.map_or(Owner::Group, Owner::Project);
             let secret = stored_secrets::open(state, owner, sealed).await.map_err(|e| format!("secret: {e:#}"))?;
             req = req.header("x-forgust-signature", sign(&secret, &body));
+            let id = message_id(&state.cfg.server.external_url, delivery_id);
+            // the attempt's time, not the event's: receivers refuse old ones
+            let timestamp = chrono::Utc::now().timestamp();
+            if let Some(signature) = sign_standard(&secret, &id, timestamp, &body) {
+                req = req.header("webhook-id", id).header("webhook-timestamp", timestamp).header("webhook-signature", signature);
+            }
         }
         let resp = req.body(body.clone()).send().await.map_err(|e| e.to_string())?;
         Ok(resp.status().as_u16())
@@ -358,6 +403,36 @@ mod tests {
     fn signature_unchanged() {
         // receivers check this header: the value from the previous hmac version
         assert_eq!(sign("whsec", b"{\"a\":1}"), "sha256=19373ef0e8c66f206e49d251e4402291615bbce6ef00922e94a47a213fb76ee1");
+    }
+
+    #[test]
+    fn standard_signature_is_the_reference_one() {
+        // from the tests of the Standard Webhooks libraries
+        let secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+        assert_eq!(
+            sign_standard(secret, "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, b"{\"test\": 2432232314}").as_deref(),
+            Some("v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=")
+        );
+    }
+
+    #[test]
+    fn standard_secrets_are_told_apart() {
+        let of = |n: usize| format!("whsec_{}", STANDARD.encode(vec![7u8; n]));
+        for ok in [of(24), of(32), of(64)] {
+            assert!(standard_key(&ok).is_some() && validate_secret(&ok).is_ok(), "{ok}");
+        }
+        for bad in [of(23), of(65), "whsec_".into(), "whsec_not base64".into()] {
+            assert!(standard_key(&bad).is_none() && validate_secret(&bad).is_err(), "{bad}");
+        }
+        // any other secret is fine, and signs X-Forgust-Signature only
+        assert!(validate_secret("hunter2").is_ok() && sign_standard("hunter2", "msg_1", 1, b"{}").is_none());
+    }
+
+    #[test]
+    fn message_ids_differ_between_instances() {
+        let id = message_id("https://git.example.com", 42);
+        assert!(id.starts_with("msg_") && id.ends_with("_42") && !id.contains('.'), "{id}");
+        assert_ne!(id, message_id("https://forge.example.org", 42));
     }
 
     #[test]

@@ -4,13 +4,13 @@ import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { api, type S } from "../api/client";
 import { ago, listed } from "../words";
-import { AS_TYPED, ErrorBox, Field, levelName, Q, StateBadge } from "./ui";
+import { AS_TYPED, CopyField, ErrorBox, Field, levelName, Q, StateBadge } from "./ui";
 import { Select } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
 import { useConfirm } from "../shell/dialog";
 import { SecretField } from "./SecretField";
-import { CircleCheck, CircleX, Clock, Trash2 } from "lucide-react";
+import { CircleCheck, CircleX, Clock, RefreshCw, Trash2 } from "lucide-react";
 
 const EVENTS = ["push", "merge_request", "issue", "confidential_issue", "note", "confidential_note", "release", "pipeline", "build"];
 
@@ -33,6 +33,9 @@ const eventWords = (e: string) => say(`webhooks.event.${e as "push"}`, { default
 /** The header that signs a delivery. */
 const SIGNATURE = "X-Forgust-Signature: sha256=HMAC(secret, body)"; // not words: a header
 
+/** A new Standard Webhooks secret: `whsec_` and 32 random bytes in base64. */
+const newSecret = () => "whsec_" + btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+
 /** Webhooks of a project (`/projects/:id`) or group (`/groups/:id`). */
 export function Webhooks({ base, title, description }: { base: string; title: string; description: ReactNode }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -42,6 +45,8 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["Webhook"][]>(`${base}/hooks`) });
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
+  // the secret made here, shown to be copied until another is typed
+  const [generated, setGenerated] = useState("");
   const [events, setEvents] = useState<string[]>(["push", "merge_request"]);
   const [format, setFormat] = useState("generic");
   const [open, setOpen] = useState<number | null>(null);
@@ -52,6 +57,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
     setAdding(false);
     setUrl("");
     setSecret("");
+    setGenerated("");
     setError(null);
   };
   const add = useMutation({
@@ -87,7 +93,28 @@ export function Webhooks({ base, title, description }: { base: string; title: st
           <Field label={t("webhooks.url")} hint={t("webhooks.url_hint")}>
             <input inputMode="url" {...AS_TYPED} placeholder="https://ci.example.com/hooks/forgust" value={url} onChange={(e) => setUrl(e.target.value)} />
           </Field>
-          <SecretField label={t("webhooks.secret")} hint={t("webhooks.secret_hint", { header: SIGNATURE })} whose={base.startsWith("/projects/") ? "projects" : undefined} value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <div className="stack">
+            <SecretField label={t("webhooks.secret")} hint={t("webhooks.secret_signs", { header: SIGNATURE, prefix: "whsec_" })} whose={base.startsWith("/projects/") ? "projects" : undefined} value={secret} onChange={(e) => setSecret(e.target.value)} />
+            {generated && secret === generated && (
+              <>
+                <CopyField value={generated} />
+                <span className="small muted">{t("webhooks.copy_secret")}</span>
+              </>
+            )}
+            <div>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  const made = newSecret();
+                  setGenerated(made);
+                  setSecret(made);
+                }}
+              >
+                <RefreshCw size={13} aria-hidden /> {t("webhooks.generate_secret")}
+              </button>
+            </div>
+          </div>
         </div>
         <Field
           label={t("webhooks.posts")}

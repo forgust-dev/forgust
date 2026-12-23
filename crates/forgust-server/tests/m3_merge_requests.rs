@@ -504,6 +504,57 @@ async fn chat_webhooks_post_one_message(pool: sqlx::PgPool) {
     assert_eq!(skipped.len(), 1, "the MR update is logged, not sent: {log}");
 }
 
+/// A hook with a `whsec_` secret is signed as Standard Webhooks says, beside
+/// `X-Forgust-Signature`; a retry keeps its id. Any other secret signs the latter only.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn webhooks_signed_the_standard_way(pool: sqlx::PgPool) {
+    use axum::http::{HeaderMap, StatusCode};
+    use forgust_server::services::webhooks::{deliver, sign, sign_standard};
+    let srv = TestServer::start_with(pool, |c| c.features.webhooks_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, proj) = org_project(&owner).await;
+    // a receiver that refuses everything, so that deliveries are retried
+    let (tx, mut got) = tokio::sync::mpsc::unbounded_channel::<(HeaderMap, axum::body::Bytes)>();
+    let app = axum::Router::new().fallback(move |h: HeaderMap, body: axum::body::Bytes| {
+        let _ = tx.send((h, body));
+        async { StatusCode::SERVICE_UNAVAILABLE }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let hooks = format!("/api/v1/projects/{proj}/hooks");
+    let hook = |secret: &str| json!({ "url": url, "events": ["push"], "secret": secret });
+    let standard = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+    assert_eq!(owner.post(&hooks, hook("whsec_short")).await.0, 400);
+    owner.ok_post(&hooks, hook(standard)).await;
+    let list = owner.ok_post(&hooks, hook("hunter2")).await;
+    let db = &srv.state.db;
+    let queue = async |i: usize| {
+        let hook_id = list[i]["id"].as_i64().unwrap();
+        forgust_db::webhooks::create_delivery(db, hook_id, "push", &json!({ "a": 1 })).await.unwrap()
+    };
+    let text = |h: &HeaderMap, k: &str| h[k].to_str().unwrap().to_string();
+
+    let id = queue(0).await;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        deliver(&srv.state, id).await.expect_err("refused: to be retried");
+        let (h, body) = got.recv().await.unwrap();
+        let (msg, at) = (text(&h, "webhook-id"), text(&h, "webhook-timestamp").parse::<i64>().unwrap());
+        assert!((chrono::Utc::now().timestamp() - at).abs() < 60, "{at}");
+        assert_eq!(Some(text(&h, "webhook-signature")), sign_standard(standard, &msg, at, &body));
+        assert_eq!(text(&h, "x-forgust-signature"), sign(standard, &body));
+        ids.push(msg);
+    }
+    assert_eq!(ids[0], ids[1], "a retry is the same message");
+
+    deliver(&srv.state, queue(1).await).await.expect_err("refused: to be retried");
+    let (h, body) = got.recv().await.unwrap();
+    assert_eq!(text(&h, "x-forgust-signature"), sign("hunter2", &body));
+    assert!(["webhook-id", "webhook-timestamp", "webhook-signature"].iter().all(|k| !h.contains_key(*k)), "{h:?}");
+}
+
 /// The last delivery attempt is final even when the hook has many newer deliveries.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn webhook_last_attempt_on_a_busy_hook(pool: sqlx::PgPool) {
