@@ -15,6 +15,7 @@
   },
   "back_to_home": "Retour à l’accueil",
   "page_failed": "Cette page n’a pas pu s’afficher",
+  "page_not_loaded": "Elle n’a pas pu se charger. Vérifiez votre connexion, puis rechargez la page.",
   "visibility": {
     "private": "Privé",
     "internal": "Interne",

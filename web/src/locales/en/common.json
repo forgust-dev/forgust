@@ -15,6 +15,7 @@
   },
   "back_to_home": "Back to Home",
   "page_failed": "This page could not be shown",
+  "page_not_loaded": "It could not be loaded. Check your connection, then reload the page.",
   "visibility": {
     "private": "Private",
     "internal": "Internal",

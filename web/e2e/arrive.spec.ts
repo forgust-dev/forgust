@@ -160,6 +160,52 @@ test("a reload finds the place that was read, a page opened anew its top", async
   }
 });
 
+test("code that cannot be loaded is said in the page's place; gone with an update of the server, the page is opened from it", async ({ page, errors }) => {
+  const { project, web, api, remove } = await freshProject(page, "code", { "README.md": "# Code\n" });
+  try {
+    await api("post", `/projects/${project.id}/issues`, { title: "The cart forgets" });
+    // a tab opened a minute ago
+    await page.addInitScript(() => {
+      const now = performance.now.bind(performance);
+      performance.now = () => now() + 60_000;
+    });
+    let gone = true;
+    let asked = 0;
+    await page.route(/\/assets\/Issues-/, (route) => {
+      if (!gone) return route.continue();
+      asked++;
+      return route.abort();
+    });
+    const issues = page.locator(`${isMobile(page) ? ".bottom-bar" : ".sidebar"} a[href="${web}/-/issues"]`);
+    await page.goto(web);
+    await issues.click();
+    await expect(page.getByRole("heading", { name: "This page could not be shown" })).toBeVisible();
+    // it was asked for again and again, the page left still on screen
+    await page.waitForTimeout(500);
+    expect(asked).toBeLessThan(5);
+
+    // the server's page names other files than this tab's: those are there
+    await page.route(
+      (url) => url.pathname === "/",
+      (route) => {
+        if (route.request().resourceType() !== "fetch") return route.continue();
+        gone = false;
+        return route.fulfill({ contentType: "text/html", body: '<script type="module" src="/assets/index-next.js"></script>' });
+      },
+    );
+    await page.goto(web);
+    await page.evaluate(() => Object.assign(window, { before: true }));
+    await issues.click();
+    await expect(page.locator(".issue-row")).toHaveText(/The cart forgets/);
+    await at(page, `${web}/-/issues`);
+    expect(await page.evaluate(() => "before" in window)).toBe(false);
+  } finally {
+    // the browser's own words for each file refused
+    errors.length = 0;
+    await remove();
+  }
+});
+
 /** Only the page's middle. */
 const middles = (seen: string[]) => seen.map((s) => s.replace(/ \(.*/, "")).filter((s, i, all) => s !== all[i - 1]);
 
