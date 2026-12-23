@@ -584,7 +584,8 @@
     "follow": "Suivre",
     "loading": "Chargement du journal…",
     "waiting": "En attente du runner…",
-    "none": "Ce job n’a pas de journal."
+    "none": "Ce job n’a pas de journal.",
+    "cut": "Le journal n’a pas pu être lu jusqu’au bout. Rechargez la page pour réessayer."
   },
   "pins": {
     "functions": "Fonctions",

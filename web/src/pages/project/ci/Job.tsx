@@ -75,8 +75,8 @@ function useTrace(pid: number, jobId: number, status: string | undefined) {
   // the same query its page waited for: no second request when the start comes after the page
   const startQ = useQuery(logStartQuery(pid, jobId));
   const start = startQ.data;
-  const begin = (s: S["TraceChunk"]) => ({ job: jobId, text: s.content, complete: s.complete, loaded: true });
-  const [log, setLog] = useState(() => (start ? begin(start) : { job: jobId, text: "", complete: false, loaded: false }));
+  const begin = (s: S["TraceChunk"]) => ({ job: jobId, text: s.content, complete: s.complete, loaded: true, failed: false });
+  const [log, setLog] = useState(() => (start ? begin(start) : { job: jobId, text: "", complete: false, loaded: false, failed: false }));
   // another job whose start is here: shown from this very render, not the frame after
   const shown = log.job !== jobId && start ? begin(start) : log;
   const job = useRef(jobId);
@@ -105,12 +105,12 @@ function useTrace(pid: number, jobId: number, status: string | undefined) {
         if (c.offset !== offset.current) break;
         // sizes are in bytes; keep our own byte offset from the server's answer
         if (c.content) offset.current = c.size;
-        setLog((l) => (l.job === id ? { job: id, text: l.text + (c.content ?? ""), complete: c.complete, loaded: true } : { job: id, text: c.content ?? "", complete: c.complete, loaded: true }));
+        setLog((l) => ({ job: id, text: (l.job === id ? l.text : "") + (c.content ?? ""), complete: c.complete, loaded: true, failed: false }));
         if (!want.current && !c.more) break;
       }
     } catch {
       // the next event or poll retries; meanwhile no other job's log stands in for this one
-      setLog((l) => (l.job === job.current ? { ...l, loaded: true } : { job: job.current, text: "", complete: false, loaded: true }));
+      setLog((l) => ({ ...(l.job === job.current ? l : { job: job.current, text: "", complete: false }), loaded: true, failed: true }));
     } finally {
       busy.current = false;
     }
@@ -189,8 +189,9 @@ const LOG_TIME = 70;
 /** What a job made or ran, a button each in its log's bar, opened under it. */
 type More = { key: string; label: string; body: ReactNode };
 
-/** `times`: how long the parts of the job took, said beside their sections; `to`: the one to go to. */
-function LogView({ parsed, live, loading, times, to, more }: { parsed: Parsed; live: boolean; loading: boolean; times: Map<string, Part>; to: { section: string } | null; more: More[] }) {
+/** `times`: how long the parts of the job took, said beside their sections; `to`: the one to go to;
+ *  `cut`: the job ended, and its log could not be read to its end (one that runs is read again as it goes). */
+function LogView({ parsed, live, loading, cut, times, to, more }: { parsed: Parsed; live: boolean; loading: boolean; cut: boolean; times: Map<string, Part>; to: { section: string } | null; more: More[] }) {
   const { t } = useTranslation("ci");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [showTime, setShowTime] = usePref("log.timestamps", false);
@@ -326,16 +327,24 @@ function LogView({ parsed, live, loading, times, to, more }: { parsed: Parsed; l
       {more.map((m) => shown === m.key && <div key={m.key} className="log-more small" role="region" aria-label={m.label}>{m.body}</div>)}
       <div className="log-body" ref={ref}>
         {visible.length === 0 ? (
-          <div className="log-line faint">
-            <span className="log-n" />
-            {t(loading ? "log.loading" : live ? "log.waiting" : "log.none")}
-          </div>
+          !cut && (
+            <div className="log-line faint">
+              <span className="log-n" />
+              {t(loading ? "log.loading" : live ? "log.waiting" : "log.none")}
+            </div>
+          )
         ) : virtual ? (
           <div style={{ height: v.getTotalSize(), position: "relative" }}>
             {v.getVirtualItems().map((vi) => row(visible[vi.index], vi.index, { position: "absolute", top: 0, left: 0, right: 0, transform: `translateY(${vi.start - v.options.scrollMargin}px)` }))}
           </div>
         ) : (
           <div className="log-rows">{visible.map((l) => row(l))}</div>
+        )}
+        {cut && (
+          <div className="log-line">
+            <span className="log-n" />
+            {t("log.cut")}
+          </div>
         )}
       </div>
     </div>
@@ -532,7 +541,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
       {(j) => {
         const live = isActive(j.status);
         // the log under the job's own header: another job's, while this one's start comes, says it loads
-        const log = trace.job === j.id ? { ...trace, parsed } : { job: j.id, parsed: NO_LOG, complete: false, loaded: false };
+        const log = trace.job === j.id ? { ...trace, parsed } : { job: j.id, parsed: NO_LOG, complete: false, loaded: false, failed: false };
         const parts = j.phases.length > 0 ? partsOf(j, stepsOf(log.parsed, j)) : [];
         const more: More[] = [];
         if (j.actions.length > 0) more.push({ key: "pins", label: pinsLabel(t, j), body: <Pins j={j} /> });
@@ -609,7 +618,7 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                     )}
                   </div>
                 )}
-                <LogView key={log.job} parsed={log.parsed} live={live && !log.complete} loading={!log.loaded} times={new Map(parts.flatMap((p) => (p.section ? [[p.section, p]] : [])))} to={to?.job === log.job ? to : null} more={more} />
+                <LogView key={log.job} parsed={log.parsed} live={live && !log.complete} loading={!log.loaded} cut={!live && log.failed} times={new Map(parts.flatMap((p) => (p.section ? [[p.section, p]] : [])))} to={to?.job === log.job ? to : null} more={more} />
               </section>
             </div>
           </div>

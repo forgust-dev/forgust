@@ -584,7 +584,8 @@
     "follow": "Follow",
     "loading": "Loading the log…",
     "waiting": "Waiting for the runner…",
-    "none": "This job has no log."
+    "none": "This job has no log.",
+    "cut": "The log could not be read to its end. Reload the page to try again."
   },
   "pins": {
     "functions": "Functions",
