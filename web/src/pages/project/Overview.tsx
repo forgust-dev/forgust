@@ -857,13 +857,15 @@ function RemoveButton({ pkg, onAdd }: { pkg: Package & { command: string }; onAd
 }
 
 /** A registry's name, leading to the package's page when it has one. */
-function RegistryLink({ r, children = r.registry }: { r: { registry: string; url?: string | null }; children?: ReactNode }) {
+function RegistryLink({ r, children }: { r: { registry: string; url?: string | null }; children?: ReactNode }) {
+  // `??`: a sentence (Trans) passes null for none
+  const name = children ?? r.registry;
   return r.url ? (
     <a href={r.url} target="_blank" rel="noreferrer">
-      {children}
+      {name}
     </a>
   ) : (
-    <>{children}</>
+    <>{name}</>
   );
 }
 
