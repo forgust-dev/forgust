@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../../../api/query";
 import { ArrowRight, CalendarDays, ChevronDown, ChevronRight, Clock3, ExternalLink, Folder, GitBranch, Layers, Rocket, Server, ShieldCheck, Square, Tag, Timer, CircleCheck, Radio, type LucideIcon } from "lucide-react";
 import { api, refLink, type S } from "../../../api/client";
 import { ago, moment, until } from "../../../words";

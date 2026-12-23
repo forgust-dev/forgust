@@ -1,13 +1,13 @@
 import { useCallback, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useAhead, useQuery, useQueryClient } from "../../api/query";
 import { api, ApiError, qs, refLink, type S } from "../../api/client";
 import { ago, moment } from "../../words";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useSend, useWaiting, useListed } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useSend, useWaiting, Tabs, useListed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
-import { TemplatePicker } from "../../components/templates";
+import { TemplatePicker, templatesOf } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { DetailHead } from "../../components/DetailHead";
 import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, Ticked, useLabels } from "../../components/labels";
@@ -22,15 +22,15 @@ import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { useCiLive } from "../../shell/live";
 import { useOneColumn } from "../../shell/media";
-import { PagedDiff, lineKey, type Coverage, type LineKey, type NewComment, type Review, type Says } from "./Diff";
+import { PagedDiff, firstOf, lineKey, type Coverage, type LineKey, type NewComment, type Review, type Says } from "./Diff";
 import { CommitList, CommitRow } from "./History";
 import { useSignatures } from "./Signatures";
 import type { Ctx } from "./Project";
 import { MilestoneFact, useMilestones } from "./Milestones";
-import { ReactionBar } from "../../components/Reactions";
-import { MrCoverage, MrTestSummary } from "./ci/Tests";
-import { MrSecurity } from "./Security";
-import { StackChip, StackMap, RecentBranchBanner, StackOnFact, useOpenMrs, useStackTargets } from "./MrStack";
+import { ReactionBar, reactionsOf } from "../../components/Reactions";
+import { MrCoverage, MrTestSummary, mrCoverage, mrTests } from "./ci/Tests";
+import { MrSecurity, mrSecurity } from "./Security";
+import { StackChip, StackMap, RecentBranchBanner, StackOnFact, openMrsOf, useOpenMrs, useStackTargets } from "./MrStack";
 import { useBranches } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
@@ -277,6 +277,7 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
     for (const key of ["mrs", "milestones"]) qc.invalidateQueries({ queryKey: [key, ctx.p.id] });
     nav(`${ctx.web}/-/merge_requests/${m.iid}`);
   };
+  useAhead(templatesOf(ctx.p.id, "merge_request"));
   // it comes with what its choices are made from: none slips in later among the others
   if ([useWaiting(branches), useWaiting(openMrs), useWaiting(attention), useWaiting(details)].some(Boolean)) return <Spinner page />;
   const same = !!source && source === target;
@@ -375,6 +376,8 @@ function ChangesPreview({ ctx, from, to }: { ctx: Ctx; from: string; to: string 
     queryKey: ["compare", ctx.p.id, from, to],
     queryFn: () => api.get<S["CompareResponse"]>(`${ctx.base}/compare${qs({ from, to, limit: 1 })}`),
   });
+  const diff = (offset: number) => `${ctx.base}/compare${qs({ from, to, offset })}`;
+  useAhead(firstOf(diff));
   return (
     <section className="stack new-mr-preview">
       <h2 className="section-title">{t("create.changes")}</h2>
@@ -387,7 +390,7 @@ function ChangesPreview({ ctx, from, to }: { ctx: Ctx; from: string; to: string 
           ) : (
             <div className="stack">
               <CommitList ctx={ctx} list={c.commits} />
-              <PagedDiff web={ctx.web} url={(offset) => `${ctx.base}/compare${qs({ from, to, offset })}`} pick={(v) => (v as S["CompareResponse"]).diff} />
+              <PagedDiff web={ctx.web} url={diff} pick={(v) => (v as S["CompareResponse"]).diff} />
             </div>
           )
         }
@@ -418,6 +421,8 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   // (its diff, where a line says who still reads what goes, waits for it by itself)
   const waiting = useWaiting(useMrBlocks(ctx, tab === "commits" ? undefined : iid));
   const owners = useMrCodeOwners(ctx, tab === "overview" ? iid : undefined);
+  // and what stands under its description, and in its side card (StackOnFact)
+  useAhead(...(tab === "overview" ? [notesOf(ctx, iid), reactionsOf(path), mrTests(ctx, iid), mrCoverage(ctx, iid), mrSecurity(ctx, iid), open && ctx.p.can_push && openMrsOf(ctx)] : []));
   const holding = tab === "overview" && (waiting || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
   // a tab that shows stays: a loader for what comes later (a first pipeline's jobs) would take away
   // a comment being written
@@ -496,24 +501,38 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
                 </Link>
               </div>
             </DetailHead>
-            <nav className="tabs mr-tabs">
-              <Link to={base} className={tab === "overview" ? "active" : ""}>
-                {t("page.overview")}
-              </Link>
-              <Link to={`${base}/commits`} className={tab === "commits" ? "active" : ""}>
-                {t("page.commits")} <span className="tab-count">{v?.commits_count ?? 0}</span>
-              </Link>
-              <Link to={`${base}/diffs`} className={tab === "diffs" ? "active" : ""}>
-                {t("page.changes")} <span className="tab-count">{v?.files_count ?? 0}</span>
-                {v && <DiffBar add={v.additions} del={v.deletions} />}
-              </Link>
+            <Tabs
+              className="mr-tabs"
+              items={[
+                { to: base, end: true, on: tab === "overview", label: t("page.overview") },
+                {
+                  to: `${base}/commits`,
+                  on: tab === "commits",
+                  label: (
+                    <>
+                      {t("page.commits")} <span className="tab-count">{v?.commits_count ?? 0}</span>
+                    </>
+                  ),
+                },
+                {
+                  to: `${base}/diffs`,
+                  on: tab === "diffs",
+                  label: (
+                    <>
+                      {t("page.changes")} <span className="tab-count">{v?.files_count ?? 0}</span>
+                      {v && <DiffBar add={v.additions} del={v.deletions} />}
+                    </>
+                  ),
+                },
+              ]}
+            >
               <span className="grow" />
               {tab === "overview" && !narrow && (
                 <button className="icon-btn" onClick={() => setPanel(!panel)} aria-pressed={panel} title={panel ? t("page.hide_panel") : t("page.show_panel")} aria-label={t("page.toggle_panel")}>
                   {panel ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
                 </button>
               )}
-            </nav>
+            </Tabs>
             {/* readiness and details belong to the overview; commits and changes get the full width */}
             <div className={`mr-layout ${aside ? "with-panel" : ""} ${tab === "diffs" ? "wide" : ""}`}>
               <div className="mr-main">
@@ -545,12 +564,12 @@ function DiffBar({ add, del }: { add: number; del: number }) {
   );
 }
 
-function useNotes(ctx: Ctx, iid: number, version?: number) {
-  return useQuery({
+const notesOf = (ctx: Ctx, iid: number, version?: number) =>
+  queryOptions({
     queryKey: ["mr", ctx.p.id, iid, "notes", version ?? "latest"],
     queryFn: () => api.get<S["NoteDto"][]>(`/projects/${ctx.p.id}/merge_requests/${iid}/notes${qs({ version })}`),
   });
-}
+const useNotes = (ctx: Ctx, iid: number, version?: number) => useQuery(notesOf(ctx, iid, version));
 
 /** Reads a merge request again after a write, and what waits for the reader (a reviewer's comment
  *  counts as their review); ends once its head and its comments are there, not the slower rest. */

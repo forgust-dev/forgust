@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type ComponentType, type
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "../../api/query";
 import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
 import { api, type S } from "../../api/client";
 import { ago, moment, size } from "../../words";
@@ -459,7 +459,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
       nav("/");
     }, t("danger.deleted"))();
   };
-  const branches = useBranches(ctx);
+  const branches = useBranches(ctx, { later: true });
   const { run, msg, error } = useFormRun(() => qc.invalidateQueries({ queryKey: ["project", p.id] }));
 
   // archived, the settings are read-only: its Owner (the only one who sees this

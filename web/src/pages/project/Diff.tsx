@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { queryOptions, useQuery } from "../../api/query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { windowStart } from "../../shell/scroll";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
 import { FileIcon, isImageName } from "../../components/FileIcon";
 import { api, ApiError, refLink, type S } from "../../api/client";
-import { ErrorBox, Spinner } from "../../components/ui";
+import { ErrorBox, readError, Spinner } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
 import { useMedia } from "../../shell/media";
 import { usePref } from "../../shell/theme";
@@ -298,6 +300,7 @@ export function DiffView({
     return () => ro.disconnect();
   }, []);
   const v = useWindowVirtualizer({
+    initialOffset: windowStart,
     count: all.length,
     estimateSize: estimate,
     getItemKey,
@@ -693,6 +696,9 @@ export function DiffView({
   );
 }
 
+/** A diff's first page, that its page can ask for ahead (`useAhead`): `url` as `PagedDiff` has it. */
+export const firstOf = (url: (offset: number) => string) => queryOptions({ queryKey: ["diff", url(0)], queryFn: () => api.get<unknown>(url(0)), gcTime: 60_000 });
+
 /** Load a diff page by page (the server caps files per page) and show them together. `hold`: what it
  *  says of its files is still to come, it shows with it. */
 export function PagedDiff({
@@ -716,51 +722,51 @@ export function PagedDiff({
   empty?: ReactNode;
 }) {
   const { t } = useTranslation("mergeRequests");
-  const [diff, setDiff] = useState<S["Diff"] | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  const at = url(0);
+  const q = useQuery(firstOf(url));
+  const first = q.data === undefined ? undefined : pick(q.data);
+  // the files of its next pages, for the diff they follow
+  const [more, setMore] = useState<{ at: string; of: unknown; files: S["Diff"]["files"] }>();
+  const next = more?.at === at && more.of === q.data ? more.files : undefined;
+  const diff = useMemo(() => first && (next ? { ...first, offset: 0, files: [...first.files, ...next] } : first), [q.data, next]);
+  const [error, setError] = useState<{ at: string; error: unknown }>();
   const [loading, setLoading] = useState(false);
-  const gen = useRef(0);
   const busy = useRef(false);
-  const load = async (offset: number, until?: number) => {
-    // a fresh load (offset 0) always wins; "more" pages wait for the current one
-    if (offset > 0 && busy.current) return;
-    const mine = offset === 0 ? ++gen.current : gen.current;
+  // what is on screen now: a page that comes for another diff is dropped
+  const now = useRef(q.data);
+  now.current = q.data;
+  /** the next page, and on until file `until` is there (file-tree jumps) */
+  const load = async (until?: number) => {
+    if (!diff || busy.current) return;
     busy.current = true;
     setLoading(true);
+    const of = q.data;
+    const files = [...(next ?? [])];
     try {
-      let off = offset;
-      let acc = null as S["Diff"] | null;
-      // keep paging until file `until` is loaded (file-tree jumps)
+      let off = diff.files.length;
       do {
         const page = pick(await api.get<unknown>(url(off)));
-        if (mine !== gen.current) return; // the URL changed meanwhile
-        acc = acc ? { ...acc, files: [...acc.files, ...page.files] } : page;
+        if (now.current !== of) return; // another diff meanwhile
+        files.push(...page.files);
         off += page.files.length;
         if (page.files.length === 0) break;
-      } while (until != null && off <= until && off < acc.total_files);
-      const got = acc!;
-      setDiff((prev) => (prev && offset > 0 ? { ...got, offset: 0, summary: prev.summary, files: [...prev.files, ...got.files] } : got));
+      } while (until != null && off <= until && off < diff.total_files);
+      setMore({ at, of, files });
     } catch (e) {
-      if (mine === gen.current) setError(e);
+      if (now.current === of) setError({ at, error: e });
     } finally {
-      if (mine === gen.current) {
-        busy.current = false;
-        setLoading(false);
-      }
+      busy.current = false;
+      setLoading(false);
     }
   };
-  useEffect(() => {
-    setDiff(null);
-    setError(null);
-    load(0);
-  }, [url(0)]);
-  if (error) return error instanceof ApiError && error.status === 404 ? <div className="empty">{t("diff.not_found")}</div> : <ErrorBox error={error} />;
+  const failed = readError(q) ?? (error?.at === at ? error.error : null);
+  if (failed) return failed instanceof ApiError && failed.status === 404 ? <div className="empty">{t("diff.not_found")}</div> : <ErrorBox error={failed} />;
   if (!diff || hold) return <Spinner />;
   return (
     <DiffView
       diff={diff}
-      onMore={loading ? undefined : () => load(diff.files.length)}
-      loadUntil={(i) => load(diff.files.length, i)}
+      onMore={loading ? undefined : () => load()}
+      loadUntil={load}
       review={review}
       coverage={coverage}
       says={says}

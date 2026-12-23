@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { ArrowRight, CalendarDays, GitBranch, GitCommitHorizontal, Lock, ShieldAlert, ShieldCheck, Tag, Timer } from "lucide-react";
 import { api, isFullSha, type S } from "../api/client";
 import { ago, inLocale } from "../words";

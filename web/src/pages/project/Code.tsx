@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useAhead, useQuery, useQueryClient } from "../../api/query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { windowStart } from "../../shell/scroll";
 import { ancestors, api, parentOf, qs, refLink, refName, type S, filesLink } from "../../api/client";
 import { ago, moment, size } from "../../words";
-import { Avatar, Badge, COPY_FAILED_MS, CopyField, CopyIcon, GitPerson, Q, useCopy, type Copied } from "../../components/ui";
+import { Avatar, Badge, COPY_FAILED_MS, CopyField, CopyIcon, GitPerson, Q, readError, useCopy, type Copied } from "../../components/ui";
 import { FilePreview } from "../../components/FilePreview";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
@@ -48,25 +49,19 @@ function shortly(secs: number) {
 /** Resolve `<ref>/<path>` (refs may contain slashes) once per URL. `keep`: the last answer stays
  *  while the next one comes (a folder's page, which keeps its tree from one folder to the next). */
 export function useResolved(ctx: Ctx, refAndPath: string, keep = false) {
-  const q = useQuery({
+  return useQuery({
     queryKey: keys.resolve(ctx.p.id, refAndPath),
     queryFn: () => fetchers.resolve(ctx.p.id, refAndPath),
     staleTime: 5_000,
     placeholderData: keep ? keepPreviousData : undefined,
   });
-  const resolvedRef = q.data?.ref;
-  const { setRef } = ctx;
-  useEffect(() => {
-    if (resolvedRef) setRef?.(resolvedRef);
-  }, [resolvedRef, setRef]);
-  return q;
 }
 
 export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: string; path: string; kind: "tree" | "blob" | "blame" | "commits" }) {
   const { t } = useTranslation("code");
   const nav = useNavigate();
-  const branches = useBranches(ctx);
-  const tags = useTags(ctx);
+  const branches = useBranches(ctx, { later: true });
+  const tags = useTags(ctx, { later: true });
   const options = [
     ...(branches.data ?? []).map((b) => ({ value: b.name, label: b.name, group: t("branches.title") })),
     ...(tags.data ?? []).filter((x) => !(branches.data ?? []).some((b) => b.name === x.name)).map((x) => ({ value: x.name, label: x.name, group: t("tags.title") })),
@@ -85,11 +80,13 @@ export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: str
   );
 }
 
-/** A project's branches and tags (the first 100), shared by every page that offers them. */
-export const useBranches = (ctx: Ctx, enabled = true) =>
+/** A project's branches and tags (the first 100), shared by every page that offers them. `later`: what a
+ *  list still closed offers, which its page does not wait for. */
+export const useBranches = (ctx: Ctx, { enabled = true, later = false } = {}) =>
   // every picker shares this list; the Branches page asks for its details on its own key
-  useQuery({ queryKey: ["branches", ctx.p.id, ""], queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ per_page: 100 })}`), enabled });
-export const useTags = (ctx: Ctx, enabled = true) => useQuery({ queryKey: ["tags", ctx.p.id], queryFn: () => api.get<S["TagDto"][]>(`${ctx.base}/tags${qs({ per_page: 100 })}`), enabled });
+  useQuery({ queryKey: ["branches", ctx.p.id, ""], queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ per_page: 100 })}`), enabled, meta: { later } });
+export const useTags = (ctx: Ctx, { enabled = true, later = false } = {}) =>
+  useQuery({ queryKey: ["tags", ctx.p.id], queryFn: () => api.get<S["TagDto"][]>(`${ctx.base}/tags${qs({ per_page: 100 })}`), enabled, meta: { later } });
 
 /**
  * Where to change the code, for those who can commit to it (not a pull mirror): the web IDE, in
@@ -175,15 +172,14 @@ export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; sm
   );
 }
 
+/** The block a path is in, by the default branch's map, whatever the ref browsed. */
+const blockOf = (ctx: Ctx, path: string) =>
+  queryOptions({ queryKey: ["path-block", ctx.p.id, path], queryFn: () => api.get<S["PathBlock"]>(`${ctx.base}/map/block${qs({ path })}`), staleTime: 60_000 });
+
 /** The Smart View's block a file or folder is in, and who to ask about it: to its details. */
 function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
   const { t } = useTranslation("code");
-  const q = useQuery({
-    // by the default branch's map, whatever the ref browsed
-    queryKey: ["path-block", ctx.p.id, path],
-    queryFn: () => api.get<S["PathBlock"]>(`${ctx.base}/map/block${qs({ path })}`),
-    staleTime: 60_000,
-  });
+  const q = useQuery(blockOf(ctx, path));
   const b = q.data?.block;
   if (!b) return null;
   const [who, other] = whoKnows(b, 2);
@@ -412,7 +408,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
   const rowH = matchMedia("(pointer: coarse)").matches ? 36 : 30;
   const virtual = rows.length > 300;
   const rowsTop = () => (rowsRef.current ? rowsRef.current.getBoundingClientRect().top + window.scrollY : 0);
-  const v = useWindowVirtualizer({ count: rows.length, estimateSize: () => rowH, overscan: 20, scrollMargin: rowsRef.current ? rowsTop() : 0 });
+  const v = useWindowVirtualizer({ initialOffset: windowStart, count: rows.length, estimateSize: () => rowH, overscan: 20, scrollMargin: rowsRef.current ? rowsTop() : 0 });
 
   // the entry selected (j, k), kept by its path: opening a folder above it does not move it
   const [selPath, setSelPath] = useState<string | null>(null);
@@ -676,6 +672,7 @@ export function CodeLines({
   const perRow = Math.max(8, Math.floor((codePx - 24) / ch));
   const lens = useMemo(() => lines.map((l) => columns(htmlText(l))), [lines]);
   const v = useWindowVirtualizer({
+    initialOffset: windowStart,
     count: lines.length,
     estimateSize: (i) => (wrap ? 20 * Math.max(1, Math.ceil(lens[i] / perRow)) : 20),
     overscan: 40,
@@ -803,7 +800,7 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
   const narrow = cardWidth > 0 && cardWidth < 640;
   // which hunk starts at each line
   const starts = useMemo(() => new Map((q.data?.hunks ?? []).map((h) => [h.start_line - 1, h])), [q.data]);
-  if (q.error) return <Q q={q}>{() => null}</Q>;
+  if (readError(q)) return <Q q={q}>{() => null}</Q>;
   const width = narrow ? 64 : 250;
   return (
     <div ref={box}>
@@ -918,6 +915,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
     queryFn: () => api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: res.commit, path: res.path, per_page: 1 })}`),
     staleTime: Infinity,
   });
+  useAhead(blockOf(ctx, res.path));
   const [view, setView] = useState<"preview" | "code">("preview");
   const [wrap, setWrap] = usePref("code.wrap", true);
   // a phone: a head with three views has Raw and History under ⋯ (styles.css, at 600 px)

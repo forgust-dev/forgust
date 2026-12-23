@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { FolderGit2 } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago } from "../words";
@@ -9,6 +9,7 @@ import { Empty, FilterTabs, ListHead, Q, SearchField, Pager, Spinner, useDebounc
 import { Segmented } from "../components/controls";
 import { CodeSearch } from "./SearchCode";
 import { StateMark, issueLook, mrLook } from "../components/states";
+import { unlessLeft } from "../shell/arrive";
 
 type Scope = "projects" | "issues" | "merge_requests" | "code";
 const SCOPES: readonly Scope[] = ["issues", "merge_requests", "projects", "code"];
@@ -46,7 +47,7 @@ export function SearchPage() {
       next.set("q", settled);
       if (picked) next.set("scope", picked);
     } else next.delete("q");
-    setParams(next, { replace: true });
+    return unlessLeft(() => setParams(next, { replace: true }));
   }, [settled]);
   /** Change one parameter of the address ("" removes it). */
   const set = (k: string, v: string) => {

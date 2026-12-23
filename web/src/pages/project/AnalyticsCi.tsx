@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../../api/query";
 import { api, type S } from "../../api/client";
 import { ago, size } from "../../words";
 import { Card, Q, Stat } from "../../components/ui";

@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "../api/query";
 import { Archive, GitMerge, Plus, Star } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, moment } from "../words";
-import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced, useListed, levelMark } from "../components/ui";
+import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced, useListed, levelMark, Tabs } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
@@ -390,19 +390,33 @@ export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
           </Link>
         )}
       </ListHead>
-      <nav className="tabs dash-tabs" aria-label={t("tabs")}>
-        <NavLink to="/dashboard/projects" end>
-          {t("nav:menu.projects")}
-          {live != null && <span className="tab-count">{live}</span>}
-        </NavLink>
-        <NavLink to="/dashboard/groups" end>
-          {t("nav:menu.organizations")}
-          {groups.data && <span className="tab-count">{groups.data.length}</span>}
-        </NavLink>
-        <NavLink to="/explore" end>
-          {t("nav:menu.explore")}
-        </NavLink>
-      </nav>
+      <Tabs
+        className="dash-tabs"
+        label={t("tabs")}
+        items={[
+          {
+            to: "/dashboard/projects",
+            end: true,
+            label: (
+              <>
+                {t("nav:menu.projects")}
+                {live != null && <span className="tab-count">{live}</span>}
+              </>
+            ),
+          },
+          {
+            to: "/dashboard/groups",
+            end: true,
+            label: (
+              <>
+                {t("nav:menu.organizations")}
+                {groups.data && <span className="tab-count">{groups.data.length}</span>}
+              </>
+            ),
+          },
+          { to: "/explore", end: true, label: t("nav:menu.explore") },
+        ]}
+      />
       {tab === "projects" ? <ProjectsTab /> : tab === "groups" ? <OrganizationsTab groups={groups} projects={projects.data ?? []} /> : <ExploreList />}
     </div>
   );

@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../../api/query";
 import { useProjectEvents } from "../../shell/live";
 import { api, botName, type S } from "../../api/client";
 import { ago, listed } from "../../words";

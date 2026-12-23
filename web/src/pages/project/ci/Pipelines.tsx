@@ -2,11 +2,11 @@ import { useLayoutEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useAhead, useQuery, useQueryClient } from "../../../api/query";
 import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, type S } from "../../../api/client";
 import { ago, moment } from "../../../words";
-import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting, useDebounced, useListed } from "../../../components/ui";
+import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting, useDebounced, useListed, Tabs } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { FormActions, FormDialog } from "../../../components/FormDialog";
 import { useCiLive } from "../../../shell/live";
@@ -15,7 +15,7 @@ import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
 import { BrokenCard, brokenBy } from "../broken";
 import type { Ctx } from "../Project";
-import { PipelineTests } from "./Tests";
+import { PipelineTests, testsOf } from "./Tests";
 import { PipeTimeline } from "./Timeline";
 import { Lasted, MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, isActive, sourceWord } from "./Status";
 import { DecideCard } from "../../../components/decide";
@@ -75,6 +75,15 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
 /** Pipeline states that wait for runners to take their jobs. */
 const WAITING = ["created", "pending", "running", "preparing", "waiting_for_resource"];
 
+/** The CI/CD settings' request: the project's runners, its groups' and the instance's. */
+const runnersOf = (ctx: Ctx) =>
+  queryOptions({
+    queryKey: ["runners", `/projects/${ctx.p.id}/runners`],
+    queryFn: () => api.get<S["RunnerDto"][]>(`/projects/${ctx.p.id}/runners`),
+    enabled: ctx.p.can_admin,
+    retry: false,
+  });
+
 /**
  * The list's emphasized card, for maintainers: pipelines wait and no runner the
  * project may use is online, so nothing will run (a "running" one there only
@@ -82,14 +91,7 @@ const WAITING = ["created", "pending", "running", "preparing", "waiting_for_reso
  */
 function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
   const { t } = useTranslation("ci");
-  // the CI/CD settings' request: the project's runners, its groups' and the instance's
-  const runners = useQuery({
-    queryKey: ["runners", `/projects/${ctx.p.id}/runners`],
-    queryFn: () => api.get<S["RunnerDto"][]>(`/projects/${ctx.p.id}/runners`),
-    enabled: ctx.p.can_admin,
-    retry: false,
-  });
-  const rs = runners.data;
+  const rs = useQuery(runnersOf(ctx)).data;
   if (!rs) return null;
   if (rs.some((r) => r.status === "online")) return null;
   const waiting = list.filter((p) => WAITING.includes(p.status)).length;
@@ -140,6 +142,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
     placeholderData: keepPreviousData,
   });
   const listed = useListed(q, !!(status || gitRef));
+  useAhead(runnersOf(ctx));
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed(t("pipelines_title"));
   const run = ctx.p.can_push && (
@@ -509,23 +512,24 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
         </div>
       )}
       <BrokenCard web={ctx.web} broken={broken.data} mr={p.merge_request?.state === "opened" ? p.merge_request.iid : undefined} />
-      <nav className="tabs" style={{ marginBottom: 4 }}>
-        <Link to={`${ctx.web}/-/pipelines/${p.iid}`} className={tab === "graph" ? "active" : ""}>
-          {t("header.graph")}
-        </Link>
-        {first ? (
-          <Link to={`${ctx.web}/-/jobs/${first.id}`} className={tab === "jobs" ? "active" : ""}>
-            {t("jobs_title")} <span className="tab-count">{live.length}</span>
-          </Link>
-        ) : (
-          <span className="tab-disabled">{t("jobs_title")}</span>
-        )}
-        {first && (
-          <Link to={`${ctx.web}/-/pipelines/${p.iid}?view=timeline`} className={tab === "timeline" ? "active" : ""}>
-            {t("timeline_title")}
-          </Link>
-        )}
-      </nav>
+      <Tabs
+        className="pipeline-tabs"
+        items={[
+          { to: `${ctx.web}/-/pipelines/${p.iid}`, end: true, on: tab === "graph", label: t("header.graph") },
+          first
+            ? {
+                to: `${ctx.web}/-/jobs/${first.id}`,
+                on: tab === "jobs",
+                label: (
+                  <>
+                    {t("jobs_title")} <span className="tab-count">{live.length}</span>
+                  </>
+                ),
+              }
+            : { label: t("jobs_title") },
+          ...(first ? [{ to: `${ctx.web}/-/pipelines/${p.iid}?view=timeline`, on: tab === "timeline", label: t("timeline_title") }] : []),
+        ]}
+      />
     </div>
   );
 }
@@ -684,6 +688,7 @@ export function PipelinePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const touch = useMedia("(hover: none)");
   const q = usePipeline(ctx, iid);
   const waiting = useWaiting(useQuery(brokenBy(ctx.p.id, iid)));
+  useAhead(testsOf(ctx, iid));
   usePageTitle(t("pipeline_title", { iid }));
   return (
     <Q q={q} hold={waiting}>

@@ -83,3 +83,22 @@ test("code is found from the repository page, the search page and the palette", 
     await remove();
   }
 });
+
+test("more results that could not be had are said by their button, the others stay", async ({ page, errors }) => {
+  const hit = { project_id: 1, project_path: "acme/shop", ref: "main", commit: "f".repeat(40), path: "src/cart.py", language: "Python", matches: 1, chunks: [{ start: 1, lines: ["<mark>needle</mark>"] }] };
+  let more = false;
+  await page.route(/\/search\/code\?/, (route) => {
+    if (!route.request().url().includes("after=")) return route.fulfill({ json: { files: [hit], next: "x", partial: false, not_indexed: 0 } });
+    return more ? route.fulfill({ json: { files: [{ ...hit, path: "src/more.py" }], next: null, partial: false, not_indexed: 0 } }) : route.abort();
+  });
+  await page.goto("/search?scope=code&q=needle");
+  await page.getByRole("button", { name: "More results" }).click();
+  await expect(page.locator("main .alert.error")).toHaveText("The server could not be reached. Check your connection.");
+  await expect(page.getByRole("region")).toHaveCount(1);
+  more = true;
+  await page.getByRole("button", { name: "More results" }).click();
+  await expect(page.getByRole("region")).toHaveCount(2);
+  await expect(page.locator("main .alert.error")).toHaveCount(0);
+  // the browser's own words for the request that failed
+  errors.length = 0;
+});

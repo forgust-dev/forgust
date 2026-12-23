@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "../api/query";
 import { fetchers, keys, prefetch } from "../prefetch";
-import { NotFound, Spinner } from "../components/ui";
+import { ErrorBox, NotFound, readError, Spinner } from "../components/ui";
 import { chunk } from "../lazy";
 import { withWords } from "../i18n";
 const group = chunk(withWords(["ci", "group", "project", "settings"], () => import("./Group")));
@@ -14,7 +14,7 @@ const UserProfilePage = userProfile.page((m) => m.UserProfilePage);
 import { useSession } from "../session";
 import { KeepNav } from "../shell/nav";
 import { useForgetProject } from "../shell/recent";
-import { ApiError } from "../api/client";
+import { ApiError, isRefusal } from "../api/client";
 
 /**
  * A URL path decoded; a malformed escape (a `%` typed or pasted as is) is
@@ -45,15 +45,15 @@ function splitPath(pathname: string): [base: string, rest: string] {
 }
 
 /**
- * A full load of such an address: what is there is asked while the session is (not once
- * the page renders), then the project or the group itself, and the code of its page and
- * of the section opened. The page then renders whole, without waiting on each in turn.
+ * A full load of such an address, or a navigation on its way there: what is there is asked while the
+ * session is (not once the page renders), then the project or the group itself, and the code of its page
+ * and of the section opened. The page then renders whole, without waiting on each in turn.
  */
 export async function pathCode(qc: QueryClient, pathname: string): Promise<void> {
   const [base, rest] = splitPath(pathname);
   if (!base) return;
-  // tried once: the page asks again, with its own retries, if this fails
-  const ask = (path: string) => qc.fetchQuery({ queryKey: keys.pathResolve(path), queryFn: () => fetchers.pathResolve(path), retry: false });
+  // the very request of the page (below), tried again as it would
+  const ask = (path: string) => qc.fetchQuery({ queryKey: keys.pathResolve(path), queryFn: () => fetchers.pathResolve(path) });
   let found = await ask(base);
   // an old path: the page goes on to the new one, whose code is what is needed
   if (found.redirected) found = await ask(found.full_path);
@@ -65,7 +65,7 @@ export async function pathCode(qc: QueryClient, pathname: string): Promise<void>
     await userProfile.preload();
   } else {
     prefetch(qc, { kind: "group", id, path });
-    await group.preload();
+    await group.preload().then((m) => m.sectionCode(rest));
   }
 }
 
@@ -102,10 +102,12 @@ export function PathRoute() {
     </>
   );
   if (q.isLoading) return loading;
-  if (q.error) {
+  const error = readError(q);
+  if (isRefusal(error)) {
     if (!user) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
     return <NotFound />;
   }
+  if (error) return <ErrorBox error={error} />;
   if (!q.data || q.data.redirected) return loading;
   if (q.data.kind === "project") return <ProjectPage key={`project-${q.data.id}`} id={q.data.id} fullPath={q.data.full_path} rest={rest} />;
   // a person's page is their profile; their namespace's settings stay below `/-/`

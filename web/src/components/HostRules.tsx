@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { api, type S } from "../api/client";
 import { Plus, Trash2 } from "lucide-react";
 import { AS_TYPED, ErrorBox, Field, Q } from "./ui";

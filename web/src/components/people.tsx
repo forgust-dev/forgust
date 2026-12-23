@@ -1,6 +1,6 @@
 import { forwardRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { Check, CircleCheck, CircleDot, Clock, MessageSquare, RotateCcw, UserPlus } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { glideTo } from "../shell/scroll";

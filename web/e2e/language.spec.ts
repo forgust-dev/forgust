@@ -99,6 +99,21 @@ test.describe("in French", () => {
     await expect(page.getByRole("heading", { name: "Vos projets" })).toBeVisible();
   });
 
+  test("a page's words late, it comes in English until they do", async ({ page }) => {
+    let send = () => {};
+    const late = new Promise<void>((done) => (send = done));
+    // of the two files of this name, the French one
+    await page.route(/\/assets\/milestones-[^/]*\.js$/, async (route) => {
+      const response = await route.fetch();
+      if (/jalon/.test(await response.text())) await late;
+      await route.fulfill({ response });
+    });
+    await page.goto(`${P}/-/milestones`, { waitUntil: "commit" });
+    await expect(page.getByRole("link", { name: "New milestone" })).toBeVisible();
+    send();
+    await expect(page.getByRole("link", { name: "Nouveau jalon" })).toBeVisible();
+  });
+
   test("a section's menu opens on its pages, and the page is named once", async ({ page }) => {
     test.skip(isMobile(page), "the sidebar is a desktop's");
     await page.goto("/e2e/shop");

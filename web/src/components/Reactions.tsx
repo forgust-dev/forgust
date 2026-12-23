@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "../api/query";
 import { Popover } from "@base-ui/react/popover";
 import { useTranslation } from "react-i18next";
 import { SmilePlus } from "lucide-react";
@@ -22,9 +22,8 @@ export const EMOJI: Record<string, string> = {
  * page (every bar on it shares the query).
  * `base`: `/projects/<id>/issues/<iid>` or `/projects/<id>/merge_requests/<iid>`.
  */
-export function useReactions(base: string) {
-  return useQuery({ queryKey: ["reactions", base], queryFn: () => api.get<S["Reactions"]>(`${base}/reactions`) });
-}
+export const reactionsOf = (base: string) => queryOptions({ queryKey: ["reactions", base], queryFn: () => api.get<S["Reactions"]>(`${base}/reactions`) });
+export const useReactions = (base: string) => useQuery(reactionsOf(base));
 
 /** The reactions on one thing, and a picker to add one (signed-in people). */
 export function ReactionBar({ base, noteId }: { base: string; noteId?: number }) {

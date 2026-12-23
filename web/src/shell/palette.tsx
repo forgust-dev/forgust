@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { CircleDot, FileSearch, FileText, FolderGit2, GitMerge, Search, Users, CornerDownLeft } from "lucide-react";
 import { AS_TYPED, useDebounced, useStyleWords } from "../components/ui";
 import type en from "../locales/en/search.json";

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { api } from "../api/client";
 
 const SCOPES = ["api", "read_api", "read_repository", "write_repository", "mcp"];

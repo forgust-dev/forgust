@@ -1,5 +1,5 @@
 import { request as http, type APIRequestContext, type Locator } from "@playwright/test";
-import { test, expect, ADMIN, freshProject, isMobile } from "./fixtures";
+import { test, expect, ADMIN, at, freshProject, isMobile } from "./fixtures";
 import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 // The Smart View: a project's code as blocks, what each needs, and who to ask. The server maps
@@ -205,6 +205,19 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(page.locator(".smart-history-chapter")).toContainText("init");
     await expect(page).toHaveURL(new RegExp(`[?&]history=${crates}`), { timeout: 5000 });
     await expect(page.getByRole("button", { name: "Play the history" })).toBeVisible();
+    // left while it plays, the next page's code taking its time: no step brings it back
+    await page.getByRole("button", { name: "Play the history" }).click();
+    await expect(page).toHaveURL(new RegExp(`[?&]history=${first}`));
+    const code = /\/assets\/.*\.js$/;
+    await page.route(code, () => {});
+    const [menu, name, to] = isMobile(page) ? [".bottom-bar", "Issues", "issues"] : [".sidebar", "Analytics", "analytics"];
+    await page.locator(menu).getByRole("link", { name }).click();
+    await page.waitForTimeout(1800);
+    await at(page, `${web}/-/${to}`);
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`[?&]history=${first}`));
+    await expect(page.getByRole("button", { name: "Play the history" })).toBeVisible();
+    await page.unroute(code);
     await page.getByRole("button", { name: "Back to now" }).click();
     await expect(page).not.toHaveURL(/history=/);
     // a first visit has missed nothing

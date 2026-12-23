@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "../../../api/query";
 import { GitBranch, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
 import { api, qs, refLink, type S } from "../../../api/client";
 import { ago, listed, moment, until } from "../../../words";
@@ -306,7 +306,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   const { user } = useSession();
   const base = `/projects/${ctx.p.id}/pipeline_schedules`;
   const q = useQuery({ queryKey: ["schedules", ctx.p.id], queryFn: () => api.get<S["ScheduleDto"][]>(base) });
-  const branches = useBranches(ctx);
+  const branches = useBranches(ctx, { later: true });
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState<unknown>(null);
   const fresh = useJustAdded();

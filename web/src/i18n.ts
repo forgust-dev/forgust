@@ -60,16 +60,19 @@ const catalogs = import.meta.glob<Record<string, unknown>>(["./locales/*/*.json"
 /** What the pages opened so far say, and every page: what a language chosen has to have. */
 const used = new Set<Namespace>(Object.keys(en) as Namespace[]);
 
-async function loadOne(lng: Language | typeof PSEUDO, ns: Namespace) {
+/** Added without a word: what says them is drawn once they are here (a page, a language chosen), and each
+ *  catalog told of draws again everything on screen. `late`: once it shows in English for want of them. */
+async function loadOne(lng: Language | typeof PSEUDO, ns: Namespace, late = () => false) {
   if (i18next.hasResourceBundle(lng, ns)) return;
+  const add = (words: object) => void i18next.addResourceBundle(lng, ns, words, false, false, { silent: !late(), skipCopy: true });
   if (lng === PSEUDO) {
     await loadOne("en", ns);
-    i18next.addResourceBundle(lng, ns, pseudo(i18next.getResourceBundle("en", ns)));
+    add(pseudo(i18next.getResourceBundle("en", ns)));
     return;
   }
   // a language that has not this catalog yet: English shows
   const words = await catalogs[`./locales/${lng}/${ns}.json`]?.();
-  if (words) i18next.addResourceBundle(lng, ns, words);
+  if (words) add(words);
 }
 
 const load = (lng: Language | typeof PSEUDO) => Promise.all([...used].map((ns) => loadOne(lng, ns)));
@@ -82,7 +85,9 @@ export const withWords =
   <M>(names: (keyof PageWords)[], code: () => Promise<M>) =>
   async (): Promise<M> => {
     for (const ns of names) used.add(ns);
-    const [m] = await Promise.all([code(), ...names.map((ns) => loadOne("en", ns)), soon(Promise.all(names.map((ns) => loadOne(asked, ns))))]);
+    let drawn = false;
+    const [m] = await Promise.all([code(), ...names.map((ns) => loadOne("en", ns)), soon(Promise.all(names.map((ns) => loadOne(asked, ns, () => drawn))))]);
+    drawn = true;
     return m;
   };
 

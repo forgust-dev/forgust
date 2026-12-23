@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useAhead, useMutation, useQuery, useQueryClient } from "../../api/query";
 import { Container, KeyRound, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -16,6 +16,7 @@ import { SaveRow, useSaved } from "../../components/settings";
 export function Registry({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["project", "nav"]);
   const q = useQuery({ queryKey: ["registry", ctx.p.id], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry`) });
+  useAhead(ctx.p.can_admin && cleanupOf(ctx));
   return (
     <div className="stack">
       <ListHead title={t("nav:menu.container_registry")} sub={t("registry.sub")}>
@@ -162,11 +163,14 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
   );
 }
 
+const cleanupOf = (ctx: Ctx) =>
+  queryOptions({ queryKey: ["registry-cleanup", ctx.p.id], queryFn: () => api.get<S["CleanupPolicy"]>(`/projects/${ctx.p.id}/registry/cleanup_policy`) });
+
 function CleanupPolicy({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation("project");
   const qc = useQueryClient();
-  const key = ["registry-cleanup", ctx.p.id];
-  const q = useQuery({ queryKey: key, queryFn: () => api.get<S["CleanupPolicy"]>(`/projects/${ctx.p.id}/registry/cleanup_policy`) });
+  const key = cleanupOf(ctx).queryKey;
+  const q = useQuery(cleanupOf(ctx));
   return (
     <Section title={t("cleanup.title")} description={t("cleanup.description")}>
       <Q q={q}>{(p) => <CleanupForm ctx={ctx} initial={p} onSaved={() => qc.invalidateQueries({ queryKey: key })} />}</Q>

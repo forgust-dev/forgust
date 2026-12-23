@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { api, type S } from "../api/client";
 import { ago, listed } from "../words";
 import { AS_TYPED, ErrorBox, Field, levelName, NewSecret, Q, StateBadge } from "./ui";

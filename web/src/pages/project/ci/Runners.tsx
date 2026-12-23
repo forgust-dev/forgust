@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../../../api/query";
 import { CheckCircle2, CircleCheck, CirclePause, Hourglass, Loader2, Lock, Pencil, Plus, Server, Trash2, TriangleAlert, Unplug, type LucideIcon } from "lucide-react";
 import { api, type S } from "../../../api/client";
 import { ago, size } from "../../../words";

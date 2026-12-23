@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import { useAhead, useQuery, useQueryClient, keepPreviousData } from "../../api/query";
 import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api, qs, type S } from "../../api/client";
 import { ago, day, moment } from "../../words";
 import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed, useSend, useListed } from "../../components/ui";
 import { Select, Switch } from "../../components/controls";
-import { TemplatePicker } from "../../components/templates";
+import { TemplatePicker, templatesOf } from "../../components/templates";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { EditLabelsButton, LabelChip, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker } from "../../components/people";
@@ -18,7 +18,7 @@ import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, type Activit
 import { usePref } from "../../shell/theme";
 import type { Ctx } from "./Project";
 import { DueDateFact, MilestoneFact, overdue, useMilestones } from "./Milestones";
-import { ReactionBar } from "../../components/Reactions";
+import { reactionsOf, ReactionBar } from "../../components/Reactions";
 import { Markdown } from "../../components/Markdown";
 import { StateMark, StateOf, issueLook } from "../../components/states";
 import { DetailHead } from "../../components/DetailHead";
@@ -36,6 +36,7 @@ const PER_PAGE = 50;
 
 export function IssueList({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["issues", "common"]);
+  const qc = useQueryClient();
   const { user } = useSession();
   const [params, setParams] = useSearchParams();
   const state = (params.get("state") as State) || "opened";
@@ -62,8 +63,10 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
   const labelTo = (l: S["Label"]) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`;
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed(t("title"));
+  // asked for as the pointer comes to the button: its page arrives with them
+  const askTemplates = () => void qc.prefetchQuery(templatesOf(ctx.p.id, "issue"));
   const newIssue = user && (
-    <Link className="btn primary" to={`${ctx.web}/-/issues/new`}>
+    <Link className="btn primary" to={`${ctx.web}/-/issues/new`} onMouseEnter={askTemplates} onFocus={askTemplates}>
       <Plus size={14} /> {t("new")}
     </Link>
   );
@@ -254,6 +257,7 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const q = useQuery({ queryKey: ["issue", ctx.p.id, iid], queryFn: () => api.get<S["IssueDetail"]>(path) });
   usePageTitle(q.data && t("page_title", { title: q.data.title, iid }));
   const notes = useQuery({ queryKey: ["issue", ctx.p.id, iid, "notes"], queryFn: () => api.get<S["IssueNoteDto"][]>(`${path}/notes`) });
+  useAhead(reactionsOf(path));
   const labels = useLabels(ctx.p.id);
   const [editing, setEditing] = useState(false);
   // ends once the issue and its comments are read again

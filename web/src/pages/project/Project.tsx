@@ -1,11 +1,11 @@
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../../api/query";
 import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
 import { attentionQuery, fetchers, keys } from "../../prefetch";
-import { awaiting, Commands, CopyField, NotFound, Q, Spinner, useLate, useWaiting } from "../../components/ui";
+import { awaiting, Commands, CopyField, NotFound, Q, readError, Spinner, useLate, useWaiting } from "../../components/ui";
 import { RequireUser } from "../../components/RequireUser";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
@@ -116,7 +116,7 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
   }
 }
 
-export type Ctx = { p: S["ProjectDetail"]; base: string; web: string; setRef?: (r: string) => void };
+export type Ctx = { p: S["ProjectDetail"]; base: string; web: string };
 
 // what the menu calls them, in English: the breadcrumbs say it as the menu does (Shell.tsx)
 const SECTIONS: Record<string, string> = {
@@ -153,11 +153,21 @@ const SECTIONS: Record<string, string> = {
 const UNTITLED = ["", "edit", "new", "delete"];
 const knownSection = (section: string) => UNTITLED.includes(section) || Object.hasOwn(SECTIONS, section);
 
+/** Sections whose address goes on with a ref. */
+const OF_A_REF = ["tree", "blob", "blame", "commits", "edit", "new", "delete", "ide"];
+
 /** Sidebar + breadcrumbs for a project page. */
-function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; gitRef?: string }) {
+function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
   const { t } = useTranslation(["nav", "milestones", "project"]);
   const [section, ...more] = rest.split("/");
+  const tail = more.join("/");
   const crumbs: { label: string; to?: string }[] = [];
+  // the ref its page shows, once that page has resolved it (nothing fetched here); the last one where
+  // a page has none: the menu's Files stays on the branch you were on
+  const refAndPath = OF_A_REF.includes(section) ? tail || (p.default_branch ?? "main") : "";
+  const resolved = useQuery({ queryKey: keys.resolve(p.id, refAndPath), queryFn: () => fetchers.resolve(p.id, refAndPath), enabled: false }).data?.ref;
+  const [gitRef, setGitRef] = useState(resolved);
+  if (resolved && resolved !== gitRef) setGitRef(resolved);
   // a job's page reads it; its crumbs follow (nothing fetched here)
   const jobId = section === "jobs" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
   const job = useQuery({ queryKey: ["job", p.id, jobId], queryFn: () => api.get<S["JobDetail"]>(`/projects/${p.id}/jobs/${jobId}`), enabled: false });
@@ -192,7 +202,6 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   }
   if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? t("crumb.new") : more.at(-1) === "edit" ? t("project:crumb.edit", { name: more.slice(0, -1).join("/") }) : more.join("/") });
   // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
-  const tail = more.join("/");
   const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
   useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name, env.data?.name, ms.data?.title, t]);
   return null;
@@ -218,7 +227,6 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
   // end, and as maps come in
   useCiLive(id);
   useMapLive(id);
-  const [gitRef, setRef] = useState<string | undefined>();
   const top = rest.split("/")[0];
   // the Smart View's graph takes the room a wide screen has; the web IDE, the whole window
   return (
@@ -226,13 +234,13 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
       {q.isLoading && <KeepNav />}
       <Q q={q}>
         {(p) => {
-          const ctx: Ctx = { p, base: `/projects/${id}/repository`, web: `/${fullPath}`, setRef };
+          const ctx: Ctx = { p, base: `/projects/${id}/repository`, web: `/${fullPath}` };
           const [section, ...more] = rest.split("/");
           const tail = more.join("/");
           const ref = p.default_branch ?? "main";
           return (
             <>
-              <ProjectNav p={p} rest={rest} gitRef={gitRef} />
+              <ProjectNav p={p} rest={rest} />
               {section === "" && <ProjectHeader ctx={ctx} />}
               <ArchivedBanner p={p} />
               <StorageBanner p={p} />
@@ -242,10 +250,9 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
               ) : p.empty_repo && ["tree", "blob", "commits", "merge_requests", "pipelines", "smart_view", "ide"].includes(section) ? (
                 <EmptyRepo p={p} />
               ) : (
-                // a section still loading: a spinner here, the header and sidebar stay
                 // a name in the code leads to its definition, in every code view
                 <CodeNav ctx={ctx}>
-                  <Suspense fallback={<Spinner page />}>
+                  <>
                     {section === "" && <Overview ctx={ctx} instead={p.can_read_code ? <EmptyRepo p={p} /> : <NoCode />} />}
                     {/* one layout for a folder, a file and its blame: the files beside them stay as you go */}
                     {(section === "tree" || section === "blob" || section === "blame") && (
@@ -304,7 +311,7 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     {section === "environments" && (more.length === 0 || more[0] === "stopped") && <Environments ctx={ctx} stopped={more[0] === "stopped"} />}
                     {section === "environments" && /^\d+$/.test(more[0] ?? "") && <EnvironmentPage ctx={ctx} id={Number(more[0])} />}
                     {!knownSection(section) && <NotFound />}
-                  </Suspense>
+                  </>
                 </CodeNav>
               )}
             </>
@@ -416,7 +423,7 @@ function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const [shown, setShown] = useState(false);
   if (!shown && !holding && res) setShown(true);
   if (!shown && holding) return <Spinner page />;
-  if (res?.path && folder.error) return <Q q={folder}>{() => null}</Q>;
+  if (res?.path && readError(folder)) return <Q q={folder}>{() => null}</Q>;
   return (
     <Q q={r}>
       {(res) => (

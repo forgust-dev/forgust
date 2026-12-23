@@ -1,7 +1,7 @@
 import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
-import { Link, NavLink } from "react-router-dom";
-import { ApiError, LEVELS } from "../api/client";
+import { Link, matchPath, useLocation } from "react-router-dom";
+import { ApiError, isRefusal, LEVELS } from "../api/client";
 import { size } from "../words";
 import { settingsTitled } from "../pages/project/settingsPages";
 import { AS_TYPED, Select } from "./controls";
@@ -10,9 +10,9 @@ import { usePageTitle } from "../shell/title";
 import { useAvatarVersions } from "../prefetch";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
+import { SPINNER_DELAY } from "../shell/arrive";
+import { useGoing } from "../shell/heading";
 
-/** How long a wait goes unmarked: a page that comes sooner never shows a loader. */
-export const SPINNER_DELAY = 400;
 /** A loader that comes within this of the last one's leaving goes on with its wait. */
 const SAME_WAIT = 100;
 // One wait can pass through several loaders (the session, a page's code, then its data):
@@ -152,14 +152,25 @@ export function useLate(on: boolean) {
   return on && late;
 }
 
+/** What to say in place of what was asked for, if anything: refused, or never had. Read again and not
+ *  answered (the network, a restart), what is on screen stays: a page being read, a comment being written. */
+export const readError = (q: { error: unknown; data: unknown }) => (q.data === undefined || isRefusal(q.error) ? q.error : null);
+
+/** A check, about now (is the server well?): one that failed takes the place of the last that did not. */
+export const checked = <T,>(q: { isLoading: boolean; isError: boolean; error: unknown; data: T | undefined }) => ({ isLoading: q.isLoading, error: q.error, data: q.isError ? undefined : q.data });
+
+/** What asking for more of a list says when it fails, by its button: the rest of the list stays. */
+export const MoreFailed = ({ q }: { q: { isFetchNextPageError: boolean; error: unknown } }) => (q.isFetchNextPageError ? <ErrorBox error={q.error} /> : null);
+
 /** Loading / error / content in one place for queries. `hold`: something that comes in with it is
  *  still on its way. What stays on screen until the next answer comes (`keepPreviousData`) has the
  *  page's line over it once that lasts. */
 export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined; isPlaceholderData?: boolean }; hold?: boolean; children: (d: T) => ReactNode }) {
   if (q.isLoading || hold) return <Spinner />;
-  if (q.error) {
-    if (q.error instanceof ApiError && q.error.status === 404) return <NotFound />;
-    return <ErrorBox error={q.error} />;
+  const error = readError(q);
+  if (error) {
+    if (error instanceof ApiError && error.status === 404) return <NotFound />;
+    return <ErrorBox error={error} />;
   }
   if (q.data === undefined) return null;
   return (
@@ -294,14 +305,36 @@ export function Card({ title, actions, children }: { title?: ReactNode; actions?
   );
 }
 
-export function Tabs({ items }: { items: { to: string; label: string; end?: boolean }[] }) {
+/** One of a page's tabs, that has an address: `on`, the one shown where the address does not say it
+ *  alone; without one, it leads nowhere yet. */
+export type PageTab = { to?: string; label: ReactNode; end?: boolean; on?: boolean };
+
+/** The tab an address is: the one that names all of it (`?view=timeline`), else its page's. */
+const tabAt = (tabs: PageTab[], at: { pathname: string; search: string }) =>
+  tabs.find((t) => t.to === at.pathname + at.search) ?? tabs.find((t) => !!t.to && !!matchPath({ path: t.to.split("?")[0], end: !!t.end }, at.pathname));
+
+/** A page's tabs, an address each: the one chosen is lit from the click on, while what it shows
+ *  comes. `children` end their line. */
+export function Tabs({ items, className, label, children }: { items: PageTab[]; className?: string; label?: string; children?: ReactNode }) {
+  const at = useLocation();
+  const going = useGoing();
+  const next = going && tabAt(items, going);
+  const here = items.find((t) => t.on) ?? tabAt(items, at);
   return (
-    <nav className="tabs">
-      {items.map((i) => (
-        <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => (isActive ? "active" : "")}>
-          {i.label}
-        </NavLink>
-      ))}
+    <nav className={className ? `tabs ${className}` : "tabs"} aria-label={label}>
+      {items.map((t, i) => {
+        const on = t === (next ?? here);
+        return t.to ? (
+          <Link key={i} to={t.to} className={on ? "active" : ""} aria-current={on ? "page" : undefined}>
+            {t.label}
+          </Link>
+        ) : (
+          <span key={i} className="tab-disabled">
+            {t.label}
+          </span>
+        );
+      })}
+      {children}
     </nav>
   );
 }

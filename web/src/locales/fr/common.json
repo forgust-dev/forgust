@@ -15,6 +15,8 @@
   },
   "back_to_home": "Retour à l’accueil",
   "page_failed": "Cette page n’a pas pu s’afficher",
+  "page_not_loaded": "Elle n’a pas pu se charger. Vérifiez votre connexion, puis rechargez la page.",
+  "unreachable": "Le serveur est injoignable. Vérifiez votre connexion.",
   "visibility": {
     "private": "Privé",
     "internal": "Interne",

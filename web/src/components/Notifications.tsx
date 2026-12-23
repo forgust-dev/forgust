@@ -1,7 +1,7 @@
 import { useState } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../api/query";
 import { Menu } from "@base-ui/react/menu";
 import { Bell, BellOff, BellRing, Check } from "lucide-react";
 import { api, type S } from "../api/client";

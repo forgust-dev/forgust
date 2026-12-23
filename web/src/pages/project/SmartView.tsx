@@ -1,6 +1,6 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, Ref } from "react";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "../../api/query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -59,6 +59,7 @@ import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, authorOf, awai
 import { Segmented, Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
+import { isLeaving } from "../../shell/arrive";
 import { readPref, writePref } from "../../shell/theme";
 import { useAct } from "../../shell/toast";
 import { useNarrow } from "../../shell/media";
@@ -2276,7 +2277,8 @@ function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, ch
       return;
     }
     restart.current = false;
-    const timer = window.setTimeout(() => setAt(next.commit), PLAY_STEP);
+    // not once a link was clicked: a step changes the address, and would bring the map back
+    const timer = window.setTimeout(() => (isLeaving() ? setPlaying(false) : setAt(next.commit)), PLAY_STEP);
     return () => window.clearTimeout(timer);
   }, [playing, index, chapters, setAt]);
   // a step chosen stops the playing

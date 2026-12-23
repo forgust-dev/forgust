@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "../api/query";
 import { api, type S } from "../api/client";
 import { ago, listed, moment } from "../words";
 import { about, AuditSentence, rightWord } from "./auditWords";
