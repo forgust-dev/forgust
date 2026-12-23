@@ -87,11 +87,24 @@ test("split view pairs removals with additions and is remembered", async ({ page
   await expect(page.locator(".diff-line.pair")).toHaveCount(0);
 });
 
+test("a diff opens with its comments, not before them", async ({ page }) => {
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route(/\/merge_requests\/1\/notes/, async (route) => (await held, route.continue()));
+  const read = page.waitForResponse(/\/merge_requests\/1\/diff/);
+  await page.goto(`${MR}/diffs`);
+  await read;
+  // longer than a page on its way waits for (0.4 s): no lines that the comments would then push
+  await page.waitForTimeout(700);
+  await expect(page.locator(".diff-line")).toHaveCount(0);
+  come();
+  await expect(page.locator(".diff-line").first()).toBeVisible();
+  await expect(page.getByText("Should the discount be capped?")).toBeAttached();
+});
+
 test("] and n move through files and unresolved threads", async ({ page }) => {
   await page.goto(`${MR}/diffs`);
   await expect(page.locator(".diff-line").first()).toBeVisible();
-  // the threads come with the notes, which may answer after the diff: n waits for none
-  await expect(page.getByText("Should the discount be capped?")).toBeAttached();
   await page.keyboard.press("n");
   await expect(page.getByText("Should the discount be capped?")).toBeInViewport();
   const y0 = await page.evaluate(() => scrollY);

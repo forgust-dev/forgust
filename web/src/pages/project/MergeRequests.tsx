@@ -1702,6 +1702,7 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const refresh = useMrRefresh(ctx, m.iid);
   const latest = m.versions[0]?.version ?? 1;
   const [version, setVersion] = useState(latest);
+  const [opened] = useState(latest);
   const [from, setFrom] = useState<number | "">("");
   const notes = useNotes(ctx, m.iid, version);
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
@@ -1808,7 +1809,8 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
       review={review}
       coverage={coverage}
       says={says}
-      hold={waiting}
+      // it opens with its comments, which stand between its lines and above them
+      hold={waiting || (version === opened && awaiting(notes))}
       tools={
         (compare || legend) && (
           <>
