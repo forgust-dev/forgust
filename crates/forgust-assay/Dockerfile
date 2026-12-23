@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p forgust-assay \
  && cp target/release/assay /usr/local/bin/assay
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # a runner's clone, or a folder mounted in, belongs to another user than the image's: git
 # reads it all the same (else it refuses it as of "dubious ownership")
 RUN apk upgrade --no-cache \

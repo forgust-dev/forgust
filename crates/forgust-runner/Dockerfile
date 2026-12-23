@@ -31,7 +31,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # runs on a bare Alpine image too, and so do the `node` processes an action
 # starts. A new Node: the version and the four checksums of its tarballs
 # (nodejs.org's SHASUMS256.txt; unofficial-builds.nodejs.org's for arm64 musl).
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS node
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS node
 ARG TARGETARCH
 ARG NODE_VERSION=24.24.0
 ARG NODE_AMD64=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
@@ -85,7 +85,7 @@ FROM scratch AS dist
 COPY --from=build /usr/local/bin/forgust-runner /usr/local/bin/forgust-runner-agent /
 COPY --from=host /dist /
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # the system's authorities: self-hosted instances often use an internal CA;
 # git for the projects' mirrors (jobs check out with their image's own)
 RUN apk upgrade --no-cache \
