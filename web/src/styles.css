@@ -10281,26 +10281,33 @@ a.item.group-row:hover .row-title {
   }
 }
 .auth-top {
+  position: absolute;
+  top: 20px;
+  right: 24px;
   display: flex;
-  justify-content: flex-end;
-  padding: 20px 24px 0;
 }
+/* as tall on each of these pages as signing up, the longest, needs: their cards start at one height
+   and grow downwards */
 .auth-center {
+  --tall: 760px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 28px;
+  gap: 24px;
   width: 100%;
   max-width: 400px;
-  /* at one height on every page of these: the card grows downwards */
-  margin: 8vh auto auto;
-  padding: 24px 16px 48px;
+  min-height: min(var(--tall), 100svh);
+  margin: auto;
+  padding: 24px 16px;
   box-sizing: border-box;
 }
+/* a title longer than the card stays on one line where the window lets it */
 .auth-head {
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   text-align: center;
 }
 .auth-tile {
@@ -10320,6 +10327,7 @@ a.item.group-row:hover .row-title {
   letter-spacing: -0.035em;
 }
 .auth-lede {
+  max-width: 368px;
   margin: 6px 0 0;
   color: var(--text-muted);
 }
@@ -10411,13 +10419,89 @@ a.item.group-row:hover .row-title {
 }
 @media (max-width: 500px) {
   .auth-top {
-    padding: 14px 16px 0;
-  }
-  .auth-center {
-    margin-top: 4vh;
+    top: 14px;
+    right: 16px;
   }
   .auth-card {
     padding: 24px 20px;
+  }
+}
+/* the site's address in the window's corner, where it stays from a page to the next; with no room
+   beside the card, under it */
+@media (min-width: 1000px) {
+  .auth-foot {
+    position: absolute;
+    bottom: 20px;
+    left: 24px;
+    max-width: calc(50% - 224px);
+    overflow-wrap: anywhere;
+  }
+}
+/* a low window, a laptop's or a phone's: less around the card, then in it, so that signing up fits
+   without scrolling */
+@media (max-height: 760px) {
+  .auth-center {
+    --tall: 700px;
+    gap: 18px;
+    padding-block: 16px;
+  }
+  .auth-tile {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 10px;
+    border-radius: 14px;
+  }
+  .auth-tile .logo {
+    width: 32px;
+    height: 32px;
+  }
+  .auth-head h1 {
+    font-size: 28px;
+  }
+}
+@media (max-height: 700px) {
+  .auth-center {
+    --tall: 640px;
+    padding-block: 12px;
+  }
+  .auth-card {
+    padding-block: 24px;
+  }
+  .auth-card > .stack {
+    gap: 12px;
+  }
+  .auth-switch {
+    margin-top: 14px;
+  }
+}
+@media (max-height: 700px) and (max-width: 999px) {
+  .auth-foot {
+    display: none;
+  }
+}
+/* the logo beside the title (not on a phone, where the two buttons of the corner are) */
+@media (max-height: 640px) and (min-width: 701px) {
+  .auth-center {
+    --tall: 590px;
+  }
+  .auth-head {
+    display: grid;
+    grid-template-columns: auto auto;
+    place-items: center;
+    column-gap: 12px;
+  }
+  .auth-tile {
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    border-radius: 11px;
+  }
+  .auth-tile .logo {
+    width: 26px;
+    height: 26px;
+  }
+  .auth-lede {
+    grid-column: 1 / -1;
   }
 }
 .list-head + .tabs {
