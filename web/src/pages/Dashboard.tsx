@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "../api/query";
 import { Archive, GitMerge, Plus, Star } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, moment } from "../words";
-import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced, levelMark } from "../components/ui";
+import { Empty, ListHead, PlacePath, Q, SearchField, StateBadge, Tile, useDebounced, useListed, levelMark, Tabs } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
@@ -14,19 +14,20 @@ import { useSession } from "../session";
 import { usePref } from "../shell/theme";
 import { StatusIcon, statusWord } from "./project/ci/Status";
 
-export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: string; aside?: ReactNode }) {
+/** What a project's row shows, from any answer that lists projects (the search's says its visibility by its level). */
+type ListedProject = Pick<S["ProjectDto"], "id" | "name" | "full_path" | "description" | "last_activity_at" | "archived" | "star_count"> & { visibility: string | number; avatar_url?: string | null };
+
+/** A project in a list, the same in every one; `term`: what was searched for, marked in its address. */
+export function ProjectRow({ p, level, aside, term }: { p: ListedProject; level?: string; aside?: ReactNode; term?: string }) {
   const { t } = useTranslation("dashboard");
   const pf = usePrefetch({ kind: "project", id: p.id, path: p.full_path });
-  const slash = p.full_path.lastIndexOf("/");
   return (
     <div className="item project-row">
       <Tile name={p.name} src={p.avatar_url} />
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="row-title">
-          {/* its two parts are flex boxes (the path gives way first), which a screen reader reads apart: it is named whole */}
-          <Link to={`/${p.full_path}`} className="ellipsis" aria-label={p.full_path} {...pf}>
-            <span className="ns">{p.full_path.slice(0, slash + 1)}</span>
-            <span className="name">{p.full_path.slice(slash + 1)}</span>
+          <Link to={`/${p.full_path}`} className="place" aria-label={p.full_path} {...pf}>
+            <PlacePath path={p.full_path} term={term} />
           </Link>
           <Visibility v={p.visibility} />
           {/* read-only now: said in every list, as its page does */}
@@ -190,6 +191,7 @@ function ProjectsTab() {
   const [sort, setSort] = usePref<Sort>("projects.sort", "activity");
   const [view, setView] = usePref<View>("projects.view", "list");
   const q = useMyProjects(term);
+  const listed = useListed(q, term);
   const states = useMyProjectStates();
   const groups = useGroups();
   const stateOf = new Map((states.data ?? []).map((s) => [s.project_id, s]));
@@ -205,7 +207,7 @@ function ProjectsTab() {
   // the ones you starred come first, in a section of their own, while every project shows
   // and none is searched for; the list under it leaves them out
   const stars = useStarred(!!user);
-  const starred = scope === "all" && !term ? (stars.data ?? []).filter((p) => !p.archived) : [];
+  const starred = scope === "all" && !listed ? (stars.data ?? []).filter((p) => !p.archived) : [];
   const starredIds = new Set(starred.map((p) => p.id));
   const list = [...lists[scope]].filter((p) => !starredIds.has(p.id)).sort(SORTS[sort]);
   const counted = (v: Scope) => (q.data ? lists[v].length : undefined);
@@ -224,6 +226,15 @@ function ProjectsTab() {
           ))}
         </nav>
         <div className="dash-controls">
+          <Segmented
+            label={t("view.label")}
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "list", label: t("view.list") },
+              { value: "namespace", label: t("view.namespace") },
+            ]}
+          />
           <Select
             label={t("sort.label")}
             value={sort}
@@ -232,15 +243,6 @@ function ProjectsTab() {
               { value: "activity", label: t("sort.activity") },
               { value: "name", label: t("sort.name") },
               { value: "created", label: t("sort.created") },
-            ]}
-          />
-          <Segmented
-            label={t("view.label")}
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "list", label: t("view.list") },
-              { value: "namespace", label: t("view.namespace") },
             ]}
           />
           <SearchField value={search} onChange={setSearch} placeholder={t("filter.projects")} />
@@ -266,8 +268,8 @@ function ProjectsTab() {
         {() =>
           starred.length > 0 && list.length === 0 ? null : list.length === 0 ? (
             <Empty>
-              {search ? (
-                t("none.match", { term: search })
+              {listed ? (
+                t("none.match", { term: listed })
               ) : scope === "owned" ? (
                 t("none.owned")
               ) : scope === "personal" ? (
@@ -383,24 +385,39 @@ export function Dashboard({ tab = "projects" }: { tab?: keyof typeof TABS }) {
             </Link>
           </>
         ) : (
-          <Link to="/new/group" className="btn primary">
+          // its own button: without a key it was Import's, turning black
+          <Link key="organization" to="/new/group" className="btn primary">
             <Plus size={14} /> {t("nav:new.organization")}
           </Link>
         )}
       </ListHead>
-      <nav className="tabs dash-tabs" aria-label={t("tabs")}>
-        <NavLink to="/dashboard/projects" end>
-          {t("nav:menu.projects")}
-          {live != null && <span className="tab-count">{live}</span>}
-        </NavLink>
-        <NavLink to="/dashboard/groups" end>
-          {t("nav:menu.organizations")}
-          {groups.data && <span className="tab-count">{groups.data.length}</span>}
-        </NavLink>
-        <NavLink to="/explore" end>
-          {t("nav:menu.explore")}
-        </NavLink>
-      </nav>
+      <Tabs
+        className="dash-tabs"
+        label={t("tabs")}
+        items={[
+          {
+            to: "/dashboard/projects",
+            end: true,
+            label: (
+              <>
+                {t("nav:menu.projects")}
+                {live != null && <span className="tab-count">{live}</span>}
+              </>
+            ),
+          },
+          {
+            to: "/dashboard/groups",
+            end: true,
+            label: (
+              <>
+                {t("nav:menu.organizations")}
+                {groups.data && <span className="tab-count">{groups.data.length}</span>}
+              </>
+            ),
+          },
+          { to: "/explore", end: true, label: t("nav:menu.explore") },
+        ]}
+      />
       {tab === "projects" ? <ProjectsTab /> : tab === "groups" ? <OrganizationsTab groups={groups} projects={projects.data ?? []} /> : <ExploreList />}
     </div>
   );
@@ -411,7 +428,8 @@ function ExploreList() {
   const { t } = useTranslation("dashboard");
   const [search, setSearch] = useState("");
   const term = useDebounced(search, 250);
-  const q = useQuery({ queryKey: ["explore", term], queryFn: () => api.get<S["ProjectDto"][]>(`/projects${qs({ search: term, per_page: 100 })}`) });
+  const q = useQuery({ queryKey: ["explore", term], queryFn: () => api.get<S["ProjectDto"][]>(`/projects${qs({ search: term, per_page: 100 })}`), placeholderData: keepPreviousData });
+  const listed = useListed(q, term);
   return (
     <div className="stack" style={{ gap: 14 }}>
       <div className="list-toolbar plain">
@@ -420,7 +438,7 @@ function ExploreList() {
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <Empty>{search ? t("none.match", { term: search }) : t("none.explore")}</Empty>
+            <Empty>{listed ? t("none.match", { term: listed }) : t("none.explore")}</Empty>
           ) : (
             <div className="list rows">
               {list.map((p) => (

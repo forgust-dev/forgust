@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../../api/query";
 import { api, type S } from "../../api/client";
 import { ago, size } from "../../words";
 import { Card, Q, Stat } from "../../components/ui";
@@ -361,7 +361,7 @@ export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
           <>
             <Card>
               <div className="table-scroll">
-                <table className="table small">
+                <table className="table small phone-rows">
                   <thead>
                     <tr>
                       <th>{t("projects.project")}</th>
@@ -379,14 +379,14 @@ export function ProjectsTab({ scope, days }: { scope: Scope; days: Period }) {
                         <td>
                           <Link to={`/${p.full_path}/-/analytics${days === "90" ? "" : `?days=${days}`}`}>{p.full_path}</Link>
                         </td>
-                        <td className="num">{p.merge_requests_merged}</td>
-                        <td className="num">{p.time_to_merge_p50 == null ? "–" : span(p.time_to_merge_p50)}</td>
-                        <td className="num">{p.open_issues}</td>
-                        <td className="num">{p.open_merge_requests}</td>
-                        <td className="num" title={t("projects.outcomes", { success: p.pipelines_success, failed: p.pipelines_failed })}>
+                        <td className="num" data-label={t("projects.merged")}>{p.merge_requests_merged}</td>
+                        <td className="num" data-label={t("timing.to_merge")}>{p.time_to_merge_p50 == null ? "–" : span(p.time_to_merge_p50)}</td>
+                        <td className="num" data-label={t("projects.open_issues")}>{p.open_issues}</td>
+                        <td className="num" data-label={t("projects.open_mrs")}>{p.open_merge_requests}</td>
+                        <td className="num" data-label={t("projects.passed")} title={t("projects.outcomes", { success: p.pipelines_success, failed: p.pipelines_failed })}>
                           {percent(p.pipelines_success, p.pipelines_success + p.pipelines_failed)}
                         </td>
-                        <td className="num">{percent(p.coverage)}</td>
+                        <td className="num" data-label={t("coverage.title")}>{percent(p.coverage)}</td>
                       </tr>
                     ))}
                   </tbody>

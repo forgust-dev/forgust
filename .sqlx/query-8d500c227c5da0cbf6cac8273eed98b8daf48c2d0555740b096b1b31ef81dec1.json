@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, r.path AS \"full_path!\", p.name, p.description, p.visibility, p.last_activity_at\n             FROM projects p JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n            WHERE (p.name ILIKE '%' || $3 || '%' ESCAPE '\\' OR r.path ILIKE '%' || $3 || '%' ESCAPE '\\')\n              AND ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $6)\n                   OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1))\n            ORDER BY p.last_activity_at DESC, p.id DESC LIMIT $4 OFFSET $5",
+  "query": "SELECT p.id, r.path AS \"full_path!\", p.name, p.description, p.visibility, p.last_activity_at, p.avatar_at, p.archived_at\n             FROM projects p JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id\n            WHERE (p.name ILIKE '%' || $3 || '%' ESCAPE '\\' OR r.path ILIKE '%' || $3 || '%' ESCAPE '\\')\n              AND ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $6)\n                   OR EXISTS (SELECT 1 FROM listed_project_authorizations a WHERE a.project_id = p.id AND a.user_id = $1))\n            ORDER BY p.last_activity_at DESC, p.id DESC LIMIT $4 OFFSET $5",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,28 @@
             "name": "last_activity_at"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "avatar_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "avatar_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "archived_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "archived_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -86,8 +108,10 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "84f5093962a880b80cab4011b327cc87f2d4250ad9334d8bb33ea41de44cb3f1"
+  "hash": "8d500c227c5da0cbf6cac8273eed98b8daf48c2d0555740b096b1b31ef81dec1"
 }

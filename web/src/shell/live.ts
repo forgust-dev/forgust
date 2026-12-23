@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient, type Query } from "@tanstack/react-query";
 import type { S } from "../api/client";
+import { useAsk } from "./arrive";
 
 /** A server event (see `events.rs`): `push`, `merge_request`, `pipeline`, `job`, `job_trace`,
  * `smart_view`, ... */
@@ -24,29 +25,49 @@ type Listener = (ev: LiveEvent) => void;
 
 // One SSE stream per tab, for every project the open views watch and the
 // signed-in person's own events (browsers allow ~6 connections per site). It
-// reconnects when the set changes.
+// reconnects when a project comes into the set.
 const listeners = new Map<number, Set<Listener>>();
 const userListeners = new Set<(ev: UserEvent) => void>();
 let source: EventSource | null = null;
-let connectedFor = "";
+let connectedFor = { me: false, ids: new Set<number>() };
 let timer: number | null = null;
 
+// The projects of a page on its way (arrive.ts), and what is said of each until the page is on
+// screen, listening: its answers may be from before. Kept longer than a page is waited for.
+const ahead = new Map<number, { events: LiveEvent[]; timer: number }>();
+const AHEAD_MS = 3000;
+
+function hearAhead(id: number) {
+  const had = ahead.get(id);
+  window.clearTimeout(had?.timer);
+  ahead.set(id, { events: had?.events ?? [], timer: window.setTimeout(() => ahead.delete(id), AHEAD_MS) });
+  // at once, with what the page asks for: what is said after its answers were read is heard
+  if (!had) queueMicrotask(reconnect);
+}
+
 function reconnect() {
+  if (timer != null) window.clearTimeout(timer);
   timer = null;
-  const ids = [...listeners.entries()].filter(([, s]) => s.size > 0).map(([id]) => id).sort((a, b) => a - b);
-  const projects = ids.join(",");
-  const key = `${userListeners.size ? "me" : ""}:${projects}`;
-  if (key === connectedFor) return;
+  const listened = [...listeners.entries()].filter(([, s]) => s.size > 0).map(([id]) => id);
+  const ids = [...new Set([...listened, ...ahead.keys()])].sort((a, b) => a - b);
+  const me = userListeners.size > 0;
+  const none = !ids.length && !me;
+  // one that says more than is asked for stays as it is: what happens while another opens is lost
+  const live = source && source.readyState !== EventSource.CLOSED ? connectedFor : null;
+  if (live && !none && live.me === me && ids.every((id) => live.ids.has(id))) return;
   source?.close();
   source = null;
-  connectedFor = key;
-  if ((!ids.length && !userListeners.size) || typeof EventSource === "undefined") return;
-  source = new EventSource(`/api/v1/events?projects=${projects}`);
+  connectedFor = { me, ids: new Set(ids) };
+  if (none || typeof EventSource === "undefined") return;
+  source = new EventSource(`/api/v1/events?projects=${ids.join(",")}`);
   source.onmessage = (m) => {
     try {
       const ev = JSON.parse(m.data) as LiveEvent | UserEvent;
       if (ev.type === "notification" || ev.type === "inbox" || ev.type === "pushed") userListeners.forEach((f) => f(ev as UserEvent));
-      else if ((ev as LiveEvent).project_id != null) listeners.get((ev as LiveEvent).project_id!)?.forEach((f) => f(ev as LiveEvent));
+      else if ((ev as LiveEvent).project_id != null) {
+        ahead.get((ev as LiveEvent).project_id!)?.events.push(ev as LiveEvent);
+        listeners.get((ev as LiveEvent).project_id!)?.forEach((f) => f(ev as LiveEvent));
+      }
     } catch {
       /* keep-alive or malformed */
     }
@@ -57,15 +78,19 @@ function schedule() {
   if (timer == null) timer = window.setTimeout(reconnect, 30);
 }
 
-/** Call `handler` for every event of `projectId` while mounted. */
+/** Call `handler` for every event of `projectId` while mounted, and for those that came while its
+ *  page was on its way. */
 export function useProjectEvents(projectId: number | undefined, handler: Listener) {
   const ref = useRef(handler);
   ref.current = handler;
+  const onItsWay = useAsk() !== null;
+  if (onItsWay && projectId) hearAhead(projectId);
   useEffect(() => {
     if (!projectId) return;
     const f: Listener = (ev) => ref.current(ev);
     if (!listeners.has(projectId)) listeners.set(projectId, new Set());
     listeners.get(projectId)!.add(f);
+    ahead.get(projectId)?.events.forEach(f);
     schedule();
     return () => {
       listeners.get(projectId)?.delete(f);

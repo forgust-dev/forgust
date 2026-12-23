@@ -110,8 +110,10 @@ export function DecideCard({
               {rows.map((r) => (
                 <li key={r.key} className={r.tone ?? "item"}>
                   {r.icon ?? <ToneIcon tone={r.tone && r.tone !== "item" ? r.tone : "none"} />}
-                  <span className="decide-text">{r.text}</span>
-                  {r.aside != null && <span className="decide-aside">{r.aside}</span>}
+                  <span className="decide-line">
+                    <span className="decide-text">{r.text}</span>
+                    {r.aside != null && <span className="decide-aside">{r.aside}</span>}
+                  </span>
                 </li>
               ))}
             </ul>

@@ -145,6 +145,11 @@ pub struct RegistryAddress {
     pub image: String,
 }
 
+/// The URL of a project's avatar, versioned by when it was set; none without one.
+pub fn project_avatar(id: i64, avatar_at: Option<DateTime<Utc>>) -> Option<String> {
+    avatar_at.map(|at| format!("/api/v1/projects/{id}/avatar?v={}", at.timestamp()))
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct ProjectDto {
     pub id: i64,
@@ -192,7 +197,7 @@ impl ProjectDto {
             web_url: cfg.web_url(&p.full_path),
             created_at: p.created_at,
             last_activity_at: p.last_activity_at,
-            avatar_url: p.avatar_at.map(|at| format!("/api/v1/projects/{}/avatar?v={}", p.id, at.timestamp())),
+            avatar_url: project_avatar(p.id, p.avatar_at),
             archived: p.archived(),
             archived_at: p.archived_at,
             star_count,

@@ -73,7 +73,7 @@ function sgr(style: Style, params: string): Style {
 
 /** Escapes that are no `ESC [`: a title or a link (`ESC ] … BEL` or `ESC \\`), a character set (`ESC ( B`, which
  *  `tput sgr0` writes), a cursor saved (`ESC 7`). One cut short by the end of the text goes too. */
-const OTHER_ESCAPE = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|$)|[ -/]+[0-~]?|[0-Z\\^-~]|$)/y;
+const OTHER_ESCAPE = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|$)|[ -/]+[0-~]?|[0-9:;<=>?@A-Z\\^_`a-z{|}~]|$)/y;
 
 /** ANSI text → styled spans (non-SGR escapes are dropped). */
 export function spans(text: string, start: Style = {}): { spans: Span[]; style: Style } {

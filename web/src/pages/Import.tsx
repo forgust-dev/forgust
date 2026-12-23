@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../api/query";
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, size as sizeOf } from "../words";
@@ -124,10 +124,7 @@ export function ImportPage() {
     setConnected(null);
     window.scrollTo(0, 0);
   };
-  const started = (id: number) => {
-    nav(`/import/${id}`);
-    window.scrollTo(0, 0);
-  };
+  const started = (id: number) => nav(`/import/${id}`);
 
   return (
     <div className="page stack list-page import-page">
@@ -236,7 +233,7 @@ function BringAlong({ options, setOptions }: { options: S["Options"]; setOptions
     <Section title={t("along.title")} description={t("along.about")}>
       <div className="import-options">
         {OPTIONS.map(([k, hint]) => (
-          <label className="check top" key={k}>
+          <label className="check" key={k}>
             <input type="checkbox" checked={options[k] ?? false} onChange={(e) => setOptions({ ...options, [k]: e.target.checked })} />
             <span>
               {t(`what.${k}`)} {hint && <span className="faint small">· {t(`what_hint.${hint}`)}</span>}

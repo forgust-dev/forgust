@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "../api/query";
 import { api, type S } from "../api/client";
 import { ago, listed, moment } from "../words";
 import { about, AuditSentence, rightWord } from "./auditWords";
@@ -121,6 +121,7 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
   const q = useQuery({
     queryKey: ["audit", path, before],
     queryFn: () => api.get<Ev[]>(before == null ? path : `${path}?before=${before}`),
+    placeholderData: keepPreviousData,
   });
   const page = cursors.length;
   const older = () => {
@@ -150,7 +151,7 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
           )
         }
       </Q>
-      <Pager page={page} count={q.data?.length ?? 0} perPage={perPage} onPage={(n) => (n < page ? setCursors((c) => c.slice(0, n)) : older())} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+      <Pager q={q} page={page} count={q.data?.length ?? 0} perPage={perPage} onPage={(n) => (n < page ? setCursors((c) => c.slice(0, n)) : older())} labels={[t("common:pager.newer"), t("common:pager.older")]} />
     </div>
   );
 }

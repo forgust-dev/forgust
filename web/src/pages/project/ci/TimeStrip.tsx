@@ -106,18 +106,43 @@ function word(t: TFunction<"ci">, group: Group, ps: Part[]) {
   return all[0].toUpperCase() + all.slice(1);
 }
 
-/**
- * Where a job's time went: all of it on one line, each part in its place and as wide as it lasted,
- * then what it adds up to, in words. A step leads to its place in the log (`onStep`).
- */
-export function TimeStrip({ parts: all, allowed, onStep }: { parts: Part[]; allowed?: boolean; onStep: (section: string) => void }) {
-  const { t } = useTranslation("ci");
+const most = (ps: Part[]) => ps.reduce((a, p) => (p.secs > a.secs ? p : a));
+
+/** The parts as long as they are now, and the tone of each. */
+function useTimed(all: Part[], allowed?: boolean) {
   const now = useNow(all.some((p) => p.since));
   const parts = all.map((p) => (p.since ? { ...p, secs: Math.max(0, now - Date.parse(p.since) / 1000) } : p));
-  const most = (ps: Part[]) => ps.reduce((a, p) => (p.secs > a.secs ? p : a));
   const steps = parts.filter((p) => p.group === "step");
   const longest = steps.length > 1 ? most(steps) : undefined;
-  const tone = (p: Part) => (p.failed ? (allowed ? " allowed" : " failed") : p.since ? " live" : p === longest ? " longest" : "");
+  return { parts, tone: (p: Part) => (p.failed ? (allowed ? " allowed" : " failed") : p.since ? " live" : p === longest ? " longest" : "") };
+}
+
+/** A job's time on one line: each part in its place, as wide as it lasted. A step leads to its place
+ *  in the log (`onStep`); without it, a picture alone. */
+export function TimeBar({ parts: all, allowed, onStep }: { parts: Part[]; allowed?: boolean; onStep?: (section: string) => void }) {
+  const { t } = useTranslation("ci");
+  const { parts, tone } = useTimed(all, allowed);
+  return (
+    <span className={`time-bar${parts.length > 60 ? " many" : ""}`} aria-hidden={!onStep || undefined}>
+      {parts
+        .filter((p) => p.secs > 0 || p.since || p.failed)
+        .map((p) => {
+          const long = took(p.secs, !!p.since);
+          const what = { className: `time-part ${p.group}${tone(p)}`, style: { flexGrow: Math.max(p.secs, 0.001) }, title: `${p.label} · ${long}` };
+          return p.section && onStep ? (
+            <button key={p.key} type="button" {...what} aria-label={t("strip.to_log", { name: p.label, time: long })} onClick={() => onStep(p.section!)} />
+          ) : (
+            <span key={p.key} {...what} />
+          );
+        })}
+    </span>
+  );
+}
+
+/** Where a job's time went: its bar, then what it adds up to, in words. */
+export function TimeStrip({ parts: all, allowed, onStep }: { parts: Part[]; allowed?: boolean; onStep: (section: string) => void }) {
+  const { t } = useTranslation("ci");
+  const { parts, tone } = useTimed(all, allowed);
   const groups = (["wait", "setup", "step", "after"] as const)
     .map((group) => {
       const ps = parts.filter((p) => p.group === group);
@@ -129,19 +154,7 @@ export function TimeStrip({ parts: all, allowed, onStep }: { parts: Part[]; allo
     <div className="time-strip">
       <dt className="visually-hidden">{t("strip.label")}</dt>
       <dd>
-        <div className={`time-bar${parts.length > 60 ? " many" : ""}`}>
-          {parts
-            .filter((p) => p.secs > 0 || p.since || p.failed)
-            .map((p) => {
-              const long = took(p.secs, !!p.since);
-              const what = { className: `time-part ${p.group}${tone(p)}`, style: { flexGrow: Math.max(p.secs, 0.001) }, title: `${p.label} · ${long}` };
-              return p.section ? (
-                <button key={p.key} type="button" {...what} aria-label={t("strip.to_log", { name: p.label, time: long })} onClick={() => onStep(p.section!)} />
-              ) : (
-                <span key={p.key} {...what} />
-              );
-            })}
-        </div>
+        <TimeBar parts={all} allowed={allowed} onStep={onStep} />
         <ul className="time-said">
           {groups.map(({ group, ps, secs }) => (
             <li key={group}>

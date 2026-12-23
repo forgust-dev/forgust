@@ -14,7 +14,7 @@ test("push rules are saved from settings, and a bad pattern is explained", async
     await page.getByRole("button", { name: "Save push rules" }).click();
     await expect(page.locator(".alert, .error-box, [role=alert]").first()).toContainText("not a valid regular expression");
     await field.fill("^(feat|fix): ");
-    await page.getByLabel("Largest file, in MB").fill("5");
+    await page.getByLabel("Largest file (MB)").fill("5");
     await page.getByRole("button", { name: "Save push rules" }).click();
     // "Saved" beside the button, which greys until the next change
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();

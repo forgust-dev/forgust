@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { api, type S } from "../api/client";
 import { useSession } from "../session";
 import { ErrorBox, Q } from "../components/ui";

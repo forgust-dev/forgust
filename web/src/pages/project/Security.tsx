@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, keepPreviousData, useQuery, useQueryClient } from "../../api/query";
 import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, qs, refLink, type S } from "../../api/client";
 import { ago, listed, until } from "../../words";
-import { Empty, FilterTabs, ListHead, PathCode, Q, SearchField, useDebounced } from "../../components/ui";
+import { Empty, FilterTabs, ListHead, PathCode, Q, SearchField, useDebounced, useListed } from "../../components/ui";
 import { DecisionCard, useTriageDecision } from "./decisions";
 import { Select } from "../../components/controls";
+import { glideTo } from "../../shell/scroll";
 import { useAct } from "../../shell/toast";
 import { BlockFaces, BlockName, withLogos } from "./blockMark";
 import { blockTo } from "./blocks";
@@ -23,6 +24,8 @@ const KINDS = ["sast", "secret_detection", "dependency_scanning", "container_sca
 const kindName = (k: string) => say(`kind.${k as "sast"}`, { defaultValue: k });
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"] as const;
+/** Which findings the list shows (`?state=`): the open ones unless asked otherwise. */
+const STATES = ["detected", "dismissed", "resolved", "all"] as const;
 
 const REASONS = ["false_positive", "acceptable_risk", "used_in_tests", "mitigating_control", "not_applicable"] as const;
 
@@ -106,35 +109,33 @@ function FindingRow({ ctx, f, open, onToggle, struck, block }: { ctx: Ctx; f: Fi
   );
 }
 
-/** Where a finding is: file and lines (linked to the code), package, or image. */
+/** Where a finding is, as facts of its line (`.row-meta`): file and lines (linked to the code), or
+ *  its package and the file or the image that names it. */
 function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
   const { t } = useTranslation("security");
   const ref = ctx.p.default_branch ?? "main";
   if (f.report_type === "dependency_scanning" && f.package_name) {
     return (
-      <span>
-        <span className="mono">
-          {f.package_name}@{f.package_version ?? "?"}
-        </span>
-        {f.fixed_version && <span className="ok-text"> {t("row.fixed_in", { version: f.fixed_version })}</span>}
-        {/* the dot ends a line rather than starts one */}
-        {f.file && (
-          <span className="faint">
-            {"\u00a0· "}
-            {f.file}
+      <>
+        <span>
+          <span className="mono">
+            {f.package_name}@{f.package_version ?? "?"}
           </span>
-        )}
-      </span>
+          {f.fixed_version && <span className="ok-text"> {t("row.fixed_in", { version: f.fixed_version })}</span>}
+        </span>
+        {f.file && <span className="faint">{f.file}</span>}
+      </>
     );
   }
   if (f.report_type === "container_scanning") {
     return (
-      <span className="mono">
-        {f.image}
-        {"\u00a0· "}
-        {f.package_name}@{f.package_version}
-        {f.fixed_version && <span className="ok-text"> → {f.fixed_version}</span>}
-      </span>
+      <>
+        <span className="mono">{f.image}</span>
+        <span className="mono">
+          {f.package_name}@{f.package_version}
+          {f.fixed_version && <span className="ok-text"> → {f.fixed_version}</span>}
+        </span>
+      </>
     );
   }
   if (!f.file) return null;
@@ -149,12 +150,21 @@ function Where({ ctx, f }: { ctx: Ctx; f: Finding }) {
 
 export function SecurityPage({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["security", "nav"]);
-  const [state, setState] = useState<"detected" | "dismissed" | "resolved" | "all">("detected");
-  const [severity, setSeverity] = useState("");
-  const [kind, setKind] = useState("");
+  // all it is filtered by but the search is in the address: a reload, Back or a link keeps it
+  const [params, setParams] = useSearchParams();
+  const state = STATES.find((s) => s === params.get("state")) ?? "detected";
+  const severity = SEVERITIES.find((s) => s === params.get("severity")) ?? "";
+  const kind = KINDS.find((k) => k === params.get("kind")) ?? "";
+  const set = (what: "state" | "severity" | "kind", v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(what, v);
+    else next.delete(what);
+    // the finding the page opened on is another list's
+    next.delete("finding");
+    setParams(next, { replace: true });
+  };
   const [search, setSearch] = useState("");
   // a finding asked for by the address (the Overview's "Look at the first"): open, and gone to
-  const [params] = useSearchParams();
   const asked = Number(params.get("finding")) || null;
   const [open, setOpen] = useState<number | null>(asked);
   // a finding picked in the card: shown open in the list, once it is there
@@ -166,18 +176,18 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
     // a filter keeps the list on screen until its own arrives: no spinner flashing in between
     placeholderData: keepPreviousData,
   });
+  const found = useListed(q, { state, filtered: !!(severity || kind || term) });
+  const all = found.state === "detected" && !found.filtered;
   const blockOf = useMemo(() => new Map(q.data?.blocks.flatMap((b) => b.findings.map((id) => [id, b.block]))), [q.data]);
   useEffect(() => {
     if (focus == null) return;
     const el = document.getElementById(`finding-${focus}`);
     if (!el) return;
-    el.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    glideTo(el);
     setFocus(null);
   }, [focus, q.data]);
   const openFinding = (f: Finding) => {
-    setState("detected");
-    setSeverity("");
-    setKind("");
+    setParams({}, { replace: true });
     setSearch("");
     setOpen(f.id);
     setFocus(f.id);
@@ -197,11 +207,11 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
       <Q q={q}>
         {(s) =>
           // never scanned: nothing to count or filter, only how findings come
-          s.last_scan_pipeline_iid == null && s.findings.length === 0 && state === "detected" && !severity && !kind && !term ? (
+          s.last_scan_pipeline_iid == null && s.findings.length === 0 && all ? (
             <NoScanYet ctx={ctx} />
           ) : (
             <>
-              <Triage ctx={ctx} counts={s.counts} open={state === "detected" && !severity && !kind && !term ? s.findings : undefined} onOpen={openFinding} />
+              <Triage ctx={ctx} counts={s.counts} open={all ? s.findings : undefined} onOpen={openFinding} />
               <div className="sev-summary" role="group" aria-label={t("page.by_severity")}>
                 {SEVERITIES.filter((sv) => sv !== "unknown" || s.counts.unknown > 0).map((sv) => (
                   <button
@@ -209,17 +219,17 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
                     type="button"
                     className={`sev-count${severity === sv ? " active" : ""}`}
                     aria-pressed={severity === sv}
-                    onClick={() => setSeverity(severity === sv ? "" : sv)}
+                    onClick={() => set("severity", severity === sv ? "" : sv)}
                   >
                     <SeverityBadge severity={sv} /> <strong>{s.counts[sv]}</strong>
                   </button>
                 ))}
               </div>
-              <div className="row wrap" style={{ gap: 8 }}>
+              <div className="list-toolbar">
                 <FilterTabs
                   label={t("page.state")}
                   value={state}
-                  onChange={setState}
+                  onChange={(v) => set("state", v === "detected" ? "" : v)}
                   options={[
                     // open: every severity's, as the other tabs count theirs
                     { value: "detected", label: t("page.open"), count: s.counts.critical + s.counts.high + s.counts.medium + s.counts.low + s.counts.info + s.counts.unknown },
@@ -228,22 +238,22 @@ export function SecurityPage({ ctx }: { ctx: Ctx }) {
                     { value: "all", label: t("page.all") },
                   ]}
                 />
-              </div>
-              <div className="row wrap" style={{ gap: 8 }}>
-                <Select
-                  label={t("page.kind")}
-                  style={{ width: 170 }}
-                  value={kind}
-                  onChange={setKind}
-                  options={[{ value: "", label: t("page.every_kind") }, ...KINDS.map((value) => ({ value, label: kindName(value) }))]}
-                />
-                <SearchField value={search} onChange={setSearch} placeholder={t("page.filter")} />
+                <div className="toolbar-end">
+                  <Select
+                    label={t("page.kind")}
+                    style={{ width: 170 }}
+                    value={kind}
+                    onChange={(v) => set("kind", v)}
+                    options={[{ value: "", label: t("page.every_kind") }, ...KINDS.map((value) => ({ value, label: kindName(value) }))]}
+                  />
+                  <SearchField value={search} onChange={setSearch} placeholder={t("page.filter")} />
+                </div>
               </div>
               {s.findings.length === 0 ? (
                 <Empty>
-                  {state === "detected" ? (
+                  {found.state === "detected" ? (
                     <>
-                      <ShieldCheck size={16} className="ic-ok" /> {t(severity || kind || term ? "page.none_match" : "page.none_open")}
+                      <ShieldCheck size={16} className="ic-ok" /> {t(found.filtered ? "page.none_match" : "page.none_open")}
                     </>
                   ) : (
                     t("page.nothing")
@@ -374,15 +384,18 @@ export function FindingDetail({ ctx, id }: { ctx: Ctx; id: number }) {
   );
 }
 
+/** What a merge request's scanners found, asked with it (MergeRequestPage), for its developers. */
+export const mrSecurity = (ctx: Ctx, iid: number) =>
+  queryOptions({
+    queryKey: ["mr-security", ctx.p.id, iid],
+    queryFn: () => api.get<S["MrSecurity"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/security`),
+    enabled: ctx.p.can_push || ctx.p.can_admin || ["developer", "maintainer", "owner"].includes(ctx.p.access_level),
+  });
+
 /** A merge request's findings against the default branch: new and fixed ones. */
 export function MrSecurity({ ctx, iid }: { ctx: Ctx; iid: number }) {
   const { t } = useTranslation(["security", "nav"]);
-  const developer = ctx.p.can_push || ctx.p.can_admin || ["developer", "maintainer", "owner"].includes(ctx.p.access_level);
-  const q = useQuery({
-    queryKey: ["mr-security", ctx.p.id, iid],
-    queryFn: () => api.get<S["MrSecurity"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/security`),
-    enabled: developer,
-  });
+  const q = useQuery(mrSecurity(ctx, iid));
   const [open, setOpen] = useState<number | null>(null);
   const s = q.data;
   if (!s?.head_pipeline_iid) return null;

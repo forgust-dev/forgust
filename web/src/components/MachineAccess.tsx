@@ -2,9 +2,9 @@
 // deploy keys and access tokens. The form asks what the machine does; the credential follows.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { Trans, useTranslation } from "react-i18next";
-import { Ban, Clock, Hourglass } from "lucide-react";
+import { Ban, Bot, Braces, Clock, Code2, Container, Hourglass, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { api, LEVELS, type S } from "../api/client";
 import { ago, day, moment, slug, until } from "../words";
 import { PURPOSES, type Purpose } from "../machineAccessLink";
@@ -53,6 +53,23 @@ type Row = {
   revoked: boolean;
 };
 type Does = "pull_code" | "push_code" | "pull_images" | "push_images" | "read_api" | "api" | "mcp";
+
+/** What each is about: the code, the images and the assistants by the menu's icons (Code, Container
+ *  registry, AI assistants), then the API and the rest. */
+const ABOUT: Record<Does | "other", LucideIcon> = {
+  pull_code: Code2,
+  push_code: Code2,
+  pull_images: Container,
+  push_images: Container,
+  read_api: Braces,
+  api: Braces,
+  mcp: Bot,
+  other: SlidersHorizontal,
+};
+const About = ({ what, size }: { what: Does | "other"; size: number }) => {
+  const Icon = ABOUT[what];
+  return <Icon size={size} aria-hidden />;
+};
 
 /** What a token's scopes let it do, as the server reads them (`project_role` in auth/authz.rs,
  *  `actions_for` in registry.rs): an access token's code scopes open the images too. */
@@ -216,8 +233,8 @@ function AccessRow({ r, className, children }: { r: Row; className: string; chil
   const idle = r.live && !soon && known && now - Date.parse(r.used ?? r.created) > LONG;
   const overlap = overlapOf(r);
   return (
-    <div className={`item wrap${className}`}>
-      <div className="grow" style={{ minWidth: 0 }}>
+    <div className={`item wrap access-row${className}`}>
+      <div className="grow">
         <div className="row wrap" style={{ gap: 8 }}>
           <strong style={{ overflowWrap: "anywhere" }}>{r.name}</strong>
           <Badge>{t(`machine_access.kind.${r.kind}`)}</Badge>
@@ -240,7 +257,10 @@ function AccessRow({ r, className, children }: { r: Row; className: string; chil
         </div>
         <div className="row-meta">
           {r.does.map((d) => (
-            <span key={d}>{t(`machine_access.does.${d}`)}</span>
+            <span key={d} className="access-does">
+              <About what={d} size={13} />
+              {t(`machine_access.does.${d}`)}
+            </span>
           ))}
           <span title={r.used ? moment(r.used) : undefined}>{r.used ? t("machine_access.used", { when: ago(r.used) }) : t(known ? "machine_access.never_used" : "machine_access.use_unknown")}</span>
           {r.live && <span title={r.expires ? moment(r.expires) : undefined}>{r.expires ? t("machine_access.expires", { when: until(r.expires) }) : t("machine_access.no_expiry")}</span>}
@@ -345,7 +365,8 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
           label={t("machine_access.purpose")}
           value={purpose}
           onChange={choose}
-          options={purposes.map((p) => ({ value: p, label: t(`machine_access.purposes.${p}.name`), hint: t(`machine_access.purposes.${p}.hint`) }))}
+          pairs
+          options={purposes.map((p) => ({ value: p, icon: <About what={p} size={16} />, label: t(`machine_access.purposes.${p}.name`), hint: t(`machine_access.purposes.${p}.hint`) }))}
         />
       </FieldGroup>
       <Field label={t("general.name")} hint={t("machine_access.name_hint")}>
@@ -373,6 +394,7 @@ function GiveForm({ place, purposes, first, onMade, onCancel }: { place: Place; 
         <>
           <Field label={t("keys.key")} hint={<Trans t={t} i18nKey="machine_access.keygen" components={{ code: <code /> }} />}>
             <textarea
+              className="mono"
               placeholder="ssh-ed25519 AAAA…" // not words: an example
               value={publicKey}
               {...AS_TYPED}

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "../../../api/query";
 import { GitBranch, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
 import { api, qs, refLink, type S } from "../../../api/client";
 import { ago, listed, moment, until } from "../../../words";
@@ -245,7 +245,7 @@ function ScheduleRow({
             <GitBranch size={11} /> {s.ref}
           </Link>
         </p>
-        <p className="sched-meta">
+        <div className="row-meta">
           {s.active ? (
             s.next_run_at ? (
               <span title={moment(s.next_run_at)}>{t("schedules.next", { when: until(s.next_run_at) })}</span>
@@ -255,20 +255,15 @@ function ScheduleRow({
           ) : (
             <span>{t("schedules.paused_hint")}</span>
           )}
-          <span aria-hidden>·</span>
           <span>{s.owner_username != null ? t("schedules.runs_as", { name: s.owner_username }) : t("schedules.runs_as_nobody")}</span>
           {s.workflow_file && (
-            <>
-              <span aria-hidden>·</span>
-              <span>
-                <Trans t={t} i18nKey="schedules.from" components={{ a: <Link to={refLink(ctx.web, "blob", s.ref, s.workflow_file)}>{s.workflow_file}</Link> }} />
-              </span>
-            </>
+            <span>
+              <Trans t={t} i18nKey="schedules.from" components={{ a: <Link to={refLink(ctx.web, "blob", s.ref, s.workflow_file)}>{s.workflow_file}</Link> }} />
+            </span>
           )}
           {runs.length > 0 && (
-            <>
-              <span aria-hidden>·</span>
-              <span>{t("schedules.last_runs")}</span>
+            <span>
+              {t("schedules.last_runs")}{" "}
               <span className="sched-dots">
                 {runs.map((p) => (
                   <Link key={p.id} to={`${ctx.web}/-/pipelines/${p.iid}`} className={`st-${p.status}`} title={`#${p.iid} ${statusWord(p.status).toLowerCase()} · ${ago(p.created_at)}`}>
@@ -276,9 +271,9 @@ function ScheduleRow({
                   </Link>
                 ))}
               </span>
-            </>
+            </span>
           )}
-        </p>
+        </div>
       </div>
       <div className="sched-actions">
         <button className="btn small" onClick={onPlay}>
@@ -311,7 +306,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   const { user } = useSession();
   const base = `/projects/${ctx.p.id}/pipeline_schedules`;
   const q = useQuery({ queryKey: ["schedules", ctx.p.id], queryFn: () => api.get<S["ScheduleDto"][]>(base) });
-  const branches = useBranches(ctx);
+  const branches = useBranches(ctx, { later: true });
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState<unknown>(null);
   const fresh = useJustAdded();

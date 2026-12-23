@@ -2,11 +2,11 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import i18next, { type TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "../api/query";
 import { CircleAlert, Pencil } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, inLocale, moment } from "../words";
-import { Badge, Commands, CopyField, FieldGroup, Q, Section } from "../components/ui";
+import { Badge, Commands, CopyField, FieldGroup, MoreFailed, Q, Section } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { EmptyRow } from "../components/settings";
 import { useAct } from "../shell/toast";
@@ -107,7 +107,8 @@ export function Assistants() {
     <div className="settings-page">
       {list.data && !list.data.enabled && (
         <div className="banner">
-          <CircleAlert size={16} aria-hidden /> {t("assistants.off")}
+          <CircleAlert size={16} aria-hidden />
+          <span className="grow">{t("assistants.off")}</span>
         </div>
       )}
       <Connect />
@@ -334,6 +335,7 @@ export function AssistantActivity() {
                       <CallLines calls={list} when={(c) => timeOf(c.at)} />
                     </div>
                   ))}
+                  <MoreFailed q={pages} />
                   {pages.hasNextPage && (
                     <div>
                       <button type="button" className="btn small" disabled={pages.isFetchingNextPage} onClick={() => pages.fetchNextPage()}>

@@ -1,4 +1,4 @@
-import { test, expect, ADMIN, P, at } from "./fixtures";
+import { test, expect, ADMIN, P, at, isMobile } from "./fixtures";
 
 test("open an issue, label it, comment and close it", async ({ page }) => {
   const name = `bug-${Date.now() % 100000}`;
@@ -55,6 +55,11 @@ test("milestones: create, plan an issue with a due date, follow progress, close"
   await aside.getByRole("combobox", { name: "Milestone" }).click();
   await page.getByRole("option", { name: title }).click();
   await expect(page.locator(".tl-body", { hasText: "changed milestone" })).toBeVisible();
+  // what it says is first, its details beside it, or on a phone right under it
+  const says = (await page.getByRole("region", { name: "Description" }).boundingBox())!;
+  const facts = (await aside.boundingBox())!;
+  if (isMobile(page)) expect(facts.y).toBeGreaterThan(says.y + says.height);
+  else expect(facts.x).toBeGreaterThan(says.x + says.width);
   await aside.getByLabel("Due date").fill("2031-06-01");
   await expect(page.locator(".tl-body", { hasText: "changed due date to June 1, 2031" })).toBeVisible();
 

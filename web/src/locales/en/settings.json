@@ -52,7 +52,9 @@
     "status": {
       "pending": "Pending"
     },
-    "attempts": "{{attempts}} attempt(s) · {{ms}} ms · {{when}}"
+    "attempts_one": "{{count}} attempt · {{ms}} ms · {{when}}",
+    "attempts_many": "{{count}} attempts · {{ms}} ms · {{when}}",
+    "attempts_other": "{{count}} attempts · {{ms}} ms · {{when}}"
   },
   "protect": {
     "levels": {
@@ -126,7 +128,7 @@
     "description": "Checks every push (and every commit made in the browser) must pass.",
     "secrets": "Refuse files that look like secrets (private keys, credentials)",
     "signed": "Accept only verified signed commits",
-    "max_size": "Largest file, in MB",
+    "max_size": "Largest file (MB)",
     "max_size_hint": "0: no limit (Git LFS files do not count)",
     "advanced": "Advanced rules: patterns for commit messages, author emails and branch names",
     "message": "Commit messages must match",

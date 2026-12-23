@@ -275,7 +275,8 @@ async fn spa(state: AppState, req: Request) -> Response {
     let dir = &state.cfg.server.static_dir;
     let index = dir.join("index.html");
     if req.uri().path().starts_with("/assets/") {
-        let mut resp = match ServeDir::new(dir).oneshot(req).await {
+        // compressed at build, beside each file (web/scripts/compress.mjs): sent so to who reads it
+        let mut resp = match ServeDir::new(dir).precompressed_br().precompressed_gzip().oneshot(req).await {
             Ok(r) => r.into_response(),
             Err(_) => StatusCode::NOT_FOUND.into_response(),
         };

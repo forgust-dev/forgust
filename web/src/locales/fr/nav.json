@@ -156,6 +156,11 @@
     "tip": "Forgust {{version}} est disponible",
     "notes": "Voir les notes de version"
   },
+  "missed": {
+    "title": "Cette page n’a pas pu être actualisée",
+    "text": "Ce que vous venez de faire n’y figure peut-être pas encore. Forgust réessaie tout seul.",
+    "again": "Réessayer"
+  },
   "inbox": {
     "title": "Notifications",
     "unread_count_one": "Notifications : {{count}} non lue",

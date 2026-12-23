@@ -59,6 +59,10 @@ test("security findings: the tab, dismissing, and a merge request", async ({ pag
     await page.getByRole("button", { name: /^Dismissed/ }).click();
     await expect(page.locator(".finding-row")).toHaveCount(1);
     await expect(page.locator(".finding-row")).toContainText("dismissed by");
+    // what the list is filtered by is in the address: a reload keeps it
+    await expect(page).toHaveURL(/\/-\/security\?state=dismissed$/);
+    await page.reload();
+    await expect(page.locator(".finding-row")).toContainText("dismissed by");
 
     // a merge request whose pipeline fixes the SQL injection and adds CodeQL's
     const branch = "fix";

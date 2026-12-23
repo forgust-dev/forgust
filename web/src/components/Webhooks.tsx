@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { api, type S } from "../api/client";
 import { ago, listed } from "../words";
 import { AS_TYPED, ErrorBox, Field, levelName, NewSecret, Q, StateBadge } from "./ui";
@@ -228,7 +228,7 @@ function Deliveries({ base, id, signed }: { base: string; id: number; signed: bo
                     <td>{d.response_code ?? "—"}</td>
                     <td className="muted">{d.error ?? ""}</td>
                     <td className="faint">
-                      {t("webhooks.attempts", { attempts: d.attempts, ms: d.duration_ms ?? 0, when: ago(d.created_at) })}
+                      {t("webhooks.attempts", { count: d.attempts, ms: d.duration_ms ?? 0, when: ago(d.created_at) })}
                     </td>
                   </tr>
                 ))}
@@ -311,16 +311,15 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
           ) : (
             <div className="list">
               {rules.map((r) => (
-                // on a phone, what it asks goes under its name rather than over it
-                <div className={"item wrap" + fresh.fresh(r.name)} key={r.id}>
-                  <strong className="grow">{r.name}</strong>
-                  <span className="small muted">
-                    {t("approvals.needs", { count: r.approvals_required, role: levelName(names[r.min_access_level] ?? "maintainer") })}
-                  </span>
+                <div className={"item" + fresh.fresh(r.name)} key={r.id}>
+                  <div className="grow">
+                    <strong>{r.name}</strong>
+                    <div className="small muted">
+                      {t("approvals.needs", { count: r.approvals_required, role: levelName(names[r.min_access_level] ?? "maintainer") })}
+                    </div>
+                  </div>
                   <button
                     className="icon-btn"
-                    // ends the row on a phone too, where it wraps under the name
-                    style={{ marginLeft: "auto" }}
                     title={t("common:actions.delete")}
                     aria-label={t("approvals.delete_name", { name: r.name })}
                     onClick={async () => {

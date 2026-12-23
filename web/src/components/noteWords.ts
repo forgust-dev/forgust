@@ -64,7 +64,8 @@ const FORMS: [RegExp, (m: RegExpExecArray) => string | undefined][] = [
   // "June 1, 2031"
   [/^changed due date to (\w+ \d+, \d+)$/, (m) => t("note.due", { to: inLocale(new Date(m[1]), { day: "numeric", month: "long", year: "numeric" }) })],
   [/^removed due date$/, () => t("note.no_due")],
-  [/^mentioned in (\S+)$/, (m) => t("note.mentioned", { ref: m[1] })],
+  [/^mentioned in merge request (!\d+)$/, (m) => t("note.mentioned_mr", { ref: m[1] })],
+  [/^mentioned in issue (#\d+)$/, (m) => t("note.mentioned_issue", { ref: m[1] })],
   [/^approved$/, () => t("note.approved")],
   [/^revoked approval$/, () => t("note.unapproved")],
   [/^requested changes$/, () => t("note.requested_changes")],

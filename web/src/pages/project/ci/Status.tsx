@@ -50,22 +50,21 @@ export function StatusIcon({ status, size = 16, allowFailure }: { status: string
   );
 }
 
-export function StatusBadge({ status, to, allowFailure }: { status: string; to?: string; allowFailure?: boolean }) {
+export function StatusBadge({ status, to }: { status: string; to?: string }) {
   useTranslation();
-  const label = statusWord(status, allowFailure);
-  const cls = `status-badge st-${status === "failed" && allowFailure ? "warn" : status}`;
+  const label = statusWord(status);
   const inner = (
     <>
-      <StatusIcon status={status} size={13} allowFailure={allowFailure} />
+      <StatusIcon status={status} size={13} />
       {label[0].toUpperCase() + label.slice(1)}
     </>
   );
   return to ? (
-    <Link to={to} className={cls}>
+    <Link to={to} className={`status-badge st-${status}`}>
       {inner}
     </Link>
   ) : (
-    <span className={cls}>{inner}</span>
+    <span className={`status-badge st-${status}`}>{inner}</span>
   );
 }
 

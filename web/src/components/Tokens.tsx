@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { api } from "../api/client";
 
 const SCOPES = ["api", "read_api", "read_repository", "write_repository", "mcp"];
@@ -27,7 +27,7 @@ export function useCrudList<T, N = unknown>(queryKey: unknown[], url: string, on
 
 export function ScopePicker({ scopes, onChange, options = SCOPES }: { scopes: string[]; onChange: (s: string[]) => void; options?: string[] }) {
   return (
-    <div className="row wrap" style={{ gap: 16 }}>
+    <div className="scopes">
       {options.map((s) => (
         <label key={s} className="check">
           <input type="checkbox" checked={scopes.includes(s)} onChange={(e) => onChange(e.target.checked ? [...scopes, s] : scopes.filter((x) => x !== s))} />

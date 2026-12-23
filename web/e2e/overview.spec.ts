@@ -83,7 +83,8 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
     await expect(g.getByRole("heading", { name: "Your role does not show this page" })).toBeVisible();
     await expect(g.getByText("You are a Guest of")).toContainText("this page is for Reporters and above");
     await expect(g.getByText("can give you the Reporter role")).toBeVisible();
-    await expect(g.getByRole("link", { name: "Back to Home" })).toHaveAttribute("href", "/");
+    await expect(g.locator(".lost-ways").getByRole("link")).toHaveText([/^Back to /, "Home"]);
+    await expect(g.locator(".lost-ways").getByRole("link").first()).toHaveAttribute("href", web);
     await g.goto(web);
     // a reporter reads what the project is, and has nothing to do here either
     await api("delete", `/projects/${project.id}/members/${user.id}`);

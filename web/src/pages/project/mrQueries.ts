@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "../../api/query";
 import { api, qs, type S } from "../../api/client";
 import { useWaiting } from "../../components/ui";
 import { useProjectEvents } from "../../shell/live";

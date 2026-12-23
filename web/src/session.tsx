@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, setCsrf, type S } from "./api/client";
+import { prefetchSignIn } from "./prefetch";
 
 type Session = {
   user: S["UserDto"] | null;
@@ -60,7 +61,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setImpersonator(s?.impersonator ?? null);
     setEmailEnabled(s?.email_enabled ?? true);
     setSecretStorage(s?.secret_storage ?? NO_SECRET_STORAGE);
-    qc.clear();
+    // what one person read is not the next one's; what the sign-in pages ask is everyone's
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "setup" && q.queryKey[0] !== "providers" });
+    qc.getMutationCache().clear();
   };
 
   useEffect(() => {
@@ -88,7 +91,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
-    await api.post("/auth/logout").catch(() => {});
+    await Promise.all([api.post("/auth/logout").catch(() => {}), prefetchSignIn(qc)]);
     setSession(null);
   };
 
