@@ -75,16 +75,22 @@ pub async fn open(state: &AppState, owner: Owner, sealed: &str) -> anyhow::Resul
 /// Seal a setting's secret; a reference is read once first, so a wrong one is
 /// refused where it is entered.
 pub async fn seal(state: &AppState, owner: Owner, value: &str) -> ApiResult<String> {
+    seal_if(state, owner, value, |_| Ok(())).await
+}
+
+/// [`seal`], if the secret itself (what a reference leads to) is `valid`.
+pub async fn seal_if(state: &AppState, owner: Owner, value: &str, valid: impl FnOnce(&str) -> ApiResult<()>) -> ApiResult<String> {
     let value = if value.trim_start().starts_with(REFERENCE) { value.trim() } else { value };
-    check(state, owner, value).await?;
+    valid(&check(state, owner, value).await?)?;
     state.secrets.encrypt(value.as_bytes()).map_err(ApiError::Internal)
 }
 
-pub async fn check(state: &AppState, owner: Owner, value: &str) -> ApiResult<()> {
-    if let Some(r) = value.strip_prefix(REFERENCE) {
-        read(state, owner, r).await.map_err(|e| ApiError::bad(format!("{e:#}")))?;
+/// The secret `value` is or refers to; a reference that can't be read is refused.
+pub async fn check(state: &AppState, owner: Owner, value: &str) -> ApiResult<String> {
+    match value.strip_prefix(REFERENCE) {
+        Some(r) => read(state, owner, r).await.map_err(|e| ApiError::bad(format!("{e:#}"))),
+        None => Ok(value.to_string()),
     }
-    Ok(())
 }
 
 #[cfg(test)]

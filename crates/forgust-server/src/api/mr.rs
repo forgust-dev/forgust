@@ -825,9 +825,9 @@ pub async fn create_hook(
     }
     let sealed = match req.secret.as_deref().filter(|s| !s.is_empty()) {
         Some(s) => {
-            crate::services::webhooks::validate_secret(s)?;
             let owner = pid.map_or(Owner::Group, Owner::Project);
-            Some(stored_secrets::seal(&state, owner, s).await?)
+            let valid = |secret: &str| crate::services::webhooks::standard_key(secret).map(drop);
+            Some(stored_secrets::seal_if(&state, owner, s, valid).await?)
         }
         None => None,
     };

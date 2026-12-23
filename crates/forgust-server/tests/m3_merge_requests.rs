@@ -509,7 +509,7 @@ async fn chat_webhooks_post_one_message(pool: sqlx::PgPool) {
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn webhooks_signed_the_standard_way(pool: sqlx::PgPool) {
     use axum::http::{HeaderMap, StatusCode};
-    use forgust_server::services::webhooks::{deliver, sign, sign_standard};
+    use forgust_server::services::webhooks::{deliver, sign, sign_standard, standard_key};
     let srv = TestServer::start_with(pool, |c| c.features.webhooks_allow_local = true).await;
     let owner = srv.user("olivia", false).await;
     let (_org, _sub, proj) = org_project(&owner).await;
@@ -526,6 +526,7 @@ async fn webhooks_signed_the_standard_way(pool: sqlx::PgPool) {
     let hooks = format!("/api/v1/projects/{proj}/hooks");
     let hook = |secret: &str| json!({ "url": url, "events": ["push"], "secret": secret });
     let standard = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+    let key = standard_key(standard).unwrap().unwrap();
     assert_eq!(owner.post(&hooks, hook("whsec_short")).await.0, 400);
     owner.ok_post(&hooks, hook(standard)).await;
     let list = owner.ok_post(&hooks, hook("hunter2")).await;
@@ -543,7 +544,7 @@ async fn webhooks_signed_the_standard_way(pool: sqlx::PgPool) {
         let (h, body) = got.recv().await.unwrap();
         let (msg, at) = (text(&h, "webhook-id"), text(&h, "webhook-timestamp").parse::<i64>().unwrap());
         assert!((chrono::Utc::now().timestamp() - at).abs() < 60, "{at}");
-        assert_eq!(Some(text(&h, "webhook-signature")), sign_standard(standard, &msg, at, &body));
+        assert_eq!(text(&h, "webhook-signature"), sign_standard(&key, &msg, at, &body));
         assert_eq!(text(&h, "x-forgust-signature"), sign(standard, &body));
         ids.push(msg);
     }
@@ -553,6 +554,16 @@ async fn webhooks_signed_the_standard_way(pool: sqlx::PgPool) {
     let (h, body) = got.recv().await.unwrap();
     assert_eq!(text(&h, "x-forgust-signature"), sign("hunter2", &body));
     assert!(["webhook-id", "webhook-timestamp", "webhook-signature"].iter().all(|k| !h.contains_key(*k)), "{h:?}");
+
+    // a malformed whsec_ secret stored before they were refused: still sent, and the log says what is missing
+    let sealed = srv.state.secrets.encrypt(b"whsec_short").unwrap();
+    let hook_id = list[1]["id"].as_i64().unwrap();
+    sqlx::query("UPDATE webhooks SET secret_enc = $2 WHERE id = $1").bind(hook_id).bind(sealed).execute(db).await.unwrap();
+    deliver(&srv.state, queue(1).await).await.expect_err("refused: to be retried");
+    let (h, body) = got.recv().await.unwrap();
+    assert_eq!(text(&h, "x-forgust-signature"), sign("whsec_short", &body));
+    let log = owner.ok_get(&format!("{hooks}/{hook_id}/deliveries")).await;
+    assert!(log[0]["error"].as_str().unwrap().contains("no webhook-signature"), "{log}");
 }
 
 /// The last delivery attempt is final even when the hook has many newer deliveries.

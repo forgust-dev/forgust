@@ -972,6 +972,13 @@ async fn stored_tokens_from_secret_storage(pool: sqlx::PgPool) {
     let (status, why) = owner.post(&hooks, hook(projects[1])).await;
     assert_eq!(status, 400, "{why}");
     assert!(why.to_string().contains("403"), "{why}");
+    // a malformed Standard Webhooks secret is refused behind a reference too
+    let own = format!("projects/{}/hook", projects[0]);
+    bao.put(&own, json!({ "secret": "whsec_short" })).await;
+    let (status, why) = owner.post(&hooks, hook(projects[0])).await;
+    assert_eq!(status, 400, "{why}");
+    assert!(why.to_string().contains("whsec_") && !why.to_string().contains("whsec_short"), "{why}");
+    bao.put(&own, json!({ "secret": format!("of-{}", projects[0]) })).await;
     owner.ok_post(&hooks, hook(projects[0])).await;
     let work = srv.work_dir("app");
     must(git(&work, &["init", "-q", "-b", "main"]).await);

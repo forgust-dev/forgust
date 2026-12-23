@@ -4,7 +4,7 @@ import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { api, type S } from "../api/client";
 import { ago, listed } from "../words";
-import { AS_TYPED, CopyField, ErrorBox, Field, levelName, Q, StateBadge } from "./ui";
+import { AS_TYPED, ErrorBox, Field, levelName, NewSecret, Q, StateBadge } from "./ui";
 import { Select } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
@@ -45,8 +45,9 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["Webhook"][]>(`${base}/hooks`) });
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
-  // the secret made here, shown to be copied until another is typed
+  // the secret made here, and whether its hook was added: it is then shown, once
   const [generated, setGenerated] = useState("");
+  const [added, setAdded] = useState(false);
   const [events, setEvents] = useState<string[]>(["push", "merge_request"]);
   const [format, setFormat] = useState("generic");
   const [open, setOpen] = useState<number | null>(null);
@@ -54,17 +55,23 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   const fresh = useJustAdded();
   const [error, setError] = useState<unknown>(null);
   const close = () => {
+    // its row, seen once the window that showed its secret is gone
+    if (added) fresh.mark(url);
     setAdding(false);
     setUrl("");
     setSecret("");
     setGenerated("");
+    setAdded(false);
     setError(null);
   };
   const add = useMutation({
     mutationFn: () => api.post(`${base}/hooks`, { url, secret, events, format }),
     onSuccess: () => {
-      fresh.mark(url);
-      close();
+      if (generated && secret === generated) setAdded(true);
+      else {
+        fresh.mark(url);
+        close();
+      }
       qc.invalidateQueries({ queryKey: key });
     },
     onError: setError,
@@ -79,6 +86,8 @@ export function Webhooks({ base, title, description }: { base: string; title: st
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
+      result={added && <NewSecret token={generated} note={t("webhooks.copy_secret")} />}
+      resultTitle={t("webhooks.added")}
       form={
       <form
         className="stack"
@@ -95,12 +104,6 @@ export function Webhooks({ base, title, description }: { base: string; title: st
           </Field>
           <div className="stack">
             <SecretField label={t("webhooks.secret")} hint={t("webhooks.secret_signs", { header: SIGNATURE, prefix: "whsec_" })} whose={base.startsWith("/projects/") ? "projects" : undefined} value={secret} onChange={(e) => setSecret(e.target.value)} />
-            {generated && secret === generated && (
-              <>
-                <CopyField value={generated} />
-                <span className="small muted">{t("webhooks.copy_secret")}</span>
-              </>
-            )}
             <div>
               <button
                 type="button"
