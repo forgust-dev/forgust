@@ -81,7 +81,7 @@ export function VariablesPanel({ base }: { base: string }) {
     >
       <div className="stack">
         <p className="muted small" style={{ margin: 0 }}>
-          Values are encrypted at rest. <strong>Protected</strong> variables only reach pipelines of protected branches;{" "}
+          Values are encrypted at rest. <strong>Protected</strong> variables only reach pipelines of protected branches and tags;{" "}
           <strong>masked</strong> ones are hidden in job logs and cannot be read back here.
         </p>
         <FormDialog open={form != null} onClose={close} title={editing ? "Edit the variable" : "Add a variable"}>

@@ -90,11 +90,11 @@ impl<'a> Trigger<'a> {
     }
 }
 
-/// Whether `branch` matches a protected-branch rule of the project.
+/// Whether a protected-branch rule of the project (a protected-tag one for a tag) matches `git_ref`.
 pub async fn ref_is_protected(state: &AppState, project_id: i64, git_ref: &str, tag: bool) -> anyhow::Result<bool> {
     if tag {
-        // protected tags are not modeled yet: tags are unprotected
-        return Ok(false);
+        let rules = forgust_db::protected_branches::tags(&state.db, project_id).await?;
+        return Ok(rules.iter().any(|r| r.matches(git_ref)));
     }
     let rules = forgust_db::protected_branches::list(&state.db, project_id).await?;
     Ok(rules.iter().any(|r| r.matches(git_ref)))

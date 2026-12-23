@@ -138,7 +138,7 @@ test("a runner is added in three steps: its settings, its command, then its mach
   // a setting changed on the way: the same runner, the same command
   await window.getByRole("button", { name: "Back" }).click();
   await expect(name).toHaveValue(called);
-  await window.getByRole("checkbox", { name: "Protected branches only" }).check();
+  await window.getByRole("checkbox", { name: "Protected branches and tags only" }).check();
   await window.getByRole("button", { name: "Next" }).click();
   await expect(command).toContainText(first);
   await expect(row).toHaveCount(1);
@@ -188,7 +188,7 @@ test("a runner whose jobs run on its machine itself: a tag, and one command that
   await expect(window).toContainText("each can read the files and secrets of the others");
   await expect(window.getByRole("checkbox", { name: "Run jobs without tags too" })).toHaveCount(0);
   await page.keyboard.press("Enter");
-  const tags = window.getByLabel("Tags");
+  const tags = window.getByRole("textbox", { name: "Tags" });
   await expect(tags).toBeFocused();
   await tags.fill(tag);
   await expect(window).toContainText(`runs-on: [${tag}]`);
@@ -224,7 +224,7 @@ test("a runner whose jobs run on its machine itself: a tag, and one command that
   await row.getByRole("button", { name: /^Edit runner/ }).click();
   const edit = page.getByRole("dialog", { name: /^Edit runner/ });
   await expect(edit.getByRole("checkbox", { name: "Run jobs without tags too" })).toHaveCount(0);
-  await edit.getByRole("checkbox", { name: "Protected branches only" }).check();
+  await edit.getByRole("checkbox", { name: "Protected branches and tags only" }).check();
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(row).toContainText("protected");
   await expect(row).toContainText("without Docker");

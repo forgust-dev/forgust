@@ -2785,7 +2785,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge). */
+        /** Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge; on protected tags, who may create them). */
         post: operations["cancel_job"];
         delete?: never;
         options?: never;
@@ -2802,7 +2802,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge). */
+        /** Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge; on protected tags, who may create them). */
         post: operations["play_job"];
         delete?: never;
         options?: never;
@@ -2836,7 +2836,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge). */
+        /** Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge; on protected tags, who may create them). */
         post: operations["retry_job"];
         delete?: never;
         options?: never;
@@ -3900,7 +3900,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge). */
+        /** Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge; on protected tags, who may create them). */
         post: operations["cancel_pipeline"];
         delete?: never;
         options?: never;

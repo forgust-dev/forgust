@@ -97,7 +97,7 @@ and jobs without `needs:` start at once.
 | Event | Starts the workflow on | Filters |
 |---|---|---|
 | `push` | a push to a branch, or of a tag when it has tag filters | `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` |
-| `tag` | a pushed tag (any, without filters) | `tags`, `tags-ignore` |
+| `tag` | a pushed tag (any, without filters); the pipelines of a protected tag get the protected variables, as a protected branch's | `tags`, `tags-ignore` |
 | `merge_request` | a merge request opened, updated or reopened | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
 | `manual` | Run pipeline, in the web, and the schedules made in Pipelines > Schedules (their variables are the inputs) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
 | `api` | reserved for pipelines created through the API: nothing creates them yet | none |

@@ -77,7 +77,7 @@ commit_signing_key = ""
 # where CI jobs sign in (JWT auth) to read their `secrets:` and the variables that are
 # references, the role of those that name none, and the audience of their token. Any
 # workflow can ask for any path with it: bind the role to `project_path`, and to
-# `ref_protected` for what only protected branches may read
+# `ref_protected` for what only protected branches and tags may read
 ci_auth_mount = "jwt"
 ci_role = ""
 ci_audience = "secret-storage"

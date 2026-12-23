@@ -774,7 +774,7 @@ async fn runnable_pipeline(state: &AppState, p: &Principal, id: &str, iid: i64) 
     Ok((proj, pipeline))
 }
 
-/// Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge).
+/// Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge; on protected tags, who may create them).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/pipelines/{iid}/cancel", responses((status = 200, body = PipelineDetail)), tag = "ci")]
 pub async fn cancel_pipeline(
     State(state): State<AppState>,
@@ -1105,7 +1105,7 @@ async fn runnable_job(state: &AppState, p: &Principal, id: &str, job_id: i64) ->
     Ok(b)
 }
 
-/// Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge).
+/// Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge; on protected tags, who may create them).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/jobs/{job_id}/cancel", responses((status = 200, body = JobDto)), tag = "ci")]
 pub async fn cancel_job(
     State(state): State<AppState>,
@@ -1118,7 +1118,7 @@ pub async fn cancel_job(
     Ok(Json(JobDto::from(&b)))
 }
 
-/// Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge).
+/// Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge; on protected tags, who may create them).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/jobs/{job_id}/retry", responses((status = 200, body = JobDto)), tag = "ci")]
 pub async fn retry_job(
     State(state): State<AppState>,
@@ -1137,7 +1137,7 @@ pub async fn retry_job(
     Ok(Json(JobDto::from(&b)))
 }
 
-/// Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge).
+/// Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge; on protected tags, who may create them).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/jobs/{job_id}/play", responses((status = 200, body = JobDto)), tag = "ci")]
 pub async fn play_job(
     State(state): State<AppState>,

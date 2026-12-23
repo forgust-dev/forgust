@@ -648,6 +648,52 @@ async fn cache_scopes_and_blocked_job_tokens(pool: sqlx::PgPool) {
     }
 }
 
+/// A tag a rule protects gets the protected variables, and only who may create
+/// it runs its pipelines; the other tags stay as they were.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn protected_tags_get_protected_variables(pool: sqlx::PgPool) {
+    let f = fixture(pool).await;
+    let base = format!("/api/v1/projects/{}", f.project);
+    let dev = f.srv.user("dave", false).await;
+    f.owner.ok_post(&format!("{base}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    f.owner.ok_post(&format!("{base}/variables"), json!({ "key": "DEPLOY_KEY", "value": "only-protected", "protected": true })).await;
+    f.owner.ok_post(&format!("{base}/protected_tags"), json!({ "name": "v*", "create_access_level": "maintainer" })).await;
+    let mut runner = new_runner(&f, json!({})).await;
+    let work = f.srv.work_dir("ci");
+    let url = f.srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["checkout", "-q", "-b", "release"]).await);
+    std::fs::write(work.join(WORKFLOW), CI.replace("[push, manual]", "[tag, manual]")).unwrap();
+    must(git(&work, &["commit", "-qam", "tags"]).await);
+    for (tag, protected) in [("v1.0", true), ("nightly", false)] {
+        must(git(&work, &["tag", tag]).await);
+        must(git(&work, &["push", "-q", &url, tag]).await);
+        wait_jobs(&f.srv.state).await;
+        let list = f.owner.ok_get(&format!("{base}/pipelines?ref={tag}")).await;
+        assert_eq!(list[0]["protected"], protected, "{tag}: {list}");
+        // past the jobs left of the ref before
+        let job = loop {
+            let j = runner.next().await;
+            if git_ref(&j) == format!("refs/tags/{tag}") {
+                break j;
+            }
+            j.finish(Outcome::Success);
+        };
+        assert_eq!(job.value("DEPLOY_KEY"), protected.then_some("only-protected"), "{tag}");
+        assert_eq!(job.value("CI_COMMIT_REF_PROTECTED"), Some(if protected { "true" } else { "false" }));
+
+        job.finish(Outcome::Success);
+
+        // a Developer may not run, retry or cancel what they may not create
+        let want = if protected { 403 } else { 200 };
+        assert_eq!(dev.post(&format!("{base}/pipelines"), json!({ "ref": tag })).await.0, want, "{tag}");
+        let iid = &list[0]["iid"];
+        for what in ["cancel", "retry"] {
+            assert_eq!(dev.post(&format!("{base}/pipelines/{iid}/{what}"), json!({})).await.0, want, "{what} {tag}");
+        }
+        assert_eq!(f.owner.post(&format!("{base}/pipelines"), json!({ "ref": tag })).await.0, 200, "{tag}");
+    }
+}
+
 /// A merge request's pipeline is protected only when its source and target
 /// branches both are (a merge request from protected `main` into a branch of
 /// one's own must not run that branch's config with protected secrets).

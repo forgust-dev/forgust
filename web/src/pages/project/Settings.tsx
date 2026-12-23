@@ -1177,7 +1177,7 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
     <ListSection
       id="protected-tags"
       title="Protected tags"
-      description="Who can create matching tags. Nobody can move or delete them by pushing; Maintainers can delete them here."
+      description="Who can create matching tags and run their pipelines, which get the protected CI variables. Nobody can move or delete them by pushing; Maintainers can delete them here."
       add="Protect a tag"
       adding={adding}
       onClose={close}
