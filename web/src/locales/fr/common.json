@@ -152,7 +152,10 @@
     "no_match": "Aucun label ne correspond.",
     "none_yet": "Aucun label pour l’instant.",
     "manage": "Gérer les labels",
-    "milestone": "Jalon {{title}}"
+    "milestone": "Jalon {{title}}",
+    "more_one": "{{count}} autre label : {{names}}",
+    "more_many": "{{count}} autres labels : {{names}}",
+    "more_other": "{{count}} autres labels : {{names}}"
   },
   "template": {
     "label": "Modèle de description",

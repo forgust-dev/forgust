@@ -799,6 +799,42 @@ export function Avatar({ name, ok, title, username, src, className }: { name: st
   );
 }
 
+/** `text` with what was searched for marked (a search ignores case); from `from` to `to`, the part of it that shows. */
+export function Marked({ text, term, from = 0, to = text.length }: { text: string; term?: string; from?: number; to?: number }) {
+  if (!term) return <>{text.slice(from, to)}</>;
+  const parts = text.split(new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"));
+  let at = 0;
+  // the separator is captured: every other part is a match
+  return (
+    <>
+      {parts.map((p, i) => {
+        const shown = p.slice(Math.max(0, from - at), Math.max(0, to - at));
+        at += p.length;
+        return i % 2 && shown ? <mark key={i}>{shown}</mark> : shown;
+      })}
+    </>
+  );
+}
+
+/** Where a project or a group is (inside a `.place`): the groups it is in, quieter, then its own name;
+ *  with no room those end in "…", not it. Its parts are boxes a screen reader reads apart: what holds
+ *  it is named whole. */
+export function PlacePath({ path, term }: { path: string; term?: string }) {
+  const own = path.lastIndexOf("/") + 1;
+  return (
+    <>
+      {own > 0 && (
+        <span className="ns">
+          <Marked text={path} term={term} to={own} />
+        </span>
+      )}
+      <span className="name">
+        <Marked text={path} term={term} from={own} />
+      </span>
+    </>
+  );
+}
+
 /** A project's or group's picture, or its initial on a tile. */
 export function Tile({ name, src, group, big }: { name: string; src?: string | null; group?: boolean; big?: boolean }) {
   return (

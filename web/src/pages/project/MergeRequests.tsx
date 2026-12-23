@@ -10,7 +10,7 @@ import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker, templatesOf } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { DetailHead } from "../../components/DetailHead";
-import { EditLabelsButton, LabelList, LabelPicker, MilestoneChip, SystemText, Ticked, useLabels } from "../../components/labels";
+import { EditLabelsButton, LabelLine, LabelList, LabelPicker, MilestoneChip, SystemText, Ticked, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker, ReviewerList } from "../../components/people";
 import { Popover, Segmented, Select, Switch } from "../../components/controls";
 import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, FileText, GitBranch, GitPullRequestClosed, MessageSquare, FileWarning, PanelRightClose, PanelRightOpen, Plus, RotateCcw, XCircle } from "lucide-react";
@@ -143,7 +143,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
                     <div className="row-title wrap">
                       <MrLink ctx={ctx} m={m} />
                       <StackChip stack={m.stack} />
-                      <LabelList labels={m.labels} to={labelTo} />
+                      <LabelLine labels={m.labels} to={labelTo} />
                     </div>
                     <div className="row-meta">
                       <span>!{m.iid}</span>

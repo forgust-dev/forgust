@@ -1993,8 +1993,8 @@ ul.mcp-calls {
   display: inline-flex;
   border-radius: 50%;
 }
-/* the others, counted after the faces */
-.avatars-more {
+/* the others, counted after those shown (faces, labels) */
+.more-count {
   color: var(--text-faint);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
@@ -3393,6 +3393,19 @@ details[open] > summary:not(.markdown *)::before {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* a project's or a group's picture, its name where the other rows' stand */
+.palette-item > .tile {
+  width: 19px;
+  height: 19px;
+  margin: 0 -2px;
+  border-radius: 5px;
+  font-size: 10.5px;
+}
+.palette-place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .palette-more {
   padding: 4px 10px 2px 35px;
@@ -9860,25 +9873,31 @@ a.row-title:hover,
   color: var(--accent);
   text-decoration: none;
 }
-.project-row .ns {
-  color: var(--text-muted);
-  font-weight: 400;
-}
-/* where its address has no room, its path ends in "…", not its name: the name does not shrink
-   (by a fraction of a pixel it would end in "…" too), only a name longer than the row does */
-.project-row .row-title > a:has(> .name) {
+/* where a project or a group is: the groups it is in, quieter, then its name. With no room those
+   end in "…", not the name: it does not shrink (by a fraction of a pixel it would end in "…" too),
+   only a name longer than the row does */
+.place {
   display: inline-flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
-.project-row .row-title > a > .ns {
+.place > .ns {
   min-width: 1.2em;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--text-muted);
+  font-weight: 400;
 }
-.project-row .row-title > a > .name {
+.place > .name {
   flex-shrink: 0;
   max-width: calc(100% - 1.2em);
   overflow: hidden;
   text-overflow: ellipsis;
+  font-weight: 600;
+}
+.place > .name:only-child {
+  max-width: 100%;
 }
 .row-desc {
   margin-top: 2px;
@@ -10467,6 +10486,15 @@ a.label-chip:hover {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+/* a row's, on one line: how many more after those that fit; a single one too wide ends in "…" */
+.label-list.cut {
+  flex-wrap: nowrap;
+  align-items: center;
+  max-width: 100%;
+}
+.label-list.cut > .label-chip:first-child:nth-last-child(2) {
+  flex: 0 1 auto;
 }
 .row-title.wrap {
   flex-wrap: wrap;
@@ -13082,9 +13110,7 @@ a.chart-timeline-mark:focus-visible {
   border-top: 1px dashed var(--border);
 }
 /* what was searched for, in the code found and in the titles found; a name in the lines that use it */
-.code-hit mark,
-.search-results mark,
-.code-nav-text mark {
+mark {
   border-radius: 2px;
   background: var(--warn-soft);
   color: inherit;

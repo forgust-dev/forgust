@@ -22,7 +22,8 @@ pub struct Viewer {
     pub internal: bool,
 }
 
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+/// A project found: what its row in a list shows (its stars are counted apart, `stars::counts`).
+#[derive(Debug, Clone)]
 pub struct ProjectHit {
     pub id: i64,
     pub full_path: String,
@@ -30,6 +31,8 @@ pub struct ProjectHit {
     pub description: String,
     pub visibility: i16,
     pub last_activity_at: DateTime<Utc>,
+    pub avatar_at: Option<DateTime<Utc>>,
+    pub archived_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -48,7 +51,7 @@ pub struct ItemHit {
 pub async fn projects(e: impl PgExecutor<'_>, v: Viewer, pattern: &str, limit: i64, offset: i64) -> Result<Vec<ProjectHit>> {
     sqlx::query_as!(
         ProjectHit,
-        r#"SELECT p.id, r.path AS "full_path!", p.name, p.description, p.visibility, p.last_activity_at
+        r#"SELECT p.id, r.path AS "full_path!", p.name, p.description, p.visibility, p.last_activity_at, p.avatar_at, p.archived_at
              FROM projects p JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
             WHERE (p.name ILIKE '%' || $3 || '%' ESCAPE '\' OR r.path ILIKE '%' || $3 || '%' ESCAPE '\')
               AND ($2 OR p.visibility = 20 OR (p.visibility = 10 AND $6)

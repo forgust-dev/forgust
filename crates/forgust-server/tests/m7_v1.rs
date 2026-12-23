@@ -771,7 +771,21 @@ async fn instance_search_sees_only_what_it_may(pool: sqlx::PgPool) {
         assert!(!s.to_string().contains("Secret"));
         assert_eq!(s["counts"]["projects"], 0);
     }
-    assert_eq!(stranger.ok_get("/api/v1/search?q=site&scope=projects").await["projects"][0]["full_path"], "open/site");
+    // a project comes with what its row shows in any list: its picture, its stars, whether it is archived
+    let path = format!("/api/v1/projects/{}", open["id"]);
+    let site = async || stranger.ok_get("/api/v1/search?q=site&scope=projects").await["projects"][0].clone();
+    let found = site().await;
+    assert_eq!((&found["full_path"], &found["visibility"]), (&json!("open/site"), &json!(20)), "{found}");
+    assert_eq!((&found["avatar_url"], &found["star_count"], &found["archived"]), (&json!(null), &json!(0), &json!(false)), "{found}");
+    stranger.ok_put(&format!("{path}/star"), json!({})).await;
+    sqlx::query("UPDATE projects SET avatar_at = now(), archived_at = now() WHERE id = $1")
+        .bind(open["id"].as_i64())
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let found = site().await;
+    assert!(found["avatar_url"].as_str().unwrap().starts_with(&format!("{path}/avatar?v=")), "{found}");
+    assert_eq!((&found["star_count"], &found["archived"]), (&json!(1), &json!(true)), "{found}");
     // LIKE characters match themselves
     assert_eq!(stranger.ok_get("/api/v1/search?q=100%25").await["counts"]["issues"], 1);
     assert_eq!(stranger.ok_get("/api/v1/search?q=e_g").await["counts"]["issues"], 1);

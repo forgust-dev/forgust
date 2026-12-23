@@ -6,10 +6,11 @@ import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../comp
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { DetailHead } from "../components/DetailHead";
-import { LabelChip } from "../components/labels";
+import { LabelChip, LabelLine } from "../components/labels";
 import { RowActions, Segmented, Select, Suggest } from "../components/controls";
 import { DecideCard, Ring } from "../components/decide";
 import { Visibility, VisibilityBadge } from "../components/visibility";
+import { ProjectRow } from "./Dashboard";
 import { Lasted, StatusBadge, StatusIcon } from "./project/ci/Status";
 import { TimeStrip, type Part } from "./project/ci/TimeStrip";
 import { JobsClock } from "./project/ci/Timeline";
@@ -27,6 +28,27 @@ import { PushedLine } from "./project/MrStack";
 import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
 import { ApiError, bytes, type S } from "../api/client";
+
+const LABELS: S["Label"][] = (
+  [
+    ["bug", "#d1242f"],
+    ["feature", "#1a7f37"],
+    ["documentation", "#0969da"],
+    ["priority::high", "#cf4a10"],
+    ["Category: application security testing", "#6b7280"],
+    ["backend", "#6b7280"],
+    ["group::composition analysis", "#6b7280"],
+    ["good first issue", "#8250df"],
+    ["needs a design", "#bf3989"],
+    ["workflow::ready for development", "#6b7280"],
+  ] as const
+).map(([name, color], id) => ({ id, name, color, description: "" }));
+
+/** Two projects of a list, as any answer that lists projects has them. */
+const PROJECTS = [
+  { id: 1, name: "Shop", full_path: "acme/platform/shop", description: "Cart, pricing, checkout.", visibility: "internal", star_count: 12, archived: false, last_activity_at: "2026-12-20T10:00:00Z" },
+  { id: 2, name: "Handbook", full_path: "acme/handbook", description: "", visibility: "public", star_count: 0, archived: true, last_activity_at: "2026-11-02T10:00:00Z" },
+];
 
 /** The Install card's commands: one verified by the project's own address, one by the address
  *  it was imported from, one its Maintainers vouch for that the registry does not verify. */
@@ -272,12 +294,36 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Labels" description="What a team chose to sort things by: the one family in free colors, theirs.">
-        <div className="ui-kit-row">
-          <LabelChip label={{ name: "bug", color: "#d1242f", description: "" }} />
-          <LabelChip label={{ name: "feature", color: "#1a7f37", description: "" }} />
-          <LabelChip label={{ name: "documentation", color: "#0969da", description: "" }} />
-          <LabelChip label={{ name: "priority::high", color: "#cf4a10", description: "" }} />
+      <Section title="Labels" description="What a team chose to sort things by: the one family in free colors, theirs. A list's row has them on one line: those that fit, then how many more.">
+        <div className="ui-kit-rows">
+          <div className="ui-kit-row">
+            {LABELS.slice(0, 4).map((l) => (
+              <LabelChip key={l.id} label={l} />
+            ))}
+          </div>
+          <div className="list rows">
+            <div className="item">
+              <StateMark look={issueLook("opened")} className="row-icon" />
+              <div className="grow">
+                <div className="row-title wrap">
+                  <a href="#ui">Total is off by one cent</a>
+                  <LabelLine labels={LABELS} />
+                </div>
+                <div className="row-meta">
+                  <span>#2</span>
+                  <span>opened 2 days ago by dave</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Projects" description="A project, the same in every list (ProjectRow): its picture or its initial, its address with its groups quieter than its name, who can see it, then when it last moved. A search marks what it found.">
+        <div className="list rows">
+          {PROJECTS.map((p) => (
+            <ProjectRow key={p.id} p={p} term={p.id === 2 ? "book" : undefined} />
+          ))}
         </div>
       </Section>
 

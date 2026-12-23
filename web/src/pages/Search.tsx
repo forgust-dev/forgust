@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "../api/query";
-import { FolderGit2 } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago } from "../words";
-import { Empty, FilterTabs, ListHead, Q, SearchField, Pager, Spinner, useDebounced } from "../components/ui";
+import { Empty, FilterTabs, ListHead, Marked, Q, SearchField, Pager, Spinner, useDebounced } from "../components/ui";
 import { Segmented } from "../components/controls";
+import { ProjectRow } from "./Dashboard";
 import { CodeSearch } from "./SearchCode";
 import { StateMark, issueLook, mrLook } from "../components/states";
 import { unlessLeft } from "../shell/arrive";
@@ -14,15 +14,6 @@ import { unlessLeft } from "../shell/arrive";
 type Scope = "projects" | "issues" | "merge_requests" | "code";
 const SCOPES: readonly Scope[] = ["issues", "merge_requests", "projects", "code"];
 const PER_PAGE = 20;
-
-/** `text` with what was searched for marked, as the code results mark theirs (the
- *  search ignores case). */
-function Marked({ text, term }: { text: string; term: string }) {
-  if (!term) return <>{text}</>;
-  const parts = text.split(new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"));
-  // the separator is captured: every other part is a match
-  return <>{parts.map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p))}</>;
-}
 
 /** Projects, issues and merge requests across the instance, by title; code by its text. */
 export function SearchPage() {
@@ -145,20 +136,7 @@ export function SearchPage() {
                       return (
                         <div className="list rows search-results">
                           {d.projects.map((p) => (
-                            <div className="item" key={p.id}>
-                              <span className="row-icon faint">
-                                <FolderGit2 size={16} />
-                              </span>
-                              <div className="grow" style={{ minWidth: 0 }}>
-                                <div className="row-title">
-                                  <Link to={`/${p.full_path}`} className="ellipsis">
-                                    <Marked text={p.full_path} term={q} />
-                                  </Link>
-                                </div>
-                                {p.description && <div className="row-desc ellipsis">{p.description}</div>}
-                              </div>
-                              <span className="row-time">{ago(p.last_activity_at)}</span>
-                            </div>
+                            <ProjectRow key={p.id} p={p} term={q} />
                           ))}
                         </div>
                       );

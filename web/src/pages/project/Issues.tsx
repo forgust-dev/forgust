@@ -9,7 +9,7 @@ import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, Fi
 import { Select, Switch } from "../../components/controls";
 import { TemplatePicker, templatesOf } from "../../components/templates";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
-import { EditLabelsButton, LabelChip, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
+import { EditLabelsButton, LabelChip, LabelLine, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker } from "../../components/people";
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
@@ -136,7 +136,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
                         {i.title}
                       </Link>
                       {i.confidential && <ConfidentialMark />}
-                      <LabelList labels={i.labels} to={labelTo} />
+                      <LabelLine labels={i.labels} to={labelTo} />
                     </div>
                     <div className="row-meta">
                       <span>#{i.iid}</span>

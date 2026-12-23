@@ -152,7 +152,10 @@
     "no_match": "No label matches.",
     "none_yet": "No labels yet.",
     "manage": "Manage labels",
-    "milestone": "Milestone {{title}}"
+    "milestone": "Milestone {{title}}",
+    "more_one": "{{count}} more label: {{names}}",
+    "more_many": "{{count}} more labels: {{names}}",
+    "more_other": "{{count}} more labels: {{names}}"
   },
   "template": {
     "label": "Description template",

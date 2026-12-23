@@ -1,9 +1,10 @@
-import { Fragment, forwardRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement } from "react";
+import { Fragment, forwardRef, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "../api/query";
 import { Check, Milestone, Settings2, Tag } from "lucide-react";
 import { api, type S } from "../api/client";
+import { listed } from "../words";
 import { Popover } from "./controls";
 import { noteWords } from "./noteWords";
 
@@ -78,6 +79,61 @@ export function LabelList({ labels, to }: { labels: S["Label"][]; to?: (l: S["La
       {labels.map((l) => (
         <LabelChip key={l.id} label={l} to={to?.(l)} />
       ))}
+    </span>
+  );
+}
+
+/** Between two labels of a line (`.label-list`'s gap), and the room their counter takes ("+12"). */
+const LABEL_GAP = 4;
+const LABEL_MORE = 28;
+
+/** How many labels fit in `room`, by their widths: all of them, or the first ones with the counter after them. */
+function fitting(widths: number[], room: number): number {
+  const whole = widths.reduce((sum, w) => sum + w, 0) + LABEL_GAP * (widths.length - 1);
+  if (whole <= room) return widths.length;
+  let used = LABEL_MORE;
+  const over = widths.findIndex((w) => (used += w + LABEL_GAP) > room);
+  // one at least: without room it ends in "…"
+  return Math.max(1, over);
+}
+
+/** The labels of a list's row, on one line: those that fit, then how many more ("+3", their names on hover). */
+export function LabelLine({ labels, to }: { labels: S["Label"][]; to?: (l: S["Label"]) => string }) {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLSpanElement>(null);
+  const names = labels.map((l) => l.name).join("\n");
+  // drawn whole first, to measure them; what shows is only what fits
+  const [fit, setFit] = useState({ names: "", count: 0 });
+  const measured = fit.names === names;
+  useLayoutEffect(() => {
+    const row = ref.current?.parentElement;
+    if (!row) return;
+    let widths: number[] | null = null;
+    const place = () => {
+      if (!row.clientWidth || !ref.current) return;
+      widths ??= [...ref.current.children].map((c) => c.getBoundingClientRect().width);
+      const count = fitting(widths, row.clientWidth);
+      setFit((was) => (was.names === names && was.count === count ? was : { names, count }));
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(row);
+    return () => watch.disconnect();
+  }, [names]);
+  if (labels.length === 0) return null;
+  const shown = measured ? labels.slice(0, fit.count) : labels;
+  const rest = labels.slice(shown.length).map((l) => l.name);
+  return (
+    <span className={`label-list${rest.length ? " cut" : ""}`} ref={ref}>
+      {shown.map((l) => (
+        <LabelChip key={l.id} label={l} to={to?.(l)} />
+      ))}
+      {rest.length > 0 && (
+        <span className="more-count" title={rest.join("\n")}>
+          <span aria-hidden>+{rest.length}</span>
+          <span className="visually-hidden">{t("labels.more", { count: rest.length, names: listed(rest) })}</span>
+        </span>
+      )}
     </span>
   );
 }

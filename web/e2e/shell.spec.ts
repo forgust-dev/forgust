@@ -419,6 +419,18 @@ test("search issues and merge requests across projects", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Checkout with discounts" }).locator("mark")).toHaveText("discounts");
   await page.getByRole("radio", { name: "Merged" }).click();
   await expect(page.getByText("No merged merge request matches “discounts”.")).toBeVisible();
+  // a project found is its row of the Projects page: its picture, its address with the word marked, who can see it
+  const project = `${SEED.group}/${SEED.project}`;
+  await page.goto(`/search?q=${SEED.project}&scope=projects`);
+  const row = page.locator(".project-row", { has: page.getByRole("link", { name: project, exact: true }) });
+  await expect(row.locator(".tile")).toBeVisible();
+  await expect(row.locator("mark")).toHaveText(SEED.project);
+  await expect(row.locator(".vis")).toHaveText(/Private|Internal|Public/);
+  // and Ctrl+K draws it so
+  await page.keyboard.press("Control+k");
+  await dialog.locator("input").fill(project);
+  await expect(dialog.getByRole("option", { name: new RegExp(`^${project}, (Private|Internal|Public)$`) }).locator(".tile")).toBeVisible();
+  await page.keyboard.press("Escape");
   // a word in no title: the code, rather than nothing
   await page.getByRole("searchbox", { name: "Search…" }).fill("no-such-title-anywhere");
   await page.getByRole("link", { name: "Search the code" }).click();
