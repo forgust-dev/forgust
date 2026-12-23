@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { test, expect, P, ADMIN, SEED, apiCall, at, isMobile, freshProject } from "./fixtures";
+import { test, expect, P, ADMIN, SEED, apiCall, avatarList, at, isMobile, freshProject } from "./fixtures";
 
 test("dashboard → project through the sidebar and breadcrumbs", async ({ page }) => {
   await page.goto("/dashboard/projects");
@@ -67,15 +67,15 @@ test("theme switch cycles and persists", async ({ page }) => {
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? "system");
   if (isMobile(page)) {
     // on a phone the top bar leaves its room to the project's name: the theme is a line of the
-    // avatar's menu, its three choices side by side
+    // avatar's menu, which opens its three choices
     await expect(btn).toBeHidden();
     const choose = async (name: string) => {
+      await (await avatarList(page, /^Theme/)).getByRole("menuitemradio", { name, exact: true }).click();
+      await expect(page.getByRole("menu")).toHaveCount(0);
       await page.locator(".avatar-btn").click();
-      const menu = page.getByRole("menu");
-      await menu.getByRole("menuitemradio", { name, exact: true }).click();
-      await expect(menu.getByRole("menuitemradio", { name, exact: true })).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByRole("menuitem", { name: /^Theme/ })).toContainText(name);
       await page.keyboard.press("Escape");
-      await expect(menu).toHaveCount(0);
+      await expect(page.getByRole("menu")).toHaveCount(0);
     };
     await choose("Dark");
     await expect.poll(theme).toBe("dark");

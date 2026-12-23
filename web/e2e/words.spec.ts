@@ -7,8 +7,8 @@ import { test, expect, apiCall, isMobile, P } from "./fixtures";
 // Code, a log and what people wrote in Markdown are not read. `npm run words` reads the code for
 // the same thing.
 
-/** Plain words that are right: names, each language in its own, and what `Intl` writes (it has no test language). */
-const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|[AP]M)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
+/** Plain words that are right: names, each language in its own (the test's is its code), and what `Intl` writes (it has no test language). */
+const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|en-XA|[AP]M)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
 
 /** The strings the API answered with, longest first: names, titles, what the server says. A state
  *  or a kind among them is a word the page has to say in its own language. */

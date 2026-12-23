@@ -101,7 +101,8 @@ paths:
 
 # Frame
 - The top bar's card (`TopContext`, `shell/Shell.tsx`) names the project or group and opens the switcher (home, its groups, the projects you starred, recent projects: each project in one list only, the open one in none; no search, the top bar's is beside it); the admin area and your settings have a card that only names them
-- On a phone the top bar leaves its room to that card: the theme is a line of the avatar's menu (System | Light | Dark), not its button; the search says "Search or go to…"
+- On a phone the top bar leaves its room to that card: the theme is a line of the avatar's menu, not its button; the search says "Search or go to…"
+- What the avatar's menu sets (the language; the theme, on a phone) is a line like its others: an icon, its name, what it is now at the right, an arrow (`MenuSets`); it opens the list to choose from, a check on the one chosen, beside the menu or, on a phone, under the line and as wide. Never the choices side by side there: there will be ten languages, and the words of each are as long as they are. A language is written by its own name, no flag beside it (a flag is a country's)
 - A project's menu starts with its Overview (`home` in `shell/navItems.tsx`), then its sections; a section with two or more `children` is a menu one level deeper: choosing it opens its first page and the sidebar slides to its pages, under its name. Which menu shows is kept (`useSubMenu`), and changes with the navigation, in its transition
 - Every menu but Home's starts with Back (`.side-link.back`): on a light tint, its arrow first and its words in the middle ("‹ Acme", "‹ Overview"); a section's "‹ Overview" goes to the project's Overview, whose menu is the project's
 - Analytics, Members and Settings (`bottom`), looked at now and then, sit at the bottom of its menu, over Collapse, after a rule; a section's menu keeps them there (but the section itself, whose pages it lists)

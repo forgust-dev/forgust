@@ -54,8 +54,8 @@ Each file of `web/src/locales/en/` is a namespace in the app and a document in A
   language (`en-XA`: every string in accents, so plain letters are words left out; to see
   it, `localStorage["forgust.language"] = '"en-XA"'`, then reload).
 
-To add a language: its revision in Accent, a line in `LANGUAGES` (`web/src/i18n.ts`), and
-its folder, which the next sync fills.
+To add a language: its revision in Accent, a line in `LANGUAGES` (`web/src/i18n.ts`, in the
+order of their own names), and its folder, which the next sync fills.
 
 ## The sync (maintainers)
 

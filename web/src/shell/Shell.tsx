@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type Ref } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Link, matchPath, useLocation } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
@@ -9,7 +9,9 @@ import {
   UserCheck,
   Info,
   X,
+  ChevronDown,
   ChevronLeft,
+  ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   ChevronsUpDown,
@@ -29,6 +31,7 @@ import {
   Settings,
   Shield,
   Sun,
+  SunMoon,
   User,
 } from "lucide-react";
 import { api, filesLink, qs, type S } from "../api/client";
@@ -1041,33 +1044,74 @@ function MenuLink({ to, children }: { to: string; children: ReactNode }) {
   );
 }
 
+type Choice<T extends string> = { options: readonly { value: T; label: string; lang?: string }[]; value: T; onChange: (v: T) => void };
+
+/** The choices of a menu's list, a check on the one made. */
+function MenuChoices<T extends string>({ options, value, onChange }: Choice<T>) {
+  return (
+    <BMenu.RadioGroup value={value} onValueChange={(v) => onChange(v as T)}>
+      {options.map((o) => (
+        <BMenu.RadioItem key={o.value} value={o.value} className="dropdown-item" closeOnClick lang={o.lang}>
+          <span className="grow">{o.label}</span>
+          <BMenu.RadioItemIndicator className="row">
+            <Check size={14} />
+          </BMenu.RadioItemIndicator>
+        </BMenu.RadioItem>
+      ))}
+    </BMenu.RadioGroup>
+  );
+}
+
+/** A line of the avatar's menu that says what it sets and what that is now, and opens the list to
+ *  choose from: beside the menu or, on a phone, which has no room there, under the line. */
+function MenuSets<T extends string>({ icon, label, ...choice }: { icon: ReactNode; label: string } & Choice<T>) {
+  const under = useMedia("(max-width: 600px)");
+  return (
+    <BMenu.SubmenuRoot>
+      <BMenu.SubmenuTrigger className="dropdown-item">
+        {icon}
+        <span className="grow">{label}</span>
+        <span className="muted">{choice.options.find((o) => o.value === choice.value)?.label ?? choice.value}</span>
+        {under ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      </BMenu.SubmenuTrigger>
+      <BMenu.Portal>
+        {/* beside: 4 px from the menu, its first line level with the one that opened it (a menu's edge is 5 px) */}
+        <BMenu.Positioner className="positioner" {...(under ? { side: "bottom", align: "end", sideOffset: 2 } : { side: "inline-start", align: "start", sideOffset: 9, alignOffset: -5 })}>
+          <BMenu.Popup className={under ? "dropdown under" : "dropdown"}>
+            <MenuChoices {...choice} />
+          </BMenu.Popup>
+        </BMenu.Positioner>
+      </BMenu.Portal>
+    </BMenu.SubmenuRoot>
+  );
+}
+
 /** The theme in the avatar's menu, on a phone (the top bar's button is not there: the project's
- *  name keeps its room): a line, its three choices side by side, as Segmented draws them. */
+ *  name keeps its room). */
 function ThemeChoice() {
   const { t } = useTranslation("shell");
   const { theme, setTheme } = useTheme();
   const options = (["system", "light", "dark"] as const).map((value) => ({ value, label: t(`theme.${value}`) }));
-  return <MenuChoice label={t("theme.title")} options={options} value={theme} onChange={setTheme} />;
+  return <MenuSets icon={<SunMoon size={15} />} label={t("theme.title")} options={options} value={theme} onChange={setTheme} />;
 }
 
-/** The language, kept in this browser as the theme is. */
-function useLanguage() {
+/** The languages, each by its own name; the choice is kept in this browser as the theme is. */
+function useLanguages(): Choice<Language> {
   const { i18n } = useTranslation();
   const toast = useToast();
-  return { language: i18n.language as Language, choose: (l: Language) => void setLanguage(l).catch(toast.error) };
+  return { options: LANGUAGES.map((l) => ({ ...l, lang: l.value })), value: i18n.language as Language, onChange: (l) => void setLanguage(l).catch(toast.error) };
 }
 
 /** The language in the avatar's menu, on every screen. */
 function LanguageChoice() {
   const { t } = useTranslation();
-  const { language, choose } = useLanguage();
-  return <MenuChoice label={t("language")} options={LANGUAGES} value={language} onChange={choose} />;
+  return <MenuSets icon={<Languages size={15} />} label={t("language")} {...useLanguages()} />;
 }
 
 /** The language where no one is signed in: a button of its own, beside the theme's. */
 export function LanguageButton() {
   const { t } = useTranslation();
-  const { language, choose } = useLanguage();
+  const languages = useLanguages();
   return (
     <TopbarMenu
       trigger={
@@ -1076,42 +1120,8 @@ export function LanguageButton() {
         </button>
       }
     >
-      <BMenu.RadioGroup value={language} onValueChange={(v) => choose(v as Language)}>
-        {LANGUAGES.map((l) => (
-          <BMenu.RadioItem key={l.value} value={l.value} className="dropdown-item" closeOnClick lang={l.value}>
-            <span className="grow">{l.label}</span>
-            <BMenu.RadioItemIndicator>
-              <Check size={14} />
-            </BMenu.RadioItemIndicator>
-          </BMenu.RadioItem>
-        ))}
-      </BMenu.RadioGroup>
+      <MenuChoices {...languages} />
     </TopbarMenu>
-  );
-}
-
-/** A line of the avatar's menu: what it sets, its choices side by side. */
-function MenuChoice<T extends string>({ label, options, value, onChange }: { label: string; options: readonly { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
-  return (
-    <div className="menu-theme">
-      <span className="muted">{label}</span>
-      <BMenu.RadioGroup
-        className="segmented"
-        aria-label={label}
-        value={value}
-        onValueChange={(v) => onChange(v as T)}
-        style={{ "--n": options.length, "--at": Math.max(0, options.findIndex((o) => o.value === value)) } as CSSProperties}
-      >
-        {options.map((o) => (
-          <BMenu.RadioItem key={o.value} value={o.value} className="segment" closeOnClick={false}>
-            <span className="segment-width" aria-hidden="true">
-              {o.label}
-            </span>
-            <span>{o.label}</span>
-          </BMenu.RadioItem>
-        ))}
-      </BMenu.RadioGroup>
-    </div>
   );
 }
 
