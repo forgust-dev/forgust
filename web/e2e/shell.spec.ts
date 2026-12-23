@@ -123,6 +123,12 @@ test("command palette jumps to projects and files", async ({ page }) => {
   // `t`: file finder in the current project
   await page.keyboard.press("t");
   const dialog = page.getByRole("dialog", { name: "Search" });
+  // less is found as the name is typed: the window keeps its height, its foot stays where it is
+  const height = async () => (await dialog.boundingBox())!.height;
+  const before = await height();
+  await dialog.locator("input").fill("no such file");
+  await expect(dialog.getByRole("option", { name: /\.rs$/ })).toHaveCount(0);
+  expect(await height()).toBeGreaterThanOrEqual(before);
   await dialog.locator("input").fill("cart");
   await expect(dialog.getByRole("option").first()).toContainText("src/cart.rs");
   await page.keyboard.press("Enter");
@@ -492,6 +498,16 @@ test("every page names its tab, what it shows first", async ({ page }) => {
   // what is not there says so, though its page named itself first
   await page.goto(`${P}/-/pipelines/999999`);
   await expect(page).toHaveTitle(`Not found · ${P.slice(1)} · Forgust`);
+  // and leads back to the project, then Home
+  const lost = page.locator(".lost");
+  await expect(lost.getByRole("link")).toHaveText([/^Back to /, "Home"]);
+  await expect(lost.getByRole("link").first()).toHaveAttribute("href", P);
+  // a group's address too; where there is neither, Home alone
+  await page.goto(`${P.slice(0, P.lastIndexOf("/"))}/-/no-such-page`);
+  await expect(lost.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(lost.getByRole("link")).toHaveCount(2);
+  await page.goto("/no-one/nothing");
+  await expect(lost.getByRole("link")).toHaveText(["Back to Home"]);
   // outside a project: the page, then the site
   await page.goto("/new/project");
   await expect(page).toHaveTitle("New project · Forgust");

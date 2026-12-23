@@ -131,6 +131,30 @@ test("your work lists your merge requests; projects moved to their own page", as
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
 });
 
+test("your projects fill their rows, whatever the width", async ({ page }) => {
+  await page.route(/\/api\/v1\/user\/projects\?/, async (route) => {
+    const [one] = await (await route.fetch()).json();
+    await route.fulfill({ json: Array.from({ length: 10 }, (_, i) => ({ ...one, id: 90_000 + i, name: `Project ${i + 1}` })) });
+  });
+  await page.goto("/");
+  // how many cards each row holds
+  const rows = () =>
+    page.locator(".project-card").evaluateAll((cards) => {
+      const tops = cards.filter((c) => c.checkVisibility()).map((c) => Math.round(c.getBoundingClientRect().top));
+      return [...new Set(tops)].map((top) => tops.filter((t) => t === top).length);
+    });
+  await expect.poll(rows).toEqual(isMobile(page) ? [2, 2, 2] : [3, 3]);
+  await expect(page.getByRole("link", { name: "All 10 projects" })).toBeVisible();
+  // whoever has no instance's card beside them has four in a row
+  if (isMobile(page)) return;
+  await page.route("**/api/v1/session", async (route) => {
+    const session = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...session, user: { ...session.user, is_admin: false } } });
+  });
+  await page.reload();
+  await expect.poll(rows).toEqual([4, 4]);
+});
+
 test("your work keeps review requests you already reviewed apart from those waiting", async ({ page }) => {
   const { project, api, mr, remove } = await othersMergeRequest(page, "reviewed");
   const path = `/projects/${project.id}/merge_requests/${mr.iid}`;
@@ -406,8 +430,13 @@ test("forgot password, reset and email links", async ({ browser }) => {
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const page = await ctx.newPage();
   await page.goto("/login");
+  // one height for the card of each of these pages: nothing jumps from one to the other
+  const card = async () => (await page.locator(".auth-card").boundingBox())!.y;
+  const top = await card();
   await page.getByLabel("Username or email").fill("root");
   await page.getByRole("link", { name: "Forgot password?" }).click();
+  await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+  expect(await card()).toBe(top);
   // a server without email (email.smtp_url) promises no link: it says whom to ask
   const { email_enabled } = await (await page.request.get("/api/v1/setup")).json();
   if (email_enabled) {

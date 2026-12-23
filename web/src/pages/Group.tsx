@@ -87,6 +87,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                 />
               )}
               {tab === "settings" && (group.can_admin && more.length <= 1 ? <GroupSettings group={group} page={more[0] ?? ""} /> : <NotFound />)}
+              {!["", "analytics", "members", "settings"].includes(tab) && <NotFound />}
             </>
           );
         }}

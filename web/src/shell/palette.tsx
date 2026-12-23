@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
@@ -388,6 +388,14 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     listRef.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" });
   }, [sel]);
 
+  // the window grows with what it finds and does not shrink back while it is open: its foot
+  // does not go up and down under what is typed
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el) el.style.minHeight = `min(${el.offsetHeight}px, 70vh)`;
+  });
+
   const go = (e?: Entry) => {
     if (!e) return;
     close();
@@ -410,7 +418,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
 
   return (
     <div className="dialog-backdrop" onMouseDown={close}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label={t("page.title")} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label={t("page.title")} onMouseDown={(e) => e.stopPropagation()} ref={box}>
         <input
           autoFocus
           className="palette-input"

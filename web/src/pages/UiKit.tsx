@@ -1,7 +1,7 @@
 import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, HardDrive, Loader2, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
-import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, ListHead, Section, StateBadge, Stat, type Copied, type Tone } from "../components/ui";
+import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, ListHead, Lost, Section, StateBadge, Stat, WaysBack, type Copied, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
@@ -725,6 +725,14 @@ export function UiKit() {
           <div className="alert error">
             <CircleX size={15} aria-hidden /> This name is taken: choose another.
           </div>
+        </div>
+      </Section>
+
+      <Section title="Nothing to show" description="A page with nothing at its address, not for one's role, or that failed (Lost): a page's title, why, then the ways back (WaysBack), to its project or its group by name, then Home.">
+        <div className="list">
+          <Lost title="Not found" ways={<WaysBack />}>
+            <p>This page does not exist, or you do not have access to it.</p>
+          </Lost>
         </div>
       </Section>
 

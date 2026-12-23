@@ -1179,6 +1179,22 @@ a.milestone-chip:hover {
   text-align: center;
   color: var(--text-muted);
 }
+/* a page with nothing to show at its address: a page's title, why, then the ways on */
+.lost p {
+  text-wrap: balance;
+}
+.lost h2 {
+  margin-bottom: 8px;
+  color: var(--text);
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.lost-ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 20px;
+}
 .spinner {
   display: flex;
   align-items: center;
@@ -3313,6 +3329,8 @@ details[open] > summary:not(.markdown *)::before {
   outline: none;
 }
 .palette-list {
+  /* the window keeps its height as less is found: its foot stays at the bottom */
+  flex: 1 1 auto;
   overflow-y: auto;
   padding: 6px;
 }
@@ -7093,6 +7111,15 @@ button.time-part:hover {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
   gap: 12px;
 }
+/* Home's: two full rows, eight where four fit in one (4 × 230 and their gaps), else six */
+.project-cards-box {
+  container: project-cards / inline-size;
+}
+@container project-cards (max-width: 955px) {
+  .project-cards > :nth-child(n + 7) {
+    display: none;
+  }
+}
 .project-card {
   display: flex;
   flex-direction: column;
@@ -10220,7 +10247,8 @@ a.item.group-row:hover .row-title {
   gap: 28px;
   width: 100%;
   max-width: 400px;
-  margin: auto;
+  /* at one height on every page of these: the card grows downwards */
+  margin: 8vh auto auto;
   padding: 24px 16px 48px;
   box-sizing: border-box;
 }
