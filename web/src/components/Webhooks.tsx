@@ -228,7 +228,7 @@ function Deliveries({ base, id, signed }: { base: string; id: number; signed: bo
                     <td>{d.response_code ?? "—"}</td>
                     <td className="muted">{d.error ?? ""}</td>
                     <td className="faint">
-                      {t("webhooks.attempts", { attempts: d.attempts, ms: d.duration_ms ?? 0, when: ago(d.created_at) })}
+                      {t("webhooks.attempts", { count: d.attempts, ms: d.duration_ms ?? 0, when: ago(d.created_at) })}
                     </td>
                   </tr>
                 ))}

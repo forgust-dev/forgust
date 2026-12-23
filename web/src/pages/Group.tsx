@@ -508,7 +508,7 @@ function GroupDependencyUpdates({ groupId }: { groupId: number }) {
       url={`/groups/${groupId}/renovate`}
       queryKey={["group-renovate", groupId]}
       label={t("automation.updates_switch")}
-      said={(on, r) => (on ? t("automation.turned_on", { projects: r.turned_on }) : t("automation.updates_off"))}
+      said={(on, r) => (on ? t("automation.turned_on", { count: r.turned_on }) : t("automation.updates_off"))}
       unavailable={t("automation.updates_unavailable")}
     />
   );
@@ -586,7 +586,7 @@ function GroupSecurityScanning({ groupId }: { groupId: number }) {
       url={`/groups/${groupId}/security/scanning`}
       queryKey={["group-scanning", groupId]}
       label={t("automation.scanning_switch")}
-      said={(on, r) => (on ? t("automation.turned_on", { projects: r.projects_turned_on }) : t("automation.scanning_off"))}
+      said={(on, r) => (on ? t("automation.turned_on", { count: r.projects_turned_on }) : t("automation.scanning_off"))}
     />
   );
 }

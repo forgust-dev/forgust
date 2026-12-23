@@ -52,7 +52,9 @@
     "status": {
       "pending": "En attente"
     },
-    "attempts": "{{attempts}} tentative(s) · {{ms}} ms · {{when}}"
+    "attempts_one": "{{count}} tentative · {{ms}} ms · {{when}}",
+    "attempts_many": "{{count}} de tentatives · {{ms}} ms · {{when}}",
+    "attempts_other": "{{count}} tentatives · {{ms}} ms · {{when}}"
   },
   "protect": {
     "levels": {
