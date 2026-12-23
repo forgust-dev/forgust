@@ -7276,6 +7276,36 @@
         }
       }
     },
+    "/api/v1/projects/{id}/registry/cleanup/preview": {
+      "post": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "What a cleanup policy would remove if it ran now (Maintainers only): nothing is saved or deleted.",
+        "operationId": "preview_cleanup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanupPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupPreview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/registry/cleanup_policy": {
       "get": {
         "tags": [
@@ -7325,6 +7355,24 @@
       }
     },
     "/api/v1/projects/{id}/registry/repositories/{repository_id}": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "One of the project's image repositories: its size, how many tags it has and the newest.",
+        "operationId": "repository",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageRepository"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "registry"
@@ -7341,16 +7389,56 @@
         "tags": [
           "registry"
         ],
-        "summary": "Tags of one of the project's image repositories, most recently updated first.",
+        "summary": "Tags of one of the project's image repositories, the last pushed first, a page at a time: what each runs on, who pushed it and from which job; `x-total` counts those that match.",
         "operationId": "tags",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "path",
+            "description": "Part of a tag's name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "description": "Page, from 1.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "path",
+            "description": "At most 100; 50 by default.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "x-total": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "description": "Tags matching the search"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Tag"
+                    "$ref": "#/components/schemas/ImageTag"
                   }
                 }
               }
@@ -7360,6 +7448,24 @@
       }
     },
     "/api/v1/projects/{id}/registry/repositories/{repository_id}/tags/{tag}": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "One tag of an image repository: its images by platform, what they start, their layers and the step that made each.",
+        "operationId": "tag",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageTagDetail"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "registry"
@@ -14045,6 +14151,59 @@
           }
         }
       },
+      "CleanupPreview": {
+        "type": "object",
+        "required": [
+          "removed",
+          "tags_count",
+          "tags"
+        ],
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "description": "How many tags would go.",
+            "minimum": 0
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CleanupPreviewTag"
+            },
+            "description": "The first hundred that would go, the last pushed first."
+          },
+          "tags_count": {
+            "type": "integer",
+            "description": "Of how many.",
+            "minimum": 0
+          }
+        }
+      },
+      "CleanupPreviewTag": {
+        "type": "object",
+        "required": [
+          "repository_id",
+          "repository",
+          "name",
+          "updated_at"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Its image, below the project's path: `\"\"` for the project's own."
+          },
+          "repository_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "ClosedIssue": {
         "type": "object",
         "description": "An issue a merge request closes.",
@@ -17685,6 +17844,119 @@
           }
         }
       },
+      "ImageDetail": {
+        "type": "object",
+        "description": "An image for one platform.",
+        "required": [
+          "digest",
+          "total_size",
+          "entrypoint",
+          "cmd",
+          "ports",
+          "labels",
+          "layers",
+          "layers_count"
+        ],
+        "properties": {
+          "cmd": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was built, by its own word (often a fixed date, in builds made to be reproducible)."
+          },
+          "digest": {
+            "type": "string"
+          },
+          "entrypoint": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImageLayer"
+            }
+          },
+          "layers_count": {
+            "type": "integer",
+            "description": "All its layers, those past the first 300 too.",
+            "minimum": 0
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`linux/amd64`; null when it doesn't say."
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`8080/tcp`."
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "working_dir": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ImageLayer": {
+        "type": "object",
+        "description": "One step of an image: a layer, and what made it when the image says so.",
+        "required": [
+          "digest",
+          "size"
+        ],
+        "properties": {
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Compressed, as it is stored and pulled."
+          }
+        }
+      },
       "ImageRepository": {
         "allOf": [
           {
@@ -17699,6 +17971,129 @@
               "location": {
                 "type": "string",
                 "description": "What to pull: `host/group/project[/name]`."
+              }
+            }
+          }
+        ]
+      },
+      "ImageTag": {
+        "type": "object",
+        "description": "A tag as the registry's pages show it.",
+        "required": [
+          "name",
+          "digest",
+          "media_type",
+          "total_size",
+          "updated_at",
+          "is_image"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "is_image": {
+            "type": "boolean",
+            "description": "A container image, as far as is known: not a chart or a signature."
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The CI job that pushed it."
+          },
+          "job_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pipeline_iid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "platforms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "`linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown."
+          },
+          "pushed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The username of who pushed it, or of who its job ran for."
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit that job ran on."
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was pushed last."
+          }
+        }
+      },
+      "ImageTagDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ImageTag"
+          },
+          {
+            "type": "object",
+            "required": [
+              "location",
+              "images",
+              "same_as"
+            ],
+            "properties": {
+              "artifact_type": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What it is when it is no image (`application/vnd.cncf.helm.config.v1+json`)."
+              },
+              "images": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ImageDetail"
+                },
+                "description": "One per platform; empty for what is no image, or when an index's images are gone."
+              },
+              "location": {
+                "type": "string",
+                "description": "What to pull: `host/group/project[/name]:tag`."
+              },
+              "same_as": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The other tags on this same image."
               }
             }
           }
@@ -25705,7 +26100,9 @@
           "name",
           "tags_count",
           "size",
-          "created_at"
+          "created_at",
+          "newest_tags",
+          "newest_is_image"
         ],
         "properties": {
           "created_at": {
@@ -25718,6 +26115,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "newest_is_image": {
+            "type": "boolean",
+            "description": "What was pushed last is a container image, as far as is known: not a chart or a signature."
+          },
+          "newest_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a\nhundred at most."
           },
           "size": {
             "type": "integer",
@@ -28056,40 +28464,6 @@
             "items": {
               "$ref": "#/components/schemas/SuggestedProject"
             }
-          }
-        }
-      },
-      "Tag": {
-        "type": "object",
-        "required": [
-          "name",
-          "digest",
-          "media_type",
-          "total_size",
-          "created_at",
-          "updated_at"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "digest": {
-            "type": "string"
-          },
-          "media_type": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "total_size": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
           }
         }
       },

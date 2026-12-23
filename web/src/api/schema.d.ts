@@ -4223,6 +4223,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/registry/cleanup/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a cleanup policy would remove if it ran now (Maintainers only): nothing is saved or deleted. */
+        post: operations["preview_cleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/registry/cleanup_policy": {
         parameters: {
             query?: never;
@@ -4248,7 +4265,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One of the project's image repositories: its size, how many tags it has and the newest. */
+        get: operations["repository"];
         put?: never;
         post?: never;
         /** Delete an image repository with all its tags (its layers go with the next sweep). */
@@ -4265,7 +4283,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tags of one of the project's image repositories, most recently updated first. */
+        /** Tags of one of the project's image repositories, the last pushed first, a page at a time: what each runs on, who pushed it and from which job; `x-total` counts those that match. */
         get: operations["tags"];
         put?: never;
         post?: never;
@@ -4282,7 +4300,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One tag of an image repository: its images by platform, what they start, their layers and the step that made each. */
+        get: operations["tag"];
         put?: never;
         post?: never;
         /** Delete one tag of an image repository (anyone who may push). */
@@ -7637,6 +7656,23 @@ export interface components {
              */
             older_than_days?: number | null;
         };
+        CleanupPreview: {
+            /** @description How many tags would go. */
+            removed: number;
+            /** @description The first hundred that would go, the last pushed first. */
+            tags: components["schemas"]["CleanupPreviewTag"][];
+            /** @description Of how many. */
+            tags_count: number;
+        };
+        CleanupPreviewTag: {
+            name: string;
+            /** @description Its image, below the project's path: `""` for the project's own. */
+            repository: string;
+            /** Format: int64 */
+            repository_id: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
         /** @description An issue a merge request closes. */
         ClosedIssue: {
             /** Format: int64 */
@@ -8833,9 +8869,83 @@ export interface components {
              */
             signature_html: string;
         };
+        /** @description An image for one platform. */
+        ImageDetail: {
+            cmd: string[];
+            /**
+             * Format: date-time
+             * @description When it was built, by its own word (often a fixed date, in builds made to be reproducible).
+             */
+            created?: string | null;
+            digest: string;
+            entrypoint: string[];
+            labels: {
+                [key: string]: string;
+            };
+            layers: components["schemas"]["ImageLayer"][];
+            /** @description All its layers, those past the first 300 too. */
+            layers_count: number;
+            /** @description `linux/amd64`; null when it doesn't say. */
+            platform?: string | null;
+            /** @description `8080/tcp`. */
+            ports: string[];
+            /** Format: int64 */
+            total_size: number;
+            user?: string | null;
+            working_dir?: string | null;
+        };
+        /** @description One step of an image: a layer, and what made it when the image says so. */
+        ImageLayer: {
+            created_by?: string | null;
+            digest: string;
+            /**
+             * Format: int64
+             * @description Compressed, as it is stored and pulled.
+             */
+            size: number;
+        };
         ImageRepository: components["schemas"]["RepositorySummary"] & {
             /** @description What to pull: `host/group/project[/name]`. */
             location: string;
+        };
+        /** @description A tag as the registry's pages show it. */
+        ImageTag: {
+            digest: string;
+            /** @description A container image, as far as is known: not a chart or a signature. */
+            is_image: boolean;
+            /**
+             * Format: int64
+             * @description The CI job that pushed it.
+             */
+            job_id?: number | null;
+            job_name?: string | null;
+            media_type: string;
+            name: string;
+            /** Format: int64 */
+            pipeline_iid?: number | null;
+            /** @description `linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown. */
+            platforms?: string[] | null;
+            /** @description The username of who pushed it, or of who its job ran for. */
+            pushed_by?: string | null;
+            /** @description The commit that job ran on. */
+            sha?: string | null;
+            /** Format: int64 */
+            total_size: number;
+            /**
+             * Format: date-time
+             * @description When it was pushed last.
+             */
+            updated_at: string;
+        };
+        ImageTagDetail: components["schemas"]["ImageTag"] & {
+            /** @description What it is when it is no image (`application/vnd.cncf.helm.config.v1+json`). */
+            artifact_type?: string | null;
+            /** @description One per platform; empty for what is no image, or when an index's images are gone. */
+            images: components["schemas"]["ImageDetail"][];
+            /** @description What to pull: `host/group/project[/name]:tag`. */
+            location: string;
+            /** @description The other tags on this same image. */
+            same_as: string[];
         };
         Import: {
             base_url: string;
@@ -11698,6 +11808,13 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
+            /** @description What was pushed last is a container image, as far as is known: not a chart or a signature. */
+            newest_is_image: boolean;
+            /**
+             * @description The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a
+             *     hundred at most.
+             */
+            newest_tags: string[];
             /**
              * Format: int64
              * @description Bytes of the distinct blobs its manifests use.
@@ -12558,17 +12675,6 @@ export interface components {
             /** @description The source has others: asking with more of the name finds them. */
             more: boolean;
             projects: components["schemas"]["SuggestedProject"][];
-        };
-        Tag: {
-            /** Format: date-time */
-            created_at: string;
-            digest: string;
-            media_type: string;
-            name: string;
-            /** Format: int64 */
-            total_size: number;
-            /** Format: date-time */
-            updated_at: string;
         };
         TagCoverage: components["schemas"]["CoveragePoint"] & {
             tag: string;
@@ -19428,6 +19534,29 @@ export interface operations {
             };
         };
     };
+    preview_cleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CleanupPolicy"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupPreview"];
+                };
+            };
+        };
+    };
     cleanup_policy: {
         parameters: {
             query?: never;
@@ -19470,6 +19599,25 @@ export interface operations {
             };
         };
     };
+    repository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageRepository"];
+                };
+            };
+        };
+    };
     delete_repository: {
         parameters: {
             query?: never;
@@ -19491,6 +19639,34 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
+            path: {
+                /** @description Part of a tag's name. */
+                search: string;
+                /** @description Page, from 1. */
+                page: number;
+                /** @description At most 100; 50 by default. */
+                per_page: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    /** @description Tags matching the search */
+                    "x-total"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageTag"][];
+                };
+            };
+        };
+    };
+    tag: {
+        parameters: {
+            query?: never;
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -19501,7 +19677,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Tag"][];
+                    "application/json": components["schemas"]["ImageTagDetail"];
                 };
             };
         };

@@ -12590,14 +12590,126 @@ span.ide-deleted {
 .registry-howto summary {
   font-weight: 600;
 }
-.registry-repo {
-  padding: 10px 14px;
+/* an image's address: its place quieter than its name, both as a machine reads them */
+.registry-path {
+  min-width: 0;
+  font-family: var(--mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
 }
-.registry-repo > .row > .link-btn {
-  text-align: left;
+.registry-place {
+  color: var(--text-muted);
+  font-weight: 400;
 }
-.registry-repo .list {
+/* a tag's name may be 128 characters long */
+.registry-tag {
+  min-width: 0;
+  max-width: 100%;
+}
+/* cut at its end alone, not under its letters */
+.registry-tag > .ellipsis {
+  line-height: 1.6;
+}
+.registry-pull {
+  gap: 8px;
+}
+.registry-pull p {
+  margin: 0;
+}
+.registry-same {
+  gap: 6px;
   margin-top: 8px;
+}
+/* an image's layers: its number, the step that made it, its weight in the whole, its size */
+.registry-layers {
+  container: layers / inline-size;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.registry-layers > .item {
+  align-items: flex-start;
+}
+.registry-layers code {
+  min-width: 0;
+  max-height: 6lh;
+  overflow: auto;
+  font-size: 12.5px;
+  font-variant-ligatures: none;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.registry-n {
+  flex: none;
+  min-width: 2ch;
+  color: var(--text-faint);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  text-align: right;
+}
+.registry-layers .storage-bar {
+  flex: none;
+  width: 90px;
+  margin-top: 6px;
+}
+.registry-layers .storage-size {
+  flex: none;
+  min-width: 68px;
+  color: var(--text-muted);
+}
+@container layers (width < 520px) {
+  .registry-layers .storage-bar {
+    display: none;
+  }
+}
+/* what an image says of itself, in the card beside its layers */
+.registry-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 0;
+}
+.registry-facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+.registry-facts dt {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-muted);
+}
+.registry-facts dt > svg {
+  flex: none;
+  height: 1lh;
+}
+.registry-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.registry-facts code {
+  font-size: 12.5px;
+}
+.registry-labels {
+  margin-top: 12px;
+}
+.registry-labels dl {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+}
+.registry-labels dt {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.registry-labels dd {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.registry-preview p {
+  margin: 0;
 }
 
 /* request changes: a comment with the verdict */

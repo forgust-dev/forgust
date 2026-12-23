@@ -386,6 +386,8 @@
     "environment_stopped": "<who/> a arrêté l’environnement {{environment}}<in> dans <about/></in>",
     "registry_tag_deleted": "<who/> a supprimé l’image {{repository}}:{{tag}}<in> dans <about/></in>",
     "registry_repository_deleted": "<who/> a supprimé les images de {{repository}}<in> dans <about/></in>",
+    "registry_manifest_deleted": "<who/> a supprimé l’image {{repository}}@{{digest}}<in> dans <about/></in>",
+    "registry_cleanup": "<who/> a lancé le nettoyage du registre<in> de <about/></in> (tags supprimés : {{removed}})",
     "registry_cleanup_policy_changed": "<who/> a modifié le nettoyage du registre<in> de <about/></in>",
     "renovate_enabled": "<who/> a activé Renovate<in> dans <about/></in>",
     "renovate_disabled": "<who/> a désactivé Renovate<in> dans <about/></in>",

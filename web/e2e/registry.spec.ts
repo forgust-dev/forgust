@@ -1,48 +1,47 @@
-import { createHash } from "node:crypto";
-import { test, expect, P, isMobile } from "./fixtures";
+import { ADMIN, test, expect, P, isMobile } from "./fixtures";
+import { name, push } from "./image";
 
-// An image pushed over /v2/ (as docker does) shows on the project's
-// Container registry page, where its tag is deleted.
+// An image pushed over /v2/ (as docker does) shows on the project's Container registry page, with
+// a page of its own, one per tag, and where its tag is deleted.
 
-const sha = (b: Buffer | string) => `sha256:${createHash("sha256").update(b).digest("hex")}`;
-
-test("an image pushed over the registry API shows and its tag can be deleted", async ({ page, request }) => {
-  const name = P.slice(1);
-  const tag = `e2e-${Date.now() % 1_000_000}`;
-  const auth = `Basic ${Buffer.from("root:rootpassword").toString("base64")}`;
-  const tok = await (await request.get(`/jwt/auth?service=container_registry&scope=repository:${name}:pull,push`, { headers: { authorization: auth } })).json();
-  const bearer = { authorization: `Bearer ${tok.token}` };
-  const config = Buffer.from(`{"architecture":"amd64","os":"linux","tag":"${tag}"}`);
-  const layer = Buffer.from(`layer of ${tag}`);
-  for (const b of [config, layer]) {
-    const r = await request.post(`/v2/${name}/blobs/uploads/?digest=${sha(b)}`, { headers: bearer, data: b });
-    expect(r.status()).toBe(201);
-  }
-  const manifest = JSON.stringify({
-    schemaVersion: 2,
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    config: { mediaType: "application/vnd.oci.image.config.v1+json", digest: sha(config), size: config.length },
-    layers: [{ mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: sha(layer), size: layer.length }],
-  });
-  const put = await request.put(`/v2/${name}/manifests/${tag}`, {
-    headers: { ...bearer, "content-type": "application/vnd.oci.image.manifest.v1+json" },
-    data: manifest,
-  });
-  expect(put.status()).toBe(201);
+test("an image pushed over the registry API has its page, its tag's, and can be deleted there", async ({ page, request }) => {
+  const tag = `e2e-${Date.now() % 1_000_000}-${isMobile(page) ? "m" : "d"}`;
+  const bearer = await push(request, tag);
 
   await page.goto(`${P}/-/container_registry`);
   await expect(page.getByText("Push an image")).toBeVisible();
-  const image = page.getByRole("region", { name: new RegExp(`Image .*/${name}$`) });
-  // its name opens its tags (its trash, "Delete image …", is named after it too)
-  await image.getByRole("button", { name: new RegExp(`^\\S*/${name}$`) }).click();
-  const row = image.locator(".item", { hasText: tag });
-  await expect(row).toBeVisible();
-  await row.getByRole("button", { name: `Delete tag ${tag}`, exact: true }).click();
+  await page.getByRole("region", { name: `Image ${name}`, exact: true }).getByRole("link", { name }).click();
+  await expect(page).toHaveURL(/container_registry\/\d+$/);
+
+  // one tag among them, then what is in it
+  await page.getByRole("searchbox", { name: "Find a tag" }).fill(tag);
+  const row = page.getByRole("region", { name: `Tag ${tag}`, exact: true });
+  await expect(row).toContainText("linux/amd64");
+  await expect(row).toContainText(`by ${ADMIN}`);
+  await row.getByRole("link", { name: tag, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(new RegExp(`:${tag}$`));
+  await expect(page.getByText(new RegExp(`docker pull \\S+/${name}:${tag}$`))).toBeVisible();
+  await page.getByRole("radio", { name: "By digest" }).click();
+  await expect(page.getByText(/docker pull \S+@sha256:[0-9a-f]{64}$/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Layers" })).toContainText("RUN make shop");
+  await expect(page.getByRole("complementary", { name: "About" })).toContainText("/app");
+
+  await page.getByRole("button", { name: `Delete tag ${tag}`, exact: true }).click();
   // whatever leaves a list asks first, saying what goes
   await expect(page.getByRole("alertdialog")).toContainText(`Delete the tag ${tag}?`);
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete tag", exact: true }).click();
-  await expect(image.locator(".item", { hasText: tag })).toHaveCount(0);
+  await expect(page).toHaveURL(/container_registry\/\d+$/);
+  await expect(page.getByRole("region", { name: `Tag ${tag}`, exact: true })).toHaveCount(0);
   const gone = await request.get(`/v2/${name}/manifests/${tag}`, { headers: bearer });
   expect(gone.status()).toBe(404);
-  if (!isMobile(page)) await expect(page.getByRole("link", { name: "Container registry" })).toBeVisible();
+});
+
+test("a tag pushed while the page is open comes in by itself", async ({ page, request }) => {
+  const id = `${Date.now() % 1_000_000}-${isMobile(page) ? "m" : "d"}`;
+  await push(request, `live-a-${id}`);
+  await page.goto(`${P}/-/container_registry`);
+  await page.getByRole("region", { name: `Image ${name}`, exact: true }).getByRole("link", { name }).click();
+  await expect(page.getByRole("region", { name: `Tag live-a-${id}` })).toBeVisible();
+  await push(request, `live-b-${id}`);
+  await expect(page.getByRole("region", { name: `Tag live-b-${id}` })).toBeVisible();
 });

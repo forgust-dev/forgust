@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect, apiCall, isMobile, P } from "./fixtures";
+import { push } from "./image";
 
 // The translated pages, in the test language (src/pseudo.ts): its words are all in accents, so
 // what shows in plain letters is not in the catalogs. A page goes here once it is translated,
@@ -289,6 +290,16 @@ test("a job, a commit and Ctrl+K say nothing outside the catalogs", async ({ pag
   await page.keyboard.press("Control+k");
   await expect(page.locator(".palette input")).toBeVisible();
   expect.soft((await plain(page, ".palette", await said())).filter((t) => !/^(root|main|e2e|shop|Tab|Web IDE)$/i.test(t))).toEqual([]);
+});
+
+test("an image and its tag say nothing outside the catalogs", async ({ page, request }) => {
+  const tag = `e2e-words-${isMobile(page) ? "m" : "d"}`;
+  await push(request, tag);
+  const call = await apiCall(page);
+  const { id } = await call("get", `/projects/${encodeURIComponent(P.slice(1))}`);
+  const { repositories } = await call("get", `/projects/${id}/registry`);
+  const image = repositories.find((r: { name: string }) => r.name === "").id;
+  await reads(page, [`${P}/-/container_registry/${image}`, `${P}/-/container_registry/${image}/${tag}`]);
 });
 
 test.describe("signed out", () => {

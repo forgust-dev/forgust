@@ -6,15 +6,11 @@
 mod common;
 
 use common::*;
+use forgust_oci::{OCI_INDEX, OCI_MANIFEST, sha256_ref as digest};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 const IMAGE: &str = "acme/platform/api";
-
-fn digest(b: &[u8]) -> String {
-    format!("sha256:{}", hex::encode(Sha256::digest(b)))
-}
 
 /// A registry client with a token for `scope`.
 struct Reg {
@@ -71,9 +67,6 @@ impl Reg {
             .unwrap()
     }
 }
-
-const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
-const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 
 fn image_manifest(config: &(String, usize), layers: &[(String, usize)]) -> Value {
     json!({
@@ -337,6 +330,13 @@ async fn ci_jobs_log_in_with_their_token(pool: sqlx::PgPool) {
     assert_eq!(granted(&t, IMAGE), ["pull", "push"]);
     let reg = Reg::login(&srv.base, Some(("gitlab-ci-token", job_token)), IMAGE).await;
     assert_eq!(reg.blob(IMAGE, b"built in ci").await.0, 201);
+    // its image says which job made it, from which commit
+    let (_, c) = reg.blob(IMAGE, b"{}").await;
+    assert_eq!(reg.put_manifest(IMAGE, "ci", OCI_MANIFEST, &image_manifest(&(c, 2), &[])).await.status(), 201);
+    let repo = owner.ok_get(&format!("/api/v1/projects/{project}/registry")).await["repositories"][0]["id"].clone();
+    let tags = owner.ok_get(&format!("/api/v1/projects/{project}/registry/repositories/{repo}/tags")).await;
+    assert_eq!((&tags[0]["job_name"], &tags[0]["pushed_by"], &tags[0]["pipeline_iid"]), (&json!("build"), &json!("olivia"), &json!(1)));
+    assert!(tags[0]["job_id"].is_i64() && tags[0]["sha"].is_string(), "{tags}");
     job.complete(&srv, &[], Outcome::Success).await;
 }
 
@@ -550,4 +550,263 @@ async fn the_catalog_follows_the_tokens_reach(pool: sqlx::PgPool) {
     assert_eq!(catalog("root", pat(json!(["read_api"])).await).await, json!([]), "a plain token: the administrator's memberships");
     assert_eq!(catalog("root", pat(json!(["read_api", "admin_mode"])).await).await, json!([IMAGE]));
     assert_eq!(catalog("root", password("root")).await, json!([IMAGE]));
+}
+
+/// Everything pushed is older than the garbage collector's grace.
+async fn age_all(srv: &TestServer) {
+    for q in [
+        "UPDATE registry_manifests SET created_at = now() - interval '2 days'",
+        "UPDATE registry_repository_blobs SET created_at = now() - interval '2 days'",
+        "UPDATE registry_blobs SET created_at = now() - interval '2 days'",
+        "UPDATE registry_repositories SET created_at = now() - interval '2 days'",
+    ] {
+        sqlx::query(q).execute(&srv.state.db).await.unwrap();
+    }
+}
+
+fn image_config(arch: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "os": "linux", "architecture": arch, "created": "2026-12-01T10:00:00Z",
+        "config": {
+            "Entrypoint": ["/app"], "Cmd": ["--serve"], "User": "1000", "WorkingDir": "/srv",
+            "ExposedPorts": { "8080/tcp": {} }, "Labels": { "org.opencontainers.image.version": "1.2" },
+            "Env": ["TOKEN=not-for-the-page"],
+        },
+        "history": [
+            { "created_by": "/bin/sh -c #(nop) ADD file:1 in / " },
+            { "created_by": "ENV A=1", "empty_layer": true },
+            { "created_by": "RUN /bin/sh -c apk add curl # buildkit" },
+        ],
+    }))
+    .unwrap()
+}
+
+/// What the pages say of a tag: its platforms, its layers and what made them,
+/// who pushed it; its list is searched and paged.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_tag_says_what_is_in_it(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let reg = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), IMAGE).await;
+    let mut children = Vec::new();
+    for arch in ["amd64", "arm64"] {
+        let config = image_config(arch);
+        let (_, c) = reg.blob(IMAGE, &config).await;
+        let mut layers = Vec::new();
+        for l in ["base", arch] {
+            let (_, d) = reg.blob(IMAGE, l.as_bytes()).await;
+            layers.push((d, l.len()));
+        }
+        let m = image_manifest(&(c, config.len()), &layers);
+        assert_eq!(reg.put_manifest(IMAGE, arch, OCI_MANIFEST, &m).await.status(), 201);
+        let bytes = serde_json::to_vec(&m).unwrap();
+        children.push(json!({ "mediaType": OCI_MANIFEST, "digest": digest(&bytes), "size": bytes.len(),
+                              "platform": { "os": "linux", "architecture": arch } }));
+    }
+    // buildx lists its attestations beside the images
+    let (_, empty) = reg.blob(IMAGE, b"{}").await;
+    let attestation = json!({ "schemaVersion": 2, "mediaType": OCI_MANIFEST, "layers": [],
+                              "config": { "mediaType": "application/vnd.oci.empty.v1+json", "digest": empty, "size": 2 } });
+    assert_eq!(reg.put_manifest(IMAGE, "sbom", OCI_MANIFEST, &attestation).await.status(), 201);
+    let bytes = serde_json::to_vec(&attestation).unwrap();
+    children.push(json!({ "mediaType": OCI_MANIFEST, "digest": digest(&bytes), "size": bytes.len(),
+                          "platform": { "os": "unknown", "architecture": "unknown" } }));
+    let index = json!({ "schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": children });
+    for tag in ["v1.2", "stable"] {
+        assert_eq!(reg.put_manifest(IMAGE, tag, OCI_INDEX, &index).await.status(), 201);
+    }
+
+    let info = owner.ok_get(&format!("/api/v1/projects/{project}/registry")).await;
+    let repo = info["repositories"][0].clone();
+    assert_eq!((&repo["tags_count"], &repo["newest_tags"]), (&json!(5), &json!(["v1.2", "stable"])));
+    let base = format!("/api/v1/projects/{project}/registry/repositories/{}", repo["id"]);
+    assert_eq!(owner.ok_get(&base).await, repo);
+    assert_eq!(repo["newest_is_image"], true);
+
+    let list = owner.ok_get(&format!("{base}/tags")).await;
+    let named = |n: &str| list.as_array().unwrap().iter().find(|t| t["name"] == n).unwrap().clone();
+    assert_eq!(list[0]["name"], "stable", "the last pushed first");
+    assert_eq!(named("v1.2")["platforms"], json!(["linux/amd64", "linux/arm64"]));
+    assert_eq!(named("arm64")["platforms"], json!(["linux/arm64"]));
+    assert_eq!(named("sbom")["platforms"], json!([]), "no image");
+    assert_eq!(named("v1.2")["pushed_by"], "olivia");
+    let found = owner.ok_get(&format!("{base}/tags?search=64&per_page=1&page=2")).await;
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["name"], "amd64");
+
+    let tag = owner.ok_get(&format!("{base}/tags/v1.2")).await;
+    assert!(tag["location"].as_str().unwrap().ends_with(&format!("/{IMAGE}:v1.2")), "{tag}");
+    assert_eq!(tag["same_as"], json!(["stable"]));
+    let images = tag["images"].as_array().unwrap();
+    assert_eq!(images.len(), 2, "the attestations are no image: {tag}");
+    let i = &images[1];
+    assert_eq!(i["platform"], "linux/arm64");
+    assert_eq!((&i["entrypoint"], &i["cmd"], &i["user"]), (&json!(["/app"]), &json!(["--serve"]), &json!("1000")));
+    assert_eq!(i["ports"], json!(["8080/tcp"]));
+    assert_eq!(i["layers"][0]["created_by"], "ADD file:1 in /");
+    assert_eq!(i["layers"][1]["created_by"], "RUN apk add curl");
+    assert!(!tag.to_string().contains("not-for-the-page"), "its environment stays in the image");
+    let sbom = owner.ok_get(&format!("{base}/tags/sbom")).await;
+    assert_eq!((&sbom["images"], &sbom["artifact_type"]), (&json!([]), &json!("application/vnd.oci.empty.v1+json")));
+
+    // pushed before its platforms were kept: read when it is listed, then kept
+    sqlx::query("UPDATE registry_manifests SET platforms = NULL").execute(&srv.state.db).await.unwrap();
+    let list = owner.ok_get(&format!("{base}/tags?search=v1.2")).await;
+    assert_eq!(list[0]["platforms"], json!(["linux/amd64", "linux/arm64"]));
+
+    // an index that leaves its images to say what they run on, none read yet
+    let mut unnamed = index.clone();
+    for m in unnamed["manifests"].as_array_mut().unwrap() {
+        m.as_object_mut().unwrap().remove("platform");
+    }
+    assert_eq!(reg.put_manifest(IMAGE, "unnamed", OCI_INDEX, &unnamed).await.status(), 201);
+    sqlx::query("UPDATE registry_manifests SET platforms = NULL").execute(&srv.state.db).await.unwrap();
+    let list = owner.ok_get(&format!("{base}/tags?search=unnamed")).await;
+    assert_eq!(list[0]["platforms"], json!(["linux/amd64", "linux/arm64"]));
+
+    // a signature with an image's configuration, empty: no image on its page either
+    let signature = json!({ "schemaVersion": 2, "mediaType": OCI_MANIFEST,
+                            "config": { "mediaType": "application/vnd.oci.image.config.v1+json", "digest": empty, "size": 2 },
+                            "layers": [{ "mediaType": "application/vnd.dev.cosign.simplesigning.v1+json", "digest": empty, "size": 2 }] });
+    assert_eq!(reg.put_manifest(IMAGE, "signed", OCI_MANIFEST, &signature).await.status(), 201);
+    let signed = owner.ok_get(&format!("{base}/tags/signed")).await;
+    assert_eq!((&signed["images"], &signed["artifact_type"]), (&json!([]), &json!("application/vnd.dev.cosign.simplesigning.v1+json")));
+
+    // an index naming a configuration its repository doesn't hold: not read
+    let elsewhere = format!("{IMAGE}/elsewhere");
+    let reg2 = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), &elsewhere).await;
+    let sneaky = json!({ "schemaVersion": 2, "mediaType": OCI_INDEX,
+                         "config": { "mediaType": "application/vnd.oci.image.config.v1+json", "digest": digest(&image_config("amd64")), "size": 1 } });
+    assert_eq!(reg2.put_manifest(&elsewhere, "v1", OCI_INDEX, &sneaky).await.status(), 201);
+    let info = owner.ok_get(&format!("/api/v1/projects/{project}/registry")).await;
+    let id = info["repositories"].as_array().unwrap().iter().find(|r| r["name"] == "elsewhere").unwrap()["id"].clone();
+    let tag = owner.ok_get(&format!("/api/v1/projects/{project}/registry/repositories/{id}/tags/v1")).await;
+    assert_eq!((&tag["platforms"], &tag["images"][0]["entrypoint"]), (&Value::Null, &json!([])), "{tag}");
+
+    // to GitLab's tools a tag is as old as its own push, whatever else names its image since
+    sqlx::query("UPDATE registry_tags SET updated_at = '2025-01-02T00:00:00Z' WHERE name = 'arm64'").execute(&srv.state.db).await.unwrap();
+    assert_eq!(reg.put_manifest(IMAGE, "again", OCI_INDEX, &index).await.status(), 201);
+    let v4 = owner.ok_get(&format!("{}/tags/arm64", base.replace("/api/v1/", "/api/v4/"))).await;
+    assert!(v4["created_at"].as_str().unwrap().starts_with("2025-01-02"), "{v4}");
+
+    // a private project's images are not found by who can't see it
+    let other = srv.user("mallory", false).await;
+    for path in [base.clone(), format!("{base}/tags"), format!("{base}/tags/v1.2")] {
+        assert_eq!(other.get(&path).await.0, 404, "{path}");
+    }
+    assert_eq!(owner.get(&format!("{base}/tags/nope")).await.0, 404);
+}
+
+/// A cleanup is shown before it runs, removes just that, and is recorded, as
+/// is what a client deletes over /v2/.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_cleanup_is_previewed_and_recorded(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let reg = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), IMAGE).await;
+    let (_, c) = reg.blob(IMAGE, b"{}").await;
+    let m = image_manifest(&(c, 2), &[]);
+    for tag in ["v1", "v2", "v3", "latest"] {
+        assert_eq!(reg.put_manifest(IMAGE, tag, OCI_MANIFEST, &m).await.status(), 201);
+    }
+    let base = format!("/api/v1/projects/{project}/registry");
+    let policy = json!({ "enabled": false, "keep_n": 1, "older_than_days": null, "name_regex": ".*", "name_regex_keep": "" });
+    let preview = owner.ok_post(&format!("{base}/cleanup/preview"), policy.clone()).await;
+    assert_eq!((&preview["removed"], &preview["tags_count"]), (&json!(2), &json!(4)), "{preview}");
+    assert_eq!(preview["tags"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["v2", "v1"]);
+    let mut bad = policy.clone();
+    bad["name_regex_keep"] = json!("(");
+    assert_eq!(owner.post(&format!("{base}/cleanup/preview"), bad).await.0, 400);
+    let other = srv.user("mallory", false).await;
+    assert_eq!(other.post(&format!("{base}/cleanup/preview"), policy.clone()).await.0, 404);
+
+    assert_eq!(owner.put(&format!("{base}/cleanup_policy"), policy).await.0, 200);
+    assert_eq!(owner.ok_post(&format!("{base}/cleanup"), json!({})).await["removed"], 2);
+    assert_eq!(reg.req(Method::DELETE, &format!("/v2/{IMAGE}/manifests/v3")).send().await.unwrap().status(), 202);
+    let d = digest(&serde_json::to_vec(&m).unwrap());
+    assert_eq!(reg.req(Method::DELETE, &format!("/v2/{IMAGE}/manifests/{d}")).send().await.unwrap().status(), 202);
+    for (action, key, value) in [
+        ("registry_cleanup", "removed", json!(2)),
+        ("registry_tag_deleted", "tag", json!("v3")),
+        ("registry_manifest_deleted", "digest", json!(d)),
+    ] {
+        let written = srv.audit_events(action).await;
+        assert_eq!((written.len(), written[0].0.as_str(), &written[0].2[key]), (1, "user", &value), "{action}");
+    }
+
+    // nothing left in it: the image goes with the next collection, but not one a push just began
+    age_all(&srv).await;
+    let fresh = format!("{IMAGE}/fresh");
+    let reg2 = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), &fresh).await;
+    assert_eq!(reg2.req(Method::POST, &format!("/v2/{fresh}/blobs/uploads/")).send().await.unwrap().status(), 202);
+    forgust_server::registry::sweep(&srv.state).await.unwrap();
+    let info = owner.ok_get(&base).await;
+    let names: Vec<&str> = info["repositories"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["fresh"]);
+}
+
+/// What clients rely on: a pull goes on where it was cut, the catalog says
+/// there is more, referrers are filtered and never a 404, and an image pushed
+/// again outlives a collection.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_clients_rely_on(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    org_project(&owner).await;
+    let pw = password("olivia");
+    let reg = Reg::login(&srv.base, Some(("olivia", &pw)), IMAGE).await;
+    let refs = |q: &str| reg.req(Method::GET, &format!("/v2/{IMAGE}/referrers/sha256:{}{q}", "0".repeat(64)));
+    let r = refs("").send().await.unwrap();
+    assert_eq!(r.status(), 200, "nothing pushed yet: an empty index");
+    assert_eq!(r.json::<Value>().await.unwrap()["manifests"], json!([]));
+
+    let (_, d) = reg.blob(IMAGE, b"0123456789").await;
+    let part = |range: &'static str| reg.req(Method::GET, &format!("/v2/{IMAGE}/blobs/{d}")).header("range", range).send();
+    let r = part("bytes=4-").await.unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(r.headers()["content-range"], "bytes 4-9/10");
+    assert_eq!(r.text().await.unwrap(), "456789");
+    assert_eq!(part("bytes=10-").await.unwrap().status(), 416);
+
+    // signatures of one kind among what refers to an image
+    let subject = json!({ "mediaType": OCI_MANIFEST, "digest": format!("sha256:{}", "0".repeat(64)), "size": 1 });
+    let (_, c) = reg.blob(IMAGE, b"{}").await;
+    for kind in ["application/x.signature", "application/x.sbom"] {
+        let m = json!({ "schemaVersion": 2, "mediaType": OCI_MANIFEST, "artifactType": kind, "subject": subject, "layers": [],
+                        "config": { "mediaType": "application/vnd.oci.empty.v1+json", "digest": c, "size": 2 } });
+        assert_eq!(reg.put_manifest(IMAGE, &digest(&serde_json::to_vec(&m).unwrap()), OCI_MANIFEST, &m).await.status(), 201);
+    }
+    let r = refs("?artifactType=application/x.sbom").send().await.unwrap();
+    assert_eq!(r.headers()["oci-filters-applied"], "artifactType");
+    let list = r.json::<Value>().await.unwrap()["manifests"].clone();
+    assert_eq!(list.as_array().unwrap().iter().map(|m| m["artifactType"].as_str().unwrap()).collect::<Vec<_>>(), ["application/x.sbom"]);
+
+    // an image nothing names any more, pushed again as part of an index: the
+    // collection that runs between the two leaves it
+    let child = image_manifest(&(c.clone(), 2), &[(d.clone(), 10)]);
+    let child_d = digest(&serde_json::to_vec(&child).unwrap());
+    assert_eq!(reg.put_manifest(IMAGE, &child_d, OCI_MANIFEST, &child).await.status(), 201);
+    age_all(&srv).await;
+    assert_eq!(reg.put_manifest(IMAGE, &child_d, OCI_MANIFEST, &child).await.status(), 201);
+    forgust_server::registry::sweep(&srv.state).await.unwrap();
+    let index =
+        json!({ "schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": [{ "mediaType": OCI_MANIFEST, "digest": child_d, "size": 1 }] });
+    assert_eq!(reg.put_manifest(IMAGE, "v1", OCI_INDEX, &index).await.status(), 201);
+
+    // the catalog, two by two: a page names the next one
+    for name in ["acme/platform/api/x", "acme/platform/api/y"] {
+        let reg = Reg::login(&srv.base, Some(("olivia", &pw)), name).await;
+        assert_eq!(reg.blob(name, b"{}").await.0, 201);
+    }
+    let t = token(&srv.base, Some(("olivia", &pw)), "registry:catalog:*").await;
+    let mut next = Some("/v2/_catalog?n=2".to_string());
+    let mut pages = Vec::new();
+    while let Some(path) = next {
+        let r = reqwest::Client::new().get(format!("{}{path}", srv.base)).bearer_auth(t["token"].as_str().unwrap()).send().await.unwrap();
+        next = r.headers().get("link").map(|l| l.to_str().unwrap().split(['<', '>']).nth(1).unwrap().to_string());
+        pages.push(r.json::<Value>().await.unwrap()["repositories"].clone());
+    }
+    assert_eq!(pages, [json!([IMAGE, "acme/platform/api/x"]), json!(["acme/platform/api/y"])]);
 }

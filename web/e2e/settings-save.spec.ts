@@ -76,8 +76,16 @@ test("the registry's cleanup waits for its Save, then runs", async ({ page }) =>
     await page.reload();
     await expect(on).toBeChecked();
     await expect(keep).toHaveValue("3");
-    await form.getByRole("button", { name: "Run now" }).click();
-    await expect(form.getByText(/tags? removed\./)).toBeVisible();
+    // what it would remove is said before it runs: as many as the button then asks about
+    const says = form.getByText(/^Now, it would remove/);
+    await expect(says).toBeVisible();
+    const run = form.getByRole("button", { name: "Run now" });
+    if (/nothing/.test((await says.textContent()) ?? "")) await expect(run).toBeDisabled();
+    else {
+      await run.click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Remove tags" }).click();
+      await expect(page.getByText(/tags? removed\./)).toBeVisible();
+    }
     // off again, once saved
     await on.click();
     await save.click();

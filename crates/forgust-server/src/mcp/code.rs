@@ -703,6 +703,7 @@ mod tests {
         ("DELETE", "/api/v1/projects/{id}/protected_tags/{pt_id}"),
         ("PUT", "/api/v1/projects/{id}/push_rule"),
         ("POST", "/api/v1/projects/{id}/registry/cleanup"),
+        ("POST", "/api/v1/projects/{id}/registry/cleanup/preview"),
         ("PUT", "/api/v1/projects/{id}/registry/cleanup_policy"),
         ("DELETE", "/api/v1/projects/{id}/registry/repositories/{repository_id}"),
         ("DELETE", "/api/v1/projects/{id}/registry/repositories/{repository_id}/tags/{tag}"),

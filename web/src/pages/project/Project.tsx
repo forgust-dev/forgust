@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "../../api/query";
 import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
-import { attentionQuery, fetchers, keys } from "../../prefetch";
+import { attentionQuery, fetchers, imageName, imageQuery, keys } from "../../prefetch";
 import { awaiting, Commands, CopyField, NotFound, Q, readError, Spinner, useLate, useWaiting } from "../../components/ui";
 import { RequireUser } from "../../components/RequireUser";
 import { CodeNav } from "./CodeNav";
@@ -62,7 +62,7 @@ const ProjectAuditLog = audit.page((m) => m.ProjectAuditLog);
 const security = chunk(withWords(["code", "mergeRequests", "security", "smartView"], () => import("./Security")));
 const SecurityPage = security.page((m) => m.SecurityPage);
 const registry = chunk(withWords(["project"], () => import("./Registry")));
-const Registry = registry.page((m) => m.Registry);
+const RegistryRoute = registry.page((m) => m.RegistryRoute);
 const edit = chunk(withWords(["code", "smartView"], () => import("./Edit")));
 const EditFile = edit.page((m) => m.EditFile);
 const smartView = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./SmartView")));
@@ -176,6 +176,8 @@ function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
   const env = useQuery({ queryKey: ["environment", p.id, envId], queryFn: () => api.get<S["EnvironmentDetail"]>(`/projects/${p.id}/environments/${envId}`), enabled: false });
   const msId = section === "milestones" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
   const ms = useQuery({ queryKey: ["milestone", p.id, msId], queryFn: () => api.get<S["MilestoneDetail"]>(`/projects/${p.id}/milestones/${msId}`), enabled: false });
+  const imageId = section === "container_registry" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
+  const image = useQuery({ ...imageQuery(p.id, imageId), enabled: false });
   const web = `/${p.full_path}`;
   // the audit log is shown under Security
   if (section === "audit") crumbs.push({ label: menu.security, to: `${web}/-/security` });
@@ -191,6 +193,11 @@ function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
     if (more[1] === "artifacts") crumbs.push({ label: t("project:crumb.artifacts") });
   }
   if (envId) crumbs.push({ label: env.data?.name ?? t("project:crumb.environment") });
+  if (imageId) {
+    // its tag under it
+    crumbs.push({ label: image.data ? imageName(image.data) : t("project:crumb.image"), to: more[1] ? `${web}/-/container_registry/${imageId}` : undefined });
+    if (more[1]) crumbs.push({ label: more[1] });
+  }
   if (section === "settings" && more.length === 1) {
     const page = settingsPage(more[0]);
     if (page) crumbs.push({ label: page.label });
@@ -203,7 +210,7 @@ function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
   if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? t("crumb.new") : more.at(-1) === "edit" ? t("project:crumb.edit", { name: more.slice(0, -1).join("/") }) : more.join("/") });
   // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
   const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
-  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name, env.data?.name, ms.data?.title, t]);
+  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name, env.data?.name, ms.data?.title, image.data?.location, t]);
   return null;
 }
 
@@ -278,7 +285,7 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     {section === "branches" && <Branches ctx={ctx} />}
                     {section === "tags" && <Tags ctx={ctx} />}
                     {section === "releases" && <ReleaseRoute ctx={ctx} more={more} />}
-                    {section === "container_registry" && <Registry ctx={ctx} />}
+                    {section === "container_registry" && <RegistryRoute ctx={ctx} more={more} />}
                     {section === "security" && (seesFindings(p) ? <SecurityPage ctx={ctx} /> : <NoAccess p={p} needs="developer" />)}
                     {section === "audit" && (more.length > 0 ? <NotFound /> : p.can_admin ? <ProjectAuditLog ctx={ctx} /> : <NoAccess p={p} needs="maintainer" />)}
                     {section === "compare" && <Compare ctx={ctx} spec={tail} />}

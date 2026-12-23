@@ -251,13 +251,12 @@ pub fn job_config(
 
 /// The newest tag of each of the project's image repositories.
 async fn images_of(state: &AppState, project: &Project) -> anyhow::Result<Vec<String>> {
-    let base = crate::registry::image_of(state, &project.full_path);
     // each repository's newest tag, in one query
     Ok(forgust_db::registry::newest_tags(&state.db, project.id)
         .await?
         .into_iter()
         .take(MAX_IMAGES)
-        .map(|(repo, tag)| if repo.is_empty() { format!("{base}:{tag}") } else { format!("{base}/{repo}:{tag}") })
+        .map(|(repo, tag)| format!("{}:{tag}", crate::registry::location(state, &project.full_path, &repo)))
         .collect())
 }
 

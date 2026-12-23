@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.name FROM registry_tags t JOIN registry_tags o ON o.manifest_id = t.manifest_id AND o.name <> t.name\n          WHERE t.repository_id = $1 AND t.name = $2 ORDER BY o.name LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_tags",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2eb9d63a8c7c7f1b7a8b4465f00ba612254192f3e7c716de0d9d0293dff19383"
+}

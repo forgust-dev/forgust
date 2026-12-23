@@ -18,6 +18,7 @@ pub mod data_keys;
 pub mod edits;
 pub mod emails;
 pub mod groups;
+pub mod images;
 pub mod install;
 pub mod instance_keys;
 pub mod issues;
@@ -126,7 +127,7 @@ pub(crate) async fn write_audit(
 
 /// `details` with `key` set, when there is a value (details that are no
 /// object are wrapped: `{"details": .., key: ..}`).
-fn with_field(details: Value, key: &str, value: Option<impl Into<Value>>) -> Value {
+pub(crate) fn with_field(details: Value, key: &str, value: Option<impl Into<Value>>) -> Value {
     let Some(v) = value else { return details };
     match details {
         Value::Object(mut m) => {

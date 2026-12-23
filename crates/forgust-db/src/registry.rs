@@ -56,25 +56,52 @@ pub struct RepositorySummary {
     pub size: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
+    /// The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a
+    /// hundred at most.
+    pub newest_tags: Vec<String>,
+    /// What was pushed last is a container image, as far as is known: not a chart or a signature.
+    pub newest_is_image: bool,
 }
 
-pub async fn repositories(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<RepositorySummary>> {
-    sqlx::query_as!(
+/// Tags of one image, the one that says most first: versions, the longest of them (`1.3.0`, then
+/// `1.3`), then other names, the longest first (`main-3f2a`, then `main`), and `latest` last.
+fn most_precise_first(tags: &mut [String]) {
+    tags.sort_by_cached_key(|t| {
+        let version = t.strip_prefix('v').unwrap_or(t).starts_with(|c: char| c.is_ascii_digit());
+        (t == "latest", !version, std::cmp::Reverse(t.len()), t.clone())
+    });
+}
+
+/// The project's image repositories by name, or the one of them named by `id`.
+pub async fn repositories(e: impl PgExecutor<'_>, project_id: i64, id: Option<i64>) -> Result<Vec<RepositorySummary>> {
+    let mut found = sqlx::query_as!(
         RepositorySummary,
         r#"SELECT r.id, r.name, r.created_at,
                   (SELECT count(*) FROM registry_tags t WHERE t.repository_id = r.id) AS "tags_count!",
                   (SELECT COALESCE(sum(b.size), 0)::bigint FROM registry_blobs b
                     WHERE b.digest IN (SELECT unnest(m.blob_digests) FROM registry_manifests m WHERE m.repository_id = r.id)) AS "size!",
-                  (SELECT max(t.updated_at) FROM registry_tags t WHERE t.repository_id = r.id) AS updated_at
-             FROM registry_repositories r WHERE r.project_id = $1 ORDER BY r.name"#,
-        project_id
+                  n.updated_at AS "updated_at?",
+                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = n.manifest_id
+                         ORDER BY o.updated_at DESC, o.name LIMIT 100) AS "newest_tags!",
+                  coalesce(cardinality(n.platforms) > 0, true) AS "newest_is_image!"
+             FROM registry_repositories r
+             LEFT JOIN LATERAL (SELECT t.manifest_id, t.updated_at, m.platforms FROM registry_tags t
+                                  JOIN registry_manifests m ON m.id = t.manifest_id WHERE t.repository_id = r.id
+                                 ORDER BY t.updated_at DESC, t.name LIMIT 1) n ON true
+            WHERE r.project_id = $1 AND ($2::bigint IS NULL OR r.id = $2) ORDER BY r.name"#,
+        project_id,
+        id
     )
     .fetch_all(e)
-    .await
+    .await?;
+    for r in &mut found {
+        most_precise_first(&mut r.newest_tags);
+    }
+    Ok(found)
 }
 
-/// Every repository of every project (for the catalog), after `after` (a
-/// full name), at most `limit`; the caller filters by access.
+/// Every repository of every project (for the catalog), at most `limit`; the
+/// caller filters by access.
 pub async fn all_repositories(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<(Repository, String)>> {
     let rows = sqlx::query!(
         "SELECT r.id, r.project_id, r.name, r.created_at, rt.path AS full_path FROM registry_repositories r
@@ -88,6 +115,33 @@ pub async fn all_repositories(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<
         .into_iter()
         .map(|r| (Repository { id: r.id, project_id: r.project_id, name: r.name, created_at: r.created_at }, r.full_path))
         .collect())
+}
+
+/// Repositories nothing was ever kept in, or no longer is (a push that failed,
+/// the last tag deleted and its layers collected), a day after they were made.
+/// Locked first, then looked at again: a push may have begun in one meanwhile.
+pub async fn delete_empty_repositories(c: &mut PgConnection) -> Result<u64> {
+    let empty = sqlx::query_scalar!(
+        "SELECT r.id FROM registry_repositories r
+          WHERE r.created_at < now() - interval '1 day'
+            AND NOT EXISTS (SELECT 1 FROM registry_manifests m WHERE m.repository_id = r.id)
+            AND NOT EXISTS (SELECT 1 FROM registry_repository_blobs l WHERE l.repository_id = r.id)
+            AND NOT EXISTS (SELECT 1 FROM registry_uploads u WHERE u.repository_id = r.id)
+            FOR UPDATE SKIP LOCKED"
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    Ok(sqlx::query!(
+        "DELETE FROM registry_repositories r
+          WHERE r.id = ANY($1)
+            AND NOT EXISTS (SELECT 1 FROM registry_manifests m WHERE m.repository_id = r.id)
+            AND NOT EXISTS (SELECT 1 FROM registry_repository_blobs l WHERE l.repository_id = r.id)
+            AND NOT EXISTS (SELECT 1 FROM registry_uploads u WHERE u.repository_id = r.id)",
+        &empty
+    )
+    .execute(&mut *c)
+    .await?
+    .rows_affected())
 }
 
 pub async fn delete_repository(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
@@ -224,13 +278,18 @@ pub struct NewManifest<'a> {
     pub manifest_digests: &'a [String],
     pub total_size: i64,
     pub subject: Option<&'a str>,
+    /// What it runs on; None when that could not be read.
+    pub platforms: Option<&'a [String]>,
 }
 
+/// Store a manifest. `created_at` is when it was last pushed: the garbage
+/// collector's grace hour counts from it, so pushing one again restarts it.
 pub async fn put_manifest(e: impl PgExecutor<'_>, m: NewManifest<'_>) -> Result<i64> {
     sqlx::query_scalar!(
-        "INSERT INTO registry_manifests (repository_id, digest, media_type, payload, blob_digests, manifest_digests, total_size, subject)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (repository_id, digest) DO UPDATE SET media_type = EXCLUDED.media_type
+        "INSERT INTO registry_manifests (repository_id, digest, media_type, payload, blob_digests, manifest_digests, total_size, subject, platforms)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (repository_id, digest) DO UPDATE SET media_type = EXCLUDED.media_type, created_at = now(),
+                platforms = coalesce(EXCLUDED.platforms, registry_manifests.platforms)
          RETURNING id",
         m.repository_id,
         m.digest,
@@ -239,7 +298,8 @@ pub async fn put_manifest(e: impl PgExecutor<'_>, m: NewManifest<'_>) -> Result<
         m.blob_digests,
         m.manifest_digests,
         m.total_size,
-        m.subject
+        m.subject,
+        m.platforms
     )
     .fetch_one(e)
     .await
@@ -269,16 +329,59 @@ pub async fn manifest_by_tag(e: impl PgExecutor<'_>, repository_id: i64, tag: &s
     .await
 }
 
-/// Of `digests`, the manifests the repository has.
-pub async fn manifests_of(e: impl PgExecutor<'_>, repository_id: i64, digests: &[String]) -> Result<Vec<(String, i64)>> {
-    let rows = sqlx::query!(
-        "SELECT digest, total_size FROM registry_manifests WHERE repository_id = $1 AND digest = ANY($2)",
+/// What an index needs to know of a manifest it lists.
+#[derive(Debug, Clone)]
+pub struct ListedManifest {
+    pub digest: String,
+    pub total_size: i64,
+    /// What it runs on; None when that is not known.
+    pub platforms: Option<Vec<String>>,
+}
+
+/// Of `digests`, the manifests the repository has, without their content.
+pub async fn manifests_of(e: impl PgExecutor<'_>, repository_id: i64, digests: &[String]) -> Result<Vec<ListedManifest>> {
+    sqlx::query_as!(
+        ListedManifest,
+        "SELECT digest, total_size, platforms FROM registry_manifests WHERE repository_id = $1 AND digest = ANY($2)",
         repository_id,
         digests
     )
     .fetch_all(e)
+    .await
+}
+
+/// Of `digests`, the manifests the repository has, in no order.
+pub async fn manifests(e: impl PgExecutor<'_>, repository_id: i64, digests: &[String]) -> Result<Vec<Manifest>> {
+    sqlx::query_as!(
+        Manifest,
+        "SELECT id, repository_id, digest, media_type, payload, blob_digests, manifest_digests, total_size, subject, created_at
+           FROM registry_manifests WHERE repository_id = $1 AND digest = ANY($2)",
+        repository_id,
+        digests
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// For an index being stored, in its transaction: mark the manifests it lists
+/// as just pushed (a garbage collection deleting them meanwhile then keeps
+/// them), and return those the repository lacks.
+pub async fn hold_manifests(c: &mut PgConnection, repository_id: i64, digests: &[String]) -> Result<Vec<String>> {
+    let held = sqlx::query_scalar!(
+        "UPDATE registry_manifests SET created_at = now() WHERE repository_id = $1 AND digest = ANY($2) RETURNING digest",
+        repository_id,
+        digests
+    )
+    .fetch_all(&mut *c)
     .await?;
-    Ok(rows.into_iter().map(|r| (r.digest, r.total_size)).collect())
+    Ok(digests.iter().filter(|d| !held.contains(d)).cloned().collect())
+}
+
+pub async fn set_platforms(e: impl PgExecutor<'_>, repository_id: i64, digest: &str, platforms: &[String]) -> Result<()> {
+    sqlx::query!("UPDATE registry_manifests SET platforms = $3 WHERE repository_id = $1 AND digest = $2", repository_id, digest, platforms)
+        .execute(e)
+        .await?;
+    Ok(())
 }
 
 /// Manifests whose `subject` is `digest` (OCI referrers).
@@ -302,13 +405,25 @@ pub async fn delete_manifest(e: impl PgExecutor<'_>, repository_id: i64, digest:
         > 0)
 }
 
-pub async fn set_tag(e: impl PgExecutor<'_>, repository_id: i64, name: &str, manifest_id: i64) -> Result<()> {
+/// Who pushes a tag: the person (or the one a job runs for), and the job's token.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pusher {
+    pub user_id: Option<i64>,
+    pub job_token_id: Option<i64>,
+}
+
+pub async fn set_tag(e: impl PgExecutor<'_>, repository_id: i64, name: &str, manifest_id: i64, by: Pusher) -> Result<()> {
+    // read here, not trusted: a token outlives a person or a job deleted meanwhile
     sqlx::query!(
-        "INSERT INTO registry_tags (repository_id, name, manifest_id) VALUES ($1, $2, $3)
-         ON CONFLICT (repository_id, name) DO UPDATE SET manifest_id = EXCLUDED.manifest_id, updated_at = now()",
+        "INSERT INTO registry_tags (repository_id, name, manifest_id, pushed_by, build_id)
+         VALUES ($1, $2, $3, (SELECT id FROM users WHERE id = $4), (SELECT build_id FROM ci_job_tokens WHERE id = $5))
+         ON CONFLICT (repository_id, name) DO UPDATE SET manifest_id = EXCLUDED.manifest_id, updated_at = now(),
+                pushed_by = EXCLUDED.pushed_by, build_id = EXCLUDED.build_id",
         repository_id,
         name,
-        manifest_id
+        manifest_id,
+        by.user_id,
+        by.job_token_id
     )
     .execute(e)
     .await?;
@@ -323,17 +438,57 @@ pub async fn delete_tag(e: impl PgExecutor<'_>, repository_id: i64, name: &str) 
         > 0)
 }
 
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+/// Delete these tags, but those pushed again since they were read (their
+/// `updated_at` moved); the names of those that went.
+pub async fn delete_unmoved_tags(e: impl PgExecutor<'_>, repository_id: i64, tags: &[Tag]) -> Result<Vec<String>> {
+    let names: Vec<String> = tags.iter().map(|t| t.name.clone()).collect();
+    let read: Vec<DateTime<Utc>> = tags.iter().map(|t| t.updated_at).collect();
+    sqlx::query_scalar!(
+        "DELETE FROM registry_tags t USING unnest($2::text[], $3::timestamptz[]) AS old (name, updated_at)
+          WHERE t.repository_id = $1 AND t.name = old.name AND t.updated_at = old.updated_at RETURNING t.name",
+        repository_id,
+        &names,
+        &read
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A tag and when it was pushed last.
+#[derive(Debug, Clone)]
 pub struct Tag {
     pub name: String,
-    pub digest: String,
-    pub media_type: String,
-    pub total_size: i64,
-    pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-/// Tags in name order, after `last`, at most `limit`.
+/// An image repository's tags, for a cleanup.
+#[derive(Debug, Clone)]
+pub struct RepositoryTags {
+    pub repository_id: i64,
+    pub repository: String,
+    pub tags: Vec<Tag>,
+}
+
+/// The tags of each of a project's images that has some, by image name.
+pub async fn project_tags(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<RepositoryTags>> {
+    let rows = sqlx::query!(
+        "SELECT r.id, r.name AS repository, t.name, t.updated_at FROM registry_repositories r
+           JOIN registry_tags t ON t.repository_id = r.id WHERE r.project_id = $1 ORDER BY r.name, r.id",
+        project_id
+    )
+    .fetch_all(e)
+    .await?;
+    let mut out: Vec<RepositoryTags> = Vec::new();
+    for r in rows {
+        let tag = Tag { name: r.name, updated_at: r.updated_at };
+        match out.last_mut().filter(|o| o.repository_id == r.id) {
+            Some(o) => o.tags.push(tag),
+            None => out.push(RepositoryTags { repository_id: r.id, repository: r.repository, tags: vec![tag] }),
+        }
+    }
+    Ok(out)
+}
+
 /// Each image repository of a project with its most recently pushed tag:
 /// `(repository name, tag)`, by repository name.
 pub async fn newest_tags(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<(String, String)>> {
@@ -352,12 +507,95 @@ pub async fn newest_tags(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<
     .collect())
 }
 
+/// A tag as the registry's pages show it.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ImageTag {
+    pub name: String,
+    pub digest: String,
+    pub media_type: String,
+    pub total_size: i64,
+    /// When it was pushed last.
+    pub updated_at: DateTime<Utc>,
+    /// `linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown.
+    pub platforms: Option<Vec<String>>,
+    /// A container image, as far as is known: not a chart or a signature.
+    pub is_image: bool,
+    /// The username of who pushed it, or of who its job ran for.
+    pub pushed_by: Option<String>,
+    /// The CI job that pushed it.
+    pub job_id: Option<i64>,
+    pub job_name: Option<String>,
+    pub pipeline_iid: Option<i64>,
+    /// The commit that job ran on.
+    pub sha: Option<String>,
+}
+
+/// The repository's tags whose name holds `search` (any case), or the one named
+/// `name`, the last pushed first.
+pub async fn image_tags(
+    e: impl PgExecutor<'_>,
+    repository_id: i64,
+    search: &str,
+    name: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<ImageTag>> {
+    sqlx::query_as!(
+        ImageTag,
+        r#"SELECT t.name, m.digest, m.media_type, m.total_size, t.updated_at, m.platforms,
+                  coalesce(cardinality(m.platforms) > 0, true) AS "is_image!", u.username AS "pushed_by?",
+                  b.id AS "job_id?", b.name AS "job_name?", p.iid AS "pipeline_iid?", p.sha AS "sha?"
+             FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+             LEFT JOIN users u ON u.id = t.pushed_by
+             LEFT JOIN ci_builds b ON b.id = t.build_id
+             LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id
+            WHERE t.repository_id = $1 AND position(lower($2) IN lower(t.name)) > 0 AND ($3::text IS NULL OR t.name = $3)
+            ORDER BY t.updated_at DESC, t.name LIMIT $4 OFFSET $5"#,
+        repository_id,
+        search,
+        name,
+        limit,
+        offset
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// The repository's tag of that name.
+pub async fn image_tag(e: impl PgExecutor<'_>, repository_id: i64, name: &str) -> Result<Option<ImageTag>> {
+    Ok(image_tags(e, repository_id, "", Some(name), 1, 0).await?.pop())
+}
+
+pub async fn count_tags(e: impl PgExecutor<'_>, repository_id: i64, search: &str) -> Result<i64> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM registry_tags WHERE repository_id = $1 AND position(lower($2) IN lower(name)) > 0"#,
+        repository_id,
+        search
+    )
+    .fetch_one(e)
+    .await
+}
+
+/// The other tags on the same manifest, the most precise first, at most `limit`.
+pub async fn same_tags(e: impl PgExecutor<'_>, repository_id: i64, name: &str, limit: i64) -> Result<Vec<String>> {
+    let mut names = sqlx::query_scalar!(
+        "SELECT o.name FROM registry_tags t JOIN registry_tags o ON o.manifest_id = t.manifest_id AND o.name <> t.name
+          WHERE t.repository_id = $1 AND t.name = $2 ORDER BY o.name LIMIT $3",
+        repository_id,
+        name,
+        limit
+    )
+    .fetch_all(e)
+    .await?;
+    most_precise_first(&mut names);
+    Ok(names)
+}
+
+/// Tags in name order, after `last`, at most `limit`.
 pub async fn tags(e: impl PgExecutor<'_>, repository_id: i64, last: &str, limit: i64) -> Result<Vec<Tag>> {
     sqlx::query_as!(
         Tag,
-        "SELECT t.name, m.digest, m.media_type, m.total_size, m.created_at, t.updated_at
-           FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
-          WHERE t.repository_id = $1 AND t.name > $2 ORDER BY t.name LIMIT $3",
+        "SELECT name, updated_at FROM registry_tags WHERE repository_id = $1 AND name > $2 ORDER BY name LIMIT $3",
         repository_id,
         last,
         limit
@@ -531,4 +769,14 @@ pub async fn delete_unreferenced_blobs(c: &mut PgConnection) -> Result<u64> {
     .execute(&mut *c)
     .await?
     .rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tags_say_the_most_first() {
+        let mut tags = ["latest", "1", "main", "1.3", "v1.3.0", "main-3f2a"].map(String::from);
+        super::most_precise_first(&mut tags);
+        assert_eq!(tags, ["v1.3.0", "1.3", "1", "main-3f2a", "main", "latest"]);
+    }
 }

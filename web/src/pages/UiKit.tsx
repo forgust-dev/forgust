@@ -706,7 +706,7 @@ export function UiKit() {
         <TimesDemo />
       </Section>
 
-      <Section title="A page's head" description="A page about one thing (an issue, a merge request, a milestone, a release, an environment, a pipeline and its jobs, a runner) starts the same (DetailHead): its state line (the state's pill, its number, who, when), its title at one size, and its actions at the title's right in one order: the words, those that change its state first, then the pencil, then the trash. Its facts come after.">
+      <Section title="A page's head" description="A page about one thing (an issue, a merge request, a milestone, a release, an environment, a pipeline and its jobs, a runner, a container image and its tags) starts the same (DetailHead): its state line (the state's pill, its number, who, when), its title at one size, and its actions at the title's right in one order: the words, those that change its state first, then the pencil, then the trash. Its facts come after.">
         <DetailHead
           state={
             <>
