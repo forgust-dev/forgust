@@ -169,6 +169,7 @@ pub async fn build_state(
         totp_failures: RateLimiter::new(5, Duration::from_secs(600)),
         login_ip_failures: RateLimiter::new(100, Duration::from_secs(600)),
         ci_signer,
+        http_signature_keys: Default::default(),
         anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute.max(1), Duration::from_secs(60)),
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
         forgust_runners: Default::default(),
@@ -292,6 +293,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::registry::router())
         // OIDC discovery for CI id_tokens
         .merge(crate::ci::oidc::router())
+        // the public keys of webhooks' signatures
+        .merge(crate::services::message_signatures::router())
         // the MCP server and its OAuth sign-in (ADR-0025)
         .merge(crate::oauth::router())
         .fallback(crate::web::fallback)

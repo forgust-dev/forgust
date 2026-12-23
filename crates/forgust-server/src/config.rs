@@ -660,6 +660,9 @@ pub struct Features {
     pub ci_job_token_git_http: bool,
     /// Let webhooks reach private and loopback addresses (tests, labs). Off: SSRF.
     pub webhooks_allow_local: bool,
+    /// Sign webhooks with ML-DSA-44 too, beside Ed25519: 3 KB of headers more,
+    /// which receivers with small header buffers refuse.
+    pub webhooks_post_quantum: bool,
     /// The Markdown image proxy may fetch private/loopback addresses (any
     /// comment's image would reach them: tests and closed setups only).
     #[serde(default)]
@@ -850,7 +853,13 @@ impl Default for TelemetryConfig {
 
 impl Default for Features {
     fn default() -> Self {
-        Features { ci_job_token_git_http: true, webhooks_allow_local: false, image_proxy_allow_local: false, imports_allow_local: false }
+        Features {
+            ci_job_token_git_http: true,
+            webhooks_allow_local: false,
+            webhooks_post_quantum: true,
+            image_proxy_allow_local: false,
+            imports_allow_local: false,
+        }
     }
 }
 

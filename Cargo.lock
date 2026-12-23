@@ -2430,6 +2430,7 @@ dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
  "mime_guess",
+ "ml-dsa",
  "moka",
  "object_store",
  "openidconnect",

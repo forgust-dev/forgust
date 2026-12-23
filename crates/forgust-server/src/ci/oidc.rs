@@ -175,17 +175,13 @@ pub async fn key(state: &AppState) -> anyhow::Result<Arc<SigningKey>> {
         .ci_signer
         .local
         .get_or_try_init(|| async {
-            let enc = match forgust_db::ci::instance_key(&state.db, KEY_NAME).await? {
-                Some(enc) => enc,
-                None => {
-                    let der = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
-                        .map_err(|_| anyhow::anyhow!("key generation failed"))?;
-                    let enc = state.secrets.encrypt(der.as_ref())?;
-                    // two workers at once: whoever wrote first wins
-                    forgust_db::ci::put_instance_key(&state.db, KEY_NAME, &enc).await?
-                }
-            };
-            Ok::<_, anyhow::Error>(Arc::new(SigningKey::from_pkcs8(&state.secrets.decrypt(&enc)?)?))
+            let der = crate::services::instance_keys::load(state, KEY_NAME, || {
+                let der = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+                    .map_err(|_| anyhow::anyhow!("key generation failed"))?;
+                Ok(der.as_ref().to_vec())
+            })
+            .await?;
+            Ok::<_, anyhow::Error>(Arc::new(SigningKey::from_pkcs8(&der)?))
         })
         .await
         .cloned()

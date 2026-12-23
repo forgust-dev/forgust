@@ -1,5 +1,6 @@
 //! Webhooks: signed with HMAC-SHA256 (`X-Forgust-Signature`, and as Standard
-//! Webhooks says when the secret is one of its own), delivered by workers with retries, and
+//! Webhooks says when the secret is one of its own) and by the instance's keys
+//! ([`message_signatures`]), delivered by workers with retries, and
 //! refused for private, loopback and link-local addresses (SSRF).
 
 use std::net::{IpAddr, SocketAddr};
@@ -14,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::DeliverWebhook;
+use crate::services::message_signatures;
 use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 
@@ -335,9 +337,10 @@ pub async fn deliver(state: &AppState, delivery_id: i64) -> anyhow::Result<()> {
         }
     };
     let start = Instant::now();
-    // why the standard signature is missing, for the delivery log: the secret is
-    // older than the check on creation, or was changed in the secret storage
-    let mut unsigned = None;
+    // why a signature is missing, for the delivery log: the instance's keys can't be
+    // read, or a malformed secret (older than the check on creation, or changed in
+    // the secret storage). Sent all the same: the receiver may check another, or none
+    let mut unsigned: Vec<String> = Vec::new();
     let attempt: Result<u16, String> = async {
         let url = validate_url(&hook.url).map_err(|e| e.to_string())?;
         let addrs = safe_addrs(&url, state.cfg.features.webhooks_allow_local).await?;
@@ -348,13 +351,31 @@ pub async fn deliver(state: &AppState, delivery_id: i64) -> anyhow::Result<()> {
             .resolve_to_addrs(&host, &addrs)
             .build()
             .map_err(|e| e.to_string())?;
-        let mut req = client
-            .post(url)
-            .header("content-type", "application/json")
-            .header("user-agent", concat!("Forgust-Hookshot/", env!("CARGO_PKG_VERSION")))
-            .header("x-forgust-event", &event)
-            .header("x-gitlab-event", gitlab_event(&event))
-            .header("x-forgust-delivery", delivery_id.to_string());
+        // the instance's keys sign the hook's id too: another project's hook can
+        // send to the same receiver, with a signature as good
+        let (hook_id, delivery) = (hook.id.to_string(), delivery_id.to_string());
+        let headers = [
+            ("content-type", "application/json"),
+            ("x-forgust-event", &event),
+            ("x-gitlab-event", gitlab_event(&event)),
+            ("x-forgust-hook-id", &hook_id),
+            ("x-forgust-delivery", &delivery),
+        ];
+        let mut req = client.post(url.clone()).header("user-agent", concat!("Forgust-Hookshot/", env!("CARGO_PKG_VERSION")));
+        for (name, value) in headers {
+            req = req.header(name, value);
+        }
+        // chat apps check nothing
+        if hook.format == "generic" {
+            match message_signatures::sign_post(state, &url, &headers, &body).await {
+                Ok(signed) => {
+                    for (name, value) in signed {
+                        req = req.header(name, value);
+                    }
+                }
+                Err(e) => unsigned.push(format!("no signature: {e:#}")),
+            }
+        }
         if let Some(sealed) = &hook.secret_enc {
             let owner = hook.project_id.map_or(Owner::Group, Owner::Project);
             let secret = stored_secrets::open(state, owner, sealed).await.map_err(|e| format!("secret: {e:#}"))?;
@@ -368,7 +389,7 @@ pub async fn deliver(state: &AppState, delivery_id: i64) -> anyhow::Result<()> {
                     req = req.header("webhook-id", id).header("webhook-timestamp", timestamp).header("webhook-signature", signature);
                 }
                 Ok(None) => {}
-                Err(e) => unsigned = Some(format!("no webhook-signature: {e}")),
+                Err(e) => unsigned.push(format!("no webhook-signature: {e}")),
             }
         }
         let resp = req.body(body.clone()).send().await.map_err(|e| e.to_string())?;
@@ -379,12 +400,14 @@ pub async fn deliver(state: &AppState, delivery_id: i64) -> anyhow::Result<()> {
     let last = d.attempts + 1 >= MAX_ATTEMPTS;
     match attempt {
         Ok(code) if (200..300).contains(&code) => {
-            forgust_db::webhooks::record_attempt(&state.db, delivery_id, true, false, Some(code as i32), unsigned.as_deref(), ms).await?;
+            let error = (!unsigned.is_empty()).then(|| unsigned.join("; "));
+            forgust_db::webhooks::record_attempt(&state.db, delivery_id, true, false, Some(code as i32), error.as_deref(), ms).await?;
             metrics::counter!("forgust_webhook_deliveries_total", "result" => "delivered").increment(1);
             Ok(())
         }
         Ok(code) => {
-            let error = unsigned.map_or("non-2xx response".into(), |why| format!("non-2xx response; {why}"));
+            unsigned.insert(0, "non-2xx response".into());
+            let error = unsigned.join("; ");
             forgust_db::webhooks::record_attempt(&state.db, delivery_id, false, last, Some(code as i32), Some(&error), ms).await?;
             metrics::counter!("forgust_webhook_deliveries_total", "result" => "failed").increment(1);
             if last { Ok(()) } else { anyhow::bail!("HTTP {code}") }
