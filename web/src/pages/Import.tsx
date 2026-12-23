@@ -665,9 +665,11 @@ export function ImportDetailPage() {
               <ListHead
                 title={t("title")}
                 sub={
-                  <span className="row wrap" style={{ gap: 6 }}>
-                    {sourceName(d.source)} · {hostOf(d.base_url)} <ArrowRight size={13} /> <Link to={`/${d.target_path}`}>{d.target_path}</Link> · {t("started", { when: ago(d.created_at) })}
-                  </span>
+                  <>
+                    {sourceName(d.source)} · {hostOf(d.base_url)} <ArrowRight size={13} /> <Link to={`/${d.target_path}`}>{d.target_path}</Link>
+                    {"\u00a0· "}
+                    {t("started", { when: ago(d.created_at) })}
+                  </>
                 }
               />
               {/* canceled, it has no next step; done, but for a project that failed */}

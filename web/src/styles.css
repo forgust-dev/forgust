@@ -10170,6 +10170,9 @@ a.label-chip:hover {
 .import-page > * {
   max-width: 760px;
 }
+.import-page .list-sub svg {
+  vertical-align: -2px;
+}
 /* the projects to choose take all of it: their names and where they land are read whole */
 .settings-section:has(.import-choose) {
   grid-template-columns: minmax(0, 1fr);
@@ -10351,6 +10354,16 @@ input.import-path {
   display: block;
   height: 100%;
   background: var(--info);
+}
+/* on two lines (a phone), its words start under each other */
+.import-warnings > .link-btn {
+  display: inline-flex;
+  gap: 5px;
+  text-align: start;
+}
+.import-warnings > .link-btn > svg {
+  flex: none;
+  margin-top: 3px;
 }
 .import-warnings ul {
   margin: 6px 0 0;
