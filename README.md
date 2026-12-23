@@ -142,7 +142,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - The web app in English and French ([to translate it](TRANSLATING.md))
 
 ### 🔌 Integrations
-- Import from GitLab, GitHub, Gitea and Forgejo
+- Import from GitLab, GitHub, Gitea and Forgejo: a project's links to its own issues, files and commits lead here
 - Repository mirrors, pulled or pushed
 - Webhooks for Slack, Discord, Matrix, Mattermost and Teams
 - A GitLab-compatible `/api/v4` for Renovate and `glab`

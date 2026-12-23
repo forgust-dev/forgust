@@ -7,6 +7,7 @@ use serde_json::Value;
 use sqlx::PgExecutor;
 
 use crate::Result;
+use crate::search::Viewer;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Import {
@@ -144,17 +145,56 @@ pub async fn projects(e: impl PgExecutor<'_>, import_id: i64) -> Result<Vec<Impo
     .await
 }
 
-/// The web addresses a project was imported from: the source forge's, then the project's path
-/// there.
-pub async fn sources_of(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<String>> {
-    sqlx::query_scalar!(
-        r#"SELECT rtrim(i.base_url, '/') || '/' || ip.source_path AS "url!"
+/// Where a project was imported from.
+#[derive(Debug, Clone)]
+pub struct Origin {
+    /// The kind of forge (`github`).
+    pub source: String,
+    /// The project's web address there: the forge's, then its path.
+    pub url: String,
+}
+
+pub async fn origins(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Origin>> {
+    sqlx::query_as!(
+        Origin,
+        r#"SELECT i.source, rtrim(i.base_url, '/') || '/' || ip.source_path AS "url!"
              FROM import_projects ip JOIN imports i ON i.id = ip.import_id
             WHERE ip.project_id = $1 ORDER BY ip.id"#,
         project_id
     )
     .fetch_all(e)
     .await
+}
+
+/// (iid, title, state) of the issues an import brought, among `iids`, that `v` may see: what a
+/// number of the source names here. Not those made here since: the source has others of theirs.
+pub async fn issue_titles(e: impl PgExecutor<'_>, project_id: i64, iids: &[i64], v: Viewer) -> Result<Vec<(i64, String, String)>> {
+    let rows = sqlx::query!(
+        "SELECT i.iid, i.title, i.state FROM issues i
+          WHERE i.project_id = $1 AND i.iid = ANY($2) AND issue_visible(i, $3, $4)
+            AND i.id IN (SELECT local_id FROM imported_objects WHERE project_id = $1 AND kind = 'issue')",
+        project_id,
+        iids,
+        v.user_id,
+        v.admin
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.iid, r.title, r.state)).collect())
+}
+
+/// The same for merge requests (the caller checks who reads the code).
+pub async fn merge_request_titles(e: impl PgExecutor<'_>, project_id: i64, iids: &[i64]) -> Result<Vec<(i64, String, String)>> {
+    let rows = sqlx::query!(
+        "SELECT m.iid, m.title, m.state FROM merge_requests m
+          WHERE m.project_id = $1 AND m.iid = ANY($2)
+            AND m.id IN (SELECT local_id FROM imported_objects WHERE project_id = $1 AND kind = 'merge_request')",
+        project_id,
+        iids
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.iid, r.title, r.state)).collect())
 }
 
 pub async fn project(e: impl PgExecutor<'_>, id: i64) -> Result<Option<ImportProject>> {

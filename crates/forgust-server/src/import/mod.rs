@@ -1107,7 +1107,7 @@ impl<'a> Runner<'a> {
         let max_iid = mrs.iter().map(|m| m.iid).max().unwrap_or(0);
         // as for issues: the source numbers are kept before any is written
         mrdb::bump_iid(&self.state.db, p.id, "merge_requests", max_iid).await.map_err(other)?;
-        if self.src.shared_numbers() {
+        if Kind::parse(&self.import.source).is_some_and(Kind::shares_numbers) {
             mrdb::bump_iid(&self.state.db, p.id, "issues", max_iid).await.map_err(other)?;
         }
         let done_ids = idb::imported_ids(&self.state.db, p.id, "merge_request").await.map_err(other)?;

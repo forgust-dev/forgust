@@ -856,7 +856,7 @@ async fn addresses(state: &AppState, p: &Project) -> anyhow::Result<Vec<Here>> {
     let here = |url: &str, via| Some(Here { address: card::address(url)?, via, shown: card::shown(url)? });
     let before = forgust_db::routes::redirects_for(&state.db, "project", p.id).await?;
     let own = std::iter::once(p.full_path.clone()).chain(before).filter_map(|path| here(&state.cfg.web_url(&path), InstallVia::Project));
-    let imported = forgust_db::imports::sources_of(&state.db, p.id).await?.into_iter().filter_map(|u| here(&u, InstallVia::Import));
+    let imported = forgust_db::imports::origins(&state.db, p.id).await?.into_iter().filter_map(|o| here(&o.url, InstallVia::Import));
     let mirrored = forgust_db::project_mirrors::pulled_from(&state.db, p.id).await?.and_then(|u| here(&u, InstallVia::Mirror));
     Ok(own.chain(imported).chain(mirrored).collect())
 }

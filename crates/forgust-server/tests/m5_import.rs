@@ -875,6 +875,141 @@ async fn import_a_public_github_repository_without_a_token(pool: sqlx::PgPool) {
     assert_eq!(hits_on(&hits, |p| p.ends_with("/reviews")), 0, "no review summaries");
 }
 
+/// What an imported project says of itself with GitHub's addresses leads to the same thing here,
+/// when it is here and the reader may see it; the rest stays on GitHub. The texts are as imported.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn links_to_the_project_itself_lead_here(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let org = owner.ok_post("/api/v1/groups", json!({ "name": "Open", "path": "open", "visibility": "public" })).await;
+    owner.ok_post("/api/v1/projects", json!({ "name": "Pub", "path": "pub", "namespace_id": org["id"], "visibility": "public" })).await;
+    let work = srv.work_dir("gh-links");
+    seed_repo(&work).await;
+    let on = "https://github.com/someone/pub";
+    let readme = format!(
+        "# Pub\n\n[Guide]({on}/blob/main/docs/guide.md#usage), {on}/issues/1, [CI]({on}/actions) and [gone]({on}/blob/main/nope.md)\n"
+    );
+    commit_file(&work, "docs/guide.md", "# Usage\n", "docs").await;
+    commit_file(&work, "README.md", &readme, "readme").await;
+    let remote = srv.http_url("olivia", "open/pub");
+    must(git(&work, &["push", "-q", &remote, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "feature/topic"]).await);
+    commit_file(&work, "a.txt", "one\n", "add a").await;
+    must(git(&work, &["push", "-q", &remote, "feature/topic"]).await);
+    let topic = must(git(&work, &["rev-parse", "HEAD"]).await).trim().to_string();
+    wait_jobs(&srv.state).await;
+
+    let someone = json!({ "id": 3, "login": "someone" });
+    let issue = |id: i64, number: i64, title: &str, body: String, state: &str| {
+        json!({ "id": id, "number": number, "title": title, "body": body, "user": someone, "state": state, "labels": [],
+                "created_at": "2024-01-01T00:00:00Z", "updated_at": "2024-01-01T00:00:00Z" })
+    };
+    let first = format!(
+        "See {on}/pull/2 and [the fix](https://www.github.com/Someone/Pub/pull/2/files#diff-1), as #2 says.\n\n\
+         {on}/blob/main/docs/guide.md#L1-L1 {on}/tree/feature/topic {on}/blob/feature/topic/a.txt {on}/commit/{topic} \
+         {on}/compare/main...feature/topic {on}/issues/2#issuecomment-22\n\n\
+         {on}/issues/4 {on}/releases/tag/v1 https://github.com/someone/pub-api/issues/1 {on}/files/9/log.txt"
+    );
+    let routes = pub_routes(
+        &srv,
+        vec![
+            (
+                "/api/v3/repos/someone/pub/issues",
+                json!([
+                    issue(11, 1, "Secret plan", first.clone(), "closed"),
+                    issue(13, 3, "Asked", format!("{on}/issues/1 and {on}/pull/2, #2"), "open")
+                ]),
+            ),
+            (
+                "/api/v3/repos/someone/pub/issues/comments",
+                json!([{ "id": 22, "issue_url": "https://api.github.example/repos/someone/pub/issues/2", "body": format!("Fixes {on}/issues/1"),
+                         "user": someone, "created_at": "2024-01-02T01:00:00Z" }]),
+            ),
+            (
+                "/api/v3/repos/someone/pub/pulls",
+                json!([{ "id": 12, "number": 2, "title": "The <fix>", "body": "", "user": someone, "state": "closed", "draft": false, "labels": [],
+                     "created_at": "2024-01-02T00:00:00Z", "updated_at": "2024-01-02T00:00:00Z", "closed_at": "2024-01-03T00:00:00Z",
+                     "head": { "ref": "feature/topic", "sha": topic, "repo": { "full_name": "someone/pub" } }, "base": { "ref": "main", "sha": "x" } }]),
+            ),
+        ],
+    );
+    let (github, _) = mock_github(routes, true).await;
+    let id = plan_pub_import(&srv, &owner, &github).await;
+    owner.ok_post(&format!("/api/v1/imports/{id}/start"), json!({})).await;
+    wait_jobs(&srv.state).await;
+    let done = owner.ok_get(&format!("/api/v1/imports/{id}")).await;
+    assert_eq!(done["projects"][0]["status"], "finished", "{done}");
+    let pid = done["projects"][0]["project_id"].as_i64().unwrap();
+    let api = format!("/api/v1/projects/{pid}");
+    let text = async |who: &Client, path: &str, field: &str| who.ok_get(&format!("{api}{path}")).await[field].as_str().unwrap().to_string();
+
+    // the mock's own address is not what its texts say: they stay
+    let html = text(&owner, "/issues/1", "description_html").await;
+    assert!(html.contains(&format!(r#"<a href="{on}/pull/2" rel="noopener noreferrer">{on}/pull/2</a>"#)), "{html}");
+    // imported from GitHub, they lead here, with nothing written again
+    sqlx::query("UPDATE imports SET base_url = 'https://github.com/' WHERE id = $1").bind(id).execute(&srv.state.db).await.unwrap();
+    let html = text(&owner, "/issues/1", "description_html").await;
+    let own = "/imported/pub/-";
+    let mr = format!(r#"<a href="{own}/merge_requests/2" class="gfm-ref ref-mr closed" title="The &lt;fix&gt;">"#);
+    assert!(html.contains(&format!("See {mr}!2</a>")), "{html}");
+    assert!(
+        html.contains(&format!(r#"<a href="{own}/merge_requests/2/diffs" rel="noopener noreferrer">the fix</a>"#)),
+        "its own words: {html}"
+    );
+    assert!(html.contains(&format!("as {mr}#2</a> says")), "a number is a pull request's too: {html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/blob/main/docs/guide.md#L1"><code>docs/guide.md:1</code></a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/tree/feature/topic"><code>feature/topic</code></a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/blob/feature/topic/a.txt"><code>feature/topic:a.txt</code></a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/commit/{topic}"><code>{}</code></a>"#, &topic[..8])), "{html}");
+    assert!(html.contains(&format!(r#"<a href="{own}/compare/main...feature/topic"><code>main...feature/topic</code></a>"#)), "{html}");
+    assert_eq!(html.matches("!2</a>").count(), 2, "an issue's address leads to the pull request of its number: {html}");
+    // not here, or another project's
+    for there in ["/issues/4", "/releases/tag/v1", "-api/issues/1", "/files/9/log.txt"] {
+        assert!(html.contains(&format!(r#"<a href="{on}{there}""#)), "{there}: {html}");
+    }
+    let stored = text(&owner, "/issues/1", "description").await;
+    assert_eq!(stored, first, "the text is as it was imported");
+    // number 4 is made here since: GitHub's 4 is another one
+    owner.ok_post(&format!("{api}/issues"), json!({ "title": "New here" })).await;
+    assert!(text(&owner, "/issues/1", "description_html").await.contains(&format!(r#"<a href="{on}/issues/4""#)));
+
+    // comments, a preview, the README and its file, read twice (from the cache)
+    let notes = owner.ok_get(&format!("{api}/merge_requests/2/notes")).await;
+    assert!(notes.to_string().contains(&format!("Fixes <a href=\\\"{own}/issues/1\\\"")), "{notes}");
+    let preview = owner.ok_post(&format!("{api}/markdown"), json!({ "text": format!("{on}/issues/3") })).await;
+    assert!(preview["html"].as_str().unwrap().contains(r#"title="Asked">#3</a>"#), "{preview}");
+    for (path, field) in [("/repository/readme", "html"), ("/repository/blob?path=README.md", "markdown_html")] {
+        for title in ["Secret plan", "Public plan"] {
+            sqlx::query("UPDATE issues SET title = $2 WHERE project_id = $1 AND iid = 1")
+                .bind(pid)
+                .bind(title)
+                .execute(&srv.state.db)
+                .await
+                .unwrap();
+            let html = text(&owner, path, field).await;
+            assert!(
+                html.contains(&format!(r#"<a href="{own}/blob/main/docs/guide.md#usage" rel="noopener noreferrer">Guide</a>"#)),
+                "{html}"
+            );
+            assert!(html.contains(&format!(r#"class="gfm-ref ref-issue closed" title="{title}">#1</a>"#)), "as it is now: {html}");
+            assert!(
+                html.contains(&format!(r#"<a href="{on}/actions""#)) && html.contains(&format!(r#"<a href="{on}/blob/main/nope.md""#)),
+                "{html}"
+            );
+        }
+    }
+
+    // a Guest sees no merge request, no code, no confidential issue: GitHub's addresses stay as
+    // they were written, and say nothing more
+    sqlx::query("UPDATE issues SET confidential = true WHERE project_id = $1 AND iid = 1").bind(pid).execute(&srv.state.db).await.unwrap();
+    let guest = srv.user("gil", false).await;
+    owner.ok_post(&format!("{api}/members"), json!({ "username": "gil", "access_level": "guest" })).await;
+    let html = text(&guest, "/issues/3", "description_html").await;
+    let bare = |to: &str| format!(r#"<a href="{to}" rel="noopener noreferrer">{to}</a>"#);
+    assert_eq!(html.trim(), format!("<p>{} and {}, #2</p>", bare(&format!("{on}/issues/1")), bare(&format!("{on}/pull/2"))));
+    assert_eq!(text(&owner, "/issues/3", "description_html").await.matches("gfm-ref").count(), 3);
+}
+
 /// An import that fails halfway through the issues keeps the source's numbers:
 /// an issue made in the project afterwards does not take one of them (it
 /// would collide with the import's next run, or with what it already wrote).

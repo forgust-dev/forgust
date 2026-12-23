@@ -918,7 +918,8 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
     queryFn: () => api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: res.commit, path: res.path, per_page: 1 })}`),
     staleTime: Infinity,
   });
-  const [view, setView] = useState<"preview" | "code">("preview");
+  // a link to lines shows them: a Markdown file's are in its code
+  const [view, setView] = useState<"preview" | "code">(() => (parseLineHash(loc.hash) ? "code" : "preview"));
   const [wrap, setWrap] = usePref("code.wrap", false);
   // a phone: a head with three views has Raw and History under ⋯ (styles.css, at 600 px)
   const phone = useMedia("(max-width: 600px)");

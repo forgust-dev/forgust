@@ -386,10 +386,6 @@ impl Source for GitHub {
         4
     }
 
-    fn shared_numbers(&self) -> bool {
-        true
-    }
-
     async fn labels(&self, p: &SourceProject) -> Result<Vec<SourceLabel>> {
         let list: Vec<HLabel> = self.http.all(&format!("{}/labels", repo(p)), &[]).await?;
         Ok(list

@@ -71,6 +71,12 @@ impl Kind {
         }
     }
 
+    /// Issues and merge requests share one sequence of numbers (all but GitLab): a new issue here
+    /// then never takes a number a pull request had, which `#N` written there still names.
+    pub fn shares_numbers(self) -> bool {
+        self != Kind::Gitlab
+    }
+
     /// Projects nest in groups and subgroups (GitLab); elsewhere a project is
     /// `owner/repo`.
     pub fn nested(self) -> bool {
@@ -473,12 +479,6 @@ pub trait Source: Send + Sync {
     /// How many requests to have in flight at once.
     fn concurrency(&self) -> usize {
         8
-    }
-    /// Issues and merge requests share one sequence of numbers (GitHub): a new
-    /// issue here then never takes a number a pull request had, which `#N`
-    /// written on the source still names.
-    fn shared_numbers(&self) -> bool {
-        false
     }
 }
 

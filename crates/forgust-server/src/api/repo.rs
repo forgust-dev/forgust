@@ -21,6 +21,7 @@ use crate::auth::authz::ProjectAction;
 use crate::error::{ApiError, ApiResult};
 use crate::languages::is_binary;
 use crate::render;
+use crate::services::origin_links;
 use crate::state::{AppState, ResponseCache};
 
 fn json_bytes(b: Bytes) -> Response {
@@ -36,13 +37,38 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = ApiResult<T>>,
 {
+    Ok(json_bytes(cached_bytes(state, key, f).await?))
+}
+
+async fn cached_bytes<T, F, Fut>(state: &AppState, key: String, f: F) -> ApiResult<Bytes>
+where
+    T: Serialize,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = ApiResult<T>>,
+{
     if let Some(b) = state.cache.get(&key).await {
-        return Ok(json_bytes(b));
+        return Ok(b);
     }
     let v = f().await?;
     let b = Bytes::from(serde_json::to_vec(&v).map_err(|e| ApiError::Internal(e.into()))?);
     state.cache.put(key, b.clone()).await;
-    Ok(json_bytes(b))
+    Ok(b)
+}
+
+/// An answer whose `field` is a rendered text, its links to the project itself, where it was
+/// imported from, leading here. After the cache, never in it: an issue's title and state change,
+/// and not everyone sees each.
+async fn linked_here(state: &AppState, p: &Project, v: &crate::auth::Principal, answer: Bytes, field: &str) -> ApiResult<Response> {
+    let origins = origin_links::origins(state, p).await;
+    if !origin_links::may_link(&answer, &origins) {
+        return Ok(json_bytes(answer));
+    }
+    let mut answer: serde_json::Value = serde_json::from_slice(&answer).map_err(|e| ApiError::Internal(e.into()))?;
+    if let Some(serde_json::Value::String(html)) = answer.get_mut(field) {
+        let here = origin_links::find(state, p, &origins, &render::outside_links(html), true, v.search_viewer()).await;
+        *html = render::link_here(html, &here);
+    }
+    Ok(Json(answer).into_response())
 }
 
 pub(crate) async fn readable(state: &AppState, viewer: &crate::auth::Principal, id: &str) -> ApiResult<Project> {
@@ -492,7 +518,11 @@ pub async fn blob(
     }
     // markdown links depend on the ref name, so it is part of the key
     let key = ResponseCache::key(p.id, "blob", &[&commit, &path, &git_ref]);
-    cached(&state, key, || render_blob(&state, &p, &git_ref, &commit, &path)).await
+    let answer = cached_bytes(&state, key, || render_blob(&state, &p, &git_ref, &commit, &path)).await?;
+    if !render::is_markdown(&path) {
+        return Ok(json_bytes(answer));
+    }
+    linked_here(&state, &p, &v, answer, "markdown_html").await
 }
 
 /// Raw file. Never served as HTML; LFS pointers resolve to the stored object.
@@ -569,7 +599,7 @@ pub async fn readme(
     let (git_ref, commit) = commit_of(&state, &p, q.git_ref.as_deref()).await?;
     let dir = q.path.trim_matches('/').to_string();
     let key = ResponseCache::key(p.id, "readme", &[&commit, &dir, &git_ref]);
-    cached(&state, key, || async {
+    let answer = cached_bytes(&state, key, || async {
         let entries = state.storage.tree(p.id, &commit, &dir).await?;
         let mut candidates: Vec<&TreeEntry> =
             entries.iter().filter(|e| e.kind != EntryKind::Tree && e.name.to_ascii_lowercase().starts_with("readme")).collect();
@@ -591,7 +621,8 @@ pub async fn readme(
         };
         Ok(Some(ReadmeResponse { path: e.path.clone(), html }))
     })
-    .await
+    .await?;
+    linked_here(&state, &p, &v, answer, "html").await
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
