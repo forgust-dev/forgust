@@ -7,27 +7,22 @@ all-features = false
 [advisories]
 version = 2
 yanked = "warn"
-# Reviewed 2026-11-07; no fixed versions exist. Revisit at every milestone.
+# Reviewed 2026-12-23; no fixed versions exist. Revisit at every milestone.
 ignore = [
     # rsa "Marvin" timing attack: affects private-key RSA operations, fixed in rsa
-    # 0.10.0 (2026-11-08). SSH and WebAuthn use 0.10; openidconnect 4.1 and pgp 0.21
-    # still pull 0.9 (no release on 0.10 yet). Forgust only verifies RSA signatures
+    # 0.10.0 (2026-11-08). SSH, WebAuthn and pgp use 0.10; openidconnect 4.1 still
+    # pulls 0.9 (no release on 0.10 yet). Forgust only verifies RSA signatures
     # (public-key ops); its SSH host key is ed25519. Drop once nothing uses 0.9.
-    { id = "RUSTSEC-2023-0071", reason = "no private-key RSA operations; rsa 0.9 left only via openidconnect and pgp" },
+    { id = "RUSTSEC-2023-0071", reason = "no private-key RSA operations; rsa 0.9 left only via openidconnect" },
     # bincode unmaintained: used by syntect to load its bundled syntax dumps.
     { id = "RUSTSEC-2025-0141", reason = "unmaintained, not vulnerable; via syntect" },
     # yaml-rust unmaintained: via syntect
     { id = "RUSTSEC-2024-0320", reason = "unmaintained, not vulnerable; via syntect" },
-    # crypto-bigint 0.5 timing variability (via pgp 0.21, the latest): Forgust only
-    # verifies commit signatures with public keys; it holds no OpenPGP secrets.
-    { id = "RUSTSEC-2026-0387", reason = "public-key verification only; via pgp" },
-    # chrono, chrono-tz and humantime unmaintained (chronotope/chrono#1768), added
+    # chrono and chrono-tz unmaintained (chronotope/chrono#1768), added
     # 2026-11-17. chrono also arrives via sqlx, russh, openidconnect, graphile_worker,
     # croner and object_store, so dropping it from our own code would not clear it.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; via sqlx and others" },
     { id = "RUSTSEC-2026-0555", reason = "unmaintained, not vulnerable; CI schedule time zones" },
-    { id = "RUSTSEC-2026-0542", reason = "unmaintained, not vulnerable; via object_store" },
-    { id = "RUSTSEC-2026-0620", reason = "4.x backend is nightly-only; built on stable; via pgp" },
 ]
 
 [licenses]
