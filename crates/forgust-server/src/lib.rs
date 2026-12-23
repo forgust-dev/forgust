@@ -27,6 +27,7 @@ pub mod pages;
 pub mod registry;
 pub mod render;
 pub mod runner_tls;
+pub mod secret_storage;
 pub mod services;
 pub mod ssh;
 pub mod state;

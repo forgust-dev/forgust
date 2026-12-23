@@ -41,6 +41,16 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
     #[error("too many git processes are running; try again")]
     Busy,
+    /// The commit was not made.
+    #[error("the commit could not be signed: {0}")]
+    Signing(String),
+}
+
+/// Signs the commits this server makes.
+#[async_trait]
+pub trait CommitSigner: Send + Sync + 'static {
+    /// The armored signature of a commit object, or why there is none.
+    async fn sign(&self, commit: &[u8]) -> std::result::Result<String, String>;
 }
 
 /// The storage boundary. All methods are keyed by repo ID (ADR-0009).

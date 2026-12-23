@@ -1,0 +1,23 @@
+{
+  "theme": {
+    "title": "Thème",
+    "system": "Système",
+    "light": "Clair",
+    "dark": "Sombre",
+    "button": {
+      "system": "Thème : système",
+      "light": "Thème : clair",
+      "dark": "Thème : sombre"
+    },
+    "button_hint": {
+      "system": "Thème : système (cliquer pour clair)",
+      "light": "Thème : clair (cliquer pour sombre)",
+      "dark": "Thème : sombre (cliquer pour système)"
+    }
+  },
+  "user_menu": {
+    "settings": "Paramètres",
+    "ssh_keys": "Clés SSH",
+    "sign_out": "Se déconnecter"
+  }
+}

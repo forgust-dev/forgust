@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM data_key_readers",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "72f2aa690d6c0181178d4f8866171b42e30ee5c498ee00c90093b55e4151c94e"
+}

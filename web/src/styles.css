@@ -12127,6 +12127,13 @@ button.test-case-row:hover {
   }
 }
 
+/* the secret storage page: an address, a folder or what went wrong, whole on a phone */
+.secret-storage-value,
+.secret-storage-use > .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* charts (components/charts.tsx): a series in the tone of what it counts */
 .chart {
   margin: 0;

@@ -787,7 +787,7 @@ async fn runnable_pipeline(state: &AppState, p: &Principal, id: &str, iid: i64) 
     Ok((proj, pipeline))
 }
 
-/// Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge).
+/// Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge; on protected tags, who may create them).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/pipelines/{iid}/cancel", responses((status = 200, body = PipelineDetail)), tag = "ci")]
 pub async fn cancel_pipeline(
     State(state): State<AppState>,
@@ -1118,7 +1118,7 @@ async fn runnable_job(state: &AppState, p: &Principal, id: &str, job_id: i64) ->
     Ok(b)
 }
 
-/// Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge).
+/// Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge; on protected tags, who may create them).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/jobs/{job_id}/cancel", responses((status = 200, body = JobDto)), tag = "ci")]
 pub async fn cancel_job(
     State(state): State<AppState>,
@@ -1131,7 +1131,7 @@ pub async fn cancel_job(
     Ok(Json(JobDto::from(&b)))
 }
 
-/// Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge).
+/// Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge; on protected tags, who may create them).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/jobs/{job_id}/retry", responses((status = 200, body = JobDto)), tag = "ci")]
 pub async fn retry_job(
     State(state): State<AppState>,
@@ -1150,7 +1150,7 @@ pub async fn retry_job(
     Ok(Json(JobDto::from(&b)))
 }
 
-/// Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge).
+/// Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge; on protected tags, who may create them).
 #[utoipa::path(post, path = "/api/v1/projects/{id}/jobs/{job_id}/play", responses((status = 200, body = JobDto)), tag = "ci")]
 pub async fn play_job(
     State(state): State<AppState>,
@@ -1326,8 +1326,11 @@ pub async fn update_ci_settings(
 #[derive(Serialize, ToSchema)]
 pub struct VariableDto {
     pub key: String,
-    /// Absent for masked variables: they are write-only.
+    /// Absent for masked variables: they are write-only. A reference to the secret storage
+    /// (`source`) is no secret and is given.
     pub value: Option<String>,
+    /// `value`, or `reference`: the value is `mount/path#field`, read when a job starts.
+    pub source: String,
     pub variable_type: String,
     pub protected: bool,
     pub masked: bool,
@@ -1339,6 +1342,11 @@ pub struct VariableBody {
     pub key: String,
     /// Omit to keep the current value (masked variables are write-only).
     pub value: Option<String>,
+    /// `value`, or `reference`: the value is a reference, `mount/path#field`, that
+    /// jobs read when they start, always masked. Omit to keep the current one
+    /// (`value` for a new variable).
+    #[serde(default)]
+    pub source: Option<String>,
     #[serde(default = "env_var")]
     pub variable_type: String,
     /// Omit to keep the current setting (false for a new variable).
@@ -1360,10 +1368,11 @@ pub fn maskable(value: &str) -> bool {
 }
 
 fn to_dto(state: &AppState, v: forgust_db::ci_variables::Variable) -> ApiResult<VariableDto> {
-    let value = if v.masked { None } else { Some(state.secrets.decrypt_str(&v.value_enc)?) };
+    let value = if v.masked && !v.is_reference() { None } else { Some(state.secrets.decrypt_str(&v.value_enc)?) };
     Ok(VariableDto {
         key: v.key,
         value,
+        source: v.source,
         variable_type: v.variable_type,
         protected: v.protected,
         masked: v.masked,
@@ -1382,6 +1391,13 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
         return Err(ApiError::bad("variable_type is env_var or file"));
     }
     let existing = forgust_db::ci_variables::list(&state.db, project_id, group_id).await?.into_iter().find(|v| v.key == b.key);
+    let source = b.source.as_deref().or(existing.as_ref().map(|e| e.source.as_str())).unwrap_or("value");
+    if !["value", "reference"].contains(&source) {
+        return Err(ApiError::bad("source is value or reference"));
+    }
+    if b.value.is_none() && existing.as_ref().is_some_and(|e| e.source != source) {
+        return Err(ApiError::bad("enter the value again to change where it comes from"));
+    }
     let value = match (&b.value, &existing) {
         (Some(v), _) => v.clone(),
         (None, Some(e)) => state.secrets.decrypt_str(&e.value_enc)?,
@@ -1391,13 +1407,18 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
         return Err(ApiError::bad("values are at most 10,000 characters"));
     }
     let keep = |asked: Option<bool>, now: Option<bool>| asked.or(now).unwrap_or(false);
-    let masked = keep(b.masked, existing.as_ref().map(|e| e.masked));
+    let reference = source == "reference";
+    let masked = reference || keep(b.masked, existing.as_ref().map(|e| e.masked));
     let protected = keep(b.protected, existing.as_ref().map(|e| e.protected));
     // a masked value is write-only: unmasking it (which shows it) needs it again
     if b.value.is_none() && existing.as_ref().is_some_and(|e| e.masked) && !masked {
         return Err(ApiError::bad("enter the value again to unmask this variable"));
     }
-    if masked && !maskable(&value) {
+    let value = if reference { value.trim().to_string() } else { value };
+    if reference {
+        crate::ci::secrets::target(state, &value, None).map_err(|p| ApiError::bad(p.to_string()))?;
+    }
+    if masked && !reference && !maskable(&value) {
         return Err(ApiError::bad("masked values need at least 8 characters on one line, without spaces"));
     }
     let enc = state.secrets.encrypt(value.as_bytes())?;
@@ -1408,6 +1429,7 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
         forgust_db::ci_variables::VariableInput {
             key: &b.key,
             value_enc: &enc,
+            source,
             variable_type: &b.variable_type,
             protected,
             masked,

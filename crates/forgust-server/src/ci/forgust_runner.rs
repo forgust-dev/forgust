@@ -32,6 +32,7 @@ use forgust_runner_protocol::message::{
 };
 use forgust_runner_protocol::register::{RegisterError, RegisterRequest, RegisterResponse};
 use forgust_runner_protocol::{PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
+use futures::FutureExt;
 use tokio::sync::mpsc;
 
 use crate::auth::ClientIp;
@@ -214,6 +215,18 @@ const ACCEPT_TIMEOUT: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_secs(1);
 /// Every this many ticks, a session looks for jobs even without a wake-up.
 const LOOK_EVERY_TICKS: u32 = 10;
+/// A session sends jobs for this long, then listens to its runner before it goes
+/// on: preparing one may wait for the secret storage.
+const DISPATCH_FOR: Duration = Duration::from_secs(2);
+/// Most messages of a runner read before a dispatch: one that never stops
+/// talking still gets jobs.
+const READ_FIRST: usize = 256;
+
+/// When an offer made at `at` counts as made, once nothing the runner said
+/// between `began` and `now` was read.
+fn unread_since(at: Instant, began: Instant, now: Instant) -> Instant {
+    at + (now - at.max(began))
+}
 
 /// A job sent to the runner, not accepted yet.
 struct Offered {
@@ -243,6 +256,8 @@ struct Session {
     cancels: HashSet<i64>,
     /// Look for jobs to send at the next turn.
     look: bool,
+    /// There may be more jobs to send: look at the next tick.
+    more: bool,
     /// Look up the jobs of this runner being canceled at the next tick.
     check_cancels: bool,
     /// The host's caches as last recorded: written again only when they change.
@@ -301,6 +316,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String, over_tls: b
         revoked: HashSet::new(),
         cancels: HashSet::new(),
         look: true,
+        more: false,
         check_cancels: true,
         cache: None,
         logs,
@@ -311,10 +327,32 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String, over_tls: b
     let silence = Duration::from_secs(u64::from(state.cfg.ci.runner_heartbeat_secs.max(1)) * 3);
     let mut heard = Instant::now();
     let end = loop {
-        if std::mem::take(&mut s.look)
-            && let Err(e) = s.dispatch(&mut socket).await
-        {
-            break e;
+        if std::mem::take(&mut s.look) {
+            // what it said during the last dispatch comes before the next one: each may
+            // be long, and the turns below are taken at random
+            let mut said = Ok(());
+            for _ in 0..READ_FIRST {
+                let Some(msg) = socket.recv().now_or_never() else { break };
+                heard = Instant::now();
+                said = s.said(&mut socket, msg).await;
+                if said.is_err() {
+                    break;
+                }
+            }
+            if let Err(e) = said {
+                break e;
+            }
+            let began = Instant::now();
+            if let Err(e) = s.dispatch(&mut socket).await {
+                break e;
+            }
+            // what the runner said meanwhile is still unread: it was not silent,
+            // and may have accepted what it was sent
+            let now = Instant::now();
+            heard += now - began;
+            for o in s.offered.values_mut() {
+                o.at = unread_since(o.at, began, now);
+            }
         }
         tokio::select! {
             out = rx.recv() => match out {
@@ -330,24 +368,8 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String, over_tls: b
             },
             msg = socket.recv() => {
                 heard = Instant::now();
-                let replies = match msg {
-                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break "closed",
-                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<RunnerMsg>(&text) {
-                        Ok(m) => s.handle(m).await,
-                        // a newer runner's message: ignored
-                        Err(e) => {
-                            tracing::debug!(runner, error = %e, "ignoring a runner message");
-                            vec![]
-                        }
-                    },
-                    Some(Ok(Message::Binary(data))) => {
-                        s.log_frame(data).await;
-                        vec![]
-                    }
-                    Some(Ok(_)) => vec![],
-                };
-                if send_all(&mut socket, replies).await.is_err() {
-                    break "send failed";
+                if let Err(e) = s.said(&mut socket, msg).await {
+                    break e;
                 }
             }
             Some(m) = log_answers.recv() => {
@@ -371,7 +393,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String, over_tls: b
                     break "silent";
                 }
                 ticks = ticks.wrapping_add(1);
-                if ticks.is_multiple_of(LOOK_EVERY_TICKS) {
+                if std::mem::take(&mut s.more) || ticks.is_multiple_of(LOOK_EVERY_TICKS) {
                     s.look = true;
                 }
                 if ticks.is_multiple_of(LOOK_EVERY_TICKS) {
@@ -416,9 +438,36 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String, over_tls: b
 }
 
 impl Session {
+    /// Something came from the runner (or its connection ended): handled and
+    /// answered. `Err`: why the session ends.
+    async fn said(&mut self, socket: &mut WebSocket, msg: Option<Result<Message, axum::Error>>) -> Result<(), &'static str> {
+        let replies = match msg {
+            None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return Err("closed"),
+            Some(Ok(Message::Text(text))) => match serde_json::from_str::<RunnerMsg>(&text) {
+                Ok(m) => self.handle(m).await,
+                // a newer runner's message: ignored
+                Err(e) => {
+                    tracing::debug!(runner = self.runner, error = %e, "ignoring a runner message");
+                    vec![]
+                }
+            },
+            Some(Ok(Message::Binary(data))) => {
+                self.log_frame(data).await;
+                vec![]
+            }
+            Some(Ok(_)) => vec![],
+        };
+        send_all(socket, replies).await.map_err(|_| "send failed")
+    }
+
     /// Send the runner jobs while it has free slots.
     async fn dispatch(&mut self, socket: &mut WebSocket) -> Result<(), &'static str> {
+        let began = Instant::now();
         while self.free.any() && self.revoked.is_empty() {
+            if began.elapsed() > DISPATCH_FOR {
+                self.more = true;
+                return Ok(());
+            }
             let db = &self.state.db;
             let runner = match forgust_db::ci::runner(db, self.runner).await {
                 Ok(Some(r)) => r,
@@ -997,6 +1046,16 @@ async fn started(state: &AppState, build: &Build) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offer_does_not_age_while_its_answer_waits_unread() {
+        use std::time::{Duration, Instant};
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        // made 3 seconds before, and 1 second into a dispatch of 12
+        assert_eq!(super::unread_since(at(0), at(3), at(15)), at(12));
+        assert_eq!(super::unread_since(at(4), at(3), at(15)), at(15));
+    }
 
     #[test]
     fn free_slots_are_counted_by_what_jobs_need() {

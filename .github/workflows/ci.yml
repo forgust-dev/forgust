@@ -86,7 +86,7 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U forgust" --health-interval 2s --health-timeout 5s --health-retries 20
-      # tests/services.rs: S3 for the blob store and LFS, SMTP for email
+      # tests/services.rs: S3 for the blob store and LFS, SMTP for email, OpenBao
       s3:
         image: ghcr.io/coollabsio/maxio:0.4.2@sha256:2e7fc2a32d66fb31c44ce366e8a289218d3c38fcbe25bd6fa575b4df7c0e0272
         env:
@@ -100,12 +100,20 @@ jobs:
           MP_SMTP_AUTH_ACCEPT_ANY: "1"
           MP_SMTP_AUTH_ALLOW_INSECURE: "1"
         ports: ["1025:1025", "8025:8025"]
+      openbao:
+        image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: root
+        ports: ["8200:8200"]
     env:
       RUN: ${{ needs.changes.outputs.rust != 'false' }}
       DATABASE_URL: postgres://forgust:forgust@127.0.0.1:5432/forgust
       FORGUST_TEST_S3_ENDPOINT: http://127.0.0.1:9000
       FORGUST_TEST_SMTP_URL: smtp://127.0.0.1:1025
       FORGUST_TEST_MAILPIT_API: http://127.0.0.1:8025/api/v1
+      FORGUST_TEST_OPENBAO: http://127.0.0.1:8200
+      # as OpenBao reaches it
+      FORGUST_TEST_OPENBAO_PG: postgres:5432
       FORGUST_TEST_PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
       FORGUST_TEST_PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
       FORGUST_TEST_PG_URL: postgres://forgust:forgust@127.0.0.1:5432
@@ -164,9 +172,16 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U forgust" --health-interval 2s --health-timeout 5s --health-retries 20
+      # secrets of a job (m29)
+      openbao:
+        image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: root
+        ports: ["8200:8200"]
     env:
       RUN: ${{ needs.changes.outputs.rust != 'false' }}
       DATABASE_URL: postgres://forgust:forgust@127.0.0.1:5432/forgust
+      FORGUST_TEST_OPENBAO: http://127.0.0.1:8200
       FORGUST_TEST_DOCKER: "1"
       FORGUST_TEST_ENGINE_CLI: ${{ matrix.engine }}
       FORGUST_TEST_GIT_IMAGE: docker.io/library/buildpack-deps:trixie-scm
@@ -292,6 +307,10 @@ jobs:
       - run: npm ci
       - name: Licenses of what ships (ADR-0007)
         run: npm run licenses
+      - name: Translations keep their placeholders and tags
+        run: npm run locales
+      - name: Words are in the catalogs, but in the files still to translate
+        run: npm run words
       - name: Types from OpenAPI are committed
         run: npm run gen:api && git diff --exit-code src/api/schema.d.ts
       - run: npm run build

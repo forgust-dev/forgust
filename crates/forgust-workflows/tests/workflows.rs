@@ -25,6 +25,7 @@ fn ctx(event: Event, git_ref: GitRef) -> Context {
         clone_url: "https://forgust.example/acme/app.git".into(),
         actor: "alice".into(),
         vars: IndexMap::from([("DEPLOY".into(), "yes".into())]),
+        unread_vars: Default::default(),
         inputs: IndexMap::new(),
         base_ref: None,
         head_ref: None,
@@ -1273,4 +1274,40 @@ jobs:
     assert_eq!(names(&plan(&wf, &push("main")).unwrap()), ["web", "server", "e2e", "lint"]);
     let e = errs("on: push\ndefaults: { image: alpine }\njobs:\n  t: { changes: [a], steps: [{ run: x }] }\n");
     assert!(e.to_string().contains("use `paths:`"), "{e}");
+}
+
+#[test]
+fn secrets_of_secret_storage() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  deploy:
+    secrets:
+      DB_PASSWORD: { path: secret/my-app/db, field: password }
+      API_KEY: { path: /secret/api, field: key, role: deploy }
+    steps: [{ run: ./deploy }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+    let got: Vec<_> = jobs[0].secrets.iter().map(|s| (s.name.as_str(), s.path.as_str(), s.field.as_str(), s.role.as_deref())).collect();
+    assert_eq!(got, [("DB_PASSWORD", "secret/my-app/db", "password", None), ("API_KEY", "/secret/api", "key", Some("deploy"))]);
+
+    let refused = |secrets: &str| {
+        errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n    secrets: {secrets}\n"))
+            .to_string()
+    };
+    assert!(refused("{ A: { field: x } }").contains("add `path:`"));
+    assert!(refused("{ A: { path: secret/x } }").contains("add `field:`"));
+    assert!(refused("{ A: { path: 'secret/${{ ref }}', field: x } }").contains("not read here"));
+    assert!(refused("{ A: { path: 'secret/x#y', field: x } }").contains("no `#`"));
+    assert!(refused("{ 1A: { path: secret/x, field: x } }").contains("a variable name"));
+    assert!(refused("{ GITHUB_TOKEN: { path: secret/x, field: x } }").contains("job token"));
+    assert!(refused("{ A: { path: secret/x, field: x, engine: kv } }").contains("engine"));
+
+    // a variable read when the job starts has no value before
+    let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  d:\n    if: vars.REGION == 'eu'\n    steps: [{ run: x }]\n");
+    let mut ctx = push("main");
+    ctx.unread_vars.insert("REGION".into());
+    let e = plan(&wf, &ctx).unwrap_err().to_string();
+    assert!(e.contains("`secrets.REGION`"), "{e}");
 }

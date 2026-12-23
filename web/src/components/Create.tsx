@@ -1,6 +1,7 @@
 // The pages that make what gets a page of its own (an issue, a merge request, a milestone, a release,
 // a project, an organization), and those that edit one: .claude/rules/web.md, "Adding things".
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import type { S } from "../api/client";
 import { ErrorBox, ListHead, VISIBILITY_OPTIONS, VisibilitySelect } from "./ui";
@@ -39,6 +40,7 @@ type CreateFormProps = {
   back: string;
 };
 export function CreateForm({ lead, children, side, action, ready = true, submit, back }: CreateFormProps) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -64,7 +66,7 @@ export function CreateForm({ lead, children, side, action, ready = true, submit,
       {lead && <div className="create-lead">{lead}</div>}
       <div className="create">
         <div className="create-main">{children}</div>
-        <aside className="mr-facts create-side" aria-label="Details">
+        <aside className="mr-facts create-side" aria-label={t("create.details")}>
           {side}
         </aside>
         <div className="create-end" ref={end}>
@@ -83,6 +85,7 @@ export function CreateForm({ lead, children, side, action, ready = true, submit,
 
 /** Back to the page it was opened from; opened on its own (a link, a new tab), to `to`. */
 function Cancel({ to }: { to: string }) {
+  const { t } = useTranslation();
   const nav = useNavigate();
   const leave = (e: MouseEvent) => {
     // the router numbers the pages it has shown: at 0, nothing of the site was open before
@@ -92,7 +95,7 @@ function Cancel({ to }: { to: string }) {
   };
   return (
     <Link className="btn" to={to} onClick={leave}>
-      Cancel
+      {t("actions.cancel")}
     </Link>
   );
 }
@@ -113,6 +116,7 @@ export function Choice({ label, hint, children }: { label: string; hint?: ReactN
 
 /** People of the project to choose (assignees, reviewers); `leaveOut` are not offered. */
 export function PeopleChoice({ projectId, label, people, onChange, leaveOut }: { projectId: number; label: string; people: S["UserBrief"][]; onChange: (people: S["UserBrief"][]) => void; leaveOut?: number[] }) {
+  const { t } = useTranslation();
   return (
     <Choice label={label}>
       {people.length > 0 && <PeopleList people={people} links={false} />}
@@ -122,7 +126,7 @@ export function PeopleChoice({ projectId, label, people, onChange, leaveOut }: {
         selected={people}
         leaveOut={leaveOut}
         onChange={(_, chosen) => onChange(chosen)}
-        trigger={<EditPeopleButton>{people.length > 0 ? "Edit" : "Choose"}</EditPeopleButton>}
+        trigger={<EditPeopleButton>{people.length > 0 ? t("actions.edit") : t("actions.choose")}</EditPeopleButton>}
       />
     </Choice>
   );
@@ -130,9 +134,10 @@ export function PeopleChoice({ projectId, label, people, onChange, leaveOut }: {
 
 /** Who sees it: a project, an organization. */
 export function VisibilityChoice({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { t } = useTranslation();
   return (
-    <Choice label="Visibility" hint={VISIBILITY_OPTIONS.find((o) => o.value === value)?.hint}>
-      <VisibilitySelect label="Visibility" value={value} onChange={onChange} />
+    <Choice label={t("create.visibility")} hint={VISIBILITY_OPTIONS.find((o) => o.value === value)?.hint}>
+      <VisibilitySelect label={t("create.visibility")} value={value} onChange={onChange} />
     </Choice>
   );
 }
@@ -140,7 +145,7 @@ export function VisibilityChoice({ value, onChange }: { value: string; onChange:
 /** What is said about it, in Markdown; `template`, at the end of its label's line, what it starts from. */
 export function MarkdownField({
   projectId,
-  label = "Description",
+  label: given,
   value,
   onChange,
   rows,
@@ -153,6 +158,8 @@ export function MarkdownField({
   rows: number;
   template?: ReactNode;
 }) {
+  const { t } = useTranslation();
+  const label = given ?? t("create.description");
   return (
     <div className="field">
       <div className="create-label">

@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
 import { api, plural, timeAgo, type S, bytes } from "../../api/client";
-import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, StorageKinds, useFormRun } from "../../components/ui";
+import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, Tile, QuotaBar, StorageKinds, useFormRun } from "../../components/ui";
+import { SecretField } from "../../components/SecretField";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select } from "../../components/controls";
 import { AccessTokens, DeployTokens } from "../../components/Tokens";
@@ -1176,7 +1177,7 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
     <ListSection
       id="protected-tags"
       title="Protected tags"
-      description="Who can create matching tags. Nobody can move or delete them by pushing; Maintainers can delete them here."
+      description="Who can create matching tags and run their pipelines, which get the protected CI variables. Nobody can move or delete them by pushing; Maintainers can delete them here."
       add="Protect a tag"
       adding={adding}
       onClose={close}
@@ -1554,9 +1555,7 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
           <Field label="Username" hint="Optional: GitLab, GitHub, Gitea and Forgejo take any name with a token.">
             <input value={form.username} autoComplete="off" {...AS_TYPED} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           </Field>
-          <Field label="Token or password" hint={form.direction === "push" ? "With write access to the repository. Kept encrypted." : "Optional for a public repository. Kept encrypted."}>
-            <PasswordInput autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
-          </Field>
+          <SecretField label="Token or password" hint={`${form.direction === "push" ? "With write access to the repository." : "Optional for a public repository."} Kept encrypted.`} whose="projects" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
         </div>
         {form.direction === "pull" ? (
           <div className="row wrap">

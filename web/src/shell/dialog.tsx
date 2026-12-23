@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 
 /**
@@ -21,6 +22,7 @@ export type Ask = {
 const AskCtx = createContext<(a: Ask) => Promise<string | null>>(() => Promise.resolve(null));
 
 export function DialogProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
   const [q, setQ] = useState<Ask | null>(null);
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -97,7 +99,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                 )}
                 <div className="modal-actions">
                   <button type="button" ref={cancelRef} className="btn" onClick={() => close(null)}>
-                    Cancel
+                    {t("actions.cancel")}
                   </button>
                   <button type="submit" ref={goRef} className={`btn ${q.danger ? "danger solid" : "primary"}`} disabled={!ready}>
                     {q.action}

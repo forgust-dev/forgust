@@ -138,7 +138,7 @@ test("a runner is added in three steps: its settings, its command, then its mach
   // a setting changed on the way: the same runner, the same command
   await window.getByRole("button", { name: "Back" }).click();
   await expect(name).toHaveValue(called);
-  await window.getByRole("checkbox", { name: "Protected branches only" }).check();
+  await window.getByRole("checkbox", { name: "Protected branches and tags only" }).check();
   await window.getByRole("button", { name: "Next" }).click();
   await expect(command).toContainText(first);
   await expect(row).toHaveCount(1);
@@ -188,7 +188,7 @@ test("a runner whose jobs run on its machine itself: a tag, and one command that
   await expect(window).toContainText("each can read the files and secrets of the others");
   await expect(window.getByRole("checkbox", { name: "Run jobs without tags too" })).toHaveCount(0);
   await page.keyboard.press("Enter");
-  const tags = window.getByLabel("Tags");
+  const tags = window.getByRole("textbox", { name: "Tags" });
   await expect(tags).toBeFocused();
   await tags.fill(tag);
   await expect(window).toContainText(`runs-on: [${tag}]`);
@@ -224,7 +224,7 @@ test("a runner whose jobs run on its machine itself: a tag, and one command that
   await row.getByRole("button", { name: /^Edit runner/ }).click();
   const edit = page.getByRole("dialog", { name: /^Edit runner/ });
   await expect(edit.getByRole("checkbox", { name: "Run jobs without tags too" })).toHaveCount(0);
-  await edit.getByRole("checkbox", { name: "Protected branches only" }).check();
+  await edit.getByRole("checkbox", { name: "Protected branches and tags only" }).check();
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(row).toContainText("protected");
   await expect(row).toContainText("without Docker");
@@ -248,6 +248,36 @@ test("CI/CD settings: variables", async ({ page }) => {
   await item.getByRole("button", { name: `Delete ${key}` }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete variable" }).click();
   await expect(page.locator(".item", { hasText: key })).toHaveCount(0);
+});
+
+test("CI/CD settings: a variable that is a reference to the secret storage", async ({ page }) => {
+  // the scratch server has no secret storage: the page is told it has, and what it saves is answered here
+  await page.route("**/api/v1/session", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), secret_storage: { variables: true, admin: false, projects: false } } });
+  });
+  const saved: Record<string, unknown>[] = [];
+  await page.route("**/api/v1/projects/*/variables", async (route) => {
+    if (route.request().method() === "POST") {
+      saved.push(route.request().postDataJSON());
+    }
+    return route.fulfill({ json: saved });
+  });
+  await page.goto(`${P}/-/settings/ci_cd`);
+  await page.getByRole("button", { name: "Add a variable" }).click();
+  const variable = page.getByRole("dialog", { name: "Add a variable" });
+  await variable.getByLabel("Key", { exact: true }).fill("DB_PASSWORD");
+  await variable.getByRole("combobox", { name: "Source" }).click();
+  await page.getByRole("option", { name: /^Secret storage/ }).click();
+  // always masked: there is nothing to choose
+  await expect(variable.getByRole("checkbox", { name: /Masked/ })).toBeChecked();
+  await expect(variable.getByRole("checkbox", { name: /Masked/ })).toBeDisabled();
+  await variable.getByLabel(/^Reference/).fill("secret/shop/db#password");
+  await variable.getByRole("button", { name: "Add variable" }).click();
+  const item = page.locator(".item", { hasText: "DB_PASSWORD" });
+  await expect(item).toContainText("Secret storage");
+  await expect(item).toContainText("secret/shop/db#password");
+  expect(saved[0]).toMatchObject({ source: "reference", value: "secret/shop/db#password", masked: true });
 });
 
 test("commit list shows pipeline status", async ({ page }) => {

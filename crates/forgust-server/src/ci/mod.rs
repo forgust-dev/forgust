@@ -8,11 +8,13 @@ pub mod environments;
 pub mod forgust_runner;
 pub mod hooks;
 pub mod keywords;
+pub mod leases;
 pub mod oidc;
 pub mod pipeline;
 pub mod reports;
 mod runner_logs;
 pub mod schedule;
+pub mod secrets;
 pub mod security;
 pub mod seekable;
 pub mod test_files;
@@ -160,15 +162,16 @@ async fn mr_pipeline_once(state: &AppState, mr_id: i64, sha: &str, trigger: pipe
 }
 
 /// Whether `p` may run pipelines (and jobs) for `git_ref`: Developer+, and on
-/// a protected branch, someone who may push or merge there (as GitLab).
-/// Tags have no protection rules yet.
+/// a protected branch, someone who may push or merge there, on a protected
+/// tag, someone who may create it (as GitLab): its pipelines get the protected
+/// variables.
 pub async fn may_run(state: &AppState, p: &Principal, proj: &Project, git_ref: &str, tag: bool) -> crate::error::ApiResult<bool> {
     use crate::auth::authz::{ProjectAction, can_project};
     if !can_project(state, p, ProjectAction::Push, proj).await? {
         return Ok(false);
     }
     if tag {
-        return Ok(true);
+        return crate::services::mr::tag_rights(state, p, proj, git_ref).await;
     }
     crate::services::mr::branch_rights(state, p, proj, git_ref, true).await
 }
@@ -223,17 +226,32 @@ pub async fn builtin_job_variables(
     }
 }
 
-/// CI/CD variables of the project's groups (outermost first) and the project;
-/// protected ones only on protected refs.
-pub async fn settings_variables(state: &AppState, project: &Project, protected_ref: bool) -> anyhow::Result<Vec<Var>> {
-    let rows = forgust_db::ci_variables::for_project(&state.db, project.id, &project.traversal_ids).await?;
-    let mut out = Vec::new();
-    for r in rows {
-        if r.protected && !protected_ref {
+/// The CI/CD variables of a project's settings.
+#[derive(Default)]
+pub struct SettingsVariables {
+    pub values: Vec<Var>,
+    /// Those read from the secret storage when a job starts.
+    pub references: Vec<secrets::Wanted>,
+}
+
+/// CI/CD variables of the project's groups and the project (the closest one of
+/// each name); protected ones only on protected refs.
+pub async fn settings_variables(state: &AppState, project: &Project, protected_ref: bool) -> anyhow::Result<SettingsVariables> {
+    let mut rows = forgust_db::ci_variables::for_project(&state.db, project.id, &project.traversal_ids).await?;
+    rows.retain(|r| protected_ref || !r.protected);
+    let mut out = SettingsVariables::default();
+    for (i, r) in rows.iter().enumerate() {
+        // later ones win: a group's reference the project replaced is not read
+        if rows[i + 1..].iter().any(|later| later.key == r.key) {
             continue;
         }
         let value = state.secrets.decrypt_str(&r.value_enc)?;
-        out.push(Var { key: r.key, value, masked: r.masked, file: r.variable_type == "file" });
+        let file = r.variable_type == "file";
+        if r.is_reference() {
+            out.references.push(secrets::Wanted { name: r.key.clone(), reference: value, role: None, file });
+        } else {
+            out.values.push(Var { key: r.key.clone(), value, masked: r.masked, file });
+        }
     }
     Ok(out)
 }

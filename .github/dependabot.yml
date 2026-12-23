@@ -74,6 +74,21 @@ updates:
         patterns:
           - "*"
 
+  # accent-cli, for the translations workflow
+  - package-ecosystem: "npm"
+    directory: "/web/tools/accent"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      accent:
+        patterns:
+          - "*"
+
   - package-ecosystem: "docker-compose"
     # compose.yml (the released image) and deploy/compose.demo.yml
     directories: ["/", "/deploy"]

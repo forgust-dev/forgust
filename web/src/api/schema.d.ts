@@ -154,7 +154,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Is every part of the instance working: database, blob store, email, git, workers, runners,
+         * Is every part of the instance working: database, blob store, secret storage, email, git, workers, runners,
          *     backups.
          */
         get: operations["health"];
@@ -418,6 +418,23 @@ export interface paths {
         put?: never;
         /** Create an instance runner; its token is shown only in the answer (administrators; browser session only). */
         post: operations["create_instance_runner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/secret_storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the secret storage is set up and answers, and what it is used for. Asks it now. */
+        get: operations["status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2768,7 +2785,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge). */
+        /** Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge; on protected tags, who may create them). */
         post: operations["cancel_job"];
         delete?: never;
         options?: never;
@@ -2785,7 +2802,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge). */
+        /** Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge; on protected tags, who may create them). */
         post: operations["play_job"];
         delete?: never;
         options?: never;
@@ -2819,7 +2836,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge). */
+        /** Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge; on protected tags, who may create them). */
         post: operations["retry_job"];
         delete?: never;
         options?: never;
@@ -3883,7 +3900,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge). */
+        /** Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge; on protected tags, who may create them). */
         post: operations["cancel_pipeline"];
         delete?: never;
         options?: never;
@@ -11786,6 +11803,68 @@ export interface components {
             /** @description A code from the authenticator app. */
             totp: boolean;
         };
+        SecretStorageConnection: {
+            /** @description Without a user or a password. */
+            address: string;
+            /** @description `approle` or `token`. */
+            auth: string;
+            /** @description Why it can't be used now. */
+            error?: string | null;
+            /**
+             * Format: int64
+             * @description How long it took to answer.
+             */
+            millis: number;
+            namespace: string;
+        };
+        /** @description Something the secret storage can be used for. */
+        SecretStoragePurpose: {
+            /** @description Why it does not work now (its key can't be used). */
+            error?: string | null;
+            kind: components["schemas"]["SecretStoragePurposeKind"];
+            on: boolean;
+            /** @description The transit key, the role or the folder it uses. */
+            uses?: string | null;
+        };
+        /** @enum {string} */
+        SecretStoragePurposeKind: "root_key" | "id_tokens" | "commits" | "job_secrets" | "admin_tokens" | "project_tokens";
+        SecretStorageRootKey: {
+            /** @description A newer key waits for every server to load it. */
+            loading: boolean;
+            /** @description What older keys sealed is being re-encrypted. */
+            resealing: boolean;
+            /**
+             * Format: date-time
+             * @description In use since.
+             */
+            since: string;
+            /** Format: int32 */
+            version: number;
+        };
+        SecretStorageStatus: {
+            connection?: components["schemas"]["SecretStorageConnection"] | null;
+            /**
+             * Format: int64
+             * @description Running jobs that hold temporary credentials.
+             */
+            jobs_holding: number;
+            /**
+             * Format: int64
+             * @description Ended jobs whose temporary credentials could not be revoked yet.
+             */
+            jobs_unrevoked: number;
+            root_key?: components["schemas"]["SecretStorageRootKey"] | null;
+            uses: components["schemas"]["SecretStoragePurpose"][];
+        };
+        /** @description Which secrets can be references to the secret storage on this instance. */
+        SecretStorageUse: {
+            /** @description The tokens of the admin area (`secretref:mount/path#field`). */
+            admin: boolean;
+            /** @description The tokens of a project's settings (`secretref:mount/path#field`). */
+            projects: boolean;
+            /** @description CI variables. */
+            variables: boolean;
+        };
         SectionReport: {
             /** Format: int32 */
             approvals_required: number;
@@ -11944,6 +12023,7 @@ export interface components {
              */
             email_enabled: boolean;
             impersonator?: components["schemas"]["UserDto"] | null;
+            secret_storage: components["schemas"]["SecretStorageUse"];
             user: components["schemas"]["UserDto"];
         };
         SetQuota: {
@@ -12672,6 +12752,12 @@ export interface components {
             masked?: boolean | null;
             /** @description Omit to keep the current setting (false for a new variable). */
             protected?: boolean | null;
+            /**
+             * @description `value`, or `reference`: the value is a reference, `mount/path#field`, that
+             *     jobs read when they start, always masked. Omit to keep the current one
+             *     (`value` for a new variable).
+             */
+            source?: string | null;
             /** @description Omit to keep the current value (masked variables are write-only). */
             value?: string | null;
             variable_type?: string;
@@ -12681,12 +12767,19 @@ export interface components {
             key: string;
             masked: boolean;
             protected: boolean;
-            /** @description Absent for masked variables: they are write-only. */
+            /** @description `value`, or `reference`: the value is `mount/path#field`, read when a job starts. */
+            source: string;
+            /**
+             * @description Absent for masked variables: they are write-only. A reference to the secret storage
+             *     (`source`) is no secret and is given.
+             */
             value?: string | null;
             variable_type: string;
         };
         /** @description What a commit's signature says. */
         Verification: {
+            /** @description Forgust made the commit (a merge, an edit in the browser) and signed it. */
+            by_forgust: boolean;
             /** @description The key's fingerprint (OpenPGP: primary key, hex; SSH: `SHA256:...`). */
             key_fingerprint?: string | null;
             /** @description `PGP`, `SSH` or `X509`. */
@@ -13447,6 +13540,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NewRunnerToken"];
+                };
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretStorageStatus"];
                 };
             };
         };

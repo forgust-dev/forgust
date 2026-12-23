@@ -2,6 +2,7 @@
 /data
 /web/node_modules
 /web/tools/gen-api/node_modules
+/web/tools/accent/node_modules
 /web/dist
 /bench/results
 # the pages `assay view` writes

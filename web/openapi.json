@@ -327,7 +327,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Is every part of the instance working: database, blob store, email, git, workers, runners,\nbackups.",
+        "summary": "Is every part of the instance working: database, blob store, secret storage, email, git, workers, runners,\nbackups.",
         "operationId": "health",
         "responses": {
           "200": {
@@ -763,6 +763,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NewRunnerToken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/secret_storage": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whether the secret storage is set up and answers, and what it is used for. Asks it now.",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretStorageStatus"
                 }
               }
             }
@@ -4889,7 +4909,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge).",
+        "summary": "Cancel a job; a running one stops at its runner's next update (Developers; on protected branches, who may push or merge; on protected tags, who may create them).",
         "operationId": "cancel_job",
         "responses": {
           "200": {
@@ -4909,7 +4929,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge).",
+        "summary": "Start a manual or delayed job now, as the caller (Developers; on protected branches, who may push or merge; on protected tags, who may create them).",
         "operationId": "play_job",
         "responses": {
           "200": {
@@ -4945,7 +4965,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge).",
+        "summary": "Retry the latest attempt of a finished job (Developers; on protected branches, who may push or merge; on protected tags, who may create them).",
         "operationId": "retry_job",
         "responses": {
           "200": {
@@ -6716,7 +6736,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge).",
+        "summary": "Cancel a pipeline's unfinished jobs (Developers; on protected branches, who may push or merge; on protected tags, who may create them).",
         "operationId": "cancel_pipeline",
         "responses": {
           "200": {
@@ -26286,6 +26306,181 @@
           }
         }
       },
+      "SecretStorageConnection": {
+        "type": "object",
+        "required": [
+          "address",
+          "namespace",
+          "auth",
+          "millis"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Without a user or a password."
+          },
+          "auth": {
+            "type": "string",
+            "description": "`approle` or `token`."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it can't be used now."
+          },
+          "millis": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long it took to answer.",
+            "minimum": 0
+          },
+          "namespace": {
+            "type": "string"
+          }
+        }
+      },
+      "SecretStoragePurpose": {
+        "type": "object",
+        "description": "Something the secret storage can be used for.",
+        "required": [
+          "kind",
+          "on"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it does not work now (its key can't be used)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretStoragePurposeKind"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "uses": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The transit key, the role or the folder it uses."
+          }
+        }
+      },
+      "SecretStoragePurposeKind": {
+        "type": "string",
+        "enum": [
+          "root_key",
+          "id_tokens",
+          "commits",
+          "job_secrets",
+          "admin_tokens",
+          "project_tokens"
+        ]
+      },
+      "SecretStorageRootKey": {
+        "type": "object",
+        "required": [
+          "version",
+          "since",
+          "loading",
+          "resealing"
+        ],
+        "properties": {
+          "loading": {
+            "type": "boolean",
+            "description": "A newer key waits for every server to load it."
+          },
+          "resealing": {
+            "type": "boolean",
+            "description": "What older keys sealed is being re-encrypted."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "In use since."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SecretStorageStatus": {
+        "type": "object",
+        "required": [
+          "uses",
+          "jobs_holding",
+          "jobs_unrevoked"
+        ],
+        "properties": {
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SecretStorageConnection",
+                "description": "Absent: the configuration has no `[secret_storage]`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobs_holding": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Running jobs that hold temporary credentials."
+          },
+          "jobs_unrevoked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ended jobs whose temporary credentials could not be revoked yet."
+          },
+          "root_key": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SecretStorageRootKey",
+                "description": "The key stored secrets are sealed with, when the secret storage wraps it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretStoragePurpose"
+            }
+          }
+        }
+      },
+      "SecretStorageUse": {
+        "type": "object",
+        "description": "Which secrets can be references to the secret storage on this instance.",
+        "required": [
+          "variables",
+          "admin",
+          "projects"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "The tokens of the admin area (`secretref:mount/path#field`)."
+          },
+          "projects": {
+            "type": "boolean",
+            "description": "The tokens of a project's settings (`secretref:mount/path#field`)."
+          },
+          "variables": {
+            "type": "boolean",
+            "description": "CI variables."
+          }
+        }
+      },
       "SectionReport": {
         "type": "object",
         "required": [
@@ -26610,7 +26805,8 @@
         "required": [
           "user",
           "csrf_token",
-          "email_enabled"
+          "email_enabled",
+          "secret_storage"
         ],
         "properties": {
           "csrf_token": {
@@ -26631,6 +26827,9 @@
                 "type": "null"
               }
             ]
+          },
+          "secret_storage": {
+            "$ref": "#/components/schemas/SecretStorageUse"
           },
           "user": {
             "$ref": "#/components/schemas/UserDto"
@@ -28620,6 +28819,13 @@
             ],
             "description": "Omit to keep the current setting (false for a new variable)."
           },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`value`, or `reference`: the value is a reference, `mount/path#field`, that\njobs read when they start, always masked. Omit to keep the current one\n(`value` for a new variable)."
+          },
           "value": {
             "type": [
               "string",
@@ -28636,6 +28842,7 @@
         "type": "object",
         "required": [
           "key",
+          "source",
           "variable_type",
           "protected",
           "masked",
@@ -28654,12 +28861,16 @@
           "protected": {
             "type": "boolean"
           },
+          "source": {
+            "type": "string",
+            "description": "`value`, or `reference`: the value is `mount/path#field`, read when a job starts."
+          },
           "value": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Absent for masked variables: they are write-only."
+            "description": "Absent for masked variables: they are write-only. A reference to the secret storage\n(`source`) is no secret and is given."
           },
           "variable_type": {
             "type": "string"
@@ -28671,9 +28882,14 @@
         "description": "What a commit's signature says.",
         "required": [
           "signature_type",
-          "verification_status"
+          "verification_status",
+          "by_forgust"
         ],
         "properties": {
+          "by_forgust": {
+            "type": "boolean",
+            "description": "Forgust made the commit (a merge, an edit in the browser) and signed it."
+          },
           "key_fingerprint": {
             "type": [
               "string",

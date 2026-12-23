@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover } from "./controls";
 import { composing } from "../shell/platform";
+import { inLocale } from "../words";
 
 /**
  * A date as the API writes it, "YYYY-MM-DD", read and written from its parts: a Date parsed
@@ -25,7 +27,8 @@ function addMonths(x: Ymd, n: number): Ymd {
 }
 /** Weeks start on Monday, as ISO dates do: 0 is Monday, 6 Sunday. */
 const weekday = (x: Ymd) => (local(x).getDay() + 6) % 7;
-const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+/** Their names as the language chosen shortens them ("Mo", "lu"): the 1st of January 2024 was a Monday. */
+const weekdays = () => Array.from({ length: 7 }, (_, i) => inLocale(new Date(2024, 0, i + 1), { weekday: "short" }).slice(0, 2));
 
 function parse(s: string): Ymd | null {
   const r = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim());
@@ -36,6 +39,7 @@ function parse(s: string): Ymd | null {
 
 /** A month to pick a day in. Arrows move a day or a week, Page Up and Down a month. */
 function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => void }) {
+  const { t } = useTranslation();
   const [focus, setFocus] = useState<Ymd>(value ?? ymd(new Date()));
   // the keyboard moves focus with the day; the month buttons leave it where it is
   const keyed = useRef(true);
@@ -44,7 +48,7 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
   const first = { y: focus.y, m: focus.m, d: 1 };
   const start = shift(first, -weekday(first));
   const weeks = Array.from({ length: 6 }, (_, w) => Array.from({ length: 7 }, (_, i) => shift(start, w * 7 + i)));
-  const title = local(first).toLocaleDateString([], { month: "long", year: "numeric" });
+  const title = inLocale(local(first), { month: "long", year: "numeric" });
 
   useEffect(() => {
     if (keyed.current) grid.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
@@ -77,19 +81,19 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
   return (
     <div className="calendar">
       <div className="calendar-head">
-        <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => month(-1)}>
+        <button type="button" className="icon-btn" aria-label={t("date.previous_month")} onClick={() => month(-1)}>
           <ChevronLeft size={16} />
         </button>
         <span className="calendar-title" aria-live="polite">
           {title}
         </span>
-        <button type="button" className="icon-btn" aria-label="Next month" onClick={() => month(1)}>
+        <button type="button" className="icon-btn" aria-label={t("date.next_month")} onClick={() => month(1)}>
           <ChevronRight size={16} />
         </button>
       </div>
       <div className="calendar-grid" role="grid" aria-label={title} ref={grid} onKeyDown={keys}>
         <div className="calendar-row" role="row">
-          {WEEKDAYS.map((w) => (
+          {weekdays().map((w) => (
             <span key={w} className="calendar-wd" role="columnheader">
               {w}
             </span>
@@ -104,7 +108,7 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
                   tabIndex={same(focus, d) ? 0 : -1}
                   className={`calendar-day${d.m !== focus.m ? " out" : ""}${same(today, d) ? " today" : ""}${same(value, d) ? " on" : ""}`}
                   aria-current={same(today, d) ? "date" : undefined}
-                  aria-label={local(d).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+                  aria-label={inLocale(local(d), { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
                   onClick={() => onPick(d)}
                 >
                   {d.d}
@@ -124,6 +128,7 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
  * date when you leave it or press Enter, so retyping a date does not clear it on the way.
  */
 export function DateField({ value, onChange, label, required }: { value: string; onChange: (v: string) => void; label?: string; required?: boolean }) {
+  const { t } = useTranslation();
   const [text, setText] = useState(value);
   const [open, setOpen] = useState(false);
   // a date set from elsewhere (picked, saved) shows as it is
@@ -160,7 +165,7 @@ export function DateField({ value, onChange, label, required }: { value: string;
       <input
         type="text"
         autoComplete="off"
-        placeholder="YYYY-MM-DD"
+        placeholder={t("date.format")}
         aria-label={label}
         required={required}
         aria-invalid={text.trim() !== "" && !parse(text) ? true : undefined}
@@ -172,9 +177,9 @@ export function DateField({ value, onChange, label, required }: { value: string;
       <Popover
         open={open}
         onOpenChange={setOpen}
-        label="Calendar"
+        label={t("date.calendar")}
         trigger={
-          <button type="button" className="icon-btn" aria-label="Calendar" title="Pick a date">
+          <button type="button" className="icon-btn" aria-label={t("date.calendar")} title={t("date.pick")}>
             <CalendarDays size={15} />
           </button>
         }
@@ -183,7 +188,7 @@ export function DateField({ value, onChange, label, required }: { value: string;
         {value && (
           <div className="calendar-foot">
             <button type="button" className="link-btn small" onClick={() => pick("")}>
-              Clear
+              {t("date.clear")}
             </button>
           </div>
         )}
@@ -217,6 +222,7 @@ const TIME_PATTERN = "\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*";
  * without its date, keeps the form from being sent.
  */
 export function DateTimeField({ value, onChange, defaultTime = END_OF_DAY }: { value: string; onChange: (v: string) => void; defaultTime?: string }) {
+  const { t } = useTranslation();
   const [date = "", time = ""] = value ? value.split("T") : [];
   const [text, setText] = useState(time);
   // the time this field last sent: its echo leaves the text as typed
@@ -258,15 +264,15 @@ export function DateTimeField({ value, onChange, defaultTime = END_OF_DAY }: { v
   };
   return (
     <span className="datetime-field">
-      <DateField value={date} onChange={setDate} label="Date" required={!date && !!parseTime(text)} />
+      <DateField value={date} onChange={setDate} label={t("date.date")} required={!date && !!parseTime(text)} />
       <input
         type="text"
         className="time-field"
         autoComplete="off"
-        placeholder="HH:MM"
-        aria-label="Time"
+        placeholder="HH:MM" // not words: a format
+        aria-label={t("date.time")}
         pattern={TIME_PATTERN}
-        title="A time of day, HH:MM"
+        title={t("date.time_hint")}
         aria-invalid={text.trim() !== "" && !parseTime(text) ? true : undefined}
         value={text}
         onChange={(e) => type(e.target.value)}

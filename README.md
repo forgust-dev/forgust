@@ -132,6 +132,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - An SBOM for each tag
 - OIDC (alone if you want: no passwords), passkeys, two-factor authentication and access tokens
 - Personal tokens describe themselves at `/api/v1/user/tokens/self`; the REST API and MCP identify revoked or expired personal tokens
+- An optional secret storage, [OpenBao](https://openbao.org) or HashiCorp Vault: it wraps the key stored secrets are sealed with (which can then be rotated), holds the configuration's secrets, the CI jobs' and tokens in settings, gives jobs temporary credentials, and signs CI ID tokens and the commits Forgust makes
 - Session policy, strict CSP, rate limits
 
 ### 🛠️ Administration

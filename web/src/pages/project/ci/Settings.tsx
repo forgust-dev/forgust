@@ -11,12 +11,13 @@ import { saveCiSettings, useCiSettings } from "../ciSettings";
 import { Select } from "../../../components/controls";
 import { useToast } from "../../../shell/toast";
 import { useConfirm } from "../../../shell/dialog";
+import { useSession } from "../../../session";
 import type { Ctx } from "../Project";
 
 // ---------------------------------------------------------------- variables
 
-type VarForm = { key: string; value: string; variable_type: string; protected: boolean; masked: boolean; description: string };
-const EMPTY: VarForm = { key: "", value: "", variable_type: "env_var", protected: false, masked: false, description: "" };
+type VarForm = { key: string; value: string; source: string; variable_type: string; protected: boolean; masked: boolean; description: string };
+const EMPTY: VarForm = { key: "", value: "", source: "value", variable_type: "env_var", protected: false, masked: false, description: "" };
 
 /** CI/CD variables of a project (`/projects/:id`) or group (`/groups/:id`). */
 export function VariablesPanel({ base }: { base: string }) {
@@ -28,6 +29,7 @@ export function VariablesPanel({ base }: { base: string }) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [shown, setShown] = useState<Record<string, boolean>>({});
+  const secretStorage = useSession().secretStorage.variables;
   const fresh = useJustAdded();
   const close = () => {
     setForm(null);
@@ -39,7 +41,8 @@ export function VariablesPanel({ base }: { base: string }) {
     setError(null);
     try {
       // masked values are write-only: an empty value keeps the stored one
-      const body = { ...form, value: editing && form.masked && !form.value ? undefined : form.value };
+      const keeps = editing && form.masked && form.source === "value" && !form.value;
+      const body = { ...form, value: keeps ? undefined : form.value };
       await api.post(`${base}/variables`, body);
       toast.ok(`Saved ${form.key}`);
       fresh.mark(form.key);
@@ -78,7 +81,7 @@ export function VariablesPanel({ base }: { base: string }) {
     >
       <div className="stack">
         <p className="muted small" style={{ margin: 0 }}>
-          Values are encrypted at rest. <strong>Protected</strong> variables only reach pipelines of protected branches;{" "}
+          Values are encrypted at rest. <strong>Protected</strong> variables only reach pipelines of protected branches and tags;{" "}
           <strong>masked</strong> ones are hidden in job logs and cannot be read back here.
         </p>
         <FormDialog open={form != null} onClose={close} title={editing ? "Edit the variable" : "Add a variable"}>
@@ -100,9 +103,27 @@ export function VariablesPanel({ base }: { base: string }) {
                 />
               </Field>
             </div>
-            <Field label="Value" hint={editing && form.masked ? "Leave empty to keep the current value" : undefined}>
-              <textarea rows={3} value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} style={{ fontFamily: "var(--mono)", fontSize: 13 }} />
-            </Field>
+            {(secretStorage || form.source === "reference") && (
+              <Field label="Source">
+                <Select
+                  value={form.source}
+                  onChange={(v) => setForm({ ...form, source: v, value: "", masked: form.masked || v === "reference" })}
+                  options={[
+                    { value: "value", label: "A value kept here" },
+                    { value: "reference", label: "Secret storage", hint: "Jobs read it when they start, with the rights it gives them" },
+                  ]}
+                />
+              </Field>
+            )}
+            {form.source === "reference" ? (
+              <Field label="Reference" hint="The mount, the path and the field: secret/my-app/db#password. A workflow can name the same path: only the secret storage's role decides which branches may read it">
+                <input className="mono" value={form.value} {...AS_TYPED} onChange={(e) => setForm({ ...form, value: e.target.value })} required />
+              </Field>
+            ) : (
+              <Field label="Value" hint={editing && form.masked ? "Leave empty to keep the current value" : undefined}>
+                <textarea rows={3} value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} style={{ fontFamily: "var(--mono)", fontSize: 13 }} />
+              </Field>
+            )}
             <Field label="Description">
               <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
             </Field>
@@ -111,7 +132,8 @@ export function VariablesPanel({ base }: { base: string }) {
                 <input type="checkbox" checked={form.protected} onChange={(e) => setForm({ ...form, protected: e.target.checked })} /> Protected
               </label>
               <label className="check">
-                <input type="checkbox" checked={form.masked} onChange={(e) => setForm({ ...form, masked: e.target.checked })} /> Masked (8+ characters, one line, no spaces)
+                <input type="checkbox" checked={form.masked} disabled={form.source === "reference"} onChange={(e) => setForm({ ...form, masked: e.target.checked })} />{" "}
+                {form.source === "reference" ? "Masked (always, from the secret storage)" : "Masked (8+ characters, one line, no spaces)"}
               </label>
             </div>
             <FormActions label={editing ? "Save" : "Add variable"} onCancel={close} />
@@ -130,11 +152,11 @@ export function VariablesPanel({ base }: { base: string }) {
                     <div className="grow" style={{ minWidth: 0 }}>
                       <code>{v.key}</code>{" "}
                       {v.protected && <span className="badge">protected</span>} {v.masked && <span className="badge">masked</span>}{" "}
-                      {v.variable_type === "file" && <span className="badge">file</span>}
+                      {v.variable_type === "file" && <span className="badge">file</span>} {v.source === "reference" && <span className="badge">Secret storage</span>}
                       {v.description && <div className="small muted ellipsis">{v.description}</div>}
                     </div>
                     <span className="mono small ellipsis" style={{ maxWidth: 260 }}>
-                      {v.masked ? "••••••••" : shown[v.key] ? v.value : "••••"}
+                      {v.source === "reference" ? v.value : v.masked ? "••••••••" : shown[v.key] ? v.value : "••••"}
                     </span>
                     {!v.masked && (
                       <button className="icon-btn" aria-label={shown[v.key] ? `Hide ${v.key}` : `Reveal ${v.key}`} onClick={() => setShown({ ...shown, [v.key]: !shown[v.key] })}>
@@ -147,7 +169,7 @@ export function VariablesPanel({ base }: { base: string }) {
                       aria-label={`Edit ${v.key}`}
                       onClick={() => {
                         setEditing(true);
-                        setForm({ key: v.key, value: v.value ?? "", variable_type: v.variable_type, protected: v.protected, masked: v.masked, description: v.description });
+                        setForm({ key: v.key, value: v.value ?? "", source: v.source, variable_type: v.variable_type, protected: v.protected, masked: v.masked, description: v.description });
                       }}
                     >
                       <Pencil size={15} />

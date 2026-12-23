@@ -1,0 +1,204 @@
+{
+  "language": "Language",
+  "password": {
+    "hide": "Hide the password",
+    "show": "Show the password",
+    "show_label": "Show"
+  },
+  "loading": "Loading…",
+  "dismiss": "Dismiss",
+  "undo": "Undo",
+  "just_now": "just now",
+  "not_found": {
+    "title": "Not found",
+    "text": "This page does not exist, or you do not have access to it."
+  },
+  "back_to_home": "Back to Home",
+  "page_failed": "This page could not be shown",
+  "visibility": {
+    "private": "Private",
+    "internal": "Internal",
+    "public": "Public"
+  },
+  "state": {
+    "opened": "Open",
+    "draft": "Draft",
+    "merged": "Merged",
+    "closed": "Closed"
+  },
+  "status": {
+    "success": "passed",
+    "failed": "failed",
+    "failed_allowed": "failed (allowed)",
+    "running": "running",
+    "canceling": "canceling",
+    "canceled": "canceled",
+    "pending": "pending",
+    "preparing": "preparing",
+    "waiting_for_resource": "waiting",
+    "skipped": "skipped",
+    "manual": "manual",
+    "created": "created",
+    "scheduled": "scheduled"
+  },
+  "size": {
+    "B": "{{n}} B",
+    "KB": "{{n}} KB",
+    "MB": "{{n}} MB",
+    "GB": "{{n}} GB",
+    "TB": "{{n}} TB"
+  },
+  "actions": {
+    "cancel": "Cancel",
+    "save": "Save",
+    "edit": "Edit",
+    "delete": "Delete",
+    "choose": "Choose"
+  },
+  "copy": {
+    "copy": "Copy",
+    "code": "Copy the code",
+    "copied": "Copied",
+    "code_failed": "Copy failed",
+    "failed": "Failed<more> to copy</more>",
+    "link": "Link copied",
+    "link_to": "Link to “{{name}}” copied"
+  },
+  "outline": "Outline",
+  "bad_diagram": "Not a valid diagram: {{error}}",
+  "editor": {
+    "write": "Write",
+    "preview": "Preview",
+    "hint": "Markdown · @ # ! to reference",
+    "hint_commands": "Markdown · @ # ! to reference · / for commands",
+    "attach_hint": "Attach files (or paste or drop them)",
+    "attach": "Attach a file",
+    "files": "Files to attach",
+    "uploading_one": "Uploading {{count}} file…",
+    "uploading_many": "Uploading {{count}} files…",
+    "uploading_other": "Uploading {{count}} files…",
+    "upload_failed": "upload failed",
+    "suggestions": "Suggestions",
+    "ai": "ai",
+    "empty": "Nothing to preview.",
+    "rendering": "Rendering…",
+    "unavailable": "Preview unavailable."
+  },
+  "date": {
+    "previous_month": "Previous month",
+    "next_month": "Next month",
+    "format": "YYYY-MM-DD",
+    "calendar": "Calendar",
+    "pick": "Pick a date",
+    "clear": "Clear",
+    "date": "Date",
+    "time": "Time",
+    "time_hint": "A time of day, HH:MM",
+    "today": "Today",
+    "yesterday": "Yesterday"
+  },
+  "select": {
+    "filter": "Filter…",
+    "filter_label": "Filter: {{name}}",
+    "empty": "Nothing matches",
+    "searching": "Searching…",
+    "actions_for": "Actions for {{name}}",
+    "actions": "Actions"
+  },
+  "pager": {
+    "previous": "Previous",
+    "next": "Next",
+    "newer": "Newer",
+    "older": "Older",
+    "page": "Page {{page}}"
+  },
+  "ring": {
+    "of": "{{done}} of {{total}}",
+    "done": "done",
+    "blocks": "blocks",
+    "care": "needs attention"
+  },
+  "marks": {
+    "imported": "imported",
+    "imported_hint": "Imported: this person has no account here",
+    "confidential": "Confidential",
+    "confidential_hint": "Confidential: only Reporters and up, the author and assignees can see it",
+    "internal": "Internal",
+    "internal_hint": "Internal: only Reporters and up can see this comment",
+    "internal_comment": "Internal comment",
+    "internal_comment_hint": "Only Reporters and up see it"
+  },
+  "people": {
+    "none": "None",
+    "review_requested": "Review requested",
+    "commented": "Commented",
+    "approved": "Approved",
+    "requested_changes": "Requested changes",
+    "changes_hint": "@{{name}} requested changes: see the comment",
+    "see_comment": "{{state}}: see the comment",
+    "ask_again": "Ask {{name}} to review again",
+    "rerequest": "Re-request review from {{name}}",
+    "search": "Search people",
+    "search_label": "Search {{list}}",
+    "nobody": "Nobody matches."
+  },
+  "labels": {
+    "title": "Labels",
+    "filter": "Filter labels",
+    "no_match": "No label matches.",
+    "none_yet": "No labels yet.",
+    "manage": "Manage labels",
+    "milestone": "Milestone {{title}}"
+  },
+  "template": {
+    "label": "Description template",
+    "none": "No template",
+    "replace_title": "Replace the description?",
+    "replace_body": "What you wrote is replaced by this template.",
+    "replace": "Replace"
+  },
+  "reactions": {
+    "title": "Reactions",
+    "add": "Add a reaction",
+    "who": "{{who}} reacted with :{{name}}:",
+    "who_more_one": "{{who}} and {{count}} more reacted with :{{name}}:",
+    "who_more_many": "{{who}} and {{count}} more reacted with :{{name}}:",
+    "who_more_other": "{{who}} and {{count}} more reacted with :{{name}}:"
+  },
+  "create": {
+    "details": "Details",
+    "visibility": "Visibility",
+    "description": "Description"
+  },
+  "activity": {
+    "title": "Activity",
+    "show": "Show",
+    "all": "All",
+    "comments": "Comments",
+    "history": "History",
+    "empty": "Nothing yet."
+  },
+  "note": {
+    "closed": "closed",
+    "closed_via": "closed via merge request {{ref}}",
+    "reopened": "reopened",
+    "assigned": "assigned to {{on}}",
+    "unassigned": "unassigned {{off}}",
+    "assigned_both": "assigned to {{on}} and unassigned {{off}}",
+    "assigned_back": "assigned and unassigned {{on}}",
+    "review": "requested review from {{on}}",
+    "unreview": "removed review request for {{off}}",
+    "review_both": "requested review from {{on}} and removed review request for {{off}}",
+    "review_back": "requested review from {{on}} and took it back",
+    "labeled": "added {{on}}",
+    "unlabeled": "removed {{off}}",
+    "labeled_both": "added {{on}} and removed {{off}}",
+    "labeled_back": "added and removed {{on}}",
+    "milestone": "changed milestone to {{to}}",
+    "no_milestone": "removed milestone {{to}}",
+    "due": "changed due date to {{to}}",
+    "no_due": "removed due date",
+    "mentioned": "mentioned in {{ref}}"
+  },
+  "and": "{{list}} and {{last}}"
+}

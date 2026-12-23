@@ -335,7 +335,7 @@ pub async fn check_push(
                 return Ok(HookResponse { allowed: false, message: format!("You cannot update the protected tag {tag}.") });
             }
             let human = matches!(principal, Principal::User { user, .. } | Principal::Job { user, .. } if !user.is_bot() || level > 0);
-            if !(human && matching.iter().any(|r| r.create_access_level > 0 && level >= r.create_access_level.max(DEVELOPER))) {
+            if !(human && matching.iter().any(|r| r.allows(level))) {
                 let who = matching.iter().map(|r| r.create_access_level).max().unwrap_or(MAINTAINER);
                 let msg = if who == 0 {
                     format!("You are not allowed to create the protected tag {tag}: no one may.")

@@ -2,9 +2,11 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, CircleAlert, CircleCheck, GitPullRequest, CircleDot, ShieldAlert } from "lucide-react";
-import { api, timeAgo, type S } from "../api/client";
+import { useTranslation } from "react-i18next";
+import { api, type S } from "../api/client";
 import { useUserEvents } from "../shell/live";
 import { useToast } from "../shell/toast";
+import { ago } from "../words";
 import { Popover } from "./controls";
 
 type Item = S["Notification"];
@@ -49,6 +51,7 @@ function what(n: Item) {
 
 /** The bell: what reached you in the app, live. */
 export function InboxBell() {
+  const { t } = useTranslation(["nav", "common"]);
   const qc = useQueryClient();
   const toast = useToast();
   const [open, setOpen] = useState(false);
@@ -84,9 +87,9 @@ export function InboxBell() {
     <Popover
       open={open}
       onOpenChange={setOpen}
-      label="Notifications"
+      label={t("inbox.title")}
       trigger={
-        <button className="icon-btn inbox-btn" aria-label={unread ? `Notifications: ${unread} unread` : "Notifications"} title="Notifications">
+        <button className="icon-btn inbox-btn" aria-label={unread ? t("inbox.unread_count", { count: unread }) : t("inbox.title")} title={t("inbox.title")}>
           <Bell size={17} />
           {unread > 0 && <span className="inbox-count">{unread > 99 ? "99+" : unread}</span>}
         </button>
@@ -94,19 +97,19 @@ export function InboxBell() {
     >
       <div className="inbox">
         <div className="inbox-head">
-          <strong>Notifications</strong>
+          <strong>{t("inbox.title")}</strong>
           <span className="grow" />
           {unread > 0 && (
             <button className="link-btn small" onClick={() => read()}>
-              Mark all read
+              {t("inbox.mark_all")}
             </button>
           )}
           <Link className="link-btn small" to="/profile/notifications" onClick={() => setOpen(false)}>
-            Settings
+            {t("inbox.settings")}
           </Link>
         </div>
         {items.length === 0 ? (
-          <p className="muted small inbox-empty">{q.isLoading ? "Loading…" : "Nothing yet. Reviews, mentions and pipelines of yours show up here."}</p>
+          <p className="muted small inbox-empty">{q.isLoading ? t("common:loading") : t("inbox.empty")}</p>
         ) : (
           <ul className="inbox-list">
             {items.map((n) => (
@@ -123,10 +126,10 @@ export function InboxBell() {
                   <span className="inbox-text">
                     <span className="inbox-title ellipsis">{title(n)}</span>
                     <span className="muted small">
-                      {what(n)} · {n.project_path} · {timeAgo(n.created_at)}
+                      {what(n)} · {n.project_path} · {ago(n.created_at)}
                     </span>
                   </span>
-                  {!n.read && <span className="inbox-dot" aria-label="Unread" />}
+                  {!n.read && <span className="inbox-dot" aria-label={t("inbox.unread")} />}
                 </Link>
               </li>
             ))}

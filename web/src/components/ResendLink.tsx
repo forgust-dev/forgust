@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { useToast } from "../shell/toast";
 
@@ -10,6 +11,7 @@ export function ResendLink({
   path?: string;
   className?: string;
 }) {
+  const { t } = useTranslation("nav");
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   return (
@@ -21,7 +23,7 @@ export function ResendLink({
         setBusy(true);
         try {
           const r = await api.post<{ sent_to: string }>(path);
-          toast.ok(`Link sent to ${r.sent_to}`);
+          toast.ok(t("banner.resent", { email: r.sent_to }));
         } catch (e) {
           toast.error(e);
         } finally {
@@ -29,7 +31,7 @@ export function ResendLink({
         }
       }}
     >
-      Send the link again
+      {t("banner.resend")}
     </button>
   );
 }

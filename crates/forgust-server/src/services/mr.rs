@@ -414,6 +414,20 @@ pub async fn branch_rights(state: &AppState, principal: &Principal, p: &Project,
     Ok(matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))
 }
 
+/// Developer+ and, on a protected tag, a matching rule's level to create it.
+pub async fn tag_rights(state: &AppState, principal: &Principal, p: &Project, tag: &str) -> ApiResult<bool> {
+    if p.archived() {
+        return Ok(false);
+    }
+    let role = project_role(state, principal, p).await?;
+    if principal.direct_user().is_none() || role.level < DEVELOPER {
+        return Ok(false);
+    }
+    let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
+    let mut matching = rules.iter().filter(|r| r.matches(tag)).peekable();
+    Ok(matching.peek().is_none() || matching.any(|r| r.allows(role.level)))
+}
+
 /// For one who may not merge into `branch`: who may, in the words of the protected branches'
 /// settings ("Maintainers can merge into `main`"), the rule rather than a refusal.
 async fn merge_rule(state: &AppState, principal: &Principal, p: &Project, branch: &str) -> ApiResult<String> {

@@ -12,7 +12,9 @@ use super::project_for;
 use crate::auth::authz::{ProjectAction, can_project};
 use crate::auth::{Admin, SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
+use crate::secret_storage::REFERENCE;
 use crate::services::ai_review as svc;
+use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 use forgust_db::merge_requests::MergeRequest;
 use forgust_db::projects::Project;
@@ -422,12 +424,20 @@ pub async fn admin_set(
         None => None,
         Some("") => Some(None),
         Some(k) if k.len() > 4096 => return Err(ApiError::bad("the key is at most 4096 characters")),
-        Some(k) => Some(Some(state.secrets.encrypt(k.as_bytes()).map_err(ApiError::Internal)?)),
+        Some(k) => Some(Some(stored_secrets::seal(&state, Owner::Instance, k).await?)),
     };
     let sealed_options = match &s.secret_options {
         None => None,
         Some(m) if m.is_empty() => Some(None),
-        Some(m) => Some(Some(state.secrets.encrypt_json(m).map_err(ApiError::Internal)?)),
+        Some(m) => {
+            // a reference is kept without the spaces around it
+            let trimmed = |v: &String| if v.trim_start().starts_with(REFERENCE) { v.trim().to_string() } else { v.clone() };
+            let m: std::collections::BTreeMap<_, _> = m.iter().map(|(k, v)| (k.clone(), trimmed(v))).collect();
+            for v in m.values() {
+                stored_secrets::check(&state, Owner::Instance, v).await?;
+            }
+            Some(Some(state.secrets.encrypt_json(&m).map_err(ApiError::Internal)?))
+        }
     };
     let value = serde_json::to_value(&overrides).map_err(|e| ApiError::Internal(e.into()))?;
     forgust_db::ai_review::set_instance(
@@ -477,8 +487,11 @@ pub async fn admin_models(
     let base_url = b.base_url.trim();
     check_base_url(base_url)?;
     let key = match b.api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
-        Some(k) => Some(k),
-        None => svc::api_key(&state).await.map_err(ApiError::Internal)?,
+        Some(k) => {
+            let owner = Owner::Instance;
+            Some(stored_secrets::resolve(&state, owner, k).await.map_err(|e| ApiError::bad(format!("{e:#}")))?)
+        }
+        None => svc::api_key(&state).await.map_err(|e| ApiError::bad(format!("{e:#}")))?,
     };
     let models = svc::list_models(base_url, key.as_deref(), b.ca_pem.as_deref()).await.map_err(ApiError::bad)?;
     Ok(Json(AdminAiReviewModels { models }))

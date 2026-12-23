@@ -1075,7 +1075,16 @@ async fn call_def(c: &Caller, def: &Def, args: &Value) -> Value {
     out
 }
 
+/// Run a tool. The two halves of the tools run one after the other, never one inside the
+/// other: each is a match so large that both don't fit in a thread's stack.
 async fn run(c: &Caller, name: &str, a: &Value) -> R {
+    let mut more = false;
+    let done = Box::pin(run_first(c, name, a, &mut more)).await;
+    if more { Box::pin(run_more(c, name, a)).await } else { done }
+}
+
+/// `more`: the tool is one of [`run_more`]'s.
+async fn run_first(c: &Caller, name: &str, a: &Value, more: &mut bool) -> R {
     match name {
         "get_mcp_server_version" => Ok(json!({
             "name": "Forgust", "version": env!("CARGO_PKG_VERSION"), "url": c.state.cfg.server.external_url,
@@ -1607,13 +1616,14 @@ async fn run(c: &Caller, name: &str, a: &Value) -> R {
         }
         "search_api" => super::code::search(c, s(a, "code").ok_or("code is required")?).await,
         "execute_api" => super::code::execute(c, s(a, "code").ok_or("code is required")?).await,
-        // the others, in a future of their own on the heap: one match of them all would
-        // make this one too large for a thread's stack
-        _ => Box::pin(run_more(c, name, a)).await,
+        _ => {
+            *more = true;
+            Ok(Value::Null)
+        }
     }
 }
 
-/// The tools added since `run` grew: Smart View, merge request actions, code navigation,
+/// The tools added since `run_first` grew: Smart View, merge request actions, code navigation,
 /// pipeline control, findings, the user's work, planning and releases.
 async fn run_more(c: &Caller, name: &str, a: &Value) -> R {
     match name {

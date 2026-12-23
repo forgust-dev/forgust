@@ -8,7 +8,7 @@ import { Avatar } from "./ui";
 import { LabelList } from "./labels";
 import { Lasted, StatusIcon, isActive, statusLabel } from "../pages/project/ci/Status";
 import { SOURCE } from "../pages/project/ci/Pipelines";
-import { SIGNATURE_TEXT } from "../pages/project/Signatures";
+import { signatureText } from "../pages/project/Signatures";
 import { StateMark, StateOf, issueLook, mrLook } from "./states";
 
 type Item = { kind: "mr" | "issue" | "pipeline" | "job"; path: string; iid: number };
@@ -481,7 +481,7 @@ function SignatureCard({ v }: { v: S["Verification"] }) {
         </span>
         <span className="faint small">{v.signature_type} signature</span>
       </div>
-      <div className="small">{SIGNATURE_TEXT[v.verification_status]}</div>
+      <div className="small">{signatureText(v)}</div>
       {v.signer && (
         <div className="hover-card-refs">
           <Avatar name={v.signer} username={v.signer} />

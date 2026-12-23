@@ -11,6 +11,7 @@ use sha2::Sha256;
 
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::DeliverWebhook;
+use crate::services::stored_secrets::{self, Owner};
 use crate::state::AppState;
 
 /// `confidential_issue` and `confidential_note` carry what only a project's
@@ -318,7 +319,8 @@ pub async fn deliver(state: &AppState, delivery_id: i64) -> anyhow::Result<()> {
             .header("x-gitlab-event", gitlab_event(&event))
             .header("x-forgust-delivery", delivery_id.to_string());
         if let Some(sealed) = &hook.secret_enc {
-            let secret = String::from_utf8(state.secrets.decrypt(sealed).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let owner = hook.project_id.map_or(Owner::Group, Owner::Project);
+            let secret = stored_secrets::open(state, owner, sealed).await.map_err(|e| format!("secret: {e:#}"))?;
             req = req.header("x-forgust-signature", sign(&secret, &body));
         }
         let resp = req.body(body.clone()).send().await.map_err(|e| e.to_string())?;

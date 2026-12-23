@@ -90,11 +90,11 @@ impl<'a> Trigger<'a> {
     }
 }
 
-/// Whether `branch` matches a protected-branch rule of the project.
+/// Whether a protected-branch rule of the project (a protected-tag one for a tag) matches `git_ref`.
 pub async fn ref_is_protected(state: &AppState, project_id: i64, git_ref: &str, tag: bool) -> anyhow::Result<bool> {
     if tag {
-        // protected tags are not modeled yet: tags are unprotected
-        return Ok(false);
+        let rules = forgust_db::protected_branches::tags(&state.db, project_id).await?;
+        return Ok(rules.iter().any(|r| r.matches(git_ref)));
     }
     let rules = forgust_db::protected_branches::list(&state.db, project_id).await?;
     Ok(rules.iter().any(|r| r.matches(git_ref)))
@@ -621,6 +621,9 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
         forgust_db::ci::set_allow_failure(&mut *tx, id, true).await?;
     }
     forgust_db::ci::expire_build_tokens(&mut *tx, id).await?;
+    if state.secret_storage.is_some() && forgust_db::ci_job_leases::any_of(&mut *tx, id).await? {
+        state.jobs.enqueue(&mut tx, crate::ci::leases::JobLeases::request()).await?;
+    }
     tx.commit().await?;
     crate::ci::hooks::announce(state, &b, status).await;
     metrics::counter!("forgust_ci_jobs_finished_total", "status" => status.to_string()).increment(1);

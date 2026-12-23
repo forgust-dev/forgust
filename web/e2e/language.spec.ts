@@ -1,0 +1,132 @@
+import { test, expect, apiCall, isMobile, P } from "./fixtures";
+
+test.describe("signed out", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("the sign-in page changes language, and keeps it", async ({ page }) => {
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Sign in to Forgust" })).toBeVisible();
+    await page.getByRole("button", { name: "Language" }).click();
+    await page.getByRole("menuitemradio", { name: "Français" }).click();
+    await expect(page.getByRole("heading", { name: "Se connecter à Forgust" })).toBeVisible();
+    await expect(page).toHaveTitle("Se connecter · Forgust");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Se connecter à Forgust" })).toBeVisible();
+    await page.getByLabel("Nom d’utilisateur ou e-mail").fill("nobody");
+    await page.getByLabel("Mot de passe", { exact: true }).fill("wrong");
+    await page.getByRole("button", { name: "Se connecter", exact: true }).click();
+    await expect(page.getByText("Nom d’utilisateur ou mot de passe incorrect.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Langue" }).click();
+    await page.getByRole("menuitemradio", { name: "English" }).click();
+    await expect(page.getByRole("heading", { name: "Sign in to Forgust" })).toBeVisible();
+  });
+
+  test.describe("in a French browser", () => {
+    test.use({ locale: "fr-FR" });
+    test("English stays until a language is chosen", async ({ page }) => {
+      await page.goto("/login");
+      await expect(page.getByRole("heading", { name: "Sign in to Forgust" })).toBeVisible();
+    });
+  });
+});
+
+test("the avatar's menu changes language", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".avatar-btn").click();
+  await page.getByRole("menuitemradio", { name: "Français" }).click();
+  await expect(page.getByRole("menuitem", { name: "Votre profil" })).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "English" }).click();
+  await expect(page.getByRole("menuitem", { name: "Your profile" })).toBeVisible();
+});
+
+test.describe("in French", () => {
+  test.beforeEach(({ page }) => page.addInitScript(() => localStorage.setItem("forgust.language", '"fr"')));
+
+  test("Home speaks it, its sentences whole", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveTitle("Accueil · Forgust");
+    await expect(page.getByRole("heading", { name: "Vos projets" })).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(/ ago\b|Waiting for|opened by|updated |Your |No to-do/);
+  });
+
+  test("an issue speaks it, down to what happened to it", async ({ page }) => {
+    const call = await apiCall(page);
+    const { id } = await call("get", `/projects/${encodeURIComponent(P.slice(1))}`);
+    const title = `Langue ${Date.now()}`;
+    const { iid } = await call("post", `/projects/${id}/issues`, { title, description: "" });
+    await call("put", `/projects/${id}/issues/${iid}`, { due_date: "2031-06-01" });
+    await page.goto(`${P}/-/issues/${iid}`);
+    await expect(page).toHaveTitle(`${title} · Ticket #${iid} · ${P.slice(1)} · Forgust`);
+    await expect(page.locator(".tl-body", { hasText: "a fixé l’échéance au 1 juin 2031" })).toBeVisible();
+    await page.getByRole("button", { name: "Fermer le ticket" }).last().click();
+    await expect(page.locator(".mr-state.closed")).toHaveText("Fermé");
+    await expect(page.locator(".tl-body", { hasText: "a fermé" })).toBeVisible();
+
+    // from the menu, whose entry and the page's title are the same words
+    await page.goto(`${P}/-/issues?state=closed`);
+    await expect(page.locator("main h1")).toHaveText("Tickets");
+    if (!isMobile(page)) await expect(page.locator("main h1")).toHaveClass("visually-hidden");
+    await page.goto(`${P}/-/issues/new`);
+    await expect(page.locator("main h1")).toHaveText("Nouveau ticket");
+  });
+
+  test("a page not translated yet keeps its sentences in English", async ({ page }) => {
+    await page.goto("/e2e/shop");
+    const pipeline = page.locator("main").getByText(/^\s*Pipeline #\d+ /).first();
+    await expect(pipeline).toHaveText(/Pipeline #\d+ (passed|failed|running|pending|canceled)/);
+  });
+
+  test("its words late, English shows until they come", async ({ page }) => {
+    let send = () => {};
+    const late = new Promise<void>((done) => (send = done));
+    // English is in the main bundle: only the French words have a file of this name
+    await page.route(/\/assets\/nav-[^/]*\.js$/, async (r) => {
+      await late;
+      await r.continue();
+    });
+    await page.goto("/", { waitUntil: "commit" });
+    await expect(page.getByRole("heading", { name: "Your projects" })).toBeVisible();
+    send();
+    await expect(page.getByRole("heading", { name: "Vos projets" })).toBeVisible();
+  });
+
+  test("a section's menu opens on its pages, and the page is named once", async ({ page }) => {
+    test.skip(isMobile(page), "the sidebar is a desktop's");
+    await page.goto("/e2e/shop");
+    const side = page.locator(".sidebar");
+    await side.getByRole("link", { name: "Tickets" }).click();
+    await expect(page).toHaveURL(/\/-\/issues$/);
+    await expect(side.getByRole("link", { name: "Jalons" })).toBeVisible();
+    // the menu names the page: its own title is not said again
+    await expect(page.getByRole("heading", { name: "Tickets", level: 1 })).toHaveClass(/visually-hidden/);
+    await side.getByRole("link", { name: "Vue d’ensemble" }).click();
+    await side.getByRole("link", { name: "Paramètres" }).click();
+    await expect(side.getByRole("link", { name: "Dépôt" })).toBeVisible();
+
+    // a page under another: the crumb says its section as the menu does
+    await page.goto("/e2e/shop/-/merge_requests/1");
+    const crumbs = page.getByRole("navigation", { name: "Fil d’Ariane" });
+    await expect(crumbs.getByRole("link", { name: "Merge requests" })).toHaveCount(1);
+    await page.goto("/e2e/shop/-/issues/new");
+    await expect(crumbs.getByRole("link", { name: "Tickets" })).toHaveCount(1);
+    await expect(crumbs).not.toContainText("Issues");
+  });
+
+  test("Ctrl+K finds a page by its French name, without its accents, and by its English one", async ({ page }) => {
+    test.skip(isMobile(page), "no keyboard");
+    await page.goto("/e2e/shop");
+    await expect(page.locator(".sidebar").getByRole("link", { name: "Tickets" })).toBeVisible();
+    await page.keyboard.press("Control+k");
+    const box = page.getByRole("dialog", { name: "Search" }).locator("input");
+    // as a keyboard types it
+    await box.fill("vue d'en");
+    await expect(page.getByRole("option", { name: "Vue d’ensemble" }).first()).toBeVisible();
+    await box.fill("deploiement");
+    await expect(page.getByRole("option", { name: /Déploiement/ }).first()).toBeVisible();
+    await box.fill("milestones");
+    await expect(page.getByRole("option", { name: /Jalons/ }).first()).toBeVisible();
+  });
+});

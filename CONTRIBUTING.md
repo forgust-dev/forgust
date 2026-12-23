@@ -16,6 +16,7 @@ clearer sentence) needs no issue.
   does and fails loudly on the rest, so not every feature fits. Check what is
   [not there yet](README.md#status) first.
 - **Security problems:** do not open an issue; see [SECURITY.md](SECURITY.md).
+- **Translations:** no code and no pull request needed; see [TRANSLATING.md](TRANSLATING.md).
 - **Bigger design changes** (storage, permissions, the CI engine, anything hard to
   undo) start with an issue describing the problem and the options, before any
   code.
@@ -47,6 +48,9 @@ And when you changed:
   (`cd web && npm run e2e`), at desktop width and 390 px; if a page in the README
   changed, its screenshots too (`node deploy/screenshots.mjs`, see the script for the
   demo it needs);
+- **words of the web app, in a new file or one translated already:** the English catalog in
+  `web/src/locales/en/`, then `(cd web && npm run locales)`; see
+  [TRANSLATING.md](TRANSLATING.md);
 - **CI behaviour:** the workflow format reference
   ([`crates/forgust-workflows/README.md`](crates/forgust-workflows/README.md)) says
   what changed, and the pull request has a note for the docs.

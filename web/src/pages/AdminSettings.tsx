@@ -3,12 +3,13 @@ import { Link, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { api, bytes, timeAgo, type S } from "../api/client";
 import { useSession } from "../session";
-import { Card, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, Section } from "../components/ui";
+import { Card, ErrorBox, Field, FieldGroup, ListHead, Q, Section } from "../components/ui";
 import { Combobox, Select } from "../components/controls";
 import { DateTimeField } from "../components/DateField";
 import { EmptyRow, SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { useProviders } from "../prefetch";
 import { HostRules } from "../components/HostRules";
+import { SecretField } from "../components/SecretField";
 import { span } from "../components/charts";
 import { adminPage } from "./adminPages";
 import { RunnersPanel } from "./project/ci/Runners";
@@ -18,11 +19,11 @@ import { RunnersPanel } from "./project/ci/Runners";
 // beside them. A switch saves as it is flipped; a form of several fields has its Save.
 
 /** The admin area's pages laid out as settings (the runners too): they bring their own head (Admin.tsx). */
-export const ADMIN_SETTINGS_PAGES: ReadonlySet<string> = new Set(["settings", "runners", "dependency-updates", "security-scanning", "ai-review", "smart-view"]);
+export const ADMIN_SETTINGS_PAGES: ReadonlySet<string> = new Set(["settings", "runners", "dependency-updates", "security-scanning", "ai-review", "smart-view", "secret-storage"]);
 
 /** A page of settings: its head (the menu names it; the line under it says what it is), and
  *  `#id` brings a section into view (the palette leads to one). */
-function SettingsPage({ sub, children }: { sub: ReactNode; children: ReactNode }) {
+export function SettingsPage({ sub, children }: { sub: ReactNode; children: ReactNode }) {
   const { pathname } = useLocation();
   useHashSection();
   return (
@@ -453,9 +454,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
           <Field label="Username">
             <input value={pull.value.image_pull_username} autoComplete="off" onChange={(e) => pull.set({ ...pull.value, image_pull_username: e.target.value })} />
           </Field>
-          <Field label="Password" hint={s.image_pull_password_set ? "Set. Type a new one to replace it." : undefined}>
-            <PasswordInput value={pull.value.image_pull_password} autoComplete="new-password" onChange={(e) => pull.set({ ...pull.value, image_pull_password: e.target.value })} />
-          </Field>
+          <SecretField label="Password" hint={s.image_pull_password_set ? "Set. Type a new one to replace it." : ""} whose="admin" value={pull.value.image_pull_password} onChange={(e) => pull.set({ ...pull.value, image_pull_password: e.target.value })} />
           <SaveRow dirty={pull.dirty} busy={pull.busy} saved={pull.saved}>
             {s.image_pull_password_set && (
               <button type="button" className="btn" disabled={pull.busy} onClick={() => pull.act(async () => pull.done(pullOf(await put({ image_pull_password: "" }))))}>
@@ -474,9 +473,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
           <Field label="More variables" hint="One NAME=value per line, given to every run and shown in its job: no secrets">
             <textarea className="mono" rows={3} value={config.value.extra_env} onChange={(e) => config.set({ ...config.value, extra_env: e.target.value })} />
           </Field>
-          <Field label="github.com token" hint={s.github_com_token_set ? "Set. Type a new one to replace it." : "For changelogs. Use a token with no scopes: every run has it."}>
-            <PasswordInput value={config.value.github_com_token} autoComplete="new-password" onChange={(e) => config.set({ ...config.value, github_com_token: e.target.value })} />
-          </Field>
+          <SecretField label="github.com token" hint={s.github_com_token_set ? "Set. Type a new one to replace it." : "For changelogs. Use a token with no scopes: every run has it."} whose="admin" value={config.value.github_com_token} onChange={(e) => config.set({ ...config.value, github_com_token: e.target.value })} />
           <SaveRow dirty={config.dirty} busy={config.busy} saved={config.saved}>
             {s.github_com_token_set && (
               <button type="button" className="btn" disabled={config.busy} onClick={() => config.act(() => put({ github_com_token: "" }))}>
@@ -753,9 +750,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
           <Field label="Endpoint" hint="The API's base, reached from the runners: https://api.openai.com/v1, http://vllm:8000/v1">
             <input className="mono" value={mv.base_url} placeholder="https://api.openai.com/v1" onChange={(e) => model.set({ ...mv, base_url: e.target.value })} />
           </Field>
-          <Field label="API key" hint={s.api_key_set ? "Set. Type a new one to replace it." : "Sent as a bearer token, masked in the job; none for a local model"}>
-            <PasswordInput value={mv.api_key} autoComplete="new-password" onChange={(e) => model.set({ ...mv, api_key: e.target.value })} />
-          </Field>
+          <SecretField label="API key" hint={s.api_key_set ? "Set. Type a new one to replace it." : "Sent as a bearer token, masked in the job; none for a local model."} whose="admin" value={mv.api_key} onChange={(e) => model.set({ ...mv, api_key: e.target.value })} />
           <Field label="Model">
             {models?.length ? (
               <Combobox value={mv.model} onChange={(m) => model.set({ ...mv, model: m })} options={models.map((m) => ({ value: m, label: m }))} label="Model" />
