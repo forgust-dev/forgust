@@ -647,7 +647,7 @@ function ActivityPeople({ c, bots }: { c: S["Contributors"]; bots: string }) {
         })}
       </span>
       {others > 0 && (
-        <span className="avatars-more" title={t("activity.others", { count: others })}>
+        <span className="more-count" title={t("activity.others", { count: others })}>
           +{others}
         </span>
       )}

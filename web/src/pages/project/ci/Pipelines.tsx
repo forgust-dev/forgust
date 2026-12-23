@@ -46,6 +46,10 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
           </span>
         )}
       </div>
+      {/* on a phone its state is its icon, as an issue's, and its time one of its facts */}
+      <Link to={to} className="row-icon narrow-only">
+        <StatusIcon status={p.status} />
+      </Link>
       <div className="grow" style={{ minWidth: 0 }}>
         <Link to={to} className="row-title">
           <span className="ellipsis">{p.commit_title || p.sha.slice(0, 8)}</span>
@@ -59,6 +63,11 @@ export function PipelineRow({ ctx, p, workflow }: { ctx: Ctx; p: S["PipelineSumm
           <Link to={`${ctx.web}/-/commit/${p.sha}`} className="sha">
             {p.sha.slice(0, 8)}
           </Link>
+          {p.duration != null && (
+            <span className="narrow-only">
+              <Lasted of={p} />
+            </span>
+          )}
           {/* two pipelines of one push differ by it */}
           {workflow && p.workflow && <span title={p.workflow_file || undefined}>{p.workflow}</span>}
           <span>{sourceWord(p.source)}</span>
@@ -123,6 +132,17 @@ function NoRunner({ ctx, list }: { ctx: Ctx; list: S["PipelineSummary"][] }) {
   );
 }
 
+/** The states a list of pipelines shows (`?status=`), and the word of each (`filter.<it>`). */
+const STATES = [
+  { value: "", word: "all" },
+  { value: "running", word: "running" },
+  { value: "pending", word: "pending" },
+  { value: "success", word: "passed" },
+  { value: "failed", word: "failed" },
+  { value: "canceled", word: "canceled" },
+  { value: "manual", word: "manual" },
+] as const;
+
 /** The history entry of the window opened from the list itself: closing it goes back to that one. */
 const OVER_LIST = "over-list";
 
@@ -131,8 +151,12 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
   const { t } = useTranslation("ci");
   useCiLive(ctx.p.id);
   const nav = useNavigate();
-  const overList = useLocation().state === OVER_LIST;
-  const [status, setStatus] = useState("");
+  const { state: from, search: filters } = useLocation();
+  const overList = from === OVER_LIST;
+  // the state is in the address: a reload, Back or a link keeps it
+  const [params, setParams] = useSearchParams();
+  const status = STATES.find((s) => s.value === params.get("status"))?.value ?? "";
+  const setStatus = (v: string) => setParams(v ? { status: v } : {}, { replace: true });
   const [search, setSearch] = useState("");
   // a request once typing pauses, not per key
   const gitRef = useDebounced(search.trim(), 250);
@@ -146,7 +170,8 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
   // the menu names the page: the button ends the filter row (useNamed)
   const named = useNamed(t("pipelines_title"));
   const run = ctx.p.can_push && (
-    <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`} state={OVER_LIST}>
+    // the list behind the window stays filtered
+    <Link className="btn primary" to={`${ctx.web}/-/pipelines/new${filters}`} state={OVER_LIST}>
       <Play size={15} /> {t("run_pipeline")}
     </Link>
   );
@@ -164,15 +189,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
           label={t("status_title")}
           value={status}
           onChange={setStatus}
-          options={[
-            { value: "", label: t("filter.all") },
-            { value: "running", label: t("filter.running") },
-            { value: "pending", label: t("filter.pending") },
-            { value: "success", label: t("filter.passed") },
-            { value: "failed", label: t("filter.failed") },
-            { value: "canceled", label: t("filter.canceled") },
-            { value: "manual", label: t("filter.manual") },
-          ]}
+          options={STATES.map(({ value, word }) => ({ value, label: t(`filter.${word}`) }))}
         />
         {/* the search and the button keep together as the row wraps */}
         <div className="toolbar-end">

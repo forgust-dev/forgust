@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +36,21 @@ export const isMobile = (page: Page) => (page.viewportSize()?.width ?? 1000) < 9
 /** Wait for an SPA route (no full navigation happens, so no waitForURL). */
 export async function at(page: Page, path: string | RegExp) {
   await expect.poll(() => page.evaluate(() => location.pathname + location.hash)).toMatch(typeof path === "string" ? new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) : path);
+}
+
+/** Opens the avatar's menu, then the list one of its lines opens (the language's; the theme's, on
+ * a phone), by a finger where there is one, and gives that list. Each has come in first: to click
+ * on what still moves, Playwright scrolls the page, the pointer is off the line, the list closes. */
+export async function avatarList(page: Page, line: RegExp) {
+  const menus = page.getByRole("menu");
+  const still = (m: Locator) => expect.poll(() => m.evaluate((e) => e.hasAttribute("data-starting-style") || e.getAnimations().length > 0)).toBe(false);
+  await page.locator(".avatar-btn").click();
+  await still(menus);
+  const opens = menus.getByRole("menuitem", { name: line });
+  await (isMobile(page) ? opens.tap() : opens.click());
+  await expect(menus).toHaveCount(2);
+  await still(menus.last());
+  return menus.last();
 }
 
 /** Headers that let `page.request` write to the API as the signed-in user. */

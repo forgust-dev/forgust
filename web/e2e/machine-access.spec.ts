@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Locator } from "@playwright/test";
 import { test, expect, freshProject, apiCall, isMobile, sshKey } from "./fixtures";
 
 /** Runs the `git clone …` a window shows, as pasted. */
@@ -132,6 +133,47 @@ test("pushing to protected branches takes a bot with a role; the API too", async
     await expect(form.locator("pre")).toContainText("docker login");
     await form.getByRole("radio", { name: "Kubernetes", exact: true }).click();
     await expect(form.locator("pre")).toContainText("kubectl create secret docker-registry cluster");
+  } finally {
+    await remove();
+  }
+});
+
+test("the code, the images and the API: a row each in the form, an icon each in the list", async ({ page }) => {
+  const { web, project, api, remove } = await freshProject(page, "machine-about", { "README.md": "# About\n" });
+  const icon = (at: Locator) => at.locator("svg").getAttribute("class");
+  try {
+    await api("post", `/projects/${project.id}/deploy_tokens`, { name: "build-farm", scopes: ["read_repository", "write_registry"], expires_at: null });
+    await page.goto(`${web}/-/settings/machine_access?give=pull_code`);
+    const form = page.getByRole("dialog");
+    const card = (name: string) => form.getByRole("radio", { name: new RegExp(`^${name}`) });
+    const at = async (name: string) => (await card(name).boundingBox())!;
+    for (const [pull, push] of [["Pull code", "Push code"], ["Pull images", "Push images"], ["Call the API", "Something else"]]) {
+      expect((await at(push)).y, `${push} beside ${pull}`).toBeCloseTo((await at(pull)).y, 0);
+      expect((await at(push)).x).toBeGreaterThan((await at(pull)).x);
+    }
+    expect((await at("Pull images")).y).toBeGreaterThan((await at("Pull code")).y);
+    const code = await icon(card("Pull code"));
+    const images = await icon(card("Pull images"));
+    expect(await icon(card("Push code"))).toBe(code);
+    expect(await icon(card("Push images"))).toBe(images);
+    expect(new Set([code, images, await icon(card("Call the API")), await icon(card("Something else"))]).size).toBe(4);
+
+    // a token's scopes, the same way
+    await card("Something else").click();
+    const top = async (scope: string) => (await form.getByRole("checkbox", { name: scope, exact: true }).boundingBox())!.y;
+    expect(await top("write_repository")).toBeCloseTo(await top("read_repository"), 0);
+    expect(await top("read_registry")).toBeGreaterThan(await top("read_repository"));
+    expect(await top("write_registry")).toBeCloseTo(await top("read_registry"), 0);
+    await form.getByRole("button", { name: "Cancel" }).click();
+
+    const row = page.locator("#machine-access .item", { hasText: "build-farm" });
+    expect(await icon(row.getByText("Pulls code", { exact: true }))).toBe(code);
+    expect(await icon(row.getByText("Pulls and pushes images", { exact: true }))).toBe(images);
+    if (isMobile(page)) {
+      // what it does has the whole row, its buttons under it
+      const facts = (await row.locator(".row-meta").boundingBox())!;
+      expect((await row.getByRole("button", { name: /^Rotate/ }).boundingBox())!.y).toBeGreaterThanOrEqual(facts.y + facts.height);
+    }
   } finally {
     await remove();
   }

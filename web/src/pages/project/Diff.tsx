@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { queryOptions, useQuery } from "../../api/query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
@@ -7,7 +7,7 @@ import { windowStart } from "../../shell/scroll";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
 import { FileIcon, isImageName } from "../../components/FileIcon";
 import { api, ApiError, refLink, type S } from "../../api/client";
-import { ErrorBox, readError, Spinner } from "../../components/ui";
+import { ErrorBox, readError, Spinner, useListed } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
 import { useMedia } from "../../shell/media";
 import { usePref } from "../../shell/theme";
@@ -71,6 +71,7 @@ const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home
 const HEIGHT: Record<Row["kind"], number> = { file: 40, note: 40, image: 240, hunk: 20, line: 20, pair: 20, said: 41, thread: 120, composer: 140, bar: 14, gap: 20 };
 /** Gutter widths, in px (see .diff-line .n / .s). */
 const NUM = 48;
+const NUM_ONE = 40;
 const SIGN = 20;
 const PAD = 24;
 
@@ -231,6 +232,10 @@ export function DiffView({
   says,
   empty,
   web,
+  at,
+  tools,
+  lead,
+  waits,
 }: {
   diff: S["Diff"];
   /** The project's address: images in the diff are drawn from its raw files. */
@@ -242,6 +247,14 @@ export function DiffView({
   says?: Says;
   /** What a diff without a file says, in place of the toolbar and an empty box. */
   empty?: ReactNode;
+  /** Which diff it is: what is folded, chosen or being written goes with it. */
+  at?: string;
+  /** What chooses the diff (a merge request's versions), in its line of tools. */
+  tools?: ReactNode;
+  /** What comes between its tools and its files. */
+  lead?: ReactNode;
+  /** Another one is on its way, this one still on screen. */
+  waits?: boolean;
 }) {
   const { t } = useTranslation("mergeRequests");
   const [composing, setComposing] = useState<Composing>(null);
@@ -257,8 +270,14 @@ export function DiffView({
   const mainRef = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
   const ch = useCharWidth();
+  // on a phone one column of numbers, a line's own: the new one, or the old one of what is gone. As
+  // wide as its longest number
+  const one = useMemo(() => {
+    const longest = Math.max(0, ...diff.files.flatMap((f) => f.hunks.slice(-1).flatMap((h) => h.lines.slice(-2).map((l) => l.new ?? l.old ?? 0))));
+    return Math.max(NUM_ONE, Math.ceil(String(longest).length * ch) + 10);
+  }, [diff, ch]);
   // the code column: what is left of a line (or half a line) after its gutters
-  const codePx = Math.max(0, (isSplit ? (width - 1) / 2 - NUM : width - 2 * NUM) - SIGN);
+  const codePx = Math.max(0, (isSplit ? (width - 1) / 2 - NUM : width - (narrow ? one : 2 * NUM)) - SIGN);
   // no wrap: each file scrolls sideways on its own, as far as its longest line
   const widest = useMemo(() => diff.files.map((f) => f.hunks.reduce((m, h) => h.lines.reduce((mm, l) => Math.max(mm, cols(l)), m), 0)), [diff]);
   const ranges = useMemo(() => widest.map((w) => (wrap || width === 0 ? 0 : Math.max(0, Math.ceil(w * ch + PAD - codePx)))), [widest, wrap, width, ch, codePx]);
@@ -399,6 +418,16 @@ export function DiffView({
   // dragging over line numbers; `c` comments on it. Rows are kept by id (a
   // composer or thread row shifts the indexes).
   const [sel, setSel] = useState<{ from: string; to: string } | null>(null);
+  // another diff in its place: its tools stay (the choice just made keeps the focus), the rest goes
+  const [was, setWas] = useState(at);
+  if (was !== at) {
+    setWas(at);
+    setCollapsed(new Set());
+    setComposing(null);
+    setPicked(null);
+    setPending(null);
+    setSel(null);
+  }
   const rowIndex = useMemo(() => new Map(all.map((r, i) => [r.id, i])), [all]);
   const pick = (i: number): { file: F; line: L; key: LineKey } | null => {
     const r = all[i];
@@ -501,49 +530,53 @@ export function DiffView({
   });
 
   const cur = diff.files[current];
-  // nothing changed: a sentence, not the tools of a diff around an empty box
-  if (diff.total_files === 0) return <p className="muted diff-empty">{empty ?? t("diff.no_file")}</p>;
+  const none = diff.total_files === 0;
   return (
     <div className="stack">
-      <div className="row wrap small diff-toolbar">
-        {!narrow && (
-          <button className="btn small ghost" onClick={() => setShowTree(!showTree)} aria-pressed={showTree} title={t("diff.show_files")}>
-            <FolderTree size={15} /> {t("diff.files_button")}
-          </button>
-        )}
-        <span className="muted">{t("diff.changed", { count: diff.total_files })}</span>
-        <span className="stat-add">+{diff.additions}</span>
-        <span className="stat-del">−{diff.deletions}</span>
-        <div className="spacer" />
-        <span className="faint hide-narrow">
-          <Trans t={t} i18nKey="diff.keys" components={{ k: <kbd /> }} />
-          {review ? (
-            <>
-              {" "}
-              <Trans t={t} i18nKey="diff.keys_review" components={{ k: <kbd /> }} />
-            </>
-          ) : null}
-        </span>
-        <button className="btn small ghost" onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(diff.files.map((_, i) => i)))} title={allCollapsed ? t("diff.expand_every") : t("diff.collapse_every")}>
-          {allCollapsed ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />} {allCollapsed ? t("diff.expand_all") : t("diff.collapse_all")}
-        </button>
-        {!narrow && (
-          <button className="btn small ghost" onClick={() => setWrap(!wrapPref)} aria-pressed={wrapPref} title={t("diff.wrap_hint")}>
-            <WrapText size={15} /> {t("diff.wrap")}
-          </button>
-        )}
-        {!narrow && (
-          <div className="seg" role="group" aria-label={t("diff.layout")}>
-            <button className={!split ? "active" : ""} onClick={() => setSplit(false)} aria-pressed={!split}>
-              <Rows2 size={14} /> {t("diff.unified")}
-            </button>
-            <button className={split ? "active" : ""} onClick={() => setSplit(true)} aria-pressed={split}>
-              <Columns2 size={14} /> {t("diff.split")}
-            </button>
-          </div>
-        )}
-      </div>
-      <div className={`diff-layout ${showTree && !narrow ? "with-tree" : ""}`}>
+      {/* one line: what it holds, which one it is, how it is read (its keys are in "?"'s window) */}
+      {(!none || tools) && (
+        <div className="diff-toolbar small">
+          {!none && (
+            <div className="diff-facts">
+              {!narrow && (
+                <button className="btn small" onClick={() => setShowTree(!showTree)} aria-pressed={showTree} title={t("diff.show_files")}>
+                  <FolderTree size={15} /> {t("diff.files_button")}
+                </button>
+              )}
+              <span className="muted">{t("diff.changed", { count: diff.total_files })}</span>
+              <span className="stat-add">+{diff.additions}</span>
+              <span className="stat-del">−{diff.deletions}</span>
+            </div>
+          )}
+          {tools && <div className="diff-tools">{tools}</div>}
+          {!none && (
+            <div className="diff-reading">
+              <button className="btn small" onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(diff.files.map((_, i) => i)))} title={allCollapsed ? t("diff.expand_every") : t("diff.collapse_every")}>
+                {allCollapsed ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />} {allCollapsed ? t("diff.expand_all") : t("diff.collapse_all")}
+              </button>
+              {!narrow && (
+                <button className="btn small" onClick={() => setWrap(!wrapPref)} aria-pressed={wrapPref} title={t("diff.wrap_hint")}>
+                  <WrapText size={15} /> {t("diff.wrap")}
+                </button>
+              )}
+              {!narrow && (
+                <div className="seg" role="group" aria-label={t("diff.layout")}>
+                  <button className={!split ? "active" : ""} onClick={() => setSplit(false)} aria-pressed={!split}>
+                    <Rows2 size={14} /> {t("diff.unified")}
+                  </button>
+                  <button className={split ? "active" : ""} onClick={() => setSplit(true)} aria-pressed={split}>
+                    <Columns2 size={14} /> {t("diff.split")}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {lead}
+      {/* nothing changed: a sentence, not an empty box */}
+      {none && <p className="muted diff-empty">{empty ?? t("diff.no_file")}</p>}
+      <div className={`diff-layout ${showTree && !narrow && !none ? "with-tree" : ""}`} hidden={none} aria-busy={waits || undefined}>
         {showTree && !narrow && <FileTree diff={diff} current={current} go={goFile} />}
         <div className="diff-main" ref={mainRef}>
           <div className="diff-sticky">
@@ -558,7 +591,7 @@ export function DiffView({
               </div>
             )}
           </div>
-          <div ref={ref} className={`diff-rows ${isSplit ? "diff-split" : ""} ${wrap ? "diff-wrap" : "diff-nowrap"}`} style={{ height: v.getTotalSize() }}>
+          <div ref={ref} className={`diff-rows ${isSplit ? "diff-split" : ""} ${wrap ? "diff-wrap" : "diff-nowrap"}`} style={{ height: v.getTotalSize(), ...(narrow && { "--num": `${one}px` }) } as CSSProperties}>
             {items.map((vi) => {
               const r = all[vi.index];
               // wrapped lines, threads and composers vary in height, and what is said on a phone:
@@ -638,7 +671,7 @@ export function DiffView({
                 return (
                   <div key={vi.key} {...common} className="diff-line hunk">
                     <span className="n" />
-                    {!isSplit && <span className="n" />}
+                    {!isSplit && !narrow && <span className="n" />}
                     <span className="t">{r.text}</span>
                   </div>
                 );
@@ -671,10 +704,10 @@ export function DiffView({
               const cls = l.kind === "add" ? "add" : l.kind === "del" ? "del" : l.kind === "nonewline" ? "eof" : "";
               return (
                 <div key={vi.key} {...common} className={`diff-line ${cls}${selClass(vi.index)}`} onMouseDown={(e) => (e.target as HTMLElement).closest(".n") && gutterDown(e, vi.index)} onMouseEnter={() => rowEnter(vi.index)}>
-                  <span className="n">{l.old ?? ""}</span>
+                  {!narrow && <span className="n">{l.old ?? ""}</span>}
                   <span {...covered(t, coverage, r.file, l)}>
                     {r.key && plus(r.file, { line: l, key: r.key })}
-                    {l.new ?? ""}
+                    {l.new ?? (narrow && l.old) ?? ""}
                   </span>
                   <span className="s">{sign(l)}</span>
                   <span className="t">
@@ -710,6 +743,8 @@ export function PagedDiff({
   hold,
   empty,
   web,
+  tools,
+  lead,
 }: {
   url: (offset: number) => string;
   /** The project's address, to draw the images it changes. */
@@ -720,14 +755,20 @@ export function PagedDiff({
   says?: Says;
   hold?: boolean;
   empty?: ReactNode;
+  /** What chooses the diff, in its line of tools, and what comes under that line (`DiffView`). */
+  tools?: ReactNode;
+  lead?: ReactNode;
 }) {
   const { t } = useTranslation("mergeRequests");
   const at = url(0);
-  const q = useQuery(firstOf(url));
+  // another version of the same diff: the one on screen stays until it comes
+  const same = (key?: readonly unknown[]) => String(key?.[1]).split("?")[0] === at.split("?")[0];
+  const q = useQuery({ ...firstOf(url), placeholderData: (had, of) => (same(of?.queryKey) ? had : undefined) });
+  const shown = useListed(q, at);
   const first = q.data === undefined ? undefined : pick(q.data);
   // the files of its next pages, for the diff they follow
-  const [more, setMore] = useState<{ at: string; of: unknown; files: S["Diff"]["files"] }>();
-  const next = more?.at === at && more.of === q.data ? more.files : undefined;
+  const [more, setMore] = useState<{ of: unknown; files: S["Diff"]["files"] }>();
+  const next = more?.of === q.data ? more?.files : undefined;
   const diff = useMemo(() => first && (next ? { ...first, offset: 0, files: [...first.files, ...next] } : first), [q.data, next]);
   const [error, setError] = useState<{ at: string; error: unknown }>();
   const [loading, setLoading] = useState(false);
@@ -737,7 +778,7 @@ export function PagedDiff({
   now.current = q.data;
   /** the next page, and on until file `until` is there (file-tree jumps) */
   const load = async (until?: number) => {
-    if (!diff || busy.current) return;
+    if (!diff || busy.current || q.isPlaceholderData) return;
     busy.current = true;
     setLoading(true);
     const of = q.data;
@@ -751,7 +792,7 @@ export function PagedDiff({
         off += page.files.length;
         if (page.files.length === 0) break;
       } while (until != null && off <= until && off < diff.total_files);
-      setMore({ at, of, files });
+      setMore({ of, files });
     } catch (e) {
       if (now.current === of) setError({ at, error: e });
     } finally {
@@ -760,7 +801,18 @@ export function PagedDiff({
     }
   };
   const failed = readError(q) ?? (error?.at === at ? error.error : null);
-  if (failed) return failed instanceof ApiError && failed.status === 404 ? <div className="empty">{t("diff.not_found")}</div> : <ErrorBox error={failed} />;
+  if (failed) {
+    return (
+      <div className="stack">
+        {tools && (
+          <div className="diff-toolbar small">
+            <div className="diff-tools">{tools}</div>
+          </div>
+        )}
+        {failed instanceof ApiError && failed.status === 404 ? <div className="empty">{t("diff.not_found")}</div> : <ErrorBox error={failed} />}
+      </div>
+    );
+  }
   if (!diff || hold) return <Spinner />;
   return (
     <DiffView
@@ -772,6 +824,10 @@ export function PagedDiff({
       says={says}
       empty={empty}
       web={web}
+      at={shown}
+      tools={tools}
+      lead={lead}
+      waits={q.isPlaceholderData}
     />
   );
 }

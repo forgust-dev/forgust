@@ -6,7 +6,7 @@ import { keepPreviousData, useQuery } from "../api/query";
 import { Archive, GitMerge, Plus, Star } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { ago, moment } from "../words";
-import { Empty, ListHead, Q, SearchField, StateBadge, Tile, useDebounced, useListed, levelMark, Tabs } from "../components/ui";
+import { Empty, ListHead, PlacePath, Q, SearchField, StateBadge, Tile, useDebounced, useListed, levelMark, Tabs } from "../components/ui";
 import { Segmented, Select } from "../components/controls";
 import { Visibility } from "../components/visibility";
 import { useGroups, useMyProjects, useMyProjectStates, usePrefetch, useStarred } from "../prefetch";
@@ -14,19 +14,20 @@ import { useSession } from "../session";
 import { usePref } from "../shell/theme";
 import { StatusIcon, statusWord } from "./project/ci/Status";
 
-export function ProjectRow({ p, level, aside }: { p: S["ProjectDto"]; level?: string; aside?: ReactNode }) {
+/** What a project's row shows, from any answer that lists projects (the search's says its visibility by its level). */
+type ListedProject = Pick<S["ProjectDto"], "id" | "name" | "full_path" | "description" | "last_activity_at" | "archived" | "star_count"> & { visibility: string | number; avatar_url?: string | null };
+
+/** A project in a list, the same in every one; `term`: what was searched for, marked in its address. */
+export function ProjectRow({ p, level, aside, term }: { p: ListedProject; level?: string; aside?: ReactNode; term?: string }) {
   const { t } = useTranslation("dashboard");
   const pf = usePrefetch({ kind: "project", id: p.id, path: p.full_path });
-  const slash = p.full_path.lastIndexOf("/");
   return (
     <div className="item project-row">
       <Tile name={p.name} src={p.avatar_url} />
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="row-title">
-          {/* its two parts are flex boxes (the path gives way first), which a screen reader reads apart: it is named whole */}
-          <Link to={`/${p.full_path}`} className="ellipsis" aria-label={p.full_path} {...pf}>
-            <span className="ns">{p.full_path.slice(0, slash + 1)}</span>
-            <span className="name">{p.full_path.slice(slash + 1)}</span>
+          <Link to={`/${p.full_path}`} className="place" aria-label={p.full_path} {...pf}>
+            <PlacePath path={p.full_path} term={term} />
           </Link>
           <Visibility v={p.visibility} />
           {/* read-only now: said in every list, as its page does */}

@@ -1,4 +1,5 @@
-import { test, expect, apiCall, isMobile, P } from "./fixtures";
+import type { Locator } from "@playwright/test";
+import { test, expect, apiCall, avatarList, isMobile, P } from "./fixtures";
 
 test.describe("signed out", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -33,13 +34,32 @@ test.describe("signed out", () => {
   });
 });
 
-test("the avatar's menu changes language", async ({ page }) => {
+test("the avatar's menu says the language, and opens the list to change it", async ({ page }) => {
   await page.goto("/");
-  await page.locator(".avatar-btn").click();
-  await page.getByRole("menuitemradio", { name: "Français" }).click();
-  await expect(page.getByRole("menuitem", { name: "Votre profil" })).toBeVisible();
-  await page.getByRole("menuitemradio", { name: "English" }).click();
-  await expect(page.getByRole("menuitem", { name: "Your profile" })).toBeVisible();
+  const list = await avatarList(page, /^Language/);
+  const line = page.getByRole("menuitem", { name: /^Language/ });
+  await expect(line).toContainText("English");
+  await expect(list.getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
+  // beside the menu, or on a phone under the line; whole on the screen
+  const box = async (l: Locator) => (await l.boundingBox())!;
+  const [menu, row, opened] = [await box(page.getByRole("menu").first()), await box(line), await box(list)];
+  if (isMobile(page)) expect(opened.y).toBeGreaterThanOrEqual(row.y + row.height);
+  else expect(opened.x + opened.width).toBeLessThanOrEqual(menu.x);
+  expect(opened.x).toBeGreaterThanOrEqual(0);
+  await list.getByRole("menuitemradio", { name: "Français" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Vos projets" })).toBeVisible();
+
+  // and back, by the keyboard alone
+  await page.locator(".avatar-btn").press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("menuitem", { name: /^Langue/ })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("menuitemradio").first()).toBeFocused();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Your projects" })).toBeVisible();
 });
 
 test.describe("in French", () => {

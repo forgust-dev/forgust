@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { test, expect, P, ADMIN, SEED, apiCall, at, isMobile, freshProject } from "./fixtures";
+import { test, expect, P, ADMIN, SEED, apiCall, avatarList, at, isMobile, freshProject } from "./fixtures";
 
 test("dashboard → project through the sidebar and breadcrumbs", async ({ page }) => {
   await page.goto("/dashboard/projects");
@@ -67,15 +67,15 @@ test("theme switch cycles and persists", async ({ page }) => {
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme ?? "system");
   if (isMobile(page)) {
     // on a phone the top bar leaves its room to the project's name: the theme is a line of the
-    // avatar's menu, its three choices side by side
+    // avatar's menu, which opens its three choices
     await expect(btn).toBeHidden();
     const choose = async (name: string) => {
+      await (await avatarList(page, /^Theme/)).getByRole("menuitemradio", { name, exact: true }).click();
+      await expect(page.getByRole("menu")).toHaveCount(0);
       await page.locator(".avatar-btn").click();
-      const menu = page.getByRole("menu");
-      await menu.getByRole("menuitemradio", { name, exact: true }).click();
-      await expect(menu.getByRole("menuitemradio", { name, exact: true })).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByRole("menuitem", { name: /^Theme/ })).toContainText(name);
       await page.keyboard.press("Escape");
-      await expect(menu).toHaveCount(0);
+      await expect(page.getByRole("menu")).toHaveCount(0);
     };
     await choose("Dark");
     await expect.poll(theme).toBe("dark");
@@ -123,6 +123,12 @@ test("command palette jumps to projects and files", async ({ page }) => {
   // `t`: file finder in the current project
   await page.keyboard.press("t");
   const dialog = page.getByRole("dialog", { name: "Search" });
+  // less is found as the name is typed: the window keeps its height, its foot stays where it is
+  const height = async () => (await dialog.boundingBox())!.height;
+  const before = await height();
+  await dialog.locator("input").fill("no such file");
+  await expect(dialog.getByRole("option", { name: /\.rs$/ })).toHaveCount(0);
+  expect(await height()).toBeGreaterThanOrEqual(before);
   await dialog.locator("input").fill("cart");
   await expect(dialog.getByRole("option").first()).toContainText("src/cart.rs");
   await page.keyboard.press("Enter");
@@ -413,6 +419,18 @@ test("search issues and merge requests across projects", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Checkout with discounts" }).locator("mark")).toHaveText("discounts");
   await page.getByRole("radio", { name: "Merged" }).click();
   await expect(page.getByText("No merged merge request matches “discounts”.")).toBeVisible();
+  // a project found is its row of the Projects page: its picture, its address with the word marked, who can see it
+  const project = `${SEED.group}/${SEED.project}`;
+  await page.goto(`/search?q=${SEED.project}&scope=projects`);
+  const row = page.locator(".project-row", { has: page.getByRole("link", { name: project, exact: true }) });
+  await expect(row.locator(".tile")).toBeVisible();
+  await expect(row.locator("mark")).toHaveText(SEED.project);
+  await expect(row.locator(".vis")).toHaveText(/Private|Internal|Public/);
+  // and Ctrl+K draws it so
+  await page.keyboard.press("Control+k");
+  await dialog.locator("input").fill(project);
+  await expect(dialog.getByRole("option", { name: new RegExp(`^${project}, (Private|Internal|Public)$`) }).locator(".tile")).toBeVisible();
+  await page.keyboard.press("Escape");
   // a word in no title: the code, rather than nothing
   await page.getByRole("searchbox", { name: "Search…" }).fill("no-such-title-anywhere");
   await page.getByRole("link", { name: "Search the code" }).click();
@@ -492,6 +510,16 @@ test("every page names its tab, what it shows first", async ({ page }) => {
   // what is not there says so, though its page named itself first
   await page.goto(`${P}/-/pipelines/999999`);
   await expect(page).toHaveTitle(`Not found · ${P.slice(1)} · Forgust`);
+  // and leads back to the project, then Home
+  const lost = page.locator(".lost");
+  await expect(lost.getByRole("link")).toHaveText([/^Back to /, "Home"]);
+  await expect(lost.getByRole("link").first()).toHaveAttribute("href", P);
+  // a group's address too; where there is neither, Home alone
+  await page.goto(`${P.slice(0, P.lastIndexOf("/"))}/-/no-such-page`);
+  await expect(lost.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(lost.getByRole("link")).toHaveCount(2);
+  await page.goto("/no-one/nothing");
+  await expect(lost.getByRole("link")).toHaveText(["Back to Home"]);
   // outside a project: the page, then the site
   await page.goto("/new/project");
   await expect(page).toHaveTitle("New project · Forgust");

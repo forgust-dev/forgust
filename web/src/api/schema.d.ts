@@ -11100,7 +11100,12 @@ export interface components {
              */
             weeks: components["schemas"]["HealthWeek"][];
         };
+        /** @description A project found: what its row in any list of projects shows. */
         ProjectHit: {
+            /** @description Read-only (its Owner can unarchive it). */
+            archived: boolean;
+            /** @description The avatar's URL (versioned), when it has one. */
+            avatar_url?: string | null;
             description: string;
             full_path: string;
             /** Format: int64 */
@@ -11108,7 +11113,15 @@ export interface components {
             /** Format: date-time */
             last_activity_at: string;
             name: string;
-            /** Format: int32 */
+            /**
+             * Format: int64
+             * @description How many people starred it.
+             */
+            star_count: number;
+            /**
+             * Format: int32
+             * @description 0 private, 10 internal, 20 public.
+             */
             visibility: number;
         };
         /**

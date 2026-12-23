@@ -4,7 +4,8 @@
 
 use axum::Json;
 use axum::extract::{Query, State};
-use forgust_db::search::{self as sdb, Counts, ItemHit, ProjectHit};
+use chrono::{DateTime, Utc};
+use forgust_db::search::{self as sdb, Counts, ItemHit};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -24,6 +25,45 @@ pub struct SearchQuery {
     state: Option<String>,
     page: Option<i64>,
     per_page: Option<i64>,
+}
+
+/// A project found: what its row in any list of projects shows.
+#[derive(Serialize, ToSchema)]
+pub struct ProjectHit {
+    pub id: i64,
+    pub full_path: String,
+    pub name: String,
+    pub description: String,
+    /// 0 private, 10 internal, 20 public.
+    pub visibility: i16,
+    pub last_activity_at: DateTime<Utc>,
+    /// The avatar's URL (versioned), when it has one.
+    pub avatar_url: Option<String>,
+    /// Read-only (its Owner can unarchive it).
+    pub archived: bool,
+    /// How many people starred it.
+    pub star_count: i64,
+}
+
+/// The projects found, their stars counted in one query.
+async fn projects_found(state: &AppState, viewer: sdb::Viewer, pattern: &str, limit: i64, offset: i64) -> ApiResult<Vec<ProjectHit>> {
+    let found = sdb::projects(&state.db, viewer, pattern, limit, offset).await?;
+    let ids: Vec<i64> = found.iter().map(|p| p.id).collect();
+    let stars = forgust_db::stars::counts(&state.db, &ids).await?;
+    Ok(found
+        .into_iter()
+        .map(|p| ProjectHit {
+            avatar_url: super::dto::project_avatar(p.id, p.avatar_at),
+            archived: p.archived_at.is_some(),
+            star_count: stars.get(&p.id).copied().unwrap_or(0),
+            id: p.id,
+            full_path: p.full_path,
+            name: p.name,
+            description: p.description,
+            visibility: p.visibility,
+            last_activity_at: p.last_activity_at,
+        })
+        .collect())
 }
 
 #[derive(Serialize, ToSchema)]
@@ -68,7 +108,7 @@ pub async fn search(State(state): State<AppState>, Viewer(v): Viewer, Query(q): 
     let (limit, offset) = if scope == "all" { (5, 0) } else { (per, offset) };
     let mut out = SearchResults { scope: scope.to_owned(), counts, projects: vec![], issues: vec![], merge_requests: vec![] };
     if matches!(scope, "all" | "projects") {
-        out.projects = sdb::projects(&state.db, viewer, &pattern, limit, offset).await?;
+        out.projects = projects_found(&state, viewer, &pattern, limit, offset).await?;
     }
     if matches!(scope, "all" | "issues") {
         out.issues = sdb::issues(&state.db, viewer, &pattern, issue_state, limit, offset).await?;

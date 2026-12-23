@@ -9,6 +9,12 @@ test("an issue's comment takes replies, and its activity shows its comments or i
     await page.goto(`${web}/-/issues/${issue.iid}`);
     const thread = () => page.locator(".thread", { hasText: "It crashes on start" });
 
+    // a comment ends with one line: its reactions, then Reply
+    const middle = async (name: string) => {
+      const box = (await thread().getByRole("button", { name, exact: true }).boundingBox())!;
+      return box.y + box.height / 2;
+    };
+    expect(Math.abs((await middle("Reply")) - (await middle("Add a reaction")))).toBeLessThan(3);
     // Reply opens a box under the comment; the reply stays in its thread
     await thread().getByRole("button", { name: "Reply", exact: true }).click();
     await thread().getByRole("textbox", { name: "Reply" }).fill("On which version?");
@@ -90,6 +96,45 @@ test("the merge request list filters by label and by milestone", async ({ page }
     await page.reload();
     await expect(all).toHaveAttribute("aria-pressed", "true");
     await expect(rows).toHaveCount(1);
+  } finally {
+    await remove();
+  }
+});
+
+test("a row's labels keep to one line: those that fit, then how many more", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "many-labels", { "README.md": "# Labels\n" });
+  try {
+    const names = Array.from({ length: 12 }, (_, i) => `part number ${String(i + 1).padStart(2, "0")}`);
+    for (const name of [...names, "bug"]) await api("post", `/projects/${project.id}/labels`, { name });
+    await api("post", `/projects/${project.id}/issues`, { title: "Sorted by a robot", labels: names });
+    await api("post", `/projects/${project.id}/issues`, { title: "Sorted by hand", labels: ["bug", names[0]] });
+    await page.goto(`${web}/-/issues`);
+    const many = page.locator(".issue-row", { hasText: "Sorted by a robot" }).locator(".label-list");
+    const few = page.locator(".issue-row", { hasText: "Sorted by hand" }).locator(".label-list");
+    const more = many.locator(".more-count");
+    await expect(more).toBeVisible();
+    const line = async () => {
+      const shown = await many.locator(".label-chip").count();
+      expect(shown).toBeGreaterThan(0);
+      await expect(more.locator("[aria-hidden]")).toHaveText(`+${12 - shown}`);
+      // the names left out, one a line, when the counter is pointed at
+      expect((await more.getAttribute("title"))!.split("\n")).toEqual(names.slice(shown));
+      expect((await many.boundingBox())!.height).toBeLessThan(24);
+      return shown;
+    };
+    const wide = await line();
+    await expect(few.locator(".label-chip")).toHaveCount(2);
+    await expect(few.locator(".more-count")).toHaveCount(0);
+    // in a narrower window, fewer; in the first one again, as many as before
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: Math.round(size.width * 0.7), height: size.height });
+    await expect.poll(() => many.locator(".label-chip").count()).toBeLessThan(wide);
+    await line();
+    await page.setViewportSize(size);
+    await expect(many.locator(".label-chip")).toHaveCount(wide);
+    // the issue itself shows them all
+    await page.getByRole("link", { name: "Sorted by a robot" }).click();
+    await expect(page.getByRole("complementary", { name: "Issue details" }).locator(".label-chip")).toHaveCount(12);
   } finally {
     await remove();
   }

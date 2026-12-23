@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { test, expect, ADMIN, P, at, freshProject, isMobile } from "./fixtures";
 
 const MR = `${P}/-/merge_requests/1`;
@@ -10,8 +11,13 @@ test("diff is syntax highlighted, with a file list and sticky header", async ({ 
   if (isMobile(page)) {
     await expect(page.locator(".diff-tree")).toHaveCount(0);
     await expect(page.locator(".seg")).toHaveCount(0);
+    // one column of numbers: each line's own
+    await expect(page.locator(".diff-line.add").first().locator(".n")).toHaveCount(1);
+    await expect(page.locator(".diff-line.add").first().locator(".n")).toContainText(/\d/);
+    await expect(page.locator(".diff-line.del").first().locator(".n")).toContainText(/\d/);
     return;
   }
+  await expect(page.locator(".diff-line.add").first().locator(".n")).toHaveCount(2);
   const tree = page.locator(".diff-tree");
   await expect(tree.locator(".diff-tree-item")).toHaveCount(9);
   await tree.locator(".diff-tree-item", { hasText: "app.ts" }).click();
@@ -27,13 +33,43 @@ test("] walks to the last file and the list follows", async ({ page }) => {
   await expect(page.locator(".diff-tree-item.active")).toContainText("app.ts");
 });
 
-test("switching versions while loading shows the chosen version", async ({ page }) => {
-  // single-version fixture: at least make sure a re-selection reloads cleanly
-  await page.goto(`${MR}/diffs`);
-  await expect(page.locator(".diff-line").first()).toBeVisible();
-  await page.getByLabel("Base version").click();
-  await page.getByRole("option").first().click();
-  await expect(page.locator(".diff-line").first()).toBeVisible();
+test("a diff's tools are one line; another version takes the place of the one on screen", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "versions", { "count.txt": "one\n" });
+  try {
+    const commit = (content: string, from?: string) =>
+      api("post", `/projects/${project.id}/repository/commits`, { branch: "count", start_branch: from, commit_message: "Count on", actions: [{ action: "update", file_path: "count.txt", content }] });
+    await commit("one\ntwo\n", "main");
+    const mr = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "count", title: "Count further" });
+    const added = page.locator(".diff-line.add");
+    const base = page.getByRole("combobox", { name: "Base version" });
+    // one version: nothing to compare it with
+    await page.goto(`${web}/-/merge_requests/${mr.iid}/diffs`);
+    await expect(added).toHaveCount(1);
+    await expect(base).toHaveCount(0);
+    // the keys are in "?"'s window, not beside the tools
+    await expect(page.locator(".diff-toolbar kbd")).toHaveCount(0);
+    await commit("one\ntwo\nthree\n");
+    await expect.poll(async () => (await api("get", `/projects/${project.id}/merge_requests/${mr.iid}`)).versions.length).toBe(2);
+    await page.reload();
+    await expect(added).toHaveCount(2);
+    if (!isMobile(page)) expect((await page.locator(".diff-toolbar").boundingBox())!.height).toBeLessThan(40);
+    // the first against the second: until it comes, what is there stays, the choice still in hand
+    let come = () => {};
+    const held = new Promise<void>((resolve) => (come = resolve));
+    await page.route(/from_version=1/, async (route) => (await held, route.continue()));
+    await base.click();
+    await page.getByRole("option", { name: "version 1" }).click();
+    await expect(page.locator(".diff-layout")).toHaveAttribute("aria-busy", "true");
+    await expect(added).toHaveCount(2);
+    await expect(base).toBeFocused();
+    come();
+    await expect(added).toHaveCount(1);
+    await expect(added).toContainText("three");
+    await expect(page.locator(".diff-layout")).not.toHaveAttribute("aria-busy");
+    await expect(base).toBeFocused();
+  } finally {
+    await remove();
+  }
 });
 
 test("split view pairs removals with additions and is remembered", async ({ page }) => {
@@ -51,11 +87,24 @@ test("split view pairs removals with additions and is remembered", async ({ page
   await expect(page.locator(".diff-line.pair")).toHaveCount(0);
 });
 
+test("a diff opens with its comments, not before them", async ({ page }) => {
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route(/\/merge_requests\/1\/notes/, async (route) => (await held, route.continue()));
+  const read = page.waitForResponse(/\/merge_requests\/1\/diff/);
+  await page.goto(`${MR}/diffs`);
+  await read;
+  // longer than a page on its way waits for (0.4 s): no lines that the comments would then push
+  await page.waitForTimeout(700);
+  await expect(page.locator(".diff-line")).toHaveCount(0);
+  come();
+  await expect(page.locator(".diff-line").first()).toBeVisible();
+  await expect(page.getByText("Should the discount be capped?")).toBeAttached();
+});
+
 test("] and n move through files and unresolved threads", async ({ page }) => {
   await page.goto(`${MR}/diffs`);
   await expect(page.locator(".diff-line").first()).toBeVisible();
-  // the threads come with the notes, which may answer after the diff: n waits for none
-  await expect(page.getByText("Should the discount be capped?")).toBeAttached();
   await page.keyboard.press("n");
   await expect(page.getByText("Should the discount be capped?")).toBeInViewport();
   const y0 = await page.evaluate(() => scrollY);
@@ -84,14 +133,29 @@ test("details panel collapses; actions confirm with a toast", async ({ page }) =
   await expect(page.locator(".toast.ok")).toContainText("closed");
   await head.getByRole("button", { name: "Reopen merge request" }).click();
   await expect(page.locator(".toast.ok").last()).toContainText("reopened");
+  // the pile closes up at once: the first one takes the place of the one dismissed
+  const pile = page.locator(".toast");
+  await pile.last().evaluate((t) => Promise.all(t.getAnimations().map((a) => a.finished)));
+  const foot = (await pile.last().boundingBox())!.y;
+  await pile.last().getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.locator(".toast.ok")).toHaveCount(1);
+  await expect.poll(async () => (await pile.first().boundingBox())!.y).toBeCloseTo(foot, 0);
+  // out of the way of what a phone shows under it
+  await pile.first().getByRole("button", { name: "Dismiss" }).click();
+  await expect(pile).toHaveCount(0);
   // the comment box closes and reopens it too, as an issue's does
   const activity = page.getByRole("region", { name: "Activity" });
   await activity.getByRole("button", { name: "Close merge request" }).click();
   await expect(head.getByRole("button", { name: "Reopen merge request" })).toBeVisible();
   await activity.getByRole("button", { name: "Reopen merge request" }).click();
   await expect(head.getByRole("button", { name: "Close merge request" })).toBeVisible();
-  // on a phone they are under the rest, always: no button folds them
+  // on a phone: whether it can merge, what it says, then its details, always: no button folds them
   if (isMobile(page)) {
+    const top = async (l: Locator) => (await l.boundingBox())!.y;
+    const says = page.getByRole("region", { name: "Description" });
+    expect(await top(page.locator(".readiness"))).toBeLessThan(await top(says));
+    expect(await top(says)).toBeLessThan(await top(panel));
+    expect(await top(panel)).toBeLessThan(await top(activity));
     await expect(page.getByRole("button", { name: "Toggle details panel" })).toHaveCount(0);
     return;
   }

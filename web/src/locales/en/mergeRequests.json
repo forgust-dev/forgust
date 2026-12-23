@@ -579,8 +579,6 @@
     "changed_one": "{{count}} file changed",
     "changed_many": "{{count}} files changed",
     "changed_other": "{{count}} files changed",
-    "keys": "<k>[</k> <k>]</k> files",
-    "keys_review": "· <k>n</k> <k>p</k> threads · <k>j</k> <k>k</k> lines · <k>c</k> comment",
     "expand_every": "Expand every file",
     "collapse_every": "Collapse every file",
     "expand_all": "Expand all",

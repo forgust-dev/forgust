@@ -362,8 +362,8 @@ function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: bo
   );
 }
 
-/** Projects shown as cards: two rows on a wide screen. */
-const CARDS = 6;
+/** Projects shown as cards: two full rows where four fit in one, six where fewer do (`.project-cards-box`). */
+const CARDS = { most: 8, fewest: 6 };
 
 /** One of your projects as a card: its picture, where it lives, what it is, how it is
  *  doing (open merge requests, latest pipeline) and how lately it moved. */
@@ -409,7 +409,7 @@ function YourProjects({ q }: { q: UseQueryResult<S["MyProject"][]> }) {
         total != null &&
         total > 0 && (
           <Link className="link-btn small section-link" to="/dashboard/projects">
-            {total > CARDS ? t("projects.all_count", { count: total }) : t("projects.all")} <ArrowRight size={13} />
+            {total > CARDS.fewest ? t("projects.all_count", { count: total }) : t("projects.all")} <ArrowRight size={13} />
           </Link>
         )
       }
@@ -421,10 +421,12 @@ function YourProjects({ q }: { q: UseQueryResult<S["MyProject"][]> }) {
               <Trans t={t} i18nKey="projects.none" components={{ new: <Link to="/new/project" />, import: <Link to="/import" />, explore: <Link to="/explore" /> }} />
             </p>
           ) : (
-            <div className="project-cards">
-              {live.slice(0, CARDS).map((p) => (
-                <ProjectCard key={p.id} p={p} st={stateOf.get(p.id)} />
-              ))}
+            <div className="project-cards-box">
+              <div className="project-cards">
+                {live.slice(0, CARDS.most).map((p) => (
+                  <ProjectCard key={p.id} p={p} st={stateOf.get(p.id)} />
+                ))}
+              </div>
             </div>
           )
         }

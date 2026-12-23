@@ -469,7 +469,7 @@ test("without a network: a server on this very machine is still asked, one that 
   }
 });
 
-test("Back to a job: the page left stays until it is there, never an empty one", async ({ page }) => {
+test("Back to a job: the page left stays until it is there, never an empty one", async ({ page, errors }) => {
   const ci = "on: push\njobs:\n  waits:\n    image: alpine\n    runs-on: [nobody-has-it]\n    steps:\n      - run: make\n";
   const { project, web, api, remove } = await freshProject(page, "job", { ".forgust/workflows/ci.yml": ci });
   try {
@@ -492,7 +492,16 @@ test("Back to a job: the page left stays until it is there, never an empty one",
       await expect(job).toBeVisible();
       expect(middles(await seen())).toEqual([left, "job"]);
     }).toPass();
+
+    // it ends without a log; a log that cannot be read is not said to be missing
+    await api("post", `/projects/${project.id}/jobs/${jobs[0].id}/cancel`);
+    await page.goto(`${web}/-/jobs/${jobs[0].id}`);
+    await expect(job.locator(".log-body")).toHaveText("This job has no log.");
+    await page.route(/\/trace\?/, (route) => route.abort());
+    await page.reload();
+    await expect(job.locator(".log-body")).toHaveText("The log could not be read to its end. Reload the page to try again.", { timeout: 10_000 });
   } finally {
+    errors.length = 0;
     await remove();
   }
 });

@@ -114,7 +114,7 @@ test("a milestone, a release and a runner: one head, the pencil then the trash",
 test("a pipeline, its job and an environment: one head too, the facts under it", async ({ page }) => {
   // the main branch's pipeline: its state line says what started it and when, its facts the rest
   await page.goto(`${P}/-/pipelines`);
-  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".status-badge").click();
+  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".row-title").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const iid = new URL(page.url()).pathname.split("/").pop();
   const p = await head(page);

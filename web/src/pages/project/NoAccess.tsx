@@ -3,7 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "../../api/query";
 import { api, type S } from "../../api/client";
-import { NotFound, UserLink, levelName } from "../../components/ui";
+import { Lost, NotFound, UserLink, WaysBack, levelName } from "../../components/ui";
 import { useSession } from "../../session";
 import { usePageTitle } from "../../shell/title";
 
@@ -15,7 +15,7 @@ const LEVEL: Record<string, number> = { guest: 10, reporter: 20, developer: 30, 
 /**
  * What someone sees at the address of a project's page their role does not show, the same on
  * every page: the role it needs and theirs, who can give it (by name: Maintainers give a role up to
- * their own), and the way back Home; signed out, the way in. When their role is not why (an
+ * their own), and the ways back, to the project and Home; signed out, the way in. When their role is not why (an
  * archived project's settings, a mirror's files), the page is not found.
  */
 export function NoAccess({ p, needs }: { p: S["ProjectDetail"]; needs: Role }) {
@@ -36,15 +36,16 @@ export function NoAccess({ p, needs }: { p: S["ProjectDetail"]; needs: Role }) {
   if (user && (mine >= LEVEL[needs] || (p.archived && needs === "maintainer"))) return <NotFound />;
   if (!user)
     return (
-      <div className="empty">
-        <h2>{t("no_access.sign_in")}</h2>
-        <p>{t(`no_access.page_for.${needs}`, { name: p.name })}</p>
-        <p>
+      <Lost
+        title={t("no_access.sign_in")}
+        ways={
           <Link className="btn primary" to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`}>
             {t("nav:sign_in")}
           </Link>
-        </p>
-      </div>
+        }
+      >
+        <p>{t(`no_access.page_for.${needs}`, { name: p.name })}</p>
+      </Lost>
     );
   const giving = Math.max(LEVEL.maintainer, LEVEL[needs]);
   const givers = [...(direct.data ?? []), ...(inherited.data ?? [])]
@@ -52,8 +53,7 @@ export function NoAccess({ p, needs }: { p: S["ProjectDetail"]; needs: Role }) {
     .sort((a, b) => (LEVEL[b.access_level] ?? 0) - (LEVEL[a.access_level] ?? 0));
   const shown = givers.slice(0, 3);
   return (
-    <div className="empty">
-      <h2>{t("no_access.heading")}</h2>
+    <Lost title={t("no_access.heading")} ways={<WaysBack />}>
       <p>{mine ? t(`no_access.member.${needs}`, { role: levelName(p.access_level), name: p.name }) : t(`no_access.stranger.${needs}`, { name: p.name })}</p>
       <p>
         {shown.length === 0 ? (
@@ -78,9 +78,6 @@ export function NoAccess({ p, needs }: { p: S["ProjectDetail"]; needs: Role }) {
           />
         )}
       </p>
-      <p>
-        <Link to="/">{t("common:back_to_home")}</Link>
-      </p>
-    </div>
+    </Lost>
   );
 }

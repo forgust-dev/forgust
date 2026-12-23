@@ -12,6 +12,7 @@ import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { SPINNER_DELAY } from "../shell/arrive";
 import { useGoing } from "../shell/heading";
+import { useNav } from "../shell/nav";
 
 /** A loader that comes within this of the last one's leaving goes on with its wait. */
 const SAME_WAIT = 100;
@@ -185,11 +186,37 @@ export function NotFound() {
   const { t } = useTranslation();
   usePageTitle(t("not_found.title"));
   return (
-    <div className="empty">
-      <h2>{t("not_found.title")}</h2>
+    <Lost title={t("not_found.title")} ways={<WaysBack />}>
       <p>{t("not_found.text")}</p>
-      <Link to="/">{t("back_to_home")}</Link>
+    </Lost>
+  );
+}
+
+/** What a page with nothing to show at its address says (not found, not for one's role, broken):
+ *  a page's title, why, then the ways on. */
+export function Lost({ title, ways, children }: { title: string; ways: ReactNode; children: ReactNode }) {
+  return (
+    <div className="empty lost">
+      <h2>{title}</h2>
+      {children}
+      <div className="lost-ways">{ways}</div>
     </div>
+  );
+}
+
+/** The ways on from there: back to the project or the group the page is in, then Home. */
+export function WaysBack() {
+  const { t } = useTranslation(["common", "nav"]);
+  const nav = useNav();
+  const { pathname } = useLocation();
+  const at = nav.kind === "project" ? nav.project : nav.kind === "group" ? nav.group : null;
+  // its own page is the one that failed: Home alone
+  if (!at || pathname === `/${at.full_path}`) return <Link to="/">{t("back_to_home")}</Link>;
+  return (
+    <>
+      <Link to={`/${at.full_path}`}>{t("nav:back_to", { name: at.name })}</Link>
+      <Link to="/">{t("nav:menu.home")}</Link>
+    </>
   );
 }
 
@@ -220,11 +247,9 @@ export class PageErrorBoundary extends Component<{ resetKey: string; children: R
   render() {
     if (this.state.error == null) return this.props.children;
     return (
-      <div className="empty">
-        <h2>{i18next.t("page_failed")}</h2>
+      <Lost title={i18next.t("page_failed")} ways={<WaysBack />}>
         <p>{this.state.error instanceof Error ? this.state.error.message : String(this.state.error)}</p>
-        <Link to="/">{i18next.t("back_to_home")}</Link>
-      </div>
+      </Lost>
     );
   }
 }
@@ -771,6 +796,42 @@ export function Avatar({ name, ok, title, username, src, className }: { name: st
       {(name[0] ?? "?").toUpperCase()}
       <Photo key={url ?? ""} src={url} />
     </span>
+  );
+}
+
+/** `text` with what was searched for marked (a search ignores case); from `from` to `to`, the part of it that shows. */
+export function Marked({ text, term, from = 0, to = text.length }: { text: string; term?: string; from?: number; to?: number }) {
+  if (!term) return <>{text.slice(from, to)}</>;
+  const parts = text.split(new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"));
+  let at = 0;
+  // the separator is captured: every other part is a match
+  return (
+    <>
+      {parts.map((p, i) => {
+        const shown = p.slice(Math.max(0, from - at), Math.max(0, to - at));
+        at += p.length;
+        return i % 2 && shown ? <mark key={i}>{shown}</mark> : shown;
+      })}
+    </>
+  );
+}
+
+/** Where a project or a group is (inside a `.place`): the groups it is in, quieter, then its own name;
+ *  with no room those end in "…", not it. Its parts are boxes a screen reader reads apart: what holds
+ *  it is named whole. */
+export function PlacePath({ path, term }: { path: string; term?: string }) {
+  const own = path.lastIndexOf("/") + 1;
+  return (
+    <>
+      {own > 0 && (
+        <span className="ns">
+          <Marked text={path} term={term} to={own} />
+        </span>
+      )}
+      <span className="name">
+        <Marked text={path} term={term} from={own} />
+      </span>
+    </>
   );
 }
 

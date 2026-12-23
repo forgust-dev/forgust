@@ -48,7 +48,7 @@ declare module "i18next" {
   }
 }
 
-/** The languages one can choose, each by its own name. */
+/** The languages one can choose, each by its own name, in the order of those names. */
 export const LANGUAGES = [
   { value: "en", label: "English" }, // not words: the language's own name
   { value: "fr", label: "Français" }, // not words: the language's own name
