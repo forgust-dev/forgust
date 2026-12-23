@@ -79,11 +79,11 @@
     "uploading_one": "Téléversement de {{count}} fichier…",
     "uploading_many": "Téléversement de {{count}} de fichiers…",
     "uploading_other": "Téléversement de {{count}} fichiers…",
-    "upload_failed": "échec du téléversement",
     "suggestions": "Suggestions",
-    "ai": "IA",
+    "upload_failed": "échec du téléversement",
     "empty": "Rien à afficher.",
     "rendering": "Préparation de l’aperçu…",
+    "ai": "IA",
     "unavailable": "Aperçu indisponible."
   },
   "date": {
@@ -124,10 +124,10 @@
     "imported": "importé",
     "imported_hint": "Importé : cette personne n’a pas de compte ici",
     "confidential": "Confidentiel",
-    "confidential_hint": "Confidentiel : visible seulement à partir du rôle Rapporteur, par l’auteur et par les personnes assignées",
     "internal": "Interne",
-    "internal_hint": "Interne : commentaire visible seulement à partir du rôle Rapporteur",
+    "confidential_hint": "Confidentiel : visible seulement à partir du rôle Rapporteur, par l’auteur et par les personnes assignées",
     "internal_comment": "Commentaire interne",
+    "internal_hint": "Interne : commentaire visible seulement à partir du rôle Rapporteur",
     "internal_comment_hint": "Visible seulement à partir du rôle Rapporteur"
   },
   "people": {
