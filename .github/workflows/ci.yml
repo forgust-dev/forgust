@@ -148,6 +148,57 @@ jobs:
         if: env.RUN == 'true'
         run: cargo test -p forgust-server ${{ matrix.shard == 1 && '--lib --bins' || '' }} $(.github/test-shard.sh ${{ matrix.shard }} 3)
 
+  git-3:
+    # the git the server's image ships (the Dockerfile's version), built with the
+    # defaults git 3 will have: SHA-256 and reftable for a new repository, and no
+    # bare repository found by itself. The storage, the runner's mirrors, Git over
+    # HTTP and SSH, merge requests, mirrors and actions run on it.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: forgust
+          POSTGRES_PASSWORD: forgust
+          POSTGRES_DB: forgust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U forgust" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://forgust:forgust@127.0.0.1:5432/forgust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: git, with git 3's defaults
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git-lfs libcurl4-openssl-dev zlib1g-dev
+          version=$(sed -n 's/^ARG GIT_VERSION=//p' Dockerfile)
+          mkdir "$RUNNER_TEMP/git-src" && cd "$RUNNER_TEMP/git-src"
+          curl -fsSL --retry 3 -o git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-$version.tar.xz"
+          echo "$(sed -n 's/^ARG GIT_SHA256=//p' "$GITHUB_WORKSPACE/Dockerfile")  git.tar.xz" | sha256sum -c -
+          tar -xJf git.tar.xz --strip-components=1
+          make -j"$(nproc)" prefix="$RUNNER_TEMP/git" WITH_BREAKING_CHANGES=YesPlease \
+            NO_EXPAT=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 NO_TCLTK=1 install > make.log 2>&1 || { tail -50 make.log; exit 1; }
+          echo "$RUNNER_TEMP/git/bin" >> "$GITHUB_PATH"
+      - name: Its defaults are git 3's
+        run: |
+          git --version
+          git init -q --bare "$RUNNER_TEMP/new"
+          test "$(git --git-dir "$RUNNER_TEMP/new" rev-parse --show-object-format --show-ref-format | xargs)" = "sha256 reftable"
+      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+      - name: The storage and the runner
+        run: cargo test -p forgust-storage -p forgust-runner
+      - name: The server
+        run: >-
+          cargo test -p forgust-server --test m1_repos --test m2_browse --test m3_merge_requests
+          --test m20_mirrors --test m27_forgust_runner
+
   forgust-runner:
     # Forgust's own runner, Docker executor, end to end (m29): a real engine, the
     # step agent built static, a service with its health check, checkout, a
@@ -328,6 +379,8 @@ jobs:
         run: docker build -t "forgust:ci-${GITHUB_RUN_NUMBER}" .
       - name: The image starts
         run: docker run --rm "forgust:ci-${GITHUB_RUN_NUMBER}" --help
+      - name: Its git reaches an https remote, as its user
+        run: docker run --rm --entrypoint git "forgust:ci-${GITHUB_RUN_NUMBER}" ls-remote "https://github.com/$GITHUB_REPOSITORY" HEAD
       - name: Build the reviewer image
         run: docker build -f crates/forgust-reviewer/Dockerfile -t "forgust-reviewer:ci-${GITHUB_RUN_NUMBER}" .
       - name: The reviewer image runs, as its user, with git
