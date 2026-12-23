@@ -48,8 +48,8 @@
     "storage": "Stockage",
     "runners": "Runners",
     "dependency-updates": "Dépendances",
-    "security-scanning": "Analyses de sécurité",
-    "ai-review": "Revue par IA",
+    "security-scanning": "Analyse de sécurité",
+    "ai-review": "Relecture par IA",
     "smart-view": "Smart View",
     "settings": "Paramètres",
     "secret-storage": "Stockage des secrets",
@@ -168,5 +168,49 @@
   "crumb": {
     "new": "Nouveau",
     "edit": "Modifier"
+  },
+  "settings_sections": {
+    "picture": "Image",
+    "general": "Nom et visibilité",
+    "storage": "Stockage",
+    "path": "Chemin et emplacement",
+    "danger_zone": "Zone de danger",
+    "protected_branches": "Branches protégées",
+    "protected_tags": "Tags protégés",
+    "push_rules": "Règles de push",
+    "locked_files": "Fichiers verrouillés",
+    "deploy_keys": "Clés de déploiement",
+    "deploy_tokens": "Jetons de déploiement",
+    "mirroring": "Miroirs",
+    "merge_checks": "Vérifications avant fusion",
+    "approvals": "Règles d’approbation",
+    "pipelines": "Configuration des pipelines",
+    "runners": "Runners",
+    "variables": "Variables CI/CD",
+    "protected_environments": "Environnements protégés",
+    "pages": "Pages",
+    "coverage_badge": "Badge de couverture",
+    "job_token_access": "Accès par jeton de job",
+    "security_scanning": "Analyse de sécurité",
+    "dependency_updates": "Mises à jour des dépendances",
+    "ai_review": "Relecture par IA",
+    "bot": "Bot Forgust",
+    "smart_view": "Smart View",
+    "webhooks": "Webhooks",
+    "access_tokens": "Jetons d’accès",
+    "prometheus_metrics": "Métriques Prometheus",
+    "policy": "Règles de l’organisation",
+    "titles": {
+      "general": "Paramètres généraux",
+      "repository": "Paramètres du dépôt",
+      "merge_requests": "Paramètres des merge requests",
+      "ci_cd": "Paramètres CI/CD",
+      "automation": "Paramètres d’automatisation",
+      "integrations": "Paramètres des intégrations",
+      "organization": "Paramètres de l’organisation"
+    }
+  },
+  "admin_sections": {
+    "unknown": "Administration"
   }
 }

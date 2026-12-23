@@ -1,10 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
-import { api, bytes, plural, qs, timeAgo, type S } from "../api/client";
+import { api, qs, type S } from "../api/client";
+import { ago, inLocale, moment, size } from "../words";
 import { Card, ErrorBox, Field, FilterTabs, Q, SearchField, Stat, useDebounced } from "../components/ui";
-import { ColumnChart, QueueTimes, day } from "../components/charts";
+import { ColumnChart, QueueTimes } from "../components/charts";
 import { DecideCard, type DecideRow } from "../components/decide";
 import { useConfirm } from "../shell/dialog";
 import { Fact } from "./InstanceCard";
@@ -17,11 +20,20 @@ import { SaveRow, useSaved } from "../components/settings";
 
 // Admin > Overview, Storage, Jobs and Health: read-only views.
 
+/** A number with its thousands apart, in the language chosen. */
+const figure = (n: number) => n.toLocaleString(i18next.language);
+
+/** A day (`YYYY-MM-DD`) on the chart's axis: "Nov 24". */
+const axisDay = (d: string) => inLocale(new Date(`${d}T00:00:00`), { month: "short", day: "numeric" });
+
+/** The command that restores a backup. */
+const RESTORE = "forgust restore --input <dir>"; // not words: a command
+
 /** Where an administrator acts on a health check that is not ok. */
-const HEALTH_LINK: Record<string, { to: string; label: string }> = {
-  Runners: { to: "/admin/runners", label: "Runners" },
-  "Background jobs": { to: "/admin/jobs", label: "Jobs" },
-  "Blob store": { to: "/admin/storage", label: "Storage" },
+const HEALTH_LINK: Record<string, { to: string; page: "runners" | "jobs" | "storage" }> = {
+  Runners: { to: "/admin/runners", page: "runners" },
+  "Background jobs": { to: "/admin/jobs", page: "jobs" },
+  "Blob store": { to: "/admin/storage", page: "storage" },
 };
 
 /**
@@ -29,6 +41,7 @@ const HEALTH_LINK: Record<string, { to: string; label: string }> = {
  * that warn or fail, a newer release). None when everything is fine.
  */
 function NeedsAdmin({ checks, update }: { checks: S["HealthCheck"][]; update?: S["UpdateStatus"] }) {
+  const { t } = useTranslation(["admin", "nav"]);
   const rows: DecideRow[] = checks
     .filter((c) => c.status !== "ok")
     .map((c) => {
@@ -41,7 +54,7 @@ function NeedsAdmin({ checks, update }: { checks: S["HealthCheck"][]; update?: S
             <strong>{c.name}</strong> · {c.detail}
           </>
         ),
-        aside: link && <Link to={link.to}>{link.label}</Link>,
+        aside: link && <Link to={link.to}>{t(`nav:admin.${link.page}`)}</Link>,
       };
     });
   if (update?.available) {
@@ -50,13 +63,11 @@ function NeedsAdmin({ checks, update }: { checks: S["HealthCheck"][]; update?: S
       tone: "warn",
       icon: <ArrowUpCircle size={16} className="check-icon warn" aria-hidden />,
       text: (
-        <>
-          <strong>Forgust {update.available}</strong> is out · this server runs {update.current}
-        </>
+        <Trans t={t} i18nKey="overview.is_out" values={{ latest: update.available, current: update.current }} components={{ strong: <strong /> }} />
       ),
       aside: update.url && (
         <a href={update.url} target="_blank" rel="noreferrer">
-          Release notes
+          {t("overview.release_notes")}
         </a>
       ),
     });
@@ -65,18 +76,18 @@ function NeedsAdmin({ checks, update }: { checks: S["HealthCheck"][]; update?: S
   const failing = rows.some((r) => r.tone === "bad");
   return (
     <DecideCard
-      label="Needs an administrator"
+      label={t("overview.needs_admin")}
       late={failing}
       eyebrow={
         <>
-          <ShieldAlert size={14} aria-hidden /> Needs an administrator
+          <ShieldAlert size={14} aria-hidden /> {t("overview.needs_admin")}
         </>
       }
-      title={`${rows.length} thing${rows.length === 1 ? " needs" : "s need"} you`}
-      sub={failing ? "Something is failing: see the health checks." : "From the health checks and the release check."}
+      title={t("overview.need_you", { count: rows.length })}
+      sub={failing ? t("overview.failing") : t("overview.from_checks")}
       actions={
         <Link className="btn run" to="/admin/health">
-          Open Health
+          {t("overview.open_health")}
         </Link>
       }
       rows={rows}
@@ -86,6 +97,7 @@ function NeedsAdmin({ checks, update }: { checks: S["HealthCheck"][]; update?: S
 
 
 export function AdminOverview() {
+  const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-overview"], queryFn: () => api.get<S["Overview"]>("/admin/overview"), refetchInterval: 30_000 });
   // the Health page's checks and the sidebar's release check: the same requests. Not
   // polled, and kept a while: a check writes and deletes an object in the blob store
@@ -96,8 +108,8 @@ export function AdminOverview() {
   // down as it comes: 1.5 s at most (a slow blob store), then it comes when it does
   const [waitedOut, setWaitedOut] = useState(false);
   useEffect(() => {
-    const t = window.setTimeout(() => setWaitedOut(true), 1500);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setWaitedOut(true), 1500);
+    return () => window.clearTimeout(timer);
   }, []);
   const all = {
     isLoading: q.isLoading || (!waitedOut && (health.isPending || update.isPending)),
@@ -113,23 +125,23 @@ export function AdminOverview() {
           <div className="stack" style={{ gap: 20 }}>
             <NeedsAdmin checks={checks} update={update.data} />
             <div className="admin-overview">
-              <Card title="CI, last 30 days">
+              <Card title={t("overview.ci")}>
                 <div className="stack">
                   <div className="stat-grid">
-                    <Stat label="Jobs" value={ci.jobs_last_30_days} hint="last 30 days" />
-                    <Stat label="Waiting for a runner" value={ci.jobs_queued} hint={`${ci.jobs_running} running now`} />
-                    <Stat label="Runners online" value={`${ci.runners_online} / ${ci.runners}`} hint={`${ci.runners_paused} paused · seen in the last hour`} to="/admin/runners" />
+                    <Stat label={t("words.jobs")} value={ci.jobs_last_30_days} hint={t("overview.last_30_days")} />
+                    <Stat label={t("overview.waiting")} value={ci.jobs_queued} hint={t("overview.running_now", { n: ci.jobs_running })} />
+                    <Stat label={t("overview.runners_online")} value={`${ci.runners_online} / ${ci.runners}`} hint={t("overview.paused", { n: ci.runners_paused })} to="/admin/runners" />
                   </div>
                   <PipelinesChart days={ci.pipelines_per_day} />
                   {ci.queue_by_tags.length > 0 && (
                     <div>
-                      <h3 className="small">Waiting for a runner, by tags</h3>
-                      <QueueTimes label="Waiting for a runner, by tags" rows={ci.queue_by_tags} />
+                      <h3 className="small">{t("overview.waiting_by_tags")}</h3>
+                      <QueueTimes label={t("overview.waiting_by_tags")} rows={ci.queue_by_tags} />
                     </div>
                   )}
                   {ci.busiest_projects.length > 0 && (
                     <div>
-                      <h3 className="small">Most pipelines</h3>
+                      <h3 className="small">{t("overview.busiest")}</h3>
                       <div className="list">
                         {ci.busiest_projects.map((b) => (
                           <div className="item small" key={b.project_id}>
@@ -145,40 +157,40 @@ export function AdminOverview() {
                 </div>
               </Card>
 
-              <aside className="repo-about" aria-label="This instance">
+              <aside className="repo-about" aria-label={t("overview.this_instance")}>
                 <section className="side-card">
-                  <h2>Instance</h2>
+                  <h2>{t("overview.instance")}</h2>
                   <dl className="side-facts">
                     {/* everyone counted, the blocked too: the line under it says how many of them */}
                     <Fact
-                      label="Users"
+                      label={t("words.users")}
                       value={c.users_active + c.users_blocked}
-                      hint={[`${c.users_blocked} blocked`, plural(c.users_admins, "admin"), c.users_unconfirmed > 0 && `${c.users_unconfirmed} unconfirmed`].filter(Boolean).join(" · ")}
+                      hint={[t("overview.blocked", { count: c.users_blocked }), t("overview.admins", { count: c.users_admins }), c.users_unconfirmed > 0 && t("overview.unconfirmed", { count: c.users_unconfirmed })].filter(Boolean).join(" · ")}
                       to="/admin/users"
                     />
-                    <Fact label="Bots" value={c.bots} hint="Project, group and Renovate bots" />
-                    <Fact label="Groups" value={c.groups} />
-                    <Fact label="Projects" value={c.projects} to="/admin/projects" />
-                    <Fact label="Open merge requests" value={c.merge_requests_open} hint={`${c.merge_requests_merged} merged`} />
-                    <Fact label="Open issues" value={c.issues_open} hint={`${c.issues_closed} closed`} />
+                    <Fact label={t("words.bots")} value={c.bots} hint={t("overview.bots_hint")} />
+                    <Fact label={t("words.groups")} value={c.groups} />
+                    <Fact label={t("words.projects")} value={c.projects} to="/admin/projects" />
+                    <Fact label={t("overview.open_mrs")} value={c.merge_requests_open} hint={t("overview.merged", { count: c.merge_requests_merged })} />
+                    <Fact label={t("overview.open_issues")} value={c.issues_open} hint={t("overview.closed", { count: c.issues_closed })} />
                     <Fact
-                      label="Dependency updates"
-                      value={`${o.renovate_projects} project${o.renovate_projects === 1 ? "" : "s"}`}
-                      hint={`${o.renovate_runs} run${o.renovate_runs === 1 ? "" : "s"} going on`}
+                      label={t("overview.updates")}
+                      value={t("overview.updates_projects", { count: o.renovate_projects })}
+                      hint={t("overview.updates_runs", { count: o.renovate_runs })}
                       to="/admin/dependency-updates"
                     />
                   </dl>
                 </section>
                 <section className="side-card">
-                  <h2>Server</h2>
+                  <h2>{t("overview.server")}</h2>
                   <dl className="side-facts">
-                    <Fact label="Version" value={<span className="mono">{o.version}</span>} />
-                    <Fact label="Blob store" value={<span className="mono">{o.blob_backend}</span>} to="/admin/storage" />
-                    <Fact label="Cached responses" value={o.cache_entries} />
-                    <Fact label="Live git cat-file processes" value={o.git_processes} />
+                    <Fact label={t("words.version")} value={<span className="mono">{o.version}</span>} />
+                    <Fact label={t("words.blob_store")} value={<span className="mono">{o.blob_backend}</span>} to="/admin/storage" />
+                    <Fact label={t("overview.cached")} value={o.cache_entries} />
+                    <Fact label={t("overview.git_processes")} value={o.git_processes} />
                   </dl>
                   <p className="side-fact-hint" style={{ marginTop: 10 }}>
-                    More in the <a href="/metrics">Prometheus metrics</a> and <Link to="/admin/health">Health</Link>.
+                    <Trans t={t} i18nKey="overview.more_in" components={{ metrics: <a href="/metrics" />, health: <Link to="/admin/health" /> }} />
                   </p>
                 </section>
               </aside>
@@ -192,48 +204,37 @@ export function AdminOverview() {
 
 /** Pipelines per day, stacked by outcome (status colors: they mean the state), passed on the baseline. */
 function PipelinesChart({ days }: { days: S["PipelineDay"][] }) {
+  const { t } = useTranslation("admin");
   const total = days.reduce((n, d) => n + d.success + d.failed + d.other, 0);
   return (
     <ColumnChart
-      title="Pipelines per day"
-      sub={`${total} in 30 days`}
+      title={t("overview.per_day")}
+      sub={t("overview.in_30_days", { n: total })}
       stacked
       series={[
-        { label: "Passed", tone: "ok" },
-        { label: "Failed", tone: "danger" },
-        { label: "Other", tone: "neutral" },
+        { label: t("overview.passed"), tone: "ok" },
+        { label: t("words.failed"), tone: "danger" },
+        { label: t("overview.other"), tone: "neutral" },
       ]}
-      points={days.map((d) => ({ label: day(d.day), values: [d.success, d.failed, d.other] }))}
+      points={days.map((d) => ({ label: axisDay(d.day), values: [d.success, d.failed, d.other] }))}
     />
   );
 }
 
-/** What is kept, and where: on the server's disk, in the blob store, or in the database. */
-const KINDS: { key: keyof S["StorageKinds"]; label: string; store?: "disk" | "blobs" }[] = [
-  { key: "repositories", label: "Git repositories", store: "disk" },
-  { key: "lfs", label: "Git LFS", store: "blobs" },
-  { key: "artifacts", label: "CI artifacts", store: "blobs" },
-  { key: "ci_caches", label: "CI caches", store: "blobs" },
-  { key: "job_logs_archived", label: "Job logs (archived)", store: "blobs" },
-  { key: "job_logs_live", label: "Job logs (in the database)" },
-  { key: "registry", label: "Container registry", store: "blobs" },
-  { key: "uploads", label: "Uploads", store: "blobs" },
+/** What is kept (`storage.kinds`, but the uploads), and where: on the server's disk, in the blob store, or in the database. */
+const KINDS: { key: keyof S["StorageKinds"]; store?: "disk" | "blobs" }[] = [
+  { key: "repositories", store: "disk" },
+  { key: "lfs", store: "blobs" },
+  { key: "artifacts", store: "blobs" },
+  { key: "ci_caches", store: "blobs" },
+  { key: "job_logs_archived", store: "blobs" },
+  { key: "job_logs_live" },
+  { key: "registry", store: "blobs" },
+  { key: "uploads", store: "blobs" },
 ];
 
-/** What each family of unreferenced objects is (`blob_scan.rs`). */
-const ORPHANS: Record<string, string> = {
-  lfs: "LFS objects without a record",
-  lfs_unused: "LFS objects no project uses (deleted after a day)",
-  registry: "Image layers and manifests without a record",
-  registry_uploads: "Image uploads no longer in progress",
-  ci: "CI artifacts and job logs without a job",
-  uploads: "Attachments without a record",
-  avatars: "Avatars of deleted users, projects and groups",
-  tmp: "Interrupted writes",
-  unrecognized: "Keys Forgust does not write (not counted)",
-};
-
 export function AdminStorage() {
+  const { t } = useTranslation("admin");
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["admin-storage"], queryFn: () => api.get<S["StorageOverview"]>("/admin/storage") });
   const scanning = q.data?.scan && !q.data.scan.finished_at;
@@ -253,55 +254,55 @@ export function AdminStorage() {
       {(s) => (
         <div className="stack" style={{ gap: 20 }}>
           <div className="stat-grid">
-            <Stat label="Total" value={bytes(s.total)} />
+            <Stat label={t("words.total")} value={size(s.total)} />
             {KINDS.map((k) => (
-              <Stat key={k.key} label={k.label} value={bytes(s.kinds[k.key])} hint={k.store === "disk" ? "on this server's disk" : k.store === "blobs" ? `in ${s.blob_backend === "s3" ? "S3" : "the blob store"}` : undefined} />
+              <Stat key={k.key} label={k.key === "uploads" ? t("words.uploads") : t(`storage.kinds.${k.key}`)} value={size(s.kinds[k.key])} hint={k.store === "disk" ? t("storage.on_disk") : k.store === "blobs" ? (s.blob_backend === "s3" ? t("storage.in_s3") : t("storage.in_blobs")) : undefined} />
             ))}
             {s.code_index && (
               <Stat
-                label="Code search index"
-                value={bytes(s.code_index.bytes)}
-                hint={`on this server's disk · ${s.code_index.files} files · ${s.code_index.projects} of ${s.code_index.projects_total} projects indexed`}
+                label={t("storage.code_index")}
+                value={size(s.code_index.bytes)}
+                hint={[t("storage.on_disk"), t("storage.index_files", { count: s.code_index.files }), t("storage.index_projects", { done: s.code_index.projects, total: s.code_index.projects_total })].join(" · ")}
               />
             )}
           </div>
           <Card
-            title="Blob store contents"
+            title={t("storage.contents")}
             actions={
               <button className="btn small" disabled={!!scanning || scan.isPending} onClick={() => scan.mutate()}>
-                <RefreshCw size={13} /> {scanning ? "Scanning…" : s.scan ? "Scan again" : "Scan"}
+                <RefreshCw size={13} /> {scanning ? t("storage.scanning") : s.scan ? t("storage.scan_again") : t("storage.scan")}
               </button>
             }
           >
             <ErrorBox error={scan.error} />
             {!s.scan ? (
               <p className="small muted" style={{ margin: 0 }}>
-                What the bucket holds, by top-level prefix: a scan lists every object (in the background; on a large bucket it takes minutes).
+                {t("storage.scan_hint")}
               </p>
             ) : (
               <div className="stack">
                 <p className="small muted" style={{ margin: 0 }}>
-                  {scanning ? `Started ${timeAgo(s.scan.started_at)}…` : `Scanned ${timeAgo(s.scan.finished_at!)}${s.scan.complete ? "" : " (stopped at its limits: partial)"}.`}
+                  {scanning ? t("storage.started", { when: ago(s.scan.started_at) }) : t(s.scan.complete ? "storage.scanned" : "storage.scanned_partly", { when: ago(s.scan.finished_at!) })}
                   {s.scan.error && <span className="error-text"> {s.scan.error}</span>}
                 </p>
                 {s.scan.prefixes.length > 0 && (
                   <table className="table small phone-rows">
                     <thead>
                       <tr>
-                        <th>Prefix</th>
-                        <th className="num">Objects</th>
-                        <th className="num">Size</th>
+                        <th>{t("storage.prefix")}</th>
+                        <th className="num">{t("words.objects")}</th>
+                        <th className="num">{t("words.size")}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {s.scan.prefixes.map((p) => (
                         <tr key={p.prefix}>
-                          <td className="mono">{p.prefix || "(root)"}/</td>
-                          <td className="num" data-label="Objects">
-                            {p.objects.toLocaleString()}
+                          <td className="mono">{p.prefix || t("storage.root")}/</td>
+                          <td className="num" data-label={t("words.objects")}>
+                            {figure(p.objects)}
                           </td>
-                          <td className="num" data-label="Size">
-                            {bytes(p.bytes)}
+                          <td className="num" data-label={t("words.size")}>
+                            {size(p.bytes)}
                           </td>
                         </tr>
                       ))}
@@ -313,22 +314,22 @@ export function AdminStorage() {
             )}
           </Card>
 
-          <Card title="Largest projects">
+          <Card title={t("storage.largest_projects")}>
             <div className="table-scroll">
             <table className="table small phone-rows">
               <thead>
                 <tr>
-                  <th>Project</th>
-                  <th className="num">Repository</th>
-                  <th className="num">LFS</th>
+                  <th>{t("words.project")}</th>
+                  <th className="num">{t("words.repository")}</th>
+                  <th className="num">{t("storage.lfs")}</th>
                   {/* what the tiles above call CI artifacts, CI caches and archived job logs, together */}
-                  <th className="num" title="CI artifacts, CI caches and archived job logs">
-                    CI files
+                  <th className="num" title={t("storage.ci_files_hint")}>
+                    {t("storage.ci_files")}
                   </th>
-                  <th className="num">Registry</th>
-                  <th className="num">Uploads</th>
-                  <th className="num">Total</th>
-                  <th className="num">Quota</th>
+                  <th className="num">{t("words.registry")}</th>
+                  <th className="num">{t("words.uploads")}</th>
+                  <th className="num">{t("words.total")}</th>
+                  <th className="num">{t("words.quota")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -337,26 +338,26 @@ export function AdminStorage() {
                     <td>
                       <Link to={`/${p.full_path}/-/settings`}>{p.full_path}</Link>
                     </td>
-                    <td className="num" data-label="Repository">
-                      {bytes(p.repository)}
+                    <td className="num" data-label={t("words.repository")}>
+                      {size(p.repository)}
                     </td>
-                    <td className="num" data-label="LFS">
-                      {bytes(p.lfs)}
+                    <td className="num" data-label={t("storage.lfs")}>
+                      {size(p.lfs)}
                     </td>
-                    <td className="num" data-label="CI files">
-                      {bytes(p.artifacts)}
+                    <td className="num" data-label={t("storage.ci_files")}>
+                      {size(p.artifacts)}
                     </td>
-                    <td className="num" data-label="Registry">
-                      {bytes(p.registry)}
+                    <td className="num" data-label={t("words.registry")}>
+                      {size(p.registry)}
                     </td>
-                    <td className="num" data-label="Uploads">
-                      {bytes(p.uploads)}
+                    <td className="num" data-label={t("words.uploads")}>
+                      {size(p.uploads)}
                     </td>
-                    <td className="num strong" data-label="Total">
-                      {bytes(p.total)}
+                    <td className="num strong" data-label={t("words.total")}>
+                      {size(p.total)}
                     </td>
-                    <td className="num" data-label="Quota">
-                      <QuotaCell label={`Quota of ${p.full_path}`} value={p.quota ?? null} used={p.total} path={`/admin/projects/${p.project_id}/quota`} />
+                    <td className="num" data-label={t("words.quota")}>
+                      <QuotaCell name={p.full_path} value={p.quota ?? null} used={p.total} path={`/admin/projects/${p.project_id}/quota`} />
                     </td>
                   </tr>
                 ))}
@@ -365,35 +366,35 @@ export function AdminStorage() {
             </div>
           </Card>
 
-          <Card title="Storage quotas">
+          <Card title={t("storage.quotas")}>
             <DefaultQuota value={s.default_quota ?? null} />
           </Card>
 
-          <Card title="Largest groups and users">
+          <Card title={t("storage.largest_groups")}>
             <table className="table small phone-rows">
               <thead>
                 <tr>
-                  <th>Namespace</th>
-                  <th className="num">Projects</th>
-                  <th className="num">Total</th>
-                  <th className="num">Quota</th>
+                  <th>{t("words.namespace")}</th>
+                  <th className="num">{t("words.projects")}</th>
+                  <th className="num">{t("words.total")}</th>
+                  <th className="num">{t("words.quota")}</th>
                 </tr>
               </thead>
               <tbody>
                 {s.namespaces.map((n) => (
                   <tr key={n.namespace_id}>
                     <td>
-                      <Link to={`/${n.full_path}`}>{n.full_path}</Link> <span className="faint">{n.kind === "group" ? "group" : "user"}</span>
+                      <Link to={`/${n.full_path}`}>{n.full_path}</Link> <span className="faint">{n.kind === "group" ? t("storage.is_group") : t("storage.is_user")}</span>
                     </td>
-                    <td className="num" data-label="Projects">
+                    <td className="num" data-label={t("words.projects")}>
                       {n.projects}
                     </td>
-                    <td className="num strong" data-label="Total">
-                      {bytes(n.total)}
+                    <td className="num strong" data-label={t("words.total")}>
+                      {size(n.total)}
                     </td>
-                    <td className="num" data-label="Quota">
+                    <td className="num" data-label={t("words.quota")}>
                       <QuotaCell
-                        label={`Quota of ${n.full_path}`}
+                        name={n.full_path}
                         value={n.own_quota ?? null}
                         effective={n.quota ?? null}
                         used={n.total}
@@ -413,6 +414,7 @@ export function AdminStorage() {
 }
 
 export function AdminJobs() {
+  const { t } = useTranslation("admin");
   const qc = useQueryClient();
   const confirm = useConfirm();
   const q = useQuery({ queryKey: ["admin-jobs"], queryFn: () => api.get<S["JobsOverview"]>("/admin/jobs"), refetchInterval: 10_000 });
@@ -422,37 +424,37 @@ export function AdminJobs() {
     <Q q={q}>
       {(j) => (
         <div className="stack" style={{ gap: 20 }}>
-          <Card title="Background jobs by task">
+          <Card title={t("jobs.by_task")}>
             {j.queues.length === 0 ? (
               <p className="small muted" style={{ margin: 0 }}>
-                Nothing queued.
+                {t("jobs.nothing")}
               </p>
             ) : (
               <table className="table small phone-rows">
                 <thead>
                   <tr>
-                    <th>Task</th>
-                    <th className="num">Queued</th>
-                    <th className="num">Running</th>
-                    <th className="num">Retrying</th>
-                    <th className="num">Failed</th>
+                    <th>{t("jobs.task")}</th>
+                    <th className="num">{t("jobs.queued")}</th>
+                    <th className="num">{t("words.running")}</th>
+                    <th className="num">{t("jobs.retrying")}</th>
+                    <th className="num">{t("words.failed")}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {j.queues.map((t) => (
-                    <tr key={t.task}>
-                      <td className="mono">{t.task}</td>
-                      <td className="num" data-label="Queued">
-                        {t.queued}
+                  {j.queues.map((x) => (
+                    <tr key={x.task}>
+                      <td className="mono">{x.task}</td>
+                      <td className="num" data-label={t("jobs.queued")}>
+                        {x.queued}
                       </td>
-                      <td className="num" data-label="Running">
-                        {t.running}
+                      <td className="num" data-label={t("words.running")}>
+                        {x.running}
                       </td>
-                      <td className="num" data-label="Retrying">
-                        {t.retrying}
+                      <td className="num" data-label={t("jobs.retrying")}>
+                        {x.retrying}
                       </td>
-                      <td className={`num ${t.failed ? "error-text strong" : ""}`} data-label="Failed">
-                        {t.failed}
+                      <td className={`num ${x.failed ? "error-text strong" : ""}`} data-label={t("words.failed")}>
+                        {x.failed}
                       </td>
                     </tr>
                   ))}
@@ -460,21 +462,21 @@ export function AdminJobs() {
               </table>
             )}
             <p className="small muted" style={{ margin: "8px 0 0" }}>
-              Scheduled tasks (every minute: CI housekeeping; every 5 minutes: cleanup; hourly: repository maintenance; every 6 hours: the release check) come back once done.
+              {t("jobs.scheduled")}
             </p>
           </Card>
-          <Card title="Run now">
+          <Card title={t("jobs.run_now")}>
             <Q q={tasks}>
               {(list) => (
                 <div className="list">
-                  {list.map((t) => (
-                    <div className="item small wrap" key={t.task}>
+                  {list.map((x) => (
+                    <div className="item small wrap" key={x.task}>
                       <div className="grow" style={{ minWidth: 0 }}>
-                        <code>{t.task}</code>
-                        <div className="muted">{t.description}</div>
+                        <code>{x.task}</code>
+                        <div className="muted">{x.description}</div>
                       </div>
-                      <button className="btn small" onClick={() => act(() => api.post(`/admin/tasks/${t.task}`), `${t.task} queued`)}>
-                        Run now
+                      <button className="btn small" onClick={() => act(() => api.post(`/admin/tasks/${x.task}`), t("jobs.task_queued", { task: x.task }))}>
+                        {t("jobs.run_now")}
                       </button>
                     </div>
                   ))}
@@ -483,10 +485,10 @@ export function AdminJobs() {
             </Q>
           </Card>
           {/* a row per task and error, in words: hundreds failed the same way are one row, retried or dropped together */}
-          <Card title="Failed jobs">
+          <Card title={t("jobs.failed")}>
             {j.failed_groups.length === 0 ? (
               <p className="small muted" style={{ margin: 0 }}>
-                None: every job ran or will try again.
+                {t("jobs.none_failed")}
               </p>
             ) : (
               <div className="list">
@@ -498,34 +500,34 @@ export function AdminJobs() {
                       <XCircle size={14} className="ic-danger" />
                       <div className="grow">
                         <div>
-                          <code>{g.task}</code> {one ? "once" : `${plural(g.count, "time")}`}: {g.says || "no error recorded"}
+                          <code>{g.task}</code> {t("jobs.times", { count: g.count, says: g.says || t("jobs.no_error") })}
                         </div>
                         {g.error && g.error !== g.says && (
                           <div className="faint mono ellipsis" title={g.error}>
                             {g.error}
                           </div>
                         )}
-                        <div className="faint" title={new Date(g.last_at).toLocaleString()}>
-                          {one ? timeAgo(g.last_at) : `since ${timeAgo(g.since)}, the last ${timeAgo(g.last_at)}`}
+                        <div className="faint" title={moment(g.last_at)}>
+                          {one ? ago(g.last_at) : t("jobs.since", { since: ago(g.since), last: ago(g.last_at) })}
                         </div>
                       </div>
                       <div className="row failed-actions" style={{ gap: 6 }}>
-                        <button className="btn small" onClick={() => act(() => api.post("/admin/jobs/failed/retry", group), one ? `${g.task} queued again` : `${g.count} ${g.task} jobs queued again`)}>
-                          {one ? "Retry" : "Retry all"}
+                        <button className="btn small" onClick={() => act(() => api.post("/admin/jobs/failed/retry", group), t("jobs.retried", { count: g.count, task: g.task }))}>
+                          {one ? t("jobs.retry") : t("jobs.retry_all")}
                         </button>
                         <button
                           className="btn small danger"
                           onClick={async () => {
                             const ok = await confirm({
-                              title: one ? `Drop the failed ${g.task} job?` : `Drop the ${g.count} failed ${g.task} jobs?`,
-                              body: one ? "Whatever it was doing will not happen." : "Whatever they were doing will not happen.",
-                              action: one ? "Drop job" : "Drop all",
+                              title: t("jobs.drop_title", { count: g.count, task: g.task }),
+                              body: t("jobs.drop_body", { count: g.count }),
+                              action: one ? t("jobs.drop_job") : t("jobs.drop_all"),
                               danger: true,
                             });
-                            if (ok) act(() => api.post("/admin/jobs/failed/drop", group), one ? "Job dropped" : `${g.count} jobs dropped`);
+                            if (ok) act(() => api.post("/admin/jobs/failed/drop", group), t("jobs.dropped", { count: g.count }));
                           }}
                         >
-                          {one ? "Drop" : "Drop all"}
+                          {one ? t("jobs.drop") : t("jobs.drop_all")}
                         </button>
                       </div>
                     </div>
@@ -541,6 +543,7 @@ export function AdminJobs() {
 }
 
 export function AdminHealth() {
+  const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-health"], queryFn: () => api.get<S["Health"]>("/admin/health") });
   return (
     <Q q={q}>
@@ -549,17 +552,17 @@ export function AdminHealth() {
           <div className="list">
             {h.checks.map((c) => (
               <div className="item health-row" key={c.name}>
-                {c.status === "ok" ? <CheckCircle2 size={16} className="ic-ok" aria-label="OK" /> : c.status === "warn" ? <AlertTriangle size={16} className="ic-warn" aria-label="Warning" /> : <XCircle size={16} className="ic-danger" aria-label="Failing" />}
+                {c.status === "ok" ? <CheckCircle2 size={16} className="ic-ok" aria-label={t("health.ok")} /> : c.status === "warn" ? <AlertTriangle size={16} className="ic-warn" aria-label={t("words.warning")} /> : <XCircle size={16} className="ic-danger" aria-label={t("words.failing")} />}
                 <strong className="health-name">{c.name}</strong>
                 <span className="grow small health-detail">{c.detail}</span>
                 {/* how long it took to answer, said so */}
-                {c.millis != null && <span className="small faint nowrap">answered in {c.millis}&nbsp;ms</span>}
+                {c.millis != null && <span className="small faint nowrap">{t("health.answered_in", { n: c.millis })}</span>}
               </div>
             ))}
           </div>
           <div>
             <button className="btn small" onClick={() => q.refetch()} disabled={q.isFetching}>
-              <RefreshCw size={13} /> Check again
+              <RefreshCw size={13} /> {t("words.check_again")}
             </button>
           </div>
           <TestEmail />
@@ -573,18 +576,19 @@ export function AdminHealth() {
 /** Send a test email now: the answer says whether the server accepted it. Without email set up,
  *  it waits for it, and says where it is set up. */
 function TestEmail() {
+  const { t } = useTranslation("admin");
   const toast = useToast();
   const { emailEnabled } = useSession();
   const [to, setTo] = useState("");
   const send = useMutation({
     mutationFn: () => api.post<{ sent: string }>("/admin/health/email", { to: to || null }),
-    onSuccess: (r) => toast.ok(`Sent to ${r.sent}: check the inbox`),
+    onSuccess: (r) => toast.ok(t("health.sent", { to: r.sent })),
   });
   return (
-    <Card title="Test email">
+    <Card title={t("health.test")}>
       {!emailEnabled && (
         <p className="small muted" style={{ marginTop: 0 }}>
-          Once email is set up (<code>smtp_url</code> under <code>[email]</code> in the server&apos;s configuration), send one here to check that it arrives.
+          <Trans t={t} i18nKey="health.no_email" components={{ code: <code /> }} />
         </p>
       )}
       <form
@@ -595,9 +599,9 @@ function TestEmail() {
           send.mutate();
         }}
       >
-        <input type="email" placeholder="Your own address when empty" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Send to" style={{ maxWidth: 320 }} disabled={!emailEnabled} />
+        <input type="email" placeholder={t("health.to_placeholder")} value={to} onChange={(e) => setTo(e.target.value)} aria-label={t("health.to")} style={{ maxWidth: 320 }} disabled={!emailEnabled} />
         <button className="btn" disabled={send.isPending || !emailEnabled}>
-          Send a test email
+          {t("health.send")}
         </button>
       </form>
       <ErrorBox error={send.error} />
@@ -607,6 +611,7 @@ function TestEmail() {
 
 /** Every project or group: what they keep, how busy they are; links to act on them. */
 export function AdminProjects() {
+  const { t } = useTranslation(["admin", "common", "nav"]);
   const toast = useToast();
   const [kind, setKind] = useState<"projects" | "groups">("projects");
   const [sort, setSort] = useState<"activity" | "size" | "name">("activity");
@@ -625,7 +630,7 @@ export function AdminProjects() {
   const repack = async (p: S["AdminProject"]) => {
     try {
       await api.post(`/admin/projects/${p.id}/maintenance`);
-      toast.ok(`${p.full_path}: repack queued`);
+      toast.ok(t("projects.repack_queued", { path: p.full_path }));
     } catch (e) {
       toast.error(e);
     }
@@ -634,29 +639,29 @@ export function AdminProjects() {
     <div className="stack">
       <div className="list-toolbar">
         <FilterTabs
-          label="Show"
+          label={t("common:activity.show")}
           value={kind}
           onChange={setKind}
           options={[
-            { value: "projects", label: "Projects" },
-            { value: "groups", label: "Groups" },
+            { value: "projects", label: t("words.projects") },
+            { value: "groups", label: t("words.groups") },
           ]}
         />
         {/* an order, not a view: a menu beside the search, as the dashboard's, not more tabs beside Projects | Groups */}
         <div className="dash-controls">
           {kind === "projects" && (
             <Select
-              label="Sort by"
+              label={t("projects.sort")}
               value={sort}
               onChange={(v) => setSort(v as typeof sort)}
               options={[
-                { value: "activity", label: "Last active first" },
-                { value: "size", label: "Largest first" },
-                { value: "name", label: "Name, A to Z" },
+                { value: "activity", label: t("projects.by_activity") },
+                { value: "size", label: t("projects.by_size") },
+                { value: "name", label: t("projects.by_name") },
               ]}
             />
           )}
-          <SearchField value={search} onChange={setSearch} placeholder="Path or name" />
+          <SearchField value={search} onChange={setSearch} placeholder={t("projects.search")} />
         </div>
       </div>
       {kind === "projects" ? (
@@ -665,12 +670,12 @@ export function AdminProjects() {
             <table className="table small phone-rows">
               <thead>
                 <tr>
-                  <th>Project</th>
-                  <th>Visibility</th>
-                  <th className="num">Size</th>
-                  <th className="num hide-narrow">Open MRs</th>
-                  <th className="num hide-narrow">Pipelines (30 d)</th>
-                  <th className="hide-narrow">Last activity</th>
+                  <th>{t("words.project")}</th>
+                  <th>{t("common:create.visibility")}</th>
+                  <th className="num">{t("words.size")}</th>
+                  <th className="num hide-narrow">{t("projects.open_mrs")}</th>
+                  <th className="num hide-narrow">{t("projects.pipelines")}</th>
+                  <th className="hide-narrow">{t("projects.last_activity")}</th>
                   <th />
                 </tr>
               </thead>
@@ -683,20 +688,20 @@ export function AdminProjects() {
                     <td>
                       <VisibilityBadge v={p.visibility} />
                     </td>
-                    <td className="num" data-label="Size" title={`repository ${bytes(p.repository)}`}>
-                      {bytes(p.total)}
+                    <td className="num" data-label={t("words.size")} title={t("projects.repository_size", { size: size(p.repository) })}>
+                      {size(p.total)}
                     </td>
                     <td className="num hide-narrow">{p.open_merge_requests}</td>
                     <td className="num hide-narrow">{p.pipelines_30_days}</td>
-                    <td className="muted nowrap hide-narrow" title={new Date(p.last_activity_at).toLocaleString()}>
-                      {timeAgo(p.last_activity_at)}
+                    <td className="muted nowrap hide-narrow" title={moment(p.last_activity_at)}>
+                      {ago(p.last_activity_at)}
                     </td>
                     <td className="actions" style={{ textAlign: "right" }}>
                       <RowActions
                         name={p.full_path}
                         items={[
-                          { label: "Repack", onSelect: () => void repack(p) },
-                          { label: "Settings", to: `/${p.full_path}/-/settings` },
+                          { label: t("projects.repack"), onSelect: () => void repack(p) },
+                          { label: t("nav:menu.settings"), to: `/${p.full_path}/-/settings` },
                         ]}
                       />
                     </td>
@@ -712,12 +717,12 @@ export function AdminProjects() {
             <table className="table small phone-rows">
               <thead>
                 <tr>
-                  <th>Group</th>
-                  <th>Visibility</th>
-                  <th className="num">Projects</th>
-                  <th className="num">Subgroups</th>
-                  <th className="num">Members</th>
-                  <th className="hide-narrow">Created</th>
+                  <th>{t("words.group")}</th>
+                  <th>{t("common:create.visibility")}</th>
+                  <th className="num">{t("words.projects")}</th>
+                  <th className="num">{t("words.subgroups")}</th>
+                  <th className="num">{t("words.members")}</th>
+                  <th className="hide-narrow">{t("projects.created")}</th>
                   <th />
                 </tr>
               </thead>
@@ -730,18 +735,18 @@ export function AdminProjects() {
                     <td>
                       <VisibilityBadge v={g.visibility} />
                     </td>
-                    <td className="num" data-label="Projects">
+                    <td className="num" data-label={t("words.projects")}>
                       {g.projects}
                     </td>
-                    <td className="num" data-label="Subgroups">
+                    <td className="num" data-label={t("words.subgroups")}>
                       {g.subgroups}
                     </td>
-                    <td className="num" data-label="Members">
+                    <td className="num" data-label={t("words.members")}>
                       {g.members}
                     </td>
-                    <td className="muted nowrap hide-narrow">{timeAgo(g.created_at)}</td>
+                    <td className="muted nowrap hide-narrow">{ago(g.created_at)}</td>
                     <td className="actions" style={{ textAlign: "right" }}>
-                      <RowActions name={g.full_path} items={[{ label: "Settings", to: `/${g.full_path}/-/settings` }]} />
+                      <RowActions name={g.full_path} items={[{ label: t("nav:menu.settings"), to: `/${g.full_path}/-/settings` }]} />
                     </td>
                   </tr>
                 ))}
@@ -756,6 +761,7 @@ export function AdminProjects() {
 
 /** Backups of the database and the repositories, made in the background. */
 export function AdminBackups() {
+  const { t } = useTranslation(["admin", "common"]);
   const qc = useQueryClient();
   const confirm = useConfirm();
   const q = useQuery({ queryKey: ["admin-backups"], queryFn: () => api.get<S["Backups"]>("/admin/backups"), refetchInterval: (r) => (r.state.data?.running ? 3000 : false) });
@@ -767,36 +773,35 @@ export function AdminBackups() {
           <div className="banner" role="note">
             <AlertTriangle size={16} />
             <span className="grow small">
-              A backup holds the <strong>database and every repository</strong>, not the blob store (LFS, artifacts, registry, uploads): back that up with its own tools (S3
-              versioning or replication, or a copy of the blobs directory). Restore with <code>forgust restore --input &lt;dir&gt;</code>. Copy backups off this server.
+              <Trans t={t} i18nKey="backups.about" components={{ strong: <strong />, restore: <code>{RESTORE}</code> }} />
             </span>
           </div>
           <div className="row wrap" style={{ gap: 8 }}>
-            <button className="btn primary" aria-busy={b.running} disabled={b.running} onClick={() => act(() => api.post("/admin/backups"), "Backup started")}>
-              {b.running ? "Backing up…" : "Back up now"}
+            <button className="btn primary" aria-busy={b.running} disabled={b.running} onClick={() => act(() => api.post("/admin/backups"), t("backups.started"))}>
+              {b.running ? t("backups.running") : t("backups.start")}
             </button>
             <span className="small muted" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-              Into <code>{b.location}</code> (on the server)
+              <Trans t={t} i18nKey="backups.into" values={{ path: b.location }} components={{ code: <code /> }} />
             </span>
           </div>
           {b.backups.length === 0 ? (
-            <EmptyRow>No backup made from here yet.</EmptyRow>
+            <EmptyRow>{t("backups.none")}</EmptyRow>
           ) : (
             <div className="list">
               {b.backups.map((x) => (
                 <div className="item small" key={x.name}>
-                  {x.complete ? <CheckCircle2 size={14} className="ic-ok" aria-label="Complete" /> : <AlertTriangle size={14} className="ic-warn" aria-label="Incomplete" />}
+                  {x.complete ? <CheckCircle2 size={14} className="ic-ok" aria-label={t("backups.complete")} /> : <AlertTriangle size={14} className="ic-warn" aria-label={t("backups.incomplete")} />}
                   <code className="grow">{x.name}</code>
-                  <span className="muted">{x.complete ? `${x.repositories} repositories` : b.running ? "in progress" : "incomplete (failed?)"}</span>
-                  <span className="mono">{bytes(x.bytes)}</span>
-                  {x.created_at && <span className="faint nowrap">{timeAgo(x.created_at)}</span>}
+                  <span className="muted">{x.complete ? t("backups.repositories", { count: x.repositories }) : b.running ? t("backups.in_progress") : t("backups.maybe_failed")}</span>
+                  <span className="mono">{size(x.bytes)}</span>
+                  {x.created_at && <span className="faint nowrap">{ago(x.created_at)}</span>}
                   <button
                     className="icon-btn"
-                    title="Delete"
-                    aria-label={`Delete backup ${x.name}`}
+                    title={t("common:actions.delete")}
+                    aria-label={t("backups.delete", { name: x.name })}
                     onClick={async () => {
-                      const ok = await confirm({ title: `Delete the backup ${x.name}?`, body: "Its files are removed from the server.", action: "Delete backup", danger: true });
-                      if (ok) act(() => api.del(`/admin/backups/${x.name}`), "Backup deleted");
+                      const ok = await confirm({ title: t("backups.delete_title", { name: x.name }), body: t("backups.delete_body"), action: t("backups.delete_action"), danger: true });
+                      if (ok) act(() => api.del(`/admin/backups/${x.name}`), t("backups.deleted"));
                     }}
                   >
                     <Trash2 size={15} />
@@ -806,7 +811,7 @@ export function AdminBackups() {
             </div>
           )}
           <p className="small muted" style={{ margin: 0 }}>
-            A failed backup shows its error in <Link to="/admin/jobs">Jobs</Link>.
+            <Trans t={t} i18nKey="backups.errors_in" components={{ a: <Link to="/admin/jobs" /> }} />
           </p>
         </div>
       )}
@@ -814,38 +819,39 @@ export function AdminBackups() {
   );
 }
 
-/** The scan's dry run: objects nothing references, by family. */
+/** The scan's dry run: objects nothing references, by family (`storage.orphans`, from `blob_scan.rs`). */
 function Orphans({ scan }: { scan: S["BlobScan"] }) {
+  const { t } = useTranslation("admin");
   const counted = scan.orphans.filter((o) => o.family !== "unrecognized");
   const total = counted.reduce((n, o) => n + o.bytes, 0);
   return (
     <div className="stack" style={{ gap: 8 }}>
-      <h4 style={{ margin: 0 }}>Not referenced</h4>
+      <h4 style={{ margin: 0 }}>{t("storage.not_referenced")}</h4>
       <p className="small muted" style={{ margin: 0 }}>
         {counted.length === 0
-          ? "Every object older than a day belongs to something."
-          : `${bytes(total)} in objects older than a day that nothing refers to${scan.complete ? "" : " (in the part scanned)"}. A report only: nothing is deleted.`}
+          ? t("storage.all_referenced")
+          : t(scan.complete ? "storage.unreferenced" : "storage.unreferenced_partly", { size: size(total) })}
       </p>
       {scan.orphans.length > 0 && (
         <table className="table small">
           <thead>
             <tr>
-              <th>What</th>
-              <th>For example</th>
-              <th className="num">Objects</th>
-              <th className="num">Size</th>
+              <th>{t("storage.what")}</th>
+              <th>{t("storage.example")}</th>
+              <th className="num">{t("words.objects")}</th>
+              <th className="num">{t("words.size")}</th>
             </tr>
           </thead>
           <tbody>
             {scan.orphans.map((o) => (
               <tr key={o.family} className={o.family === "unrecognized" ? "muted" : undefined}>
-                <td>{ORPHANS[o.family] ?? o.family}</td>
+                <td>{t(`storage.orphans.${o.family as "lfs"}`, { defaultValue: o.family })}</td>
                 <td className="mono small" style={{ wordBreak: "break-all" }}>
                   {o.sample[0]}
                   {o.objects > 1 && <span className="muted"> …</span>}
                 </td>
-                <td className="num">{o.objects.toLocaleString()}</td>
-                <td className="num">{bytes(o.bytes)}</td>
+                <td className="num">{figure(o.objects)}</td>
+                <td className="num">{size(o.bytes)}</td>
               </tr>
             ))}
           </tbody>
@@ -865,6 +871,7 @@ function parseGb(v: string): number | null {
 
 /** The instance's default quota for top-level groups and personal namespaces. */
 function DefaultQuota({ value }: { value: number | null }) {
+  const { t } = useTranslation("admin");
   const qc = useQueryClient();
   // saved as every setting is: Save greys until the field changes, "Saved" beside it after
   const form = useSaved(value ? String(+(value / GB).toFixed(2)) : "");
@@ -887,34 +894,34 @@ function DefaultQuota({ value }: { value: number | null }) {
   return (
     <form className="stack" onSubmit={save}>
       <p className="small muted" style={{ margin: 0 }}>
-        Each top-level group and personal namespace gets this quota for all its projects, unless it has its own (below). A project can also have its own. Once a quota is full, new
-        pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; Owners get an email at 80% and 100%.
+        {t("quota.about")}
       </p>
       <ErrorBox error={error} />
-      <Field label="Default quota (GB)">
-        <input inputMode="decimal" value={form.value} onChange={(e) => form.set(e.target.value)} placeholder="No quota" style={{ maxWidth: 160 }} />
+      <Field label={t("quota.default")}>
+        <input inputMode="decimal" value={form.value} onChange={(e) => form.set(e.target.value)} placeholder={t("quota.no_quota")} style={{ maxWidth: 160 }} />
       </Field>
       <SaveRow dirty={form.dirty} busy={saving} saved={form.saved} />
     </form>
   );
 }
 
-/** A quota in a table, edited in place. `value`: its own (null: none, or the default with `withDefault`). */
+/** A quota in a table, edited in place. `name`: whose; `value`: its own (null: none, or the default with `withDefault`). */
 function QuotaCell({
-  label,
+  name,
   value,
   effective,
   used,
   path,
   withDefault,
 }: {
-  label: string;
+  name: string;
   value: number | null;
   effective?: number | null;
   used: number;
   path: string;
   withDefault?: boolean;
 }) {
+  const { t } = useTranslation(["admin", "common"]);
   const qc = useQueryClient();
   const toast = useToast();
   const [editing, setEditing] = useState(false);
@@ -923,7 +930,7 @@ function QuotaCell({
   const set = async (bytes: number | null) => {
     try {
       await api.put(path, { bytes });
-      toast.ok("Saved");
+      toast.ok(t("words.saved"));
       setEditing(false);
       qc.invalidateQueries({ queryKey: ["admin-storage"] });
     } catch (err) {
@@ -940,15 +947,15 @@ function QuotaCell({
           set(parseGb(v) ?? 0);
         }}
       >
-        <input aria-label={`${label} (GB)`} inputMode="decimal" autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder="GB" style={{ width: 70 }} />
-        <button className="btn small">Save</button>
+        <input aria-label={t("quota.field", { name })} inputMode="decimal" autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder={t("quota.unit")} style={{ width: 70 }} />
+        <button className="btn small">{t("common:actions.save")}</button>
         {withDefault && (
           <button type="button" className="btn small" onClick={() => set(null)}>
-            Default
+            {t("quota.use_default")}
           </button>
         )}
         <button type="button" className="btn small ghost" onClick={() => setEditing(false)}>
-          Cancel
+          {t("common:actions.cancel")}
         </button>
       </form>
     );
@@ -957,8 +964,8 @@ function QuotaCell({
   return (
     <button
       className="btn small ghost"
-      title={withDefault && value === null ? "The instance's default" : undefined}
-      aria-label={`Edit ${label}`}
+      title={withDefault && value === null ? t("quota.is_default") : undefined}
+      aria-label={t("quota.edit", { name })}
       onClick={() => {
         setV(value ? String(+(value / GB).toFixed(2)) : "");
         setEditing(true);
@@ -966,10 +973,10 @@ function QuotaCell({
     >
       {shown ? (
         <span className={pct >= 100 ? "error-text" : pct >= 80 ? "warn-text" : undefined}>
-          {bytes(shown)} · {pct}%{withDefault && value === null ? " (default)" : ""}
+          {t(withDefault && value === null ? "quota.used_default" : "quota.used", { size: size(shown), percent: pct })}
         </span>
       ) : (
-        <span className="faint">{withDefault && value === 0 ? "none" : "—"}</span>
+        <span className="faint">{withDefault && value === 0 ? t("quota.none") : "—"}</span>
       )}
     </button>
   );

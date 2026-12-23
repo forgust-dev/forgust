@@ -1,1 +1,82 @@
-{}
+{
+  "unsubscribe": {
+    "title": "Ne plus recevoir d’e-mails",
+    "invalid": "Ce lien n’est plus valide.",
+    "done": "Vous ne recevrez plus d’e-mails sur <project/>. Vous pouvez changer cela dans vos <a>paramètres de notification</a> ou avec la cloche sur la page du projet.",
+    "ask": "Ne plus recevoir aucun e-mail sur <project/> ? Les autres projets ne sont pas concernés.",
+    "submit": "Ne plus recevoir d’e-mails sur {{project}}"
+  },
+  "archived": "Archivé",
+  "personal": "Personnel",
+  "scope": {
+    "label": "Quels projets",
+    "all": "Tous",
+    "owned": "Dont vous êtes Owner",
+    "personal": "Personnels",
+    "archived": "Archivés"
+  },
+  "sort": {
+    "label": "Trier par",
+    "activity": "Activité récente d’abord",
+    "name": "Nom, de A à Z",
+    "created": "Les plus récents d’abord"
+  },
+  "view": {
+    "label": "Afficher",
+    "list": "Liste",
+    "namespace": "Par organisation"
+  },
+  "filter": {
+    "projects": "Filtrer les projets",
+    "organizations": "Filtrer les organisations",
+    "explore": "Rechercher des projets"
+  },
+  "other_projects": "Autres projets",
+  "none": {
+    "match": "Aucun projet ne correspond à « {{term}} ».",
+    "owned": "Vous n’êtes Owner d’aucun projet pour l’instant.",
+    "personal": "Vous n’avez aucun projet personnel.",
+    "archived": "Aucun projet archivé.",
+    "all": "Aucun projet pour l’instant. <new>Créez-en un</new>, <import>importez-en un</import> ou demandez à rejoindre une organisation.",
+    "organizations": "Aucune organisation pour l’instant. <new>Créez-en une</new> pour partager des projets avec une équipe.",
+    "organization_match": "Aucune organisation ne correspond à « {{term}} ».",
+    "explore": "Rien à explorer pour l’instant."
+  },
+  "card": {
+    "no_description": "Aucune description",
+    "none_yours": "Aucun de vos projets",
+    "yours_one": "{{count}} de vos projets",
+    "yours_many": "{{count}} de vos projets",
+    "yours_other": "{{count}} de vos projets"
+  },
+  "sub": {
+    "projects": "Tous les projets dont vous êtes membre, et leur état.",
+    "groups": "Les organisations que vous pouvez voir, et vos projets dans chacune.",
+    "explore": "Ce que les autres partagent : les projets internes et publics.",
+    "explore_public": "Projets publics. Connectez-vous pour voir aussi les projets internes de l’instance."
+  },
+  "import": "Importer",
+  "tabs": "Projets, organisations et ce que les autres partagent",
+  "create": {
+    "name": "Nom",
+    "address": "Adresse",
+    "path": "Chemin",
+    "optional": "Facultatif",
+    "subgroup_sub": "Un dossier dans {{group}} : ses membres, variables CI et runners sont hérités.",
+    "subgroup_sub_loading": "Un dossier dans le groupe : ses membres, variables CI et runners sont hérités.",
+    "organization_sub": "Elle contient des projets et des sous-groupes, et ses règles s’appliquent à tout son contenu.",
+    "subgroup": "Créer le sous-groupe",
+    "organization": "Créer l’organisation",
+    "project": "Créer le projet",
+    "project_sub": "Un dépôt Git avec ses merge requests, pipelines et membres. Vous venez de GitLab, GitHub, Gitea ou Forgejo ? <a>Importez plutôt vos projets</a>.",
+    "owner": "Propriétaire",
+    "you": "{{name}} (vous)",
+    "standard_storage": "Stockage standard, {{hash}}",
+    "reftable_storage": "Stockage reftable, {{hash}}",
+    "ref_storage": "Stockage des refs",
+    "ref_storage_hint": "Reftable convient à un dépôt avec un très grand nombre de branches et de tags ; files est le plus rapide à parcourir.",
+    "default": "Par défaut",
+    "object_format": "Format des objets",
+    "object_format_hint": "Définitif. Un projet <nowrap>SHA-256</nowrap> ne peut pas être mis en miroir vers ou depuis un dépôt <nowrap>SHA-1</nowrap>, comme tous ceux de GitHub."
+  }
+}

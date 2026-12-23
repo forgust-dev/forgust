@@ -1,6 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import {
   Archive,
   ArrowRight,
@@ -29,12 +31,12 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
-import { api, botName, bytes, encPath, filesLink, listAnd, plural, qs, refLink, refName, timeAgo, type S } from "../../api/client";
+import { api, botName, encPath, filesLink, qs, refLink, refName, type S } from "../../api/client";
 import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy } from "../../components/ui";
 import { Segmented, Select } from "../../components/controls";
 import { VisibilityBadge } from "../../components/visibility";
 import { FormActions, FormDialog } from "../../components/FormDialog";
-import { day } from "../../components/numbers";
+import { ago, inLocale, listed, moment, size } from "../../words";
 import { chunk, useChunk } from "../../lazy";
 import { useProjectEvents } from "../../shell/live";
 import { NotificationBell } from "../../components/Notifications";
@@ -44,7 +46,7 @@ import { usePref } from "../../shell/theme";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import { attentionQuery, keys } from "../../prefetch";
-import { StatusIcon, statusLabel } from "./ci/Status";
+import { StatusIcon, statusWord } from "./ci/Status";
 import { Ask, brokenNow, whatFailed, whyFailed, type Broken } from "./broken";
 import { blockTitle, blockTo } from "./blocks";
 import { CloneMenu, ReadmeCard, useRootEntries, useRootReadme } from "./Code";
@@ -55,6 +57,9 @@ import { PartRows, mainParts, partsToShow, useBlocksNow, type BlocksNow } from "
 import { DecisionCard, DecisionRow, useDeployDecision, useOpenFindings, useTriageDecision, useUnreleasedDecision, type Decision } from "./decisions";
 import { seesFindings } from "../../shell/navItems";
 import type { Ctx } from "./Project";
+
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "overview");
 
 /** `github.com/owner/repo` from a repository's address. */
 const hostPath = (u: string) => {
@@ -89,6 +94,7 @@ const withCode = (p: S["ProjectDetail"]) => p.can_read_code && !p.empty_repo;
 
 /** The Overview's head: the project's name and what it is, its star and Clone. */
 export function ProjectHeader({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("overview");
   const { p } = ctx;
   const { user } = useSession();
   return (
@@ -97,16 +103,18 @@ export function ProjectHeader({ ctx }: { ctx: Ctx }) {
         <Tile name={p.name} src={p.avatar_url} big />
         <h1 style={{ margin: 0 }}>{p.name}</h1>
         <VisibilityBadge v={p.visibility} />
+        {/* // not words: a format's name */}
         {p.ref_format === "reftable" && <span className="pill">reftable</span>}
-        {p.object_format === "sha256" && <span className="pill" title="Its objects are named with SHA-256">SHA-256</span>}
+        {/* // not words: a format's name */}
+        {p.object_format === "sha256" && <span className="pill" title={t("head.sha256")}>SHA-256</span>}
         {p.pull_mirror && (
-          <span className="pill" title={`Its branches and tags come from ${p.pull_mirror}, and are read-only here`}>
-            <RefreshCw size={13} /> Mirror of {hostPath(p.pull_mirror)}
+          <span className="pill" title={t("head.mirror_hint", { url: p.pull_mirror })}>
+            <RefreshCw size={13} /> {t("head.mirror", { host: hostPath(p.pull_mirror) })}
           </span>
         )}
         {p.archived && (
-          <StateBadge tone="neutral" icon={Archive} title={p.archived_at ? `Archived ${new Date(p.archived_at).toLocaleString()}` : undefined}>
-            Archived
+          <StateBadge tone="neutral" icon={Archive} title={p.archived_at ? t("head.archived_on", { when: moment(p.archived_at) }) : undefined}>
+            {t("head.archived")}
           </StateBadge>
         )}
         <span className="grow" />
@@ -126,16 +134,17 @@ export function ProjectHeader({ ctx }: { ctx: Ctx }) {
  * signing in, and back.
  */
 function StarButton({ p }: { p: S["ProjectDetail"] }) {
+  const { t, i18n } = useTranslation("overview");
   const { user } = useSession();
   const { pathname } = useLocation();
   const qc = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const count = p.star_count > 0 ? <span className="star-count">{p.star_count.toLocaleString()}</span> : null;
+  const count = p.star_count > 0 ? <span className="star-count">{p.star_count.toLocaleString(i18n.language)}</span> : null;
   if (!user) {
     return (
-      <Link className="btn small star-btn" to={`/login?next=${encodeURIComponent(pathname)}`} title="Sign in to star it">
-        <Star size={14} aria-hidden /> Star {count}
+      <Link className="btn small star-btn" to={`/login?next=${encodeURIComponent(pathname)}`} title={t("star.sign_in")}>
+        <Star size={14} aria-hidden /> {t("star.star")} {count}
       </Link>
     );
   }
@@ -161,9 +170,9 @@ function StarButton({ p }: { p: S["ProjectDetail"] }) {
       aria-busy={busy || undefined}
       disabled={busy}
       onClick={toggle}
-      title={p.starred ? "Starred: first in your switcher and on your Projects page" : "Star it: first in your switcher and on your Projects page"}
+      title={t(p.starred ? "star.on_hint" : "star.add_hint")}
     >
-      <Star size={14} aria-hidden /> {p.starred ? "Starred" : "Star"} {count}
+      <Star size={14} aria-hidden /> {t(p.starred ? "star.starred" : "star.star")} {count}
     </button>
   );
 }
@@ -323,35 +332,36 @@ export function CodeGlance({
   onShow?: (to: CodeShows) => void;
   me?: string;
 }) {
+  const { t } = useTranslation("overview");
   const c = tree.last_commit;
   const onParts = !!parts && shows === "parts" && !parts.waiting;
   const shown = tree.entries.length > GLANCE_ENTRIES + 1 ? tree.entries.slice(0, GLANCE_ENTRIES) : tree.entries;
   const more = tree.entries.length - shown.length;
   return (
-    <section className="card code-glance" aria-label="Code">
+    <section className="card code-glance" aria-label={t("code.title")}>
       <div className="card-head">
         {onParts ? <Boxes size={15} className="muted" aria-hidden /> : <Code2 size={15} className="muted" aria-hidden />}
-        <strong>Code</strong>
+        <strong>{t("code.title")}</strong>
         <span className="ref-chip">{refName(gitRef)}</span>
         {parts && onShow && (
           <Segmented<CodeShows>
-            label="What to show"
+            label={t("code.show")}
             value={shows}
             onChange={onShow}
             options={[
-              { value: "files", label: "Files" },
-              { value: "parts", label: "Main parts" },
+              { value: "files", label: t("code.files") },
+              { value: "parts", label: t("code.parts") },
             ]}
           />
         )}
         <div className="spacer" />
         {onParts ? (
           <Link className="small code-glance-all" to={`${web}/-/smart_view`}>
-            Open the Smart View <ArrowRight size={13} aria-hidden />
+            {t("code.open_map")} <ArrowRight size={13} aria-hidden />
           </Link>
         ) : (
           <Link className="small code-glance-all" to={filesLink(web, gitRef)}>
-            Browse the files <ArrowRight size={13} aria-hidden />
+            {t("code.browse")} <ArrowRight size={13} aria-hidden />
           </Link>
         )}
       </div>
@@ -365,13 +375,13 @@ export function CodeGlance({
               <Link className="ellipsis" to={`${web}/-/commit/${c.id}`} title={c.subject}>
                 {c.subject}
               </Link>
-              <span className="faint nowrap">{timeAgo(c.committer.time)}</span>
+              <span className="faint nowrap">{agoOf(c.committer.time)}</span>
               {commits === null ? (
                 <span className="skeleton" style={{ width: 72 }} />
               ) : (
                 commits != null && (
-                  <Link className="code-glance-commits nowrap" to={refLink(web, "commits", gitRef)} title={`The commits of ${refName(gitRef)}`}>
-                    <GitCommitHorizontal size={15} aria-hidden /> {plural(commits, "commit")}
+                  <Link className="code-glance-commits nowrap" to={refLink(web, "commits", gitRef)} title={t("code.commits_of", { ref: refName(gitRef) })}>
+                    <GitCommitHorizontal size={15} aria-hidden /> {t("commits", { count: commits })}
                   </Link>
                 )
               )}
@@ -396,7 +406,7 @@ export function CodeGlance({
             {more > 0 && (
               <li>
                 <Link className="code-glance-more" to={filesLink(web, gitRef)}>
-                  +{more} more
+                  {t("code.more", { count: more })}
                 </Link>
               </li>
             )}
@@ -432,13 +442,14 @@ function useForYou(ctx: Ctx, latest: S["ReleaseDto"] | undefined) {
 
 /** What waits on you: the most pressing as the page's dark card, the others as rows under it. */
 function ForYou({ decisions }: { decisions: Decision[] }) {
+  const { t } = useTranslation("overview");
   const [first, ...rest] = decisions;
   if (!first) return null;
   return (
-    <section className="stack" aria-label="For you" style={{ gap: 8 }}>
+    <section className="stack" aria-label={t("for_you")} style={{ gap: 8 }}>
       <div className="section-head">
         <h2 className="section-title">
-          For you<span className="section-count"> {decisions.length}</span>
+          {t("for_you")}<span className="section-count"> {decisions.length}</span>
         </h2>
       </div>
       <DecisionCard d={first} />
@@ -525,10 +536,16 @@ function useContributors(ctx: Ctx) {
   return q;
 }
 
+/** How long ago a commit was made (its moment in seconds). */
+const agoOf = (secs: number) => ago(new Date(secs * 1000).toISOString());
+
+/** A day (`YYYY-MM-DD`, a week's Monday), as the chart's axis writes it: "Nov 24". */
+const shortDay = (d: string) => inLocale(new Date(`${d}T00:00:00`), { month: "short", day: "numeric" });
+
 /** "Apr 30", or "Apr 30, 2025" another year. */
 function dayOf(t: number) {
   const d = new Date(t * 1000);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  return inLocale(d, { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 }
 
 /**
@@ -550,42 +567,35 @@ export function ActivityCard({
   charts: Charts | null | undefined;
   last?: S["CommitInfo"] | null;
 }) {
+  const { t } = useTranslation("overview");
   if (!c) return null;
   const first = c.weeks[0]?.week;
   // a project that began after the first week shown says since when
   const began = c.first_day && first && Date.parse(c.first_day) >= Date.parse(first) + 7 * 86_400_000 ? c.first_day : null;
-  const period = began ? `since ${day(began)}` : `last ${ACTIVITY_WEEKS} weeks`;
+  const period = began ? t("activity.since", { day: shortDay(began) }) : t("activity.last_weeks", { weeks: ACTIVITY_WEEKS });
   // its weeks start with it: none before it existed; under four, the figures say enough
   const weeks = began ? c.weeks.filter((w) => Date.parse(w.week) + 7 * 86_400_000 > Date.parse(began)) : c.weeks;
   const chart = weeks.length >= 4 ? weeks[0].week : null;
-  const figures = `${plural(c.commits, "commit")} · ${plural(c.authors, "person", "people")}`;
-  const bots = listAnd(c.bots.map((b) => botName(b.name)));
+  const figures = `${t("commits", { count: c.commits })} · ${t("activity.people", { count: c.authors })}`;
+  const bots = listed(c.bots.map((b) => botName(b.name)));
   return (
-    <section className="side-card activity-card" aria-label="Activity">
+    <section className="side-card activity-card" aria-label={t("activity.title")}>
       <div className="activity-head">
-        <h2>Activity</h2>
+        <h2>{t("activity.title")}</h2>
         <Link className="small activity-more" to={`${web}/-/analytics`}>
-          Analytics <ArrowRight size={13} aria-hidden />
+          {t("activity.analytics")} <ArrowRight size={13} aria-hidden />
         </Link>
       </div>
       {!c.counted ? (
-        <p className="activity-wait">Counting the commits of {branch}…</p>
+        <p className="activity-wait">{t("activity.counting", { branch })}</p>
       ) : c.commits === 0 ? (
         <p className="activity-quiet">
-          {c.bots.length > 0 ? (
-            <>
-              Nobody committed on {branch} in the last {ACTIVITY_WEEKS} weeks, only {bots}.
-            </>
-          ) : last && first && last.committer.time * 1000 < Date.parse(first) ? (
-            // its last commit before the weeks shown (a merge in them is no work of its own)
-            <>
-              Quiet since {dayOf(last.committer.time)}: the last commit on {branch} was {timeAgo(last.committer.time)}.
-            </>
-          ) : (
-            <>
-              No commit on {branch} in the last {ACTIVITY_WEEKS} weeks.
-            </>
-          )}
+          {c.bots.length > 0
+            ? t("activity.only_bots", { branch, weeks: ACTIVITY_WEEKS, bots })
+            : last && first && last.committer.time * 1000 < Date.parse(first)
+              ? // its last commit before the weeks shown (a merge in them is no work of its own)
+                t("activity.quiet", { day: dayOf(last.committer.time), branch, when: agoOf(last.committer.time) })
+              : t("activity.none", { branch, weeks: ACTIVITY_WEEKS })}
         </p>
       ) : (
         <>
@@ -593,12 +603,12 @@ export function ActivityCard({
             <charts.ColumnChart
               title={figures}
               sub={period}
-              series={[{ label: "Commits", tone: "neutral" }]}
-              points={weeks.map((w) => ({ label: day(w.week), values: [w.commits], note: w.active > 0 ? plural(w.active, "person", "people") : undefined }))}
+              series={[{ label: t("activity.series"), tone: "neutral" }]}
+              points={weeks.map((w) => ({ label: shortDay(w.week), values: [w.commits], note: w.active > 0 ? t("activity.people", { count: w.active }) : undefined }))}
               height={48}
               per="week"
               axes={false}
-              ends={[day(chart), "This week"]}
+              ends={[shortDay(chart), t("activity.this_week")]}
             />
           ) : (
             // without its code (it could not be loaded), or a few weeks old: the figures alone
@@ -616,15 +626,16 @@ export function ActivityCard({
 /** The people with the most commits, their faces side by side (each says who and how many,
  *  and leads to their profile when they have an account), the others counted; bots apart. */
 function ActivityPeople({ c, bots }: { c: S["Contributors"]; bots: string }) {
+  const { t } = useTranslation("overview");
   const shown = c.top.slice(0, 5);
   const others = c.authors - shown.length;
   const names = shown.map((a) => a.name || a.username || "?");
-  const said = others > 0 ? `${names.join(", ")} and ${plural(others, "other")}` : listAnd(names);
+  const said = others > 0 ? t("activity.and_others", { names: names.join(", "), count: others }) : listed(names);
   return (
     <div className="activity-people">
-      <span className="avatars overlap" role="group" aria-label={`Most commits: ${said}`}>
+      <span className="avatars overlap" role="group" aria-label={t("activity.most", { who: said })}>
         {shown.map((a, i) => {
-          const who = `${names[i]} · ${plural(a.commits, "commit")}`;
+          const who = `${names[i]} · ${t("commits", { count: a.commits })}`;
           const face = <Avatar name={names[i]} username={a.username} title={who} />;
           return a.username ? (
             <Link key={i} to={`/${a.username}`} aria-label={who}>
@@ -636,12 +647,12 @@ function ActivityPeople({ c, bots }: { c: S["Contributors"]; bots: string }) {
         })}
       </span>
       {others > 0 && (
-        <span className="avatars-more" title={plural(others, "other person", "other people")}>
+        <span className="avatars-more" title={t("activity.others", { count: others })}>
           +{others}
         </span>
       )}
       {c.bots.length > 0 && (
-        <span className="activity-bots" title={`${c.bots.map((b) => `${b.name} · ${plural(b.commits, "commit")}`).join("\n")}\nBots are not counted with the people`}>
+        <span className="activity-bots" title={`${c.bots.map((b) => `${b.name} · ${t("commits", { count: b.commits })}`).join("\n")}\n${t("activity.bots_apart")}`}>
           <Bot size={13} aria-hidden /> {bots}
         </span>
       )}
@@ -713,6 +724,7 @@ export function InstallCard({
   onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void>;
   onAdd?: SetAdded;
 }) {
+  const { t } = useTranslation("overview");
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const empty = card.lines.length === 0 && card.hidden.length === 0 && card.unconfirmed.length === 0;
@@ -725,23 +737,23 @@ export function InstallCard({
   ];
   const folds = card.lines.length > INSTALL_SHOWN + 1;
   return (
-    <section className="side-card install-card" aria-label="Install">
-      <h2>Install</h2>
+    <section className="side-card install-card" aria-label={t("install.title")}>
+      <h2>{t("install.title")}</h2>
       {rows.length > 0 && <ul>{folds && !open ? rows.slice(0, INSTALL_SHOWN) : rows}</ul>}
       {folds && (
         <button type="button" className="link-btn small install-more" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-          {open ? "Show less" : `Show ${plural(rows.length - INSTALL_SHOWN, "more command")}`}
+          {open ? t("install.less") : t("install.more", { count: rows.length - INSTALL_SHOWN })}
         </button>
       )}
       {card.incomplete && <p className="install-note">{incompleteText(card.incomplete)}</p>}
       {onAdd && (
         <>
-          {empty && !card.incomplete && <p className="install-note">No package found in the default branch's manifests and README.</p>}
+          {empty && !card.incomplete && <p className="install-note">{t("install.none")}</p>}
           <button type="button" className="btn ghost small install-add" onClick={() => setAdding(true)}>
-            <Plus size={14} aria-hidden /> Add a package
+            <Plus size={14} aria-hidden /> {t("install.add")}
           </button>
-          <FormDialog open={adding} onClose={() => setAdding(false)} title="Add a package">
+          <FormDialog open={adding} onClose={() => setAdding(false)} title={t("install.add")}>
             {adding && <AddPackage onAdd={onAdd} onCancel={() => setAdding(false)} />}
           </FormDialog>
         </>
@@ -752,19 +764,20 @@ export function InstallCard({
 
 const REGISTRIES = [
   { value: "cargo", label: "crates.io" },
-  { value: "npm", label: "npm" },
-  { value: "pypi", label: "PyPI" },
+  { value: "npm", label: "npm" }, // not words: its name
+  { value: "pypi", label: "PyPI" }, // not words: its name
 ];
 
 /** How each registry's tool installs a library into a project, and a command for the user. */
 const INSTALLED_WITH: Record<string, { library: string; command: string }> = {
-  cargo: { library: "cargo add", command: "cargo install" },
-  npm: { library: "npm install", command: "npm install -g" },
-  pypi: { library: "uv add", command: "uv tool install" },
+  cargo: { library: "cargo add", command: "cargo install" }, // not words: commands
+  npm: { library: "npm install", command: "npm install -g" }, // not words: commands
+  pypi: { library: "uv add", command: "uv tool install" }, // not words: commands
 };
 
 /** A package its README does not name, added by name: shown at once, verified once its registry says it is this project's. */
 function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void }) {
+  const { t } = useTranslation("overview");
   const [name, setName] = useState("");
   const [ecosystem, setEcosystem] = useState("cargo");
   const [usage, setUsage] = useState("library");
@@ -773,8 +786,8 @@ function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void
   const registry = REGISTRIES.find((r) => r.value === ecosystem)?.label;
   const verbs = INSTALLED_WITH[ecosystem];
   const usages = [
-    { value: "library", label: `${verbs.library}: a library, added to a project` },
-    { value: "command", label: `${verbs.command}: a command-line tool` },
+    { value: "library", label: t("install.library", { command: verbs.library }) },
+    { value: "command", label: t("install.command", { command: verbs.command }) },
   ];
   return (
     <form
@@ -794,22 +807,23 @@ function AddPackage({ onAdd, onCancel }: { onAdd: SetAdded; onCancel: () => void
       }}
     >
       <ErrorBox error={error} />
-      <Field label="Package name" hint={`Shown at once, and marked verified once ${registry} says the package is this project's.`}>
+      <Field label={t("install.name")} hint={t("install.name_hint", { registry })}>
         <input value={name} onChange={(e) => setName(e.target.value)} autoFocus {...AS_TYPED} />
       </Field>
-      <Field label="Registry">
-        <Select value={ecosystem} onChange={setEcosystem} options={REGISTRIES} label="Registry" />
+      <Field label={t("install.registry")}>
+        <Select value={ecosystem} onChange={setEcosystem} options={REGISTRIES} label={t("install.registry")} />
       </Field>
-      <Field label="Installed with">
-        <Select value={usage} onChange={setUsage} options={usages} label="Installed with" />
+      <Field label={t("install.with")}>
+        <Select value={usage} onChange={setUsage} options={usages} label={t("install.with")} />
       </Field>
-      <FormActions label="Add package" disabled={!name.trim()} busy={busy} onCancel={onCancel} />
+      <FormActions label={t("install.submit")} disabled={!name.trim()} busy={busy} onCancel={onCancel} />
     </form>
   );
 }
 
 /** Remove a package added by hand from the card, asked first. */
 function RemoveButton({ pkg, onAdd }: { pkg: Package & { command: string }; onAdd: SetAdded }) {
+  const { t } = useTranslation("overview");
   const toast = useToast();
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
@@ -817,14 +831,14 @@ function RemoveButton({ pkg, onAdd }: { pkg: Package & { command: string }; onAd
     <button
       type="button"
       className="link-btn small danger"
-      aria-label={`Remove ${pkg.command} from the card`}
+      aria-label={t("install.remove_named", { command: pkg.command })}
       aria-busy={busy || undefined}
       disabled={busy}
       onClick={async () => {
         const ok = await confirm({
-          title: `Remove the package ${pkg.name}?`,
-          body: "Its command leaves the card; Add a package brings it back.",
-          action: "Remove package",
+          title: t("install.remove_title", { name: pkg.name }),
+          body: t("install.remove_body"),
+          action: t("install.remove_action"),
           danger: true,
         });
         if (!ok) return;
@@ -837,20 +851,13 @@ function RemoveButton({ pkg, onAdd }: { pkg: Package & { command: string }; onAd
         }
       }}
     >
-      Remove
+      {t("install.remove")}
     </button>
   );
 }
 
-/** Where a registry takes a package's address from, to tell its Maintainers where to write it. */
-const ADDRESS_FIELD: Record<string, string> = {
-  cargo: "repository in its Cargo.toml",
-  npm: "repository in its package.json",
-  pypi: "[project.urls] in its pyproject.toml",
-};
-
 /** A registry's name, leading to the package's page when it has one. */
-function registryLink(r: { registry: string; url?: string | null }, children: ReactNode = r.registry) {
+function RegistryLink({ r, children = r.registry }: { r: { registry: string; url?: string | null }; children?: ReactNode }) {
   return r.url ? (
     <a href={r.url} target="_blank" rel="noreferrer">
       {children}
@@ -861,31 +868,33 @@ function registryLink(r: { registry: string; url?: string | null }, children: Re
 }
 
 /** Why a command is never on the card, in words (its Maintainers only see it). */
-function reasonText(u: S["InstallUnconfirmed"]): ReactNode {
-  const registry = registryLink(u);
+function Reason({ u }: { u: S["InstallUnconfirmed"] }) {
+  const { t } = useTranslation("overview");
+  const components = { registry: <RegistryLink r={u} /> };
   switch (u.reason) {
     case "missing":
-      return <>Not shown: {u.registry} has no package {u.name}</>;
+      return <>{t("not_shown.missing", { registry: u.registry, name: u.name })}</>;
     case "yanked":
-      return <>Not shown: {u.ecosystem === "pypi" ? <>every file on {registry} was withdrawn</> : <>every version on {registry} is yanked</>}</>;
+      return <Trans t={t} i18nKey={u.ecosystem === "pypi" ? "not_shown.withdrawn" : "not_shown.yanked"} components={components} />;
     case "no_files":
-      return <>Not shown: {registry} has no file for it</>;
+      return <Trans t={t} i18nKey="not_shown.no_files" components={components} />;
     case "deprecated":
-      return <>Not shown: deprecated on {registry}{u.message && <> ("{u.message}")</>}</>;
+      return u.message ? <Trans t={t} i18nKey="not_shown.deprecated_said" values={{ message: u.message }} components={components} /> : <Trans t={t} i18nKey="not_shown.deprecated" components={components} />;
     default:
-      return <>Not shown</>;
+      return <>{t("not_shown.other")}</>;
   }
 }
 
 /** Why the default branch could not be read whole, in words. */
 function incompleteText(why: string) {
-  if (why === "too many files") return "The default branch has too many files to read: commands may be missing.";
-  if (why === "a file too large") return "A file the card reads is over 4 MiB, so nothing was read: commands may be missing.";
-  return `The default branch could not be read whole (${why}): commands may be missing.`;
+  if (why === "too many files") return say("incomplete.too_many");
+  if (why === "a file too large") return say("incomplete.too_large");
+  return say("incomplete.other", { why });
 }
 
 /** A command never on the card: for its Maintainers, with why. */
 function UnconfirmedRow({ u, onAdd }: { u: S["InstallUnconfirmed"]; onAdd?: SetAdded }) {
+  const { t } = useTranslation("overview");
   return (
     <li className="install-hidden install-unconfirmed">
       <div className="install-command">
@@ -893,8 +902,8 @@ function UnconfirmedRow({ u, onAdd }: { u: S["InstallUnconfirmed"]; onAdd?: SetA
       </div>
       <div className="install-source">
         <span>
-          {reasonText(u)}
-          {!u.read && <> · added by hand</>}
+          <Reason u={u} />
+          {!u.read && <> · {t("install.by_hand")}</>}
         </span>
         {onAdd && !u.read && <RemoveButton pkg={u} onAdd={onAdd} />}
       </div>
@@ -902,19 +911,18 @@ function UnconfirmedRow({ u, onAdd }: { u: S["InstallUnconfirmed"]; onAdd?: SetA
   );
 }
 
-/** Why a registry does not verify a package it says nothing against, in words. */
-function unverifiedWhy(l: S["InstallLine"]) {
+/** That a registry does not verify a package it says nothing against, and why, in words. */
+function unverifiedText(l: S["InstallLine"]) {
   switch (l.reason) {
     case "pending":
-      return `waiting for ${l.registry}'s answer`;
     case "not_asked":
-      return `this instance does not ask ${l.registry}`;
     case "failing":
-      return `${l.registry} has not answered`;
     case "no_address":
-      return `${l.registry} names no address for it`;
+      return say(`verification.${l.reason}`, { registry: l.registry });
     case "elsewhere":
-      return `${l.registry} says it lives at ${listAnd(l.addresses)}`;
+      return say("verification.elsewhere", { registry: l.registry, addresses: listed(l.addresses) });
+    default:
+      return say("verification.none");
   }
 }
 
@@ -922,25 +930,23 @@ function unverifiedWhy(l: S["InstallLine"]) {
  *  told where to write the project's address when the registry names none. */
 function verificationText(l: S["InstallLine"], hidden: boolean, maintainer: boolean) {
   if (l.verified) {
-    if (l.via === "mirror") return `Verified: ${l.registry} names ${l.address}, which this project mirrors`;
-    if (l.via === "import") return `Verified: ${l.registry} names ${l.address}, where this project was imported from`;
-    return `Verified: ${l.registry} names this project as the package's source`;
+    if (l.via === "mirror") return say("verification.mirror", { registry: l.registry, address: l.address });
+    if (l.via === "import") return say("verification.import", { registry: l.registry, address: l.address });
+    return say("verification.own", { registry: l.registry });
   }
-  const why = unverifiedWhy(l);
-  const word = hidden ? "" : " Shown on the word of the project's maintainers.";
-  const hint = maintainer && l.reason === "no_address" ? ` Add this project's address to the ${ADDRESS_FIELD[l.ecosystem]}.` : "";
-  return `Not verified${why ? `: ${why}` : ""}.${word}${hint}`;
+  return [unverifiedText(l), !hidden && say("verification.on_word"), maintainer && l.reason === "no_address" && say(`add_address.${l.ecosystem as "cargo"}`, { defaultValue: "" })].filter(Boolean).join(" ");
 }
 
 /** A command's mark beside its registry: "verified" in green, else "not verified" in amber; what
  *  verified it, or why not, in its tip. */
 function VerifiedMark({ l, hidden, maintainer }: { l: S["InstallLine"]; hidden: boolean; maintainer: boolean }) {
+  const { t } = useTranslation("overview");
   const tip = verificationText(l, hidden, maintainer);
-  const [Icon, tone, word] = l.verified ? [BadgeCheck, TONE_ICON.ok, "verified"] : [BadgeAlert, TONE_ICON.warn, "not verified"];
+  const [Icon, tone, word] = l.verified ? [BadgeCheck, TONE_ICON.ok, t("install.verified")] : [BadgeAlert, TONE_ICON.warn, t("install.unverified")];
   return (
     <span className={`install-mark ${l.verified ? "install-verified" : "install-unverified"} ${tone}`} tabIndex={0} title={tip}>
       <Icon size={13} aria-hidden /> {word}
-      <span className="visually-hidden">: {tip}</span>
+      <span className="visually-hidden">{t("install.mark_tip", { tip })}</span>
     </span>
   );
 }
@@ -957,6 +963,7 @@ function InstallRow({
   onHide?: (l: S["InstallLine"], hidden: boolean) => Promise<void>;
   onAdd?: SetAdded;
 }) {
+  const { t } = useTranslation(["overview", "common"]);
   const [copied, copy, shown] = useCopy<HTMLElement>();
   const [busy, setBusy] = useState(false);
   const toggle = async () => {
@@ -969,33 +976,30 @@ function InstallRow({
     <li className={hidden ? "install-hidden" : undefined}>
       <div className="install-command">
         <code ref={shown}>{l.command}</code>
-        <button type="button" className="icon-btn small-icon" title="Copy" aria-label={`Copy ${l.command}`} onClick={() => copy(l.command)}>
+        <button type="button" className="icon-btn small-icon" title={t("common:copy.copy")} aria-label={t("install.copy", { command: l.command })} onClick={() => copy(l.command)}>
           <CopyIcon copied={copied} size={14} />
         </button>
       </div>
       <div className="install-source">
         <span>
-          {registryLink(
-            l,
-            <>
-              {l.registry}
-              {l.version && <> · {l.version}</>}
-            </>,
-          )}
+          <RegistryLink r={l}>
+            {l.registry}
+            {l.version && <> · {l.version}</>}
+          </RegistryLink>
           <VerifiedMark l={l} hidden={hidden} maintainer={!!onAdd} />
-          {!l.read && onAdd && <> · added by hand</>}
+          {!l.read && onAdd && <> · {t("install.by_hand")}</>}
         </span>
         {!l.read && onAdd && <RemoveButton pkg={l} onAdd={onAdd} />}
         {onHide && (
           <button
             type="button"
             className="link-btn small"
-            aria-label={`${hidden ? "Show" : "Hide"} ${l.command} ${hidden ? "to" : "from"} visitors`}
+            aria-label={t(hidden ? "install.show_named" : "install.hide_named", { command: l.command })}
             aria-busy={busy || undefined}
             disabled={busy}
             onClick={toggle}
           >
-            {hidden ? "Show" : "Hide"}
+            {t(hidden ? "install.show" : "install.hide")}
           </button>
         )}
       </div>
@@ -1006,18 +1010,19 @@ function InstallRow({
 /** "due in 6 days", "due today", "3 days late". */
 function dueText(due: string) {
   const d = daysUntil(due);
-  if (d < 0) return `${plural(-d, "day")} late`;
-  if (d === 0) return "due today";
-  if (d === 1) return "due tomorrow";
-  return `due in ${d} days`;
+  if (d < 0) return say("due.late", { count: -d });
+  if (d === 0) return say("due.today");
+  if (d === 1) return say("due.tomorrow");
+  return say("due.in_days", { count: d });
 }
 
 /** A production deployment that ran, in words: "deployed" once it went through, else that it
  *  runs or failed. */
 function deployText(d: S["Deployment"]) {
-  if (d.status === "running") return `Deployment #${d.iid} running`;
-  const when = timeAgo(d.finished_at ?? d.created_at);
-  return d.status === "success" ? `${d.tag ? `${d.ref} deployed` : "Deployed"} ${when}` : `Deployment #${d.iid} failed ${when}`;
+  if (d.status === "running") return say("deploy.running", { iid: d.iid });
+  const when = ago(d.finished_at ?? d.created_at);
+  if (d.status !== "success") return say("deploy.failed", { iid: d.iid, when });
+  return d.tag ? say("deploy.tag_done", { ref: d.ref, when }) : say("deploy.done", { when });
 }
 
 /** The most parts broken now that Where it is names; the others are counted. */
@@ -1046,6 +1051,7 @@ function WhereItIs({
   release?: S["ReleaseDto"];
   milestone?: S["Milestone"];
 }) {
+  const { t } = useTranslation("overview");
   const parts = broken?.blocks ?? [];
   if (!pipeline && !parts.length && production.length === 0 && !site && !release && !milestone) return null;
   const more = parts.length - Math.min(parts.length, BROKEN_SHOWN) + (broken?.more ?? 0);
@@ -1053,8 +1059,8 @@ function WhereItIs({
   const progress = milestone && progressOf(milestone);
   const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   return (
-    <section className="side-card where-card" aria-label="Where it is">
-      <h2>Where it is</h2>
+    <section className="side-card where-card" aria-label={t("where.title")}>
+      <h2>{t("where.title")}</h2>
       <ul>
         {pipeline && (
           <li>
@@ -1062,7 +1068,7 @@ function WhereItIs({
             <div>
               <strong>{ref}</strong>
               <Link to={`${ctx.web}/-/pipelines/${pipeline.iid}`}>
-                Pipeline #{pipeline.iid} {statusLabel(pipeline.status).toLowerCase()}, {timeAgo(pipeline.created_at)}
+                {t("where.pipeline", { iid: pipeline.iid, status: statusWord(pipeline.status).toLowerCase(), when: ago(pipeline.created_at) })}
               </Link>
             </div>
           </li>
@@ -1073,7 +1079,7 @@ function WhereItIs({
         {more > 0 && (
           <li>
             <StatusIcon status="failed" size={15} />
-            <Link to={`${ctx.web}/-/smart_view`}>And {plural(more, "more broken part")}</Link>
+            <Link to={`${ctx.web}/-/smart_view`}>{t("where.more_broken", { count: more })}</Link>
           </li>
         )}
         {production.map(({ env: e, d }) => {
@@ -1100,11 +1106,11 @@ function WhereItIs({
           <li>
             <Globe size={15} />
             <div>
-              <strong>Pages</strong>
+              <strong>{t("where.pages")}</strong>
               <a className="where-site" href={site.url} target="_blank" rel="noreferrer">
                 {siteName(site.url)}
               </a>
-              <span>Published {timeAgo(site.deployment.created_at)}</span>
+              <span>{t("where.published", { when: ago(site.deployment.created_at) })}</span>
             </div>
           </li>
         )}
@@ -1116,8 +1122,8 @@ function WhereItIs({
                 <strong>{release.tag_name}</strong>
               </Link>
               <span>
-                Released {timeAgo(release.released_at)}
-                {release.links.length + release.sources.length > 0 && <> · {plural(release.links.length + release.sources.length, "asset")}</>}
+                {t("where.released", { when: ago(release.released_at) })}
+                {release.links.length + release.sources.length > 0 && <> · {t("where.assets", { count: release.links.length + release.sources.length })}</>}
               </span>
             </div>
           </li>
@@ -1130,11 +1136,11 @@ function WhereItIs({
                 <strong>{milestone.title}</strong>
               </Link>
               <span title={progress.title}>
-                {progress.total > 0 ? `${progress.done} of ${progress.total} done` : "Nothing in it yet"}
-                {canClose(milestone) ? " · can be closed" : milestone.due_date && <> · {dueText(milestone.due_date)}</>}
+                {progress.total > 0 ? t("where.done", { done: progress.done, total: progress.total }) : t("where.empty")}
+                {canClose(milestone) ? ` · ${t("where.closable")}` : milestone.due_date && <> · {dueText(milestone.due_date)}</>}
               </span>
               {progress.total > 0 && (
-                <div className="ms-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${milestone.title} progress`}>
+                <div className="ms-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("where.progress", { title: milestone.title })}>
                   <span style={{ width: `${pct}%` }} />
                 </div>
               )}
@@ -1149,11 +1155,12 @@ function WhereItIs({
 /** A part broken now, as on the pipeline that broke it: its name into the Smart View, what fails
  *  into why, and who to ask. */
 function BrokenRow({ web, b }: { web: string; b: Broken }) {
+  const { t } = useTranslation("overview");
   return (
     <li className="where-broken">
       <StatusIcon status="failed" size={15} />
       <div>
-        <Link to={blockTo(web, b.block.id)} title="See it in the Smart View">
+        <Link to={blockTo(web, b.block.id)} title={t("where.see_in_map")}>
           <strong>{blockTitle(b.block)}</strong>
         </Link>
         <Link to={whyFailed(web, b)}>{whatFailed(b)}</Link>
@@ -1167,40 +1174,42 @@ function BrokenRow({ web, b }: { web: string; b: Broken }) {
  *  of code once counted, in all in its head (`lines`: null while they are, nothing when the tree is
  *  too large to read). */
 function Languages({ langs, lines }: { langs: S["LanguageShare"][]; lines?: S["RepoLines"] | null }) {
-  const total = langs.reduce((t, l) => t + l.bytes, 0) || 1;
+  const { t, i18n } = useTranslation("overview");
+  const total = langs.reduce((n, l) => n + l.bytes, 0) || 1;
   const shown = langs.filter((l) => l.bytes / total >= 0.005).slice(0, 8);
-  const rest = total - shown.reduce((t, l) => t + l.bytes, 0);
+  const rest = total - shown.reduce((n, l) => n + l.bytes, 0);
   const counted = lines && !lines.too_large ? lines : undefined;
   // each language's lines (0 until counted); Other's, what the shown ones leave
   const byName = new Map(counted?.languages.map((l) => [l.name, l.lines]));
   const lined = shown.map((l) => ({ name: l.name, color: l.color, bytes: l.bytes, lines: byName.get(l.name) ?? 0 }));
-  const otherLines = (counted?.lines ?? 0) - lined.reduce((t, l) => t + l.lines, 0);
-  const rows = [...lined, ...(rest > 0 ? [{ name: "Other", color: "var(--text-faint)", bytes: rest, lines: otherLines }] : [])];
+  const otherLines = (counted?.lines ?? 0) - lined.reduce((n, l) => n + l.lines, 0);
+  const rows = [...lined, ...(rest > 0 ? [{ name: t("languages.other"), color: "var(--text-faint)", bytes: rest, lines: otherLines }] : [])];
   const pct = (b: number) => {
     const v = (100 * b) / total;
-    return v >= 10 ? v.toFixed(0) : v.toFixed(1);
+    const digits = v >= 10 ? 0 : 1;
+    return Number(v.toFixed(digits)).toLocaleString(i18n.language, { minimumFractionDigits: digits });
   };
   return (
     <section className="side-card languages">
       <h2>
-        Languages
+        {t("languages.title")}
         {lines === null ? (
           <span className="skeleton" style={{ width: 80 }} />
         ) : (
-          counted && <span className="lang-lines">{plural(counted.lines, "line")}</span>
+          counted && <span className="lang-lines">{t("languages.lines", { count: counted.lines })}</span>
         )}
       </h2>
-      <div className="lang-bar" role="img" aria-label={rows.map((r) => `${r.name} ${pct(r.bytes)}%`).join(", ")}>
+      <div className="lang-bar" role="img" aria-label={rows.map((r) => t("languages.share", { name: r.name, pct: pct(r.bytes) })).join(", ")}>
         {rows.map((r) => (
-          <span key={r.name} style={{ flexGrow: r.bytes, background: r.color }} title={`${r.name} ${pct(r.bytes)}%`} />
+          <span key={r.name} style={{ flexGrow: r.bytes, background: r.color }} title={t("languages.share", { name: r.name, pct: pct(r.bytes) })} />
         ))}
       </div>
       <ul>
         {rows.map((r) => (
           <li key={r.name}>
             <span className="lang-dot" style={{ background: r.color }} />
-            <strong>{r.name}</strong> <span className="muted">{pct(r.bytes)}%</span>
-            {r.lines > 0 && <span className="lang-lines">{plural(r.lines, "line")}</span>}
+            <strong>{r.name}</strong> <span className="muted">{t("languages.percent", { pct: pct(r.bytes) })}</span>
+            {r.lines > 0 && <span className="lang-lines">{t("languages.lines", { count: r.lines })}</span>}
           </li>
         ))}
       </ul>
@@ -1292,42 +1301,43 @@ const useRepoStats = (projectId: number, ref: string) =>
 const useReleases = (projectId: number) =>
   useQuery({ queryKey: ["releases", projectId], queryFn: () => api.get<S["ReleaseDto"][]>(`/projects/${projectId}/releases?per_page=50`) });
 
-type Community = { kind: string; label: string; icon: ReactNode; path: string };
+type CommunityKind = "license" | "security" | "contributing" | "conduct" | "changelog" | "codeowners";
+type Community = { kind: CommunityKind; icon: ReactNode; path: string };
 
 /** The files a project shows about itself (GitHub's community files), at the root. */
-const COMMUNITY: { kind: string; label: string; icon: ReactNode; re: RegExp }[] = [
-  { kind: "license", label: "License", icon: <Scale size={15} />, re: /^(licen[cs]e|copying)(\.(md|txt|rst))?$/i },
-  { kind: "security", label: "Security policy", icon: <ShieldCheck size={15} />, re: /^security(\.(md|txt|rst))?$/i },
-  { kind: "contributing", label: "Contributing", icon: <Handshake size={15} />, re: /^contributing(\.(md|txt|rst))?$/i },
-  { kind: "conduct", label: "Code of conduct", icon: <UsersIcon size={15} />, re: /^code[_-]of[_-]conduct(\.(md|txt|rst))?$/i },
-  { kind: "changelog", label: "Changelog", icon: <HistoryIcon size={15} />, re: /^(changelog|changes|history)(\.(md|txt|rst))?$/i },
-  { kind: "codeowners", label: "Code owners", icon: <UserCheck size={15} />, re: /^codeowners$/i },
+const COMMUNITY: { kind: CommunityKind; icon: ReactNode; re: RegExp }[] = [
+  { kind: "license", icon: <Scale size={15} />, re: /^(licen[cs]e|copying)(\.(md|txt|rst))?$/i },
+  { kind: "security", icon: <ShieldCheck size={15} />, re: /^security(\.(md|txt|rst))?$/i },
+  { kind: "contributing", icon: <Handshake size={15} />, re: /^contributing(\.(md|txt|rst))?$/i },
+  { kind: "conduct", icon: <UsersIcon size={15} />, re: /^code[_-]of[_-]conduct(\.(md|txt|rst))?$/i },
+  { kind: "changelog", icon: <HistoryIcon size={15} />, re: /^(changelog|changes|history)(\.(md|txt|rst))?$/i },
+  { kind: "codeowners", icon: <UserCheck size={15} />, re: /^codeowners$/i },
 ];
 
 function communityFiles(entries: S["TreeEntry"][]): Community[] {
   const out: Community[] = [];
   for (const c of COMMUNITY) {
     const e = entries.find((x) => x.kind === "blob" && c.re.test(x.name));
-    if (e) out.push({ kind: c.kind, label: c.label, icon: c.icon, path: e.path });
+    if (e) out.push({ kind: c.kind, icon: c.icon, path: e.path });
   }
   return out;
 }
 
-/** The common licenses, recognized from the first lines of the file. */
+/** The common licenses by name, recognized from the first lines of the file. */
 function licenseName(text: string): string | null {
   const t = text.replace(/\s+/g, " ");
   const known: [RegExp, string][] = [
-    [/MIT License|Permission is hereby granted, free of charge/i, "MIT license"],
-    [/Apache License,? Version 2\.0/i, "Apache-2.0 license"],
-    [/GNU AFFERO GENERAL PUBLIC LICENSE Version 3/i, "AGPL-3.0 license"],
-    [/GNU LESSER GENERAL PUBLIC LICENSE Version 3/i, "LGPL-3.0 license"],
-    [/GNU GENERAL PUBLIC LICENSE Version 3/i, "GPL-3.0 license"],
-    [/GNU GENERAL PUBLIC LICENSE Version 2/i, "GPL-2.0 license"],
-    [/Mozilla Public License,? (Version|v\.) 2\.0/i, "MPL-2.0 license"],
-    [/BSD 3-Clause|Neither the name of/i, "BSD-3-Clause license"],
-    [/BSD 2-Clause|Redistribution and use in source and binary forms/i, "BSD-2-Clause license"],
-    [/ISC License/i, "ISC license"],
-    [/This is free and unencumbered software released into the public domain/i, "Unlicense"],
+    [/MIT License|Permission is hereby granted, free of charge/i, "MIT"],
+    [/Apache License,? Version 2\.0/i, "Apache-2.0"],
+    [/GNU AFFERO GENERAL PUBLIC LICENSE Version 3/i, "AGPL-3.0"],
+    [/GNU LESSER GENERAL PUBLIC LICENSE Version 3/i, "LGPL-3.0"],
+    [/GNU GENERAL PUBLIC LICENSE Version 3/i, "GPL-3.0"],
+    [/GNU GENERAL PUBLIC LICENSE Version 2/i, "GPL-2.0"],
+    [/Mozilla Public License,? (Version|v\.) 2\.0/i, "MPL-2.0"],
+    [/BSD 3-Clause|Neither the name of/i, "BSD-3-Clause"],
+    [/BSD 2-Clause|Redistribution and use in source and binary forms/i, "BSD-2-Clause"],
+    [/ISC License/i, "ISC"],
+    [/This is free and unencumbered software released into the public domain/i, "Unlicense"], // not words: its name
   ];
   return known.find(([re]) => re.test(t))?.[1] ?? null;
 }
@@ -1354,8 +1364,11 @@ function useLicense(ctx: Ctx, ref: string) {
   return { files, name: name.data ?? null, isLoading: root.isLoading || (!!file && name.isLoading) };
 }
 
+/** "MIT license"; the Unlicense is one by its name already. */
+const licenseText = (name: string) => (name === "Unlicense" ? name : say("about.license_named", { name })); // not words: its name
+
 /** A day with its year: "Jul 22, 2026". */
-const fullDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+const fullDay = (d: string) => inLocale(new Date(`${d}T00:00:00`), { month: "short", day: "numeric", year: "numeric" });
 
 /**
  * What the page says nowhere else: the license by name and the project's community files, since
@@ -1364,23 +1377,24 @@ const fullDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(unde
  */
 function AboutCard({ ctx, gitRef, started }: { ctx: Ctx; gitRef: string; started?: string | null }) {
   const { p } = ctx;
+  const { t } = useTranslation("overview");
   const stats = useRepoStats(p.id, gitRef);
   const license = useLicense(ctx, gitRef);
   return (
-    <aside className="repo-about" aria-label="About this project">
+    <aside className="repo-about" aria-label={t("about.label")}>
       <section className="side-card">
-        <h2>About</h2>
+        <h2>{t("about.title")}</h2>
         {/* the description is under the project's name, in the header */}
         <ul>
           {license.files.map((f) => (
             <li key={f.path}>
               {f.icon}
-              <Link to={refLink(ctx.web, "blob", gitRef, f.path)}>{f.kind === "license" && license.name ? license.name : f.label}</Link>
+              <Link to={refLink(ctx.web, "blob", gitRef, f.path)}>{f.kind === "license" && license.name ? licenseText(license.name) : t(`community.${f.kind}`)}</Link>
             </li>
           ))}
           <li>
             <CalendarDays size={15} />
-            <span title={started ? undefined : new Date(p.created_at).toLocaleString()}>{started ? `Started ${fullDay(started)}` : `Created ${timeAgo(p.created_at)}`}</span>
+            <span title={started ? undefined : moment(p.created_at)}>{started ? t("about.started", { day: fullDay(started) }) : t("about.created", { when: ago(p.created_at) })}</span>
           </li>
           {/* while the size comes, its row keeps its place: nothing under it moves */}
           {stats.isLoading ? (
@@ -1395,8 +1409,9 @@ function AboutCard({ ctx, gitRef, started }: { ctx: Ctx; gitRef: string; started
               <li>
                 <HardDrive size={15} />
                 <span>
-                  {bytes(stats.data.repository_bytes)}
-                  {stats.data.lfs_objects > 0 && ` · LFS ${bytes(stats.data.lfs_bytes)}`}
+                  {size(stats.data.repository_bytes)}
+                  {/* // not words: a product's name */}
+                  {stats.data.lfs_objects > 0 && ` · LFS ${size(stats.data.lfs_bytes)}`}
                 </span>
               </li>
             )

@@ -11,18 +11,19 @@ export type AssayEdit =
   /** Someone left out of every block's people, by a name or an address their commits bear. */
   | { kind: "exclude"; who: string };
 
-/** The commit message that says what a correction does. */
+/** The commit message that says what a correction does: in English, as all that is written into the
+ *  repository. */
 export function assayMessage(e: AssayEdit): string {
   switch (e.kind) {
     case "set":
-      if (typeof e.keys.merge_into === "string") return `Smart View: ${e.title} is part of ${e.keys.merge_into}`;
+      if (typeof e.keys.merge_into === "string") return `Smart View: ${e.title} is part of ${e.keys.merge_into}`; // not words: a commit message
       if (e.keys.ignore === true) return `Smart View: ${e.title} is not a block`;
-      if (typeof e.keys.name === "string") return `Smart View: rename ${e.title} to ${e.keys.name}`;
+      if (typeof e.keys.name === "string") return `Smart View: rename ${e.title} to ${e.keys.name}`; // not words: a commit message
       return `Smart View: say what ${e.title} is for`;
     case "referent":
-      return `Smart View: ${e.who} knows ${e.title}`;
+      return `Smart View: ${e.who} knows ${e.title}`; // not words: a commit message
     case "exclude":
-      return `Smart View: leave ${e.who} out of the people to ask`;
+      return `Smart View: leave ${e.who} out of the people to ask`; // not words: a commit message
   }
 }
 
@@ -35,6 +36,7 @@ export function applyAssayEdit(text: string, e: AssayEdit): string {
     // written on one line (`api = { … }`) or by dotted keys: a table of the same name after it
     // would make the file unreadable, so the correction is left to make by hand
     const what = e.kind === "set" ? Object.entries(e.keys).map(([k, v]) => `${key(k)} = ${typeof v === "boolean" ? v : str(v)}`).join(", ") : `${e.kind === "referent" ? "referents" : "exclude"}: ${str(e.who)}`;
+    // not words: a comment in the file
     lines.push("", `# Smart View: not written. ${name.map(key).join(".")} is set above without a table of its own; add there: ${what.replace(/[\r\n]/g, " ")}`);
     return lines.join(nl) + nl;
   }

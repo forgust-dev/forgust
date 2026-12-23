@@ -1,1 +1,447 @@
-{}
+{
+  "page": {
+    "title": "Journal d’audit",
+    "sub": "Qui a modifié quoi dans ce projet, et quand."
+  },
+  "list": {
+    "none": "Aucun événement.",
+    "none_older": "Aucun événement plus ancien.",
+    "when_from": "{{when}} · depuis {{ip}}"
+  },
+  "who": {
+    "system": "Forgust",
+    "anonymous": "Une personne non connectée",
+    "bot": "Le bot Forgust",
+    "deploy_key": "Une clé de déploiement",
+    "deploy_token": "Un jeton de déploiement",
+    "job": "Un job CI",
+    "deleted": "Un compte supprimé",
+    "administrator": "Un administrateur"
+  },
+  "about": {
+    "instance": "l’instance",
+    "user": "[compte supprimé]",
+    "project": "[projet supprimé]",
+    "group": "[groupe supprimé]"
+  },
+  "role": {
+    "none": "aucun",
+    "10": "Guest",
+    "20": "Reporter",
+    "30": "Developer",
+    "40": "Maintainer",
+    "50": "Owner",
+    "level": "niveau {{level}}"
+  },
+  "right": {
+    "Push": "push",
+    "Admin": "paramètres",
+    "Own": "renommer, déplacer ou supprimer",
+    "CreateProject": "créer des projets",
+    "CreateSubgroup": "créer des sous-groupes",
+    "ManageMembers": "membres"
+  },
+  "visibility": {
+    "private": "privé",
+    "internal": "interne",
+    "public": "public"
+  },
+  "reason": {
+    "false_positive": "faux positif",
+    "acceptable_risk": "risque acceptable",
+    "used_in_tests": "utilisée dans les tests",
+    "mitigating_control": "mesure compensatoire",
+    "not_applicable": "non applicable"
+  },
+  "rule": {
+    "same": "push et fusion à partir du rôle {{push}}",
+    "same_force": "push et fusion à partir du rôle {{push}}, push forcé autorisé",
+    "nobody": "personne ne peut pousser ni fusionner",
+    "nobody_force": "personne ne peut pousser ni fusionner, push forcé autorisé",
+    "each": "push à partir du rôle {{push}}, fusion à partir du rôle {{merge}}",
+    "each_force": "push à partir du rôle {{push}}, fusion à partir du rôle {{merge}}, push forcé autorisé",
+    "no_push": "personne ne peut pousser, fusion à partir du rôle {{merge}}",
+    "no_push_force": "personne ne peut pousser, fusion à partir du rôle {{merge}}, push forcé autorisé",
+    "no_merge": "push à partir du rôle {{push}}, personne ne peut fusionner",
+    "no_merge_force": "push à partir du rôle {{push}}, personne ne peut fusionner, push forcé autorisé"
+  },
+  "impersonated": "<said/>, pendant qu’un administrateur agissait en son nom",
+  "repeated_one": "<said/> (encore {{count, number}} fois)",
+  "repeated_many": "<said/> (encore {{count, number}} de fois)",
+  "repeated_other": "<said/> (encore {{count, number}} fois)",
+  "unknown": {
+    "plain": "<who/> : {{event}}",
+    "about": "<who/> : {{event}} · <about/>"
+  },
+  "rights": {
+    "at_one": "<who/> a utilisé des droits d’administration<in> dans <about/></in> : {{rights}} · {{count}} fois à {{last}}",
+    "at_many": "<who/> a utilisé des droits d’administration<in> dans <about/></in> : {{rights}} · {{count}} de fois à {{last}}",
+    "at_other": "<who/> a utilisé des droits d’administration<in> dans <about/></in> : {{rights}} · {{count}} fois à {{last}}",
+    "between_one": "<who/> a utilisé des droits d’administration<in> dans <about/></in> : {{rights}} · {{count}} fois entre {{first}} et {{last}}",
+    "between_many": "<who/> a utilisé des droits d’administration<in> dans <about/></in> : {{rights}} · {{count}} de fois entre {{first}} et {{last}}",
+    "between_other": "<who/> a utilisé des droits d’administration<in> dans <about/></in> : {{rights}} · {{count}} fois entre {{first}} et {{last}}"
+  },
+  "ended": {
+    "idle_at_one": "{{count}} session de <whose/> a pris fin : inutilisées depuis trop longtemps · à {{last}}",
+    "idle_at_many": "{{count}} de sessions de <whose/> ont pris fin : inutilisées depuis trop longtemps · à {{last}}",
+    "idle_at_other": "{{count}} sessions de <whose/> ont pris fin : inutilisées depuis trop longtemps · à {{last}}",
+    "idle_between_one": "{{count}} session de <whose/> a pris fin : inutilisées depuis trop longtemps · entre {{first}} et {{last}}",
+    "idle_between_many": "{{count}} de sessions de <whose/> ont pris fin : inutilisées depuis trop longtemps · entre {{first}} et {{last}}",
+    "idle_between_other": "{{count}} sessions de <whose/> ont pris fin : inutilisées depuis trop longtemps · entre {{first}} et {{last}}",
+    "limit_at_one": "{{count}} session de <whose/> a pris fin : durée maximale atteinte · à {{last}}",
+    "limit_at_many": "{{count}} de sessions de <whose/> ont pris fin : durée maximale atteinte · à {{last}}",
+    "limit_at_other": "{{count}} sessions de <whose/> ont pris fin : durée maximale atteinte · à {{last}}",
+    "limit_between_one": "{{count}} session de <whose/> a pris fin : durée maximale atteinte · entre {{first}} et {{last}}",
+    "limit_between_many": "{{count}} de sessions de <whose/> ont pris fin : durée maximale atteinte · entre {{first}} et {{last}}",
+    "limit_between_other": "{{count}} sessions de <whose/> ont pris fin : durée maximale atteinte · entre {{first}} et {{last}}"
+  },
+  "and": "<list/> et <last/>",
+  "others_one": "{{count, number}} autre personne",
+  "others_many": "{{count, number}} d’autres personnes",
+  "others_other": "{{count, number}} autres personnes",
+  "event": {
+    "login": {
+      "registration": "<who/> a créé son compte",
+      "password": "<who/> a ouvert une session avec son mot de passe",
+      "totp": "<who/> a ouvert une session avec son mot de passe et un code d’authentification",
+      "recovery_code": "<who/> a ouvert une session avec un code de récupération",
+      "security_key": "<who/> a ouvert une session avec son mot de passe et une clé de sécurité",
+      "passkey": "<who/> a ouvert une session avec une clé d’accès",
+      "oidc": "<who/> a ouvert une session via un fournisseur de connexion",
+      "setup": "<who/> a ouvert une session à l’installation",
+      "other": "<who/> a ouvert une session"
+    },
+    "login_failed": {
+      "password": "Connexion à <about/> refusée : mot de passe incorrect",
+      "second_factor": "Connexion à <about/> refusée : code de double authentification incorrect",
+      "passkey": "Connexion à <about/> refusée : clé d’accès inconnue du compte",
+      "blocked": "Connexion à <about/> refusée : le compte est bloqué",
+      "bot": "Connexion à <about/> refusée : un bot ne peut pas se connecter",
+      "other": "Connexion à <about/> refusée : {{reason}}"
+    },
+    "logout": "<who/> a fermé sa session",
+    "session_expired": {
+      "idle": "Une session de <about/> a pris fin : inutilisée depuis trop longtemps",
+      "limit": "Une session de <about/> a pris fin : durée maximale atteinte"
+    },
+    "session_revoked": {
+      "self": "<who/> a fermé une de ses sessions",
+      "other": "<who/> a fermé une session de <about/>"
+    },
+    "sessions_revoked": {
+      "self_one": "<who/> a fermé {{count, number}} autre de ses sessions",
+      "self_many": "<who/> a fermé {{count, number}} d’autres de ses sessions",
+      "self_other": "<who/> a fermé {{count, number}} autres de ses sessions",
+      "other_one": "<who/> a fermé toutes les sessions de <about/> ({{count, number}} session)",
+      "other_many": "<who/> a fermé toutes les sessions de <about/> ({{count, number}} de sessions)",
+      "other_other": "<who/> a fermé toutes les sessions de <about/> ({{count, number}} sessions)"
+    },
+    "recovery_code_used_one": "<who/> a utilisé un code de récupération ({{count}} restant)",
+    "recovery_code_used_many": "<who/> a utilisé un code de récupération ({{count}} restants)",
+    "recovery_code_used_other": "<who/> a utilisé un code de récupération ({{count}} restants)",
+    "impersonation_started": "<who/> a ouvert une session en tant que <about/>",
+    "impersonation_stopped": "<who/> a cessé d’agir en tant que <about/>",
+    "impersonated_request": "<who/> a fait une modification pendant qu’un administrateur agissait en son nom ({{method}} <code>{{path}}</code>)",
+    "webauthn_clone_suspected": "Une clé de sécurité de <about/> a peut-être été copiée : son compteur a reculé",
+    "oauth_authorized": "<who/> a autorisé « {{client}} » à agir en son nom",
+    "first_admin_created": {
+      "plain": "<about/> a reçu les droits du premier administrateur, à l’installation",
+      "provider": "<about/> a reçu les droits du premier administrateur, à l’installation, via {{provider}}"
+    },
+    "password_changed": "<who/> a changé son mot de passe",
+    "password_reset_requested": {
+      "self": "Un lien pour réinitialiser son mot de passe a été demandé",
+      "other": "Un lien pour réinitialiser le mot de passe de <about/> a été demandé"
+    },
+    "password_reset": {
+      "self": "<who/> a choisi un nouveau mot de passe via un lien reçu par e-mail",
+      "other": "<who/> a défini un nouveau mot de passe pour <about/>"
+    },
+    "confirmation_resent": {
+      "self": "<who/> a renvoyé son e-mail de confirmation",
+      "other": "<who/> a renvoyé l’e-mail de confirmation de <about/>"
+    },
+    "profile_updated": {
+      "self": "<who/> a modifié son profil",
+      "other": "<who/> a modifié le profil de <about/>"
+    },
+    "profile_synced": {
+      "both": {
+        "self": "{{provider}} a mis à jour le nom et l’adresse de son compte",
+        "other": "{{provider}} a mis à jour le nom et l’adresse de <about/>"
+      },
+      "name": {
+        "self": "{{provider}} a mis à jour le nom de son compte",
+        "other": "{{provider}} a mis à jour le nom de <about/>"
+      },
+      "address": {
+        "self": "{{provider}} a mis à jour l’adresse de son compte",
+        "other": "{{provider}} a mis à jour l’adresse de <about/>"
+      }
+    },
+    "identity_linked": {
+      "self": "<who/> a associé son compte {{provider}}",
+      "other": "<who/> a associé le compte {{provider}} de <about/>"
+    },
+    "identity_unlinked": {
+      "self": "<who/> a dissocié son compte {{provider}}",
+      "other": "<who/> a dissocié le compte {{provider}} de <about/>"
+    },
+    "two_factor_enabled": "<who/> a activé la double authentification",
+    "two_factor_disabled": "<who/> a désactivé la double authentification",
+    "two_factor_reset": {
+      "self": "<who/> a désactivé sa double authentification",
+      "other": "<who/> a désactivé la double authentification de <about/>"
+    },
+    "recovery_codes_reset": "<who/> a généré de nouveaux codes de récupération",
+    "webauthn_registered": {
+      "security_key": "<who/> a ajouté la clé de sécurité « {{name}} »",
+      "passkey": "<who/> a ajouté la clé d’accès « {{name}} »"
+    },
+    "webauthn_renamed": "<who/> a renommé une clé de sécurité ou d’accès en « {{name}} »",
+    "webauthn_removed": {
+      "security_key": "<who/> a supprimé la clé de sécurité « {{name}} »",
+      "passkey": "<who/> a supprimé la clé d’accès « {{name}} »"
+    },
+    "ssh_key_added": {
+      "auth": "<who/> a ajouté une clé SSH de connexion",
+      "signing": "<who/> a ajouté une clé SSH de signature des commits",
+      "other": "<who/> a ajouté une clé SSH"
+    },
+    "ssh_key_removed": "<who/> a supprimé une clé SSH",
+    "gpg_key_added": "<who/> a ajouté une clé GPG",
+    "gpg_key_removed": "<who/> a supprimé une clé GPG",
+    "token_created": "<who/> a créé le jeton d’accès « {{name}} »",
+    "token_revoked": {
+      "self": "<who/> a révoqué le jeton d’accès « {{name}} »",
+      "other": "<who/> a révoqué le jeton d’accès « {{name}} » de <about/>"
+    },
+    "token_removed": "<who/> a supprimé le jeton d’accès « {{name}} »",
+    "tokens_revoked": {
+      "self_one": "<who/> a révoqué {{count, number}} de ses jetons d’accès",
+      "self_many": "<who/> a révoqué {{count, number}} de ses jetons d’accès",
+      "self_other": "<who/> a révoqué {{count, number}} de ses jetons d’accès",
+      "other_one": "<who/> a révoqué {{count, number}} jeton d’accès de <about/>",
+      "other_many": "<who/> a révoqué {{count, number}} de jetons d’accès de <about/>",
+      "other_other": "<who/> a révoqué {{count, number}} jetons d’accès de <about/>"
+    },
+    "email_changed": {
+      "self": "<who/> a changé son adresse e-mail<vouched> et confirmé la nouvelle</vouched>",
+      "other": "<who/> a changé l’adresse e-mail de <about/><vouched> et confirmé la nouvelle</vouched>"
+    },
+    "email_confirmed": {
+      "self": "<who/> a confirmé son adresse e-mail",
+      "other": "<who/> a confirmé l’adresse e-mail de <about/>",
+      "self_second": "<who/> a confirmé son autre adresse e-mail",
+      "other_second": "<who/> a confirmé l’autre adresse e-mail de <about/>"
+    },
+    "email_added": {
+      "self": "<who/> a ajouté une adresse e-mail à son compte",
+      "other": "<who/> a ajouté une adresse e-mail à <about/>"
+    },
+    "email_removed": {
+      "self": "<who/> a retiré une adresse e-mail de son compte",
+      "other": "<who/> a retiré une adresse e-mail de <about/>"
+    },
+    "user_created": "<who/> a créé le compte <about/>",
+    "user_deleted": {
+      "plain": "<who/> a supprimé un compte",
+      "projects_one": "<who/> a supprimé un compte et {{count, number}} projet lui appartenant",
+      "projects_many": "<who/> a supprimé un compte et {{count, number}} de projets lui appartenant",
+      "projects_other": "<who/> a supprimé un compte et {{count, number}} projets lui appartenant"
+    },
+    "user_blocked": "<who/> a bloqué <about/>",
+    "user_unblocked": "<who/> a débloqué <about/>",
+    "user_made_external": "<who/> a rendu <about/> externe : ce compte ne voit plus les projets internes",
+    "user_made_internal": "<who/> a rendu <about/> de nouveau interne",
+    "admin_granted": {
+      "person": "<who/> a donné les droits d’administration à <about/>",
+      "provider": "Les groupes de {{provider}} ont donné les droits d’administration à <about/>"
+    },
+    "admin_revoked": {
+      "self": "<who/> a retiré ses propres droits d’administration",
+      "other": "<who/> a retiré les droits d’administration à <about/>",
+      "provider": {
+        "self": "Les groupes de {{provider}} ont retiré ses droits d’administration",
+        "other": "Les groupes de {{provider}} ont retiré les droits d’administration à <about/>"
+      }
+    },
+    "admin_bypass": "<who/> a utilisé des droits d’administration dans <about/> : {{right}}",
+    "instance_settings_updated": "<who/> a modifié les paramètres de l’instance",
+    "banner_set": {
+      "set": "<who/> a défini la bannière : « {{text}} »",
+      "removed": "<who/> a retiré la bannière"
+    },
+    "backup_started": "<who/> a lancé une sauvegarde",
+    "backup_deleted": "<who/> a supprimé la sauvegarde <code>{{name}}</code>",
+    "blob_scan_started": "<who/> a lancé une vérification des fichiers stockés",
+    "repository_maintenance": "<who/> a mis en file la maintenance du dépôt de <about/>",
+    "task_run": "<who/> a lancé immédiatement la tâche <code>{{task}}</code>",
+    "job_retried": "<who/> a relancé un job d’arrière-plan en échec",
+    "job_dropped": "<who/> a abandonné un job d’arrière-plan en échec",
+    "failed_jobs_retried_one": "<who/> a relancé un job <code>{{task}}</code> en échec",
+    "failed_jobs_retried_many": "<who/> a relancé {{count}} de jobs <code>{{task}}</code> en échec",
+    "failed_jobs_retried_other": "<who/> a relancé {{count}} jobs <code>{{task}}</code> en échec",
+    "failed_jobs_dropped_one": "<who/> a abandonné un job <code>{{task}}</code> en échec",
+    "failed_jobs_dropped_many": "<who/> a abandonné {{count}} de jobs <code>{{task}}</code> en échec",
+    "failed_jobs_dropped_other": "<who/> a abandonné {{count}} jobs <code>{{task}}</code> en échec",
+    "test_email_sent": "<who/> a envoyé un e-mail de test",
+    "smart_view_instance_updated": "<who/> a modifié les paramètres de la Smart View",
+    "renovate_instance_updated": "<who/> a modifié les paramètres de Renovate",
+    "ai_review_instance_updated": "<who/> a modifié les paramètres de la relecture par IA",
+    "renovate_host_rule_added": "<who/> a ajouté des identifiants Renovate pour {{host}}<in> dans <about/></in>",
+    "renovate_host_rule_removed": "<who/> a supprimé des identifiants Renovate<in> dans <about/></in>",
+    "security_scanning_settings": "<who/> a modifié les paramètres de l’analyse de sécurité",
+    "storage_quota_changed": {
+      "default_removed": "<who/> a supprimé le quota de stockage par défaut",
+      "default_set": "<who/> a fixé le quota de stockage par défaut à {{size}}",
+      "removed": "<who/> a supprimé le quota de stockage de <about/>",
+      "set": "<who/> a fixé le quota de stockage de <about/> à {{size}}"
+    },
+    "vulnerability_db_stored": "Une nouvelle copie de la base {{name}} de Trivy est en service",
+    "group_created": "<who/> a créé le groupe <about/>",
+    "group_updated": "<who/> a modifié les paramètres de <about/><now>, désormais {{visibility}}</now>",
+    "group_path_changed": "<who/> a renommé le groupe {{from}} en <about/>",
+    "group_transferred": "<who/> a déplacé le groupe {{from}} vers <about/>",
+    "group_deleted": "<who/> a supprimé le groupe {{path}}",
+    "project_created": "<who/> a créé le projet <about/>",
+    "project_updated": "<who/> a modifié les paramètres de <about/><now>, désormais {{visibility}}</now>",
+    "project_path_changed": "<who/> a renommé {{from}} en <about/>",
+    "project_transferred": "<who/> a déplacé {{from}} vers <about/>",
+    "project_archived": "<who/> a archivé <about/>",
+    "project_unarchived": "<who/> a désarchivé <about/>",
+    "project_deleted": "<who/> a supprimé le projet {{path}}",
+    "install_line_hidden": "<who/> a masqué aux visiteurs la commande d’installation de {{name}}<in> dans <about/></in>",
+    "install_line_shown": "<who/> a réaffiché la commande d’installation de {{name}}<in> dans <about/></in>",
+    "install_package_added": "<who/> a ajouté le paquet {{name}} à la carte Installer<in> de <about/></in>",
+    "install_package_removed": "<who/> a retiré le paquet {{name}} de la carte Installer<in> de <about/></in>",
+    "import_started_one": "<who/> a lancé l’import de {{count, number}} projet depuis {{origin}} dans <about/>",
+    "import_started_many": "<who/> a lancé l’import de {{count, number}} de projets depuis {{origin}} dans <about/>",
+    "import_started_other": "<who/> a lancé l’import de {{count, number}} projets depuis {{origin}} dans <about/>",
+    "pages_removed": "<who/> a supprimé le site Pages<in> de <about/></in>",
+    "mirror_added": "<who/> a ajouté un miroir ({{direction}}) de {{url}}<in> dans <about/></in>",
+    "mirror_removed": "<who/> a supprimé le miroir ({{direction}}) de {{url}}<in> dans <about/></in>",
+    "mirror_changed": {
+      "paused": "<who/> a mis en pause un miroir<in> dans <about/></in>",
+      "resumed": "<who/> a relancé un miroir<in> dans <about/></in>",
+      "changed": "<who/> a modifié un miroir<in> dans <about/></in>"
+    },
+    "org_policy_updated": "<who/> a modifié la politique de <about/>",
+    "member_set": {
+      "added": "<who/> a ajouté <user/> avec le rôle {{role}}<in> dans <about/></in>",
+      "changed": "<who/> a donné à <user/> le rôle {{role}}<in> dans <about/></in> (avant : {{was}})"
+    },
+    "member_removed": "<who/> a retiré <user/><in> de <about/></in> (rôle : {{was}})",
+    "shared_with_group": {
+      "shared": "<who/> a partagé <about/> avec {{group}}, jusqu’au rôle {{max}}",
+      "changed": "<who/> a autorisé {{group}} jusqu’au rôle {{max}} dans <about/> (avant : {{was}})"
+    },
+    "unshared_with_group": "<who/> a cessé de partager <about/> avec {{group}}",
+    "access_token_created": "<who/> a créé un jeton d’accès<in> dans <about/></in>, avec le rôle {{role}}",
+    "access_token_revoked": "<who/> a révoqué un jeton d’accès<in> dans <about/></in>",
+    "deploy_token_created": "<who/> a créé le jeton de déploiement « {{name}} »<in> dans <about/></in>",
+    "deploy_token_revoked": "<who/> a révoqué un jeton de déploiement<in> dans <about/></in>",
+    "deploy_key_added": "<who/> a ajouté une clé de déploiement<push> autorisée à pousser</push><in> dans <about/></in>",
+    "deploy_key_removed": "<who/> a supprimé une clé de déploiement<in> dans <about/></in>",
+    "branch_protected": {
+      "protected": "<who/> a protégé <ref>{{name}}</ref><in> dans <about/></in> : {{rule}}",
+      "changed": "<who/> a modifié la règle de <ref>{{name}}</ref><in> dans <about/></in> : {{rule}}"
+    },
+    "branch_unprotected": "<who/> a supprimé la règle de <ref>{{name}}</ref><in> dans <about/></in>",
+    "tag_protected": {
+      "roles": "<who/> a protégé les tags <ref>{{name}}</ref><in> dans <about/></in> : création à partir du rôle {{role}}",
+      "nobody": "<who/> a protégé les tags <ref>{{name}}</ref><in> dans <about/></in> : personne ne peut les créer"
+    },
+    "tag_unprotected": "<who/> a supprimé la règle des tags <ref>{{name}}</ref><in> dans <about/></in>",
+    "environment_protected": {
+      "roles": "<who/> a protégé l’environnement {{name}}<in> dans <about/></in> : déploiement à partir du rôle {{role}}",
+      "nobody": "<who/> a protégé l’environnement {{name}}<in> dans <about/></in> : personne ne peut déployer"
+    },
+    "environment_unprotected": "<who/> a supprimé la règle de l’environnement {{name}}<in> dans <about/></in>",
+    "approval_rule_set_one": "<who/> a défini la règle d’approbation « {{name}} »<in> dans <about/></in> : {{count, number}} approbation",
+    "approval_rule_set_many": "<who/> a défini la règle d’approbation « {{name}} »<in> dans <about/></in> : {{count, number}} d’approbations",
+    "approval_rule_set_other": "<who/> a défini la règle d’approbation « {{name}} »<in> dans <about/></in> : {{count, number}} approbations",
+    "approval_rule_removed": "<who/> a supprimé la règle d’approbation « {{name}} »<in> dans <about/></in>",
+    "push_rules_changed": "<who/> a modifié les règles de push<in> de <about/></in>",
+    "webhook_added": "<who/> a ajouté un webhook vers {{url}}<in> dans <about/></in>",
+    "branch_created": "<who/> a créé la branche <ref>{{branch}}</ref><in> dans <about/></in>",
+    "branch_deleted": "<who/> a supprimé la branche <ref>{{branch}}</ref><in> dans <about/></in>",
+    "tag_created": "<who/> a créé le tag <ref>{{tag}}</ref><in> dans <about/></in>",
+    "tag_deleted": "<who/> a supprimé le tag <ref>{{tag}}</ref><in> dans <about/></in>",
+    "web_commit": {
+      "plain": "<who/> a commité sur <ref>{{branch}}</ref><in> dans <about/></in> depuis le navigateur",
+      "files_one": "<who/> a commité {{count, number}} fichier sur <ref>{{branch}}</ref><in> dans <about/></in> depuis le navigateur",
+      "files_many": "<who/> a commité {{count, number}} de fichiers sur <ref>{{branch}}</ref><in> dans <about/></in> depuis le navigateur",
+      "files_other": "<who/> a commité {{count, number}} fichiers sur <ref>{{branch}}</ref><in> dans <about/></in> depuis le navigateur"
+    },
+    "suggestion_applied": "<who/> a appliqué une suggestion de <mr/><in> dans <about/></in>",
+    "lfs_lock_removed": "<who/> a retiré le verrou de <user/> sur <code>{{path}}</code><in> dans <about/></in>",
+    "merge_request_opened": "<who/> a ouvert <mr/><in> dans <about/></in>",
+    "merge_request_merged": "<who/> a fusionné <mr/><in> dans <about/></in>",
+    "merge_train_added": "<who/> a mis <mr/> dans le train de fusion<in> dans <about/></in>",
+    "milestone_created": "<who/> a créé le jalon « {{title}} »<in> dans <about/></in>",
+    "milestone_deleted": "<who/> a supprimé le jalon « {{title}} »<in> dans <about/></in>",
+    "release_created": "<who/> a publié la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "release_deleted": "<who/> a supprimé la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "push_rejected": "<who/> a tenté un push, refusé<in> dans <about/></in> : {{reason}}",
+    "repository_read": {
+      "archive": "<who/> a téléchargé une archive de <about/>",
+      "git": "<who/> a cloné ou récupéré <about/> en {{protocol}}"
+    },
+    "environment_stopped": "<who/> a arrêté l’environnement {{environment}}<in> dans <about/></in>",
+    "registry_tag_deleted": "<who/> a supprimé l’image {{repository}}:{{tag}}<in> dans <about/></in>",
+    "registry_repository_deleted": "<who/> a supprimé les images de {{repository}}<in> dans <about/></in>",
+    "registry_cleanup_policy_changed": "<who/> a modifié le nettoyage du registre<in> de <about/></in>",
+    "renovate_enabled": "<who/> a activé Renovate<in> dans <about/></in>",
+    "renovate_disabled": "<who/> a désactivé Renovate<in> dans <about/></in>",
+    "renovate_group_default": {
+      "on": "<who/> a activé Renovate pour les projets de <about/>",
+      "off": "<who/> a désactivé Renovate pour les projets de <about/>"
+    },
+    "renovate_run": "<who/> a lancé Renovate<in> dans <about/></in>",
+    "security_scanning_enabled": "<who/> a activé l’analyse de sécurité<in> dans <about/></in>",
+    "security_scanning_disabled": "<who/> a désactivé l’analyse de sécurité<in> dans <about/></in>",
+    "security_scanning_group_default": {
+      "on": "<who/> a activé l’analyse de sécurité pour les projets de <about/>",
+      "off": "<who/> a désactivé l’analyse de sécurité pour les projets de <about/>"
+    },
+    "sbom_on_tags_enabled": "<who/> a activé les SBOM des nouveaux tags<in> dans <about/></in>",
+    "sbom_on_tags_disabled": "<who/> a désactivé les SBOM des nouveaux tags<in> dans <about/></in>",
+    "security_finding_dismissed": "<who/> a ignoré une alerte de sécurité<in> dans <about/></in><why> : {{reason}}</why>",
+    "security_finding_reopened": "<who/> a rouvert une alerte de sécurité<in> dans <about/></in>",
+    "bot_enabled": "<who/> a activé le bot Forgust<in> dans <about/></in>",
+    "bot_disabled": "<who/> a désactivé le bot Forgust<in> dans <about/></in>",
+    "bot_group_default": {
+      "on": "<who/> a activé le bot Forgust pour les projets de <about/>",
+      "off": "<who/> a désactivé le bot Forgust pour les projets de <about/>"
+    },
+    "bot_command": {
+      "ran": "<who/> a exécuté <code>/{{command}}</code><in> dans <about/></in>",
+      "ran_mr": "<who/> a exécuté <code>/{{command}}</code> sur <mr/><in> dans <about/></in>",
+      "ran_issue": "<who/> a exécuté <code>/{{command}}</code> sur #{{issue}}<in> dans <about/></in>",
+      "refused": "<who/> a refusé <code>/{{command}}</code><in> dans <about/></in><why> : {{reason}}</why>",
+      "refused_mr": "<who/> a refusé <code>/{{command}}</code> sur <mr/><in> dans <about/></in><why> : {{reason}}</why>",
+      "refused_issue": "<who/> a refusé <code>/{{command}}</code> sur #{{issue}}<in> dans <about/></in><why> : {{reason}}</why>"
+    },
+    "bot_labels": "<who/> a mis des labels à <mr/><in> dans <about/></in>",
+    "bot_reviewers": "<who/> a demandé à {{people}} de relire <mr/><in> dans <about/></in>",
+    "ai_review_enabled": "<who/> a activé la relecture par IA<in> dans <about/></in>",
+    "ai_review_disabled": "<who/> a désactivé la relecture par IA<in> dans <about/></in>",
+    "ai_review_requested": "<who/> a interrogé l’IA sur <mr/><in> dans <about/></in>",
+    "ai_description_applied": "<who/> a repris le titre et la description de l’IA pour <mr/><in> dans <about/></in>",
+    "smart_view_enabled": "<who/> a activé la Smart View<in> dans <about/></in>",
+    "smart_view_disabled": "<who/> a désactivé la Smart View<in> dans <about/></in>",
+    "analytics_metrics_enabled": "<who/> a ajouté les statistiques de <about/> aux métriques Prometheus",
+    "analytics_metrics_disabled": "<who/> a retiré les statistiques de <about/> des métriques Prometheus",
+    "mcp_tool_call": "<who/> a fait une modification via un client MCP (<code>{{tool}}</code>)<in> dans <about/></in>",
+    "token_refused": {
+      "expired": "Un jeton d’accès de <about/> a été refusé : il a expiré",
+      "revoked": "Un jeton d’accès de <about/> a été refusé : il a été révoqué"
+    },
+    "token_scope_refused": "Un jeton de <about/> a été refusé : ses portées n’autorisent pas {{method}} <code>{{path}}</code>",
+    "admin_access_refused": {
+      "token_scope": "API d’administration refusée à <about/> : le jeton n’a pas la portée admin_mode",
+      "not_admin": "API d’administration refusée à <about/> : droits d’administration absents"
+    }
+  }
+}

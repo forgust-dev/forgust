@@ -5,14 +5,9 @@ import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { serverNow } from "../../../api/client";
 
-// one not in the catalogs reads as-is
-const inWords = (lng?: string) => (status: string, allowFailure?: boolean) =>
-  i18next.t(`status.${(status === "failed" && allowFailure ? "failed_allowed" : status) as "success"}`, { lng, defaultValue: status });
-
-/** A status in the language chosen: by itself (an icon's, a badge's), and on the pages translated. */
-export const statusWord = inWords();
-/** In English, for the sentences of the pages not translated yet; goes with the last of them. */
-export const statusLabel = inWords("en");
+/** A status in the language chosen; one not in the catalogs reads as-is. */
+export const statusWord = (status: string, allowFailure?: boolean) =>
+  i18next.t(`status.${(status === "failed" && allowFailure ? "failed_allowed" : status) as "success"}`, { defaultValue: status });
 
 /** What started a pipeline; one not in the catalogs reads as-is. */
 export const sourceWord = (source: string) => i18next.t(`source.${source as "push"}`, { defaultValue: source });
@@ -104,7 +99,8 @@ export function duration(secs?: number | null): string {
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h ${m % 60}m`;
   // past a day, in days: "14d 2h", not "338h 25m"
-  return `${Math.floor(h / 24)}d ${h % 24}h`;
+  const days = new Intl.NumberFormat(i18next.language, { style: "unit", unit: "day", unitDisplay: "narrow", useGrouping: false });
+  return `${days.format(Math.floor(h / 24))} ${h % 24}h`;
 }
 
 /** Finished jobs that can run again. */

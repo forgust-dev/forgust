@@ -1,7 +1,12 @@
+import i18next, { type TFunction } from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import type { S } from "../../../api/client";
 import type { LogLine, Parsed } from "./log";
-import { phaseLabel } from "./phases";
+import { PHASE, phaseLabel } from "./phases";
 import { Lasted, duration, isActive, useNow } from "./Status";
+
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "ci");
 
 /** Where a job's time goes: it waits for a runner, gets ready, runs its steps, keeps what they made. */
 type Group = "wait" | "setup" | "step" | "after";
@@ -22,7 +27,7 @@ export type Part = {
 };
 
 /** Seconds as a person says them: one decimal under ten, whole after, and while they count up. */
-const took = (s: number, counting = false) => (s < 9.95 && !counting ? `${s.toFixed(1).replace(/\.0$/, "")}s` : duration(s));
+const took = (s: number, counting = false) => (s < 9.95 && !counting ? `${Number(s.toFixed(1)).toLocaleString(i18next.language)}s` : duration(s));
 
 /** How long a part took, counting up while it goes on. */
 export const Took = ({ part }: { part: Part }) => <>{part.since ? <Lasted of={{ status: "running", started_at: part.since }} /> : took(part.secs)}</>;
@@ -89,15 +94,15 @@ export function partsOf(j: S["JobDetail"], steps: Steps): Part[] {
     const last = parts.filter((p) => p.kind !== "cleanup").pop();
     if (last) last.failed = true;
   }
-  if (j.queued_duration != null) parts.unshift({ key: "wait", group: "wait", kind: "wait", label: "Waiting for a runner", command: false, secs: j.queued_duration, failed: false });
+  if (j.queued_duration != null) parts.unshift({ key: "wait", group: "wait", kind: "wait", label: say("strip.waiting"), command: false, secs: j.queued_duration, failed: false });
   return parts;
 }
 
-const AFTER: Record<string, string> = { cache_save: "cache", artifacts_upload: "artifacts", cleanup: "clean up" };
+const AFTER: Record<string, "strip.cache" | "strip.artifacts" | "strip.cleanup"> = { cache_save: "strip.cache", artifacts_upload: "strip.artifacts", cleanup: "strip.cleanup" };
 /** What a group is called: the wait, the set up, the steps, then what the job kept. */
-function word(group: Group, ps: Part[]) {
-  if (group !== "after") return { wait: "Waited", setup: "Set up", step: "Steps" }[group];
-  const all = [...new Set(ps.map((p) => AFTER[p.kind] ?? p.label.toLowerCase()))].join(" and ");
+function word(t: TFunction<"ci">, group: Group, ps: Part[]) {
+  if (group !== "after") return group === "step" ? PHASE.step : t(`strip.${group}`);
+  const all = [...new Set(ps.map((p) => (AFTER[p.kind] ? t(AFTER[p.kind]) : p.label.toLowerCase())))].reduce((a, b) => t("both", { a, b }));
   return all[0].toUpperCase() + all.slice(1);
 }
 
@@ -106,6 +111,7 @@ function word(group: Group, ps: Part[]) {
  * then what it adds up to, in words. A step leads to its place in the log (`onStep`).
  */
 export function TimeStrip({ parts: all, allowed, onStep }: { parts: Part[]; allowed?: boolean; onStep: (section: string) => void }) {
+  const { t } = useTranslation("ci");
   const now = useNow(all.some((p) => p.since));
   const parts = all.map((p) => (p.since ? { ...p, secs: Math.max(0, now - Date.parse(p.since) / 1000) } : p));
   const most = (ps: Part[]) => ps.reduce((a, p) => (p.secs > a.secs ? p : a));
@@ -115,13 +121,13 @@ export function TimeStrip({ parts: all, allowed, onStep }: { parts: Part[]; allo
   const groups = (["wait", "setup", "step", "after"] as const)
     .map((group) => {
       const ps = parts.filter((p) => p.group === group);
-      return { group, ps, secs: ps.reduce((t, p) => t + p.secs, 0) };
+      return { group, ps, secs: ps.reduce((n, p) => n + p.secs, 0) };
     })
     // nothing to say of a tenth of a second, unless that is where it is, or went wrong
     .filter(({ ps, secs }) => secs >= 0.1 || ps.some((p) => p.since || p.failed));
   return (
     <div className="time-strip">
-      <dt className="visually-hidden">Where its time went</dt>
+      <dt className="visually-hidden">{t("strip.label")}</dt>
       <dd>
         <div className={`time-bar${parts.length > 60 ? " many" : ""}`}>
           {parts
@@ -130,7 +136,7 @@ export function TimeStrip({ parts: all, allowed, onStep }: { parts: Part[]; allo
               const long = took(p.secs, !!p.since);
               const what = { className: `time-part ${p.group}${tone(p)}`, style: { flexGrow: Math.max(p.secs, 0.001) }, title: `${p.label} · ${long}` };
               return p.section ? (
-                <button key={p.key} type="button" {...what} aria-label={`${p.label}, ${long}: to its log`} onClick={() => onStep(p.section!)} />
+                <button key={p.key} type="button" {...what} aria-label={t("strip.to_log", { name: p.label, time: long })} onClick={() => onStep(p.section!)} />
               ) : (
                 <span key={p.key} {...what} />
               );
@@ -141,7 +147,7 @@ export function TimeStrip({ parts: all, allowed, onStep }: { parts: Part[]; allo
             <li key={group}>
               <i className={`time-key ${group}`} aria-hidden />
               <span>
-                {word(group, ps)} <b>{took(secs, ps.some((p) => p.since))}</b>
+                {word(t, group, ps)} <b>{took(secs, ps.some((p) => p.since))}</b>
                 <Named group={group} ps={ps} most={most(ps)} half={secs / 2} tone={tone} />
               </span>
             </li>
@@ -154,20 +160,22 @@ export function TimeStrip({ parts: all, allowed, onStep }: { parts: Part[]; allo
 
 /** The part of a group to name: where the job failed, where it is, else what took most of it. */
 function Named({ group, ps, most, half, tone }: { group: Group; ps: Part[]; most: Part; half: number; tone: (p: Part) => string }) {
+  const { t } = useTranslation("ci");
   const wrong = ps.filter((p) => p.failed);
   const going = ps.find((p) => p.since);
   const named = wrong.length ? wrong : going ? [going] : ps.length > 1 && (group === "step" || most.secs > half) ? [most] : [];
   // a group of one part is named already, unless it is a step or went wrong
   if (!named.length || (ps.length === 1 && group !== "step" && !wrong.length)) return null;
+  const names = named.map((p, i) => (
+    <span key={p.key}>
+      {i > 0 && i < named.length - 1 && ", "}
+      <span className={`time-name${p.command ? " mono" : ""}${p.failed ? tone(p) : ""}`}>{group === "step" ? p.label : p.label.toLowerCase()}</span>
+    </span>
+  ));
+  const list = names.length > 1 ? <Trans t={t} i18nKey="strip.names" components={{ list: <>{names.slice(0, -1)}</>, last: names[names.length - 1] }} /> : names;
   return (
     <span className="muted">
-      , {wrong.length ? "failed in " : going ? "now " : group === "step" ? "the longest " : ""}
-      {named.map((p, i) => (
-        <span key={p.key}>
-          {i > 0 && (i === named.length - 1 ? " and " : ", ")}
-          <span className={`time-name${p.command ? " mono" : ""}${p.failed ? tone(p) : ""}`}>{group === "step" ? p.label : p.label.toLowerCase()}</span>
-        </span>
-      ))}
+      <Trans t={t} i18nKey={wrong.length ? "strip.failed_in" : going ? "strip.now" : group === "step" ? "strip.longest" : "strip.most"} components={{ names: <>{list}</> }} />
       {named.length === 1 && ps.length > 1 && ` ${took(named[0].secs, !!named[0].since)}`}
     </span>
   );

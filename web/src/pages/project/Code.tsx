@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { ancestors, api, bytes, parentOf, qs, refLink, refName, shortAgo, timeAgo, type S, filesLink } from "../../api/client";
+import { ancestors, api, parentOf, qs, refLink, refName, type S, filesLink } from "../../api/client";
+import { ago, moment, size } from "../../words";
 import { Avatar, Badge, COPY_FAILED_MS, CopyField, CopyIcon, GitPerson, Q, useCopy, type Copied } from "../../components/ui";
 import { FilePreview } from "../../components/FilePreview";
 import { Menu as BMenu } from "@base-ui/react/menu";
@@ -24,6 +27,23 @@ import { blockTitle, blockTo, whoKnows } from "./blocks";
 import { FolderCard, type About } from "./folderBlock";
 import { commitPending, useFilesTree, useLastCommits, useTreeRows, type TreeRow } from "./filesTree";
 
+/** A commit's moment (in seconds), as `ago` and `moment` read one. */
+export const iso = (secs: number) => new Date(secs * 1000).toISOString();
+
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "code");
+
+/** How long ago (a moment in seconds), in a few letters: "3 min", "2 d". */
+function shortly(secs: number) {
+  const s = Math.max(0, Date.now() / 1000 - secs);
+  if (s < 60) return say("age.now");
+  if (s < 3600) return say("age.minutes", { n: Math.floor(s / 60) });
+  if (s < 86400) return say("age.hours", { n: Math.floor(s / 3600) });
+  if (s < 86400 * 30) return say("age.days", { n: Math.floor(s / 86400) });
+  if (s < 86400 * 365) return say("age.months", { n: Math.floor(s / (86400 * 30)) });
+  return say("age.years", { count: Math.floor(s / (86400 * 365)) });
+}
+
 /** Resolve `<ref>/<path>` (refs may contain slashes) once per URL. `keep`: the last answer stays
  *  while the next one comes (a folder's page, which keeps its tree from one folder to the next). */
 export function useResolved(ctx: Ctx, refAndPath: string, keep = false) {
@@ -42,21 +62,22 @@ export function useResolved(ctx: Ctx, refAndPath: string, keep = false) {
 }
 
 export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: string; path: string; kind: "tree" | "blob" | "blame" | "commits" }) {
+  const { t } = useTranslation("code");
   const nav = useNavigate();
   const branches = useBranches(ctx);
   const tags = useTags(ctx);
   const options = [
-    ...(branches.data ?? []).map((b) => ({ value: b.name, label: b.name, group: "Branches" })),
-    ...(tags.data ?? []).filter((t) => !(branches.data ?? []).some((b) => b.name === t.name)).map((t) => ({ value: t.name, label: t.name, group: "Tags" })),
+    ...(branches.data ?? []).map((b) => ({ value: b.name, label: b.name, group: t("branches.title") })),
+    ...(tags.data ?? []).filter((x) => !(branches.data ?? []).some((b) => b.name === x.name)).map((x) => ({ value: x.name, label: x.name, group: t("tags.title") })),
   ];
-  if (!options.some((o) => o.value === current)) options.unshift({ value: current, label: refName(current), group: "Commit" });
+  if (!options.some((o) => o.value === current)) options.unshift({ value: current, label: refName(current), group: t("ref.commit") });
   return (
     <Select
       className="ref-picker"
       title={current}
       style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}
       value={current}
-      label="Branch or tag"
+      label={t("ref.label")}
       onChange={(v) => nav(kind === "tree" ? filesLink(ctx.web, v, path) : `${ctx.web}/-/${kind}/${v}${path ? `/${path}` : ""}`)}
       options={options}
     />
@@ -74,9 +95,10 @@ export const useTags = (ctx: Ctx, enabled = true) => useQuery({ queryKey: ["tags
  * the browser, on this ref. The editors on your computer are Clone's: they clone the project.
  */
 export function EditLink({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+  const { t } = useTranslation(["code", "common"]);
   return (
-    <Link className="btn" to={refLink(ctx.web, "ide", gitRef)} title={`Edit in the web IDE, on ${refName(gitRef)}`} aria-label="Edit">
-      <Pencil size={14} /> <span className="repo-wide-only">Edit</span>
+    <Link className="btn" to={refLink(ctx.web, "ide", gitRef)} title={t("edit_on", { ref: refName(gitRef) })} aria-label={t("common:actions.edit")}>
+      <Pencil size={14} /> <span className="repo-wide-only">{t("common:actions.edit")}</span>
     </Link>
   );
 }
@@ -88,34 +110,35 @@ const useCloneProtocol = () => usePref<"https" | "ssh">("clone.protocol", "https
 /** Clone: the address (HTTPS or SSH), the editors on your computer that clone it, and the
  *  archives, in one menu. */
 export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; small?: boolean }) {
+  const { t } = useTranslation("code");
   const [proto, setProto] = useCloneProtocol();
   const url = proto === "https" ? ctx.p.http_url : ctx.p.ssh_url;
   return (
     <Popover
-      label="Clone"
+      label={t("clone.title")}
       trigger={
         <button className={`btn primary${small ? " small" : ""}`}>
-          <Code2 size={14} /> Clone <ChevronDown size={14} />
+          <Code2 size={14} /> {t("clone.title")} <ChevronDown size={14} />
         </button>
       }
     >
       <div className="clone-menu">
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <strong>Clone</strong>
+          <strong>{t("clone.title")}</strong>
           <Segmented
-            label="Protocol"
+            label={t("clone.protocol")}
             value={proto}
             onChange={setProto}
             options={[
-              { value: "https", label: "HTTPS" },
-              { value: "ssh", label: "SSH" },
+              { value: "https", label: "HTTPS" }, // not words: its name
+              { value: "ssh", label: "SSH" }, // not words: its name
             ]}
           />
         </div>
         <CopyField value={url} />
         {/* the editors on your computer: each clones the address above */}
         <div className="clone-editors">
-          <span className="muted small">Open in an editor on your computer</span>
+          <span className="muted small">{t("clone.editors")}</span>
           <div className="clone-editor-grid">
             {EDITORS.map((e) => (
               <a key={e.name} className="btn small" href={e.link(url)}>
@@ -128,11 +151,13 @@ export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; sm
           </div>
         </div>
         <div className="clone-row">
-          <span className="muted small">Download {refName(gitRef)}</span>
+          <span className="muted small">{t("clone.download", { ref: refName(gitRef) })}</span>
           <a className="btn small" href={`/api/v1${ctx.base}/archive${qs({ ref: gitRef, format: "zip" })}`}>
+            {/* // not words: a format's name */}
             <Download size={13} /> zip
           </a>
           <a className="btn small" href={`/api/v1${ctx.base}/archive${qs({ ref: gitRef, format: "tar.gz" })}`}>
+            {/* // not words: a format's name */}
             <Download size={13} /> tar.gz
           </a>
         </div>
@@ -143,6 +168,7 @@ export function CloneMenu({ ctx, gitRef, small }: { ctx: Ctx; gitRef: string; sm
 
 /** The Smart View's block a file or folder is in, and who to ask about it: to its details. */
 function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
+  const { t } = useTranslation("code");
   const q = useQuery({
     // by the default branch's map, whatever the ref browsed
     queryKey: ["path-block", ctx.p.id, path],
@@ -151,12 +177,14 @@ function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
   });
   const b = q.data?.block;
   if (!b) return null;
-  const who = whoKnows(b, 2);
+  const [who, other] = whoKnows(b, 2);
+  const block = b.description ? t("block.in_described", { name: blockTitle(b), description: b.description }) : t("block.in", { name: blockTitle(b) });
+  const ask = who && (other ? t("block.ask_two", { who, other }) : t("block.ask", { who }));
   return (
     <Link
       className="block-chip"
       to={blockTo(ctx.web, b.id)}
-      title={`In the block ${blockTitle(b)}${b.description ? `: ${b.description}` : ""}${who.length ? `. Ask ${who.join(" or ")}` : ""}`}
+      title={ask ? `${block}. ${ask}` : block}
     >
       <ChipName b={b} />
       <BlockFaces b={b} max={2} links={false} />
@@ -165,6 +193,7 @@ function BlockChip({ ctx, path }: { ctx: Ctx; path: string }) {
 }
 
 export function PathCrumbs({ ctx, gitRef, path }: { ctx: Ctx; gitRef: string; path: string }) {
+  const { t } = useTranslation("code");
   const parts = path ? path.split("/") : [];
   // on a phone, the last two names on one line, after "…": the folder above them
   const far = Math.max(0, parts.length - 2);
@@ -172,7 +201,7 @@ export function PathCrumbs({ ctx, gitRef, path }: { ctx: Ctx; gitRef: string; pa
   return (
     <div className="crumbs" style={{ margin: 0 }}>
       {far > 0 && (
-        <Link className="crumb-more" to={filesLink(ctx.web, gitRef, above)} title={above} aria-label={`Up to ${above}`}>
+        <Link className="crumb-more" to={filesLink(ctx.web, gitRef, above)} title={above} aria-label={t("up_to", { path: above })}>
           …
         </Link>
       )}
@@ -201,11 +230,12 @@ function TreeLink({ ctx, e, gitRef, selected }: { ctx: Ctx; e: S["TreeEntry"]; g
 }
 
 /** When something last changed: in words, and in a few letters on a phone (styles.css). */
-function Age({ t, className = "tree-time" }: { t: number; className?: string }) {
+function Age({ at, className = "tree-time" }: { at: number; className?: string }) {
+  useTranslation("code"); // again as the language changes
   return (
-    <span className={className} title={new Date(t * 1000).toLocaleString()}>
-      <span className="age-long">{timeAgo(t)}</span>
-      <span className="age-short">{shortAgo(t)}</span>
+    <span className={className} title={moment(iso(at))}>
+      <span className="age-long">{ago(iso(at))}</span>
+      <span className="age-short">{shortly(at)}</span>
     </span>
   );
 }
@@ -228,13 +258,14 @@ function EntryCommit({ ctx, c, loading }: { ctx: Ctx; c?: S["CommitInfo"] | null
       <span className="tree-who">
         <Avatar name={c.author.name} username={c.author.username} title={c.author.name} />
       </span>
-      <Age t={c.committer.time} />
+      <Age at={c.committer.time} />
     </>
   );
 }
 
 /** The branch's last commit, at the head of its tree: who, what, its signature, its sha, when. */
 function LastCommitBar({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
+  useTranslation(); // `ago`, again as the language changes
   const signature = useSignatures(ctx, [c.id])[c.id];
   return (
     <div className="item last-commit">
@@ -251,7 +282,7 @@ function LastCommitBar({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
       <Link to={`${ctx.web}/-/commit/${c.id}`} className="sha">
         {c.id.slice(0, 8)}
       </Link>
-      <span className="faint small nowrap hide-narrow">{timeAgo(c.committer.time)}</span>
+      <span className="faint small nowrap hide-narrow">{ago(iso(c.committer.time))}</span>
     </div>
   );
 }
@@ -262,17 +293,18 @@ function LastCommitBar({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
  * as `t` does, which offers both; the top bar's search goes everywhere.
  */
 export function FilesSearch({ ctx, icon }: { ctx: Ctx; icon?: boolean }) {
+  const { t } = useTranslation("code");
   return (
     <button
       type="button"
       className={`files-search${icon ? " icon" : ""}`}
       onClick={() => openPalette("files")}
-      title="Find a file, or search the code (t)"
-      aria-label={`Search ${ctx.p.name}'s files and code`}
+      title={t("search.hint")}
+      aria-label={t("search.label", { name: ctx.p.name })}
       aria-keyshortcuts="t"
     >
       <Search size={14} aria-hidden />
-      <span className="files-search-label ellipsis">Search {ctx.p.name}</span>
+      <span className="files-search-label ellipsis">{t("search.text", { name: ctx.p.name })}</span>
       <kbd aria-hidden>t</kbd>
     </button>
   );
@@ -294,6 +326,7 @@ function covered(bar: HTMLElement | null) {
  * branch and the search. Never a path above a file: the tree says where it is.
  */
 function FilesBar({ ctx, res, kind }: { ctx: Ctx; res: S["RefResolved"]; kind: "tree" | "blob" | "blame" }) {
+  const { t } = useTranslation("code");
   const { panel } = useFilesTree();
   const folder = kind === "tree";
   return (
@@ -303,8 +336,8 @@ function FilesBar({ ctx, res, kind }: { ctx: Ctx; res: S["RefResolved"]; kind: "
         <span className="files-band-folder">
           <FolderOpen size={15} aria-hidden />
           <strong className="ellipsis">{res.path.split("/").pop()}</strong>
-          <Link className="history-link" to={refLink(ctx.web, "commits", res.ref, res.path)} title={`The commits that changed ${res.path}`}>
-            <History size={14} /> History
+          <Link className="history-link" to={refLink(ctx.web, "commits", res.ref, res.path)} title={t("history_of", { path: res.path })}>
+            <History size={14} /> {t("history")}
           </Link>
         </span>
       )}
@@ -322,6 +355,7 @@ function FilesBar({ ctx, res, kind }: { ctx: Ctx; res: S["RefResolved"]; kind: "
  * until a file is picked; the bar above has the folder's History, Edit and Clone.
  */
 export function FolderAside({ ctx, res, about }: { ctx: Ctx; res: S["RefResolved"]; about?: About }) {
+  const { t } = useTranslation("code");
   const { panel, unfold } = useFilesTree();
   const block = res.path ? about?.block : undefined;
   return (
@@ -334,15 +368,11 @@ export function FolderAside({ ctx, res, about }: { ctx: Ctx; res: S["RefResolved
           <FolderOpen size={22} aria-hidden />
           {panel ? (
             <p>
-              Pick a file in the tree to read it, or find one with <kbd>t</kbd>.
+              <Trans t={t} i18nKey="pick" components={{ kbd: <kbd /> }} />
             </p>
           ) : (
             <p>
-              The files are folded away:{" "}
-              <button type="button" className="link-btn" onClick={unfold}>
-                show them
-              </button>
-              , or find one with <kbd>t</kbd>.
+              <Trans t={t} i18nKey="folded" components={{ show: <button type="button" className="link-btn" onClick={unfold} />, kbd: <kbd /> }} />
             </p>
           )}
         </div>
@@ -359,6 +389,7 @@ export function FolderAside({ ctx, res, about }: { ctx: Ctx; res: S["RefResolved
  * address's own, not the last one kept while it comes.
  */
 export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolved"]; settled: boolean }) {
+  const { t } = useTranslation("code");
   const { open, toggle } = useFilesTree();
   const { rows, root, dirs } = useTreeRows(ctx.p.id, res.commit, open);
   const last = useLastCommits(ctx.base, ctx.p.id, res.commit, dirs);
@@ -387,8 +418,8 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
   const selKind = at(sel)?.e.kind;
   useEffect(() => {
     if (!selPath || !selKind || selKind === "submodule") return;
-    const t = setTimeout(() => prefetch(qc, { kind: selKind === "tree" ? "tree" : "blob", pid: ctx.p.id, refAndPath: `${res.ref}/${selPath}` }), 120);
-    return () => clearTimeout(t);
+    const wait = setTimeout(() => prefetch(qc, { kind: selKind === "tree" ? "tree" : "blob", pid: ctx.p.id, refAndPath: `${res.ref}/${selPath}` }), 120);
+    return () => clearTimeout(wait);
   }, [selPath, selKind, qc, ctx.p.id, res.ref]);
 
   /** Brings row `i` into view when it is not: the least scroll, or with `top`, at the top under
@@ -481,7 +512,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
         <div key={`note:${r.dir}`} className="tree-row tree-note" style={{ ...style, "--depth": r.depth } as CSSProperties}>
           {r.depth > 0 && <span className="tree-indent" aria-hidden />}
           <span className="tree-chev" aria-hidden />
-          {r.note === "error" ? <span className="faint">This folder could not be read.</span> : <span className="skeleton" style={{ width: 160 }} />}
+          {r.note === "error" ? <span className="faint">{t("folder_failed")}</span> : <span className="skeleton" style={{ width: 160 }} />}
         </div>
       );
     const { e, depth } = r;
@@ -504,7 +535,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
             className="tree-chev"
             tabIndex={-1}
             aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} ${e.name}`}
+            aria-label={t(expanded ? "collapse" : "expand", { name: e.name })}
             // a toggle, not a pick: the row is not selected by it
             onMouseDown={(ev) => ev.stopPropagation()}
             onClick={() => toggle(e.path)}
@@ -530,7 +561,7 @@ export function FolderView({ ctx, res, settled }: { ctx: Ctx; res: S["RefResolve
             <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />
             {/* a folder's History, once; the root's is Commits, in the menu */}
             <Link className="history-link" to={refLink(ctx.web, "commits", res.ref, res.path)}>
-              <History size={14} /> History
+              <History size={14} /> {t("history")}
             </Link>
             <BlockChip ctx={ctx} path={res.path} />
           </div>
@@ -576,6 +607,7 @@ export const useReadme = (ctx: Ctx, res: S["RefResolved"] | undefined) =>
 
 /** A README as a card: under a folder's files, and on the project's Overview. */
 export function ReadmeCard({ ctx, gitRef, readme }: { ctx: Ctx; gitRef: string; readme: S["ReadmeResponse"] }) {
+  const { t } = useTranslation("code");
   return (
     <div className="card readme" id="readme">
       <div className="card-head">
@@ -584,7 +616,7 @@ export function ReadmeCard({ ctx, gitRef, readme }: { ctx: Ctx; gitRef: string; 
         <div className="spacer" />
         <Outline html={readme.html} />
         {ctx.p.can_write_repository && (
-          <Link className="icon-btn small-icon" to={refLink(ctx.web, "ide", gitRef, readme.path)} title="Edit in the web IDE" aria-label="Edit in the web IDE">
+          <Link className="icon-btn small-icon" to={refLink(ctx.web, "ide", gitRef, readme.path)} title={t("edit_in_ide")} aria-label={t("edit_in_ide")}>
             <Pencil size={16} />
           </Link>
         )}
@@ -726,6 +758,7 @@ export function Blob({ ctx, refAndPath, blame = false }: { ctx: Ctx; refAndPath:
 /** A file's last commit, in its card under its head: who, what, its signature, its sha and when
  *  (on a phone who and when, then what). Its History is the head's. */
 function FileCommit({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
+  useTranslation(); // `ago`, again as the language changes
   const signature = useSignatures(ctx, [c.id])[c.id];
   return (
     <div className="blob-commit">
@@ -740,8 +773,8 @@ function FileCommit({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
       <Link to={`${ctx.web}/-/commit/${c.id}`} className="sha blob-commit-far">
         {c.id.slice(0, 8)}
       </Link>
-      <span className="blob-commit-when faint small nowrap" title={new Date(c.committer.time * 1000).toLocaleString()}>
-        {timeAgo(c.committer.time)}
+      <span className="blob-commit-when faint small nowrap" title={moment(iso(c.committer.time))}>
+        {ago(iso(c.committer.time))}
       </span>
     </div>
   );
@@ -750,6 +783,7 @@ function FileCommit({ ctx, c }: { ctx: Ctx; c: S["CommitInfo"] }) {
 /** Who last changed each run of lines, when and why, in a margin beside them (a phone: who and
  *  when). The file's own lines hold the place while it comes, its margin empty. */
 function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]; lines: string[]; wrap: boolean }) {
+  useTranslation("code"); // `shortly`, again as the language changes
   const q = useQuery({
     queryKey: ["blame", ctx.p.id, res.commit, res.path],
     queryFn: () => api.get<S["BlameResponse"]>(`${ctx.base}/blame${qs({ ref: res.commit, path: res.path })}`),
@@ -776,8 +810,8 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
             {h && (
               <>
                 <Avatar name={h.commit.author_name} title={h.commit.author_name} />
-                <span className="blame-when" title={new Date(h.commit.committed_at * 1000).toLocaleString()}>
-                  {shortAgo(h.commit.committed_at)}
+                <span className="blame-when" title={moment(iso(h.commit.committed_at))}>
+                  {shortly(h.commit.committed_at)}
                 </span>
                 <Link to={`${ctx.web}/-/commit/${h.commit.id}`} className="blame-sub ellipsis" title={`${h.commit.subject} · ${h.commit.author_name}`}>
                   {h.commit.subject}
@@ -796,6 +830,7 @@ function BlameLines({ ctx, res, lines, wrap }: { ctx: Ctx; res: S["RefResolved"]
  *  entry, the green check, then the menu closes. `history`: Raw and History are in it too (a
  *  phone's head with three views has no room for their buttons). */
 function BlobMore({ ctx, res, name, text, raw, history, onCopy, onOpen, copied, onCopyLink, linkCopied }: { ctx: Ctx; res: S["RefResolved"]; name: string; text: boolean; raw: string; history?: string; onCopy: () => Promise<boolean>; onOpen: () => void; copied: Copied; onCopyLink: () => Promise<boolean>; linkCopied: Copied }) {
+  const { t } = useTranslation("code");
   const [open, setOpen] = useState(false);
   // a refused copy's cross stays longer
   const thenClose = (p: Promise<boolean>) => p.then((ok) => window.setTimeout(() => setOpen(false), ok ? 900 : COPY_FAILED_MS));
@@ -809,7 +844,7 @@ function BlobMore({ ctx, res, name, text, raw, history, onCopy, onOpen, copied, 
       }}
       modal={false}
     >
-      <BMenu.Trigger className="icon-btn blob-more" title="More" aria-label="More on this file">
+      <BMenu.Trigger className="icon-btn blob-more" title={t("file.more")} aria-label={t("file.more_label")}>
         <MoreHorizontal size={16} />
       </BMenu.Trigger>
       <BMenu.Portal>
@@ -818,35 +853,35 @@ function BlobMore({ ctx, res, name, text, raw, history, onCopy, onOpen, copied, 
             {history && (
               <>
                 <BMenu.LinkItem className="dropdown-item" closeOnClick render={<a href={raw} />}>
-                  <FileText size={14} aria-hidden /> Raw
+                  <FileText size={14} aria-hidden /> {t("file.raw")}
                 </BMenu.LinkItem>
                 <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={history} />}>
-                  <History size={14} aria-hidden /> History
+                  <History size={14} aria-hidden /> {t("history")}
                 </BMenu.LinkItem>
                 <BMenu.Separator className="dropdown-sep" />
               </>
             )}
             {ctx.p.can_write_repository && text && (
               <BMenu.LinkItem className="dropdown-item" closeOnClick render={<Link to={refLink(ctx.web, "ide", res.ref, res.path)} />}>
-                <Pencil size={14} aria-hidden /> Edit in the web IDE
+                <Pencil size={14} aria-hidden /> {t("edit_in_ide")}
               </BMenu.LinkItem>
             )}
             {text && (
               <BMenu.Item className="dropdown-item" closeOnClick={false} onClick={() => thenClose(onCopy())}>
-                <CopyIcon copied={copied} size={14} /> Copy the file's contents
+                <CopyIcon copied={copied} size={14} /> {t("file.copy")}
               </BMenu.Item>
             )}
             <BMenu.Item className="dropdown-item" closeOnClick={false} onClick={() => thenClose(onCopyLink())}>
-              <CopyIcon copied={linkCopied} size={14} icon={Link2} /> Copy a permanent link
+              <CopyIcon copied={linkCopied} size={14} icon={Link2} /> {t("file.copy_link")}
             </BMenu.Item>
             <BMenu.LinkItem className="dropdown-item" closeOnClick render={<a href={raw} download={name} />}>
-              <Download size={14} aria-hidden /> Download
+              <Download size={14} aria-hidden /> {t("file.download")}
             </BMenu.LinkItem>
             {ctx.p.can_write_repository && (
               <>
                 <BMenu.Separator className="dropdown-sep" />
                 <BMenu.LinkItem className="dropdown-item danger" closeOnClick render={<Link to={refLink(ctx.web, "delete", res.ref, res.path)} />}>
-                  <Trash2 size={14} aria-hidden /> Delete this file
+                  <Trash2 size={14} aria-hidden /> {t("file.delete")}
                 </BMenu.LinkItem>
               </>
             )}
@@ -860,6 +895,7 @@ function BlobMore({ ctx, res, name, text, raw, history, onCopy, onOpen, copied, 
 type View = "preview" | "code" | "blame";
 
 function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame: boolean }) {
+  const { t } = useTranslation("code");
   const { panel } = useFilesTree();
   const navigate = useNavigate();
   const loc = useLocation();
@@ -911,9 +947,9 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
           // table's (a text file); a binary model has no Code to show
           const previewable = !!blob.markdown_html || !!blob.preview;
           const views: { value: View; label: string }[] = [
-            ...(previewable ? [{ value: "preview" as const, label: "Preview" }] : []),
-            ...(text || !previewable ? [{ value: "code" as const, label: "Code" }] : []),
-            ...(text ? [{ value: "blame" as const, label: "Blame" }] : []),
+            ...(previewable ? [{ value: "preview" as const, label: t("file.preview") }] : []),
+            ...(text || !previewable ? [{ value: "code" as const, label: t("file.code") }] : []),
+            ...(text ? [{ value: "blame" as const, label: t("file.blame") }] : []),
           ];
           // the view asked for when the file has it, else its first
           const wanted: View = blame ? "blame" : view;
@@ -923,33 +959,32 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
             <div className="card blob">
               {/* how many views it has sets the width its icons need (styles.css: under ⋯ below it) */}
               <div className="blob-head" data-views={views.length}>
-                {views.length > 1 && <Segmented label="View" value={shown} onChange={show} options={views} />}
+                {views.length > 1 && <Segmented label={t("file.view")} value={shown} onChange={show} options={views} />}
                 <span className="blob-meta">
                   {/* what is read, still said once the path above has scrolled away */}
                   <strong className="blob-name ellipsis" title={res.path}>
                     {blob.name}
                   </strong>
                   {/* beside the name: the path above may be hidden (the file tree says where it is) */}
-                  <button className="icon-btn small-icon blob-copy-path" onClick={() => copyPath(res.path)} title="Copy the path" aria-label="Copy the path">
+                  <button className="icon-btn small-icon blob-copy-path" onClick={() => copyPath(res.path)} title={t("file.copy_path")} aria-label={t("file.copy_path")}>
                     <CopyIcon copied={pathCopied} size={13} />
                   </button>
                   <span className="blob-facts">
                     {blob.lines.length > 0 && (
-                      <span>
-                        {blob.lines.length} line{blob.lines.length === 1 ? "" : "s"}
-                      </span>
+                      <span>{t("file.lines", { count: blob.lines.length })}</span>
                     )}
-                    <span>{bytes(blob.lfs ? blob.lfs.size : blob.size)}</span>
+                    <span>{size(blob.lfs ? blob.lfs.size : blob.size)}</span>
                     {blob.language && <span className="hide-narrow">{blob.language}</span>}
                   </span>
                 </span>
+                {/* // not words: a product's name */}
                 {blob.lfs && <Badge>LFS</Badge>}
                 <BlockChip ctx={ctx} path={res.path} />
                 <div className="spacer" />
                 <span className="blob-view-tools">
                   {preview && blob.markdown_html && <Outline html={blob.markdown_html} />}
                   {text && !preview && (
-                    <button className={`icon-btn ${wrap ? "on" : ""}`} onClick={() => setWrap(!wrap)} aria-pressed={wrap} title="Wrap long lines" aria-label="Wrap long lines">
+                    <button className={`icon-btn ${wrap ? "on" : ""}`} onClick={() => setWrap(!wrap)} aria-pressed={wrap} title={t("file.wrap")} aria-label={t("file.wrap")}>
                       <WrapText size={16} />
                     </button>
                   )}
@@ -958,32 +993,32 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                 <span className="blob-break" aria-hidden />
                 <div className="btn-group">
                   <a className="btn small" href={raw}>
-                    Raw
+                    {t("file.raw")}
                   </a>
                   <Link className="btn small" to={refLink(ctx.web, "commits", res.ref, res.path)}>
-                    History
+                    {t("history")}
                   </Link>
                 </div>
                 <span className="blob-tools">
                   {ctx.p.can_write_repository && text && (
-                    <Link className="icon-btn" to={refLink(ctx.web, "ide", res.ref, res.path)} title="Edit in the web IDE" aria-label="Edit in the web IDE">
+                    <Link className="icon-btn" to={refLink(ctx.web, "ide", res.ref, res.path)} title={t("edit_in_ide")} aria-label={t("edit_in_ide")}>
                       <Pencil size={16} />
                     </Link>
                   )}
                   {ctx.p.can_write_repository && (
-                    <Link className="icon-btn" to={refLink(ctx.web, "delete", res.ref, res.path)} title="Delete this file" aria-label="Delete this file">
+                    <Link className="icon-btn" to={refLink(ctx.web, "delete", res.ref, res.path)} title={t("file.delete")} aria-label={t("file.delete")}>
                       <Trash2 size={16} />
                     </Link>
                   )}
                   {text && (
-                    <button className="icon-btn" onClick={copy} onPointerEnter={prefetchRaw} onFocus={prefetchRaw} title="Copy the file's contents" aria-label="Copy the file's contents">
+                    <button className="icon-btn" onClick={copy} onPointerEnter={prefetchRaw} onFocus={prefetchRaw} title={t("file.copy")} aria-label={t("file.copy")}>
                       <CopyIcon copied={copied} size={16} />
                     </button>
                   )}
-                  <button className="icon-btn" onClick={() => copyLink(permalink())} title="Copy a permanent link: this commit, and the lines picked" aria-label="Copy a permanent link">
+                  <button className="icon-btn" onClick={() => copyLink(permalink())} title={t("file.copy_link_hint")} aria-label={t("file.copy_link")}>
                     <CopyIcon copied={linkCopied} size={16} icon={Link2} />
                   </button>
-                  <a className="icon-btn" href={raw} download={blob.name} title="Download" aria-label="Download">
+                  <a className="icon-btn" href={raw} download={blob.name} title={t("file.download")} aria-label={t("file.download")}>
                     <Download size={16} />
                   </a>
                 </span>
@@ -1012,15 +1047,15 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                 </div>
               ) : blob.lfs ? (
                 <div className="empty">
-                  Stored in Git LFS ({bytes(blob.lfs.size)}). {blob.lfs.stored ? <a href={raw}>Download</a> : "The object has not been uploaded."}
+                  {blob.lfs.stored ? <Trans t={t} i18nKey="file.lfs" values={{ size: size(blob.lfs.size) }} components={{ a: <a href={raw} /> }} /> : t("file.lfs_missing", { size: size(blob.lfs.size) })}
                 </div>
               ) : blob.too_large ? (
                 <div className="empty">
-                  This file is too large to display. <a href={raw}>View raw</a>.
+                  <Trans t={t} i18nKey="file.too_large" components={{ a: <a href={raw} /> }} />
                 </div>
               ) : blob.binary ? (
                 <div className="empty">
-                  Binary file. <a href={raw}>Download</a>.
+                  <Trans t={t} i18nKey="file.binary" components={{ a: <a href={raw} /> }} />
                 </div>
               ) : shown === "blame" ? (
                 <BlameLines ctx={ctx} res={res} lines={blob.lines} wrap={wrap} />

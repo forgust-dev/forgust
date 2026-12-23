@@ -30,12 +30,12 @@ import { ToastProvider } from "./shell/toast";
 import { DialogProvider } from "./shell/dialog";
 import { UnsavedGuard } from "./components/settings";
 // code split per route: each page loads only what it needs
-const profile = chunk(() => import("./pages/Profile"));
-const oauth = chunk(() => import("./pages/OAuthAuthorize"));
-const imports = chunk(() => import("./pages/Import"));
-const admin = chunk(() => import("./pages/Admin"));
-const uiKit = chunk(withWords(["milestones"], () => import("./pages/UiKit")));
-const runners = chunk(() => import("./pages/RunnerPage"));
+const profile = chunk(withWords(["account", "project", "settings"], () => import("./pages/Profile")));
+const oauth = chunk(withWords(["account"], () => import("./pages/OAuthAuthorize")));
+const imports = chunk(withWords(["import"], () => import("./pages/Import")));
+const admin = chunk(withWords(["account", "admin", "audit", "ci", "settings"], () => import("./pages/Admin")));
+const uiKit = chunk(withWords(["account", "ci", "code", "mergeRequests", "milestones", "overview", "smartView"], () => import("./pages/UiKit")));
+const runners = chunk(withWords(["ci"], () => import("./pages/RunnerPage")));
 const Profile = profile.page((m) => m.Profile);
 const OAuthAuthorize = oauth.page((m) => m.OAuthAuthorize);
 const ImportPage = imports.page((m) => m.ImportPage);

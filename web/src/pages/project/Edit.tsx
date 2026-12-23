@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { FilePlus2, Map as MapIcon, Pencil, Trash2 } from "lucide-react";
 import { qs, refLink, type S } from "../../api/client";
 import { usePref } from "../../shell/theme";
@@ -17,9 +18,9 @@ const editor = chunk(() => import("../../components/CodeEditor"));
 
 /** The editor's box while it or its file loads: as large as the editor, so the commit's
  *  fields under it do not move down when it comes. */
-const EditorRoom = ({ what }: { what: string }) => (
+const EditorRoom = ({ text }: { text: string }) => (
   <div className="code-editor editor-room" aria-busy="true">
-    <span className="muted small">Loading {what}…</span>
+    <span className="muted small">{text}</span>
   </div>
 );
 const CodeEditor = editor.page((m) => m.CodeEditor);
@@ -28,12 +29,14 @@ type Mode = "edit" | "new" | "delete";
 
 /** Edit, create or delete a file and commit it, here or on a new branch with an MR. */
 export function EditFile({ ctx, refAndPath, mode }: { ctx: Ctx; refAndPath: string; mode: Mode }) {
+  const { t } = useTranslation("code");
   const r = useResolved(ctx, refAndPath);
-  usePageTitle(mode === "new" ? "New file" : r.data && `${mode === "edit" ? "Edit" : "Delete"} ${r.data.path}`);
+  usePageTitle(mode === "new" ? t("edit.new") : r.data && t(mode === "edit" ? "edit.edit" : "edit.delete", { name: r.data.path }));
   return <Q q={r}>{(res) => <Editor ctx={ctx} res={res} mode={mode} />}</Q>;
 }
 
 function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mode }) {
+  const { t } = useTranslation(["code", "common"]);
   const nav = useNavigate();
   const name = res.path.split("/").pop() ?? "";
   // a correction from the Smart View: written into assay.toml as it is loaded (or made)
@@ -41,6 +44,7 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
   const [path, setPath] = useState(mode === "new" ? (assay ? "assay.toml" : res.path ? `${res.path.replace(/\/$/, "")}/` : "") : res.path);
   const [content, setContent] = useState(mode === "new" && assay ? applyAssayEdit("", assay) : "");
   const [loaded, setLoaded] = useState(mode !== "edit");
+  // not words: a commit message
   const [message, setMessage] = useState(assay ? assayMessage(assay) : mode === "edit" ? `Update ${name}` : mode === "delete" ? `Delete ${name}` : "");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -59,8 +63,8 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
     if (mode !== "edit") return;
     fetchers
       .raw(ctx.p.id, base, res.path)
-      .then((t) => {
-        setContent(assay ? applyAssayEdit(t, assay) : t);
+      .then((text) => {
+        setContent(assay ? applyAssayEdit(text, assay) : text);
         setLoaded(true);
       })
       .catch(setError);
@@ -68,7 +72,7 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, ctx.p.id, base, res.path]);
   useEffect(() => {
-    if (mode === "new" && !assay) setMessage(path.split("/").pop() ? `Add ${path.split("/").pop()}` : "");
+    if (mode === "new" && !assay) setMessage(path.split("/").pop() ? `Add ${path.split("/").pop()}` : ""); // not words: a commit message
   }, [path, mode, assay]);
 
   const submit = async (e: FormEvent) => {
@@ -98,7 +102,7 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
     }
   };
 
-  const title = mode === "edit" ? `Edit ${name}` : mode === "new" ? "New file" : `Delete ${name}`;
+  const title = mode === "new" ? t("edit.new") : t(mode === "edit" ? "edit.edit" : "edit.delete", { name });
   const Icon = mode === "edit" ? Pencil : mode === "new" ? FilePlus2 : Trash2;
   return (
     <div className="stack list-page">
@@ -110,7 +114,7 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
         }
         sub={
           <>
-            on <code>{res.ref}</code>
+            <Trans t={t} i18nKey="edit.on" values={{ ref: res.ref }} components={{ code: <code /> }} />
             {mode !== "new" && (
               <>
                 {" "}
@@ -126,34 +130,34 @@ function Editor({ ctx, res, mode }: { ctx: Ctx; res: S["RefResolved"]; mode: Mod
           <div className="banner info" role="note">
             <MapIcon size={16} aria-hidden />
             <span className="grow small">
-              The Smart View&apos;s correction is written in below. Check it, then commit it here or on a new branch with a merge request.
+              {t("edit.correction")}
             </span>
           </div>
         )}
         {mode === "new" && (
-          <Field label="File path" hint="Folders are created as needed">
+          <Field label={t("edit.path")} hint={t("edit.path_hint")}>
             <input autoFocus value={path} onChange={(e) => setPath(e.target.value)} placeholder="docs/guide.md" {...AS_TYPED} />
           </Field>
         )}
         {mode !== "delete" &&
           (loaded ? (
-            <Suspense fallback={<EditorRoom what="the editor" />}>
-              <CodeEditor value={content} onChange={setContent} path={mode === "new" ? path : res.path} label="File content" autoFocus={mode === "edit"} vim={vim} />
+            <Suspense fallback={<EditorRoom text={t("edit.loading_editor")} />}>
+              <CodeEditor value={content} onChange={setContent} path={mode === "new" ? path : res.path} label={t("edit.content")} autoFocus={mode === "edit"} vim={vim} />
             </Suspense>
           ) : (
-            <EditorRoom what="the file" />
+            <EditorRoom text={t("edit.loading_file")} />
           ))}
-        {mode === "delete" && <p>The file is removed in a new commit; its history stays.</p>}
-        <Field label="Commit message">
+        {mode === "delete" && <p>{t("edit.delete_text")}</p>}
+        <Field label={t("edit.message")}>
           <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} />
         </Field>
         <CommitTarget {...targetProps} />
         <div className="row">
           <button className={`btn large ${mode === "delete" ? "danger" : "primary"}`} aria-busy={busy} disabled={busy || !message.trim() || (mode === "new" && !path.trim()) || !ready || !loaded}>
-            {busy ? "Committing…" : mode === "delete" ? "Delete the file" : "Commit changes"}
+            {busy ? t("edit.committing") : mode === "delete" ? t("edit.delete_file") : t("edit.commit")}
           </button>
           <button type="button" className="btn large" onClick={() => nav(-1)}>
-            Cancel
+            {t("common:actions.cancel")}
           </button>
         </div>
       </form>

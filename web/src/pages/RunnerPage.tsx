@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Pause, Play, TriangleAlert } from "lucide-react";
-import { api, bytes, plural, qs, timeAgo, type S } from "../api/client";
+import { api, qs, type S } from "../api/client";
+import { ago, size } from "../words";
 import { Empty, Q, QuotaBar, Section, StorageKinds } from "../components/ui";
 import { DetailHead } from "../components/DetailHead";
 import { useSetNav } from "../shell/nav";
@@ -19,13 +21,14 @@ import {
   slotsOf,
   useRunnerActions,
 } from "./project/ci/Runners";
-import { phaseLabel } from "./project/ci/phases";
+import { phaseLabel, share, whyFailed } from "./project/ci/phases";
 import { holds, nearlyFull, runnerCare } from "./project/ci/runnerCare";
 import { Lasted, StatusBadge, isActive } from "./project/ci/Status";
 
 // One runner (who may manage it): its settings, its machine, what it keeps, the jobs it runs and ran.
 
 export function RunnerPage() {
+  const { t } = useTranslation(["ci", "common"]);
   const { id } = useParams();
   const loc = useLocation();
   const navigate = useNavigate();
@@ -46,8 +49,8 @@ export function RunnerPage() {
     navigate(from ?? "/", { replace: true });
   });
   // where it sits, in the top bar as on every page: under the list it came from
-  useSetNav({ kind: "global", crumbs: [{ label: "Runners", to: from }, { label: `#${id}` }] }, [from, id]);
-  usePageTitle(q.data && (runnerName(q.data) ? `${runnerName(q.data)} · Runner #${q.data.id}` : `Runner #${q.data.id}`));
+  useSetNav({ kind: "global", crumbs: [{ label: t("runners.title"), to: from }, { label: `#${id}` }] }, [from, id, t]);
+  usePageTitle(q.data && (runnerName(q.data) ? t("runner.page_title", { name: runnerName(q.data), id: q.data.id }) : t("runner.title", { id: q.data.id })));
   return (
     <div className="page stack list-page">
       <Q q={q}>
@@ -58,24 +61,24 @@ export function RunnerPage() {
                 <>
                   <RunnerStatus r={r} />
                   <span>#{r.id}</span>
-                  <span className="badge">{r.kind}</span>
+                  <span className="badge">{t(`runner.kind.${r.kind as "project"}`, { defaultValue: r.kind })}</span>
                   <span aria-hidden="true">·</span>
-                  <span>created {timeAgo(r.created_at)}</span>
+                  <span>{t("created", { when: ago(r.created_at) })}</span>
                   {r.contacted_at && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>seen {timeAgo(r.contacted_at)}</span>
+                      <span>{t("seen", { when: ago(r.contacted_at) })}</span>
                     </>
                   )}
                 </>
               }
-              title={runnerName(r) || `Runner #${r.id}`}
+              title={runnerName(r) || t("runner.title", { id: r.id })}
               words={
                 r.can_manage && (
                   <>
                     <button className="btn" onClick={() => pause(r)}>
                       {r.paused ? <Play size={14} /> : <Pause size={14} />}
-                      {r.paused ? "Resume" : "Pause"}
+                      {t(r.paused ? "resume" : "pause")}
                     </button>
                     <button
                       className="btn"
@@ -84,20 +87,20 @@ export function RunnerPage() {
                         if (token) setReset({ token, open: true });
                       }}
                     >
-                      <KeyRound size={14} /> Reset token
+                      <KeyRound size={14} /> {t("reset_token")}
                     </button>
                   </>
                 )
               }
-              edit={r.can_manage && { label: `Edit runner #${r.id}`, title: "Edit", onClick: () => setEditing(true) }}
-              remove={r.can_manage && { label: `Delete runner #${r.id}`, title: "Delete", onClick: () => remove(r) }}
+              edit={r.can_manage && { label: t("runner.edit_n", { id: r.id }), title: t("common:actions.edit"), onClick: () => setEditing(true) }}
+              remove={r.can_manage && { label: t("runner.delete_n", { id: r.id }), title: t("common:actions.delete"), onClick: () => remove(r) }}
             />
             <EditRunnerDialog r={editing ? r : null} onClose={() => setEditing(false)} onSaved={refresh} />
             {reset && (
               <AddRunner
                 key={reset.token}
                 open={reset.open}
-                title="Reset token"
+                title={t("reset_token")}
                 again={{ r, token: reset.token }}
                 onClose={() => {
                   setReset({ ...reset, open: false });
@@ -114,39 +117,39 @@ export function RunnerPage() {
             <dl className="facts-bar">
               {r.machine && <Slots m={r.machine} />}
               <div>
-                <dt>Tags</dt>
-                <dd>{r.tags.length ? r.tags.join(", ") : "none"}</dd>
+                <dt>{t("tags")}</dt>
+                <dd>{r.tags.length ? r.tags.join(", ") : t("runner_page.none")}</dd>
               </div>
               {r.host ? (
                 <div>
-                  <dt>Its jobs run</dt>
-                  <dd>on the machine itself</dd>
+                  <dt>{t("runner_form.jobs_run")}</dt>
+                  <dd>{t("runner_page.on_host")}</dd>
                 </div>
               ) : (
                 <div>
-                  <dt>Untagged jobs</dt>
-                  <dd>{r.run_untagged ? "runs them" : "no"}</dd>
+                  <dt>{t("runner_page.untagged")}</dt>
+                  <dd>{t(r.run_untagged ? "runner_page.runs_them" : "runner_page.no")}</dd>
                 </div>
               )}
               <div>
-                <dt>Branches</dt>
-                <dd>{r.protected_only ? "protected only" : "all"}</dd>
+                <dt>{t("run.branches")}</dt>
+                <dd>{t(r.protected_only ? "runner_page.protected_only" : "runner_page.all")}</dd>
               </div>
               <div>
-                <dt>Maximum timeout</dt>
-                <dd>{r.maximum_timeout_secs ? span(r.maximum_timeout_secs) : "none"}</dd>
+                <dt>{t("runner_page.timeout")}</dt>
+                <dd>{r.maximum_timeout_secs ? span(r.maximum_timeout_secs) : t("runner_form.no_timeout")}</dd>
               </div>
               {/* none once spent: its machine has a key */}
               {r.token_last4 && (
                 <div>
-                  <dt>Token</dt>
+                  <dt>{t("token")}</dt>
                   <dd className="mono">…{r.token_last4}</dd>
                 </div>
               )}
             </dl>
-            <Section title="Machine" description="The machine that runs this runner.">
+            <Section title={t("runner_page.machine")} description={t("runner_page.machine_hint")}>
               {!r.machine ? (
-                <Empty>No machine has registered with it yet.</Empty>
+                <Empty>{t("runner_page.no_machine")}</Empty>
               ) : (
                 <MachineRow m={r.machine} />
               )}
@@ -161,25 +164,26 @@ export function RunnerPage() {
 
 /** How many jobs it runs at once, and what each of them may use. */
 function Slots({ m }: { m: S["MachineDto"] }) {
+  const { t } = useTranslation("ci");
   const slots = slotsOf(m);
   if (!slots) return null;
   // none from a runner that doesn't say
   const said = (m.executors ?? []).filter((e) => e.limits);
   const limits = said.map(({ kind, limits }) => {
     const { cpu_millis: cpu, memory_bytes: memory } = limits!;
-    const most = [cpu && cores(cpu / 1000), memory && `${bytes(memory)} of memory`].filter(Boolean).join(", ");
-    const says = most ? `at most ${most}` : "no limit";
-    return said.length > 1 ? `${kind}: ${says}` : says;
+    const most = [cpu && cores(cpu / 1000), memory && t("runner_page.memory_of", { size: size(memory) })].filter(Boolean).join(", ");
+    const says = most ? t("runner_page.at_most", { what: most }) : t("runner_page.no_limit");
+    return said.length > 1 ? t("named", { name: kind, what: says }) : says;
   });
   return (
     <>
       <div>
-        <dt>Jobs at once</dt>
+        <dt>{t("runner_page.at_once")}</dt>
         <dd>{slots.total}</dd>
       </div>
       {limits.length > 0 && (
         <div>
-          <dt>Each job may use</dt>
+          <dt>{t("runner_page.each_job")}</dt>
           <dd>{limits.join(" · ")}</dd>
         </div>
       )}
@@ -189,6 +193,7 @@ function Slots({ m }: { m: S["MachineDto"] }) {
 
 /** The jobs it runs now and those it ran, each in one of the two lists; `children` between them. */
 function RunnerJobs({ id, children }: { id: number; children?: ReactNode }) {
+  const { t } = useTranslation(["ci", "common"]);
   const running = useQuery({
     queryKey: ["runner-jobs", String(id), "running"],
     queryFn: () => api.get<S["RunningJobDto"][]>(`/runners/${id}/running_jobs`),
@@ -206,15 +211,15 @@ function RunnerJobs({ id, children }: { id: number; children?: ReactNode }) {
   const jobs = q.data?.pages.flat().filter((j) => !now.has(j.id));
   return (
     <>
-      <Section title="Running now" description="Each job it runs, and the step it is at.">
-        <Q q={running}>{(jobs) => <JobRows jobs={jobs} none="No job is running on it." />}</Q>
+      <Section title={t("runner_page.running")} description={t("runner_page.running_hint")}>
+        <Q q={running}>{(jobs) => <JobRows jobs={jobs} none={t("runner_page.none_running")} />}</Q>
       </Section>
       {children}
-      <Section title="Jobs" description="The latest jobs it ran, newest first.">
-        <Q q={{ ...q, data: jobs }}>{(jobs) => <JobRows jobs={jobs} none="No jobs yet." />}</Q>
+      <Section title={t("jobs_title")} description={t("runner_page.jobs_hint")}>
+        <Q q={{ ...q, data: jobs }}>{(jobs) => <JobRows jobs={jobs} none={t("runner_page.no_jobs")} />}</Q>
         {q.hasNextPage && (
           <button className="btn small" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>
-            {q.isFetchingNextPage ? "Loading…" : "Older jobs"}
+            {q.isFetchingNextPage ? t("common:loading") : t("runner_page.older")}
           </button>
         )}
       </Section>
@@ -237,6 +242,7 @@ function JobRows({ jobs, none }: { jobs: RowJob[]; none: string }) {
 }
 
 function JobRow({ j }: { j: RowJob }) {
+  const { t } = useTranslation("ci");
   const web = `/${j.project_path}/-`;
   const ran = j.started_at && j.finished_at ? (Date.parse(j.finished_at) - Date.parse(j.started_at)) / 1000 : null;
   return (
@@ -250,14 +256,14 @@ function JobRow({ j }: { j: RowJob }) {
         </span>
         {j.phase && <Where phase={j.phase} step={j.step_name} />}
         <span className="small muted">
-          <Link to={`/${j.project_path}`}>{j.project_path}</Link> · <Link to={`${web}/pipelines/${j.pipeline_iid}`}>pipeline #{j.pipeline_iid}</Link> · <code>{j.git_ref}</code>
-          {j.failure_reason && ` · ${j.failure_reason.replaceAll("_", " ")}`}
+          <Link to={`/${j.project_path}`}>{j.project_path}</Link> · <Link to={`${web}/pipelines/${j.pipeline_iid}`}>{t("pipeline_ref", { iid: j.pipeline_iid })}</Link> · <code>{j.git_ref}</code>
+          {j.failure_reason && ` · ${whyFailed(j.failure_reason)}`}
         </span>
       </div>
       <span className="small muted" style={{ textAlign: "right" }}>
         {(ran != null || (j.started_at && isActive(j.status))) && <Lasted of={{ ...j, duration: ran }} />}
         <br />
-        {timeAgo(j.finished_at ?? j.started_at ?? j.created_at)}
+        {ago(j.finished_at ?? j.started_at ?? j.created_at)}
       </span>
     </div>
   );
@@ -265,16 +271,18 @@ function JobRow({ j }: { j: RowJob }) {
 
 /** The step a job is at, and for how long; named as in its time strip. */
 function Where({ phase, step }: { phase: S["PhaseDto"]; step?: string | null }) {
+  const { t } = useTranslation("ci");
   const { label, command } = phaseLabel(phase.kind, step || phase.step);
   return (
     <span className="small">
-      Now <b className={`time-name${command ? " mono" : ""}`}>{label}</b>, <Lasted of={{ status: "running", started_at: phase.started_at }} />
+      <Trans t={t} i18nKey="runner_page.now" components={{ step: <b className={`time-name${command ? " mono" : ""}`}>{label}</b>, time: <Lasted of={{ status: "running", started_at: phase.started_at }} /> }} />
     </span>
   );
 }
 
 /** Its machine: what it is, then how much of it is used, by its jobs and whatever else runs there. */
 function MachineRow({ m }: { m: S["MachineDto"] }) {
+  const { t } = useTranslation("ci");
   const h = m.resources;
   return (
     <div className="list">
@@ -286,22 +294,22 @@ function MachineRow({ m }: { m: S["MachineDto"] }) {
       </div>
       <div className="item">
         {!h ? (
-          <span className="small muted">Its processors, memory and disks show once its runner {m.connected_at ? "is upgraded" : "connects"}.</span>
+          <span className="small muted">{t(m.connected_at ? "runner_page.shows_upgraded" : "runner_page.shows_connected")}</span>
         ) : m.connected ? (
           <div className="grow runner-figures">
             {h.cpu_percent != null ? (
-              <QuotaBar label="Processors" used={h.cpu_percent} quota={100} says={`${h.cpu_percent}% of ${cores(h.cpus)}`} tone="plain" />
+              <QuotaBar label={t("runner_page.processors")} used={h.cpu_percent} quota={100} says={t("runner_page.used_of", { used: share(String(h.cpu_percent)), total: cores(h.cpus) })} tone="plain" />
             ) : (
-              <Figure label="Processors" says={cores(h.cpus)} />
+              <Figure label={t("runner_page.processors")} says={cores(h.cpus)} />
             )}
-            {h.memory_used_bytes != null ? <QuotaBar label="Memory" used={h.memory_used_bytes} quota={h.memory_bytes} tone="plain" /> : <Figure label="Memory" says={bytes(h.memory_bytes)} />}
+            {h.memory_used_bytes != null ? <QuotaBar label={t("runner_page.memory")} used={h.memory_used_bytes} quota={h.memory_bytes} tone="plain" /> : <Figure label={t("runner_page.memory")} says={size(h.memory_bytes)} />}
             {h.disks.map((d, i) => (
               <QuotaBar
                 key={i}
-                label={`Disk, with its ${holds(d)}`}
+                label={t("runner_page.disk", { what: holds(d) })}
                 used={d.total_bytes - d.free_bytes}
                 quota={d.total_bytes}
-                says={`${bytes(d.free_bytes)} free of ${bytes(d.total_bytes)}`}
+                says={t("runner_page.free_of", { free: size(d.free_bytes), total: size(d.total_bytes) })}
                 tone={nearlyFull(d) ? "warn" : "plain"}
               />
             ))}
@@ -309,8 +317,8 @@ function MachineRow({ m }: { m: S["MachineDto"] }) {
         ) : (
           // what it used when it left says nothing of now
           <span className="small muted">
-            {cores(h.cpus)} · {bytes(h.memory_bytes)} of memory
-            {h.disks.map((d) => ` · ${bytes(d.total_bytes)} of disk for its ${holds(d)}`)}
+            {cores(h.cpus)} · {t("runner_page.memory_of", { size: size(h.memory_bytes) })}
+            {h.disks.map((d) => ` · ${t("runner_page.disk_for", { size: size(d.total_bytes), what: holds(d) })}`)}
           </span>
         )}
       </div>
@@ -330,34 +338,35 @@ function Figure({ label, says }: { label: string; says: string }) {
 
 /** What its machine keeps for jobs: how much of their size the caches take, what they are, whose. */
 function Caches({ c }: { c: S["HostCache"] }) {
+  const { t } = useTranslation("ci");
   const p = c.parts;
   const kinds = p
     ? [
-        { name: "Jobs' caches", ...p.jobs },
-        { name: "Actions", ...p.actions },
-        { name: "Functions", ...p.functions },
+        { name: t("runner_caches.jobs"), ...p.jobs },
+        { name: t("pins.actions"), ...p.actions },
+        { name: t("pins.functions"), ...p.functions },
       ].filter((k) => k.bytes > 0)
     : [];
-  const named = c.projects.filter((x) => x.bytes > 0).map((x) => ({ name: x.project_path ?? `Project ${x.project_id}`, to: x.project_path ? `/${x.project_path}` : undefined, bytes: x.bytes }));
+  const named = c.projects.filter((x) => x.bytes > 0).map((x) => ({ name: x.project_path ?? t("runner_caches.project", { id: x.project_id }), to: x.project_path ? `/${x.project_path}` : undefined, bytes: x.bytes }));
   const others = (p?.jobs.bytes ?? 0) - named.reduce((n, x) => n + x.bytes, 0);
   return (
-    <Section title="Caches" description="What its machine keeps so that jobs start sooner. Past their size, those not used for the longest go.">
+    <Section title={t("runner_caches.title")} description={t("runner_caches.hint")}>
       <div className="card runner-caches">
         <div className="runner-figures">
-          <QuotaBar label={plural(c.entries, "cache")} used={c.bytes} quota={c.max_bytes} tone="plain" />
-          {c.mirrors && <QuotaBar label={plural(c.mirrors.entries, "git mirror")} used={c.mirrors.bytes} quota={c.mirrors.max_bytes} tone="plain" />}
+          <QuotaBar label={t("runner_caches.count", { count: c.entries })} used={c.bytes} quota={c.max_bytes} tone="plain" />
+          {c.mirrors && <QuotaBar label={t("runner_caches.mirrors", { count: c.mirrors.entries })} used={c.mirrors.bytes} quota={c.mirrors.max_bytes} tone="plain" />}
         </div>
         {kinds.length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
-            <strong className="small">What the caches are</strong>
+            <strong className="small">{t("runner_caches.what")}</strong>
             <StorageKinds parts={kinds} total={c.bytes} />
           </div>
         )}
         {named.length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
-            <strong className="small">Jobs' caches by project</strong>
+            <strong className="small">{t("runner_caches.by_project")}</strong>
             <StorageKinds parts={named} total={p?.jobs.bytes ?? c.bytes} />
-            {others > 0 && <span className="small muted">Other projects: {bytes(others)}.</span>}
+            {others > 0 && <span className="small muted">{t("runner_caches.others", { size: size(others) })}</span>}
           </div>
         )}
       </div>

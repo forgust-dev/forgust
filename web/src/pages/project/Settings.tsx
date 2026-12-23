@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleX, Loader2, Trash2 } from "lucide-react";
-import { api, plural, timeAgo, type S, bytes } from "../../api/client";
+import { api, type S } from "../../api/client";
+import { ago, moment, size } from "../../words";
 import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, Tile, QuotaBar, StorageKinds, useFormRun } from "../../components/ui";
 import { SecretField } from "../../components/SecretField";
 import { AvatarUpload } from "../../components/AvatarUpload";
@@ -17,24 +20,28 @@ import { PlaceField } from "../../components/Members";
 import { useSession } from "../../session";
 import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
-import { settingsPage, type SettingsSlug } from "./settingsPages";
+import { settingsPage, settingsTitle, type SettingsSlug } from "./settingsPages";
 import { useTopOnSwitch } from "../../shell/scroll";
-import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan, useHashSection } from "../../components/settings";
+import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "./ciSettings";
 import { chunk } from "../../lazy";
-const ci = chunk(() => import("./ci/Settings"));
+import { withWords } from "../../i18n";
+const ci = chunk(withWords(["ci"], () => import("./ci/Settings")));
 const CiSettings = ci.page((m) => m.CiSettings);
 
 /** The code of a settings page that has its own, asked for before it renders (Project's `sectionCode`). */
 export const settingsCode = (page: string): Promise<unknown> | undefined => (page === "ci_cd" ? ci.preload() : undefined);
 
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "settings");
+
 /** Who may push or merge to a protected branch, or create a protected tag. */
-const PROTECT_LEVELS = [
-  { value: "no_one", label: "No one" },
-  { value: "developer", label: "Developers + Maintainers" },
-  { value: "maintainer", label: "Maintainers" },
-];
+const protectLevels = () => (["no_one", "developer", "maintainer"] as const).map((value) => ({ value, label: say(`protect.levels.${value}`) }));
+
+/** Who a protection lets do something, in words: "Maintainers can push". */
+const whoCan = (what: "push" | "then_merge" | "push_and_merge" | "create_tags", level: string) =>
+  say(`protect.${what}.${level as "owner"}`, { defaultValue: say(`protect.${what}.any`, { level }) });
 
 /** Each settings page, by its slug in `settingsPages.ts` (a page missing here does not compile). */
 const PAGES: Record<SettingsSlug, ComponentType<{ ctx: Ctx }>> = {
@@ -60,39 +67,37 @@ export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
 const MOVED: Record<string, SettingsSlug> = { "#pages": "ci_cd", "#security-scanning": "automation", "#smart-view": "automation" };
 
 function RepositorySettings({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav"]);
   const p = ctx.p;
   return (
     <div className="stack settings-page">
-      <ListHead title="Repository settings" sub="Protected branches and tags, push rules, locked files, and keys and tokens to clone the repository." />
+      <ListHead title={settingsTitle("repository")} sub={t("repository.sub")} />
       <ProtectedBranches ctx={ctx} />
       <ProtectedTags ctx={ctx} />
-      <Section id="push-rules" title="Push rules" description="Checks every push (and every commit made in the browser) must pass.">
+      <Section id="push-rules" title={t("nav:settings_sections.push_rules")} description={t("push_rules.description")}>
         <PushRules ctx={ctx} />
       </Section>
       <Section
         id="locked-files"
-        title="Locked files"
-        description={
-          <>
-            Files locked with <code>git lfs lock</code>: on the default branch, only their owner can change them.
-          </>
-        }
+        title={t("nav:settings_sections.locked_files")}
+        description={<Trans t={t} i18nKey="locks.description" components={{ code: <code /> }} />}
       >
         <LockedFiles ctx={ctx} />
       </Section>
       <DeployKeys ctx={ctx} />
-      <DeployTokens base={`/projects/${p.id}`} title="Deploy tokens" description="Credentials to clone the repository without a user account." />
+      <DeployTokens base={`/projects/${p.id}`} title={t("nav:settings_sections.deploy_tokens")} description={t("deploy_tokens.description")} />
       <Mirrors ctx={ctx} />
     </div>
   );
 }
 
 function MergeRequestSettings({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav"]);
   const p = ctx.p;
   return (
     <div className="stack settings-page">
-      <ListHead title="Merge request settings" sub="What a merge request needs before it can be merged." />
-      <Section id="merge-checks" title="Merge checks" description="What a merge request needs, besides approvals, before it can be merged.">
+      <ListHead title={settingsTitle("merge_requests")} sub={t("merge_checks.sub")} />
+      <Section id="merge-checks" title={t("nav:settings_sections.merge_checks")} description={t("merge_checks.description")}>
         <MergeChecks ctx={ctx} />
       </Section>
       <ApprovalRules projectId={p.id} />
@@ -107,6 +112,7 @@ function MergeChecks({ ctx }: { ctx: Ctx }) {
 }
 
 function MergeChecksForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSettings"] }) {
+  const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const form = useSaved({
     only_merge_if_pipeline_succeeds: initial.only_merge_if_pipeline_succeeds,
@@ -139,18 +145,18 @@ function MergeChecksForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSett
           // merge trains test each merge request's pipeline: without this rule, they go too
           onChange={(e) => form.set({ ...s, only_merge_if_pipeline_succeeds: e.target.checked, merge_trains_enabled: e.target.checked && s.merge_trains_enabled })}
         />{" "}
-        Merge requests can only be merged when the pipeline succeeds
+        {t("merge_checks.pipeline")}
       </label>
       <label className="check">
         <input type="checkbox" checked={s.merge_trains_enabled} disabled={!s.only_merge_if_pipeline_succeeds} onChange={(e) => form.set({ ...s, merge_trains_enabled: e.target.checked })} />{" "}
         <span>
-          Merge through merge trains: each merge request is tested on top of the ones queued ahead of it, then they merge in order
-          {!s.only_merge_if_pipeline_succeeds && <span className="muted"> (needs the rule above)</span>}
+          {t("merge_checks.trains")}
+          {!s.only_merge_if_pipeline_succeeds && <span className="muted"> {t("merge_checks.needs_pipeline")}</span>}
         </span>
       </label>
       <label className="check">
         <input type="checkbox" checked={s.block_new_security_findings} onChange={(e) => form.set({ ...s, block_new_security_findings: e.target.checked })} />
-        <span>Merge requests whose pipeline finds new critical or high security findings can only be merged once those are fixed or dismissed</span>
+        <span>{t("merge_checks.findings")}</span>
       </label>
       <SaveRow dirty={form.dirty} busy={busy} saved={form.saved} />
     </form>
@@ -158,41 +164,42 @@ function MergeChecksForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSett
 }
 
 function AutomationSettings({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav"]);
   return (
     <div className="stack settings-page">
-      <ListHead title="Automation settings" sub="Built-in security scanning, dependency updates, AI review and the Forgust bot." />
+      <ListHead title={settingsTitle("automation")} sub={t("automation.sub")} />
       <Section
         id="security-scanning"
-        title="Security scanning"
-        description="Built-in scanners for code, secrets, dependencies, infrastructure files and container images, run on the instance's runners. Findings show in the Security tab."
+        title={t("nav:settings_sections.security_scanning")}
+        description={t("scanning.description")}
       >
         <SecurityScanning ctx={ctx} />
       </Section>
       <Section
         id="dependency-updates"
-        title="Dependency updates"
-        description="Renovate opens merge requests that update this project's dependencies, as a bot member of the project. No token or pipeline to set up."
+        title={t("nav:settings_sections.dependency_updates")}
+        description={t("updates.description")}
       >
         <DependencyUpdates ctx={ctx} />
       </Section>
       <Section
         id="ai-review"
-        title="AI review"
-        description="People who can push ask a model for a review of a merge request; its comments are posted by a bot of the project, which never approves."
+        title={t("nav:settings_sections.ai_review")}
+        description={t("ai_review.description")}
       >
         <AiReview ctx={ctx} />
       </Section>
       <Section
         id="bot"
-        title="Forgust bot"
-        description="Commands written in comments, such as /label ~bug, /assign @alice or /merge, carried out by a bot that joins the project as a Developer. On unless the project turns it off."
+        title={t("nav:settings_sections.bot")}
+        description={t("bot.description")}
       >
         <Bot ctx={ctx} />
       </Section>
       <Section
         id="smart-view"
-        title="Smart View"
-        description="The parts of this code, what each needs and who to ask, mapped by the server at each new commit of the default branch and of open merge requests."
+        title={t("nav:settings_sections.smart_view")}
+        description={t("smart_view.description")}
       >
         <SmartViewSetting ctx={ctx} />
       </Section>
@@ -213,7 +220,8 @@ function SmartViewSetting({ ctx }: { ctx: Ctx }) {
 }
 
 function SmartViewSettingForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["SmartViewSettings"]; onSaved: () => void }) {
-  if (!initial.available && !initial.enabled) return <div className="muted small">This instance does not offer the Smart View.</div>;
+  const { t } = useTranslation("settings");
+  if (!initial.available && !initial.enabled) return <div className="muted small">{t("smart_view.unavailable")}</div>;
   return (
     <div className="stack">
       <SettingSwitch
@@ -222,13 +230,12 @@ function SmartViewSettingForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
           await api.put(`/projects/${ctx.p.id}/smart_view`, { enabled: on });
           onSaved();
         }}
-        confirmOff={{ title: "Turn the Smart View off?", body: "Its maps of this project are removed; turning it on again maps the default branch anew.", action: "Turn it off" }}
+        confirmOff={{ title: t("smart_view.off_title"), body: t("smart_view.off_body"), action: t("smart_view.off") }}
       >
-        Map this project for the Smart View
+        {t("smart_view.enable")}
       </SettingSwitch>
       <p className="small muted" style={{ margin: 0 }}>
-        The server maps it by itself, and nothing leaves the instance. Only the latest map of the default branch and of each open merge request is
-        kept. An <code>assay.toml</code> at the top of the repository corrects what is found.
+        <Trans t={t} i18nKey="smart_view.how" components={{ code: <code /> }} />
       </p>
     </div>
   );
@@ -247,7 +254,9 @@ function Bot({ ctx }: { ctx: Ctx }) {
 }
 
 function BotForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["BotStatus"]; onSaved: () => void }) {
-  if (!initial.available && !initial.enabled) return <div className="muted small">This instance does not offer the Forgust bot.</div>;
+  const { t } = useTranslation("settings");
+  if (!initial.available && !initial.enabled) return <div className="muted small">{t("bot.unavailable")}</div>;
+  const config = <code>{initial.config_path}</code>;
   return (
     <div className="stack">
       <SettingSwitch
@@ -257,34 +266,40 @@ function BotForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["BotStatus"];
           onSaved();
         }}
       >
-        Run the commands written in comments
+        {t("bot.enable")}
       </SettingSwitch>
       {initial.enabled && (
         <>
           {initial.config_error && (
             <div className="alert error">
-              No command runs: <code>{initial.config_path}</code> on the default branch cannot be used ({initial.config_error}).
+              <Trans t={t} i18nKey="bot.config_error" components={{ config, error: <>{initial.config_error}</> }} />
             </div>
           )}
           <p className="small muted" style={{ margin: 0 }}>
-            <code>@{initial.username}</code> joins the project the first time it carries one out. A command is a line of a comment on an issue or a merge request:{" "}
-            {initial.commands.map((c, i) => (
-              <span key={c}>
-                {i > 0 && ", "}
-                <code>/{c}</code>
-              </span>
-            ))}
-            . People run the commands for what they could do from the page; <code>{initial.config_path}</code> on the target branch lets
-            more people run some of them, or turns them off.
+            <Trans
+              t={t}
+              i18nKey="bot.commands"
+              components={{
+                bot: <code>@{initial.username}</code>,
+                commands: (
+                  <>
+                    {initial.commands.map((c, i) => (
+                      <span key={c}>
+                        {i > 0 && ", "}
+                        <code>/{c}</code>
+                      </span>
+                    ))}
+                  </>
+                ),
+                config,
+              }}
+            />
           </p>
           <p className="small muted" style={{ margin: 0 }}>
-            {botLabels(initial.label_rules)} Rules under <code>[labels]</code> in <code>{initial.config_path}</code> label merge requests
-            by the paths they change, by their size and by the type of their title (<code>fix: …</code>).
+            {botLabels(initial.label_rules)} <Trans t={t} i18nKey="bot.label_rules" components={{ code: <code />, config }} />
           </p>
           <p className="small muted" style={{ margin: 0 }}>
-            {initial.reviewers ? "It asks for the review of merge requests." : "It asks nobody to review yet."} Rules under{" "}
-            <code>[reviewers]</code> have it ask the code owners of the changed files, then people or groups in turn, when a merge request
-            is ready.
+            {t(initial.reviewers ? "bot.reviews" : "bot.no_reviews")} <Trans t={t} i18nKey="bot.reviewer_rules" components={{ code: <code /> }} />
           </p>
         </>
       )}
@@ -295,12 +310,12 @@ function BotForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["BotStatus"];
 /** What the rules on the default branch label merge requests by. */
 function botLabels(r: S["BotLabelRules"]): string {
   const by = [
-    r.paths > 0 && `the paths they change (${plural(r.paths, "label")})`,
-    r.size && "their size",
-    r.title > 0 && `the type of their title (${plural(r.title, "type")})`,
+    r.paths > 0 && say("bot.by_paths", { count: r.paths }),
+    r.size && say("bot.by_size"),
+    r.title > 0 && say("bot.by_title", { count: r.title }),
   ].filter(Boolean);
-  if (by.length === 0) return "It labels no merge request yet.";
-  return `It labels merge requests by ${by.join(", ")}.`;
+  if (by.length === 0) return say("bot.no_labels");
+  return say("bot.labels", { list: by.join(", ") });
 }
 
 function AiReview({ ctx }: { ctx: Ctx }) {
@@ -311,7 +326,8 @@ function AiReview({ ctx }: { ctx: Ctx }) {
 }
 
 function AiReviewForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["AiReviewSettings"]; onSaved: () => void }) {
-  if (!initial.available && !initial.enabled) return <div className="muted small">This instance does not offer AI review.</div>;
+  const { t } = useTranslation("settings");
+  if (!initial.available && !initial.enabled) return <div className="muted small">{t("ai_review.unavailable")}</div>;
   return (
     <div className="stack">
       <SettingSwitch
@@ -321,35 +337,32 @@ function AiReviewForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["AiRevie
           onSaved();
         }}
       >
-        Offer AI review on merge requests
+        {t("ai_review.enable")}
       </SettingSwitch>
       <p className="small muted" style={{ margin: 0 }}>
-        A review sends the merge request&apos;s changes, title and description to{" "}
-        {initial.endpoint ? <strong>{initial.endpoint}</strong> : "the instance's model endpoint"}
-        {initial.model && (
-          <>
-            {" "}
-            (model <code>{initial.model}</code>)
-          </>
-        )}
-        . A <code>.forgust/ai.toml</code> on the target branch sets the project&apos;s instructions and language for{" "}
-        <code>/review</code>, <code>/describe</code> and <code>/ask</code>.
+        <Trans
+          t={t}
+          i18nKey={initial.endpoint ? (initial.model ? "ai_review.sends_model" : "ai_review.sends") : initial.model ? "ai_review.sends_instance_model" : "ai_review.sends_instance"}
+          components={{ endpoint: <strong>{initial.endpoint}</strong>, model: <code>{initial.model}</code> }}
+        />{" "}
+        <Trans t={t} i18nKey="ai_review.config" components={{ code: <code /> }} />
       </p>
     </div>
   );
 }
 
 function IntegrationSettings({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav"]);
   const p = ctx.p;
   return (
     <div className="stack settings-page">
-      <ListHead title="Integration settings" sub="Webhooks and access tokens for scripts and other services, and this project's analytics in the Prometheus metrics." />
-      <Webhooks base={`/projects/${p.id}`} title="Webhooks" description="Call a URL when something happens in this project." />
-      <AccessTokens base={`/projects/${p.id}`} title="Access tokens" description="Tokens for scripts and integrations, acting as a bot member of this project." />
+      <ListHead title={settingsTitle("integrations")} sub={t("integrations.sub")} />
+      <Webhooks base={`/projects/${p.id}`} title={t("nav:settings_sections.webhooks")} description={t("webhooks.project_description")} />
+      <AccessTokens base={`/projects/${p.id}`} title={t("nav:settings_sections.access_tokens")} description={t("access_tokens.project_description")} />
       <Section
         id="prometheus-metrics"
-        title="Prometheus metrics"
-        description="This project's analytics in the instance's /metrics, as gauges labelled with its path: response, review and merge times, open work, pipelines, coverage, contributors over the last 30 days."
+        title={t("nav:settings_sections.prometheus_metrics")}
+        description={t("metrics.description")}
       >
         <MetricsExportSetting ctx={ctx} />
       </Section>
@@ -358,6 +371,7 @@ function IntegrationSettings({ ctx }: { ctx: Ctx }) {
 }
 
 function MetricsExportSetting({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const key = ["metrics-export", ctx.p.id];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<S["MetricsExport"]>(`/projects/${ctx.p.id}/analytics/metrics`) });
@@ -372,11 +386,11 @@ function MetricsExportSetting({ ctx }: { ctx: Ctx }) {
               qc.invalidateQueries({ queryKey: key });
             }}
           >
-            Show this project&apos;s analytics in the instance&apos;s metrics
+            {t("metrics.enable")}
           </SettingSwitch>
           <p className="small muted" style={{ margin: 0 }}>
-            Whoever can read <code>/metrics</code> sees how active this project is, even if it is private. The numbers are worked out every 15 minutes.
-            {!m.available && " This instance does not serve /metrics: an administrator turns it on with [telemetry] metrics."}
+            <Trans t={t} i18nKey="metrics.how" components={{ code: <code /> }} />
+            {!m.available && ` ${t("metrics.off")}`}
           </p>
         </div>
       )}
@@ -385,6 +399,7 @@ function MetricsExportSetting({ ctx }: { ctx: Ctx }) {
 }
 
 function GeneralSettings({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav", "common"]);
   const p = ctx.p;
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -414,17 +429,17 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
   const prompt = usePrompt();
   const remove = async () => {
     const typed = await prompt({
-      title: `Delete ${p.full_path}?`,
-      body: "Its repository, issues, merge requests, pipelines and everything else go with it. This cannot be undone.",
-      action: "Delete project",
+      title: t("danger.delete_title", { path: p.full_path }),
+      body: t("danger.delete_body"),
+      action: t("danger.delete"),
       danger: true,
-      input: { label: `Type ${p.full_path} to confirm`, match: p.full_path, mono: true },
+      input: { label: t("danger.type_path", { path: p.full_path }), match: p.full_path, mono: true },
     });
     if (typed === null) return;
     await run(async () => {
       await api.del(`/projects/${p.id}`);
       nav("/");
-    }, "Deleted.")();
+    }, t("danger.deleted"))();
   };
   const branches = useBranches(ctx);
   const { run, msg, error } = useFormRun(() => qc.invalidateQueries({ queryKey: ["project", p.id] }));
@@ -440,35 +455,35 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack settings-page">
       <ListHead
-        title="General settings"
-        sub={archived ? "This project is archived: unarchive it to change its settings or see its storage. It can still be renamed, moved or deleted." : "Name, picture and storage of this project."}
+        title={settingsTitle("")}
+        sub={t(archived ? "general.sub_archived" : "general.sub")}
       />
       <ErrorBox error={error} />
       {msg && <div className="alert ok">{msg}</div>}
       {!archived && (
         <>
-          <Section id="picture" title="Picture" description="The project's picture in lists, its page and the sidebar.">
+          <Section id="picture" title={t("nav:settings_sections.picture")} description={t("general.picture")}>
             <AvatarUpload
               preview={<Tile name={p.name} src={p.avatar_url} big />}
               path={`/projects/${p.id}/avatar`}
               hasOne={!!p.avatar_url}
               onChanged={() => qc.invalidateQueries({ queryKey: ["project", p.id] })}
-              what="in lists and on the project's page"
+              what={t("general.picture_where")}
             />
           </Section>
-          <Section id="general" title="General" description="Name, description, who can see the project, and the branch it opens on.">
+          <Section id="general" title={t("nav:settings.general")} description={t("general.description")}>
             <form className="stack" onSubmit={saveGeneral}>
               <ErrorBox error={generalError} />
-              <Field label="Name">
+              <Field label={t("general.name")}>
                 <input value={g.name} onChange={(e) => general.set({ ...g, name: e.target.value })} />
               </Field>
-              <Field label="Description">
+              <Field label={t("common:create.description")}>
                 <textarea rows={3} value={g.description} onChange={(e) => general.set({ ...g, description: e.target.value })} />
               </Field>
-              <Field label="Visibility">
+              <Field label={t("common:create.visibility")}>
                 <VisibilitySelect value={g.visibility} onChange={(v) => general.set({ ...g, visibility: v })} />
               </Field>
-              <Field label="Default branch">
+              <Field label={t("general.default_branch")}>
                 <Select
                   value={g.default_branch}
                   onChange={(v) => general.set({ ...g, default_branch: v })}
@@ -482,33 +497,33 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
       )}
       {/* its figures are for Maintainers, and an archived project has none */}
       {!archived && (
-        <Section id="storage" title="Storage" description="What this project keeps: its repository, uploaded files, CI artifacts and logs, Git LFS objects and container images; and its storage quotas, if any.">
+        <Section id="storage" title={t("nav:settings_sections.storage")} description={t("storage.description")}>
           <StorageUse ctx={ctx} />
         </Section>
       )}
       {p.can_own && (
-        <Section id="path" title="Path and place" description="Where the project lives: its address, and the group or namespace it belongs to.">
+        <Section id="path" title={t("nav:settings_sections.path")} description={t("place.description")}>
           <div className="stack">
             <form
               className="stack"
               onSubmit={run(async () => {
                 const np = await api.post<S["ProjectDto"]>(`/projects/${p.id}/path`, { path });
                 nav(`/${np.full_path}/-/settings`, { replace: true });
-              }, "Path changed. Old URLs and remotes keep working.")}
+              }, t("place.path_changed"))}
             >
               <Field
-                label="Path"
+                label={t("place.path")}
                 hint={
                   p.redirects.length > 0
-                    ? `Old addresses and clone remotes keep working: they lead here. Leading here already: ${p.redirects.join(", ")}`
-                    : "Old addresses and clone remotes keep working: they lead here."
+                    ? t("place.path_hint_redirects", { list: p.redirects.join(", ") })
+                    : t("place.path_hint")
                 }
               >
                 <input value={path} {...AS_TYPED} onChange={(e) => setPath(e.target.value)} />
               </Field>
               <div>
                 <button className="btn" disabled={!path.trim() || path === p.path}>
-                  Change path
+                  {t("place.change_path")}
                 </button>
               </div>
             </form>
@@ -519,9 +534,9 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
                 const id = user?.namespace_id && to.toLowerCase() === user.username.toLowerCase() ? user.namespace_id : (await fetchers.pathResolve(to)).id;
                 const np = await api.post<S["ProjectDto"]>(`/projects/${p.id}/transfer`, { namespace_id: id });
                 nav(`/${np.full_path}/-/settings`, { replace: true });
-              }, "Project moved.")}
+              }, t("place.moved"))}
             >
-              <Field label="Move to another group" hint="An organization, a subgroup, or your personal namespace">
+              <Field label={t("place.move_to")} hint={t("place.move_hint")}>
                 <PlaceField
                   value={place}
                   onChange={setPlace}
@@ -531,7 +546,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
               </Field>
               <div>
                 <button className="btn" disabled={!place.trim()}>
-                  Move
+                  {t("place.move")}
                 </button>
               </div>
             </form>
@@ -539,13 +554,13 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
         </Section>
       )}
       {p.can_own && (
-        <Section id="danger-zone" title="Danger zone" description="What touches the whole project at once." danger>
+        <Section id="danger-zone" title={t("nav:settings_sections.danger_zone")} description={t("danger.description")} danger>
           <div className="danger-rows">
             {archived ? (
               <div className="danger-row">
                 <div className="grow">
-                  <strong>Unarchive this project</strong>
-                  <p className="small muted">Writable again for its members, as before it was archived.</p>
+                  <strong>{t("danger.unarchive_title")}</strong>
+                  <p className="small muted">{t("danger.unarchive_body")}</p>
                 </div>
                 <button
                   className="btn"
@@ -553,16 +568,16 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
                     await api.post(`/projects/${p.id}/unarchive`);
                     // every page's permissions change with it (settings, pushing, the banner)
                     await qc.invalidateQueries();
-                  }, "Unarchived: the project can change again.")}
+                  }, t("danger.unarchived"))}
                 >
-                  Unarchive project
+                  {t("danger.unarchive")}
                 </button>
               </div>
             ) : (
               <div className="danger-row">
                 <div className="grow">
-                  <strong>Archive this project</strong>
-                  <p className="small muted">Read-only for everyone (code, issues, merge requests, CI, settings), kept and readable until it is unarchived.</p>
+                  <strong>{t("danger.archive_title")}</strong>
+                  <p className="small muted">{t("danger.archive_text")}</p>
                 </div>
                 <button
                   className="btn"
@@ -571,25 +586,25 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
                       await api.post(`/projects/${p.id}/archive`);
                       nav(`/${p.full_path}`);
                     },
-                    "Archived: the project is read-only.",
+                    t("danger.archived"),
                     {
-                      title: `Archive ${p.full_path}?`,
-                      body: "It becomes read-only for everyone (code, issues, merge requests, CI, settings) until you unarchive it.",
-                      action: "Archive project",
+                      title: t("danger.archive_ask", { path: p.full_path }),
+                      body: t("danger.archive_body"),
+                      action: t("danger.archive"),
                     },
                   )}
                 >
-                  Archive project
+                  {t("danger.archive")}
                 </button>
               </div>
             )}
             <div className="danger-row">
               <div className="grow">
-                <strong>Delete this project</strong>
-                <p className="small muted">Its repository, issues, merge requests, pipelines and everything else go with it, for good.</p>
+                <strong>{t("danger.delete_this")}</strong>
+                <p className="small muted">{t("danger.delete_text")}</p>
               </div>
               <button className="btn danger" onClick={remove}>
-                Delete project
+                {t("danger.delete")}
               </button>
             </div>
           </div>
@@ -600,6 +615,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
 }
 
 function ProtectedBranches({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav"]);
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["protected", ctx.p.id];
@@ -634,16 +650,16 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
   return (
     <ListSection
       id="protected-branches"
-      title="Protected branches"
-      description="Who can push and force-push to matching branches."
-      add="Protect a branch"
+      title={t("nav:settings_sections.protected_branches")}
+      description={t("branches.description")}
+      add={t("branches.add")}
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
       form={
       <form
         className="stack"
-        aria-label="Protect a branch"
+        aria-label={t("branches.add")}
         onSubmit={(e) => {
           e.preventDefault();
           add.mutate();
@@ -652,27 +668,23 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
         <ErrorBox error={error} />
         <div className="grid2">
           <Field
-            label="Branch or pattern"
-            hint={
-              <>
-                <code>main</code>, or <code>release/*</code> for every branch it matches
-              </>
-            }
+            label={t("branches.name")}
+            hint={<Trans t={t} i18nKey="branches.name_hint" components={{ code: <code /> }} />}
           >
             <input value={form.name} {...AS_TYPED} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
-          <Field label="Allowed to push">
-            <Select value={form.push_access_level} onChange={(v) => setForm({ ...form, push_access_level: v })} options={PROTECT_LEVELS} />
+          <Field label={t("branches.allowed")}>
+            <Select value={form.push_access_level} onChange={(v) => setForm({ ...form, push_access_level: v })} options={protectLevels()} />
           </Field>
         </div>
         <div className="row wrap" style={{ gap: 20 }}>
           <label className="check">
             <input type="checkbox" checked={form.allow_force_push} onChange={(e) => setForm({ ...form, allow_force_push: e.target.checked })} />
-            Allow force push
+            {t("branches.allow_force")}
           </label>
           <label className="check">
             <input type="checkbox" checked={form.allow_deploy_keys} onChange={(e) => setForm({ ...form, allow_deploy_keys: e.target.checked })} />
-            Allow deploy keys to push
+            {t("branches.allow_keys")}
           </label>
           <label className="check">
             <input
@@ -680,19 +692,19 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
               checked={form.code_owner_approval_required}
               onChange={(e) => setForm({ ...form, code_owner_approval_required: e.target.checked })}
             />
-            Require approval from code owners
+            {t("branches.require_owners")}
           </label>
         </div>
-        <FormActions label="Protect" disabled={!form.name} busy={add.isPending} onCancel={close} />
+        <FormActions label={t("protect.protect")} disabled={!form.name} busy={add.isPending} onCancel={close} />
       </form>
       }
     >
       <Q q={list}>
         {(rules) =>
           rules.length === 0 ? (
-            <EmptyRow>No protected branches.</EmptyRow>
+            <EmptyRow>{t("branches.empty")}</EmptyRow>
           ) : (
-            <div className="list" aria-label="Protected branches">
+            <div className="list" aria-label={t("nav:settings_sections.protected_branches")}>
               {rules.map((r) => (
                 <div className={"item" + fresh.fresh(r.name)} key={r.id}>
                   <div className="grow" style={{ minWidth: 0 }}>
@@ -700,11 +712,11 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
                     <div className="small muted">
                       {[
                         r.merge_access_level === r.push_access_level
-                          ? `${whoCan(r.push_access_level)} can push and merge`
-                          : `${whoCan(r.push_access_level)} can push, ${whoCan(r.merge_access_level)} can merge`,
-                        r.allow_force_push ? "force push allowed" : "no force push",
-                        r.allow_deploy_keys && "deploy keys can push",
-                        r.code_owner_approval_required && "code owners must approve",
+                          ? whoCan("push_and_merge", r.push_access_level)
+                          : `${whoCan("push", r.push_access_level)}, ${whoCan("then_merge", r.merge_access_level)}`,
+                        t(r.allow_force_push ? "branches.force" : "branches.no_force"),
+                        r.allow_deploy_keys && t("branches.keys_push"),
+                        r.code_owner_approval_required && t("branches.owners_approve"),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -712,18 +724,18 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
                   </div>
                   <button
                     className="btn small danger"
-                    aria-label={`Unprotect ${r.name}`}
+                    aria-label={t("protect.unprotect_name", { name: r.name })}
                     onClick={async () => {
                       const ok = await confirm({
-                        title: `Unprotect the ${r.name.includes("*") ? "branches" : "branch"} ${r.name}?`,
-                        body: "Its rule goes: whoever can push to the project can push to it and force push.",
-                        action: "Unprotect",
+                        title: t(r.name.includes("*") ? "branches.unprotect_pattern" : "branches.unprotect", { name: r.name }),
+                        body: t("branches.unprotect_body"),
+                        action: t("protect.unprotect"),
                         danger: true,
                       });
                       if (ok) del.mutate(r.id);
                     }}
                   >
-                    Unprotect
+                    {t("protect.unprotect")}
                   </button>
                 </div>
               ))}
@@ -743,6 +755,7 @@ function PushRules({ ctx }: { ctx: Ctx }) {
 }
 
 function PushRulesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["PushRules"]; onSaved: () => void }) {
+  const { t } = useTranslation("settings");
   const rules = useSaved(initial);
   const r = rules.value;
   const setR = rules.set;
@@ -774,51 +787,44 @@ function PushRulesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["PushRu
       <ErrorBox error={error} />
       <label className="check">
         <input type="checkbox" checked={r.prevent_secrets} onChange={(e) => setR({ ...r, prevent_secrets: e.target.checked })} />
-        Refuse files that look like secrets (private keys, credentials)
+        {t("push_rules.secrets")}
       </label>
       <label className="check">
         <input type="checkbox" checked={r.reject_unsigned_commits} onChange={(e) => setR({ ...r, reject_unsigned_commits: e.target.checked })} />
-        Accept only verified signed commits
+        {t("push_rules.signed")}
       </label>
       <div style={{ maxWidth: 260 }}>
-        <Field label="Largest file, in MB" hint="0: no limit (Git LFS files do not count)">
+        <Field label={t("push_rules.max_size")} hint={t("push_rules.max_size_hint")}>
           <input type="number" min={0} value={r.max_file_size_mb} onChange={(e) => setR({ ...r, max_file_size_mb: Math.max(0, Number(e.target.value) || 0) })} />
         </Field>
       </div>
       <details className="more-rules" open={patterns}>
-        <summary>Advanced rules: patterns for commit messages, author emails and branch names</summary>
+        <summary>{t("push_rules.advanced")}</summary>
         <div className="grid2">
-          <Field label="Commit messages must match" hint="A regular expression, e.g. ^(feat|fix|docs): ">
+          <Field label={t("push_rules.message")} hint={t("push_rules.regex_example", { example: "^(feat|fix|docs): " })}>
             <input {...text("commit_message_regex")} />
           </Field>
-          <Field label="Commit messages must not match" hint="e.g. (?i)wip|fixup!">
+          <Field label={t("push_rules.not_message")} hint={t("example", { example: "(?i)wip|fixup!" })}>
             <input {...text("commit_message_negative_regex")} />
           </Field>
-          <Field label="Author emails must match" hint="e.g. @example\.com$">
+          <Field label={t("push_rules.email")} hint={t("example", { example: "@example\\.com$" })}>
             <input {...text("author_email_regex")} />
           </Field>
-          <Field label="New branch names must match" hint="e.g. ^(main|feature/.+|fix/.+)$">
+          <Field label={t("push_rules.branch")} hint={t("example", { example: "^(main|feature/.+|fix/.+)$" })}>
             <input {...text("branch_name_regex")} />
           </Field>
         </div>
       </details>
-      <SaveRow dirty={rules.dirty} busy={save.isPending} saved={rules.saved} label="Save push rules" />
+      <SaveRow dirty={rules.dirty} busy={save.isPending} saved={rules.saved} label={t("push_rules.save")} />
     </form>
   );
 }
 
-const INTERVALS: [number, string][] = [
-  [1, "Every hour"],
-  [6, "Every 6 hours"],
-  [12, "Every 12 hours"],
-  [24, "Every day"],
-  [168, "Every week"],
-];
+const everyHours = (h: number) => (h === 1 ? say("interval.hour") : h === 24 ? say("interval.day") : h === 168 ? say("interval.week") : say("interval.hours", { hours: h }));
+const INTERVALS = [1, 6, 12, 24, 168];
 /** The intervals, and the one a project already has if it is none of them. */
-const intervals = (hours: number) => [
-  ...INTERVALS.map(([h, label]) => ({ value: String(h), label })),
-  ...(INTERVALS.some(([h]) => h === hours) ? [] : [{ value: String(hours), label: `Every ${hours} hours` }]),
-];
+const intervals = (hours: number) =>
+  (INTERVALS.includes(hours) ? INTERVALS : [...INTERVALS, hours]).map((h) => ({ value: String(h), label: everyHours(h) }));
 
 function DependencyUpdates({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
@@ -828,6 +834,7 @@ function DependencyUpdates({ ctx }: { ctx: Ctx }) {
 }
 
 function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["RenovateStatus"]; onSaved: () => void }) {
+  const { t } = useTranslation("settings");
   // the switch saves as it flips; its options, shown once it is on, have their own Save
   const form = useSaved({ interval_hours: initial.interval_hours, onboarding: initial.onboarding });
   const { interval_hours: hours, onboarding } = form.value;
@@ -845,7 +852,7 @@ function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S
   // on or off, with the options as saved
   const turn = async (on: boolean) => {
     await api.put(url, { enabled: on, interval_hours: initial.interval_hours, onboarding: initial.onboarding });
-    done(on ? "Dependency updates are on: the first run starts within a minute." : "Dependency updates are off.");
+    done(t(on ? "updates.on" : "updates.off"));
   };
   const save = useMutation({
     mutationFn: () => api.put(url, { enabled: true, interval_hours: hours, onboarding }),
@@ -857,10 +864,10 @@ function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S
   });
   const runNow = useMutation({
     mutationFn: () => api.post<S["RenovateRunStarted"]>(`/projects/${ctx.p.id}/renovate/run`, {}),
-    onSuccess: (r) => done(r.pipeline_iid != null ? `Started pipeline #${r.pipeline_iid}.` : "Nothing to run: the repository is empty."),
+    onSuccess: (r) => done(r.pipeline_iid != null ? t("updates.started", { pipeline: r.pipeline_iid }) : t("updates.nothing")),
     onError: setError,
   });
-  if (!initial.available) return <div className="muted small">This instance does not offer dependency updates.</div>;
+  if (!initial.available) return <div className="muted small">{t("updates.unavailable")}</div>;
   const last = initial.last_run;
   return (
     <>
@@ -868,7 +875,7 @@ function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S
       <ErrorBox error={error} />
       {msg && <div className="alert ok">{msg}</div>}
       <SettingSwitch checked={enabled} onSave={turn}>
-        Open merge requests that update dependencies
+        {t("updates.enable")}
       </SettingSwitch>
       {/* its options, once it is on (kept as they are while it is off) */}
       {enabled && (
@@ -880,16 +887,16 @@ function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S
           }}
         >
         <div className="grid2">
-          <Field label="Runs">
+          <Field label={t("updates.runs")}>
             <Select value={String(hours)} onChange={(v) => setHours(Number(v))} options={intervals(hours)} />
           </Field>
-          <Field label="Configuration">
+          <Field label={t("updates.config")}>
             <Select
               value={onboarding ? "onboarding" : "defaults"}
               onChange={(v) => setOnboarding(v === "onboarding")}
               options={[
-                { value: "onboarding", label: "First, a merge request that adds renovate.json" },
-                { value: "defaults", label: "Renovate's defaults, no config file needed" },
+                { value: "onboarding", label: t("updates.onboarding") },
+                { value: "defaults", label: t("updates.defaults") },
               ]}
             />
           </Field>
@@ -898,43 +905,35 @@ function DependencyUpdatesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S
         </form>
       )}
       {initial.enabled && (
-        <div className="list" aria-label="Dependency updates status">
+        <div className="list" aria-label={t("updates.status")}>
           <div className="item">
             <span className="grow small">
-              Runs as <strong>@{initial.bot_username}</strong> with <code>{initial.image}</code>
+              <Trans t={t} i18nKey="updates.runs_as" components={{ user: <strong>@{initial.bot_username}</strong>, image: <code>{initial.image}</code> }} />
             </span>
           </div>
           <div className="item">
             <span className="grow small">
               {last ? (
                 <>
-                  Last run {timeAgo(last.created_at)}{" "}
+                  {t("updates.last_run", { when: ago(last.created_at) })}{" "}
                   <StatusBadge status={last.status} to={`${ctx.web}/-/pipelines/${last.pipeline_iid}`} />
                 </>
               ) : (
-                "No run yet"
+                t("updates.no_run")
               )}
-              {initial.next_run_at && <span className="muted"> · next run {new Date(initial.next_run_at).toLocaleString()}</span>}
+              {initial.next_run_at && <span className="muted"> · {t("updates.next_run", { when: moment(initial.next_run_at) })}</span>}
             </span>
             <button type="button" className="btn small" disabled={runNow.isPending} onClick={() => runNow.mutate()}>
-              Run now
+              {t("run_now")}
             </button>
           </div>
         </div>
       )}
     </div>
-    {enabled && <HostRules base={`/projects/${ctx.p.id}/renovate/host_rules`} empty="None. This instance's container registry needs none." />}
+    {enabled && <HostRules base={`/projects/${ctx.p.id}/renovate/host_rules`} empty={t("updates.no_registry")} />}
     </>
   );
 }
-
-const SCANNER_LABEL: Record<string, string> = {
-  sast: "Code (Semgrep, GitLab's rules)",
-  secret_detection: "Secrets (gitleaks; the whole history the first time)",
-  dependency_scanning: "Dependencies (Trivy, lockfiles)",
-  iac: "Infrastructure files (Trivy: Dockerfiles, Terraform, Kubernetes...)",
-  container_scanning: "Container images (Trivy, the newest tag of each image in this project's registry)",
-};
 
 function SecurityScanning({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
@@ -944,6 +943,7 @@ function SecurityScanning({ ctx }: { ctx: Ctx }) {
 }
 
 function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["ScanningStatus"]; onSaved: () => void }) {
+  const { t } = useTranslation("settings");
   // sorted, here and as they are ticked, so ticking one off and on again changes nothing
   // the switch saves as it flips; its options, shown once it is on, have their own Save
   const form = useSaved({ scanners: [...initial.scanners].sort(), interval_hours: initial.interval_hours, sbom_on_tags: initial.sbom_on_tags });
@@ -963,7 +963,7 @@ function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
   // on or off, with the options as saved
   const turn = async (on: boolean) => {
     await api.put(url, { enabled: on, scanners: initial.scanners, interval_hours: initial.interval_hours, sbom_on_tags: initial.sbom_on_tags });
-    done(on ? "Security scanning is on: the first scan starts within a minute, as you." : "Security scanning is off; findings stay.");
+    done(t(on ? "scanning.on" : "scanning.off"));
   };
   const save = useMutation({
     mutationFn: () => api.put(url, { enabled: true, scanners, interval_hours: hours, sbom_on_tags: sbom }),
@@ -975,16 +975,16 @@ function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
   });
   const runNow = useMutation({
     mutationFn: () => api.post(`/projects/${ctx.p.id}/security/scanning/run`, {}),
-    onSuccess: () => done("Scan started."),
+    onSuccess: () => done(t("scanning.started")),
     onError: setError,
   });
-  if (!initial.instance_enabled) return <div className="muted small">This instance does not run security scanners.</div>;
+  if (!initial.instance_enabled) return <div className="muted small">{t("scanning.unavailable")}</div>;
   return (
     <div className="stack">
       <ErrorBox error={error} />
       {msg && <div className="alert ok">{msg}</div>}
       <SettingSwitch checked={enabled} onSave={turn}>
-        Scan the default branch and merge requests
+        {t("scanning.enable")}
       </SettingSwitch>
       {/* its scanners and schedule, once it is on (kept as they are while it is off) */}
       {enabled && (
@@ -995,46 +995,45 @@ function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
             save.mutate();
           }}
         >
-          <FieldGroup label="Scanners" hint="The ones this instance runs.">
+          <FieldGroup label={t("scanning.scanners")} hint={t("scanning.scanners_hint")}>
             <div className="stack" style={{ gap: 6 }}>
               {initial.available.map((sc) => (
                 <label key={sc} className="check">
                   <input type="checkbox" checked={scanners.includes(sc)} onChange={(e) => setScanners(e.target.checked ? [...scanners, sc] : scanners.filter((x) => x !== sc))} />{" "}
-                  {SCANNER_LABEL[sc] ?? sc}
+                  {t(`scanning.scanner.${sc as "sast"}`, { defaultValue: sc })}
                 </label>
               ))}
             </div>
           </FieldGroup>
-          <Field label="Default branch scans" hint="Also after pushes to the default branch (at most every 10 minutes) and on each new commit of a merge request. Scans run without the project's CI/CD variables.">
+          <Field label={t("scanning.interval")} hint={t("scanning.interval_hint")}>
             <Select value={String(hours)} onChange={(v) => setHours(Number(v))} options={intervals(hours)} />
           </Field>
           <label className="check">
-            <input type="checkbox" checked={sbom} onChange={(e) => setSbom(e.target.checked)} /> Make an SBOM (CycloneDX and SPDX) of each new tag, attached to its release
-            (for those who can read the code)
+            <input type="checkbox" checked={sbom} onChange={(e) => setSbom(e.target.checked)} /> {t("scanning.sbom")}
           </label>
           <SaveRow dirty={form.dirty} busy={save.isPending} saved={form.saved} />
         </form>
       )}
       {initial.enabled && (
-        <div className="list" aria-label="Security scanning status">
+        <div className="list" aria-label={t("scanning.status")}>
           <div className="item">
             <span className="grow small">
               {initial.run_as && (
                 <>
-                  Runs as <strong>@{initial.run_as}</strong> ·{" "}
+                  <Trans t={t} i18nKey="scanning.runs_as" components={{ user: <strong>@{initial.run_as}</strong> }} /> ·{" "}
                 </>
               )}
               {initial.last_pipeline_iid != null ? (
                 <>
-                  Last scan <StatusBadge status={initial.last_status ?? "created"} to={`${ctx.web}/-/pipelines/${initial.last_pipeline_iid}`} />
+                  {t("scanning.last_scan")} <StatusBadge status={initial.last_status ?? "created"} to={`${ctx.web}/-/pipelines/${initial.last_pipeline_iid}`} />
                 </>
               ) : (
-                "No scan yet"
+                t("scanning.no_scan")
               )}
-              {initial.next_run_at && <span className="muted"> · next {new Date(initial.next_run_at).toLocaleString()}</span>}
+              {initial.next_run_at && <span className="muted"> · {t("scanning.next", { when: moment(initial.next_run_at) })}</span>}
             </span>
             <button type="button" className="btn small" disabled={runNow.isPending} onClick={() => runNow.mutate()}>
-              Run now
+              {t("run_now")}
             </button>
           </div>
         </div>
@@ -1044,6 +1043,7 @@ function SecurityScanningForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
 }
 
 function LockedFiles({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["lfs-locks", ctx.p.id];
@@ -1063,7 +1063,13 @@ function LockedFiles({ ctx }: { ctx: Ctx }) {
             {locks.length === 0 && (
               <div className="item muted">
                 <span>
-                  No locked files. Lock one with <code>git lfs lock &lt;path&gt;</code>.
+                  <Trans
+                    t={t}
+                    i18nKey="locks.empty"
+                    components={{
+                      command: <code>git lfs lock &lt;path&gt;</code>, // not words: a command
+                    }}
+                  />
                 </span>
               </div>
             )}
@@ -1071,22 +1077,22 @@ function LockedFiles({ ctx }: { ctx: Ctx }) {
               <div className="item" key={l.id}>
                 <code className="grow">{l.path}</code>
                 <span className="small faint">
-                  @{l.owner_username}, {timeAgo(l.created_at)}
+                  @{l.owner_username}, {ago(l.created_at)}
                 </span>
                 <button
                   className="btn small danger"
-                  aria-label={`Unlock ${l.path}`}
+                  aria-label={t("locks.unlock_file", { path: l.path })}
                   onClick={async () => {
                     const ok = await confirm({
-                      title: `Unlock the file ${l.path}?`,
-                      body: `@${l.owner_username}'s lock goes: others can push changes to it again.`,
-                      action: "Unlock",
+                      title: t("locks.unlock_title", { path: l.path }),
+                      body: t("locks.unlock_body", { name: l.owner_username }),
+                      action: t("locks.unlock"),
                       danger: true,
                     });
                     if (ok) unlock.mutate(l.id);
                   }}
                 >
-                  Unlock
+                  {t("locks.unlock")}
                 </button>
               </div>
             ))}
@@ -1100,6 +1106,7 @@ function LockedFiles({ ctx }: { ctx: Ctx }) {
 /** What a project keeps, the largest first: a bar per kind, of the whole, in one grey (no kind
  *  is a state); the kinds that hold nothing in one line. Its quotas above, if any. */
 function StorageUse({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("settings");
   const q = useQuery({ queryKey: ["storage", ctx.p.id], queryFn: () => api.get<S["ProjectStorageUse"]>(`/projects/${ctx.p.id}/storage`) });
   // the storage banner links here: once the numbers are in, show them
   return (
@@ -1107,38 +1114,38 @@ function StorageUse({ ctx }: { ctx: Ctx }) {
       {(u) => {
         const total = u.total_bytes;
         const kinds = [
-          { name: "Repository", few: "the repository", bytes: Math.max(0, u.repository_bytes) },
-          { name: "Uploads", few: "uploads", bytes: u.uploads_bytes, note: u.uploads_count > 0 ? `${u.uploads_count} file${u.uploads_count === 1 ? "" : "s"}` : undefined },
-          { name: "CI artifacts and logs", few: "CI artifacts and logs", bytes: u.artifacts_bytes },
-          { name: "Git LFS", few: "Git LFS", bytes: u.lfs_bytes },
-          { name: "Container images", few: "container images", bytes: u.registry_bytes },
+          { name: t("storage.kind.repository"), few: t("storage.in.repository"), bytes: Math.max(0, u.repository_bytes) },
+          { name: t("storage.kind.uploads"), few: t("storage.in.uploads"), bytes: u.uploads_bytes, note: u.uploads_count > 0 ? t("storage.files", { count: u.uploads_count }) : undefined },
+          { name: t("storage.kind.artifacts"), few: t("storage.in.artifacts"), bytes: u.artifacts_bytes },
+          { name: t("storage.kind.lfs"), few: t("storage.in.lfs"), bytes: u.lfs_bytes },
+          { name: t("storage.kind.images"), few: t("storage.in.images"), bytes: u.registry_bytes },
         ];
         const held = kinds.filter((k) => k.bytes > 0);
         const empty = kinds.filter((k) => k.bytes <= 0).map((k) => k.few);
         return (
           <div className="stack">
-            {u.quota && <QuotaBar label="This project's quota" used={u.quota.used} quota={u.quota.quota} />}
-            {u.namespace && <QuotaBar label={`Quota of ${u.namespace.name}, shared by all its projects`} used={u.namespace.used} quota={u.namespace.quota} />}
+            {u.quota && <QuotaBar label={t("storage.quota")} used={u.quota.used} quota={u.quota.quota} />}
+            {u.namespace && <QuotaBar label={t("storage.shared_quota", { name: u.namespace.name })} used={u.namespace.used} quota={u.namespace.quota} />}
             {total <= 0 || held.length === 0 ? (
               <p className="muted" style={{ margin: 0 }}>
-                Nothing stored yet.
+                {t("storage.empty")}
               </p>
             ) : (
               <>
                 <p style={{ margin: 0 }}>
-                  <strong>{bytes(total)}</strong> <span className="muted">stored</span>
+                  <Trans t={t} i18nKey="storage.stored" values={{ size: size(total) }} components={{ strong: <strong />, muted: <span className="muted" /> }} />
                 </p>
                 <StorageKinds parts={held} total={total} />
                 {empty.length > 0 && (
                   <p className="small muted" style={{ margin: 0 }}>
-                    Nothing in {empty.length === 1 ? empty[0] : `${empty.slice(0, -1).join(", ")} or ${empty[empty.length - 1]}`}.
+                    {t("storage.nothing_in", { what: empty.length === 1 ? empty[0] : t("storage.or", { list: empty.slice(0, -1).join(", "), last: empty.at(-1) }) })}
                   </p>
                 )}
               </>
             )}
             {(u.quota || u.namespace) && (
               <p className="small muted" style={{ margin: 0 }}>
-                Once a quota is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; reading, deleting and CI jobs carry on. Administrators set quotas.
+                {t("storage.when_full")}
               </p>
             )}
           </div>
@@ -1149,6 +1156,7 @@ function StorageUse({ ctx }: { ctx: Ctx }) {
 }
 
 function ProtectedTags({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav"]);
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["protected-tags", ctx.p.id];
@@ -1176,16 +1184,16 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
   return (
     <ListSection
       id="protected-tags"
-      title="Protected tags"
-      description="Who can create matching tags and run their pipelines, which get the protected CI variables. Nobody can move or delete them by pushing; Maintainers can delete them here."
-      add="Protect a tag"
+      title={t("nav:settings_sections.protected_tags")}
+      description={t("tags.description")}
+      add={t("tags.add")}
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
       form={
       <form
         className="stack"
-        aria-label="Protect a tag"
+        aria-label={t("tags.add")}
         onSubmit={(e) => {
           e.preventDefault();
           add.mutate();
@@ -1193,41 +1201,41 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
       >
         <ErrorBox error={error} />
         <div className="grid2">
-          <Field label="Tag or pattern" hint="e.g. v1.0 or v*">
+          <Field label={t("tags.name")} hint={t("tags.name_hint")}>
             <input value={form.name} {...AS_TYPED} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
-          <Field label="Allowed to create">
-            <Select value={form.create_access_level} onChange={(v) => setForm({ ...form, create_access_level: v })} options={PROTECT_LEVELS} />
+          <Field label={t("tags.allowed")}>
+            <Select value={form.create_access_level} onChange={(v) => setForm({ ...form, create_access_level: v })} options={protectLevels()} />
           </Field>
         </div>
-        <FormActions label="Protect tags" disabled={!form.name} busy={add.isPending} onCancel={close} />
+        <FormActions label={t("tags.protect")} disabled={!form.name} busy={add.isPending} onCancel={close} />
       </form>
       }
     >
       <Q q={list}>
         {(rules) => (
-          <div className="list" aria-label="Protected tags">
-            {rules.length === 0 && <div className="item muted">No protected tags.</div>}
+          <div className="list" aria-label={t("nav:settings_sections.protected_tags")}>
+            {rules.length === 0 && <div className="item muted">{t("tags.empty")}</div>}
             {rules.map((r) => (
               <div className={"item" + fresh.fresh(r.name)} key={r.id}>
                 <div className="grow" style={{ minWidth: 0 }}>
                   <code>{r.name}</code>
-                  <div className="small muted">{whoCan(r.create_access_level)} can create matching tags</div>
+                  <div className="small muted">{whoCan("create_tags", r.create_access_level)}</div>
                 </div>
                 <button
                   className="btn small danger"
-                  aria-label={`Unprotect ${r.name}`}
+                  aria-label={t("protect.unprotect_name", { name: r.name })}
                   onClick={async () => {
                     const ok = await confirm({
-                      title: `Unprotect the ${r.name.includes("*") ? "tags" : "tag"} ${r.name}?`,
-                      body: "Its rule goes: whoever can push to the project can create and delete matching tags.",
-                      action: "Unprotect",
+                      title: t(r.name.includes("*") ? "tags.unprotect_pattern" : "tags.unprotect", { name: r.name }),
+                      body: t("tags.unprotect_body"),
+                      action: t("protect.unprotect"),
                       danger: true,
                     });
                     if (ok) del.mutate(r.id);
                   }}
                 >
-                  Unprotect
+                  {t("protect.unprotect")}
                 </button>
               </div>
             ))}
@@ -1239,6 +1247,7 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
 }
 
 function DeployKeys({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav", "common"]);
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["deploy-keys", ctx.p.id];
@@ -1266,40 +1275,44 @@ function DeployKeys({ ctx }: { ctx: Ctx }) {
   return (
     <ListSection
       id="deploy-keys"
-      title="Deploy keys"
-      description="SSH keys that reach this repository only, read-only unless allowed to write."
-      add="Add a deploy key"
+      title={t("nav:settings_sections.deploy_keys")}
+      description={t("keys.description")}
+      add={t("keys.add")}
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
       form={
       <form
         className="stack"
-        aria-label="New deploy key"
+        aria-label={t("keys.new")}
         onSubmit={(e) => {
           e.preventDefault();
           add.mutate();
         }}
       >
         <ErrorBox error={error} />
-        <Field label="Title">
+        <Field label={t("keys.title")}>
           <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
         </Field>
-        <Field label="Public key">
-          <textarea placeholder="ssh-ed25519 AAAA…" value={form.key} onChange={(e) => setForm({ ...form, key: e.target.value })} />
+        <Field label={t("keys.key")}>
+          <textarea
+            placeholder="ssh-ed25519 AAAA…" // not words: an example
+            value={form.key}
+            onChange={(e) => setForm({ ...form, key: e.target.value })}
+          />
         </Field>
         <label className="check">
           <input type="checkbox" checked={form.can_push} onChange={(e) => setForm({ ...form, can_push: e.target.checked })} />
-          Grant write access
+          {t("keys.write")}
         </label>
-        <FormActions label="Add key" disabled={!form.key} busy={add.isPending} onCancel={close} />
+        <FormActions label={t("keys.add_key")} disabled={!form.key} busy={add.isPending} onCancel={close} />
       </form>
       }
     >
       <Q q={list}>
         {(keys) =>
           keys.length === 0 ? (
-            <EmptyRow>No deploy keys.</EmptyRow>
+            <EmptyRow>{t("keys.empty")}</EmptyRow>
           ) : (
             <div className="list">
               {keys.map((k) => (
@@ -1307,17 +1320,17 @@ function DeployKeys({ ctx }: { ctx: Ctx }) {
                   <div className="grow" style={{ minWidth: 0 }}>
                     <strong>{k.title}</strong>
                     <div className="small muted">
-                      {k.can_push ? "Can read and push" : "Can read"} · added {timeAgo(k.created_at)} · <span className="mono" style={{ overflowWrap: "anywhere" }}>
+                      {t(k.can_push ? "keys.can_push" : "keys.can_read")} · {t("keys.added", { when: ago(k.created_at) })} · <span className="mono" style={{ overflowWrap: "anywhere" }}>
                         {k.fingerprint}
                       </span>
                     </div>
                   </div>
                   <button
                     className="icon-btn"
-                    title="Delete"
-                    aria-label={`Delete deploy key ${k.title}`}
+                    title={t("common:actions.delete")}
+                    aria-label={t("keys.delete_name", { name: k.title })}
                     onClick={async () => {
-                      if (await confirm({ title: `Delete the deploy key “${k.title}”?`, body: "Machines that use it can no longer reach this repository.", action: "Delete key", danger: true }))
+                      if (await confirm({ title: t("keys.delete_title", { name: k.title }), body: t("keys.delete_body"), action: t("keys.delete"), danger: true }))
                         del.mutate(k.id);
                     }}
                   >
@@ -1333,12 +1346,9 @@ function DeployKeys({ ctx }: { ctx: Ctx }) {
   );
 }
 
-const MIRROR_INTERVALS = [
-  { value: "15", label: "Every 15 minutes" },
-  { value: "60", label: "Every hour" },
-  { value: "360", label: "Every 6 hours" },
-  { value: "1440", label: "Every day" },
-];
+const MIRROR_INTERVALS = ["15", "60", "360", "1440"] as const;
+/** How often a pull mirror looks, in a sentence: "every hour". */
+const mirrorEvery = (minutes: number | string) => say(`mirrors.every.${String(minutes) as "15"}`, { defaultValue: say("mirrors.every.minutes", { minutes }) });
 
 /** A mirror that has yet to say how its first update went. */
 const firstAwaited = (m: S["MirrorDto"]) => m.enabled && !m.last_success_at && !m.last_error;
@@ -1349,10 +1359,10 @@ const NEW_MIRROR: MirrorForm = { direction: "push", url: "", username: "", token
 /** A mirror's first update, in the window that adds it: under way, gone through, or why it did not,
  *  to correct it (Back), try again or leave it there. `empty`: this repository has nothing to send. */
 function FirstUpdate({ m, form, empty, onClose, onAgain, onBack }: { m?: S["MirrorDto"]; form: MirrorForm; empty: boolean; onClose: () => void; onAgain: () => void; onBack: () => void }) {
+  const { t } = useTranslation(["settings", "common"]);
   const pull = form.direction === "pull";
   const address = (m?.url ?? form.url.trim()).replace(/^https?:\/\//, "").replace(/\.git$/, "");
   const there = <b>{address}</b>;
-  const what = form.only_protected ? "the protected branches and every tag" : "every branch and tag";
   const works = !!m?.last_success_at;
   const why = works ? null : m?.last_error;
   // the server's words for a refusal, said of the address; its others as they are, without the address
@@ -1367,55 +1377,47 @@ function FirstUpdate({ m, form, empty, onClose, onAgain, onBack }: { m?: S["Mirr
         {why ? <CircleX size={15} aria-hidden /> : works ? <CheckCircle2 size={15} aria-hidden /> : <Loader2 size={15} className="spin" aria-hidden />}{" "}
         {denied ? (
           <>
-            <b>{address.split("/")[0]}</b> {token ? "refused the token" : "asks for a token"}, or has no such repository.
+            <Trans t={t} i18nKey={token ? "mirrors.token_refused" : "mirrors.token_asked"} components={{ host: <b>{address.split("/")[0]}</b> }} />
           </>
         ) : why ? (
-          `The first update failed: ${why.replace(/^unable to access '[^']*': /, "")}`
+          t("mirrors.first_failed", { error: why.replace(/^unable to access '[^']*': /, "") })
         ) : pull ? (
-          works ? (
-            <>This repository now has every branch and tag of {there}.</>
-          ) : (
-            <>Bringing over every branch and tag of {there}…</>
-          )
+          <Trans t={t} i18nKey={works ? "mirrors.pulled" : "mirrors.pulling"} components={{ there }} />
         ) : !works ? (
-          <>
-            Sending {what} to {there}…
-          </>
+          <Trans t={t} i18nKey={form.only_protected ? "mirrors.pushing_protected" : "mirrors.pushing"} components={{ there }} />
         ) : empty ? (
-          "Nothing to send yet: this repository is empty."
+          t("mirrors.nothing")
         ) : (
-          <>
-            {there} now has {what}.
-          </>
+          <Trans t={t} i18nKey={form.only_protected ? "mirrors.pushed_protected" : "mirrors.pushed"} components={{ there }} />
         )}
       </div>
       {(!why || denied) && (
         <span className="small muted">
           {why
-            ? `Check the address, ${token ? "and that the token can" : "or give a token that can"} ${pull ? "read" : "write"} there.`
+            ? t(token ? (pull ? "mirrors.check_token_read" : "mirrors.check_token_write") : pull ? "mirrors.give_token_read" : "mirrors.give_token_write")
             : !works
-              ? "A large repository takes a few minutes. You can close this window: it goes on."
+              ? t("mirrors.takes_time")
               : pull
-                ? `It looks there for changes ${MIRROR_INTERVALS.find((i) => i.value === form.interval_minutes)?.label.toLowerCase()}.`
-                : "From now on, each change here goes there too."}
+                ? t("mirrors.looks", { every: mirrorEvery(form.interval_minutes) })
+                : t("mirrors.follows")}
         </span>
       )}
       <div className="modal-actions">
         {why ? (
           <>
             <button type="button" className="btn ghost" style={{ marginRight: "auto" }} onClick={onClose}>
-              Cancel
+              {t("common:actions.cancel")}
             </button>
             <button type="button" className="btn" onClick={onAgain}>
-              Try again
+              {t("mirrors.again")}
             </button>
             <button ref={next} type="button" className="btn primary" onClick={onBack}>
-              Back
+              {t("mirrors.back")}
             </button>
           </>
         ) : (
           <button ref={next} type="button" className={works ? "btn primary" : "btn"} onClick={onClose}>
-            {works ? "Done" : "Close"}
+            {t(works ? "mirrors.done" : "mirrors.close")}
           </button>
         )}
       </div>
@@ -1424,6 +1426,7 @@ function FirstUpdate({ m, form, empty, onClose, onAgain, onBack }: { m?: S["Mirr
 }
 
 function Mirrors({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation(["settings", "nav", "common"]);
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["mirrors", ctx.p.id];
@@ -1499,13 +1502,13 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
     const pull = form.direction === "pull";
     const what = [form.direction, form.url.trim(), form.only_protected].join(" ");
     const ok = agreed.current === what || (await confirm({
-      title: pull ? "Make this repository a pull mirror?" : "Push this repository there?",
+      title: t(pull ? "mirrors.pull_ask" : "mirrors.push_ask"),
       body: pull
-        ? "Its branches and tags become the source's: branches and tags that exist only here are deleted, and nobody can push, commit or merge here until the mirror is removed."
+        ? t("mirrors.pull_body")
         : form.only_protected
-          ? "Protected branches and every tag are pushed there after each change, overwriting what is there."
-          : "Every branch and tag is pushed there after each change, overwriting what is there; branches and tags deleted here are deleted there.",
-      action: pull ? "Pull mirror" : "Push mirror",
+          ? t("mirrors.push_protected_body")
+          : t("mirrors.push_body"),
+      action: t(pull ? "mirrors.pull_do" : "mirrors.push_do"),
       danger: pull ? !ctx.p.empty_repo : !form.only_protected,
     }));
     if (!ok) return;
@@ -1515,13 +1518,13 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
   return (
     <ListSection
       id="mirroring"
-      title="Mirroring"
-      description="Keep this repository in step with another one, on any forge: pull its branches and tags from there (this repository is then read-only), or push them there after every change. Only the repository is mirrored: not issues, merge requests or LFS files."
-      add="Add a mirror"
+      title={t("nav:settings_sections.mirroring")}
+      description={t("mirrors.description")}
+      add={t("mirrors.add")}
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
-      steps={{ names: ["Settings", "First update"], at: sent ? 1 : 0 }}
+      steps={{ names: [t("mirrors.step_settings"), t("mirrors.step_update")], at: sent ? 1 : 0 }}
       keep={refused || add.isPending}
       form={
       sent ? (
@@ -1529,7 +1532,7 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
       ) : (
       <form
         className="stack"
-        aria-label="New mirror"
+        aria-label={t("mirrors.new")}
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -1537,43 +1540,43 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
       >
         <ErrorBox error={error} />
         <Segmented
-          label="Direction"
+          label={t("mirrors.direction")}
           value={form.direction}
           onChange={(direction) => setForm({ ...form, direction })}
           options={[
-            { value: "push", label: "Push to" },
-            { value: "pull", label: "Pull from", disabled: pulling, hint: pulling ? "This repository is already a pull mirror" : undefined },
+            { value: "push", label: t("mirrors.push_to") },
+            { value: "pull", label: t("mirrors.pull_from"), disabled: pulling, hint: pulling ? t("mirrors.already_pull") : undefined },
           ]}
         />
         <Field
-          label="Repository address"
-          hint={`Its http(s) clone address, without a name or password in it.${ctx.p.object_format === "sha256" ? " This project is SHA-256: the other repository must be SHA-256 too (GitHub has none)." : ""}`}
+          label={t("mirrors.address")}
+          hint={`${t("mirrors.address_hint")}${ctx.p.object_format === "sha256" ? ` ${t("mirrors.sha256_hint")}` : ""}`}
         >
           <input value={form.url} {...AS_TYPED} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="https://github.com/owner/repository.git" />
         </Field>
         <div className="grid2">
-          <Field label="Username" hint="Optional: GitLab, GitHub, Gitea and Forgejo take any name with a token.">
+          <Field label={t("mirrors.username")} hint={t("mirrors.username_hint")}>
             <input value={form.username} autoComplete="off" {...AS_TYPED} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           </Field>
-          <SecretField label="Token or password" hint={`${form.direction === "push" ? "With write access to the repository." : "Optional for a public repository."} Kept encrypted.`} whose="projects" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
+          <SecretField label={t("mirrors.token")} hint={t(form.direction === "push" ? "mirrors.token_push_hint" : "mirrors.token_pull_hint")} whose="projects" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
         </div>
         {form.direction === "pull" ? (
           <div className="row wrap">
-            <Select label="How often" value={form.interval_minutes} onChange={(v) => setForm({ ...form, interval_minutes: v })} options={MIRROR_INTERVALS} style={{ maxWidth: 220 }} />
+            <Select label={t("mirrors.how_often")} value={form.interval_minutes} onChange={(v) => setForm({ ...form, interval_minutes: v })} options={MIRROR_INTERVALS.map((value) => ({ value, label: value === "15" ? t("interval.minutes", { minutes: value }) : everyHours(Number(value) / 60) }))} style={{ maxWidth: 220 }} />
             <label className="check grow">
               <input type="checkbox" checked={form.trigger_pipelines} onChange={(e) => setForm({ ...form, trigger_pipelines: e.target.checked })} />
-              Run pipelines for what arrives (as you)
+              {t("mirrors.run_pipelines")}
             </label>
           </div>
         ) : (
           <label className="check top">
             <input type="checkbox" checked={form.only_protected} onChange={(e) => setForm({ ...form, only_protected: e.target.checked })} />
             <span>
-              Protected branches only <span className="faint small">· and nothing deleted there</span>
+              {t("mirrors.only_protected")} <span className="faint small">· {t("mirrors.nothing_deleted")}</span>
             </span>
           </label>
         )}
-        <FormActions label="Next" disabled={!form.url.trim()} busy={add.isPending} onCancel={close} />
+        <FormActions label={t("common:pager.next")} disabled={!form.url.trim()} busy={add.isPending} onCancel={close} />
       </form>
       )
       }
@@ -1582,50 +1585,50 @@ function Mirrors({ ctx }: { ctx: Ctx }) {
       <Q q={list}>
         {(mirrors) =>
           mirrors.length === 0 ? (
-            <EmptyRow>No mirrors.</EmptyRow>
+            <EmptyRow>{t("mirrors.empty")}</EmptyRow>
           ) : (
             <div className="list">
               {mirrors.map((m) => (
                 <div className={"item mirror-row" + fresh.fresh(m.id)} key={m.id}>
-                  <Badge>{m.direction === "pull" ? "Pull" : "Push"}</Badge>
+                  <Badge>{t(m.direction === "pull" ? "mirrors.pull" : "mirrors.push")}</Badge>
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="mono small ellipsis">{m.url}</div>
                     <div className="small">
                       {!m.enabled ? (
-                        <span className="faint">Paused</span>
+                        <span className="faint">{t("mirrors.paused")}</span>
                       ) : m.last_error ? (
                         <span className="error-text" title={m.last_error}>
-                          Failed {m.last_update_at ? timeAgo(m.last_update_at) : ""}: {m.last_error}
+                          {t("mirrors.failed", { when: m.last_update_at ? ago(m.last_update_at) : "", error: m.last_error })}
                         </span>
                       ) : m.last_success_at ? (
-                        <span className="faint">Updated {timeAgo(m.last_success_at)}</span>
+                        <span className="faint">{t("mirrors.updated", { when: ago(m.last_success_at) })}</span>
                       ) : (
-                        <span className="faint">Waiting for its first update…</span>
+                        <span className="faint">{t("mirrors.waiting")}</span>
                       )}
                       <span className="faint">
-                        {m.direction === "pull" ? ` · ${MIRROR_INTERVALS.find((i) => i.value === String(m.interval_minutes))?.label.toLowerCase() ?? `every ${m.interval_minutes} minutes`}` : ""}
-                        {m.only_protected ? " · protected branches" : ""}
-                        {m.trigger_pipelines ? " · runs pipelines" : ""}
-                        {m.has_token ? "" : " · no token"}
+                        {m.direction === "pull" ? ` · ${mirrorEvery(m.interval_minutes)}` : ""}
+                        {m.only_protected ? ` · ${t("mirrors.protected")}` : ""}
+                        {m.trigger_pipelines ? ` · ${t("mirrors.pipelines")}` : ""}
+                        {m.has_token ? "" : ` · ${t("mirrors.no_token")}`}
                       </span>
                     </div>
                   </div>
                   <div className="mirror-actions">
                     <button className="btn small" disabled={!m.enabled} onClick={() => act.mutate(() => api.post(`${base}/${m.id}/update`, {}))}>
-                      Update now
+                      {t("mirrors.update_now")}
                     </button>
                     <button className="btn small" onClick={() => act.mutate(() => api.put(`${base}/${m.id}`, { enabled: !m.enabled }))}>
-                      {m.enabled ? "Pause" : "Resume"}
+                      {t(m.enabled ? "mirrors.pause" : "mirrors.resume")}
                     </button>
                     <button
                       className="icon-btn"
-                      title="Delete"
-                      aria-label={`Delete mirror ${m.url}`}
+                      title={t("common:actions.delete")}
+                      aria-label={t("mirrors.delete_url", { url: m.url })}
                       onClick={async () => {
                         const ok = await confirm({
-                          title: `Delete the ${m.direction} mirror ${m.url}?`,
-                          body: m.direction === "pull" ? "The repository stops following its source and can be pushed to again (pausing keeps it read-only)." : "Changes here stop going there.",
-                          action: "Delete mirror",
+                          title: t(m.direction === "pull" ? "mirrors.delete_pull_title" : "mirrors.delete_push_title", { url: m.url }),
+                          body: t(m.direction === "pull" ? "mirrors.delete_pull_body" : "mirrors.delete_push_body"),
+                          action: t("mirrors.delete"),
                           danger: true,
                         });
                         if (ok) act.mutate(() => api.del(`${base}/${m.id}`));

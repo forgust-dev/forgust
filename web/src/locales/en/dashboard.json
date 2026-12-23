@@ -1,1 +1,82 @@
-{}
+{
+  "unsubscribe": {
+    "title": "Stop emails",
+    "invalid": "This link is not valid any more.",
+    "done": "You will not get emails about <project/> any more. You can change this in your <a>notification settings</a> or with the bell on the project's page.",
+    "ask": "Stop all emails about <project/>? Other projects are not affected.",
+    "submit": "Stop emails about {{project}}"
+  },
+  "archived": "Archived",
+  "personal": "Personal",
+  "scope": {
+    "label": "Which projects",
+    "all": "All",
+    "owned": "Owned",
+    "personal": "Personal",
+    "archived": "Archived"
+  },
+  "sort": {
+    "label": "Sort by",
+    "activity": "Last active first",
+    "name": "Name, A to Z",
+    "created": "Newest first"
+  },
+  "view": {
+    "label": "Show",
+    "list": "List",
+    "namespace": "By organization"
+  },
+  "filter": {
+    "projects": "Filter projects",
+    "organizations": "Filter organizations",
+    "explore": "Search projects"
+  },
+  "other_projects": "Other projects",
+  "none": {
+    "match": "No project matches “{{term}}”.",
+    "owned": "You don't own a project yet.",
+    "personal": "You have no personal project.",
+    "archived": "No archived project.",
+    "all": "No projects yet. <new>Create one</new>, <import>import one</import> or ask to be added to an organization.",
+    "organizations": "No organizations yet. <new>Create one</new> to share projects with a team.",
+    "organization_match": "No organization matches “{{term}}”.",
+    "explore": "Nothing to explore yet."
+  },
+  "card": {
+    "no_description": "No description",
+    "none_yours": "None of your projects",
+    "yours_one": "{{count}} of your project",
+    "yours_many": "{{count}} of your projects",
+    "yours_other": "{{count}} of your projects"
+  },
+  "sub": {
+    "projects": "Every project you are a member of, and how it is doing.",
+    "groups": "The organizations you can see, and your projects in each.",
+    "explore": "What others share: the internal and public projects.",
+    "explore_public": "Public projects. Sign in to see the instance's internal ones too."
+  },
+  "import": "Import",
+  "tabs": "Projects, organizations and what others share",
+  "create": {
+    "name": "Name",
+    "address": "Address",
+    "path": "Path",
+    "optional": "Optional",
+    "subgroup_sub": "A folder inside {{group}}: its members, CI variables and runners are inherited.",
+    "subgroup_sub_loading": "A folder inside the group: its members, CI variables and runners are inherited.",
+    "organization_sub": "It holds projects and subgroups, and its rules apply to everything inside.",
+    "subgroup": "Create subgroup",
+    "organization": "Create organization",
+    "project": "Create project",
+    "project_sub": "A Git repository with its merge requests, pipelines and members. Moving from GitLab, GitHub, Gitea or Forgejo? <a>Import projects</a> instead.",
+    "owner": "Owner",
+    "you": "{{name}} (you)",
+    "standard_storage": "Standard storage, {{hash}}",
+    "reftable_storage": "Reftable storage, {{hash}}",
+    "ref_storage": "Ref storage",
+    "ref_storage_hint": "Reftable suits a repository with very many branches and tags; files is the fastest to browse.",
+    "default": "Default",
+    "object_format": "Object format",
+    "object_format_hint": "Permanent. A <nowrap>SHA-256</nowrap> project can't be mirrored to or from a <nowrap>SHA-1</nowrap> repository, such as any on GitHub."
+  }
+}

@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import {
   AppWindow,
   BookOpen,
@@ -33,59 +35,54 @@ import type { Brand } from "./logos";
 
 type Block = S["MapBlock"];
 
-/** A kind of block, and its colour. */
-export const KIND: Record<S["MapKind"], [label: string, color: string]> = {
-  rust: ["Rust crate", "#c0581f"],
-  node: ["npm package", "#4f9a3a"],
-  python: ["Python project", "#3d7ab8"],
-  go: ["Go module", "#1a9bb5"],
-  code: ["Code", "#6b7a86"],
-  migrations: ["Schema", "#8a5cd0"],
-  docker: ["Image", "#2f6fe0"],
-  service: ["Service", "#6b7a86"],
-  helm: ["Helm chart", "#3a4bb0"],
-  kubernetes: ["Kubernetes", "#326ce5"],
-  ansible: ["Ansible", "#c43c3c"],
-  terraform: ["Terraform module", "#7b4fba"],
-  pulumi: ["Pulumi project", "#9b3c94"],
-  ci: ["CI", "#b8901a"],
-  docs: ["Docs", "#8a8178"],
-  other: ["Block", "#8a8178"],
+// read as it is said, in the language chosen then: what shows it calls `useTranslation`
+const say = i18next.getFixedT(null, "blocks");
+
+/** Each kind of block's colour. */
+const KIND_COLOR: Record<S["MapKind"], string> = {
+  rust: "#c0581f",
+  node: "#4f9a3a",
+  python: "#3d7ab8",
+  go: "#1a9bb5",
+  code: "#6b7a86",
+  migrations: "#8a5cd0",
+  docker: "#2f6fe0",
+  service: "#6b7a86",
+  helm: "#3a4bb0",
+  kubernetes: "#326ce5",
+  ansible: "#c43c3c",
+  terraform: "#7b4fba",
+  pulumi: "#9b3c94",
+  ci: "#b8901a",
+  docs: "#8a8178",
+  other: "#8a8178",
 };
 
-export const ROLE: Record<S["MapRole"], string> = {
-  web: "web",
-  api: "API",
-  cli: "CLI",
-  library: "library",
-  database: "database",
-  cache: "cache",
-  queue: "queue",
-  search: "search",
-  storage: "storage",
-  mail: "mail",
-};
+/** A kind of block, in words. */
+export const kindWord = (kind: S["MapKind"]) => say(`kind.${kind}`);
+/** What a block does, in a word. */
+export const roleWord = (role: S["MapRole"]) => say(`role.${role}`);
 
 /** What a block is, as its card says it: its kind, or what its manifest makes it (a role, a
  *  collection of roles); of code no manifest tells, its language. */
 export function kindName(b: Block): string {
-  if (b.kind === "code") return b.language ?? KIND.code[0];
+  if (b.kind === "code") return b.language ?? kindWord("code");
   if (b.kind === "ansible") {
-    if (b.manifests.some((m) => /(^|\/)galaxy\.yml$/.test(m.path))) return "Ansible collection";
-    if (b.roots.some((r) => /(^|\/)roles\/[^/]+$/.test(r.path))) return "Ansible role";
+    if (b.manifests.some((m) => /(^|\/)galaxy\.yml$/.test(m.path))) return say("kind.ansible_collection");
+    if (b.roots.some((r) => /(^|\/)roles\/[^/]+$/.test(r.path))) return say("kind.ansible_role");
   }
-  return KIND[b.kind][0];
+  return kindWord(b.kind);
 }
 
 /** Its kind's colour; of code no manifest tells, its language's. */
-export const kindColor = (b: Block) => (b.language && b.languages.find((l) => l.name === b.language)?.color) || KIND[b.kind][1];
+export const kindColor = (b: Block) => (b.language && b.languages.find((l) => l.name === b.language)?.color) || KIND_COLOR[b.kind];
 
 /** The same with its role: `Service · cache`. */
-export const kindAndRole = (b: Block) => `${kindName(b)}${b.role ? ` · ${ROLE[b.role]}` : ""}`;
+export const kindAndRole = (b: Block) => `${kindName(b)}${b.role ? ` · ${roleWord(b.role)}` : ""}`;
 
 /** What a block was before a merge request made it something else: of another kind, else of another
  *  role; none when it had no role. */
-export const kindBefore = (x: S["BlockChange"]): string | undefined => (x.block.kind !== x.kind_before ? KIND[x.kind_before][0] : x.role_before ? ROLE[x.role_before] : undefined);
+export const kindBefore = (x: S["BlockChange"]): string | undefined => (x.block.kind !== x.kind_before ? kindWord(x.kind_before) : x.role_before ? roleWord(x.role_before) : undefined);
 
 /** A service whose image has no logo here: what it does. */
 const ROLE_ICON: Record<S["MapRole"], LucideIcon> = {
@@ -137,36 +134,40 @@ const IMAGE_LOGO = new Map<string, Brand>([
 ]);
 
 /** The logo of a language, where no manifest tells more of its code than that. */
-const LANGUAGE_LOGO = new Map<string, Brand>([
-  ["JavaScript", "javascript"],
-  ["TypeScript", "typescript"],
-  ["Python", "python"],
-  ["Go", "go"],
-  ["Rust", "rust"],
-  ["Kotlin", "kotlin"],
-  ["Scala", "scala"],
-  ["C", "c"],
-  ["C++", "cpp"],
-  ["C#", "dotnet"],
-  ["F#", "dotnet"],
-  ["Visual Basic .NET", "dotnet"],
-  ["Swift", "swift"],
-  ["Dart", "dart"],
-  ["Elixir", "elixir"],
-  ["Erlang", "erlang"],
-  ["Haskell", "haskell"],
-  ["Julia", "julia"],
-  ["Clojure", "clojure"],
-  ["Perl", "perl"],
-  ["HTML", "html"],
-]);
+const LANGUAGE_LOGO = new Map<string, Brand>(
+  Object.entries<Brand>({
+    JavaScript: "javascript",
+    TypeScript: "typescript",
+    Python: "python",
+    Go: "go",
+    Rust: "rust",
+    Kotlin: "kotlin",
+    Scala: "scala",
+    C: "c",
+    "C++": "cpp",
+    "C#": "dotnet",
+    "F#": "dotnet",
+    "Visual Basic .NET": "dotnet",
+    Swift: "swift",
+    Dart: "dart",
+    Elixir: "elixir",
+    Erlang: "erlang",
+    Haskell: "haskell",
+    Julia: "julia",
+    Clojure: "clojure",
+    Perl: "perl",
+    HTML: "html",
+  }),
+);
 /** One without a logo here, and an icon that says it. */
-const LANGUAGE_ICON = new Map<string, LucideIcon>([
-  ["Java", Coffee],
-  ["Ruby", Gem],
-  ["Shell", SquareTerminal],
-  ["PowerShell", SquareTerminal],
-]);
+const LANGUAGE_ICON = new Map<string, LucideIcon>(
+  Object.entries<LucideIcon>({
+    Java: Coffee,
+    Ruby: Gem,
+    Shell: SquareTerminal,
+    PowerShell: SquareTerminal,
+  }),
+);
 
 /** What stands for a block: its technology's logo when it is known for sure (a crate's, an image's,
  *  a service running a known image, a language), else an icon of what it is. */
@@ -208,9 +209,9 @@ function mark(b: Block): { brand: Brand } | { icon: LucideIcon } {
 
 /** What a block's code is written in (`Go`, `TypeScript`); of one that is no code, its kind. */
 export function madeIn(b: Block): string {
-  if (b.kind === "rust") return "Rust";
-  if (b.kind === "python") return "Python";
-  if (b.kind === "go") return "Go";
+  if (b.kind === "rust") return "Rust"; // not words: a language
+  if (b.kind === "python") return "Python"; // not words: a language
+  if (b.kind === "go") return "Go"; // not words: a language
   const code = b.kind === "node" ? b.languages[0]?.name : undefined;
   return code === "TypeScript" || code === "JavaScript" ? code : kindName(b);
 }
@@ -221,16 +222,21 @@ const SOFTWARE: ReadonlySet<Brand> = new Set<Brand>([
   "postgresql", "mysql", "mariadb", "mongodb", "redis", "clickhouse", "rabbitmq", "kafka", "nats", "elasticsearch", "opensearch", "meilisearch", "minio", "nginx", "traefik", "caddy", "grafana", "prometheus",
 ]);
 /** What a service whose image has no logo here is for, when that says it all. */
-const FOR: Partial<Record<S["MapRole"], string>> = { database: "Database", cache: "Cache", queue: "Queue", search: "Search", storage: "Storage", mail: "Mail" };
+const FOR = ["database", "cache", "queue", "search", "storage", "mail"] as const;
+const forWhat = (role?: S["MapRole"] | null) => {
+  const what = FOR.find((r) => r === role);
+  return what && say(`for.${what}`);
+};
 
 /** What people call blocks named together: a service by the software it runs (`PostgreSQL`), else by
  *  what it is for (`Mail`); by its own name where two would read the same. */
 export function useUsualNames(blocks: Block[]): (b: Block) => string {
+  useTranslation("blocks"); // forWhat, again as the language changes
   const logos = useChunk(logosCode);
   const usual = (b: Block) => {
     if (b.kind !== "service") return blockTitle(b);
     const m = mark(b);
-    const name = "brand" in m ? SOFTWARE.has(m.brand) && logos?.LOGOS[m.brand].title : b.role && FOR[b.role];
+    const name = "brand" in m ? SOFTWARE.has(m.brand) && logos?.LOGOS[m.brand].title : forWhat(b.role);
     return name || blockTitle(b);
   };
   const names = blocks.map(usual);
@@ -322,9 +328,10 @@ export function BlockFaces({ b, max, links = true }: { b: Block; max: number; li
 }
 
 export function Faces({ people, links = true }: { people: { name: string; username?: string }[]; links?: boolean }) {
+  const { t } = useTranslation("blocks");
   if (!people.length) return null;
   return (
-    <span className="avatars overlap faces" role="group" aria-label={`Known by ${people.map((p) => p.name).join(", ")}`}>
+    <span className="avatars overlap faces" role="group" aria-label={t("known_by", { people: people.map((p) => p.name).join(", ") })}>
       {people.map((p) => {
         const face = <Avatar name={p.name} username={p.username} title={p.name} />;
         return links && p.username ? (

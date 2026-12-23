@@ -288,7 +288,7 @@ export function projectPages(p: S["ProjectDetail"], ref: string): { top: Item[];
     const web = `/${p.full_path}`;
     for (const sec of SETTINGS_SECTIONS) {
       if (sec.own && !p.can_own) continue;
-      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `${t("menu.settings")} › ${sec.label}`, icon: <Settings size={16} />, words: sec.words });
+      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `${t("menu.settings")} › ${sec.label}`, name: `${en.menu.settings} › ${sec.name}`, icon: <Settings size={16} />, words: sec.words });
     }
   }
   return { top, all };
@@ -354,7 +354,7 @@ export function groupPages(g: S["GroupDetail"]): { top: Item[]; all: Item[] } {
   if (g.can_admin) {
     const web = `/${g.full_path}`;
     for (const sec of groupSettingsSections(g)) {
-      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `${t("menu.settings")} › ${sec.label}`, icon: <Settings size={16} />, words: sec.words });
+      all.push({ to: `${web}/-/settings${sec.slug ? `/${sec.slug}` : ""}#${sec.id}`, label: `${t("menu.settings")} › ${sec.label}`, name: `${en.menu.settings} › ${sec.name}`, icon: <Settings size={16} />, words: sec.words });
     }
   }
   return { top, all };

@@ -1,22 +1,26 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import i18next, { type TFunction } from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, ChevronDown, ChevronRight, CircleSlash, FlaskConical, Gauge, XCircle } from "lucide-react";
 import { api, type S } from "../../../api/client";
 import type { Ctx } from "../Project";
 import { Segmented } from "../../../components/controls";
 import { took } from "../../../components/numbers";
+import { share } from "./phases";
 
 type Case = { suite?: string; classname?: string; name?: string; status?: string; message?: string; output?: string; time?: number };
 
-function line(t: { total: number; failed: number; errored: number; skipped: number; success: number }) {
-  const parts = [`${t.total} tests`, `${t.failed + t.errored} failed`, `${t.success} passed`];
-  if (t.skipped) parts.push(`${t.skipped} skipped`);
+function line(t: TFunction<"ci">, r: { total: number; failed: number; errored: number; skipped: number; success: number }) {
+  const parts = [t("n.tests", { count: r.total }), t("n.failed", { count: r.failed + r.errored }), t("n.passed", { count: r.success })];
+  if (r.skipped) parts.push(t("n.skipped", { count: r.skipped }));
   return parts.join(" · ");
 }
 
 /** One failing case, its message and output as text (never HTML). */
 export function Failure({ c, job }: { c: Case; job?: string }) {
+  const { t } = useTranslation("ci");
   const [open, setOpen] = useState(false);
   return (
     <li className="test-failure">
@@ -32,7 +36,7 @@ export function Failure({ c, job }: { c: Case; job?: string }) {
           {job && (
             <>
               {" "}
-              <span className="faint small">in {job}</span>
+              <span className="faint small">{t("tests.in_job", { job })}</span>
             </>
           )}
         </span>
@@ -40,7 +44,7 @@ export function Failure({ c, job }: { c: Case; job?: string }) {
       {open && (
         <pre className="test-output">
           {c.message ? `${c.message}\n\n` : ""}
-          {c.output || "(no output)"}
+          {c.output || t("tests.no_output")}
         </pre>
       )}
     </li>
@@ -50,6 +54,7 @@ export function Failure({ c, job }: { c: Case; job?: string }) {
 /** Every test of a pipeline, by job and suite, filterable; a failing one opens
  *  on its message and output (from the report's failures). */
 export function TestCaseList({ ctx, iid, label }: { ctx: Ctx; iid: number; label?: string }) {
+  const { t } = useTranslation(["ci", "common"]);
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState<"all" | "failed" | "skipped">("all");
   const [search, setSearch] = useState("");
@@ -68,25 +73,24 @@ export function TestCaseList({ ctx, iid, label }: { ctx: Ctx; iid: number; label
   return (
     <div className="test-cases">
       <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {open ? "Hide the tests" : "Show all tests"}
-        {label && ` of ${label}`}
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {label ? t(open ? "tests.hide_of" : "tests.show_of", { name: label }) : t(open ? "tests.hide" : "tests.show")}
       </button>
       {open && (
         <div className="stack" style={{ gap: 8, marginTop: 8 }}>
           <div className="row wrap" style={{ gap: 8 }}>
             <Segmented
-              label="Show"
+              label={t("tests.show_label")}
               value={show}
               onChange={setShow}
               options={[
-                { value: "all", label: "All" },
-                { value: "failed", label: "Failed" },
-                { value: "skipped", label: "Skipped" },
+                { value: "all", label: t("filter.all") },
+                { value: "failed", label: t("filter.failed") },
+                { value: "skipped", label: t("filter.skipped") },
               ]}
             />
-            <input className="small-input" placeholder="Filter by name" aria-label="Filter tests by name" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input className="small-input" placeholder={t("tests.filter")} aria-label={t("tests.filter_label")} value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          {cases.isLoading && <p className="muted small">Loading…</p>}
+          {cases.isLoading && <p className="muted small">{t("common:loading")}</p>}
           {(cases.data ?? []).map((j) => {
             const rows = j.cases.filter(keep);
             if (rows.length === 0) return null;
@@ -94,7 +98,7 @@ export function TestCaseList({ ctx, iid, label }: { ctx: Ctx; iid: number; label
             return (
               <div key={j.build_id} className="test-cases-job">
                 <div className="small strong">
-                  <Link to={`${ctx.web}/-/jobs/${j.build_id}`}>{j.job_name}</Link> <span className="muted">· {rows.length} shown</span>
+                  <Link to={`${ctx.web}/-/jobs/${j.build_id}`}>{j.job_name}</Link> <span className="muted">· {t("tests.shown", { count: rows.length })}</span>
                 </div>
                 {suites.map((s) => (
                   <div key={s}>
@@ -111,7 +115,7 @@ export function TestCaseList({ ctx, iid, label }: { ctx: Ctx; iid: number; label
               </div>
             );
           })}
-          {cases.data && cases.data.every((j) => j.cases.filter(keep).length === 0) && <p className="muted small">No test matches.</p>}
+          {cases.data && cases.data.every((j) => j.cases.filter(keep).length === 0) && <p className="muted small">{t("tests.no_match")}</p>}
         </div>
       )}
     </div>
@@ -119,6 +123,7 @@ export function TestCaseList({ ctx, iid, label }: { ctx: Ctx; iid: number; label
 }
 
 function CaseRowView({ c, failure }: { c: S["TestCaseBrief"]; failure?: Case }) {
+  const { t } = useTranslation("ci");
   const [open, setOpen] = useState(false);
   const failed = c.status === "failed" || c.status === "error";
   const icon = failed ? <XCircle size={14} className="ic-danger" /> : c.status === "skipped" ? <CircleSlash size={14} className="faint" /> : <CheckCircle2 size={14} className="ic-ok" />;
@@ -147,7 +152,7 @@ function CaseRowView({ c, failure }: { c: S["TestCaseBrief"]; failure?: Case }) 
       )}
       {open && (
         <pre className="test-output">
-          {failure ? `${failure.message ? `${failure.message}\n\n` : ""}${failure.output || "(no output)"}` : "(the report kept no details for this failure)"}
+          {failure ? `${failure.message ? `${failure.message}\n\n` : ""}${failure.output || t("tests.no_output")}` : t("tests.no_details")}
         </pre>
       )}
     </li>
@@ -156,17 +161,18 @@ function CaseRowView({ c, failure }: { c: S["TestCaseBrief"]; failure?: Case }) 
 
 /** A pipeline's test results (jobs with a JUnit report). */
 export function PipelineTests({ ctx, iid }: { ctx: Ctx; iid: number }) {
+  const { t } = useTranslation("ci");
   const q = useQuery({ queryKey: ["tests", ctx.p.id, iid], queryFn: () => api.get<S["PipelineTests"]>(`/projects/${ctx.p.id}/pipelines/${iid}/test_report`) });
-  const t = q.data;
-  if (!t || t.jobs.length === 0) return null;
+  const r = q.data;
+  if (!r || r.jobs.length === 0) return null;
   return (
-    <section className="card test-report" aria-label="Tests">
+    <section className="card test-report" aria-label={t("tests_title")}>
       <header className="row" style={{ gap: 8 }}>
         <FlaskConical size={16} />
-        <strong>Tests</strong>
-        <span className="muted small">{line(t)}</span>
+        <strong>{t("tests_title")}</strong>
+        <span className="muted small">{line(t, r)}</span>
       </header>
-      {t.jobs.map((j) => {
+      {r.jobs.map((j) => {
         const failures = (j.failures as unknown as Case[]) ?? [];
         return (
           <div key={j.build_id} className="test-job">
@@ -174,9 +180,9 @@ export function PipelineTests({ ctx, iid }: { ctx: Ctx; iid: number }) {
               {j.failed + j.errored > 0 ? <XCircle size={14} className="ic-danger" /> : <CheckCircle2 size={14} className="ic-ok" />}
               <Link to={`${ctx.web}/-/jobs/${j.build_id}`}>{j.job_name}</Link>
               <span className="muted">
-                {j.total} tests · {j.failed + j.errored} failed · {took(j.duration)}
+                {t("n.tests", { count: j.total })} · {t("n.failed", { count: j.failed + j.errored })} · {took(j.duration)}
               </span>
-              {j.error && <span className="error-text">Report not readable: {j.error}</span>}
+              {j.error && <span className="error-text">{t("tests.unreadable", { error: j.error })}</span>}
             </div>
             {failures.length > 0 && (
               <ul className="test-failures">
@@ -194,48 +200,54 @@ export function PipelineTests({ ctx, iid }: { ctx: Ctx; iid: number }) {
 }
 
 /** "pipeline #4" or "pipelines #4, #3". */
-const pipelinesText = (iids: number[]) => `pipeline${iids.length === 1 ? "" : "s"} ${iids.map((i) => `#${i}`).join(", ")}`;
+const pipelinesText = (t: TFunction<"ci">, iids: number[]) => t("tests.pipelines", { count: iids.length, list: iids.map((i) => `#${i}`).join(", ") });
 
 /** Links to the pipelines a summary reads (one per workflow). */
 function PipelineLinks({ ctx, iids }: { ctx: Ctx; iids: number[] }) {
+  const { t } = useTranslation("ci");
+  const links = iids.map((i, n) => (
+    <span key={i}>
+      {n > 0 && ", "}
+      <Link to={`${ctx.web}/-/pipelines/${i}`}>#{i}</Link>
+    </span>
+  ));
   return (
     <span className="small">
-      {iids.length === 1 ? "pipeline " : "pipelines "}
-      {iids.map((i, n) => (
-        <span key={i}>
-          {n > 0 && ", "}
-          <Link to={`${ctx.web}/-/pipelines/${i}`}>#{i}</Link>
-        </span>
-      ))}
+      <Trans t={t} i18nKey="tests.pipeline_links" count={iids.length} components={{ links: <>{links}</> }} />
     </span>
   );
 }
 
 /** A merge request's tests, compared with the target branch. */
 export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
+  const { t } = useTranslation("ci");
   const q = useQuery({ queryKey: ["mr-tests", ctx.p.id, iid], queryFn: () => api.get<S["MrTests"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/test_summary`) });
   const s = q.data;
   if (!s?.head) return null;
   const failing = s.new_failures.length + s.existing_failures.length;
   return (
-    <section className="card test-report" aria-label="Test summary">
+    <section className="card test-report" aria-label={t("tests.summary")}>
       <header className="row wrap" style={{ gap: 8 }}>
         <FlaskConical size={16} />
-        <strong>Test summary</strong>
-        <span className="muted small">{line(s.head)}</span>
+        <strong>{t("tests.summary")}</strong>
+        <span className="muted small">{line(t, s.head)}</span>
         <PipelineLinks ctx={ctx} iids={s.head_pipeline_iids} />
       </header>
       {s.base ? (
         <p className="small muted" style={{ margin: 0 }}>
-          Against the target branch ({pipelinesText(s.base_pipeline_iids)}): {s.new_failures.length} new failure{s.new_failures.length === 1 ? "" : "s"},{" "}
-          {s.existing_failures.length} already failing, {s.resolved.length} fixed.
+          {t("tests.against", {
+            pipelines: pipelinesText(t, s.base_pipeline_iids),
+            new: t("tests.new", { count: s.new_failures.length }),
+            already: t("tests.already", { count: s.existing_failures.length }),
+            fixed: t("tests.fixed", { count: s.resolved.length }),
+          })}
         </p>
       ) : (
-        failing > 0 && <p className="small muted" style={{ margin: 0 }}>No test results on the target branch to compare with.</p>
+        failing > 0 && <p className="small muted" style={{ margin: 0 }}>{t("tests.no_base")}</p>
       )}
       {s.new_failures.length > 0 && (
         <div>
-          <h3 className="small">New failures</h3>
+          <h3 className="small">{t("tests.new_title")}</h3>
           <ul className="test-failures">
             {s.new_failures.map((f, i) => (
               <Failure key={i} c={f.case as unknown as Case} job={f.job} />
@@ -245,7 +257,7 @@ export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
       )}
       {s.existing_failures.length > 0 && (
         <div>
-          <h3 className="small">Already failing</h3>
+          <h3 className="small">{t("tests.already_title")}</h3>
           <ul className="test-failures">
             {s.existing_failures.map((f, i) => (
               <Failure key={i} c={f.case as unknown as Case} job={f.job} />
@@ -255,7 +267,7 @@ export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
       )}
       {s.resolved.length > 0 && (
         <div>
-          <h3 className="small">Fixed</h3>
+          <h3 className="small">{t("tests.fixed_title")}</h3>
           <ul className="test-failures">
             {s.resolved.map((k) => (
               <li key={k} className="small">
@@ -267,20 +279,21 @@ export function MrTestSummary({ ctx, iid }: { ctx: Ctx; iid: number }) {
       )}
       {/* one list per workflow's pipeline: each has its own tests */}
       {s.head_pipeline_iids.map((p) => (
-        <TestCaseList key={p} ctx={ctx} iid={p} label={s.head_pipeline_iids.length > 1 ? `pipeline #${p}` : undefined} />
+        <TestCaseList key={p} ctx={ctx} iid={p} label={s.head_pipeline_iids.length > 1 ? t("pipeline_ref", { iid: p }) : undefined} />
       ))}
     </section>
   );
 }
 
 /** A change of coverage, in points: "+0.90", "−1.20", "no change". */
-function points(d: number) {
-  if (Math.abs(d) < 0.005) return "no change";
-  return `${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(2)}`;
+function points(t: TFunction<"ci">, d: number) {
+  if (Math.abs(d) < 0.005) return t("coverage_change.same");
+  return `${d > 0 ? "+" : "−"}${Number(Math.abs(d).toFixed(2)).toLocaleString(i18next.language, { minimumFractionDigits: 2, useGrouping: false })}`;
 }
 
 /** A merge request's coverage (read from its jobs' logs), against the target branch's. */
 export function MrCoverage({ ctx, iid, target }: { ctx: Ctx; iid: number; target: string }) {
+  const { t } = useTranslation("ci");
   const q = useQuery({
     queryKey: ["mr-coverage-change", ctx.p.id, iid],
     queryFn: () => api.get<S["MrCoverageChange"]>(`/projects/${ctx.p.id}/merge_requests/${iid}/coverage_change`),
@@ -288,23 +301,25 @@ export function MrCoverage({ ctx, iid, target }: { ctx: Ctx; iid: number; target
   const c = q.data;
   if (!c?.head) return null;
   return (
-    <section className="card test-report" aria-label="Coverage">
+    <section className="card test-report" aria-label={t("coverage")}>
       <header className="row wrap" style={{ gap: 8 }}>
         <Gauge size={16} />
-        <strong>Coverage</strong>
-        <span className="mono">{c.head.coverage.toFixed(2)}%</span>
+        <strong>{t("coverage")}</strong>
+        <span className="mono">{share(c.head.coverage.toFixed(2))}</span>
         <Link className="small" to={`${ctx.web}/-/pipelines/${c.head.pipeline_iid}`}>
-          pipeline #{c.head.pipeline_iid}
+          {t("pipeline_ref", { iid: c.head.pipeline_iid })}
         </Link>
       </header>
       <p className="small muted" style={{ margin: 0 }}>
         {c.base ? (
-          <>
-            <span className="mono">{points(c.head.coverage - c.base.coverage)}</span> against {target} ({c.base.coverage.toFixed(2)}%,{" "}
-            <Link to={`${ctx.web}/-/pipelines/${c.base.pipeline_iid}`}>pipeline #{c.base.pipeline_iid}</Link>)
-          </>
+          <Trans
+            t={t}
+            i18nKey="coverage_change.against"
+            values={{ target, coverage: share(c.base.coverage.toFixed(2)), iid: c.base.pipeline_iid }}
+            components={{ change: <span className="mono">{points(t, c.head.coverage - c.base.coverage)}</span>, a: <Link to={`${ctx.web}/-/pipelines/${c.base.pipeline_iid}`} /> }}
+          />
         ) : (
-          `No coverage on ${target} to compare with.`
+          t("coverage_change.no_base", { target })
         )}
       </p>
     </section>

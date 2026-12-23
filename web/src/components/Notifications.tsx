@@ -1,4 +1,6 @@
 import { useState } from "react";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
 import { Bell, BellOff, BellRing, Check } from "lucide-react";
@@ -8,31 +10,20 @@ import { useToast } from "../shell/toast";
 import { useSession } from "../session";
 import { Section } from "./ui";
 
-export const LEVELS: { value: string; label: string; hint: string }[] = [
-  { value: "watch", label: "Watch", hint: "Everything: new issues and merge requests, every comment and change" },
-  { value: "participating", label: "Participate", hint: "What you take part in, are assigned to or asked to review, and mentions" },
-  { value: "mention", label: "On mention", hint: "Only when someone @mentions you" },
-  { value: "disabled", label: "Disabled", hint: "Nothing" },
-];
+const LEVELS = ["watch", "participating", "mention", "disabled"] as const;
+type Level = (typeof LEVELS)[number];
 
-const label = (v: string) => LEVELS.find((l) => l.value === v)?.label ?? v;
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "account");
 
-/** What a level means, in a sentence: what you hear about `where` (`here`, `in your projects`). */
-function hear(level: string, where: string): string {
-  switch (level) {
-    case "watch":
-      return `You hear about everything ${where}: new issues and merge requests, every comment and change.`;
-    case "participating":
-      return `You hear about what you take part in, are assigned to or asked to review, and your mentions, ${where}.`;
-    case "mention":
-      return `You hear only when someone @mentions you ${where}.`;
-    default:
-      return `You hear about nothing ${where}.`;
-  }
-}
+const label = (v: string) => say(`notifications.level.${v as Level}`, { defaultValue: v });
+
+/** What a level means, in a sentence: what you hear about here (a project), or in your projects. */
+const hear = (level: string, where: "here" | "everywhere") => say(`notifications.hear_${where}.${LEVELS.find((l) => l === level) ?? "disabled"}`);
 
 /** Your default level, for every project you have not chosen one for. */
 export function NotificationDefaults() {
+  const { t } = useTranslation("account");
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ["notifications", "me"], queryFn: () => api.get<S["LevelDto"]>("/user/notification_settings") });
@@ -45,8 +36,8 @@ export function NotificationDefaults() {
     try {
       await api.put("/user/notification_settings", { level });
       qc.invalidateQueries({ queryKey: ["notifications"] });
-      toast.ok(`${label(level)} by default`, {
-        detail: `${hear(level, "in your projects")} A project's bell can say otherwise.`,
+      toast.ok(t("notifications.by_default", { level: label(level) }), {
+        detail: hear(level, "everywhere"),
         undo: before && before !== level && !back ? () => void set(before, true) : undefined,
       });
     } catch (e) {
@@ -57,15 +48,15 @@ export function NotificationDefaults() {
   return (
     <div className="settings-page">
       <Section
-        title="What you hear about"
-        description="Your default for every project. Choose otherwise for a project with the bell on its page. Watching by default covers the projects you are a member of."
+        title={t("notifications.what")}
+        description={t("notifications.what_about")}
       >
-        <div role="radiogroup" aria-label="Default notification level" className="card stack" style={{ padding: 16, gap: 8 }}>
+        <div role="radiogroup" aria-label={t("notifications.default_level")} className="card stack" style={{ padding: 16, gap: 8 }}>
           {LEVELS.map((l) => (
-            <label key={l.value} className="check top">
-              <input type="radio" name="level" checked={(picked ?? q.data?.level) === l.value} onChange={() => set(l.value)} />
+            <label key={l} className="check top">
+              <input type="radio" name="level" checked={(picked ?? q.data?.level) === l} onChange={() => set(l)} />
               <span>
-                <strong>{l.label}</strong> <span className="muted small">{l.hint}</span>
+                <strong>{label(l)}</strong> <span className="muted small">{t(`notifications.level_hint.${l}`)}</span>
               </span>
             </label>
           ))}
@@ -76,22 +67,12 @@ export function NotificationDefaults() {
   );
 }
 
-// (a kind the server adds must be named here: the type says so)
-const KINDS: Record<S["Kind"], { label: string; hint: string }> = {
-  mention: { label: "Mentions", hint: "Someone @mentions you" },
-  assignment: { label: "Assignments and review requests", hint: "You are assigned, or asked to review" },
-  activity: { label: "Activity", hint: "New issues and merge requests, comments, closing and merging" },
-  review: { label: "Reviews of your merge requests", hint: "Approved, or changes requested" },
-  pipeline_failed: { label: "Failed pipelines", hint: "Pipelines you started, and those of your merge requests" },
-  pipeline_fixed: { label: "Fixed pipelines", hint: "A pipeline passes where the one before failed" },
-  security: { label: "Security findings", hint: "What a scan found: vulnerable dependencies, secrets in the code" },
-};
-
 type Channel = "web" | "email" | "screen";
 
 /** Where each kind of notification goes: the bell in the app, a message on
  * screen as it arrives, an email. */
 function NotificationChannels() {
+  const { t } = useTranslation("account");
   const qc = useQueryClient();
   const toast = useToast();
   const key = ["notifications", "channels"];
@@ -116,36 +97,33 @@ function NotificationChannels() {
   };
   return (
     <Section
-      title="Where it goes"
-      description={
-        emailEnabled
-          ? "For each kind of notification: the bell at the top of the app, a message on screen when it arrives while the app is open, and an email."
-          : "For each kind of notification: the bell at the top of the app, and a message on screen when it arrives while the app is open."
-      }
+      title={t("notifications.where")}
+      description={t(emailEnabled ? "notifications.where_about" : "notifications.where_about_no_email")}
     >
       <div className="card" style={{ padding: "12px 16px" }}>
         {!emailEnabled && (
           <p className="small muted" style={{ marginTop: 0 }}>
-            This instance sends no email: notifications reach you in the app.
+            {t("notifications.no_email")}
           </p>
         )}
         <table className="notif-channels">
           <thead>
             <tr>
-              <th scope="col" aria-label="Kind" />
-              <th scope="col">In app</th>
-              <th scope="col">On screen</th>
-              {emailEnabled && <th scope="col">Email</th>}
+              <th scope="col" aria-label={t("notifications.kind_column")} />
+              <th scope="col">{t("notifications.channel.web")}</th>
+              <th scope="col">{t("notifications.channel.screen")}</th>
+              {emailEnabled && <th scope="col">{t("notifications.channel.email")}</th>}
             </tr>
           </thead>
           <tbody>
             {(q.data ?? []).map((c) => {
-              const k = KINDS[c.kind];
-              const box = (channel: Channel, name: string, disabled = false) => (
+              // (a kind the server adds must have its words: the type of the key says so)
+              const kind = t(`notifications.kind.${c.kind}`);
+              const box = (channel: Channel, disabled = false) => (
                 <td>
                   <input
                     type="checkbox"
-                    aria-label={`${k.label}: ${name}`}
+                    aria-label={t(`notifications.box.${channel}`, { kind })}
                     checked={on(c, channel) && !disabled}
                     disabled={disabled}
                     onChange={(e) => set(c.kind, channel, e.target.checked)}
@@ -155,13 +133,13 @@ function NotificationChannels() {
               return (
                 <tr key={c.kind}>
                   <th scope="row">
-                    <strong>{k.label}</strong>
-                    <span className="muted small notif-hint">{k.hint}</span>
+                    <strong>{kind}</strong>
+                    <span className="muted small notif-hint">{t(`notifications.kind_hint.${c.kind}`)}</span>
                   </th>
-                  {box("web", "in app")}
+                  {box("web")}
                   {/* what does not reach the bell cannot show on screen */}
-                  {box("screen", "on screen", !on(c, "web"))}
-                  {emailEnabled && box("email", "email")}
+                  {box("screen", !on(c, "web"))}
+                  {emailEnabled && box("email")}
                 </tr>
               );
             })}
@@ -174,6 +152,7 @@ function NotificationChannels() {
 
 /** The bell on a project (`name`): your level here (or your default). */
 export function NotificationBell({ projectId, name }: { projectId: number; name: string }) {
+  const { t } = useTranslation("account");
   const qc = useQueryClient();
   const toast = useToast();
   const key = ["notifications", "project", projectId];
@@ -184,7 +163,7 @@ export function NotificationBell({ projectId, name }: { projectId: number; name:
     try {
       const r = await api.put<S["LevelDto"]>(`/projects/${projectId}/notification_settings`, { level });
       qc.setQueryData(key, r);
-      toast.ok(`${name}: ${level === "global" ? `your default (${label(r.effective)})` : label(level)}`, {
+      toast.ok(level === "global" ? t("notifications.set_default", { project: name, level: label(r.effective) }) : t("notifications.set", { project: name, level: label(level) }), {
         detail: hear(r.effective, "here"),
         undo: before && before !== level && !back ? () => void set(before, true) : undefined,
       });
@@ -195,21 +174,21 @@ export function NotificationBell({ projectId, name }: { projectId: number; name:
   const effective = q.data?.effective ?? "participating";
   const Icon = effective === "watch" ? BellRing : effective === "disabled" ? BellOff : Bell;
   const current = q.data?.level ?? "global";
-  const items = [{ value: "global", label: "Your default", hint: "As in your settings" }, ...LEVELS];
+  const items = ["global", ...LEVELS] as const;
   return (
     <Menu.Root modal={false}>
-      <Menu.Trigger className="btn small" aria-label={`Notifications: ${label(effective)}`} title="Notifications for this project">
+      <Menu.Trigger className="btn small" aria-label={t("notifications.bell", { level: label(effective) })} title={t("notifications.bell_title")}>
         <Icon size={14} /> <span className="hide-narrow">{label(effective)}</span>
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="positioner" align="end" sideOffset={6}>
           <Menu.Popup className="dropdown notif-menu">
             {items.map((l) => (
-              <Menu.Item key={l.value} className="dropdown-item" onClick={() => set(l.value)}>
-                <span className="notif-check">{current === l.value && <Check size={14} />}</span>
+              <Menu.Item key={l} className="dropdown-item" onClick={() => set(l)}>
+                <span className="notif-check">{current === l && <Check size={14} />}</span>
                 <span>
-                  <strong>{l.label}</strong>
-                  <span className="muted small notif-hint">{l.hint}</span>
+                  <strong>{label(l)}</strong>
+                  <span className="muted small notif-hint">{t(`notifications.level_hint.${l}`)}</span>
                 </span>
               </Menu.Item>
             ))}

@@ -976,8 +976,8 @@ function Breadcrumbs() {
   if (items.length === 0) return <div className="grow" />;
   // a crumb that leads to a page of the menu, or that a section's own page is under; never one in
   // people's own words (a milestone's title)
-  const pages = menu.flatMap((it) => [it, ...(it.children ?? [])]);
-  const said = (c: { label: string; to?: string }) => pages.find((it) => nameOf(it) === c.label && c.to && it.to.split("?")[0] === c.to.split("?")[0])?.label ?? c.label;
+  const pages = menu.flatMap((it) => [it, ...(it.children ?? [])].flatMap((p) => [p, ...(p.unlisted ?? [])]));
+  const said = (c: { label: string; to?: string }) => pages.find((it) => nameOf(it) === c.label && c.to && `${it.to.split("?")[0]}/`.startsWith(`${c.to.split("?")[0]}/`))?.label ?? c.label;
   return (
     <nav className="breadcrumbs grow" aria-label={t("breadcrumb")}>
       {items.map((c, i) => (

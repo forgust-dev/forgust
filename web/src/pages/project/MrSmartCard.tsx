@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import i18next from "i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Boxes, ChevronDown, CircleAlert, CircleCheck, CircleMinus, CirclePlus, Clock3, Database, FileBraces, PencilLine, UserRoundPlus, type LucideIcon } from "lucide-react";
-import { nameOf, plural, refLink, type S } from "../../api/client";
+import { nameOf, refLink, type S } from "../../api/client";
 import { PathCode } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, Faces, kindAndRole, kindBefore } from "./blockMark";
 import { blockTitle, blockTo, type Expert } from "./blocks";
@@ -13,6 +15,9 @@ import type { Ctx } from "./Project";
 // The Smart View on a merge request's page: what it changes on one side, who it reaches on the
 // other, drawn as the Smart View draws its blocks, its answer in words on top; and the same words
 // for the merge box. What is said is worked out in mrSmart.ts.
+
+/** For what is worked out outside a component: called as one renders, which `useTranslation` renders again. */
+const say = i18next.getFixedT(null, "mergeRequests");
 
 /** Where a block is in the Smart View of the merge request; without one, the map it changes. */
 export type To = (block?: string) => string;
@@ -42,23 +47,25 @@ export const FACT: Record<Fact["kind"], { tone: "warn" | "danger" | "ok" | ""; i
 
 /** A fact in a few words, its blocks named up to `max`, else counted; leading to them (`to`). */
 export function FactWords({ f, max = 2, to }: { f: Fact; max?: number; to?: To }) {
-  const list = (blocks: S["MapBlock"][]) =>
-    blocks.length > max ? <span className="map-fact-count">{plural(blocks.length, "block")}</span> : andList(blocks.map((b) => <BlockName key={b.id} b={b} to={to?.(b.id)} />));
+  const { t } = useTranslation("mergeRequests");
+  const list = (blocks: S["MapBlock"][]) => (
+    <>{blocks.length > max ? <span className="map-fact-count">{t("fact.blocks", { count: blocks.length })}</span> : andList(blocks.map((b) => <BlockName key={b.id} b={b} to={to?.(b.id)} />))}</>
+  );
   switch (f.kind) {
     case "break":
-      return <><span>May break</span> {list(f.blocks)}</>;
+      return <Trans t={t} i18nKey="fact.break" components={{ w: <span />, blocks: list(f.blocks) }} />;
     case "data":
-      return <>Deletes data</>;
+      return <>{t("fact.data")}</>;
     case "map":
-      return <>Breaks the Smart View</>;
+      return <>{t("fact.map")}</>;
     case "removes":
-      return <><span>Removes</span> {list(f.blocks)}</>;
+      return <Trans t={t} i18nKey="fact.removes" components={{ w: <span />, blocks: list(f.blocks) }} />;
     case "adds":
-      return <><span>Adds</span> {list(f.blocks)}</>;
+      return <Trans t={t} i18nKey="fact.adds" components={{ w: <span />, blocks: list(f.blocks) }} />;
     case "renames":
-      return <><span>Renames</span> {list(f.blocks)}</>;
+      return <Trans t={t} i18nKey="fact.renames" components={{ w: <span />, blocks: list(f.blocks) }} />;
     case "becomes":
-      return <><span>Changes what</span> {list(f.blocks)} is</>;
+      return <Trans t={t} i18nKey="fact.becomes" components={{ w: <span />, blocks: list(f.blocks) }} />;
     case "link":
       return <>{list([f.from])} <span>{f.verb}</span> {list([f.to])}</>;
     case "changes":
@@ -71,7 +78,7 @@ export function FactWords({ f, max = 2, to }: { f: Fact; max?: number; to?: To }
 type Sign = "del" | "mod" | "add" | "more" | "unread";
 /** A line of it; or several of a kind, counted, which open in place (`lines`). */
 type Line = { sign: Sign; text: ReactNode; lines?: Line[] };
-const SIGN: Record<Sign, [mark: string, said: string]> = { del: ["−", "Removed: "], mod: ["~", "Changed: "], add: ["+", "Added: "], more: ["…", ""], unread: ["?", ""] };
+const SIGN = { del: ["−", "map.removed"], mod: ["~", "map.changed"], add: ["+", "map.added"], more: ["…"], unread: ["?"] } as const satisfies Record<Sign, readonly [mark: string, said?: string]>;
 
 export function Lines({ lines }: { lines: Line[] }) {
   return (
@@ -84,6 +91,7 @@ export function Lines({ lines }: { lines: Line[] }) {
 }
 
 function LineRow({ l }: { l: Line }) {
+  const { t } = useTranslation("mergeRequests");
   const [open, setOpen] = useState(false);
   const [mark, said] = SIGN[l.sign];
   return (
@@ -91,7 +99,7 @@ function LineRow({ l }: { l: Line }) {
       <li className={l.sign}>
         <b aria-hidden>{mark}</b>
         <span>
-          <span className="visually-hidden">{said}</span>
+          <span className="visually-hidden">{said && `${t(said)} `}</span>
           {l.lines ? (
             <button type="button" className="map-more" aria-expanded={open} onClick={() => setOpen(!open)}>
               {l.text}
@@ -107,7 +115,7 @@ function LineRow({ l }: { l: Line }) {
   );
 }
 
-const ELEMENTS = ["field", "value", "schema"] as const;
+const ELEMENTS = [["field", "fields"], ["value", "values"], ["schema", "schemas"]] as const;
 
 /** What a contract loses or gains: its operations named, three at most; the rest named when there
  *  is little of it, else counted. */
@@ -116,7 +124,7 @@ function elements(k: S["MapContractChange"], list: S["MapContractElement"][], mo
     sign,
     text: (
       <>
-        {e.kind === "schema" && <i>{TYPES_WORD[k.kind]} </i>}
+        {e.kind === "schema" && <i>{say(`map.${TYPES_WORD[k.kind]}`)} </i>}
         {/* a nested name breaks after its dots, never inside a field's number; a route after its slashes */}
         {e.kind === "operation" ? <PathCode text={e.name} /> : <PathCode text={(e.schema ? `${e.schema}.${e.name}` : e.name).replace(" = ", "\u00a0=\u00a0")} at="." />}
       </>
@@ -126,55 +134,64 @@ function elements(k: S["MapContractChange"], list: S["MapContractElement"][], mo
   const named = cut(ops, false);
   const others = ops.slice(named.length);
   const out = named.map(line);
-  if (others.length) out.push({ sign, text: plural(others.length, "more operation"), lines: others.map(line) });
-  for (const kind of ELEMENTS) {
+  if (others.length) out.push({ sign, text: say("map.operations", { count: others.length }), lines: others.map(line) });
+  for (const [kind, many] of ELEMENTS) {
     const of = list.filter((e) => e.kind === kind);
     if (of.length === 1 || (of.length === 2 && !ops.length)) out.push(...of.map(line));
-    else if (of.length) out.push({ sign, text: plural(of.length, kind === "schema" ? TYPES_WORD[k.kind] : kind), lines: of.map(line) });
+    else if (of.length) out.push({ sign, text: say(`map.${many === "schemas" ? `${TYPES_WORD[k.kind]}s` as const : many}`, { count: of.length }), lines: of.map(line) });
   }
   // more than the server lists
-  if (more) out.push({ sign, text: `${more} more` });
+  if (more) out.push({ sign, text: say("map.more", { count: more }) });
   return out;
 }
 
 export function contractLines(k: S["MapContractChange"]): Line[] {
-  if (k.how !== "changed") return [{ sign: k.how === "removed" ? "del" : "add", text: "the whole file" }];
+  if (k.how !== "changed") return [{ sign: k.how === "removed" ? "del" : "add", text: say("map.whole_file") }];
   return [...elements(k, k.removed, k.more_removed, "del"), ...elements(k, k.added, k.more_added, "add")];
 }
 
-/** What a migration does, as SQL says it: one, then several of a kind. In the order shown, what
- *  goes first. */
-const DB: [what: S["MapDbWhat"], sign: Sign, one: (n: ReactNode, c: ReactNode, to: ReactNode, d: S["MapDbChange"]) => ReactNode, many: (n: number) => string][] = [
-  ["drop_table", "del", (n) => <><i>drop table</i> {n}</>, (n) => `drop ${n} tables`],
-  ["delete_rows", "del", (n) => <><i>delete rows of</i> {n}</>, (n) => `delete rows of ${n} tables`],
-  ["drop_column", "del", (_, c) => <><i>drop</i> {c}</>, (n) => `drop ${n} columns`],
-  ["drop_view", "del", (n) => <><i>drop view</i> {n}</>, (n) => `drop ${n} views`],
-  ["recreate_table", "mod", (n) => <><i>recreate table</i> {n}</>, (n) => `recreate ${n} tables`],
-  ["rename_table", "mod", (n, _, to) => <><i>rename</i> {n} <i>→</i> {to}</>, (n) => `rename ${n} tables`],
-  ["rename_column", "mod", (_, c, to) => <><i>rename</i> {c} <i>→</i> {to}</>, (n) => `rename ${n} columns`],
-  ["rename_value", "mod", (n, _, to, d) => <><i>rename</i> {d.column} <i>→</i> {to} <i>in</i> {n}</>, (n) => `rename ${n} values`],
-  ["change_column", "mod", (_, c, to, d) => <><i>change</i> {c}{d.to && <> <i>→</i> {to}</>}</>, (n) => `change ${n} columns`],
-  ["require_column", "mod", (_, c) => <><i>require</i> {c}</>, (n) => `require ${n} columns`],
-  ["change_view", "mod", (n) => <><i>change view</i> {n}</>, (n) => `change ${n} views`],
-  ["update_rows", "mod", (n) => <><i>update rows of</i> {n}</>, (n) => `update rows of ${n} tables`],
-  ["create_table", "add", (n) => <><i>create table</i> {n}</>, (n) => `create ${n} tables`],
-  ["create_view", "add", (n) => <><i>create view</i> {n}</>, (n) => `create ${n} views`],
-  ["add_column", "add", (_, c) => <><i>add</i> {c}</>, (n) => `add ${n} columns`],
-  ["add_value", "add", (n, _, to) => <><i>add</i> {to} <i>to</i> {n}</>, (n) => `add ${n} values`],
-  ["insert_rows", "add", (n) => <><i>insert rows into</i> {n}</>, (n) => `insert rows into ${n} tables`],
+/** What a migration does (`db`, `db_many` in the catalog): in the order shown, what goes first. */
+const DB: [what: S["MapDbWhat"], sign: Sign][] = [
+  ["drop_table", "del"],
+  ["delete_rows", "del"],
+  ["drop_column", "del"],
+  ["drop_view", "del"],
+  ["recreate_table", "mod"],
+  ["rename_table", "mod"],
+  ["rename_column", "mod"],
+  ["rename_value", "mod"],
+  ["change_column", "mod"],
+  ["require_column", "mod"],
+  ["change_view", "mod"],
+  ["update_rows", "mod"],
+  ["create_table", "add"],
+  ["create_view", "add"],
+  ["add_column", "add"],
+  ["add_value", "add"],
+  ["insert_rows", "add"],
 ];
 
 function databaseLines(g: S["MapMigrationsChange"]): Line[] {
   const out: Line[] = [];
-  for (const [what, sign, one, many] of DB) {
+  for (const [what, sign] of DB) {
     const of = g.done.filter((d) => d.what === what);
-    const lines = of.map((d): Line => ({ sign, text: one(<PathCode text={d.name} at="." />, <PathCode text={`${d.name}.${d.column ?? ""}`} at="." />, <PathCode text={d.to ?? ""} at="." />, d) }));
+    const lines = of.map((d): Line => ({
+      sign,
+      text: (
+        <Trans
+          t={say}
+          i18nKey={`db.${what === "change_column" && d.to ? "change_column_to" : what}`}
+          values={{ column: d.column }}
+          components={{ i: <i />, n: <PathCode text={d.name} at="." />, c: <PathCode text={`${d.name}.${d.column ?? ""}`} at="." />, to: <PathCode text={d.to ?? ""} at="." /> }}
+        />
+      ),
+    }));
     if (of.length <= 2) out.push(...lines);
-    else out.push({ sign, text: many(of.length), lines });
+    else out.push({ sign, text: say(`db_many.${what}`, { count: of.length }), lines });
   }
-  if (g.how === "added" && !out.length) out.push({ sign: "add", text: "the whole folder" });
-  if (g.more) out.push({ sign: "more", text: plural(g.more, "more change") });
-  if (g.unread) out.push({ sign: "unread", text: `${plural(g.unread, "statement")} not read` });
+  if (g.how === "added" && !out.length) out.push({ sign: "add", text: say("map.whole_folder") });
+  if (g.more) out.push({ sign: "more", text: say("map.more_changes", { count: g.more }) });
+  if (g.unread) out.push({ sign: "unread", text: say("map.unread", { count: g.unread }) });
   return out;
 }
 
@@ -196,9 +213,10 @@ function tally(p: Part): [del: number, mod: number, add: number] {
 /** The migrations already there that it changes or removes: the database that ran them does not see
  *  it. Its own line whatever else there is. */
 function Rewrites({ g }: { g: S["MapMigrationsChange"] }) {
+  const { t } = useTranslation("mergeRequests");
   const which = (paths: string[], more: number) => ({
-    names: andSome(paths.map((p) => <PathCode key={p} text={p.startsWith(`${g.path}/`) ? p.slice(g.path.length + 1) : p} />), 2, more),
-    it: paths.length + more === 1 ? "it" : "them",
+    components: { names: <>{andSome(paths.map((p) => <PathCode key={p} text={p.startsWith(`${g.path}/`) ? p.slice(g.path.length + 1) : p} />), 2, more)}</> },
+    count: paths.length + more,
   });
   const edited = which(g.edited, g.more_edited);
   const removed = which(g.removed, g.more_removed);
@@ -206,12 +224,12 @@ function Rewrites({ g }: { g: S["MapMigrationsChange"] }) {
     <>
       {g.edited.length > 0 && (
         <Note care>
-          Changes {edited.names}, already there: a database that ran {edited.it} does not run {edited.it} again
+          <Trans t={t} i18nKey="map.edited" {...edited} />
         </Note>
       )}
       {g.removed.length > 0 && (
         <Note care>
-          Removes {removed.names}, already there: a database that ran {removed.it} keeps what {removed.it === "it" ? "it" : "they"} did
+          <Trans t={t} i18nKey="map.dropped" {...removed} />
         </Note>
       )}
     </>
@@ -219,9 +237,10 @@ function Rewrites({ g }: { g: S["MapMigrationsChange"] }) {
 }
 
 export function Note({ care, children }: { care?: boolean; children: ReactNode }) {
+  const { t } = useTranslation("mergeRequests");
   return (
     <p className={`map-note${care ? " care" : ""}`}>
-      {care ? <CircleAlert size={13} role="img" aria-label="Needs care:" /> : <PencilLine size={13} aria-hidden />}
+      {care ? <CircleAlert size={13} role="img" aria-label={t("map.care")} /> : <PencilLine size={13} aria-hidden />}
       <span>{children}</span>
     </p>
   );
@@ -229,12 +248,13 @@ export function Note({ care, children }: { care?: boolean; children: ReactNode }
 
 /** What changes in a file, and what else is to be known of it. */
 export function PartBody({ p, to }: { p: Part; to: To }) {
+  const { t } = useTranslation("mergeRequests");
   return (
     <>
       <Lines lines={partLines(p)} />
       {p.along.length > 0 && (
         <Note>
-          Used by {andSome(p.along.map((b) => <BlockName key={b.id} b={b} to={to(b.id)} />), 3)}, also changed here
+          <Trans t={t} i18nKey="map.along" count={p.along.length} components={{ names: <>{andSome(p.along.map((b) => <BlockName key={b.id} b={b} to={to(b.id)} />), 3)}</> }} />
         </Note>
       )}
       {p.database && <Rewrites g={p.database} />}
@@ -265,7 +285,10 @@ function TileHead({ mark, name, to, sub, children }: { mark: ReactNode; name: Re
 
 /** What a tile stands for: a block, or a file of none. */
 const Mark = ({ b }: { b?: S["MapBlock"] }) => (b ? <BlockMark b={b} /> : <FileBraces className="smart-mark map-file" aria-hidden />);
-const Tag = ({ state }: { state: "new" | "gone" }) => <span className={`smart-mark-tag tone-${state === "new" ? "ok" : "danger"}`}>{state === "new" ? "New" : "Gone"}</span>;
+function Tag({ state }: { state: "new" | "gone" }) {
+  const { t } = useTranslation("mergeRequests");
+  return <span className={`smart-mark-tag tone-${state === "new" ? "ok" : "danger"}`}>{t(`map.${state}`)}</span>;
+}
 export const Path = ({ path }: { path: string }) => (
   <span className="map-path" title={path}>
     <bdi>{path}</bdi>
@@ -300,51 +323,57 @@ function SourceTile({ from, to }: { from: Source; to: To }) {
   );
 }
 
-export const Approved = ({ by }: { by: string }) => (
-  <span className="map-fine">
-    <CircleCheck size={13} aria-hidden />
-    Approved by @{by}
-  </span>
-);
+export function Approved({ by }: { by: string }) {
+  const { t } = useTranslation("mergeRequests");
+  return (
+    <span className="map-fine">
+      <CircleCheck size={13} aria-hidden />
+      {t("approved_by", { who: `@${by}` })}
+    </span>
+  );
+}
 
 /** A block it reaches: what it has to do with the change, who knows it, and asking them. */
-function TargetTile({ t, files, to, ask }: { t: Target; files: number; to: To; ask: ReactNode }) {
-  if (t.data) {
-    const tables = t.data.length > 2 ? plural(t.data.length, "table") : andList(t.data.map((n) => <PathCode key={n} text={n} at="." />));
+function TargetTile({ x, files, to, ask }: { x: Target; files: number; to: To; ask: ReactNode }) {
+  const { t } = useTranslation("mergeRequests");
+  if (x.data) {
+    const tables = x.data.length > 2 ? t("map.tables", { count: x.data.length }) : andList(x.data.map((n) => <PathCode key={n} text={n} at="." />));
     return (
-      <div className={`map-tile${t.ok ? "" : " risk"}`} data-target={t.key}>
-        <TileHead mark={<Database className="smart-mark map-data" aria-hidden />} name={<>Data in {tables}</>} sub={t.ok ? <Approved by={t.ok} /> : <span className="map-why">A revert does not bring it back</span>} />
+      <div className={`map-tile${x.ok ? "" : " risk"}`} data-target={x.key}>
+        <TileHead mark={<Database className="smart-mark map-data" aria-hidden />} name={<Trans t={t} i18nKey="map.data_in" components={{ tables: <>{tables}</> }} />} sub={x.ok ? <Approved by={x.ok} /> : <span className="map-why">{t("map.no_revert")}</span>} />
       </div>
     );
   }
-  const b = t.block!;
+  const b = x.block!;
   let sub: ReactNode = kindAndRole(b);
-  if (t.ok) sub = <Approved by={t.ok} />;
-  else if (t.reads) {
+  if (x.ok) sub = <Approved by={x.ok} />;
+  else if (x.reads) {
     // this file, when there is one; which of them, when there are others beside it
-    const n = t.reads.paths.length;
-    const which = n > 1 ? `these ${n} files` : files > 1 ? nameOf(t.reads.paths[0]) : "this file";
-    sub = t.reads.risk ? <span className="map-why">Still uses {which}</span> : `Uses ${which}`;
+    const n = x.reads.paths.length;
+    const how = x.reads.risk ? "still" : "uses";
+    const words = n > 1 ? t(`map.${how}_files`, { count: n }) : files > 1 ? t(`map.${how}_file`, { file: nameOf(x.reads.paths[0]) }) : t(`map.${how}_this`);
+    sub = x.reads.risk ? <span className="map-why">{words}</span> : words;
   }
   return (
-    <div className={`map-tile${t.tone === "warn" ? " risk" : t.state ? ` ${t.state}` : ""}`} data-target={t.key}>
-      <TileHead mark={<BlockMark b={b} />} name={blockTitle(b)} to={t.state === "gone" ? undefined : to(b.id)} sub={sub}>
-        {t.state && <Tag state={t.state} />}
-        {!ask && t.state !== "gone" && <BlockFaces b={b} max={3} />}
+    <div className={`map-tile${x.tone === "warn" ? " risk" : x.state ? ` ${x.state}` : ""}`} data-target={x.key}>
+      <TileHead mark={<BlockMark b={b} />} name={blockTitle(b)} to={x.state === "gone" ? undefined : to(b.id)} sub={sub}>
+        {x.state && <Tag state={x.state} />}
+        {!ask && x.state !== "gone" && <BlockFaces b={b} max={3} />}
       </TileHead>
       {ask}
-      {t.state === "new" && b.description && <p className="map-about">{b.description}</p>}
+      {x.state === "new" && b.description && <p className="map-about">{b.description}</p>}
     </div>
   );
 }
 
 /** A block on its own: it comes, it goes, or it becomes something else. */
 function AloneTile({ a, to }: { a: Alone; to: To }) {
+  const { t } = useTranslation("mergeRequests");
   const b = a.block;
   const was = a.before && kindBefore(a.before);
   return (
     <div className={`map-tile${a.state ? ` ${a.state}` : ""}`}>
-      <TileHead mark={<BlockMark b={b} />} name={blockTitle(b)} to={a.state === "gone" ? undefined : to(b.id)} sub={a.renamed ? `Was called ${a.renamed}` : was ? `${kindAndRole(b)}, was ${was}` : kindAndRole(b)}>
+      <TileHead mark={<BlockMark b={b} />} name={blockTitle(b)} to={a.state === "gone" ? undefined : to(b.id)} sub={a.renamed ? t("map.was_called", { name: a.renamed }) : was ? t("map.was", { now: kindAndRole(b), was }) : kindAndRole(b)}>
         {a.state && <Tag state={a.state} />}
         {a.state !== "gone" && <BlockFaces b={b} max={3} />}
       </TileHead>
@@ -355,13 +384,14 @@ function AloneTile({ a, to }: { a: Alone; to: To }) {
 
 /** How much changes in a file shown folded, and what opens it. */
 function Counts({ p, open, toggle }: { p: Part; open: boolean; toggle: () => void }) {
+  const { t } = useTranslation("mergeRequests");
   const [del, mod, add] = tally(p);
   return (
-    <button type="button" className="map-counts" aria-expanded={open} aria-label={`What changes in ${p.path}`} onClick={toggle}>
+    <button type="button" className="map-counts" aria-expanded={open} aria-label={t("map.what_changes", { path: p.path })} onClick={toggle}>
       {del > 0 && <b className="del">−{del}</b>}
       {mod > 0 && <b className="mod">~{mod}</b>}
       {add > 0 && <b className="add">+{add}</b>}
-      {p.contract && p.contract.how !== "changed" && <span>{p.contract.how === "added" ? "new file" : "file removed"}</span>}
+      {p.contract && p.contract.how !== "changed" && <span>{p.contract.how === "added" ? t("map.new_file") : t("map.file_removed")}</span>}
       <ChevronDown size={14} aria-hidden />
     </button>
   );
@@ -385,7 +415,8 @@ function RestTile({ r, to }: { r: Rest; to: To }) {
 
 // ---------------------------------------------------------------- the drawing
 
-function More({ n, what, marks, tone, onClick, ...data }: { n: number; what?: string; marks?: S["MapBlock"][]; tone?: string; onClick: () => void; "data-target"?: string }) {
+function More({ n, what, marks, tone, onClick, ...data }: { n: number; what?: "blocks" | "changes"; marks?: S["MapBlock"][]; tone?: string; onClick: () => void; "data-target"?: string }) {
+  const { t } = useTranslation("mergeRequests");
   return (
     <button type="button" className={`map-tile map-others${tone ? ` ${tone}` : ""}`} onClick={onClick} {...data}>
       {marks && marks.length > 0 && (
@@ -395,7 +426,7 @@ function More({ n, what, marks, tone, onClick, ...data }: { n: number; what?: st
           ))}
         </span>
       )}
-      <b>{what ? plural(n, `more ${what}`) : `${n} more`}</b>
+      <b>{t(what ? `map.more_${what}` : "map.more", { count: n })}</b>
       <ChevronDown size={14} aria-hidden />
     </button>
   );
@@ -413,7 +444,7 @@ function GroupRow({ g, to, ask }: { g: Group; to: To; ask: (t: Target) => ReactN
         {sources.map((x) => (
           <SourceTile key={x.key} from={x} to={to} />
         ))}
-        {g.sources.length > sources.length && <More n={g.sources.length - sources.length} what="block" onClick={() => setAll(true)} />}
+        {g.sources.length > sources.length && <More n={g.sources.length - sources.length} what="blocks" onClick={() => setAll(true)} />}
       </div>
       <div className="map-side">
         {targets.map((t, i) => (
@@ -424,14 +455,14 @@ function GroupRow({ g, to, ask }: { g: Group; to: To; ask: (t: Target) => ReactN
                 <span>{t.verb}</span>
               </span>
             )}
-            <TargetTile t={t} files={files} to={to} ask={ask(t)} />
+            <TargetTile x={t} files={files} to={to} ask={ask(t)} />
           </div>
         ))}
         {hidden.length > 0 && (
           <div className="map-end">
             <More
               n={hidden.length}
-              what={hidden.every((t) => t.block) ? "block" : undefined}
+              what={hidden.every((t) => t.block) ? "blocks" : undefined}
               marks={hidden.flatMap((t) => (t.block ? [t.block] : []))}
               tone={hidden.some((t) => t.tone === "warn") ? "risk" : ""}
               onClick={() => setAll(true)}
@@ -527,6 +558,7 @@ function Wires({ g }: { g: Group }) {
 
 /** What it changes that reaches nobody else: a quiet line under the drawing, each file a click away. */
 function RestLine({ rest, drawn, to }: { rest: Rest[]; drawn: Set<string>; to: To }) {
+  const { t } = useTranslation("mergeRequests");
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const shown = cut(rest, all);
@@ -536,7 +568,7 @@ function RestLine({ rest, drawn, to }: { rest: Rest[]; drawn: Set<string>; to: T
   return (
     <footer className="map-rest">
       <div className="map-rest-line">
-        <span className="muted">Also changes</span>
+        <span className="muted">{t("map.also")}</span>
         {shown.map((r) => (
           <span key={r.part.key} className="map-also">
             {byFile(r) ? (
@@ -552,7 +584,7 @@ function RestLine({ rest, drawn, to }: { rest: Rest[]; drawn: Set<string>; to: T
         ))}
         {rest.length > shown.length && (
           <button type="button" className="map-counts" onClick={() => setAll(true)}>
-            {rest.length - shown.length} more
+            {t("map.more", { count: rest.length - shown.length })}
             <ChevronDown size={14} aria-hidden />
           </button>
         )}
@@ -569,19 +601,20 @@ function RestLine({ rest, drawn, to }: { rest: Rest[]; drawn: Set<string>; to: T
   );
 }
 
-/** What a button that asks people to review says. */
-export const askWords = (who: S["UserBrief"][]) => `Ask ${who.map((u) => `@${u.username}`).join(", ")} to review`;
+/** What a button that asks people to review says, in the language chosen. */
+export const askWords = (who: S["UserBrief"][]) => say("ask", { who: who.map((u) => `@${u.username}`).join(", ") });
 
 /** Who to ask about a block it may break, and the button that asks them; once one of those who know
  *  it is asked, who it waits for. */
 export function Ask({ who, waited, onAsk }: { who: S["UserBrief"][]; waited: Expert[]; onAsk: () => void }) {
+  const { t } = useTranslation("mergeRequests");
   return (
     <div className="map-do">
       <Faces people={waited.length ? waited : who} />
       {waited.length ? (
         <span className="map-wait">
           <Clock3 size={13} aria-hidden />
-          Waiting for {waited.map((p) => `@${p.username}`).join(" or ")}
+          {t("map.waiting", { who: waited.map((p) => `@${p.username}`).join(` ${t("map.or")} `) })}
         </span>
       ) : (
         <button type="button" className="btn small wrap" onClick={onAsk}>
@@ -621,6 +654,7 @@ export function SmartCard({ ctx, m, said, aside }: { ctx: Ctx; m: S["MrDetail"];
 /** Its blocks in words, then drawn; `file`, its assay.toml; `ask`, what goes under one it may break
  *  (none: who knows it). */
 export function MapCard({ s, to, file, said, ask }: { s: MrSmart; to: To; file: string; said?: boolean; ask: (t: AtRisk) => ReactNode }) {
+  const { t } = useTranslation("mergeRequests");
   const all = facts(s);
   if (!all.length) return null;
   // its alerts come first
@@ -628,11 +662,11 @@ export function MapCard({ s, to, file, said, ask }: { s: MrSmart; to: To; file: 
   const link = (
     <Link to={to()} className="map-open">
       <Boxes size={15} aria-hidden />
-      Smart View
+      {t("map.title")}
     </Link>
   );
   return (
-    <section className="card map-card" aria-label="Smart View">
+    <section className="card map-card" aria-label={t("map.title")}>
       <header className="map-head">
         <h2>
           {words.length
@@ -679,7 +713,7 @@ function Body({ s, to, ask }: { s: MrSmart; to: To; ask: (t: Target) => ReactNod
     <>
       <div className="map-body">
         {shown}
-        {rows.length > shown.length && <More n={rows.length - shown.length} what="change" onClick={() => setAll(true)} />}
+        {rows.length > shown.length && <More n={rows.length - shown.length} what="changes" onClick={() => setAll(true)} />}
       </div>
       {quiet.length > 0 && <RestLine rest={quiet} drawn={drawn} to={to} />}
     </>

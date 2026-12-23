@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, qs, type S } from "../../api/client";
 import { useWaiting } from "../../components/ui";
@@ -34,9 +35,10 @@ export function useMrAct(ctx: Ctx, iid: number) {
 }
 
 /** Asks people to review it, beside those who are asked already. */
-export function useAskToReview(ctx: Ctx, m: S["MrDetail"], said = "Asked to review") {
+export function useAskToReview(ctx: Ctx, m: S["MrDetail"], said?: string) {
+  const { t } = useTranslation("mergeRequests");
   const act = useMrAct(ctx, m.iid);
-  return (who: S["UserBrief"][]) => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers, ...who].map((u) => u.id) }), said);
+  return (who: S["UserBrief"][]) => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}`, { reviewer_ids: [...m.reviewers, ...who].map((u) => u.id) }), said ?? t("asked"));
 }
 
 /** The map a merge request is told on, and how the job that makes its own goes. Not under "mr": a
@@ -76,16 +78,18 @@ export function useMrBlocks(ctx: Ctx, iid: number | undefined) {
 const compared = (mb: S["MrBlocks"]) => !!mb.changes && mb.changes.contracts.length + mb.changes.migrations.length > 0;
 
 /** What a merge request does to the blocks, read (mrSmart.ts): once for the same answer, whatever
- *  else changes of it (a comment). */
+ *  else changes of it (a comment), and again in another language. */
 export function useMrSmart(ctx: Ctx, m: S["MrDetail"] | undefined): MrSmart | undefined {
+  const { t } = useTranslation("mergeRequests");
   const mb = useMrBlocks(ctx, m?.iid).data;
-  return useMemo(() => (m && mb ? readSmart(m, mb) : undefined), [mb, m?.state, m?.approvals, m?.reviewers]);
+  return useMemo(() => (m && mb ? readSmart(m, mb) : undefined), [mb, m?.state, m?.approvals, m?.reviewers, t]);
 }
 
 /** What each open merge request of a list does to the blocks, by its number: nothing of those the
  *  Smart View knows nothing of. The list waits for it, a moment at most, so that no line of it comes
  *  in after the others. */
 export function useMrLines(ctx: Ctx, list: S["MrListItem"][] | undefined) {
+  const { t } = useTranslation("mergeRequests");
   const open = (list ?? []).filter((m) => m.state === "opened");
   const q = useQuery({
     // with the list's own: read again with it
@@ -102,7 +106,7 @@ export function useMrLines(ctx: Ctx, list: S["MrListItem"][] | undefined) {
         return m ? [[l.iid, readSmart({ ...m, approvals: l.approved_by.map((username) => ({ username })) }, l.blocks)]] : [];
       }),
     );
-  }, [q.data, list]);
+  }, [q.data, list, t]);
   return { lines, waiting: useWaiting(q) };
 }
 

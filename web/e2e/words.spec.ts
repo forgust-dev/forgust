@@ -4,10 +4,11 @@ import { test, expect, apiCall, isMobile, P } from "./fixtures";
 // The translated pages, in the test language (src/pseudo.ts): its words are all in accents, so
 // what shows in plain letters is not in the catalogs. A page goes here once it is translated,
 // with everything it can say: the answers below fill what the seeded data leaves empty.
-// `npm run words` reads the code for the same thing.
+// Code, a log and what people wrote in Markdown are not read. `npm run words` reads the code for
+// the same thing.
 
 /** Plain words that are right: names, each language in its own, and what `Intl` writes (it has no test language). */
-const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|[AP]M)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
+const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|[AP]M)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
 
 /** The strings the API answered with, longest first: names, titles, what the server says. A state
  *  or a kind among them is a word the page has to say in its own language. */
@@ -38,8 +39,8 @@ async function plain(page: Page, within: string, data: string[]) {
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
       for (let n: Node | null = root; n; n = walk.nextNode()) {
         if (n instanceof Text) {
-          if (!n.parentElement?.closest("style, script")) out.push(n.data);
-        } else if (n instanceof Element) for (const a of ["title", "aria-label", "placeholder", "alt", "aria-valuetext", "aria-description"]) if (n.hasAttribute(a)) out.push(n.getAttribute(a)!);
+          if (!n.parentElement?.closest("style, script, code, pre, kbd, .markdown, .cm-editor, .hs-x, .log, .diff-tree")) out.push(n.data);
+        } else if (n instanceof Element && !n.closest(".markdown")) for (const a of ["title", "aria-label", "placeholder", "alt", "aria-valuetext", "aria-description"]) if (n.hasAttribute(a)) out.push(n.getAttribute(a)!);
       }
     }
     return out;
@@ -212,6 +213,80 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
     await call("delete", `${at}/milestones/${empty.id}`);
     await call("delete", `${at}/labels/${label.id}`);
   }
+});
+
+/** What a machine reads, shown as it is: addresses, paths, scopes, events, variables, keys. */
+const TYPED = [/SHA256:\S+|sha256=HMAC\(.*?\)|ssh-ed25519 \S+/g, /\^\(.*/g, /\S*[a-z0-9][_/@=.:\\|]+[a-z0-9]\S*/gi, /\$\w+/g, /-----[A-Z ]+-----/g, /@\w+\S*/g];
+/** Said the same in every language: roles, products, the examples of a form, an event's name. */
+const NAMES = /\b(SSH|X-Forgust-Signature|docker|linux|login|Claude Code|GitLab|Owner|Maintainer|Developer|Reporter|Guest|Git|Vim|Web IDE|Playwright|SHA|HMAC|HH|MM|Acme|Marketplace|you|AAAA)\b/g;
+
+/** Reads each page and, with `forms`, the window each of its "Add …" buttons opens. */
+async function reads(page: Page, paths: string[], forms = false) {
+  const said = answers(page);
+  // whom and what the seed names; a log's sections, a commit's message proposed, what the server says
+  const seed = ["root", "Root", "e2e", "E2E", "shop", "Shop", "main", "cart"];
+  const check = async (what: string) => {
+    const read = async () => (await plain(page, "body", ["Executing \"step_script\" stage of the job script", "Preparing environment", "Update README.md", "Delete long.txt", "Merge !1 first: a stack merges from the bottom up", ...(await said()), ...seed])).filter((t) => /[a-z]{3}/i.test([...TYPED, NAMES, ...FINE].reduce((t, x) => t.replace(x, " "), t.replace(/\b(root|e2e|shop|main|cart)\b/gi, " "))));
+    // what is loading still counts as said once its answer is in
+    let left = await read();
+    for (let i = 0; i < 3 && left.length; i++) {
+      await page.waitForTimeout(200);
+      left = await read();
+    }
+    expect.soft(left, what).toEqual([]);
+  };
+  for (const path of paths) {
+    await page.goto(path);
+    await expect(page.locator("main h1, main h2, main .card, main .btn, .ide").first()).toBeAttached();
+    await expect(page.locator("main .spinner")).toHaveCount(0);
+    await check(path);
+    if (!forms) continue;
+    const adds = page.locator("main button.btn:has(.lucide-plus):enabled:visible");
+    for (let i = 0; i < (await adds.count()); i++) {
+      const words = await adds.nth(i).textContent();
+      await adds.nth(i).click();
+      const form = page.locator("[role=dialog]:visible").first();
+      if (!(await form.waitFor({ timeout: 1000 }).then(() => true, () => false))) break;
+      await check(`${path}: ${words}`);
+      await page.keyboard.press("Escape");
+      await expect(form).toHaveCount(0);
+    }
+  }
+}
+
+const PAGES: [string, string, string[], boolean?][] = [
+  ["a project's code", `${P}`, ["", "/-/tree/main", "/-/tree/main/docs", "/-/blob/main/README.md", "/-/blob/main/src/cart.rs", "/-/blame/main/src/cart.rs", "/-/commits/main", "/-/branches", "/-/tags", "/-/compare", "/-/compare/main...feature%2Fcheckout"]],
+  ["writing a project's code", `${P}/-`, ["/edit/main/README.md", "/new/main", "/delete/main/long.txt", "/ide/main", "/releases", "/releases/new", "/container_registry", "/smart_view"]],
+  ["merge requests", `${P}/-/merge_requests`, ["", "?state=merged", "/new", "/1", "/1/commits", "/1/pipelines", "/1/diffs", "/2"]],
+  ["pipelines", `${P}/-`, ["/pipelines", "/pipelines/new", "/pipelines/1", "/pipelines/1?view=timeline", "/pipeline_schedules", "/environments", "/environments/stopped"], true],
+  ["a project's security, members and analytics", `${P}/-`, ["/security", "/audit", "/members", "/analytics", "/analytics/ci", "/analytics/coverage"], true],
+  ["a project's settings", `${P}/-/settings`, ["", "/repository", "/merge_requests"], true],
+  ["a project's settings for its pipelines and beyond", `${P}/-/settings`, ["/ci_cd", "/automation", "/integrations"], true],
+  ["a group", "/e2e", ["", "/-/analytics", "/-/members", "/-/settings", "/-/settings/organization", "/-/settings/ci_cd", "/-/settings/automation", "/-/settings/integrations"], true],
+  ["projects, search and what is new", "", ["/dashboard/projects", "/dashboard/groups", "/explore", "/search?q=cart", "/search?q=cart&type=code", "/new/project", "/new/group", "/import", "/root"]],
+  ["the admin area", "/admin", ["", "/health", "/users", "/projects", "/storage", "/runners", "/dependency-updates"], true],
+  ["the admin area's settings", "/admin", ["/security-scanning", "/ai-review", "/smart-view", "/settings", "/secret-storage", "/jobs", "/backups", "/audit"], true],
+  ["your settings", "/profile", ["", "/keys", "/gpg_keys", "/tokens", "/assistants", "/security", "/sessions", "/notifications", "/appearance"], true],
+];
+for (const [what, under, paths, forms] of PAGES)
+  test(`${what}: nothing outside the catalogs`, async ({ page }) => {
+    test.slow();
+    await reads(page, paths.map((x) => under + x), forms);
+  });
+
+test("a job, a commit and Ctrl+K say nothing outside the catalogs", async ({ page }) => {
+  const call = await apiCall(page);
+  const { id } = await call("get", `/projects/${encodeURIComponent(P.slice(1))}`);
+  const [commit] = await call("get", `/projects/${id}/repository/commits?ref=main`);
+  const { jobs } = await call("get", `/projects/${id}/pipelines/1`);
+  await reads(page, [`commit/${commit.id}`, ...jobs.map((j: { id: number }) => `jobs/${j.id}`)].map((x) => `${P}/-/${x}`));
+  if (isMobile(page)) return;
+  const said = answers(page);
+  await page.goto(P);
+  await expect(page.locator("main h1").first()).toBeAttached();
+  await page.keyboard.press("Control+k");
+  await expect(page.locator(".palette input")).toBeVisible();
+  expect.soft((await plain(page, ".palette", await said())).filter((t) => !/^(root|main|e2e|shop|Tab|Web IDE)$/i.test(t))).toEqual([]);
 });
 
 test.describe("signed out", () => {

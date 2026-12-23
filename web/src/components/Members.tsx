@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchers } from "../prefetch";
-import { api, qs, timeAgo, type S } from "../api/client";
+import { Trans, useTranslation } from "react-i18next";
+import { api, qs, type S } from "../api/client";
+import { ago } from "../words";
 import { Avatar, ErrorBox, Field, LevelSelect, ListHead, Q, Section, Tile, useDebounced } from "./ui";
 import { Suggest } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
@@ -26,6 +28,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 
 /** Who to add: anyone on the instance, by name or username; the members already here say their role. */
 function PersonField({ value, onChange, members }: { value: string; onChange: (v: string) => void; members: S["MemberDto"][] }) {
+  const { t } = useTranslation("project");
   const found = useFound<S["UserDto"]>("users", value);
   return (
     <Suggest
@@ -34,8 +37,8 @@ function PersonField({ value, onChange, members }: { value: string; onChange: (v
       items={found.data ?? []}
       itemValue={(u) => u.username}
       loading={found.isPending}
-      empty="Nobody matches"
-      placeholder="Search by name or username"
+      empty={t("members.nobody")}
+      placeholder={t("members.search_person")}
       render={(u) => {
         const role = members.find((m) => m.user_id === u.id)?.access_level;
         return (
@@ -45,7 +48,7 @@ function PersonField({ value, onChange, members }: { value: string; onChange: (v
               <span>{u.name || u.username}</span>
               <span className="select-hint">@{u.username}</span>
             </span>
-            {role && <span className="suggest-mark">Member · {role}</span>}
+            {role && <span className="suggest-mark">{t("members.already", { role })}</span>}
           </>
         );
       }}
@@ -56,6 +59,7 @@ function PersonField({ value, onChange, members }: { value: string; onChange: (v
 /** Which group to share with, at any depth, by name or path; those shared with already say up to
  *  what. On a group's page, not itself, a parent or a subgroup (the server refuses them). */
 function GroupField({ value, onChange, shares, here }: { value: string; onChange: (v: string) => void; shares: S["ShareDto"][]; here?: string }) {
+  const { t } = useTranslation("project");
   const found = useFound<S["GroupDto"]>("groups", value);
   const related = (p: string) => !!here && (p === here || here.startsWith(`${p}/`) || p.startsWith(`${here}/`));
   return (
@@ -65,8 +69,8 @@ function GroupField({ value, onChange, shares, here }: { value: string; onChange
       items={(found.data ?? []).filter((g) => !related(g.full_path))}
       itemValue={(g) => g.full_path}
       loading={found.isPending}
-      empty="No group matches"
-      placeholder="Search by name or path"
+      empty={t("members.no_group")}
+      placeholder={t("members.search_group")}
       render={(g) => {
         const level = shares.find((s) => s.group_id === g.id)?.max_access_level;
         return (
@@ -76,7 +80,7 @@ function GroupField({ value, onChange, shares, here }: { value: string; onChange
               <span>{g.name}</span>
               <span className="select-hint">{g.full_path}</span>
             </span>
-            {level && <span className="suggest-mark">Shared · up to {level}</span>}
+            {level && <span className="suggest-mark">{t("members.already_shared", { level })}</span>}
           </>
         );
       }}
@@ -89,6 +93,7 @@ function GroupField({ value, onChange, shares, here }: { value: string; onChange
  *  is already, and a group's own subgroups (the server refuses them). What is typed stays valid: a
  *  path the list does not show is looked up on Move. */
 export function PlaceField({ value, onChange, leaveOut, personal }: { value: string; onChange: (v: string) => void; leaveOut: (path: string) => boolean; personal?: { path: string; name: string; avatar: string | null } }) {
+  const { t } = useTranslation("project");
   const found = useFound<S["GroupDto"]>("groups", value);
   const typed = value.trim().toLowerCase();
   type Place = { path: string; name: string; avatar?: string | null; personal?: boolean };
@@ -103,14 +108,14 @@ export function PlaceField({ value, onChange, leaveOut, personal }: { value: str
       items={places}
       itemValue={(x) => x.path}
       loading={found.isPending}
-      empty="No group matches"
-      placeholder="Search by name or path"
+      empty={t("members.no_group")}
+      placeholder={t("members.search_group")}
       render={(x) => (
         <>
           {x.personal ? <Avatar name={x.name} username={x.path} src={x.avatar} /> : <Tile name={x.name} src={x.avatar} group />}
           <span className="select-text">
             <span>{x.name}</span>
-            <span className="select-hint">{x.personal ? "Your personal namespace" : x.path}</span>
+            <span className="select-hint">{x.personal ? t("members.personal") : x.path}</span>
           </span>
         </>
       )}
@@ -120,6 +125,7 @@ export function PlaceField({ value, onChange, leaveOut, personal }: { value: str
 
 /** Members and sharing for a group (`/groups/:id`, `path` its full path) or project (`/projects/:id`). */
 export function Members({ base, canManage, kind, path, sub }: { base: string; canManage: boolean; kind: "group" | "project"; path?: string; sub?: string }) {
+  const { t } = useTranslation(["project", "nav"]);
   const qc = useQueryClient();
   const members = useQuery({ queryKey: ["members", base], queryFn: () => api.get<S["MemberDto"][]>(`${base}/members`) });
   // who the groups above bring: they reach it too, and are managed there
@@ -137,7 +143,6 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
   const fresh = useJustAdded();
   const confirm = useConfirm();
   const { user } = useSession();
-  const where = kind === "group" ? "this group and its projects" : "this project";
   // adding someone who is a member already, or a group shared with already, changes their level
   const isMember = members.data?.some((m) => same(m.username, username));
   const isShared = shares.data?.some((s) => same(s.group_full_path, shareGroup));
@@ -145,20 +150,18 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
   const askRemove = async (m: S["MemberDto"]) => {
     const you = m.username === user?.username;
     const ok = await confirm({
-      title: you ? `Leave ${kind === "group" ? "this group" : "this project"}?` : `Remove ${m.name || m.username}?`,
-      body: you
-        ? `You lose your direct access to ${where}. Access through a parent group or a shared group stays.`
-        : `@${m.username} loses their direct access to ${where}. Access through a parent group or a shared group stays.`,
-      action: you ? "Leave" : "Remove",
+      title: you ? t(`members.leave_title.${kind}`) : t("members.remove_title", { name: m.name || m.username }),
+      body: you ? t(`members.leave_body.${kind}`) : t(`members.remove_body.${kind}`, { username: m.username }),
+      action: t(you ? "members.leave" : "members.remove"),
       danger: true,
     });
     if (ok) remove.mutate(m.user_id);
   };
   const askUnshare = async (s: S["ShareDto"]) => {
     const ok = await confirm({
-      title: `Unshare the group ${s.group_full_path}?`,
-      body: `Its members lose the access this share gave them (up to ${s.max_access_level}). Their own memberships stay.`,
-      action: "Unshare",
+      title: t("members.unshare_title", { path: s.group_full_path }),
+      body: t("members.unshare_body", { level: s.max_access_level }),
+      action: t("members.unshare"),
       danger: true,
     });
     if (ok) unshare.mutate(s.group_id);
@@ -190,7 +193,7 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
   const share = useMutation({
     mutationFn: async () => {
       const g = await fetchers.pathResolve(shareGroup);
-      if (g.kind !== "group") throw new Error("not a group");
+      if (g.kind !== "group") throw new Error(t("members.not_group"));
       return api.post(`${base}/shares`, { group_id: g.id, max_access_level: shareLevel });
     },
     onSuccess: () => {
@@ -205,12 +208,12 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
   return (
     <div className="stack settings-page">
       {/* in the page, as a settings page's head: its first rule as far from it as theirs */}
-      <ListHead title="Members" sub={sub ?? "Who can reach this project, and what they can do."} />
+      <ListHead title={t("nav:menu.members")} sub={sub ?? t("members.sub")} />
       <ErrorBox error={error} />
       <ListSection
-        title="Members"
-        description={kind === "group" ? "Members of a group are members of every subgroup and project inside it." : "Project members are added on top of the members inherited from its groups."}
-        add={canManage ? "Add a member" : undefined}
+        title={t("nav:menu.members")}
+        description={t(`members.description.${kind}`)}
+        add={canManage ? t("members.add") : undefined}
         adding={adding}
         onAdd={() => setAdding(true)}
         onClose={closeAdd}
@@ -223,20 +226,20 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
             }}
           >
             <ErrorBox error={formError} />
-            <Field label="Username">
+            <Field label={t("members.username")}>
               <PersonField value={username} onChange={setUsername} members={members.data ?? []} />
             </Field>
-            <Field label="Role">
+            <Field label={t("members.role")}>
               <LevelSelect value={level} onChange={setLevel} />
             </Field>
-            <FormActions label={isMember ? "Change role" : "Add member"} disabled={!username.trim()} busy={add.isPending} onCancel={closeAdd} />
+            <FormActions label={t(isMember ? "members.change_role" : "members.add_member")} disabled={!username.trim()} busy={add.isPending} onCancel={closeAdd} />
           </form>
         }
       >
         <Q q={members}>
           {(list) =>
             list.length === 0 ? (
-              <EmptyRow>{inherited.data?.length ? "No direct members: everyone here comes from the groups above." : "No direct members: access may be inherited from parent groups."}</EmptyRow>
+              <EmptyRow>{t(inherited.data?.length ? "members.none_direct_above" : "members.none_direct")}</EmptyRow>
             ) : (
               <div className="list rows">
                 {list.map((m) => (
@@ -245,18 +248,18 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
                     <div className="grow" style={{ minWidth: 0 }}>
                       <div className="row-title">
                         <span className="ellipsis">{m.name}</span>
-                        {m.user_type !== "human" && <span className="pill">bot</span>}
+                        {m.user_type !== "human" && <span className="pill">{t("members.bot")}</span>}
                       </div>
                       <div className="row-meta">
                         <span>@{m.username}</span>
-                        <span>since {timeAgo(m.created_at)}</span>
+                        <span>{t("members.since", { when: ago(m.created_at) })}</span>
                       </div>
                     </div>
                     <span className="pill">{m.access_level}</span>
                     {/* a group keeps one owner at least: the last one is not removed (the server says so too) */}
                     {canManage && !(kind === "group" && m.access_level === "owner" && list.filter((o) => o.access_level === "owner").length === 1) && (
                       <button className="btn small danger" onClick={() => void askRemove(m)}>
-                        Remove
+                        {t("members.remove")}
                       </button>
                     )}
                   </div>
@@ -268,8 +271,8 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
       </ListSection>
       {(inherited.data?.length ?? 0) > 0 && (
         <Section
-          title="From the groups above"
-          description={`Members of the groups above reach ${where} too, with their role there. It is changed in that group.`}
+          title={t("members.above")}
+          description={t(`members.above_description.${kind}`)}
         >
           <div className="list rows">
             {inherited.data!.map((m) => (
@@ -278,12 +281,12 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="row-title">
                     <span className="ellipsis">{m.name}</span>
-                    {m.user_type !== "human" && <span className="pill">bot</span>}
+                    {m.user_type !== "human" && <span className="pill">{t("members.bot")}</span>}
                   </div>
                   <div className="row-meta">
                     <span>@{m.username}</span>
                     <span>
-                      from <Link to={`/${m.from_group.full_path}/-/members`}>{m.from_group.name}</Link>
+                      <Trans t={t} i18nKey="members.from" components={{ group: <Link to={`/${m.from_group.full_path}/-/members`}>{m.from_group.name}</Link> }} />
                     </span>
                   </div>
                 </div>
@@ -294,9 +297,9 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
         </Section>
       )}
       <ListSection
-        title="Shared with groups"
-        description="Every member of these groups gets access, up to the level set here."
-        add={canManage ? "Share with a group" : undefined}
+        title={t("members.shared")}
+        description={t("members.shared_description")}
+        add={canManage ? t("members.share_with") : undefined}
         adding={sharing}
         onAdd={() => setSharing(true)}
         onClose={closeShare}
@@ -309,30 +312,30 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
             }}
           >
             <ErrorBox error={formError} />
-            <Field label="Group path">
+            <Field label={t("members.group_path")}>
               <GroupField value={shareGroup} onChange={setShareGroup} shares={shares.data ?? []} here={kind === "group" ? path : undefined} />
             </Field>
-            <Field label="Up to">
+            <Field label={t("members.up_to")}>
               <LevelSelect value={shareLevel} onChange={setShareLevel} />
             </Field>
-            <FormActions label={isShared ? "Change level" : "Share"} disabled={!shareGroup.trim()} busy={share.isPending} onCancel={closeShare} />
+            <FormActions label={t(isShared ? "members.change_level" : "members.share")} disabled={!shareGroup.trim()} busy={share.isPending} onCancel={closeShare} />
           </form>
         }
       >
         <Q q={shares}>
           {(list) =>
             list.length === 0 ? (
-              <EmptyRow>Not shared with any group.</EmptyRow>
+              <EmptyRow>{t("members.not_shared")}</EmptyRow>
             ) : (
               <div className="list rows">
                 {list.map((s) => (
                   <div className={"item" + fresh.fresh(s.group_full_path)} key={s.group_id}>
                     <span className="tile group">{s.group_full_path.split("/").pop()?.[0]?.toUpperCase()}</span>
                     <span className="grow ref-name">{s.group_full_path}</span>
-                    <span className="pill">up to {s.max_access_level}</span>
+                    <span className="pill">{t("members.up_to_level", { level: s.max_access_level })}</span>
                     {canManage && (
                       <button className="btn small danger" onClick={() => void askUnshare(s)}>
-                        Unshare
+                        {t("members.unshare")}
                       </button>
                     )}
                   </div>

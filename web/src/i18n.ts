@@ -50,8 +50,8 @@ declare module "i18next" {
 
 /** The languages one can choose, each by its own name. */
 export const LANGUAGES = [
-  { value: "en", label: "English" },
-  { value: "fr", label: "Français" },
+  { value: "en", label: "English" }, // not words: the language's own name
+  { value: "fr", label: "Français" }, // not words: the language's own name
 ] as const;
 export type Language = (typeof LANGUAGES)[number]["value"];
 
@@ -118,7 +118,7 @@ export async function setLanguage(lng: Language) {
 }
 
 /** The language chosen in this browser, there before the first render. English until one is
- *  chosen, whatever the browser asks for: most pages are not translated yet. */
+ *  chosen, whatever the browser asks for. */
 export const languageReady = (() => {
   const kept = readPref<string>("language", "en");
   const lng = kept === PSEUDO ? PSEUDO : LANGUAGES.find((l) => l.value === kept)?.value;

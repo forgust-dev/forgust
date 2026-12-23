@@ -69,7 +69,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error ?? "error", data?.message ?? res.statusText);
+    throw new ApiError(res.status, data?.error ?? "error", data?.message ?? res.statusText); // not words: a code
   }
   if (method !== "GET" && MINE.test(path)) onMineChanged?.();
   const wrote = method !== "GET" ? PROJECT_WRITE.exec(path) : null;
@@ -133,72 +133,10 @@ export function qs(params: Record<string, string | number | boolean | undefined 
   return s ? `?${s}` : "";
 }
 
-/** "1 issue", "3 issues", "1,204 commits": a count and its noun. */
-/** "1 issue", "3 issues": the number and its word on one line (a no-break space). */
-export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()}\u00a0${n === 1 ? one : many}`;
-
-/** "a", "a and b", "a, b and c". */
-export const listAnd = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}` : (l[0] ?? ""));
 /** A bot as people know it: "dependabot", not "dependabot[bot]". */
 export const botName = (name: string) => name.replace(/\[bot\]$/i, "").trim() || name;
 
 export const LEVELS = ["guest", "reporter", "developer", "maintainer", "owner"] as const;
-
-export function timeAgo(ts: number | string): string {
-  const t = typeof ts === "number" ? ts * 1000 : Date.parse(ts);
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return "just now";
-  const units: [number, string][] = [
-    [60, "minute"],
-    [3600, "hour"],
-    [86400, "day"],
-    [86400 * 30, "month"],
-    [86400 * 365, "year"],
-  ];
-  let unit = units[0];
-  for (const u of units) if (s >= u[0]) unit = u;
-  const n = Math.floor(s / unit[0]);
-  // the number and its unit on one line: "19 days" never breaks after 19
-  return `${n}\u00a0${unit[1]}${n === 1 ? "" : "s"} ago`;
-}
-
-/** `timeAgo` in a few letters, where room is short (a phone's file tree, a blame's margin):
- *  "now", "5 min", "3 h", "19 d", "3 mo", "2 y". */
-export function shortAgo(ts: number | string): string {
-  const t = typeof ts === "number" ? ts * 1000 : Date.parse(ts);
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}\u00a0min`;
-  if (s < 86400) return `${Math.floor(s / 3600)}\u00a0h`;
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)}\u00a0d`;
-  if (s < 86400 * 365) return `${Math.floor(s / (86400 * 30))}\u00a0mo`;
-  return `${Math.floor(s / (86400 * 365))}\u00a0y`;
-}
-
-/**
- * How long until a moment to come: "in 5 minutes", "in 2 days" (timeAgo's
- * other way). One already past (a scheduler running late) is due any moment,
- * and says since when.
- */
-export function timeUntil(ts: number | string): string {
-  const t = typeof ts === "number" ? ts * 1000 : Date.parse(ts);
-  const s = (t - Date.now()) / 1000;
-  if (s <= -60) return `any moment now (due ${timeAgo(ts)})`;
-  if (s < 60) return "any moment now";
-  // each unit, and how many of it make the next
-  const units: [number, string, number][] = [
-    [60, "minute", 60],
-    [3600, "hour", 24],
-    [86400, "day", 30],
-    [86400 * 30, "month", Infinity],
-  ];
-  for (const [size, name, next] of units) {
-    const n = Math.round(s / size);
-    // 59.5 minutes is "in 1 hour", not "in 60 minutes"
-    if (n < next) return `in ${n}\u00a0${name}${n === 1 ? "" : "s"}`;
-  }
-  return "";
-}
 
 export function bytes(n: number): string {
   if (n < 1024) return `${n} B`;

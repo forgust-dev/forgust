@@ -6,10 +6,10 @@
     "you_know": "Vous connaissez cette partie",
     "broken": "{{name}} est cassé",
     "see_failure": "Voir l’échec",
-    "tests_failed_one": "{{count, number}} test a échoué dans le pipeline #{{pipeline}}, le dernier exécuté",
-    "tests_failed_many": "{{count, number}} de tests ont échoué dans le pipeline #{{pipeline}}, le dernier exécuté",
-    "tests_failed_other": "{{count, number}} tests ont échoué dans le pipeline #{{pipeline}}, le dernier exécuté",
-    "job_failed": "{{job}} a échoué dans le pipeline #{{pipeline}}, le dernier exécuté",
+    "tests_failed_one": "{{count, number}} test a échoué dans le pipeline #{{pipeline}}, sa dernière exécution",
+    "tests_failed_many": "{{count, number}} de tests ont échoué dans le pipeline #{{pipeline}}, sa dernière exécution",
+    "tests_failed_other": "{{count, number}} tests ont échoué dans le pipeline #{{pipeline}}, sa dernière exécution",
+    "job_failed": "{{job}} a échoué dans le pipeline #{{pipeline}}, sa dernière exécution",
     "review": "En attente de votre relecture",
     "review_by": "En attente de votre relecture · ouverte par {{author}}",
     "assigned": "Assigné à vous",
@@ -46,7 +46,7 @@
     "all_done": "Toutes les tâches sont faites"
   },
   "ready": {
-    "yes": "Prête à fusionner",
+    "yes": "Prête à être fusionnée",
     "no": "Pas prête",
     "passed": "Vérifications réussies : {{passed}} sur {{total}}",
     "left_one": "{{count}} vérification restante",

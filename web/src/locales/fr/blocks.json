@@ -1,1 +1,90 @@
-{}
+{
+  "kind": {
+    "rust": "Crate Rust",
+    "node": "Paquet npm",
+    "python": "Projet Python",
+    "go": "Module Go",
+    "code": "Code",
+    "migrations": "Schéma",
+    "docker": "Image",
+    "service": "Service",
+    "helm": "Chart Helm",
+    "kubernetes": "Kubernetes",
+    "ansible": "Ansible",
+    "ansible_collection": "Collection Ansible",
+    "ansible_role": "Rôle Ansible",
+    "terraform": "Module Terraform",
+    "pulumi": "Projet Pulumi",
+    "ci": "CI",
+    "docs": "Docs",
+    "other": "Bloc"
+  },
+  "role": {
+    "web": "web",
+    "api": "API",
+    "cli": "CLI",
+    "library": "bibliothèque",
+    "database": "base de données",
+    "cache": "cache",
+    "queue": "file d’attente",
+    "search": "recherche",
+    "storage": "stockage",
+    "mail": "e-mail"
+  },
+  "for": {
+    "database": "Base de données",
+    "cache": "Cache",
+    "queue": "File d’attente",
+    "search": "Recherche",
+    "storage": "Stockage",
+    "mail": "E-mail"
+  },
+  "verb": {
+    "uses": "utilise",
+    "builds": "construit",
+    "runs": "exécute",
+    "depends_on": "dépend de",
+    "connects": "se connecte à",
+    "calls": "appelle"
+  },
+  "verb_now": {
+    "uses": "utilise désormais",
+    "builds": "construit désormais",
+    "runs": "exécute désormais",
+    "depends_on": "dépend désormais de",
+    "connects": "se connecte désormais à",
+    "calls": "appelle désormais"
+  },
+  "verb_gone": {
+    "uses": "n’utilise plus",
+    "builds": "ne construit plus",
+    "runs": "n’exécute plus",
+    "depends_on": "ne dépend plus de",
+    "connects": "ne se connecte plus à",
+    "calls": "n’appelle plus"
+  },
+  "known_by": "Qui connaît : {{people}}",
+  "see": "Voir dans la Smart View",
+  "broken": {
+    "title": "Ce qui est en panne",
+    "is_broken": "<a>{{name}}</a> <bad>est en panne</bad>",
+    "tests_one": "{{count, number}} test échoue",
+    "tests_many": "{{count, number}} de tests échouent",
+    "tests_other": "{{count, number}} tests échouent",
+    "job": "{{job}} a échoué",
+    "its_job": "Son job <a>{{job}}</a> a échoué",
+    "tests_in_one": "{{count, number}} test a échoué dans le pipeline #{{pipeline}}, sa dernière exécution",
+    "tests_in_many": "{{count, number}} de tests ont échoué dans le pipeline #{{pipeline}}, sa dernière exécution",
+    "tests_in_other": "{{count, number}} tests ont échoué dans le pipeline #{{pipeline}}, sa dernière exécution",
+    "job_in": "{{job}} a échoué dans le pipeline #{{pipeline}}, sa dernière exécution",
+    "more_tests_one": "et {{count, number}} autre",
+    "more_tests_many": "et {{count, number}} d’autres",
+    "more_tests_other": "et {{count, number}} autres",
+    "ask": "Demander à {{name}}",
+    "ask_title": "Ouvrir un ticket pour {{name}} (@{{username}})",
+    "more_one": "Et {{count, number}} autre partie.",
+    "more_many": "Et {{count, number}} d’autres parties.",
+    "more_other": "Et {{count, number}} autres parties.",
+    "see_job": "Voir le job"
+  }
+}

@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, listAnd, timeAgo, type S } from "../api/client";
+import i18next from "i18next";
+import { useTranslation } from "react-i18next";
+import { api, type S } from "../api/client";
+import { ago, listed } from "../words";
 import { AS_TYPED, ErrorBox, Field, levelName, Q, StateBadge } from "./ui";
 import { Select } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
@@ -13,29 +16,26 @@ const EVENTS = ["push", "merge_request", "issue", "confidential_issue", "note", 
 
 /** What a hook posts: the JSON payload, or one message for a chat app's incoming webhook. */
 const FORMATS = [
-  { value: "generic", label: "JSON payload (GitLab's shapes)" },
-  { value: "slack", label: "Slack" },
-  { value: "mattermost", label: "Mattermost" },
-  { value: "discord", label: "Discord" },
-  { value: "matrix", label: "Matrix (hookshot)" },
-  { value: "teams", label: "Microsoft Teams (workflow)" },
+  { value: "generic" },
+  { value: "slack", label: "Slack" }, // not words: a product
+  { value: "mattermost", label: "Mattermost" }, // not words: a product
+  { value: "discord", label: "Discord" }, // not words: a product
+  { value: "matrix", label: "Matrix (hookshot)" }, // not words: a product
+  { value: "teams", label: "Microsoft Teams (workflow)" }, // not words: a product
 ];
-const formatName = (f: string) => FORMATS.find((x) => x.value === f)?.label.split(" (")[0] ?? f;
-/** What each event is, in words, for a hook's line. */
-const EVENT_WORDS: Record<string, string> = {
-  push: "pushes",
-  merge_request: "merge requests",
-  issue: "issues",
-  confidential_issue: "confidential issues",
-  note: "comments",
-  confidential_note: "confidential comments",
-  release: "releases",
-  pipeline: "pipelines",
-  build: "jobs",
-};
+const formatName = (f: string) => FORMATS.find((x) => x.value === f)?.label?.split(" (")[0] ?? f;
+
+// for what is said outside a component: read as it is said, in the language chosen then
+const say = i18next.getFixedT(null, "settings");
+/** What an event is, in words, for a hook's line. */
+const eventWords = (e: string) => say(`webhooks.event.${e as "push"}`, { defaultValue: e });
+
+/** The header that signs a delivery. */
+const SIGNATURE = "X-Forgust-Signature: sha256=HMAC(secret, body)"; // not words: a header
 
 /** Webhooks of a project (`/projects/:id`) or group (`/groups/:id`). */
 export function Webhooks({ base, title, description }: { base: string; title: string; description: ReactNode }) {
+  const { t } = useTranslation(["settings", "common"]);
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["hooks", base];
@@ -69,14 +69,14 @@ export function Webhooks({ base, title, description }: { base: string; title: st
       id="webhooks"
       title={title}
       description={description}
-      add="Add a webhook"
+      add={t("webhooks.add")}
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
       form={
       <form
         className="stack"
-        aria-label="New webhook"
+        aria-label={t("webhooks.new")}
         onSubmit={(e) => {
           e.preventDefault();
           add.mutate();
@@ -84,20 +84,18 @@ export function Webhooks({ base, title, description }: { base: string; title: st
       >
         <ErrorBox error={error} />
         <div className="grid2">
-          <Field label="URL" hint="Private and loopback addresses are refused">
+          <Field label={t("webhooks.url")} hint={t("webhooks.url_hint")}>
             <input inputMode="url" {...AS_TYPED} placeholder="https://ci.example.com/hooks/forgust" value={url} onChange={(e) => setUrl(e.target.value)} />
           </Field>
-          <SecretField label="Secret" hint="Signs each delivery: X-Forgust-Signature: sha256=HMAC(secret, body)." whose={base.startsWith("/projects/") ? "projects" : undefined} value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <SecretField label={t("webhooks.secret")} hint={t("webhooks.secret_hint", { header: SIGNATURE })} whose={base.startsWith("/projects/") ? "projects" : undefined} value={secret} onChange={(e) => setSecret(e.target.value)} />
         </div>
         <Field
-          label="Posts"
+          label={t("webhooks.posts")}
           hint={
-            format === "generic"
-              ? "The event's JSON payload, as GitLab sends it."
-              : "One short message per event, in the shape of the app's incoming webhook. Not sent: pipelines starting, jobs passing, merge request updates."
+            t(format === "generic" ? "webhooks.json_hint" : "webhooks.chat_hint")
           }
         >
-          <Select label="Posts" value={format} onChange={setFormat} options={FORMATS} />
+          <Select label={t("webhooks.posts")} value={format} onChange={setFormat} options={FORMATS.map(({ value, label }) => ({ value, label: label ?? t("webhooks.json") }))} />
         </Field>
         <div className="row wrap" style={{ gap: 16 }}>
           {EVENTS.map((ev) => (
@@ -107,14 +105,14 @@ export function Webhooks({ base, title, description }: { base: string; title: st
             </label>
           ))}
         </div>
-        <FormActions label="Add webhook" disabled={!url || events.length === 0} busy={add.isPending} onCancel={close} />
+        <FormActions label={t("webhooks.add_webhook")} disabled={!url || events.length === 0} busy={add.isPending} onCancel={close} />
       </form>
       }
     >
       <Q q={list}>
         {(hooks) =>
           hooks.length === 0 ? (
-            <EmptyRow>No webhooks.</EmptyRow>
+            <EmptyRow>{t("webhooks.empty")}</EmptyRow>
           ) : (
             <div className="list">
               {hooks.map((h) => (
@@ -125,22 +123,22 @@ export function Webhooks({ base, title, description }: { base: string; title: st
                         {h.url}
                       </code>
                       <div className="small muted">
-                        {h.format === "generic" ? "Called" : `Posts to ${formatName(h.format)}`} on {listAnd(h.events.map((e) => EVENT_WORDS[e] ?? e))}
+                        {t(h.format === "generic" ? "webhooks.called_on" : "webhooks.posts_on", { app: formatName(h.format), events: listed(h.events.map(eventWords)) })}
                       </div>
                     </div>
                     <div className="row" style={{ flex: "none", gap: 6 }}>
                       <button className="btn small" onClick={() => setOpen(open === h.id ? null : h.id)}>
-                        Deliveries
+                        {t("webhooks.deliveries")}
                       </button>
                       <button
                         className="icon-btn"
-                        title="Delete"
-                        aria-label={`Delete webhook ${h.url}`}
+                        title={t("common:actions.delete")}
+                        aria-label={t("webhooks.delete_url", { url: h.url })}
                         onClick={async () => {
                           const ok = await confirm({
-                            title: `Delete the webhook ${h.url}?`,
-                            body: "Nothing is sent there any more, and the list of its deliveries goes with it.",
-                            action: "Delete webhook",
+                            title: t("webhooks.delete_title", { url: h.url }),
+                            body: t("webhooks.delete_body"),
+                            action: t("webhooks.delete"),
                             danger: true,
                           });
                           if (ok) del.mutate(h.id);
@@ -162,13 +160,14 @@ export function Webhooks({ base, title, description }: { base: string; title: st
 }
 
 function Deliveries({ base, id }: { base: string; id: number }) {
+  const { t } = useTranslation("settings");
   const q = useQuery({ queryKey: ["deliveries", base, id], queryFn: () => api.get<S["Delivery"][]>(`${base}/hooks/${id}/deliveries`) });
   return (
     <div style={{ padding: "0 14px 10px" }}>
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
-            <p className="muted small">No deliveries yet.</p>
+            <p className="muted small">{t("webhooks.no_deliveries")}</p>
           ) : (
             <table className="small" style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
@@ -177,15 +176,15 @@ function Deliveries({ base, id }: { base: string; id: number }) {
                     <td>
                       {d.status === "delivered" ? (
                         <StateBadge tone="ok" icon={CircleCheck}>
-                          Delivered
+                          {t("webhooks.delivered")}
                         </StateBadge>
                       ) : d.status === "failed" ? (
                         <StateBadge tone="danger" icon={CircleX}>
-                          Failed
+                          {t("webhooks.failed")}
                         </StateBadge>
                       ) : (
                         <StateBadge tone="neutral" icon={Clock}>
-                          {d.status[0].toUpperCase() + d.status.slice(1)}
+                          {t(`webhooks.status.${d.status as "pending"}`, { defaultValue: d.status[0].toUpperCase() + d.status.slice(1) })}
                         </StateBadge>
                       )}
                     </td>
@@ -195,7 +194,7 @@ function Deliveries({ base, id }: { base: string; id: number }) {
                     <td>{d.response_code ?? "—"}</td>
                     <td className="muted">{d.error ?? ""}</td>
                     <td className="faint">
-                      {d.attempts} attempt(s) · {d.duration_ms ?? 0} ms · {timeAgo(d.created_at)}
+                      {t("webhooks.attempts", { attempts: d.attempts, ms: d.duration_ms ?? 0, when: ago(d.created_at) })}
                     </td>
                   </tr>
                 ))}
@@ -210,11 +209,12 @@ function Deliveries({ base, id }: { base: string; id: number }) {
 
 /** Approval rules: N approvals from users with at least a role. */
 export function ApprovalRules({ projectId }: { projectId: number }) {
+  const { t } = useTranslation(["settings", "common"]);
   const qc = useQueryClient();
   const confirm = useConfirm();
   const key = ["rules", projectId];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["ApprovalRule"][]>(`/projects/${projectId}/approval_rules`) });
-  const [name, setName] = useState("Maintainers");
+  const [name, setName] = useState("Maintainers"); // not words: the rule's name, as the server keeps it
   const [required, setRequired] = useState(1);
   const [level, setLevel] = useState("maintainer");
   const [error, setError] = useState<unknown>(null);
@@ -238,16 +238,16 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
   return (
     <ListSection
       id="approvals"
-      title="Merge request approvals"
-      description="How many approvals a merge request needs, and from whom, before it can be merged."
-      add="Add a rule"
+      title={t("approvals.title")}
+      description={t("approvals.description")}
+      add={t("approvals.add")}
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
       form={
       <form
         className="stack"
-        aria-label="New approval rule"
+        aria-label={t("approvals.new")}
         onSubmit={(e) => {
           e.preventDefault();
           save.mutate();
@@ -255,25 +255,25 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
       >
         <ErrorBox error={error} />
         <div className="row wrap">
-        <input style={{ width: 200 }} value={name} onChange={(e) => setName(e.target.value)} aria-label="Rule name" />
-        <input style={{ width: 80 }} type="number" min={1} max={20} value={required} onChange={(e) => setRequired(Number(e.target.value))} aria-label="Approvals required" />
-        <span className="muted">approvals from</span>
+        <input style={{ width: 200 }} value={name} onChange={(e) => setName(e.target.value)} aria-label={t("approvals.name")} />
+        <input style={{ width: 80 }} type="number" min={1} max={20} value={required} onChange={(e) => setRequired(Number(e.target.value))} aria-label={t("approvals.required")} />
+        <span className="muted">{t("approvals.from")}</span>
         <Select
           style={{ width: 200 }}
           value={level}
           onChange={setLevel}
-          label="Minimum role"
-          options={["reporter", "developer", "maintainer", "owner"].map((l) => ({ value: l, label: `${levelName(l)}s and above` }))}
+          label={t("approvals.role")}
+          options={["reporter", "developer", "maintainer", "owner"].map((l) => ({ value: l, label: t("approvals.and_above", { role: levelName(l) }) }))}
         />
         </div>
-        <FormActions label="Add rule" busy={save.isPending} onCancel={close} />
+        <FormActions label={t("approvals.add_rule")} busy={save.isPending} onCancel={close} />
       </form>
       }
     >
       <Q q={list}>
         {(rules) =>
           rules.length === 0 ? (
-            <EmptyRow>No approval rules: merge requests can be merged without approvals.</EmptyRow>
+            <EmptyRow>{t("approvals.empty")}</EmptyRow>
           ) : (
             <div className="list">
               {rules.map((r) => (
@@ -281,19 +281,19 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
                 <div className={"item wrap" + fresh.fresh(r.name)} key={r.id}>
                   <strong className="grow">{r.name}</strong>
                   <span className="small muted">
-                    {r.approvals_required} approval{r.approvals_required === 1 ? "" : "s"} from {levelName(names[r.min_access_level] ?? "maintainer")}s and above
+                    {t("approvals.needs", { count: r.approvals_required, role: levelName(names[r.min_access_level] ?? "maintainer") })}
                   </span>
                   <button
                     className="icon-btn"
                     // ends the row on a phone too, where it wraps under the name
                     style={{ marginLeft: "auto" }}
-                    title="Delete"
-                    aria-label={`Delete approval rule ${r.name}`}
+                    title={t("common:actions.delete")}
+                    aria-label={t("approvals.delete_name", { name: r.name })}
                     onClick={async () => {
                       const ok = await confirm({
-                        title: `Delete the approval rule “${r.name}”?`,
-                        body: `Merge requests no longer wait for its ${r.approvals_required} approval${r.approvals_required === 1 ? "" : "s"}.`,
-                        action: "Delete rule",
+                        title: t("approvals.delete_title", { name: r.name }),
+                        body: t("approvals.delete_body", { count: r.approvals_required }),
+                        action: t("approvals.delete"),
                         danger: true,
                       });
                       if (ok) del.mutate(r.id);

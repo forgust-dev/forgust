@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type S } from "../../api/client";
@@ -10,12 +11,6 @@ import { usePageTitle } from "../../shell/title";
 export type Role = "reporter" | "developer" | "maintainer" | "owner";
 
 const LEVEL: Record<string, number> = { guest: 10, reporter: 20, developer: 30, maintainer: 40, owner: 50 };
-const FOR: Record<Role, string> = {
-  reporter: "Reporters and above",
-  developer: "Developers and above",
-  maintainer: "Maintainers and Owners",
-  owner: "its Owners",
-};
 const named = (role: string) => role[0].toUpperCase() + role.slice(1);
 
 /**
@@ -25,7 +20,8 @@ const named = (role: string) => role[0].toUpperCase() + role.slice(1);
  * archived project's settings, a mirror's files), the page is not found.
  */
 export function NoAccess({ p, needs }: { p: S["ProjectDetail"]; needs: Role }) {
-  usePageTitle("Not for your role");
+  const { t } = useTranslation(["project", "common", "nav"]);
+  usePageTitle(t("no_access.title"));
   const { user } = useSession();
   const loc = useLocation();
   const base = `/projects/${p.id}`;
@@ -42,13 +38,11 @@ export function NoAccess({ p, needs }: { p: S["ProjectDetail"]; needs: Role }) {
   if (!user)
     return (
       <div className="empty">
-        <h2>Sign in to see this page</h2>
-        <p>
-          This page of {p.name} is for {FOR[needs]}.
-        </p>
+        <h2>{t("no_access.sign_in")}</h2>
+        <p>{t(`no_access.page_for.${needs}`, { name: p.name })}</p>
         <p>
           <Link className="btn primary" to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`}>
-            Sign in
+            {t("nav:sign_in")}
           </Link>
         </p>
       </div>
@@ -60,29 +54,33 @@ export function NoAccess({ p, needs }: { p: S["ProjectDetail"]; needs: Role }) {
   const shown = givers.slice(0, 3);
   return (
     <div className="empty">
-      <h2>Your role does not show this page</h2>
-      <p>
-        You are {mine ? `a ${named(p.access_level)} of` : "not a member of"} {p.name}: this page is for {FOR[needs]}.
-      </p>
+      <h2>{t("no_access.heading")}</h2>
+      <p>{mine ? t(`no_access.member.${needs}`, { role: named(p.access_level), name: p.name }) : t(`no_access.stranger.${needs}`, { name: p.name })}</p>
       <p>
         {shown.length === 0 ? (
-          <>
-            {needs === "owner" ? "An Owner" : "A Maintainer"} of {p.name} can give you the {named(needs)} role.
-          </>
+          t(needs === "owner" ? "no_access.an_owner" : "no_access.a_maintainer", { name: p.name, role: named(needs) })
         ) : (
-          <>
-            {shown.map((m, i) => (
-              <Fragment key={m.user_id}>
-                {i > 0 && (i === shown.length - 1 && givers.length === shown.length ? " or " : ", ")}
-                <UserLink username={m.username}>{m.name || m.username}</UserLink>
-              </Fragment>
-            ))}
-            {givers.length > shown.length && ` or another ${needs === "owner" ? "Owner" : "Maintainer"}`} can give you the {named(needs)} role.
-          </>
+          <Trans
+            t={t}
+            i18nKey={givers.length === shown.length ? "no_access.these" : needs === "owner" ? "no_access.these_or_owner" : "no_access.these_or_maintainer"}
+            values={{ role: named(needs) }}
+            components={{
+              people: (
+                <>
+                  {shown.map((m, i) => (
+                    <Fragment key={m.user_id}>
+                      {i > 0 && (i === shown.length - 1 && givers.length === shown.length ? ` ${t("no_access.or")} ` : ", ")}
+                      <UserLink username={m.username}>{m.name || m.username}</UserLink>
+                    </Fragment>
+                  ))}
+                </>
+              ),
+            }}
+          />
         )}
       </p>
       <p>
-        <Link to="/">Back to Home</Link>
+        <Link to="/">{t("common:back_to_home")}</Link>
       </p>
     </div>
   );

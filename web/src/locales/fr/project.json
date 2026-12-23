@@ -1,1 +1,160 @@
-{}
+{
+  "members": {
+    "nobody": "Personne ne correspond",
+    "search_person": "Rechercher par nom ou nom d’utilisateur",
+    "already": "Membre · {{role}}",
+    "no_group": "Aucun groupe ne correspond",
+    "search_group": "Rechercher par nom ou chemin",
+    "already_shared": "Partagé · jusqu’à {{level}}",
+    "personal": "Votre espace de noms personnel",
+    "leave_title": {
+      "group": "Quitter ce groupe ?",
+      "project": "Quitter ce projet ?"
+    },
+    "remove_title": "Retirer {{name}} ?",
+    "leave_body": {
+      "group": "Vous perdez votre accès direct à ce groupe et à ses projets. L’accès par un groupe parent ou un groupe partagé reste.",
+      "project": "Vous perdez votre accès direct à ce projet. L’accès par un groupe parent ou un groupe partagé reste."
+    },
+    "remove_body": {
+      "group": "@{{username}} perd son accès direct à ce groupe et à ses projets. L’accès par un groupe parent ou un groupe partagé reste.",
+      "project": "@{{username}} perd son accès direct à ce projet. L’accès par un groupe parent ou un groupe partagé reste."
+    },
+    "leave": "Quitter",
+    "remove": "Retirer",
+    "unshare_title": "Ne plus partager avec le groupe {{path}} ?",
+    "unshare_body": "Ses membres perdent l’accès que ce partage leur donnait (jusqu’à {{level}}). Leurs propres adhésions restent.",
+    "unshare": "Ne plus partager",
+    "not_group": "ce n’est pas un groupe",
+    "sub": "Qui a accès à ce projet, et ce que chacun peut y faire.",
+    "description": {
+      "group": "Les membres d’un groupe sont membres de tous les sous-groupes et projets qu’il contient.",
+      "project": "Les membres du projet s’ajoutent à ceux hérités de ses groupes."
+    },
+    "add": "Ajouter un membre",
+    "username": "Nom d’utilisateur",
+    "role": "Rôle",
+    "change_role": "Changer le rôle",
+    "add_member": "Ajouter le membre",
+    "none_direct_above": "Aucun membre direct : tout le monde ici vient des groupes parents.",
+    "none_direct": "Aucun membre direct : l’accès peut être hérité des groupes parents.",
+    "bot": "bot",
+    "since": "arrivée {{when}}",
+    "above": "Venant des groupes parents",
+    "above_description": {
+      "group": "Les membres des groupes parents ont aussi accès à ce groupe et à ses projets, avec le rôle qu’ils y ont. Il se change dans le groupe en question.",
+      "project": "Les membres des groupes parents ont aussi accès à ce projet, avec le rôle qu’ils y ont. Il se change dans le groupe en question."
+    },
+    "from": "de <group/>",
+    "shared": "Partagé avec des groupes",
+    "shared_description": "Tous les membres de ces groupes ont accès, jusqu’au niveau défini ici.",
+    "share_with": "Partager avec un groupe",
+    "group_path": "Chemin du groupe",
+    "up_to": "Jusqu’à",
+    "change_level": "Changer le niveau",
+    "share": "Partager",
+    "not_shared": "Partagé avec aucun groupe.",
+    "up_to_level": "jusqu’à {{level}}"
+  },
+  "picture": {
+    "change": "Changer l’image",
+    "upload": "Envoyer une image",
+    "removed": "Image supprimée",
+    "remove": "Supprimer",
+    "hint": "PNG, JPEG, GIF ou WebP, jusqu’à 5 Mo. Elle est recadrée en carré et affichée {{where}}.",
+    "file": "Fichier de l’image",
+    "updated": "Image mise à jour"
+  },
+  "registry": {
+    "sub": "Les images de conteneurs de ce projet : leurs tags, leur taille, et quand les anciens tags disparaissent.",
+    "off": "Le registre de conteneurs est désactivé sur ce serveur.",
+    "empty": "Aucune image pour l’instant. Poussez-en une avec les commandes ci-dessus, ou depuis la CI avec {{image}}.",
+    "push": "Pousser une image",
+    "how": "Connectez-vous avec votre nom d’utilisateur et un jeton d’accès personnel (ou votre mot de passe, sans double authentification). Les jobs de CI utilisent {{user}} et {{password}}.",
+    "image": "Image {{name}}",
+    "tags_one": "{{count}} tag",
+    "tags_many": "{{count}} de tags",
+    "tags_other": "{{count}} tags",
+    "delete_image": "Supprimer l’image",
+    "delete_image_name": "Supprimer l’image {{name}}",
+    "delete_image_title": "Supprimer l’image {{name}} ?",
+    "delete_image_body": "Elle disparaît avec tous ses tags.",
+    "no_tags": "Aucun tag.",
+    "delete_tag": "Supprimer le tag",
+    "delete_tag_name": "Supprimer le tag {{name}}",
+    "delete_tag_title": "Supprimer le tag {{name}} ?",
+    "delete_tag_body": "{{image}} ne pourra plus être récupérée."
+  },
+  "cleanup": {
+    "title": "Règles de nettoyage",
+    "description": "S’exécute tous les jours : supprime les anciens tags dont vous n’avez plus besoin. Le tag latest est toujours conservé.",
+    "removed_one": "{{count}} tag supprimé.",
+    "removed_many": "{{count}} de tags supprimés.",
+    "removed_other": "{{count}} tags supprimés.",
+    "enable": "Nettoyer les tags tous les jours",
+    "keep": "Garder les plus récents",
+    "keep_hint": "tags de chaque image (vide : aucun minimum)",
+    "older": "Supprimer les tags plus vieux que, en jours",
+    "older_hint": "vide : tout âge",
+    "names": "Tags qui peuvent être supprimés",
+    "names_hint": "une expression régulière sur le nom entier, par ex. .* ou v.+",
+    "kept": "Tags toujours conservés",
+    "kept_hint": "par ex. main|stable|v\\d+\\.\\d+\\.\\d+",
+    "run": "Lancer maintenant"
+  },
+  "crumb": {
+    "job": "Job #{{id}}",
+    "artifacts": "Artefacts",
+    "environment": "Environnement",
+    "edit": "Modifier {{name}}"
+  },
+  "banner": {
+    "archived": "Ce projet est <strong>archivé</strong> : tout reste lisible, rien ne peut changer (code, tickets, merge requests, CI, paramètres).",
+    "unarchived": "Désarchivé",
+    "unarchive": "Désarchiver",
+    "full": "Le stockage de ce projet est <strong>plein</strong> : les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers sont refusés jusqu’à ce que quelque chose soit supprimé ou que le quota soit augmenté.",
+    "filling": "Le stockage de ce projet est plein à {{level}} % : une fois plein, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers seront refusés.",
+    "shared_full": "Le stockage de <name/> est <strong>plein</strong> : les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers sont refusés jusqu’à ce que quelque chose soit supprimé ou que le quota soit augmenté.",
+    "shared_filling": "Le stockage de <name/> est plein à {{level}} % : une fois plein, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts de CI, images et envois de fichiers seront refusés.",
+    "see_storage": "Voir ce qu’il conserve"
+  },
+  "no_code": "Vous pouvez voir ce projet, mais pas son code. Demandez le rôle Reporter à un Maintainer.",
+  "empty_repo": {
+    "title": "Ce dépôt est vide",
+    "push": "Pousser un dépôt existant :",
+    "push_sha256": "Pousser un dépôt SHA-256 existant :",
+    "start": "Ou en créer un, dans un nouveau dossier :",
+    "no_sha1": "Un dépôt SHA-1, celui que <code>git init</code> crée par défaut, est refusé.",
+    "protected": "La branche par défaut <branch/> est protégée : les Maintainers y poussent, les Developers poussent les autres branches.",
+    "nothing": "Rien n’a encore été poussé."
+  },
+  "no_access": {
+    "title": "Pas pour votre rôle",
+    "sign_in": "Connectez-vous pour voir cette page",
+    "heading": "Votre rôle ne donne pas accès à cette page",
+    "page_for": {
+      "reporter": "Cette page de {{name}} est accessible à partir du rôle Reporter.",
+      "developer": "Cette page de {{name}} est accessible à partir du rôle Developer.",
+      "maintainer": "Cette page de {{name}} est réservée aux Maintainers et aux Owners.",
+      "owner": "Cette page de {{name}} est réservée à ses Owners."
+    },
+    "member": {
+      "reporter": "Vous avez le rôle {{role}} dans {{name}} : cette page est accessible à partir du rôle Reporter.",
+      "developer": "Vous avez le rôle {{role}} dans {{name}} : cette page est accessible à partir du rôle Developer.",
+      "maintainer": "Vous avez le rôle {{role}} dans {{name}} : cette page est réservée aux Maintainers et aux Owners.",
+      "owner": "Vous avez le rôle {{role}} dans {{name}} : cette page est réservée à ses Owners."
+    },
+    "stranger": {
+      "reporter": "Vous n’êtes pas membre de {{name}} : cette page est accessible à partir du rôle Reporter.",
+      "developer": "Vous n’êtes pas membre de {{name}} : cette page est accessible à partir du rôle Developer.",
+      "maintainer": "Vous n’êtes pas membre de {{name}} : cette page est réservée aux Maintainers et aux Owners.",
+      "owner": "Vous n’êtes pas membre de {{name}} : cette page est réservée à ses Owners."
+    },
+    "an_owner": "Un Owner de {{name}} peut vous donner le rôle {{role}}.",
+    "a_maintainer": "Un Maintainer de {{name}} peut vous donner le rôle {{role}}.",
+    "these": "<people/> peut vous donner le rôle {{role}}.",
+    "these_or_owner": "<people/> ou un autre Owner peut vous donner le rôle {{role}}.",
+    "these_or_maintainer": "<people/> ou un autre Maintainer peut vous donner le rôle {{role}}.",
+    "or": "ou"
+  }
+}

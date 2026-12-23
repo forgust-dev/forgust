@@ -1,5 +1,6 @@
 import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { api, qs, type S } from "../../api/client";
 import { Avatar, UserLink } from "../../components/ui";
 import { useSession } from "../../session";
@@ -26,6 +27,7 @@ export const useAboutFolder = (pid: number, path: string) => useQuery({ ...about
 const ASKED = 3;
 
 export function FolderCard({ web, about }: { web: string; about: About & { block: S["MapBlock"] } }) {
+  const { t } = useTranslation(["smartView", "blocks"]);
   const { user } = useSession();
   const { block: b, broken, path } = about;
   const what = b.description ?? madeIn(b);
@@ -38,9 +40,9 @@ export function FolderCard({ web, about }: { web: string; about: About & { block
       <header>
         <BlockTile b={b} />
         <div>
-          {!b.roots.some((r) => r.path === path) && <p>Part of</p>}
+          {!b.roots.some((r) => r.path === path) && <p>{t("part_of")}</p>}
           <h2>
-            <Link to={to(b)} title="See it in the Smart View">
+            <Link to={to(b)} title={t("blocks:see")}>
               {blockTitle(b)}
             </Link>
           </h2>
@@ -51,7 +53,7 @@ export function FolderCard({ web, about }: { web: string; about: About & { block
       <div className="folder-facts">
         {ask.length > 0 && (
           <div className="fact">
-            <span className="fact-label">Ask</span>
+            <span className="fact-label">{t("ask")}</span>
             <div className="fact-value">
               {ask.map((p) => (
                 <span className="folder-who" key={p.username ?? p.name}>
@@ -62,8 +64,8 @@ export function FolderCard({ web, about }: { web: string; about: About & { block
             </div>
           </div>
         )}
-        <Near label="Needs" near={about.needs} to={to} />
-        <Near label="Used by" near={about.used_by} to={to} />
+        <Near label={t("needs")} near={about.needs} to={to} />
+        <Near label={t("used_by")} near={about.used_by} to={to} />
       </div>
     </section>
   );

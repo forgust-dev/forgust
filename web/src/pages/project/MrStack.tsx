@@ -1,7 +1,9 @@
+import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Layers, X, ArrowDownToLine, GitMerge } from "lucide-react";
-import { api, qs, timeAgo, type S } from "../../api/client";
+import { api, qs, type S } from "../../api/client";
+import { ago } from "../../words";
 import { usePref } from "../../shell/theme";
 import { attentionQuery } from "../../prefetch";
 import { useAct } from "../../shell/toast";
@@ -20,9 +22,10 @@ export function useOpenMrs(ctx: Ctx, enabled = true) {
 
 /** "2/3" chip for list rows. */
 export function StackChip({ stack }: { stack?: S["StackBadge"] | null }) {
+  const { t } = useTranslation("mergeRequests");
   if (!stack) return null;
   return (
-    <span className="badge stack-chip" title={`Stacked: layer ${stack.position} of ${stack.size}`}>
+    <span className="badge stack-chip" title={t("stack.chip", { n: stack.position, total: stack.size })}>
       <Layers size={11} /> {stack.position}/{stack.size}
     </span>
   );
@@ -44,6 +47,7 @@ function useActions(ctx: Ctx) {
  * being viewed marked, what merges next, and layers needing a rebase.
  */
 export function StackMap({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+  const { t } = useTranslation("mergeRequests");
   const act = useActions(ctx);
   const s = m.stack;
   if (!s) return null;
@@ -51,22 +55,22 @@ export function StackMap({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const stale = s.entries.some((e) => e.needs_rebase);
   const layers = s.entries.map((e, i) => ({ ...e, n: i + 1 })).reverse();
   return (
-    <section className="mr-card stack-map" aria-label="Stack">
+    <section className="mr-card stack-map" aria-label={t("stack.title")}>
       <div className="stack-map-head">
         <Layers size={15} />
-        <strong>Stack</strong>
+        <strong>{t("stack.title")}</strong>
         <span className="muted small">
-          layer {s.position} of {s.size} · into <code>{s.trunk}</code>
+          <Trans t={t} i18nKey="stack.layer" values={{ n: s.position, total: s.size, target: s.trunk }} components={{ code: <code /> }} />
         </span>
         <span className="grow" />
         {stale && ctx.p.can_write_repository && (
-          <button className="btn small" onClick={() => act(() => api.post(`${path}/stack/rebase`), "Stack rebased")}>
-            Rebase stack
+          <button className="btn small" onClick={() => act(() => api.post(`${path}/stack/rebase`), t("stack.rebased"))}>
+            {t("stack.rebase")}
           </button>
         )}
         {m.can_edit && m.state === "opened" && (
-          <button className="link-btn small" onClick={() => act(() => api.del(`${path}/stack`), "Removed from the stack")}>
-            Remove from stack
+          <button className="link-btn small" onClick={() => act(() => api.del(`${path}/stack`), t("stack.removed"))}>
+            {t("stack.remove")}
           </button>
         )}
       </div>
@@ -80,17 +84,17 @@ export function StackMap({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
             </Link>
             {e.needs_rebase && (
               <StateBadge tone="warn" icon={GitBranch}>
-                Needs rebase
+                {t("stack.needs_rebase")}
               </StateBadge>
             )}
             {e.iid === s.next_to_merge && (
               <StateBadge tone="ok" icon={ArrowDownToLine}>
-                Merges next
+                {t("stack.next")}
               </StateBadge>
             )}
             {e.state === "merged" && (
               <StateBadge tone="merged" icon={GitMerge}>
-                Merged
+                {t("merged")}
               </StateBadge>
             )}
           </li>
@@ -102,6 +106,7 @@ export function StackMap({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
 
 /** For an open MR outside a stack: stack it on the MR whose branch it targets. */
 export function StackOnFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
+  const { t } = useTranslation("mergeRequests");
   const show = !m.stack && m.state === "opened" && m.can_edit && ctx.p.can_push;
   const open = useOpenMrs(ctx, show);
   const act = useActions(ctx);
@@ -110,14 +115,14 @@ export function StackOnFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   if (below.length === 0) return null;
   return (
     <div className="fact">
-      <span className="fact-label">Stack</span>
+      <span className="fact-label">{t("stack.title")}</span>
       <div className="fact-value column">
         <span className="small muted">
-          <code>{m.target_branch}</code> is the branch of {below.map((b) => `!${b.iid}`).join(", ")}.
+          <Trans t={t} i18nKey="stack.branch_of" values={{ branch: m.target_branch, list: below.map((b) => `!${b.iid}`).join(", ") }} components={{ code: <code /> }} />
         </span>
         {below.map((b) => (
-          <button key={b.iid} className="btn small" onClick={() => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}/stack`, { on_iid: b.iid }), `Stacked on !${b.iid}`)}>
-            <Layers size={13} /> Stack on !{b.iid}
+          <button key={b.iid} className="btn small" onClick={() => act(() => api.put(`/projects/${ctx.p.id}/merge_requests/${m.iid}/stack`, { on_iid: b.iid }), t("stack.on_done", { iid: b.iid }))}>
+            <Layers size={13} /> {t("stack.on", { iid: b.iid })}
           </button>
         ))}
       </div>
@@ -136,26 +141,27 @@ export function useStackTargets(ctx: Ctx) {
  * request to create from the last one, the one before under its name.
  */
 export function PushedLine({ web, branches: [last, before], onDismiss }: { web: string; branches: S["PushedBranch"][]; onDismiss: () => void }) {
+  const { t } = useTranslation(["mergeRequests", "common"]);
   const create = (b: S["PushedBranch"]) => `${web}/-/merge_requests/new?source=${encodeURIComponent(b.name)}`;
   return (
     <div className="pushed-line" role="note">
       <GitBranch size={15} aria-hidden />
       <span>
-        You pushed <b>{last.name}</b> {timeAgo(last.pushed_at)}
-        {before && (
-          <>
-            , and{" "}
-            <Link className="strong-link" to={create(before)} title={`Create a merge request from ${before.name}`}>
-              {before.name}
-            </Link>{" "}
-            {timeAgo(before.pushed_at)}
-          </>
+        {before ? (
+          <Trans
+            t={t}
+            i18nKey="pushed.two"
+            values={{ name: last.name, when: ago(last.pushed_at), before: before.name, before_when: ago(before.pushed_at) }}
+            components={{ b: <b />, a: <Link className="strong-link" to={create(before)} title={t("pushed.from", { name: before.name })} /> }}
+          />
+        ) : (
+          <Trans t={t} i18nKey="pushed.one" values={{ name: last.name, when: ago(last.pushed_at) }} components={{ b: <b /> }} />
         )}
       </span>
       <Link className="strong-link" to={create(last)}>
-        Create merge request
+        {t("create.action")}
       </Link>
-      <button type="button" className="icon-btn" aria-label="Dismiss" title="Dismiss" onClick={onDismiss}>
+      <button type="button" className="icon-btn" aria-label={t("common:dismiss")} title={t("common:dismiss")} onClick={onDismiss}>
         <X size={14} />
       </button>
     </div>

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Trans, useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, FolderTree, Rows2, WrapText } from "lucide-react";
 import { FileIcon, isImageName } from "../../components/FileIcon";
-import { api, ApiError, plural, refLink, type S } from "../../api/client";
+import { api, ApiError, refLink, type S } from "../../api/client";
 import { ErrorBox, Spinner } from "../../components/ui";
 import { columns, HBar, hsVar, remeasure, useCharWidth, useHScroll, useWidth } from "../../components/hscroll";
 import { useMedia } from "../../shell/media";
@@ -62,7 +64,7 @@ type Row = { id: string; fi: number } & (
 );
 
 const TOPBAR = 56;
-const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]); // not words: keys
 
 const HEIGHT: Record<Row["kind"], number> = { file: 40, note: 40, image: 240, hunk: 20, line: 20, pair: 20, said: 41, thread: 120, composer: 140, bar: 14, gap: 20 };
 /** Gutter widths, in px (see .diff-line .n / .s). */
@@ -83,8 +85,10 @@ function keyOf(f: F, l: L): LineKey | null {
 
 type Composing = { key: LineKey; pos: NewComment } | null;
 
+type T = TFunction<"mergeRequests">;
+
 /** Flatten the diff into rows so thousands of lines can be virtualized. */
-function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Composing, collapsed?: Set<number>, bars?: Set<number>, says?: Says): Row[] {
+function rows(t: T, diff: S["Diff"], split: boolean, review?: Review, composing?: Composing, collapsed?: Set<number>, bars?: Set<number>, says?: Says): Row[] {
   const out: Row[] = [];
   const extras = (keys: (LineKey | null)[], fi: number) => {
     for (const key of keys) {
@@ -107,9 +111,9 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
     const note = (text: string) => out.push({ kind: "note", id: `n${fi}`, text, fi });
     // a picture: shown before and after, not "Binary file"
     if (f.binary && isImageName(f.new_path || f.old_path)) out.push({ kind: "image", id: `i${fi}`, file: f, fi });
-    else if (f.binary) note("Binary file");
-    else if (f.collapsed) note("Large diff: not shown. Use git locally or the raw view.");
-    else if (f.hunks.length === 0) note(f.status === "renamed" ? "File renamed without changes" : "No content changes");
+    else if (f.binary) note(t("diff.binary"));
+    else if (f.collapsed) note(t("diff.large"));
+    else if (f.hunks.length === 0) note(f.status === "renamed" ? t("diff.renamed") : t("diff.none"));
     f.hunks.forEach((h, hi) => {
       const at = `${fi}:${hi}`;
       out.push({ kind: "hunk", id: `h${at}`, text: h.header, fi });
@@ -160,10 +164,10 @@ function rows(diff: S["Diff"], split: boolean, review?: Review, composing?: Comp
 }
 
 /** The new-side line number's mark: covered or not, when a report says. */
-function covered(coverage: Coverage | undefined, f: F, l: L): { className: string; title?: string } {
+function covered(t: T, coverage: Coverage | undefined, f: F, l: L): { className: string; title?: string } {
   const hits = l.new != null && l.kind !== "del" ? coverage?.get(f.new_path)?.get(l.new) : undefined;
   if (hits == null) return { className: "n" };
-  return hits > 0 ? { className: "n cov-hit", title: `Covered: ran ${plural(hits, "time")}` } : { className: "n cov-miss", title: "Not covered by tests" };
+  return hits > 0 ? { className: "n cov-hit", title: t("diff.covered", { count: hits }) } : { className: "n cov-miss", title: t("diff.not_covered") };
 }
 
 /** A line's code, marked for `CodeNav` with its side's commit (`from`, `to`). How far it is
@@ -193,9 +197,10 @@ const cols = (l: L) => {
 
 /** File list on the side of a diff: every changed file, even before its page loads. */
 function FileTree({ diff, current, go }: { diff: S["Diff"]; current: number; go: (i: number) => void }) {
+  const { t } = useTranslation("mergeRequests");
   const list = diff.summary.length ? diff.summary : diff.files.map((f) => ({ old_path: f.old_path, new_path: f.new_path, additions: f.additions, deletions: f.deletions }));
   return (
-    <nav className="diff-tree" aria-label="Changed files">
+    <nav className="diff-tree" aria-label={t("diff.files")}>
       {list.map((f, i) => {
         const path = f.new_path || f.old_path;
         const slash = path.lastIndexOf("/");
@@ -236,6 +241,7 @@ export function DiffView({
   /** What a diff without a file says, in place of the toolbar and an empty box. */
   empty?: ReactNode;
 }) {
+  const { t } = useTranslation("mergeRequests");
   const [composing, setComposing] = useState<Composing>(null);
   const [split, setSplit] = usePref("diff.split", false);
   const [wrapPref, setWrap] = usePref("diff.wrap", true);
@@ -256,7 +262,7 @@ export function DiffView({
   const ranges = useMemo(() => widest.map((w) => (wrap || width === 0 ? 0 : Math.max(0, Math.ceil(w * ch + PAD - codePx)))), [widest, wrap, width, ch, codePx]);
   const hs = useHScroll(mainRef, ranges);
   const bars = useMemo(() => new Set(ranges.flatMap((r, fi) => (r > 0 ? [fi] : []))), [ranges]);
-  const all = useMemo(() => rows(diff, isSplit, review, composing, collapsed, bars, says), [diff, isSplit, review, composing, collapsed, bars, says]);
+  const all = useMemo(() => rows(t, diff, isSplit, review, composing, collapsed, bars, says), [t, diff, isSplit, review, composing, collapsed, bars, says]);
   const fileRow = useMemo(() => {
     const m: number[] = [];
     all.forEach((r, i) => r.kind === "file" && (m[r.fi] = i));
@@ -470,10 +476,10 @@ export function DiffView({
     if (dragging.current && sel && pick(i) && all[i].fi === selRange?.fi) setSel({ from: sel.from, to: all[i].id });
   };
   const selClass = (i: number) =>
-    selRange && i >= selRange.lo && i <= selRange.hi && all[i].fi === selRange.fi ? (i === selRange.cursor ? " selected cursor" : " selected") : "";
+    selRange && i >= selRange.lo && i <= selRange.hi && all[i].fi === selRange.fi ? (i === selRange.cursor ? " selected cursor" : " selected") : ""; // not words: classes
   const plus = (f: F, s: Side) =>
     review && s.key ? (
-      <button className="add-comment" title="Comment on this line" aria-label="Comment on this line" onClick={() => startComment(f, s.line, s.key!)}>
+      <button className="add-comment" title={t("composer.placeholder")} aria-label={t("composer.placeholder")} onClick={() => startComment(f, s.line, s.key!)}>
         +
       </button>
     ) : null;
@@ -493,45 +499,43 @@ export function DiffView({
 
   const cur = diff.files[current];
   // nothing changed: a sentence, not the tools of a diff around an empty box
-  if (diff.total_files === 0) return <p className="muted diff-empty">{empty ?? "No file changed."}</p>;
+  if (diff.total_files === 0) return <p className="muted diff-empty">{empty ?? t("diff.no_file")}</p>;
   return (
     <div className="stack">
       <div className="row wrap small diff-toolbar">
         {!narrow && (
-          <button className="btn small ghost" onClick={() => setShowTree(!showTree)} aria-pressed={showTree} title="Show the file list">
-            <FolderTree size={15} /> Files
+          <button className="btn small ghost" onClick={() => setShowTree(!showTree)} aria-pressed={showTree} title={t("diff.show_files")}>
+            <FolderTree size={15} /> {t("diff.files_button")}
           </button>
         )}
-        <span className="muted">
-          {diff.total_files} file{diff.total_files === 1 ? "" : "s"} changed
-        </span>
+        <span className="muted">{t("diff.changed", { count: diff.total_files })}</span>
         <span className="stat-add">+{diff.additions}</span>
         <span className="stat-del">−{diff.deletions}</span>
         <div className="spacer" />
         <span className="faint hide-narrow">
-          <kbd>[</kbd> <kbd>]</kbd> files
+          <Trans t={t} i18nKey="diff.keys" components={{ k: <kbd /> }} />
           {review ? (
             <>
               {" "}
-              · <kbd>n</kbd> <kbd>p</kbd> threads · <kbd>j</kbd> <kbd>k</kbd> lines · <kbd>c</kbd> comment
+              <Trans t={t} i18nKey="diff.keys_review" components={{ k: <kbd /> }} />
             </>
           ) : null}
         </span>
-        <button className="btn small ghost" onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(diff.files.map((_, i) => i)))} title={allCollapsed ? "Expand every file" : "Collapse every file"}>
-          {allCollapsed ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />} {allCollapsed ? "Expand all" : "Collapse all"}
+        <button className="btn small ghost" onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(diff.files.map((_, i) => i)))} title={allCollapsed ? t("diff.expand_every") : t("diff.collapse_every")}>
+          {allCollapsed ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />} {allCollapsed ? t("diff.expand_all") : t("diff.collapse_all")}
         </button>
         {!narrow && (
-          <button className="btn small ghost" onClick={() => setWrap(!wrapPref)} aria-pressed={wrapPref} title="Wrap long lines">
-            <WrapText size={15} /> Wrap
+          <button className="btn small ghost" onClick={() => setWrap(!wrapPref)} aria-pressed={wrapPref} title={t("diff.wrap_hint")}>
+            <WrapText size={15} /> {t("diff.wrap")}
           </button>
         )}
         {!narrow && (
-          <div className="seg" role="group" aria-label="Diff layout">
+          <div className="seg" role="group" aria-label={t("diff.layout")}>
             <button className={!split ? "active" : ""} onClick={() => setSplit(false)} aria-pressed={!split}>
-              <Rows2 size={14} /> Unified
+              <Rows2 size={14} /> {t("diff.unified")}
             </button>
             <button className={split ? "active" : ""} onClick={() => setSplit(true)} aria-pressed={split}>
-              <Columns2 size={14} /> Split
+              <Columns2 size={14} /> {t("diff.split")}
             </button>
           </div>
         )}
@@ -542,7 +546,7 @@ export function DiffView({
           <div className="diff-sticky">
             {cur && !headerVisible && (
               <div className="diff-head">
-                <button className="diff-fold" onClick={() => toggleFile(current)} aria-label={collapsed.has(current) ? "Expand file" : "Collapse file"}>
+                <button className="diff-fold" onClick={() => toggleFile(current)} aria-label={collapsed.has(current) ? t("diff.expand") : t("diff.collapse")}>
                   {collapsed.has(current) ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                 </button>
                 <span className="grow ellipsis">{label(cur)}</span>
@@ -572,13 +576,13 @@ export function DiffView({
                 return (
                   <div key={vi.key} {...common} className="diff-paper" data-file={r.fi}>
                     <div className={`diff-head ${folded ? "folded" : ""}`}>
-                      <button className="diff-fold" onClick={() => toggleFile(r.fi)} aria-expanded={!folded} aria-label={folded ? "Expand file" : "Collapse file"}>
+                      <button className="diff-fold" onClick={() => toggleFile(r.fi)} aria-expanded={!folded} aria-label={folded ? t("diff.expand") : t("diff.collapse")}>
                         {folded ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                       </button>
                       <span className="grow ellipsis" title={label(r.file)}>
                         {label(r.file)}
                       </span>
-                      <span className="badge">{r.file.status.replace("_", " ")}</span>
+                      <span className="badge">{t(`diff.status.${r.file.status as "added"}`, { defaultValue: r.file.status.replace("_", " ") })}</span>
                       <span className="stat-add">+{r.file.additions}</span>
                       <span className="stat-del">−{r.file.deletions}</span>
                     </div>
@@ -642,7 +646,7 @@ export function DiffView({
                   const cls = k === "add" ? "add" : k === "del" ? "del" : "";
                   return (
                     <div className={`half ${cls}`}>
-                      <span {...(side === "new" ? covered(coverage, r.file, s.line) : { className: "n" })}>
+                      <span {...(side === "new" ? covered(t, coverage, r.file, s.line) : { className: "n" })}>
                         {plus(r.file, s)}
                         {side === "old" ? (s.line.old ?? "") : (s.line.new ?? "")}
                       </span>
@@ -665,7 +669,7 @@ export function DiffView({
               return (
                 <div key={vi.key} {...common} className={`diff-line ${cls}${selClass(vi.index)}`} onMouseDown={(e) => (e.target as HTMLElement).closest(".n") && gutterDown(e, vi.index)} onMouseEnter={() => rowEnter(vi.index)}>
                   <span className="n">{l.old ?? ""}</span>
-                  <span {...covered(coverage, r.file, l)}>
+                  <span {...covered(t, coverage, r.file, l)}>
                     {r.key && plus(r.file, { line: l, key: r.key })}
                     {l.new ?? ""}
                   </span>
@@ -680,7 +684,7 @@ export function DiffView({
           <div className="diff-sticky-bottom">{floating && <HBar ctl={hs} g={lowFile} view={codePx} className="floating" />}</div>
           {shown < diff.total_files && onMore && (
             <button className="btn" style={{ marginTop: 12 }} onClick={onMore}>
-              Show next files ({diff.total_files - shown} more)
+              {t("diff.next", { count: diff.total_files - shown })}
             </button>
           )}
         </div>
@@ -711,6 +715,7 @@ export function PagedDiff({
   hold?: boolean;
   empty?: ReactNode;
 }) {
+  const { t } = useTranslation("mergeRequests");
   const [diff, setDiff] = useState<S["Diff"] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
@@ -749,7 +754,7 @@ export function PagedDiff({
     setError(null);
     load(0);
   }, [url(0)]);
-  if (error) return error instanceof ApiError && error.status === 404 ? <div className="empty">Not found.</div> : <ErrorBox error={error} />;
+  if (error) return error instanceof ApiError && error.status === 404 ? <div className="empty">{t("diff.not_found")}</div> : <ErrorBox error={error} />;
   if (!diff || hold) return <Spinner />;
   return (
     <DiffView
@@ -768,20 +773,21 @@ export function PagedDiff({
 /** An image the diff changes: before and after, side by side (one under the other on a phone),
  *  or the one there is when it was added or deleted. */
 function DiffImages({ f, raw, from, to }: { f: F; raw: (at: string, path: string) => string; from: string; to: string }) {
+  const { t } = useTranslation("mergeRequests");
   const before = f.status !== "added" ? raw(from, f.old_path) : null;
   const after = f.status !== "deleted" ? raw(to, f.new_path) : null;
   return (
     <div className="diff-images">
       {before && (
         <figure className={after ? "del" : undefined}>
-          <img src={before} alt={`${f.old_path}, before`} loading="lazy" />
-          {after && <figcaption>Before</figcaption>}
+          <img src={before} alt={t("diff.before_alt", { path: f.old_path })} loading="lazy" />
+          {after && <figcaption>{t("diff.before")}</figcaption>}
         </figure>
       )}
       {after && (
         <figure className={before ? "add" : undefined}>
-          <img src={after} alt={`${f.new_path}, after`} loading="lazy" />
-          {before && <figcaption>After</figcaption>}
+          <img src={after} alt={t("diff.after_alt", { path: f.new_path })} loading="lazy" />
+          {before && <figcaption>{t("diff.after")}</figcaption>}
         </figure>
       )}
     </div>

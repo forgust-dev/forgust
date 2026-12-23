@@ -1,12 +1,15 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { ArrowUp, Download, File, Folder } from "lucide-react";
-import { api, ApiError, bytes, qs, type S } from "../../../api/client";
+import { api, ApiError, qs, type S } from "../../../api/client";
+import { size } from "../../../words";
 import { Empty, ListHead, Q } from "../../../components/ui";
 import type { Ctx } from "../Project";
 
 /** A job's artifacts archive, folder by folder; files open (text) or download. */
 export function ArtifactBrowser({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
+  const { t } = useTranslation("ci");
   const [params] = useSearchParams();
   const path = params.get("path") ?? "";
   const base = `/projects/${ctx.p.id}/jobs/${jobId}/artifacts`;
@@ -19,19 +22,19 @@ export function ArtifactBrowser({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
   if (none)
     return (
       <div className="stack list-page">
-        <ListHead title="Artifacts" sub={<Link to={`${ctx.web}/-/jobs/${jobId}`}>job #{jobId}</Link>} />
-        <Empty>This job kept no files.</Empty>
+        <ListHead title={t("artifacts_title")} sub={<Link to={`${ctx.web}/-/jobs/${jobId}`}>{t("artifacts.job", { id: jobId })}</Link>} />
+        <Empty>{t("artifacts.none")}</Empty>
       </div>
     );
   return (
     <div className="stack list-page">
       <ListHead
-        title="Artifacts"
+        title={t("artifacts_title")}
         sub={
           <span className="row wrap" style={{ gap: 4 }}>
-            <Link to={`${ctx.web}/-/jobs/${jobId}`}>job #{jobId}</Link>
+            <Link to={`${ctx.web}/-/jobs/${jobId}`}>{t("artifacts.job", { id: jobId })}</Link>
             <span className="faint">/</span>
-            <Link to={here}>archive</Link>
+            <Link to={here}>{t("artifacts.archive")}</Link>
             {parts.map((p, i) => (
               <span key={i} className="row" style={{ gap: 4 }}>
                 <span className="faint">/</span>
@@ -42,15 +45,15 @@ export function ArtifactBrowser({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
         }
       >
         <a className="btn small" href={`/api/v1${base}`}>
-          <Download size={13} /> Download all
+          <Download size={13} /> {t("artifacts.download_all")}
         </a>
       </ListHead>
       <Q q={q}>
         {(d) =>
           d.entries.length === 0 ? (
-            <Empty>This archive is empty.</Empty>
+            <Empty>{t("artifacts.empty")}</Empty>
           ) : (
-            <div className="list rows" aria-label="Files">
+            <div className="list rows" aria-label={t("artifacts.files")}>
               {up != null && (
                 <Link className="item" to={`${here}${qs({ path: up ? `${up}/` : undefined })}`}>
                   <ArrowUp size={15} className="faint" /> ..
@@ -66,11 +69,11 @@ export function ArtifactBrowser({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
                   <a key={e.path} className="item" href={`/api/v1${base}/file${qs({ path: e.path })}`} target="_blank" rel="noreferrer">
                     <File size={15} className="faint" />
                     <span className="grow ellipsis">{e.name}</span>
-                    <span className="faint small">{bytes(e.size)}</span>
+                    <span className="faint small">{size(e.size)}</span>
                   </a>
                 ),
               )}
-              {d.truncated && <div className="item muted small">The archive has more files than can be listed; download it to see them all.</div>}
+              {d.truncated && <div className="item muted small">{t("artifacts.truncated")}</div>}
             </div>
           )
         }

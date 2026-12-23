@@ -17,7 +17,7 @@ function measureCh(): number {
   const mono = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace";
   const c = document.createElement("canvas").getContext("2d");
   if (!c) return FONT_PX * 0.6;
-  c.font = `${FONT_PX}px ${mono}`;
+  c.font = `${FONT_PX}px ${mono}`; // not words: a font
   return c.measureText("0".repeat(100)).width / 100;
 }
 

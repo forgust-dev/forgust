@@ -1,14 +1,11 @@
 // The words the app shows that are not in the catalogs (src/locales, TRANSLATING.md).
-//   npm run words                   fails on one, but in the files still to translate (words-left.txt)
+//   npm run words                   fails on one
 //   npm run words -- --list [path]  lists every one of them, of the files whose path holds `path`
 // It reads the code, not the page: what it is sure of is where words show (between tags, a title, a
 // label, a toast); elsewhere (a constant, what a function returns) what reads like words counts too.
 // e2e/words.spec.ts looks at the pages.
 import { readFileSync, readdirSync } from "node:fs";
 import { parseSync } from "vite";
-
-/** The files not translated yet, one a line: a line goes with a file's last word, and none comes. */
-const LEFT = new URL("words-left.txt", import.meta.url);
 
 /** On a line whose words nobody sees, or on the one before, with what they are: `// not words: a query`. */
 const NOT_WORDS = /\/\/ not words: \S/;
@@ -23,8 +20,8 @@ const FOUND_BY = /^(shell\/navItems\.tsx|pages\/project\/settingsPages\.ts)$/;
  *  the endings of file names; and the names of products. */
 const SKIP = /^locales\/|\.d\.ts$|^pages\/UiKit\.tsx$|^pseudo\.ts$|^components\/FileIcon\.tsx$|^pages\/project\/logos\.ts$/;
 
-/** English whatever the language: a translated file has another way (src/words.ts, a plural string). */
-const ENGLISH = /^(timeAgo|shortAgo|timeUntil|bytes|plural|listAnd)$/;
+/** English whatever the language: `size` (src/words.ts) says it in the one chosen. */
+const ENGLISH = /^bytes$/;
 
 // where a string is always shown…
 const SHOWN_ATTR = /^(title|aria-label|aria-description|aria-roledescription|aria-valuetext|placeholder|alt|label|sub|hint|text|empty|confirm|data-label|data-tip|says|short|heading|lead)$/;
@@ -162,24 +159,11 @@ if (flag === "--list") {
   for (const [f, { found }] of all) if (f.includes(under)) for (const w of found) console.log(`src/${f}:${w.line}\t${w.sure ? "" : "? "}${w.text}`);
   process.exit();
 }
-const waiting = new Set(readFileSync(LEFT, "utf8").split("\n").filter(Boolean));
 const bad = [];
-for (const f of waiting) {
-  const it = all.get(f);
-  if (!it?.found.length && !it?.english.length) bad.push(`scripts/words-left.txt: ${f} ${it ? "has no words left in it" : "does not exist"}: take its line out`);
-}
-let words = 0;
-let guesses = 0;
 for (const [f, { found, english }] of all) {
-  if (waiting.has(f)) {
-    words += found.length;
-    guesses += found.filter((w) => !w.sure).length;
-    continue;
-  }
   for (const w of found) bad.push(`src/${f}:${w.line}: "${w.text}" is not in the catalogs`);
   for (const w of english) bad.push(`src/${f}:${w.line}: ${w.text} speaks English, or the browser's language: see src/words.ts, or a plural string`);
 }
-console.log(`about ${words} strings to go in ${waiting.size} files, ${guesses} of them a guess (npm run words -- --list)`);
 if (bad.length) {
   console.error(`${bad.join("\n")}\nWords go in src/locales/en, their French may come later: "In the code" in TRANSLATING.md. Not words? End the line with "// not words: what it is".`);
   process.exit(1);

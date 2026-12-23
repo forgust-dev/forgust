@@ -1,12 +1,14 @@
 import { AuditEvents } from "../components/AuditEvents";
 import { useState, type FormEvent } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, enc, qs, timeAgo, type S } from "../api/client";
+import { api, ApiError, enc, qs, type S } from "../api/client";
+import { ago, moment } from "../words";
 import { useLocalSignIn, useProviders } from "../prefetch";
 import { useSession } from "../session";
 import { AS_TYPED, Avatar, Badge, ErrorBox, Field, FilterTabs, ListHead, NotFound, PasswordInput, Q, SearchField, UserLink, useDebounced, StateBadge } from "../components/ui";
-import { adminPage } from "./adminPages";
+import { adminPage, adminTitle } from "./adminPages";
 import { useTopOnSwitch } from "../shell/scroll";
 import { usePageTitle } from "../shell/title";
 import { Menu, type MenuItem } from "../components/controls";
@@ -22,11 +24,12 @@ import { SecretStorageAdmin } from "./AdminSecretStorage";
 import { RunnerPage } from "./RunnerPage";
 
 export function Admin() {
+  const { t } = useTranslation("nav");
   const { user } = useSession();
   const loc = useLocation();
   useTopOnSwitch(loc.pathname);
-  const label = adminPage(loc.pathname)?.label;
-  usePageTitle(!user?.is_admin ? null : label ? `${label} · Admin area` : "Admin area");
+  const area = t("menu.admin_area");
+  usePageTitle(!user?.is_admin ? null : adminPage(loc.pathname) ? `${adminTitle(loc.pathname)} · ${area}` : area);
   if (!user?.is_admin) return <NotFound />;
   // a runner opened from the list: its own page, with its own head, in the area's frame
   if (/^\/admin\/runners\/\d+$/.test(loc.pathname))
@@ -39,7 +42,7 @@ export function Admin() {
   return (
     <div className="page">
       {/* a page of settings has its own head, with its line and its sections' menu */}
-      {!ADMIN_SETTINGS_PAGES.has(adminPage(loc.pathname)?.path ?? "") && <ListHead title={adminPage(loc.pathname)?.label ?? "Administration"} />}
+      {!ADMIN_SETTINGS_PAGES.has(adminPage(loc.pathname)?.path ?? "") && <ListHead title={adminTitle(loc.pathname)} />}
       <Routes>
         <Route index element={<AdminOverview />} />
         <Route path="users" element={<Users />} />
@@ -62,6 +65,7 @@ export function Admin() {
 }
 
 function Users() {
+  const { t } = useTranslation(["admin", "common"]);
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const term = useDebounced(search, 250);
@@ -76,16 +80,16 @@ function Users() {
   // what they wrote stays (without an author); personal projects are asked about
   const deleteUser = async (u: S["AdminUser"]) => {
     const typed = await prompt({
-      title: `Delete ${u.username}'s account?`,
+      title: t("users.delete_title", { name: u.username }),
       body: (
         <>
-          <p>Their merge requests, issues, comments and pipelines stay, without an author. Their memberships, keys, tokens, approvals and to-dos go.</p>
-          <p>This cannot be undone.</p>
+          <p>{t("users.delete_body")}</p>
+          <p>{t("users.no_undo")}</p>
         </>
       ),
-      action: "Delete account",
+      action: t("users.delete_action"),
       danger: true,
-      input: { label: "Type their username to confirm", match: u.username, mono: true },
+      input: { label: t("users.delete_match"), match: u.username, mono: true },
     });
     if (typed !== u.username) return;
     const path = `/admin/users/${u.id}`;
@@ -94,9 +98,9 @@ function Users() {
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 409 && e.message.includes("personal projects"))) return toast.error(e);
       const also = await confirm({
-        title: "Delete their personal projects too?",
-        body: `${e.message}. Those projects (repositories, issues, merge requests, CI) are deleted with the account.`,
-        action: "Delete projects and account",
+        title: t("users.delete_projects_title"),
+        body: t("users.delete_projects_body", { reason: e.message }),
+        action: t("users.delete_projects_action"),
         danger: true,
       });
       if (!also) return;
@@ -106,7 +110,7 @@ function Users() {
         return toast.error(e2);
       }
     }
-    toast.ok(`${u.username} deleted`);
+    toast.ok(t("users.deleted", { name: u.username }));
     qc.invalidateQueries({ queryKey: ["admin-users"] });
   };
   const run = useAct(() => qc.invalidateQueries({ queryKey: ["admin-users"] }));
@@ -119,24 +123,24 @@ function Users() {
   // for someone who cannot do it from their own settings: by who they are at the provider
   const linkProvider = async (u: S["AdminUser"], pr: S["Provider"]) => {
     const subject = await prompt({
-      title: `Link ${u.username} to ${pr.display_name}`,
-      body: "They can then sign in with it. Give who they are at the provider: the sub claim of its ID tokens.",
-      action: "Link",
-      input: { label: "Their identifier (sub)", mono: true },
+      title: t("users.link_title", { name: u.username, provider: pr.display_name }),
+      body: t("users.link_body"),
+      action: t("users.link_action"),
+      input: { label: t("users.link_subject"), mono: true },
     });
     if (!subject) return;
-    await run(() => api.post(`/admin/users/${u.id}/identities`, { provider: pr.name, subject }), `${pr.display_name} linked`);
+    await run(() => api.post(`/admin/users/${u.id}/identities`, { provider: pr.name, subject }), t("users.linked", { provider: pr.display_name }));
   };
   // confirmed at once: the administrator vouches for it (no link, so it works without email too)
   const changeEmail = async (u: S["AdminUser"]) => {
     const email = await prompt({
-      title: `A new email address for ${u.username}`,
-      body: "It is theirs at once, confirmed: enter it only if you know it is their address.",
-      action: "Change address",
-      input: { label: "Email address", type: "email", value: u.email },
+      title: t("users.email_title", { name: u.username }),
+      body: t("users.email_body"),
+      action: t("users.email_action"),
+      input: { label: t("users.email_address"), type: "email", value: u.email },
     });
     if (!email || email === u.email) return;
-    await run(() => api.put(`/admin/users/${u.id}`, { email }), "Email address changed");
+    await run(() => api.put(`/admin/users/${u.id}`, { email }), t("users.email_changed"));
   };
   const blank = { username: "", email: "", password: "", is_admin: false };
   const [form, setForm] = useState(blank);
@@ -160,7 +164,7 @@ function Users() {
   });
   return (
     <div className="stack">
-      <FormDialog open={adding} onClose={close} title="Add a user">
+      <FormDialog open={adding} onClose={close} title={t("users.add_title")}>
         <form
           className="stack"
           onSubmit={(e: FormEvent) => {
@@ -170,37 +174,37 @@ function Users() {
         >
           <ErrorBox error={error} />
           <div className="grid2">
-            <Field label="Username">
+            <Field label={t("words.username")}>
               <input value={form.username} {...AS_TYPED} onChange={(e) => setForm({ ...form, username: e.target.value })} />
             </Field>
-            <Field label="Email">
+            <Field label={t("users.email")}>
               <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             </Field>
             {/* off: they sign in through a provider, an administrator links it */}
             {localSignIn && (
-              <Field label="Initial password" hint="Leave empty for SSO-only accounts">
+              <Field label={t("users.initial_password")} hint={t("users.initial_password_hint")}>
                 <PasswordInput autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
               </Field>
             )}
             <label className="check" style={{ alignSelf: "flex-end", paddingBottom: 8 }}>
               <input type="checkbox" checked={form.is_admin} onChange={(e) => setForm({ ...form, is_admin: e.target.checked })} />
-              Administrator
+              {t("users.administrator")}
             </label>
           </div>
-          <FormActions label="Add user" disabled={!form.username.trim() || !form.email.trim()} busy={create.isPending} onCancel={close} />
+          <FormActions label={t("users.add")} disabled={!form.username.trim() || !form.email.trim()} busy={create.isPending} onCancel={close} />
         </form>
       </FormDialog>
       <div className="list-toolbar">
-        <FilterTabs label="Show" value={filter} onChange={setFilter} options={USER_FILTERS} />
-        <SearchField value={search} onChange={setSearch} placeholder="Name, username or email" />
+        <FilterTabs label={t("common:activity.show")} value={filter} onChange={setFilter} options={USER_FILTERS.map((value) => ({ value, label: t(`users.filter.${value}`) }))} />
+        <SearchField value={search} onChange={setSearch} placeholder={t("users.search")} />
         <button type="button" className="btn primary" onClick={() => setAdding(true)}>
-          <Plus size={15} /> Add a user
+          <Plus size={15} /> {t("users.add_title")}
         </button>
       </div>
       <Q q={list}>
         {(users) =>
           users.length === 0 ? (
-            <p className="muted small">Nobody matches.</p>
+            <p className="muted small">{t("common:people.nobody")}</p>
           ) : (
             <div className="list">
               {users.map((u) => {
@@ -208,49 +212,49 @@ function Users() {
                 const human = u.user_type === "human";
                 const items: MenuItem[] = human
                   ? [
-                      { label: u.is_admin ? "Remove admin rights" : "Make administrator", onSelect: () => act(() => api.put(path, { is_admin: !u.is_admin }), u.is_admin ? "Admin rights removed" : "Now an administrator") },
-                      { label: u.is_external ? "Make internal" : "Make external", disabled: u.is_admin && !u.is_external, onSelect: () => act(() => api.put(path, { is_external: !u.is_external }), u.is_external ? "Now internal" : "Now external") },
+                      { label: u.is_admin ? t("users.remove_admin") : t("users.make_admin"), onSelect: () => act(() => api.put(path, { is_admin: !u.is_admin }), u.is_admin ? t("users.admin_removed") : t("users.admin_made")) },
+                      { label: u.is_external ? t("users.make_internal") : t("users.make_external"), disabled: u.is_admin && !u.is_external, onSelect: () => act(() => api.put(path, { is_external: !u.is_external }), u.is_external ? t("users.now_internal") : t("users.now_external")) },
                       "separator",
                       {
-                        label: "Sign out everywhere",
+                        label: t("users.sign_out"),
                         disabled: u.sessions === 0,
                         onSelect: () =>
-                          act(() => api.post(`${path}/sign_out`), "Signed out everywhere", {
-                            title: `End ${u.username}'s ${u.sessions === 1 ? "session" : `${u.sessions} sessions`}?`,
-                            body: "They are signed out on every device and sign in again to go on.",
-                            action: "Sign out everywhere",
+                          act(() => api.post(`${path}/sign_out`), t("users.signed_out"), {
+                            title: t("users.sign_out_title", { name: u.username, count: u.sessions }),
+                            body: t("users.sign_out_body"),
+                            action: t("users.sign_out"),
                             danger: true,
                           }),
                       },
                       {
-                        label: u.sessions ? `Sessions (${u.sessions})…` : "Sessions…",
+                        label: u.sessions ? t("users.sessions_menu_n", { n: u.sessions }) : t("users.sessions_menu"),
                         disabled: u.sessions === 0,
-                        onSelect: () => void confirm({ title: `${u.username}'s sessions`, body: <AdminUserSessions user={u} />, action: "Done" }),
+                        onSelect: () => void confirm({ title: t("users.sessions_title", { name: u.username }), body: <AdminUserSessions user={u} />, action: t("users.done") }),
                       },
                       {
-                        label: "Revoke access tokens",
+                        label: t("users.revoke"),
                         disabled: u.tokens === 0,
                         onSelect: () =>
-                          act(() => api.post(`${path}/revoke_tokens`), "Tokens revoked", {
-                            title: `Revoke ${u.username}'s ${u.tokens === 1 ? "personal access token" : `${u.tokens} personal access tokens`}?`,
-                            body: "Tools using them stop working.",
-                            action: "Revoke tokens",
+                          act(() => api.post(`${path}/revoke_tokens`), t("users.revoked"), {
+                            title: t("users.revoke_title", { name: u.username, count: u.tokens }),
+                            body: t("users.revoke_body"),
+                            action: t("users.revoke_action"),
                             danger: true,
                           }),
                       },
                       {
-                        label: "Reset two-factor authentication",
+                        label: t("users.reset_2fa"),
                         disabled: !u.two_factor_enabled,
                         onSelect: () =>
-                          act(() => api.post(`${path}/reset_two_factor`), "Two-factor authentication reset", {
-                            title: `Turn off ${u.username}'s two-factor authentication?`,
-                            body: "Do it only once you know it is them (a lost authenticator).",
-                            action: "Turn it off",
+                          act(() => api.post(`${path}/reset_two_factor`), t("users.reset_2fa_done"), {
+                            title: t("users.reset_2fa_title", { name: u.username }),
+                            body: t("users.reset_2fa_body"),
+                            action: t("users.reset_2fa_action"),
                             danger: true,
                           }),
                       },
                       {
-                        label: "Impersonate",
+                        label: t("users.impersonate"),
                         disabled: u.is_admin || u.state === "blocked",
                         onSelect: () =>
                           act(
@@ -258,56 +262,56 @@ function Users() {
                               await api.post(`${path}/impersonate`);
                               window.location.assign("/");
                             },
-                            `Signed in as ${u.username}`,
+                            t("users.impersonated", { name: u.username }),
                             {
-                              title: `Sign in as ${u.username}?`,
-                              body: "For up to an hour. Your own session ends; everything you do is audited as yours.",
-                              action: `Sign in as ${u.username}`,
+                              title: t("users.impersonate_title", { name: u.username }),
+                              body: t("users.impersonate_body"),
+                              action: t("users.impersonate_as", { name: u.username }),
                             },
                           ),
                       },
-                      { label: "Change the email address…", onSelect: () => changeEmail(u) },
+                      { label: t("users.email_menu"), onSelect: () => changeEmail(u) },
                       {
-                        label: "Confirm the email address",
+                        label: t("users.confirm_email"),
                         disabled: u.email_verified,
                         onSelect: () =>
-                          act(() => api.post(`${path}/confirm_email`, { email: u.email }), "Email address confirmed", {
-                            title: `Confirm ${u.email} without a link?`,
-                            body: `Do it only if you know it is ${u.username}'s: a confirmed address is trusted for verified commits and code owners.`,
-                            action: "Confirm address",
+                          act(() => api.post(`${path}/confirm_email`, { email: u.email }), t("users.email_confirmed"), {
+                            title: t("users.confirm_email_title", { email: u.email }),
+                            body: t("users.confirm_email_body", { name: u.username }),
+                            action: t("users.confirm_email_action"),
                           }),
                       },
-                      { label: "Resend the confirmation email", disabled: u.email_verified || !emailEnabled, onSelect: () => act(() => api.post(`${path}/resend_confirmation`), "Confirmation email sent") },
+                      { label: t("users.resend"), disabled: u.email_verified || !emailEnabled, onSelect: () => act(() => api.post(`${path}/resend_confirmation`), t("users.resent")) },
                       {
-                        label: u.other_emails ? `Other email addresses (${u.other_emails})…` : "Other email addresses…",
-                        onSelect: () => void confirm({ title: `${u.username}'s other email addresses`, body: <AdminUserEmails user={u} />, action: "Done" }),
+                        label: u.other_emails ? t("users.other_emails_menu_n", { n: u.other_emails }) : t("users.other_emails_menu"),
+                        onSelect: () => void confirm({ title: t("users.other_emails_title", { name: u.username }), body: <AdminUserEmails user={u} />, action: t("users.done") }),
                       },
                       ...(providers.data ?? []).map(
                         (pr): MenuItem =>
                           u.providers.includes(pr.name)
                             ? {
-                                label: `Unlink ${pr.display_name}`,
+                                label: t("users.unlink", { provider: pr.display_name }),
                                 onSelect: () =>
-                                  act(() => api.del(`${path}/identities/${enc(pr.name)}`), `${pr.display_name} unlinked`, {
-                                    title: `Stop ${u.username} signing in with ${pr.display_name}?`,
-                                    action: `Unlink ${pr.display_name}`,
+                                  act(() => api.del(`${path}/identities/${enc(pr.name)}`), t("users.unlinked", { provider: pr.display_name }), {
+                                    title: t("users.unlink_title", { name: u.username, provider: pr.display_name }),
+                                    action: t("users.unlink", { provider: pr.display_name }),
                                     danger: true,
                                   }),
                               }
-                            : { label: `Link ${pr.display_name}…`, onSelect: () => linkProvider(u, pr) },
+                            : { label: t("users.link_menu", { provider: pr.display_name }), onSelect: () => linkProvider(u, pr) },
                       ),
                       "separator",
-                      { label: "Delete account…", danger: true, onSelect: () => deleteUser(u) },
+                      { label: t("users.delete_menu"), danger: true, onSelect: () => deleteUser(u) },
                       {
-                        label: u.state === "blocked" ? "Unblock" : "Block",
+                        label: u.state === "blocked" ? t("users.unblock") : t("users.block"),
                         danger: u.state !== "blocked",
                         onSelect: () =>
                           act(
                             () => api.put(path, { state: u.state === "blocked" ? "active" : "blocked" }),
-                            u.state === "blocked" ? "Unblocked" : "Blocked",
+                            u.state === "blocked" ? t("users.unblocked") : t("users.blocked"),
                             u.state === "blocked"
                               ? undefined
-                              : { title: `Block ${u.username}?`, body: "They are signed out and cannot sign in, push or use tokens.", action: "Block", danger: true },
+                              : { title: t("users.block_title", { name: u.username }), body: t("users.block_body"), action: t("users.block"), danger: true },
                           ),
                       },
                     ]
@@ -319,17 +323,17 @@ function Users() {
                       <div className="row wrap" style={{ gap: 6 }}>
                         <UserLink username={u.username}>{u.name || u.username}</UserLink>
                         <span className="muted small">@{u.username}</span>
-                        {u.is_admin && <Badge>admin</Badge>}
-                        {u.is_external && <Badge>external</Badge>}
+                        {u.is_admin && <Badge>{t("users.is_admin")}</Badge>}
+                        {u.is_external && <Badge>{t("users.is_external")}</Badge>}
                         {u.state === "blocked" && (
                           <StateBadge tone="danger" icon={Ban}>
-                            Blocked
+                            {t("users.blocked")}
                           </StateBadge>
                         )}
-                        {!human && <Badge>{u.user_type.replace("_", " ")}</Badge>}
+                        {!human && <Badge>{t(`users.type.${u.user_type as "project_bot"}`, { defaultValue: u.user_type.replace("_", " ") })}</Badge>}
                         {human && u.two_factor_enabled && (
                           <StateBadge tone="ok" icon={ShieldCheck}>
-                            2FA
+                            {t("users.has_2fa")}
                           </StateBadge>
                         )}
                         {u.providers.map((name) => (
@@ -337,25 +341,25 @@ function Users() {
                         ))}
                       </div>
                       <div className="small muted ellipsis">
-                        {u.email} {human && !u.email_verified && <span className="warn-text">· not confirmed</span>}
+                        {u.email} {human && !u.email_verified && <span className="warn-text">· {t("users.not_confirmed")}</span>}
                         {u.other_emails_unconfirmed > 0 && (
                           <span className="warn-text">
                             {" "}
-                            · {u.other_emails_unconfirmed} other address{u.other_emails_unconfirmed === 1 ? "" : "es"} to confirm
+                            · {t("users.to_confirm", { count: u.other_emails_unconfirmed })}
                           </span>
                         )}
                       </div>
                     </div>
-                    <span className="small faint nowrap hide-narrow" title={u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleString() : undefined}>
-                      {u.last_sign_in_at ? `signed in ${timeAgo(u.last_sign_in_at)}` : human ? "never signed in" : `created ${timeAgo(u.created_at)}`}
+                    <span className="small faint nowrap hide-narrow" title={u.last_sign_in_at ? moment(u.last_sign_in_at) : undefined}>
+                      {u.last_sign_in_at ? t("users.signed_in", { when: ago(u.last_sign_in_at) }) : human ? t("users.never") : t("users.created", { when: ago(u.created_at) })}
                     </span>
                     <span className="small faint nowrap hide-narrow">
-                      {u.sessions} session{u.sessions === 1 ? "" : "s"} · {u.tokens} token{u.tokens === 1 ? "" : "s"}
+                      {t("users.sessions", { count: u.sessions })} · {t("users.tokens", { count: u.tokens })}
                     </span>
                     {items.length > 0 && (
                       <Menu
                         trigger={
-                          <button className="icon-btn bordered" aria-label={`Actions for ${u.username}`} title="Actions">
+                          <button className="icon-btn bordered" aria-label={t("common:select.actions_for", { name: u.username })} title={t("common:select.actions")}>
                             <MoreHorizontal size={15} />
                           </button>
                         }
@@ -374,15 +378,7 @@ function Users() {
 }
 
 type UserFilter = "all" | "admins" | "blocked" | "external" | "unconfirmed" | "two_factor_off" | "bots";
-const USER_FILTERS: { value: UserFilter; label: string }[] = [
-  { value: "all", label: "People" },
-  { value: "admins", label: "Admins" },
-  { value: "blocked", label: "Blocked" },
-  { value: "external", label: "External" },
-  { value: "unconfirmed", label: "Unconfirmed" },
-  { value: "two_factor_off", label: "Without 2FA" },
-  { value: "bots", label: "Bots" },
-];
+const USER_FILTERS: UserFilter[] = ["all", "admins", "blocked", "external", "unconfirmed", "two_factor_off", "bots"];
 
 function AdminAuditLog() {
   // the instance endpoint returns 200 events a call

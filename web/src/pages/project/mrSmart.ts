@@ -1,5 +1,6 @@
-import { plural, type S } from "../../api/client";
-import { LINK_VERB, experts } from "./blocks";
+import i18next from "i18next";
+import type { S } from "../../api/client";
+import { experts } from "./blocks";
 import { blank, chapterTitle } from "./mapHistory";
 
 // What a merge request does to the blocks of the Smart View, read from its `blocks` answer: what may
@@ -7,6 +8,9 @@ import { blank, chapterTitle } from "./mapHistory";
 // it reaches on the other). No markup here: MrSmartCard.tsx draws it, the merge box names its alerts.
 
 type Block = S["MapBlock"];
+
+/** Its few words, in the language chosen: who keeps what is read here (useMrSmart) reads it again as that changes. */
+const say = i18next.getFixedT(null, "mergeRequests");
 
 /** What its answer says, at hand. */
 type Answer = {
@@ -106,14 +110,13 @@ export function facts(s: MrSmart): Fact[] {
   const db = c.migrations.length > 0;
   if (apis.length) {
     const all = (how: S["MapContractChange"]["how"]) => apis.every((k) => k.how === how);
-    const verb = all("added") ? "Adds" : all("removed") ? "Removes" : "Changes";
-    const an = `${verb} ${apis.length === 1 ? "an API" : plural(apis.length, "API")}`;
-    return [{ kind: "changes", words: !db ? an : verb === "Changes" ? `${an} and the database` : `${an}, changes the database` }];
+    const does = all("added") ? "adds" : all("removed") ? "removes" : "changes";
+    return [{ kind: "changes", words: say(db ? `fact.${does}_api_db` : `fact.${does}_api`, { count: apis.length }) }];
   }
-  if (db) return [{ kind: "changes", words: "Changes the database" }];
+  if (db) return [{ kind: "changes", words: say("fact.db") }];
   if (c.blocks_renamed.length) return [{ kind: "renames", blocks: c.blocks_renamed.map((r) => s.at(r.to.id)) }];
   const l = c.links_added[0] ?? c.links_removed[0];
-  if (l) return [{ kind: "link", from: s.at(l.from), verb: `${c.links_added.length ? "now" : "no longer"} ${LINK_VERB[l.kind]}`, to: s.at(l.to) }];
+  if (l) return [{ kind: "link", from: s.at(l.from), verb: say(`verb.${c.links_added.length ? "now" : "gone"}.${l.kind}`), to: s.at(l.to) }];
   return c.blocks_changed.length ? [{ kind: "becomes", blocks: c.blocks_changed.map((x) => x.block) }] : [];
 }
 
@@ -135,7 +138,7 @@ export type WireTone = "warn" | "ok" | "gone" | "none";
 export type Target = {
   key: string;
   block?: Block;
-  /** How it is reached, in a word or two: `may break`, `now uses`. */
+  /** How it is reached, in a word or two of the language chosen: `may break`, `now uses`. */
   verb: string;
   tone: WireTone;
   /** It reads a contract's files: those that lose something when some do (`risk`), else all. */
@@ -246,7 +249,7 @@ function drawing(s: Answer): Drawing {
       else if (risk === was.risk) was.paths.push(k.path);
       if (risk) {
         t.ok = ok;
-        if (!ok) [t.verb, t.tone] = ["may break", "warn"];
+        if (!ok) [t.verb, t.tone] = [say("verb.break"), "warn"];
       }
       wires.push({ block: owner, part, target: t, tone: risk && !ok ? "warn" : "none" });
     }
@@ -262,7 +265,7 @@ function drawing(s: Answer): Drawing {
     // who knows a database: its block's, then those of the block that runs its migrations
     const ok = okBy(s, [...(owner ? [owner] : []), ...g.readers.map(s.at)]);
     const tone = ok ? "none" : "warn";
-    wires.push({ block: owner, part, target: reach({ key: `data ${g.path}`, verb: "deletes", tone, data, ok }), tone });
+    wires.push({ block: owner, part, target: reach({ key: `data ${g.path}`, verb: say("verb.deletes"), tone, data, ok }), tone });
   }
   // a file that says several links tells them together
   const files = new Map<string, Part>();
@@ -281,11 +284,11 @@ function drawing(s: Answer): Drawing {
       const to = s.at(l.to);
       part.links!.push({ to, gone });
       const tone = gone ? "gone" : "ok";
-      const when = gone ? "no longer" : "now";
-      const verb = `${when} ${LINK_VERB[l.kind]}`;
+      const when = gone ? "gone" : "now";
+      const verb = say(`verb.${when}.${l.kind}`);
       const target = reach({ key: `${tone} ${l.to}`, block: to, verb, tone, state: isNew.has(l.to) ? "new" : isGone.has(l.to) ? "gone" : undefined });
       // reached in more than one way (one runs it, another calls it): said once, true of each
-      if (target.verb !== verb) target.verb = `${when} uses`;
+      if (target.verb !== verb) target.verb = say(`verb.${when}.uses`);
       wires.push({ block: s.at(l.from), part, target, tone });
     }
 
@@ -347,8 +350,6 @@ const whose = (s: MrSmart, { part, block }: { part: Part; block?: Block }) => (b
 /** The files it changes that say something, each with whose it is. */
 const owned = (s: MrSmart) =>
   [...s.groups.flatMap((g) => g.sources.flatMap((x) => x.parts.map((part) => ({ part, block: x.block })))), ...s.rest].map((x) => ({ part: x.part, of: whose(s, x) }));
-/** What its arrow says, short enough for the room between two blocks. */
-const WIRE_WORD: Record<MapWire["tone"], string> = { warn: "still uses", ok: "now uses", gone: "no longer" };
 /** Past this many links of a kind, their arrows have no word: the sentence says it. */
 const WORDED = 3;
 const once = (blocks: Block[]) => blocks.filter((b, i) => blocks.findIndex((x) => x.id === b.id) === i);
@@ -394,7 +395,8 @@ export function onMap(s: MrSmart): OnMap {
     // what it warns of, even with no block to name: a database nobody is known to run, the whole map
     said: all.filter((x) => x.blocks.length > 0 || s.alerts.some((a) => a.kind === x.kind)),
     marks,
-    wires: each.map((w) => ({ ...w, verb: many(w.tone) ? "" : WIRE_WORD[w.tone] })),
+    // what an arrow says is short enough for the room between two blocks
+    wires: each.map((w) => ({ ...w, verb: many(w.tone) ? "" : say(`wire.${w.tone}`) })),
     about: new Set([...marks.keys(), ...each.flatMap((w) => [w.from, w.to])]),
   };
 }

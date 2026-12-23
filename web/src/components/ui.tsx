@@ -1,7 +1,9 @@
 import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
-import { ApiError, LEVELS, bytes } from "../api/client";
+import { ApiError, LEVELS } from "../api/client";
+import { size } from "../words";
+import { settingsTitled } from "../pages/project/settingsPages";
 import { AS_TYPED, Select } from "./controls";
 import { useConfirm, type Ask } from "../shell/dialog";
 import { usePageTitle } from "../shell/title";
@@ -376,10 +378,11 @@ export function useDebounced<T>(v: T, ms: number) {
 }
 
 export function CopyField({ value }: { value: string }) {
+  const { t } = useTranslation();
   const [copied, copy, shown] = useCopy<HTMLInputElement>();
   return (
     <div className="clone">
-      <input ref={shown} readOnly value={value} onFocus={(e) => e.currentTarget.select()} aria-label="Copy value" />
+      <input ref={shown} readOnly value={value} onFocus={(e) => e.currentTarget.select()} aria-label={t("copy.value")} />
       <button className="btn" type="button" onClick={() => copy(value)}>
         <CopyLabel copied={copied} />
       </button>
@@ -433,13 +436,20 @@ export function CopyIcon({ copied, size, icon: Icon = Copy }: { copied: Copied; 
   );
 }
 
-export const VISIBILITY_OPTIONS = [
-  { value: "private", label: "Private", hint: "Its members only" },
-  { value: "internal", label: "Internal", hint: "Anyone signed in" },
-  { value: "public", label: "Public", hint: "Anyone on the web" },
-];
+/** Who may see a project or a group. Its words are in the language chosen as they are read: what
+ *  shows them calls `useTranslation`. */
+export const VISIBILITY_OPTIONS: { value: string; label: string; hint: string }[] = (["private", "internal", "public"] as const).map((value) => ({
+  value,
+  get label() {
+    return i18next.t(`visibility.${value}`);
+  },
+  get hint() {
+    return i18next.t(`visibility_hint.${value}`);
+  },
+}));
 
 export function VisibilitySelect({ value, onChange, label }: { value: string; onChange: (v: string) => void; label?: string }) {
+  useTranslation();
   return <Select value={value} onChange={onChange} options={VISIBILITY_OPTIONS} label={label} />;
 }
 
@@ -477,12 +487,13 @@ export function LevelSelect({ value, onChange, levels, label }: { value: string;
 
 /** One-time secret display (tokens are shown once). */
 export function NewSecret({ token, username }: { token: string; username?: string | null }) {
+  const { t } = useTranslation();
   return (
     <div className="token-box stack" style={{ gap: 6 }}>
-      <strong>Copy this token now. It will not be shown again.</strong>
+      <strong>{t("new_secret.copy_now")}</strong>
       {username && (
         <span>
-          Username: <code>{username}</code>
+          <Trans t={t} i18nKey="new_secret.username" values={{ username }} components={{ code: <code /> }} />
         </span>
       )}
       <CopyField value={token} />
@@ -494,18 +505,9 @@ export function NewSecret({ token, username }: { token: string; username?: strin
  *  pages (shell/Shell.tsx, useFrameNames); nothing while the menu shows no words. */
 export const FrameNames = createContext<readonly string[]>([]);
 
-/** List titles that name a menu entry in other words: "Pipeline schedules" is Schedules. A
- *  title from people's own words (a milestone's) never matches. */
-const TAB_TITLES: Record<string, string> = {
-  "pipeline schedules": "schedules",
-  "general settings": "general",
-  "repository settings": "repository",
-  "merge request settings": "merge requests",
-  "organization settings": "organization",
-  "ci/cd settings": "ci/cd",
-  "automation settings": "automation",
-  "integration settings": "integrations",
-};
+/** The menu entry a list title names in other words, as the menu says it: "Pipeline schedules" is
+ *  Schedules, "CI/CD settings" CI/CD. A title from people's own words (a milestone's) names none. */
+const entryOf = (title: string) => (title.toLowerCase() === i18next.t("titles.pipeline_schedules").toLowerCase() ? i18next.t("nav:menu.schedules") : settingsTitled(title));
 
 /** The top of a list page: a title, an optional line under it, actions on the right. A
  *  title that names what the frame already names ("Issues", "CI/CD settings") is left to
@@ -516,8 +518,10 @@ const TAB_TITLES: Record<string, string> = {
  *  title shows, and the action beside it. */
 export function useNamed(title: ReactNode) {
   const names = useContext(FrameNames);
-  const t = typeof title === "string" ? title.toLowerCase() : null;
-  return t != null && names.some((n) => t === n.toLowerCase() || TAB_TITLES[t] === n.toLowerCase());
+  useTranslation();
+  if (typeof title !== "string") return false;
+  const said = [title, entryOf(title)].map((s) => s?.toLowerCase());
+  return names.some((n) => said.includes(n.toLowerCase()));
 }
 
 export function ListHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
@@ -536,6 +540,20 @@ export function ListHead({ title, sub, children }: { title: ReactNode; sub?: Rea
       {actions}
     </header>
   );
+}
+
+/** A part of a sentence that shows only at times: `opened<in> in <a/></in>`, its component `in`. */
+export function When({ on, children }: { on: boolean; children?: ReactNode }) {
+  return on ? <>{children}</> : null;
+}
+
+/** The words the style sheet adds to Markdown the server rendered (`content: var(--word-closed)`),
+ *  in the language chosen: once, for the whole page (PaletteHost). */
+export function useStyleWords() {
+  const { t } = useTranslation();
+  useLayoutEffect(() => {
+    for (const word of ["closed", "merged", "suggestion"] as const) document.documentElement.style.setProperty(`--word-${word}`, JSON.stringify(t(`markdown.${word}`)));
+  }, [t]);
 }
 
 /** A number with its name, and a line about it under (a card in a `.stat-grid`). */
@@ -579,6 +597,7 @@ export function SearchField({ value, onChange, placeholder, autoFocus }: { value
 
 /** A short sha that copies the full one. */
 export function ShaCopy({ sha, to }: { sha: string; to?: string }) {
+  const { t } = useTranslation();
   const [copied, copy] = useCopy();
   return (
     <span className="sha-copy">
@@ -592,8 +611,8 @@ export function ShaCopy({ sha, to }: { sha: string; to?: string }) {
       <button
         type="button"
         className="icon-btn"
-        title="Copy the full SHA"
-        aria-label="Copy the full SHA"
+        title={t("copy.sha")}
+        aria-label={t("copy.sha")}
         onClick={() => copy(sha)}
       >
         <CopyIcon copied={copied} size={13} />
@@ -785,6 +804,7 @@ export function Pager({ page, count, perPage, onPage, labels }: { page: number; 
 /** What a storage quota holds: a bar, then "1.2 GB of 2 GB (60%)", or `says`. One that may well
  *  be full (a cache, a busy machine) says its `tone` itself. */
 export function QuotaBar({ used, quota, label, says, tone: given }: { used: number; quota: number; label: string; says?: string; tone?: "plain" | "warn" }) {
+  const { t } = useTranslation();
   const pct = quota > 0 ? Math.min(100, Math.round((used / quota) * 100)) : 0;
   const tone = given ?? (pct >= 100 ? "bad" : pct >= 80 ? "warn" : "ok");
   return (
@@ -792,7 +812,7 @@ export function QuotaBar({ used, quota, label, says, tone: given }: { used: numb
       <div className="quota-head small">
         <span>{label}</span>
         <span className="muted">
-          {says ?? `${bytes(used)} of ${bytes(quota)} (${pct}%)`}
+          {says ?? t("quota.used", { used: size(used), quota: size(quota), percent: pct })}
         </span>
       </div>
       <div className="quota-bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={quota} aria-valuenow={used} aria-valuetext={says}>
@@ -804,22 +824,23 @@ export function QuotaBar({ used, quota, label, says, tone: given }: { used: numb
 
 /** What takes up `total` bytes, the largest first: a bar per part, of the whole, in one grey. */
 export function StorageKinds({ parts, total }: { parts: { name: string; to?: string; bytes: number; note?: ReactNode }[]; total: number }) {
+  const { t } = useTranslation();
   return (
     <div className="storage-kinds" role="list">
       {[...parts]
         .sort((a, b) => b.bytes - a.bytes)
         .map((k) => {
           const share = k.bytes / total;
-          const pct = share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
+          const pct = share < 0.01 ? t("quota.tiny") : t("quota.percent", { percent: Math.round(share * 100) });
           return (
             <div className="storage-kind" role="listitem" key={k.name}>
               <span className="storage-name">{k.to ? <Link to={k.to}>{k.name}</Link> : k.name}</span>
-              <span className="storage-bar" role="meter" aria-label={k.name} aria-valuemin={0} aria-valuemax={total} aria-valuenow={k.bytes} aria-valuetext={`${bytes(k.bytes)}, ${pct} of ${bytes(total)}`}>
+              <span className="storage-bar" role="meter" aria-label={k.name} aria-valuemin={0} aria-valuemax={total} aria-valuenow={k.bytes} aria-valuetext={t("quota.share", { size: size(k.bytes), share: pct, total: size(total) })}>
                 {/* a part that holds something stays visible, however small */}
                 <span style={{ width: `max(2px, ${(share * 100).toFixed(2)}%)` }} />
               </span>
               <span className="storage-size">
-                {bytes(k.bytes)}
+                {size(k.bytes)}
                 {k.note && <span className="muted"> · {k.note}</span>}
               </span>
               <span className="storage-pct muted">{pct}</span>
