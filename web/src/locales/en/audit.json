@@ -5,7 +5,6 @@
   },
   "list": {
     "none": "No events.",
-    "none_older": "No older events.",
     "when_from": "{{when}} · from {{ip}}"
   },
   "who": {
@@ -377,6 +376,9 @@
     "milestone_created": "<who/> created the milestone “{{title}}”<in> in <about/></in>",
     "milestone_deleted": "<who/> deleted the milestone “{{title}}”<in> in <about/></in>",
     "release_created": "<who/> published the release <ref>{{tag}}</ref><in> in <about/></in>",
+    "release_updated": "<who/> changed the release <ref>{{tag}}</ref><in> in <about/></in>",
+    "release_link_added": "<who/> added the link {{name}} ({{url}}) to the release <ref>{{tag}}</ref><in> in <about/></in>",
+    "release_link_deleted": "<who/> removed the link {{name}} ({{url}}) from the release <ref>{{tag}}</ref><in> in <about/></in>",
     "release_deleted": "<who/> deleted the release <ref>{{tag}}</ref><in> in <about/></in>",
     "push_rejected": "A push by <who/> was refused<in> in <about/></in>: {{reason}}",
     "repository_read": {

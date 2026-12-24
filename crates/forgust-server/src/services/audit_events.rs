@@ -386,7 +386,22 @@ pub const EVENTS: &[EventType] = &[
     e("milestone_created", CODE, P, &["title"], "A milestone was created."),
     e("milestone_deleted", CODE, P, &["title"], "A milestone was deleted."),
     e("release_created", CODE, P, &["tag"], "A release was created."),
-    e("release_deleted", CODE, P, &["tag"], "A release was deleted."),
+    e(
+        "release_updated",
+        CODE,
+        P,
+        &["tag", "name", "description", "released_at", "previous"],
+        "A release's name, notes (`description`, its first 10,000 characters) or date changed: those that did, and what they were.",
+    ),
+    e(
+        "release_deleted",
+        CODE,
+        P,
+        &["tag", "name", "description", "released_at", "links"],
+        "A release was deleted: its notes (`description`, the first 10,000 characters) and its links as they were.",
+    ),
+    e("release_link_added", CODE, P, &["tag", "name", "url", "path", "link_type"], "A link (an asset) was added to a release."),
+    e("release_link_deleted", CODE, P, &["tag", "name", "url", "path", "link_type"], "A link (an asset) of a release was removed."),
     // CI, registry and built-in services
     e("environment_stopped", BUILTIN, P, &["environment"], "An environment was stopped."),
     e("registry_tag_deleted", BUILTIN, P, &["repository", "tag"], "A container image tag was deleted."),

@@ -4,19 +4,22 @@
 //! release keeps the tag.
 //!
 //! Developers create and change releases, and so do CI jobs of the project
-//! (job tokens) whose user is a Developer. Files stay when their links go (a
+//! (job tokens) whose user is a Developer; on a protected tag, only those its
+//! rule lets create it, as in GitLab. Files stay when their links go (a
 //! link may point at any upload of the project, a comment's image included):
 //! they are deleted with the project.
 
 use chrono::{DateTime, Utc};
+use forgust_db::access::DEVELOPER;
 use forgust_db::projects::Project;
+use forgust_db::protected_branches::{ProtectedTag, tag_refusal};
 use forgust_db::releases::{Release, ReleaseLink};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use crate::auth::Principal;
-use crate::auth::authz::{ProjectAction, require_project};
+use crate::auth::authz::{ProjectAction, project_role, require_project};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -53,20 +56,66 @@ pub struct ReleaseChange<'a> {
     pub released_at: Option<DateTime<Utc>>,
 }
 
-/// Developer+, or a CI job of this project acting for a Developer+.
-pub async fn require_release(state: &AppState, principal: &Principal, p: &Project) -> ApiResult<()> {
-    crate::auth::authz::writable(p)?;
-    if let Principal::Job { project_id, user, .. } = principal
-        && *project_id == p.id
-    {
-        let level = forgust_db::authz::project_level(&state.db, user.id, p.id).await?.unwrap_or(0);
-        return if level >= forgust_db::access::DEVELOPER || user.is_admin {
-            Ok(())
-        } else {
-            Err(ApiError::forbidden("the job's user cannot create releases here"))
-        };
+/// Which of a project's releases one may create, change and delete: to show it (nothing is audited).
+pub struct Rights {
+    push: bool,
+    level: i16,
+    rules: Vec<ProtectedTag>,
+}
+
+impl Rights {
+    /// The release of `tag`: a protected one as its rule says who may create it.
+    pub fn on(&self, tag: &str) -> bool {
+        self.push && tag_refusal(&self.rules, tag, self.level).is_none()
     }
-    require_project(state, principal, ProjectAction::Push, p).await
+
+    /// A protected tag rule matches `tag`.
+    pub fn protects(&self, tag: &str) -> bool {
+        self.rules.iter().any(|r| r.matches(tag))
+    }
+}
+
+pub async fn rights(state: &AppState, principal: &Principal, p: &Project) -> ApiResult<Rights> {
+    let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
+    let level = crate::hooks::push_level(state, principal, p.id).await?;
+    let push =
+        if is_own_job(principal, p) { level >= DEVELOPER && !p.archived() } else { project_role(state, principal, p).await?.can_push };
+    Ok(Rights { push, level, rules })
+}
+
+/// Developer+ (or a CI job of this project acting for one) and, on a protected tag, whom its
+/// rule lets create it.
+async fn require_release(state: &AppState, principal: &Principal, p: &Project, tag: &str) -> ApiResult<()> {
+    require_push(state, principal, p).await?;
+    require_tag(state, principal, p, tag).await
+}
+
+async fn require_tag(state: &AppState, principal: &Principal, p: &Project, tag: &str) -> ApiResult<()> {
+    let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
+    let level = crate::hooks::push_level(state, principal, p.id).await?;
+    match tag_refusal(&rules, tag, level) {
+        None => Ok(()),
+        Some(None) => Err(ApiError::forbidden(format!("{tag} is a protected tag: no one may create or change its release"))),
+        Some(Some(role)) => {
+            Err(ApiError::forbidden(format!("{tag} is a protected tag: its release requires the {} role", forgust_db::access::name(role))))
+        }
+    }
+}
+
+/// A CI job of this very project: it acts for its user.
+fn is_own_job(principal: &Principal, p: &Project) -> bool {
+    matches!(principal, Principal::Job { project_id, .. } if *project_id == p.id)
+}
+
+async fn require_push(state: &AppState, principal: &Principal, p: &Project) -> ApiResult<()> {
+    crate::auth::authz::writable(p)?;
+    if !is_own_job(principal, p) {
+        return require_project(state, principal, ProjectAction::Push, p).await;
+    }
+    if crate::hooks::push_level(state, principal, p.id).await? < DEVELOPER {
+        return Err(ApiError::forbidden("the job's user cannot create releases here"));
+    }
+    Ok(())
 }
 
 /// Whether the viewer may see the tagged commit and the source archives (Guests see
@@ -150,8 +199,9 @@ async fn insert_link(state: &AppState, p: &Project, release_id: i64, l: &NewLink
 }
 
 pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: NewRelease<'_>) -> ApiResult<Release> {
-    require_release(state, principal, p).await?;
+    require_push(state, principal, p).await?;
     let tag = crate::services::edits::tag_name(req.tag_name)?;
+    require_tag(state, principal, p, &tag).await?;
     let description = req.description.unwrap_or("");
     if description.len() > 1_000_000 {
         return Err(ApiError::bad("the description is too long"));
@@ -200,42 +250,88 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: N
 }
 
 pub async fn update(state: &AppState, principal: &Principal, p: &Project, tag: &str, c: ReleaseChange<'_>) -> ApiResult<Release> {
-    require_release(state, principal, p).await?;
-    let r = forgust_db::releases::find(&state.db, p.id, tag).await?.ok_or(ApiError::NotFound)?;
-    let name = c.name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&r.name);
-    let description = c.description.unwrap_or(&r.description);
+    require_release(state, principal, p, tag).await?;
+    let was = forgust_db::releases::find(&state.db, p.id, tag).await?.ok_or(ApiError::NotFound)?;
+    let name = c.name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&was.name);
+    let description = c.description.unwrap_or(&was.description);
     if description.len() > 1_000_000 || name.len() > 1000 {
         return Err(ApiError::bad("the name or description is too long"));
     }
-    forgust_db::releases::update(&state.db, r.id, name, description, c.released_at.unwrap_or(r.released_at)).await?;
+    forgust_db::releases::update(&state.db, was.id, name, description, c.released_at.unwrap_or(was.released_at)).await?;
     let r = forgust_db::releases::find(&state.db, p.id, tag).await?.ok_or(ApiError::NotFound)?;
     emit(state, p, &r, "update").await;
+    // what changed, and what it was
+    let (before, after) = (audited(&was), audited(&r));
+    let mut details = serde_json::Map::new();
+    let mut previous = serde_json::Map::new();
+    for (key, now) in after {
+        if before.get(&key) != Some(&now) {
+            previous.insert(key.clone(), before.get(&key).cloned().unwrap_or_default());
+            details.insert(key, now);
+        }
+    }
+    // notes that differ only past what is kept of them
+    if !details.is_empty() || was.description != r.description {
+        details.insert("tag".into(), json!(r.tag_name));
+        details.insert("previous".into(), previous.into());
+        super::audit(state, principal, "release_updated", Some(("project", p.id)), details.into(), None).await;
+    }
     Ok(r)
 }
 
 /// The release goes, the tag stays.
 pub async fn delete(state: &AppState, principal: &Principal, p: &Project, tag: &str) -> ApiResult<Release> {
-    require_release(state, principal, p).await?;
+    require_release(state, principal, p, tag).await?;
     let r = forgust_db::releases::find(&state.db, p.id, tag).await?.ok_or(ApiError::NotFound)?;
+    let links = forgust_db::releases::links(&state.db, &[r.id]).await?;
     emit(state, p, &r, "delete").await;
     forgust_db::releases::delete(&state.db, r.id).await?;
-    super::audit(state, principal, "release_deleted", Some(("project", p.id)), json!({ "tag": r.tag_name }), None).await;
+    let mut details = audited(&r);
+    details.insert("tag".into(), json!(r.tag_name));
+    details.insert("links".into(), links.iter().map(audited_link).collect());
+    super::audit(state, principal, "release_deleted", Some(("project", p.id)), details.into(), None).await;
     Ok(r)
 }
 
 pub async fn add_link(state: &AppState, principal: &Principal, p: &Project, tag: &str, l: &NewLink) -> ApiResult<ReleaseLink> {
-    require_release(state, principal, p).await?;
+    require_release(state, principal, p, tag).await?;
     let r = forgust_db::releases::find(&state.db, p.id, tag).await?.ok_or(ApiError::NotFound)?;
     if forgust_db::releases::links(&state.db, &[r.id]).await?.len() >= MAX_LINKS {
         return Err(ApiError::bad(format!("at most {MAX_LINKS} links")));
     }
-    insert_link(state, p, r.id, l).await
+    let link = insert_link(state, p, r.id, l).await?;
+    audit_link(state, principal, p, tag, "release_link_added", &link).await;
+    Ok(link)
+}
+
+/// The most of a release's notes the audit log keeps, in characters.
+const MAX_AUDITED: usize = 10_000;
+
+/// What the audit log keeps of a release.
+fn audited(r: &Release) -> serde_json::Map<String, Value> {
+    let notes = super::chat::truncate(&r.description, MAX_AUDITED);
+    [("name", json!(r.name)), ("description", json!(notes)), ("released_at", json!(r.released_at))]
+        .map(|(k, v)| (k.to_string(), v))
+        .into_iter()
+        .collect()
+}
+
+fn audited_link(l: &ReleaseLink) -> Value {
+    json!({ "name": l.name, "url": l.url, "path": l.direct_asset_path, "link_type": l.link_type })
+}
+
+async fn audit_link(state: &AppState, principal: &Principal, p: &Project, tag: &str, action: &str, l: &ReleaseLink) {
+    let mut details = audited_link(l);
+    details["tag"] = json!(tag);
+    super::audit(state, principal, action, Some(("project", p.id)), details, None).await;
 }
 
 pub async fn delete_link(state: &AppState, principal: &Principal, p: &Project, tag: &str, link_id: i64) -> ApiResult<ReleaseLink> {
-    require_release(state, principal, p).await?;
+    require_release(state, principal, p, tag).await?;
     let r = forgust_db::releases::find(&state.db, p.id, tag).await?.ok_or(ApiError::NotFound)?;
-    forgust_db::releases::delete_link(&state.db, r.id, link_id).await?.ok_or(ApiError::NotFound)
+    let link = forgust_db::releases::delete_link(&state.db, r.id, link_id).await?.ok_or(ApiError::NotFound)?;
+    audit_link(state, principal, p, tag, "release_link_deleted", &link).await;
+    Ok(link)
 }
 
 /// Where `/-/releases/<tag>/downloads/<path>` goes.

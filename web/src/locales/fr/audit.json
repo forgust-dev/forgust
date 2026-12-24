@@ -5,7 +5,6 @@
   },
   "list": {
     "none": "Aucun événement.",
-    "none_older": "Aucun événement plus ancien.",
     "when_from": "{{when}} · depuis {{ip}}"
   },
   "who": {
@@ -377,6 +376,9 @@
     "milestone_created": "<who/> a créé le jalon « {{title}} »<in> dans <about/></in>",
     "milestone_deleted": "<who/> a supprimé le jalon « {{title}} »<in> dans <about/></in>",
     "release_created": "<who/> a publié la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "release_updated": "<who/> a modifié la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "release_link_added": "<who/> a ajouté le lien {{name}} ({{url}}) à la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "release_link_deleted": "<who/> a retiré le lien {{name}} ({{url}}) de la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "release_deleted": "<who/> a supprimé la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "push_rejected": "<who/> a tenté de pousser<in> vers <about/></in>, sans succès : {{reason}}",
     "repository_read": {

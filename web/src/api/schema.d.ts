@@ -11640,6 +11640,8 @@ export interface components {
             releases: components["schemas"]["ReleasePoint"][];
         };
         ReleaseDto: components["schemas"]["Release"] & {
+            /** @description The viewer may change and delete it (a protected tag's: as its rule says who may create the tag). */
+            can_change: boolean;
             commit?: components["schemas"]["CommitBrief"] | null;
             description_html: string;
             links: components["schemas"]["LinkDto"][];
@@ -11812,7 +11814,7 @@ export interface components {
             newest_is_image: boolean;
             /**
              * @description The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a
-             *     hundred at most.
+             *     hundred at most. A build cache, a signature or a chart only where there is no image.
              */
             newest_tags: string[];
             /**
@@ -12681,6 +12683,8 @@ export interface components {
         };
         TagDto: {
             annotated: boolean;
+            /** @description The viewer may give it a release, and change the one it has. */
+            can_release: boolean;
             commit?: components["schemas"]["CommitSummary"] | null;
             name: string;
             /** @description A protected tag rule matches it. */

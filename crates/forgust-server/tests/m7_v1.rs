@@ -829,8 +829,38 @@ async fn protected_tags(pool: sqlx::PgPool) {
     owner.ok_post(&format!("{repo}/tags"), json!({ "tag_name": "v1.0", "ref": "main" })).await;
     // a release on a new protected tag creates the tag: refused for a Developer
     assert_eq!(dev.post(&rels, json!({ "tag_name": "v2.0", "ref": "main" })).await.0, 403);
-    // on the existing one it is fine (no tag is written)
-    dev.ok_post(&rels, json!({ "tag_name": "v1.0", "description": "First" })).await;
+    // on the existing one too: its release is as protected as the tag
+    let first = json!({ "tag_name": "v1.0", "description": "First", "links": [{ "name": "app", "url": "https://example.com/app" }] });
+    let (code, body) = dev.post(&rels, first.clone()).await;
+    assert!(code == 403 && body.to_string().contains("maintainer"), "{code} {body}");
+    let made = owner.ok_post(&rels, first).await;
+    assert_eq!(made["can_change"], true);
+    let link = format!("{rels}/v1.0/links/{}", made["links"][0]["id"]);
+    let swap = json!({ "name": "app2", "url": "https://evil.example/app" });
+    assert_eq!(dev.put(&format!("{rels}/v1.0"), json!({ "description": "Mine" })).await.0, 403);
+    assert_eq!(dev.post(&format!("{rels}/v1.0/links"), swap.clone()).await.0, 403);
+    assert_eq!(dev.delete(&link).await.0, 403);
+    assert_eq!(dev.delete(&format!("{rels}/v1.0")).await.0, 403);
+    let seen = dev.ok_get(&format!("{rels}/v1.0")).await;
+    assert_eq!((&seen["description"], &seen["links"][0]["name"], &seen["can_change"]), (&json!("First"), &json!("app"), &json!(false)));
+    let tags = dev.ok_get(&format!("{repo}/tags")).await;
+    let can = |n: &str| tags.as_array().unwrap().iter().find(|t| t["name"] == n).unwrap()["can_release"].clone();
+    assert_eq!((can("v1.0"), can("nightly")), (json!(false), json!(true)));
+    // a tag no rule matches: any Developer
+    dev.ok_post(&rels, json!({ "tag_name": "nightly" })).await;
+    assert_eq!(dev.put(&format!("{rels}/nightly"), json!({ "description": "Tonight" })).await.0, 200);
+    // what a Maintainer changes is kept by the audit log, with what it was
+    assert_eq!(owner.put(&format!("{rels}/v1.0"), json!({ "description": "Second" })).await.0, 200);
+    owner.ok_post(&format!("{rels}/v1.0/links"), swap).await;
+    assert_eq!(owner.delete(&link).await.0, 204);
+    let kept = async |action| {
+        let rows = srv.audit_events(action).await;
+        rows.into_iter().map(|(_, _, details)| details).find(|d| d["tag"] == "v1.0").unwrap()
+    };
+    let d = kept("release_updated").await;
+    assert_eq!((&d["description"], &d["previous"]), (&json!("Second"), &json!({ "description": "First" })), "{d}");
+    assert_eq!(kept("release_link_added").await["url"], "https://evil.example/app");
+    assert_eq!(kept("release_link_deleted").await["url"], "https://example.com/app");
 
     // pushes: no creating (Developer), no moving or deleting (anyone)
     let url = |u: &str| srv.http_url(u, REPO);

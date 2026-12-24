@@ -133,7 +133,7 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
       <Q q={q}>
         {(events) =>
           events.length === 0 ? (
-            <Empty>{t(page === 1 ? "list.none" : "list.none_older")}</Empty>
+            <Empty>{t("list.none")}</Empty>
           ) : (
             <div className="list">
               {rows(events).map((r) => (
@@ -151,7 +151,7 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
           )
         }
       </Q>
-      <Pager q={q} page={page} count={q.data?.length ?? 0} perPage={perPage} onPage={(n) => (n < page ? setCursors((c) => c.slice(0, n)) : older())} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+      <Pager q={q} page={page} count={q.data?.length} perPage={perPage} onPage={(n) => (n < page ? setCursors((c) => c.slice(0, n)) : older())} labels={[t("common:pager.newer"), t("common:pager.older")]} />
     </div>
   );
 }

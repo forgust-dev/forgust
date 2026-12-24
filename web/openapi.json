@@ -25635,9 +25635,14 @@
               "description_html",
               "links",
               "sources",
-              "upcoming_release"
+              "upcoming_release",
+              "can_change"
             ],
             "properties": {
+              "can_change": {
+                "type": "boolean",
+                "description": "The viewer may change and delete it (a protected tag's: as its rule says who may create the tag)."
+              },
               "commit": {
                 "oneOf": [
                   {
@@ -26125,7 +26130,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a\nhundred at most."
+            "description": "The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a\nhundred at most. A build cache, a signature or a chart only where there is no image."
           },
           "size": {
             "type": "integer",
@@ -28491,11 +28496,16 @@
           "name",
           "target",
           "annotated",
-          "protected"
+          "protected",
+          "can_release"
         ],
         "properties": {
           "annotated": {
             "type": "boolean"
+          },
+          "can_release": {
+            "type": "boolean",
+            "description": "The viewer may give it a release, and change the one it has."
           },
           "commit": {
             "oneOf": [
