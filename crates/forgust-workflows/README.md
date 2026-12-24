@@ -144,7 +144,7 @@ checked, then refused: it comes in a later version.
 | `secrets` | Secrets the job reads from the secret storage when it starts: `{ NAME: { path, field, role } }`, each a masked variable (below). |
 | `pages` | `true`, or `{ publish: dir }` (`public` by default): once the job passed on the default branch, that folder of its artifacts is the project's site (the folder is added to `artifacts.paths`). |
 | `release` | GitLab's fields `{ tag-name, tag-message, name, description, ref, released-at, assets: { links: [{ name, url, filepath, link-type }] } }`, decided when the pipeline is created: the release is made, as the job's user, once the job passed. |
-| `concurrency` | A group's name, or `{ group }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). With `cancel-in-progress: true`, a job that is ready to run cancels the group's jobs of older pipelines, running or waiting their turn, and is the next to start once they have stopped. It never cancels a job of its own pipeline or of a newer one, an environment's stop job, a merge train's job, or one its user may not cancel (a protected branch's): it waits for those. A group whose name comes out empty is an error. |
 | `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
 `secrets:` needs an instance with a secret storage, OpenBao or HashiCorp Vault (`[secret_storage]`), or the

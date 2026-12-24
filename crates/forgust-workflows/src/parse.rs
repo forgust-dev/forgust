@@ -425,7 +425,7 @@ impl Reader {
         };
         let env = get(m, "env").map(|n| self.env(n, "env")).unwrap_or_default();
         let defaults = get(m, "defaults").map(|n| self.defaults(n)).unwrap_or_default();
-        let concurrency = get(m, "concurrency").and_then(|n| self.concurrency(n, "concurrency", true));
+        let concurrency = get(m, "concurrency").and_then(|n| self.concurrency(n, "concurrency"));
 
         let mut jobs = IndexMap::new();
         match get(m, "jobs") {
@@ -983,7 +983,7 @@ impl Reader {
             }
         }
         let release = get(m, "release").and_then(|v| self.release(v, &join(path, "release")));
-        let concurrency = get(m, "concurrency").and_then(|v| self.concurrency(v, &join(path, "concurrency"), false));
+        let concurrency = get(m, "concurrency").and_then(|v| self.concurrency(v, &join(path, "concurrency")));
         let manual_confirmation = get(m, "manual-confirmation").and_then(|v| {
             let at = join(path, "manual-confirmation");
             let text = self.string(v, &at)?;
@@ -1625,23 +1625,16 @@ impl Reader {
     }
 
     /// `concurrency:` a group's name, or `{ group, cancel-in-progress }`
-    /// (the workflow's only: a job's group is a resource group).
-    fn concurrency(&mut self, n: &Node, path: &str, workflow: bool) -> Option<Concurrency> {
+    /// (a job's group is a resource group).
+    fn concurrency(&mut self, n: &Node, path: &str) -> Option<Concurrency> {
         let (group, cancel_in_progress) = match &n.value {
             Value::Map(m) => {
-                let known: &[&str] = if workflow { &["group", "cancel-in-progress"] } else { &["group"] };
-                let later: &[(&str, &str)] =
-                    if workflow { &[] } else { &[("cancel-in-progress", "on a job comes later: set it on the workflow's `concurrency`")] };
-                self.keys(m, path, known, later, &[("cancel_in_progress", "write `cancel-in-progress`")]);
+                self.keys(m, path, &["group", "cancel-in-progress"], &[], &[("cancel_in_progress", "write `cancel-in-progress`")]);
                 let Some(g) = get(m, "group") else {
                     self.err(n.pos, path, "add the `group`, e.g. `group: deploy-${{ ref }}`");
                     return None;
                 };
-                let cancel = if workflow {
-                    get(m, "cancel-in-progress").and_then(|v| self.bool(v, &join(path, "cancel-in-progress")))
-                } else {
-                    None
-                };
+                let cancel = get(m, "cancel-in-progress").and_then(|v| self.bool(v, &join(path, "cancel-in-progress")));
                 (self.text(g, &join(path, "group"), true)?, cancel.unwrap_or(false))
             }
             _ => (self.text(n, path, true)?, false),

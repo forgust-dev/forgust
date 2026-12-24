@@ -167,6 +167,9 @@ pub struct PlannedJob {
     /// Its `concurrency` group: one job of the group runs at a time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_group: Option<String>,
+    /// Once ready, it cancels the group's jobs of older pipelines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancel_in_progress: bool,
     /// The jobs (names) it needs whose artifacts it takes, reports included:
     /// their dotenv reports are its variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -607,6 +610,13 @@ impl Planner<'_> {
             }
         };
         let resource_group = self.render_opt(job.concurrency.as_ref().map(|c| &c.group), combo)?;
+        if let Some(c) = &job.concurrency
+            && resource_group.as_deref().is_some_and(|g| g.trim().is_empty())
+        {
+            // else every job whose group comes out empty would share one
+            self.errs.push(Error::invalid(c.group.pos, &c.group.path, "the group's name is empty here"));
+            return None;
+        }
         let release = match &job.release {
             None => None,
             Some(r) => {
@@ -759,6 +769,7 @@ impl Planner<'_> {
             pages: job.pages.clone(),
             release,
             resource_group,
+            cancel_in_progress: job.concurrency.as_ref().is_some_and(|c| c.cancel_in_progress),
             artifacts_from: vec![],
             node: None,
             fail_fast: job.matrix.as_ref().is_some_and(|m| m.fail_fast),

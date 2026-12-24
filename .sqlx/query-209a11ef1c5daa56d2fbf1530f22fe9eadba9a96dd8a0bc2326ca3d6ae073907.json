@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM ci_builds WHERE project_id = $1 AND resource_group = $2 AND pipeline_id < $3\n                                    AND (status IN ('waiting_for_resource', 'pending', 'preparing', 'running')\n                                         OR (status = 'created' AND attempt > 1))\n          ORDER BY status IN ('pending', 'preparing', 'running'), id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "209a11ef1c5daa56d2fbf1530f22fe9eadba9a96dd8a0bc2326ca3d6ae073907"
+}

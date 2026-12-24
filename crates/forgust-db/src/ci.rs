@@ -2759,17 +2759,67 @@ pub async fn resource_group_of(e: impl PgExecutor<'_>, build_id: i64) -> Result<
         .and_then(|r| r.resource_group.map(|g| (r.project_id, g))))
 }
 
-/// The oldest job waiting for a free resource group: (id, pipeline id).
-pub async fn next_waiting(e: impl PgExecutor<'_>, project_id: i64, group: &str) -> Result<Option<(i64, i64)>> {
-    Ok(sqlx::query!(
-        "SELECT id, pipeline_id FROM ci_builds WHERE project_id = $1 AND resource_group = $2 AND status = 'waiting_for_resource'
-          ORDER BY id LIMIT 1",
+/// The jobs of a resource group that hold it, wait for it or are about to run
+/// again, of pipelines older than `pipeline_id`; those that hold it last.
+pub async fn older_in_resource_group(e: impl PgExecutor<'_>, project_id: i64, group: &str, pipeline_id: i64) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        "SELECT id FROM ci_builds WHERE project_id = $1 AND resource_group = $2 AND pipeline_id < $3
+                                    AND (status IN ('waiting_for_resource', 'pending', 'preparing', 'running')
+                                         OR (status = 'created' AND attempt > 1))
+          ORDER BY status IN ('pending', 'preparing', 'running'), id",
+        project_id,
+        group,
+        pipeline_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// The jobs of a resource group, of pipelines newer than `pipeline_id`, that
+/// wait for it or hold it, or ran and ended after `since`.
+pub async fn newer_in_resource_group(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    group: &str,
+    pipeline_id: i64,
+    since: DateTime<Utc>,
+) -> Result<Vec<i64>> {
+    sqlx::query_scalar!(
+        "SELECT id FROM ci_builds WHERE project_id = $1 AND resource_group = $2 AND pipeline_id > $3
+                                    AND (status IN ('waiting_for_resource', 'pending', 'preparing', 'running', 'canceling')
+                                         OR (started_at IS NOT NULL AND finished_at >= $4))
+          ORDER BY id",
+        project_id,
+        group,
+        pipeline_id,
+        since
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// The job that gets a resource group once it is free.
+pub struct NextWaiting {
+    pub id: i64,
+    /// Its pipeline when it has `cancel-in-progress`: it goes before the
+    /// group's jobs of older ones.
+    pub before: Option<i64>,
+}
+
+/// The newest pipeline's waiting job with `cancel-in-progress`, else the one
+/// that waits the longest.
+pub async fn next_waiting(e: impl PgExecutor<'_>, project_id: i64, group: &str) -> Result<Option<NextWaiting>> {
+    sqlx::query_as!(
+        NextWaiting,
+        r#"SELECT id, CASE WHEN coalesce(spec, (SELECT d.spec FROM ci_job_definitions d WHERE d.id = b.definition_id))
+                                -> 'forgust_workflow' ->> 'cancel_in_progress' = 'true' THEN pipeline_id END AS before
+             FROM ci_builds b WHERE project_id = $1 AND resource_group = $2 AND status = 'waiting_for_resource'
+            ORDER BY before DESC NULLS LAST, id LIMIT 1"#,
         project_id,
         group
     )
     .fetch_optional(e)
-    .await?
-    .map(|r| (r.id, r.pipeline_id)))
+    .await
 }
 
 pub async fn set_scheduled_at(e: impl PgExecutor<'_>, build_id: i64, at: Option<DateTime<Utc>>) -> Result<()> {

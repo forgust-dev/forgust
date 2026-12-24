@@ -383,6 +383,9 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
             crate::ci::pin_commit(state, pipeline.project_id, pipeline_id, &pipeline.sha).await;
         }
     }
+    for &i in &changed {
+        admitted(state, &builds[i], &builds[i].status).await;
+    }
     // those of a refused job's matrix: nothing else here cancels a job
     for &i in changed.iter().filter(|&&i| builds[i].status == "canceled") {
         Box::pin(crate::ci::keywords::release_resource(state, builds[i].id)).await?;
@@ -407,7 +410,9 @@ pub async fn admit(state: &AppState, tx: &mut sqlx::PgConnection, b: &Build) -> 
             .bind(format!("ci-resource-groups:{}", b.project_id))
             .execute(&mut *tx)
             .await?;
-        if forgust_db::ci::resource_busy(&mut *tx, b.project_id, &g, b.id).await? {
+        if forgust_db::ci::resource_busy(&mut *tx, b.project_id, &g, b.id).await?
+            || forgust_db::ci::next_waiting(&mut *tx, b.project_id, &g).await?.is_some_and(|n| n.before > Some(b.pipeline_id))
+        {
             forgust_db::ci::set_build_status(&mut *tx, b.id, "waiting_for_resource", None).await?;
             return Ok("waiting_for_resource");
         }
@@ -432,6 +437,83 @@ async fn admit_or_stop(
     Ok((status, stopped.into_iter().map(|(i, s)| (builds[i].clone(), s)).collect()))
 }
 
+/// A job of a resource group was just admitted, with this status. With
+/// `concurrency: { cancel-in-progress: true }`, cancel its group's jobs of
+/// older pipelines: it waits until they have stopped, as for any job of the
+/// group. One that waits while the group is free (its holder ended meanwhile,
+/// or a newer job goes first) has the group passed on.
+///
+/// After the admission's transaction, not in it: locking the jobs of another
+/// pipeline there could deadlock with that one's [`process`]. An error is
+/// logged: the job then waits its turn.
+async fn admitted(state: &AppState, b: &Build, status: &str) {
+    let done = async {
+        if !matches!(status, "pending" | "waiting_for_resource") {
+            return Ok(());
+        }
+        if cancels_older(b)
+            && let Some((project, group)) = forgust_db::ci::resource_group_of(&state.db, b.id).await?
+        {
+            for id in forgust_db::ci::older_in_resource_group(&state.db, project, &group, b.pipeline_id).await? {
+                if let Some(older) = forgust_db::ci::build(&state.db, id).await?
+                    && may_replace(state, b, &older).await?
+                {
+                    Box::pin(cancel_job(state, &older)).await?;
+                }
+            }
+        }
+        if status == "waiting_for_resource" {
+            Box::pin(crate::ci::keywords::release_resource(state, b.id)).await?;
+        }
+        anyhow::Ok(())
+    };
+    if let Err(e) = done.await {
+        tracing::warn!(job = b.id, error = %e, "the older jobs of its group not canceled");
+    }
+}
+
+/// `concurrency: { cancel-in-progress: true }` on the job.
+fn cancels_older(b: &Build) -> bool {
+    crate::ci::workflows::planned_field(b, "cancel_in_progress").and_then(|c| c.as_bool()) == Some(true)
+}
+
+/// Whether a `cancel-in-progress` job may cancel this one of an older pipeline:
+/// - its user could cancel it by hand: a group's name is anyone's to write, and
+///   a feature branch must not stop a protected one's deploy;
+/// - it doesn't stop an environment, which would stay half removed;
+/// - its pipeline isn't a merge train's, whose car would leave the train.
+async fn may_replace(state: &AppState, b: &Build, older: &Build) -> anyhow::Result<bool> {
+    let stops = crate::ci::environments::env_of(older).is_some_and(|e| e.action == "stop");
+    if stops || forgust_db::merge_trains::of_pipeline(&state.db, older.pipeline_id).await?.is_some() {
+        return Ok(false);
+    }
+    let Some(user) = b.user_id else { return Ok(false) };
+    let Some(user) = forgust_db::users::find(&state.db, user).await? else { return Ok(false) };
+    let Some(project) = forgust_db::projects::find(&state.db, b.project_id).await? else { return Ok(false) };
+    let Some(pipeline) = forgust_db::ci::pipeline(&state.db, older.pipeline_id).await? else { return Ok(false) };
+    let principal = crate::auth::Principal::User { user, scopes: None };
+    crate::ci::may_run(state, &principal, &project, &pipeline.git_ref, pipeline.tag).await.map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// The next attempt of `ended`, which retries itself: canceled when a
+/// `cancel-in-progress` job of a newer pipeline took its group since `ended`
+/// started, as that job found it ended and its next attempt not yet there.
+async fn replaced(state: &AppState, ended: &Build, next: i64) -> anyhow::Result<bool> {
+    let Some((project, group)) = forgust_db::ci::resource_group_of(&state.db, next).await? else { return Ok(false) };
+    let Some(next) = forgust_db::ci::build(&state.db, next).await? else { return Ok(false) };
+    let since = ended.started_at.unwrap_or(ended.created_at);
+    for id in forgust_db::ci::newer_in_resource_group(&state.db, project, &group, ended.pipeline_id, since).await? {
+        if let Some(newer) = forgust_db::ci::build(&state.db, id).await?
+            && cancels_older(&newer)
+            && may_replace(state, &newer, &next).await?
+        {
+            cancel_job(state, &next).await?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Start a job that waited (a delayed job whose time came, a job whose
 /// resource group freed up) and advance its pipeline.
 pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()> {
@@ -451,6 +533,7 @@ pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()
     let (status, stopped) = admit_or_stop(state, &mut tx, &builds, b).await?;
     tx.commit().await?;
     crate::ci::hooks::announce(state, b, status).await;
+    admitted(state, b, status).await;
     if status == "pending" {
         state.events.publish(Event::JobsQueued { project_id: b.project_id });
     }
@@ -755,9 +838,16 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
     crate::ci::keywords::after_job(state, &b, status).await;
     if retrying {
         let ended = forgust_db::ci::build(&state.db, id).await?.context("job vanished")?;
-        new_attempt(state, &ended, None).await?;
+        let next = new_attempt(state, &ended, None).await?;
         fail_fast_again(state, &ended).await;
-        run_again(state, b.pipeline_id, Turn::Wait).await?;
+        let replaced = replaced(state, &ended, next).await.unwrap_or_else(|e| {
+            tracing::warn!(job = next, error = %e, "the newer jobs of its group not looked at");
+            false
+        });
+        // a canceled one moved its pipeline on already
+        if !replaced {
+            run_again(state, b.pipeline_id, Turn::Wait).await?;
+        }
     } else {
         process(state, b.pipeline_id).await?;
     }
@@ -933,6 +1023,7 @@ pub async fn play_job(state: &AppState, build: &Build, user_id: Option<i64>, tur
     if status == "pending" {
         state.events.publish(Event::JobsQueued { project_id: b.project_id });
     }
+    admitted(state, &b, status).await;
     canceled(state, b.pipeline_id, &stopped).await
 }
 
