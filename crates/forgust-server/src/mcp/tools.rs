@@ -1852,7 +1852,7 @@ pub async fn read_resource(c: &Caller, uri: &str) -> Result<Value, String> {
         let p = readable(c, &project).await?;
         let (_, sha) = commit_of(c, &p, Some(r)).await?;
         let b = c.state.storage.blob(p.id, &sha, path, 1 << 20).await.map_err(|_| format!("no file {path}"))?;
-        json!({ "uri": uri, "mimeType": "text/plain", "text": cap(String::from_utf8_lossy(&b.data).into_owned()) })
+        json!({ "uri": uri, "mimeType": "text/plain", "text": cap(String::from_utf8_lossy_owned(b.data)) })
     } else if let Some(rest) = rest.strip_prefix("merge_requests/") {
         let iid: i64 = rest.trim_end_matches("/diff").parse().map_err(|_| "merge_requests/{iid}/diff")?;
         let d = call_api(api::mr::diff(st(c), viewer(c), Path((project, iid)), q(json!({ "offset": 0, "limit": 50 }))?).await).await?;

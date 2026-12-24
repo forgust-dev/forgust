@@ -70,7 +70,7 @@ impl ActionRef {
             return Err(bad());
         }
         if let Some(path) = s.strip_prefix("./") {
-            let path = path.strip_suffix('/').unwrap_or(path);
+            let path = path.trim_suffix('/');
             if path.is_empty() || path.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..") {
                 return Err(format!("`{s}`: a local action is a folder of the repository, without `..` or empty parts"));
             }

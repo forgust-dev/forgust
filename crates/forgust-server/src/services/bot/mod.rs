@@ -341,7 +341,7 @@ fn refused(why: impl Into<String>) -> Outcome {
     Ok(Err(why.into()))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 async fn run(
     state: &AppState,
     principal: &Principal,

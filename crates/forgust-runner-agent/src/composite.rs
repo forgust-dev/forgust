@@ -48,7 +48,7 @@ struct Frame<'a> {
 impl Agent {
     /// Run a composite action with the inputs its caller gave: its outputs,
     /// and the variables its steps set for the next ones.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn composite(
         &mut self,
         n: usize,

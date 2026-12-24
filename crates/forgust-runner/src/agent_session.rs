@@ -243,7 +243,7 @@ impl Shared {
 
     /// Send `start` to the agent (its stdin `input`, its `output`), then
     /// serve it until it says it's done, or ends.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) async fn run(
         &self,
         job: &Job,
@@ -432,7 +432,7 @@ impl Shared {
     /// commit, kind): its files, then the digest pulled (or none: why is in
     /// the log). A function the runner pinned itself is reported; an
     /// action's commit is kept in `fetched`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn fetch(
         &self,
         job: &Job,
@@ -530,7 +530,7 @@ impl Shared {
     /// An outgoing transfer's tar, kept or uploaded; then the verdict.
     /// `read`: what reads the agent's out file into it, else it came as
     /// data frames. `turn`: the one a cache already has.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn save(
         &self,
         job: &JobRef,

@@ -105,7 +105,7 @@ fn normalize_url(state: &AppState, p: &Project, raw: &str) -> ApiResult<String> 
         return Err(ApiError::bad("the link is too long"));
     }
     let base = state.cfg.server.external_url.as_str();
-    let local = raw.strip_prefix(base).unwrap_or(raw);
+    let local = raw.trim_prefix(base);
     if local.starts_with(&uploads_prefix(p)) && !local.contains("..") {
         return Ok(local.to_string());
     }

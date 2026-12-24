@@ -35,7 +35,7 @@ pub fn title_type(title: &str) -> Option<String> {
     if !rest.starts_with(' ') {
         return None;
     }
-    let head = head.strip_suffix('!').unwrap_or(head);
+    let head = head.trim_suffix('!');
     let kind = match head.split_once('(') {
         Some((kind, scope)) if scope.ends_with(')') && !scope[..scope.len() - 1].contains(['(', ')']) => kind,
         Some(_) => return None,

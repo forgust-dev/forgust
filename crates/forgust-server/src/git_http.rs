@@ -39,7 +39,7 @@ pub fn parse_git_path(path: &str) -> Option<(String, GitRoute)> {
         let i = path.find("/info/lfs/")?;
         (&path[..i], GitRoute::Lfs(path[i + "/info/lfs/".len()..].to_string()))
     };
-    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    let repo = repo.trim_suffix(".git");
     if repo.is_empty() || !repo.contains('/') || repo.contains("/-/") {
         return None;
     }
@@ -172,7 +172,7 @@ async fn handle_inner(state: AppState, full_path: String, route: GitRoute, req: 
         }
         // old path after a rename/transfer: git follows the redirect on info/refs
         let suffix = req.uri().path().trim_start_matches('/').strip_prefix(&full_path).unwrap_or("").to_string();
-        let suffix = suffix.strip_prefix(".git").unwrap_or(&suffix);
+        let suffix = suffix.trim_prefix(".git");
         let q = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
         let location = format!("/{new_path}.git{suffix}{q}");
         return Ok((StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, location)]).into_response());

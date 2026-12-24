@@ -862,7 +862,6 @@ pub async fn pipeline_variables(e: impl PgExecutor<'_>, id: i64) -> Result<Optio
 pub const ACTIVE: &[&str] = &["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled", "manual"];
 
 /// Newest first; filters are optional (`None` or empty matches everything).
-#[allow(clippy::too_many_arguments)]
 pub async fn list_pipelines(
     e: impl PgExecutor<'_>,
     project_id: i64,
@@ -2353,7 +2352,7 @@ pub async fn revive_schedule(e: impl PgExecutor<'_>, id: i64, owner_id: i64, nex
 }
 
 /// A schedule a workflow file declares, run as `owner_id` on `git_ref`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn create_file_schedule(
     e: impl PgExecutor<'_>,
     project_id: i64,

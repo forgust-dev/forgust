@@ -210,7 +210,7 @@ pub async fn delete_challenge(e: impl PgExecutor<'_>, token_hash: &[u8]) -> Resu
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn save_oidc_state(
     e: impl PgExecutor<'_>,
     state: &str,

@@ -1156,7 +1156,7 @@ impl TaskHandler for MirrorVulnerabilityDbs {
 }
 
 /// Start the worker (role `worker`). Also installs the graphile schema.
-#[allow(deprecated)]
+#[expect(deprecated)]
 pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result<tokio::task::JoinHandle<()>> {
     let check_state = state.clone();
     let worker = WorkerOptions::default()

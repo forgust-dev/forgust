@@ -413,7 +413,7 @@ fn mirror_name(url: &str) -> String {
 /// Where the mirror keeps a ref it fetched: `refs/heads/main` →
 /// `refs/mirror/heads/main`.
 fn mirror_ref(git_ref: &str) -> String {
-    format!("refs/mirror/{}", git_ref.strip_prefix("refs/").unwrap_or(git_ref))
+    format!("refs/mirror/{}", git_ref.trim_prefix("refs/"))
 }
 
 fn touch(path: &Path) {

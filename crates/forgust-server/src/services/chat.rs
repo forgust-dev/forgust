@@ -158,7 +158,7 @@ fn message(event: &str, p: &Value) -> Option<Msg> {
             let r = s(p, &["ref"]);
             let (kind, name) = match r.strip_prefix("refs/heads/") {
                 Some(b) => ("branch", b),
-                None => ("tag", r.strip_prefix("refs/tags/").unwrap_or(r)),
+                None => ("tag", r.trim_prefix("refs/tags/")),
             };
             let who = match s(p, &["user_name"]) {
                 "" => "Someone".to_string(),

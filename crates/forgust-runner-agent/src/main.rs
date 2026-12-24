@@ -761,7 +761,7 @@ impl Agent {
     }
 
     /// A `run:` step's script, in its shell.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn script(
         &mut self,
         n: usize,

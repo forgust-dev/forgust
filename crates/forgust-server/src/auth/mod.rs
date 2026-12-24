@@ -179,7 +179,7 @@ pub async fn principal_from_token(state: &AppState, token: &str) -> Result<Optio
 }
 
 /// What a presented token turned out to be.
-#[allow(clippy::large_enum_variant)] // one per request, matched at once
+#[expect(clippy::large_enum_variant)] // one per request, matched at once
 pub(crate) enum Resolved {
     /// It works; a personal access token comes with its row, as it was before
     /// this use was recorded.

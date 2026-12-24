@@ -463,7 +463,7 @@ pub(crate) async fn texts_at(state: &AppState, repo: i64, commit: &str, paths: &
     let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
     let mut budget = MAX_READ_BYTES;
     let read = contents(state, repo, &tree, &paths, &mut budget).await?.unwrap_or_default();
-    Ok(read.into_iter().filter_map(|(path, b)| Some((path, String::from_utf8_lossy(&b?).into_owned()))).collect())
+    Ok(read.into_iter().filter_map(|(path, b)| Some((path, String::from_utf8_lossy_owned(b?)))).collect())
 }
 
 /// What `paths` hold, a symbolic link read as the file of the tree it leads to (`None`: to

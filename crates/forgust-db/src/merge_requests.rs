@@ -510,7 +510,7 @@ pub struct Position<'a> {
 }
 
 /// A note; an `internal` one is for Reporters and up.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn add_note(
     e: impl PgExecutor<'_>,
     mr_id: i64,

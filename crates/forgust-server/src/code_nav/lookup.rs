@@ -181,7 +181,7 @@ fn defined_in(parsed: &Parsed<'_>, path: &str, name: &str, place: Place) -> Vec<
 }
 
 /// A blob's text, when it is one we can read.
-fn readable_text(state: &AppState, size: u64, data: &[u8]) -> Option<Vec<u8>> {
+fn readable_text(state: &AppState, size: u64, data: Vec<u8>) -> Option<Vec<u8>> {
     searchable_text(size, data, state.cfg.code_search.max_file_bytes).map(String::into_bytes)
 }
 
@@ -192,7 +192,7 @@ pub(super) async fn text_at(state: &AppState, project_id: i64, commit: &str, pat
     if !matches!(blob.kind, EntryKind::Blob | EntryKind::Executable) || blob.truncated {
         return Ok(None);
     }
-    Ok(readable_text(state, blob.size, &blob.data))
+    Ok(readable_text(state, blob.size, blob.data))
 }
 
 /// The texts of the files at `commit` (`None`: not there, or not text), and
@@ -210,7 +210,7 @@ async fn texts_at(
         let oids: Vec<String> = files.iter().map(|c| c.oid.clone()).collect();
         let max = state.cfg.code_search.max_file_bytes as usize + 1;
         let blobs = state.storage.blobs_by_id(project_id, &oids, max).await?;
-        return Ok((blobs.into_iter().map(|b| b.and_then(|(size, data)| readable_text(state, size, &data))).collect(), false));
+        return Ok((blobs.into_iter().map(|b| b.and_then(|(size, data)| readable_text(state, size, data))).collect(), false));
     }
     // another commit: the files may have changed or gone. The time is checked
     // between reads, never by dropping one: the repo's cat-file process is shared

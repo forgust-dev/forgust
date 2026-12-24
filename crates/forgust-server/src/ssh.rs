@@ -143,7 +143,7 @@ pub fn parse_command(cmd: &str) -> Option<(String, String)> {
         path = parts.next()?.trim();
     }
     let path = path.trim_matches(|c| c == '\'' || c == '"').trim_start_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path).trim_end_matches('/');
+    let path = path.trim_suffix(".git").trim_end_matches('/');
     if path.is_empty() || path.contains("..") || path.contains('\'') {
         return None;
     }

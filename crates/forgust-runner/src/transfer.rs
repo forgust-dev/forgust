@@ -208,7 +208,7 @@ impl Transfers {
     /// Keep what the agent packed for an outgoing step (`files` of `bytes`):
     /// whether the step succeeded. What it kept is reported to the server.
     /// `turn`: the one a cache already has ([`Self::saving`]), if any.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) async fn save(
         self: &Arc<Self>,
         job: &JobRef,

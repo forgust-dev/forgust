@@ -443,7 +443,7 @@ async fn render_blob(state: &AppState, p: &Project, git_ref: &str, commit: &str,
     let too_large = blob.truncated;
     let (mut lines, mut markdown_html, mut language) = (Vec::new(), None, String::new());
     if !binary && !too_large {
-        let text = String::from_utf8_lossy(&blob.data).into_owned();
+        let text = String::from_utf8_lossy_owned(blob.data);
         let (hl, images) = (state.highlighter.clone(), state.images.clone());
         let (pth, project_url, git_ref) = (path.to_string(), format!("/{}", p.full_path), git_ref.to_string());
         let (l, lang, md) = tokio::task::spawn_blocking(move || {
@@ -598,7 +598,7 @@ pub async fn readme(
         candidates.sort_by_key(|e| (!render::is_markdown(&e.name), e.name.len()));
         let Some(e) = candidates.first() else { return Ok(None) };
         let blob = state.storage.blob(p.id, &commit, &e.path, state.cfg.limits.max_render_bytes).await?;
-        let text = String::from_utf8_lossy(&blob.data).into_owned();
+        let text = String::from_utf8_lossy_owned(blob.data);
         let html = if render::is_markdown(&e.name) {
             let (hl, images) = (state.highlighter.clone(), state.images.clone());
             let (project_url, git_ref, dir) = (format!("/{}", p.full_path), git_ref.clone(), dir.clone());
@@ -862,10 +862,8 @@ pub struct RefsQuery {
 
 fn page_refs(refs: Vec<RefInfo>, prefix: &str, q: &RefsQuery) -> (Vec<RefInfo>, usize) {
     let search = q.search.to_lowercase();
-    let filtered: Vec<RefInfo> = refs
-        .into_iter()
-        .filter(|r| search.is_empty() || r.name.strip_prefix(prefix).unwrap_or(&r.name).to_lowercase().contains(&search))
-        .collect();
+    let filtered: Vec<RefInfo> =
+        refs.into_iter().filter(|r| search.is_empty() || r.name.trim_prefix(prefix).to_lowercase().contains(&search)).collect();
     let total = filtered.len();
     let per = q.per_page.clamp(1, 100);
     (filtered.into_iter().skip((q.page.max(1) - 1) * per).take(per).collect(), total)
@@ -1008,7 +1006,7 @@ pub async fn blame(
             return Err(ApiError::TooLarge("blame is not available for binary or very large files".into()));
         }
         let hunks = state.storage.blame(p.id, &commit, &path).await?;
-        let text = String::from_utf8_lossy(&blob.data).into_owned();
+        let text = String::from_utf8_lossy_owned(blob.data);
         let hl = state.highlighter.clone();
         let pth = path.clone();
         let lines = tokio::task::spawn_blocking(move || hl.highlight_lines(&pth, &text)).await.map_err(|e| ApiError::Internal(e.into()))?;
@@ -1037,7 +1035,7 @@ async fn highlighted_blob(
     if blob.truncated || is_binary(&blob.data) || crate::lfs::parse_pointer(&blob.data).is_some() {
         return None;
     }
-    let text = String::from_utf8_lossy(&blob.data).into_owned();
+    let text = String::from_utf8_lossy_owned(blob.data);
     let hl = state.highlighter.clone();
     let p = path.to_string();
     let lines = tokio::task::spawn_blocking(move || hl.highlight_lines(&p, &text)).await.ok()?;

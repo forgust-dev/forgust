@@ -845,7 +845,7 @@ fn written(url: &str) -> Option<Address> {
         None => u.split_once('@').map_or(u.as_str(), |(_, rest)| rest).split_once([':', '/'])?,
     };
     let host = host.to_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let host = host.trim_prefix("www.");
     let path = path.split(['#', '?']).next().unwrap_or_default();
     let path = path.split("/-/").next().unwrap_or_default().trim_matches('/');
     let path = path

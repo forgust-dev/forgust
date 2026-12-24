@@ -153,7 +153,7 @@ impl Cache {
     fn read(&mut self, path: &str, kind: ContractKind, text: &str) -> &Read {
         if !self.0.get(path).is_some_and(|(kept, _)| kept == text) {
             // a byte order mark first (as Visual Studio saves files) is no part of the text
-            let bare = text.strip_prefix('\u{feff}').unwrap_or(text);
+            let bare = text.trim_prefix('\u{feff}');
             let read = match kind {
                 ContractKind::Openapi => {
                     let parsed = if path.to_ascii_lowercase().ends_with(".json") {
