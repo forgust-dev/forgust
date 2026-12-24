@@ -65,7 +65,7 @@ impl Agent {
     /// variables from `own` on) after what the `pre` of the step's action
     /// kept: its outputs and the variables it set. Its `post`, and when it
     /// runs, is kept for after the job's steps.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn run_main(
         &mut self,
         n: usize,

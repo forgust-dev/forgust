@@ -638,7 +638,7 @@ impl Reader {
         let list = self.patterns(m, "exists", path)?;
         let (pos, at) = (get(m, "exists")?.pos, join(path, "exists"));
         for p in &list {
-            let body = p.strip_prefix('!').unwrap_or(p);
+            let body = p.trim_prefix('!');
             if body.contains("${{") {
                 self.err(pos, &at, format!("`{p}`: patterns are written out, without `${{{{ }}}}`"));
             } else if ["/", "./", "../"].iter().any(|s| body.starts_with(s)) {

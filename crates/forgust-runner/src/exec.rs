@@ -254,7 +254,7 @@ impl Printer {
             if self.newline && !continues {
                 out.push('\n');
             }
-            out.push_str(content.strip_suffix('\n').unwrap_or(content));
+            out.push_str(content.trim_suffix('\n'));
             self.newline = content.ends_with('\n');
         }
         out
@@ -530,7 +530,7 @@ impl WorkingTree {
             // submodules, and other repositories, are folders; what was in a
             // folder a link replaced is gone
             .filter(|e| {
-                let name: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(e.strip_suffix(b"\0").unwrap_or(e));
+                let name: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(e.trim_suffix(b"\0"));
                 let name = Path::new(name);
                 !root.join(name).symlink_metadata().is_ok_and(|m| m.is_dir()) && !beyond_a_link(&root, name, &mut seen)
             })

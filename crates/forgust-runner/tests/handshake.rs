@@ -64,7 +64,6 @@ async fn recv(ws: &mut Ws) -> RunnerMsg {
 
 /// Accept the runner, check its hello and its signature; returns the socket.
 // the header callback's error type is tungstenite's, not ours to shrink
-#[allow(clippy::result_large_err)]
 async fn accept(s: &Setup) -> Ws {
     let (tcp, _) = s.listener.accept().await.unwrap();
     let mut ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &tokio_tungstenite::tungstenite::handshake::server::Request, resp| {

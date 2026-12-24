@@ -107,7 +107,7 @@ fn platform(v: &Value) -> Option<String> {
 /// not told: with no shell after them (`RUN ["npm", "ci"]`), or several, one of which may be in a
 /// value, nothing of it is shown.
 fn without_args(s: &str) -> Option<String> {
-    let (count, rest) = s.strip_prefix("RUN ").unwrap_or(s).strip_prefix('|')?.split_once(' ')?;
+    let (count, rest) = s.trim_prefix("RUN ").strip_prefix('|')?.split_once(' ')?;
     let count: usize = count.parse().ok()?;
     let mut words = Vec::new();
     let mut at = 0;

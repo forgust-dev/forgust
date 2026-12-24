@@ -824,13 +824,13 @@ impl Tree {
         let out = git.out(&["ls-tree", "-r", "-z", "--full-tree", commit])?;
         for entry in out.split(|b| *b == 0).filter(|e| !e.is_empty()) {
             // <mode> <type> <object>\t<path>
-            let Some(tab) = entry.iter().position(|b| *b == b'\t') else { continue };
-            let meta = String::from_utf8_lossy(&entry[..tab]);
+            let Some((meta, path)) = entry.split_once(|b| *b == b'\t') else { continue };
+            let meta = String::from_utf8_lossy(meta);
             let [mode, kind, object] = meta.split(' ').collect::<Vec<_>>()[..] else { continue };
             if kind != "blob" {
                 continue;
             }
-            let path = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
+            let path = String::from_utf8_lossy(path).into_owned();
             if mode != SYMLINK
                 && crate::gathers(&path)
                 && let Some(text) = blobs.text(&path, object)?

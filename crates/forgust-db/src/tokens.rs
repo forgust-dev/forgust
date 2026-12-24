@@ -308,7 +308,7 @@ pub struct DeployToken {
     pub secret_used_at: Option<DateTime<Utc>>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn create_deploy_token(
     e: impl PgExecutor<'_>,
     name: &str,
@@ -380,7 +380,7 @@ pub async fn touch_deploy_token(e: impl PgExecutor<'_>, id: i64, hash: &[u8]) ->
 
 /// Give a live deploy token a new secret, as [`replace_pat_secret`]; its name
 /// and username, None: no such live token.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn replace_deploy_token_secret(
     e: impl PgExecutor<'_>,
     id: i64,

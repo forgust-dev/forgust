@@ -110,7 +110,6 @@ fn unauthorized(state: &AppState, path: &str, message: &str, refused: Option<&st
     r
 }
 
-#[allow(clippy::result_large_err)] // the error is the answer, built once
 async fn caller(
     state: &AppState,
     uri: &axum::http::Uri,

@@ -39,7 +39,7 @@ const LEFT_TO_THE_IMAGE: [&str; 5] = ["PATH", "USER", "LOGNAME", "RUNNER_TOOL_CA
 impl Agent {
     /// A `uses: docker://` step, at the digest the pipeline pinned: its
     /// outputs are what it writes to `$GITHUB_OUTPUT`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn docker_step(
         &mut self,
         n: usize,
@@ -84,7 +84,7 @@ impl Agent {
     /// Run a Docker action (`runs.using: docker`) with the inputs its caller
     /// gave: its outputs, and the variables it set for the next steps. Its
     /// `post-entrypoint` is kept for after the job's steps.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn docker_action(
         &mut self,
         n: usize,

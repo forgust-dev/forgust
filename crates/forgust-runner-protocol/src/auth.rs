@@ -76,7 +76,7 @@ const RUNNER_TOKEN: &str = "fgrt-";
 
 /// `fgrt-<secret>` with the authority's fingerprint: `fgrt-<fingerprint>.<secret>`.
 pub fn pinned_token(token: &str, fingerprint: &str) -> String {
-    format!("{RUNNER_TOKEN}{fingerprint}.{}", token.strip_prefix(RUNNER_TOKEN).unwrap_or(token))
+    format!("{RUNNER_TOKEN}{fingerprint}.{}", token.trim_prefix(RUNNER_TOKEN))
 }
 
 /// The token to send, and the fingerprint it came with, if any.

@@ -3,7 +3,6 @@
 //! straight to the blob store when it presigns (S3); through the server
 //! otherwise.
 // handlers and helpers return the ready HTTP response to send when a request is refused
-#![allow(clippy::result_large_err)]
 
 use std::time::Duration;
 

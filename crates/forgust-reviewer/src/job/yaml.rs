@@ -126,7 +126,7 @@ fn repair(text: &str, original: &str, shape: Shape) -> Option<Map<String, Value>
 
     // in braces, like JSON
     let unbraced = text.trim().trim_start_matches('{').trim_end_matches('}');
-    let unbraced = unbraced.strip_prefix('{').unwrap_or(unbraced);
+    let unbraced = unbraced.trim_prefix('{');
     if let Some(m) = mapping(unbraced.trim_end_matches([':', '\n'])) {
         return Some(m);
     }

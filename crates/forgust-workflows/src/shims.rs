@@ -133,7 +133,7 @@ pub(crate) const DEFAULT_ARTIFACT: &str = "artifact";
 impl Planner<'_> {
     /// Plan the shim step `s` (its id `id`, run `when`, under the runtime
     /// `if:` `condition`); `after`: one of the job's `after:` steps.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn shim(
         &mut self,
         shim: Shim,

@@ -65,7 +65,7 @@ pub(crate) fn read(text: &str) -> Reading {
         .expect("valid")
     });
     // a byte order mark is no statement's; a checkout's line ends (`eol=crlf`) are the commit's
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = text.trim_prefix('\u{feff}');
     let lf;
     let text = if text.contains("\r\n") {
         lf = text.replace("\r\n", "\n");

@@ -89,7 +89,7 @@ pub async fn index_project(state: &AppState, project_id: i64) -> anyhow::Result<
         let mut put = Vec::new();
         let mut drop: Vec<String> = gone.into_iter().map(|c| c.path.clone()).collect();
         for (change, blob) in read.into_iter().zip(blobs) {
-            match blob.and_then(|(size, data)| searchable_text(size, &data, max_bytes)) {
+            match blob.and_then(|(size, data)| searchable_text(size, data, max_bytes)) {
                 Some(text) => {
                     indexed += 1;
                     bytes += text.len() as u64;
