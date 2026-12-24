@@ -32,12 +32,16 @@
 //! from = ["@acme/backend", "@alice"]   # then these people and groups' members
 //! pick = "round_robin"      # whose turn it is, or "least_loaded": the fewest open reviews
 //! away = ["@bob"]           # never asked
+//!
+//! # the versions still supported: a `/backport` with no branch names them
+//! [backports]
+//! branches = ["release/1.2", "release/1.1"]
 //! ```
 //!
 //! `allow` takes `anyone` (who can comment), `author` (of the issue or merge
 //! request), `code_owners` (of a file the merge request changes) and roles
-//! (`guest` … `owner`: that role and up). `/merge`, `/rebase` and `/retest`
-//! take no `allow`: they run as the commenter, with their own rights.
+//! (`guest` … `owner`: that role and up). `/merge`, `/rebase`, `/retest`
+//! and `/backport` take no `allow`: they run as the commenter, with their own rights.
 
 use std::collections::BTreeMap;
 
@@ -142,6 +146,8 @@ pub struct BotConfig {
     pub labels: LabelRules,
     /// None: the bot asks nobody.
     pub reviewers: Option<ReviewerRules>,
+    /// The branches of the supported versions.
+    pub backport_branches: Vec<String>,
 }
 
 impl BotConfig {
@@ -158,6 +164,28 @@ struct RawConfig {
     #[serde(default)]
     labels: RawLabels,
     reviewers: Option<RawReviewers>,
+    #[serde(default)]
+    backports: RawBackports,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawBackports {
+    #[serde(default)]
+    branches: Vec<String>,
+}
+
+/// At most this many branches of supported versions.
+const MAX_BACKPORT_BRANCHES: usize = 20;
+
+fn backports(raw: RawBackports) -> Result<Vec<String>, String> {
+    if raw.branches.len() > MAX_BACKPORT_BRANCHES {
+        return Err(format!("`[backports]`: `branches` takes at most {MAX_BACKPORT_BRANCHES} names"));
+    }
+    if let Some(bad) = raw.branches.iter().find(|b| !forgust_storage::validate_branch(b)) {
+        return Err(format!("`[backports]`: `{bad}` is not a branch name"));
+    }
+    Ok(raw.branches)
 }
 
 #[derive(Deserialize)]
@@ -302,7 +330,12 @@ pub fn parse(text: &str) -> Result<BotConfig, String> {
         }
         commands.insert(kind, CommandRule { enabled: rule.enabled.unwrap_or(true), allow });
     }
-    Ok(BotConfig { commands, labels: labels(raw.labels)?, reviewers: reviewers(raw.reviewers)? })
+    Ok(BotConfig {
+        commands,
+        labels: labels(raw.labels)?,
+        reviewers: reviewers(raw.reviewers)?,
+        backport_branches: backports(raw.backports)?,
+    })
 }
 
 #[cfg(test)]
@@ -373,6 +406,9 @@ mod tests {
             ("[reviewers]\npick = \"random\"", "not `random`"),
             ("[reviewers]\nfrom = [\"alice\"]", "not `alice`"),
             ("[reviewers]\ncode_owners = false", "nobody to ask"),
+            ("[commands.backport]\nallow = [\"anyone\"]", "own rights"),
+            ("[backports]\nbranches = [\"a b\"]", "not a branch name"),
+            ("[backports]\nbranches = [\"release/1.2~1\"]", "not a branch name"),
             ("[commands", "unclosed table"),
         ] {
             let e = parse(text).unwrap_err();

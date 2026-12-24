@@ -112,6 +112,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Mentions, to-dos and a live inbox
 - Analytics per project and group
 - A bot for `/label`, `/assign`, `/merge`…
+- Backports: `/backport release/1.2`, or a `backport/release/1.2` label, opens the merge request once the original is merged
 
 ### ⚙️ CI/CD
 - [`.forgust/workflows`](crates/forgust-workflows/README.md) on [Forgust's runner](crates/forgust-runner/README.md)

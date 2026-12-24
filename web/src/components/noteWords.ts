@@ -1,7 +1,7 @@
 /* What Forgust writes in an activity ("assigned to @bob"), in the language chosen. The server keeps
  * these notes in English, in a few fixed forms (services/issues.rs, people.rs, milestones.rs,
  * refs.rs, and for merge requests mr.rs, auto_merge.rs, merge_train.rs, stack.rs, suggestions.rs and
- * bot/mod.rs); a form this does not know shows as it is written. */
+ * bot/mod.rs, bot/backports.rs); a form this does not know shows as it is written. */
 import i18next from "i18next";
 import { inLocale, listed } from "../words";
 
@@ -81,6 +81,9 @@ const FORMS: [RegExp, (m: RegExpExecArray) => string | undefined][] = [
   [/^put this merge request on hold$/, () => t("note.hold")],
   [/^took this merge request off hold$/, () => t("note.unhold")],
   [/^took this merge request off hold: the Forgust bot was turned off$/, () => t("note.unhold_off")],
+  [/^asked for a backport to (`.+`) once this is merged$/, (m) => t("note.backport_asked", { target: m[1] })],
+  [/^canceled the backport to (`.+`)$/, (m) => t("note.backport_off", { target: m[1] })],
+  [/^opened (!\d+), the backport to (`.+`)$/, (m) => t("note.backport_opened", { ref: m[1], target: m[2] })],
   // "`main`", which SystemText shows as a branch
   [/^merged into (`.+`) \(([0-9a-f]+)\)$/, (m) => t("note.merged", { target: m[1], sha: m[2] })],
   [/^added version (\d+) \((\d+) commits?\)$/, (m) => t("note.version", { n: m[1], count: Number(m[2]) })],

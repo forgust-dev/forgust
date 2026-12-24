@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO merge_request_backports AS b (merge_request_id, branch, user_id, by_label) VALUES ($1, $2, $3, $4)\n         ON CONFLICT (merge_request_id, branch) DO UPDATE\n            SET state = 'waiting', user_id = excluded.user_id, by_label = excluded.by_label, opened_id = NULL\n          WHERE b.state <> 'waiting'\n             OR (NOT excluded.by_label AND (b.by_label OR b.user_id IS DISTINCT FROM excluded.user_id))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bc296a264a24a111d8bf388db4b55c6344cff8b6860f679afe89825abfadaf16"
+}

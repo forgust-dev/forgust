@@ -109,7 +109,12 @@ async fn head(state: &AppState, project_id: i64, branch: &str) -> ApiResult<Opti
 }
 
 /// A push of `updates` must pass the protected-branch rules, as git's would.
-async fn allowed(state: &AppState, principal: &Principal, project_id: i64, updates: Vec<crate::hooks::HookUpdate>) -> ApiResult<()> {
+pub(crate) async fn allowed(
+    state: &AppState,
+    principal: &Principal,
+    project_id: i64,
+    updates: Vec<crate::hooks::HookUpdate>,
+) -> ApiResult<()> {
     let r = crate::hooks::check_push(state, principal, project_id, &updates, None).await?;
     if r.allowed { Ok(()) } else { Err(ApiError::forbidden(r.message)) }
 }

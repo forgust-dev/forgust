@@ -262,17 +262,24 @@ pub async fn set_state(e: impl PgExecutor<'_>, id: i64, state: &str) -> Result<(
     Ok(())
 }
 
-pub async fn set_merged(e: impl PgExecutor<'_>, id: i64, sha: &str, by: i64) -> Result<()> {
+/// Merged: its target went from `onto` to `sha`.
+pub async fn set_merged(e: impl PgExecutor<'_>, id: i64, onto: &str, sha: &str, by: i64) -> Result<()> {
     sqlx::query!(
         "UPDATE merge_requests SET state = 'merged', merge_commit_sha = $2, merged_by = $3, merged_at = now(), updated_at = now(),
-                auto_merge_by = NULL, auto_merge_method = NULL, auto_merge_sha = NULL WHERE id = $1",
+                auto_merge_by = NULL, auto_merge_method = NULL, auto_merge_sha = NULL, merged_onto = $4 WHERE id = $1",
         id,
         sha,
-        by
+        by,
+        onto
     )
     .execute(e)
     .await?;
     Ok(())
+}
+
+/// Where its target was when it was merged; None when it was not written down (merged before, or imported).
+pub async fn merged_onto(e: impl PgExecutor<'_>, id: i64) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar!("SELECT merged_onto FROM merge_requests WHERE id = $1", id).fetch_optional(e).await?.flatten())
 }
 
 pub async fn touch(e: impl PgExecutor<'_>, id: i64) -> Result<()> {

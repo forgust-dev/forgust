@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { CalendarClock, Check, CircleCheck, Clock3, Dot, Eye, FileWarning, GitCommitHorizontal, GitMerge, Hand, Layers, Link2, Lock, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
+import { CalendarClock, Check, CircleCheck, Clock3, Dot, Eye, FileWarning, GitBranchPlus, GitCommitHorizontal, GitMerge, Hand, Layers, Link2, Lock, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
 import { inLocale, moment } from "../words";
 import { Segmented } from "./controls";
 
@@ -37,6 +37,7 @@ export function systemEvent(body: string, of: "issue" | "merge request" = "merge
   if (body.includes("auto-merge") || body.includes("the merge train")) return { icon: <Clock3 size={12} />, tone: "" };
   if (/^stacked on |stacked on top$|^removed from its stack|^retargeted to |^could not be rebased /.test(body)) return { icon: <Layers size={12} />, tone: "" };
   if (/^(put|took) this merge request o(n|ff) hold/.test(body)) return { icon: <Hand size={12} />, tone: "" };
+  if (/^(asked for a|canceled the) backport to |, the backport to /.test(body)) return { icon: <GitBranchPlus size={12} />, tone: "" };
   if (body === "made the issue confidential") return { icon: <Lock size={12} />, tone: "" };
   if (body === "made the issue visible to everyone") return { icon: <Eye size={12} />, tone: "" };
   return { icon: <Dot size={12} />, tone: "" };
