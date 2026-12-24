@@ -371,6 +371,8 @@ pub struct Matrix {
     pub axes: Vec<(String, Vec<String>)>,
     pub include: Vec<Vec<(String, String)>>,
     pub exclude: Vec<Vec<(String, String)>>,
+    /// One job of it that fails cancels the others (off unless asked for).
+    pub fail_fast: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

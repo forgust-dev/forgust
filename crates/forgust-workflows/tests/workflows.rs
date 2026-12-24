@@ -1156,6 +1156,28 @@ fn matrix_nodes_count_the_planned_jobs() {
 }
 
 #[test]
+fn fail_fast_is_asked_for_on_the_matrix() {
+    let planned = |matrix: &str| {
+        let wf = ok(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    matrix: {matrix}\n    steps: [{{ run: x }}]\n"));
+        let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+        jobs.iter().map(|j| (j.name.clone(), j.fail_fast)).collect::<Vec<_>>()
+    };
+    let named = |on: bool| vec![("t (1)".to_owned(), on), ("t (2)".to_owned(), on)];
+    assert_eq!(planned("{ shard: [1, 2], fail-fast: true }"), named(true), "no axis of its own");
+    assert_eq!(planned("{ shard: [1, 2], fail-fast: false }"), named(false));
+    assert_eq!(planned("{ shard: [1, 2] }"), named(false), "off unless asked for");
+
+    let refused = |matrix: &str| {
+        errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    matrix: {matrix}\n    steps: [{{ run: x }}]\n"))
+            .to_string()
+    };
+    assert!(refused("{ shard: [1, 2], fail_fast: true }").contains("write `fail-fast`"));
+    assert!(refused("{ shard: [1, 2], fail-fast: [1] }").contains("fail-fast"));
+    assert!(refused("{ fail-fast: true }").contains("at least one axis"));
+    assert!(refused("{ shard: [1, 2], max-parallel: 1 }").contains("max-parallel"));
+}
+
+#[test]
 fn optional_needs() {
     let wf = ok(r#"
 on: push

@@ -1284,13 +1284,16 @@ impl Reader {
         let mut axes = Vec::new();
         let mut include = Vec::new();
         let mut exclude = Vec::new();
+        let mut fail_fast = false;
         for (k, v) in m {
             let at = join(path, &k.name);
             match k.name.as_str() {
                 "include" => include = self.combos(v, &at),
                 "exclude" => exclude = self.combos(v, &at),
-                "fail-fast" | "max-parallel" => {
-                    self.errs.push(Error::unsupported(k.pos, &at, format!("`{}` (comes with the scheduler)", k.name)));
+                "fail-fast" => fail_fast = self.bool(v, &at).unwrap_or_default(),
+                "fail_fast" => self.err(k.pos, &at, "write `fail-fast`"),
+                "max-parallel" => {
+                    self.errs.push(Error::unsupported(k.pos, &at, "`max-parallel` (comes with the scheduler)"));
                 }
                 name => {
                     if !valid_name(name) {
@@ -1328,7 +1331,7 @@ impl Reader {
                 }
             }
         }
-        Some(Matrix { pos: n.pos, axes, include, exclude })
+        Some(Matrix { pos: n.pos, axes, include, exclude, fail_fast })
     }
 
     fn combos(&mut self, n: &Node, path: &str) -> Vec<Vec<(String, String)>> {

@@ -178,6 +178,10 @@ pub struct PlannedJob {
     /// `CI_NODE_INDEX` and `CI_NODE_TOTAL`, which sharding scripts read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<(u32, u32)>,
+    /// `matrix: { fail-fast: true }`: when it fails, the other jobs of its
+    /// matrix (those of its `key`) are canceled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fail_fast: bool,
 }
 
 /// A job's release (GitLab's fields).
@@ -757,6 +761,7 @@ impl Planner<'_> {
             resource_group,
             artifacts_from: vec![],
             node: None,
+            fail_fast: job.matrix.as_ref().is_some_and(|m| m.fail_fast),
             manual_confirmation: job.manual_confirmation.clone(),
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
@@ -1267,6 +1272,7 @@ mod tests {
             axes: axes.iter().map(|(a, v)| (a.to_string(), v.iter().map(|s| s.to_string()).collect())).collect(),
             include: combos(include),
             exclude: combos(exclude),
+            fail_fast: false,
         }
     }
 

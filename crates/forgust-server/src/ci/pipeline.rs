@@ -312,13 +312,15 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
                 break;
             }
         }
-        let mut refused = false;
+        let mut refused = Vec::new();
         for &i in &changed[written..] {
             if builds[i].status == "pending" {
                 let status = admit(state, &mut tx, &builds[i]).await?;
                 builds[i].status = status.to_string();
                 queued |= status == "pending";
-                refused |= status == "failed";
+                if status == "failed" {
+                    refused.push(i);
+                }
                 continue;
             }
             let b = &builds[i];
@@ -328,8 +330,17 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
             }
             forgust_db::ci::set_build_status(&mut *tx, b.id, &b.status, None).await?;
         }
+        // before the commit: no runner may take one meanwhile
+        for &i in &refused {
+            for (o, status) in cancel_matrix(&mut tx, &builds, &builds[i]).await? {
+                builds[o].status = status.to_string();
+                if !changed.contains(&o) {
+                    changed.push(o);
+                }
+            }
+        }
         written = changed.len();
-        if !refused {
+        if refused.is_empty() {
             break;
         }
     }
@@ -372,6 +383,10 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
             crate::ci::pin_commit(state, pipeline.project_id, pipeline_id, &pipeline.sha).await;
         }
     }
+    // those of a refused job's matrix: nothing else here cancels a job
+    for &i in changed.iter().filter(|&&i| builds[i].status == "canceled") {
+        Box::pin(crate::ci::keywords::release_resource(state, builds[i].id)).await?;
+    }
     Ok(())
 }
 
@@ -402,25 +417,40 @@ pub async fn admit(state: &AppState, tx: &mut sqlx::PgConnection, b: &Build) -> 
     Ok("pending")
 }
 
+/// [`admit`] a job on its own, one of its pipeline's locked `builds`: when it
+/// is refused, its `fail-fast` matrix stops with it, in the same transaction,
+/// so that no runner takes another job of it. Returns the job's status, and
+/// the canceled ones with theirs (for [`canceled`]).
+async fn admit_or_stop(
+    state: &AppState,
+    tx: &mut sqlx::PgConnection,
+    builds: &[Build],
+    b: &Build,
+) -> anyhow::Result<(&'static str, Vec<(Build, &'static str)>)> {
+    let status = admit(state, &mut *tx, b).await?;
+    let stopped = if status == "failed" { cancel_matrix(tx, builds, b).await? } else { vec![] };
+    Ok((status, stopped.into_iter().map(|(i, s)| (builds[i].clone(), s)).collect()))
+}
+
 /// Start a job that waited (a delayed job whose time came, a job whose
 /// resource group freed up) and advance its pipeline.
 pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     // a delayed job of a pipeline out of its `concurrency` group: the pipeline
     // takes its turn first (the sweep tries again until then)
-    if let Some(b) = forgust_db::ci::build(&state.db, build_id).await?
-        && b.status == "scheduled"
-        && !crate::ci::workflows::rejoin_group(state, b.pipeline_id).await?
-    {
+    let Some(b) = forgust_db::ci::build(&state.db, build_id).await? else { return Ok(()) };
+    let pipeline_id = b.pipeline_id;
+    if b.status == "scheduled" && !crate::ci::workflows::rejoin_group(state, pipeline_id).await? {
         return Ok(());
     }
     let mut tx = state.db.begin().await?;
-    let Some(b) = forgust_db::ci::build_for_update(&mut tx, build_id).await? else { return Ok(()) };
+    let builds = forgust_db::ci::lock_pipeline_builds(&mut tx, pipeline_id).await?;
+    let Some(b) = builds.iter().find(|b| b.id == build_id) else { return Ok(()) };
     if b.status != "scheduled" && b.status != "waiting_for_resource" {
         return Ok(());
     }
-    let status = admit(state, &mut tx, &b).await?;
+    let (status, stopped) = admit_or_stop(state, &mut tx, &builds, b).await?;
     tx.commit().await?;
-    crate::ci::hooks::announce(state, &b, status).await;
+    crate::ci::hooks::announce(state, b, status).await;
     if status == "pending" {
         state.events.publish(Event::JobsQueued { project_id: b.project_id });
     }
@@ -429,7 +459,7 @@ pub async fn start_waiting(state: &AppState, build_id: i64) -> anyhow::Result<()
         // next job waiting for it, which would otherwise wait for good
         Box::pin(crate::ci::keywords::release_resource(state, b.id)).await?;
     }
-    process(state, b.pipeline_id).await
+    canceled(state, pipeline_id, &stopped).await
 }
 
 /// The job failed (and may not), or was canceled: those that need it can't run.
@@ -530,6 +560,11 @@ pub fn should_retry(rules: &[String], reason: &str, exit_code: Option<i32>) -> b
     when.contains(&"always") || when.contains(&reason) || exit_code.is_some_and(|c| codes.contains(&c))
 }
 
+/// Whether a job that failed this way gets another attempt by itself (`retry:`).
+fn retries_itself(b: &Build, reason: Option<&str>, exit_code: Option<i32>) -> bool {
+    b.attempt <= b.retry_max && should_retry(&b.retry_when, reason.unwrap_or(""), exit_code)
+}
+
 /// Cancel one locked job: not started → `canceled`; running → `canceling`
 /// (the runner learns it through `Job-Status` on its next update).
 async fn cancel_one(tx: &mut sqlx::PgConnection, b: &Build) -> anyhow::Result<Option<&'static str>> {
@@ -558,17 +593,7 @@ pub async fn cancel(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         }
     }
     tx.commit().await?;
-    for (b, s) in &touched {
-        crate::ci::hooks::announce(state, b, s).await;
-    }
-    process(state, pipeline_id).await?;
-    for (b, s) in &touched {
-        // jobs that held (or waited for) a resource group let the next one go
-        if *s == "canceled" {
-            Box::pin(crate::ci::keywords::release_resource(state, b.id)).await?;
-        }
-    }
-    Ok(())
+    canceled(state, pipeline_id, &touched).await
 }
 
 /// A blocked account's jobs stop: one running acts with its reach, one
@@ -586,18 +611,110 @@ pub async fn cancel_jobs_of(state: &AppState, user_id: i64) -> anyhow::Result<()
     Ok(())
 }
 
+/// `failed`, one of the pipeline's locked `builds`, failed for good: with
+/// `matrix: { fail-fast: true }`, cancel the other jobs of its matrix that
+/// have not ended, unless its failure is allowed. A manual job nobody started
+/// stays: it runs nothing, and may be what stops an environment. Returns the
+/// canceled ones' indexes and new statuses.
+async fn cancel_matrix(tx: &mut sqlx::PgConnection, builds: &[Build], failed: &Build) -> anyhow::Result<Vec<(usize, &'static str)>> {
+    let mut out = Vec::new();
+    if failed.allow_failure {
+        return Ok(out);
+    }
+    let Some(key) = fail_fast_key(failed) else { return Ok(out) };
+    for (i, o) in builds.iter().enumerate() {
+        if o.id != failed.id
+            && o.status != "manual"
+            && !is_complete(&o.status)
+            && fail_fast_key(o) == Some(key)
+            && let Some(status) = cancel_one(&mut *tx, o).await?
+        {
+            out.push((i, status));
+        }
+    }
+    Ok(out)
+}
+
+/// The key of a job whose matrix has `fail-fast: true`: its jobs share it.
+fn fail_fast_key(b: &Build) -> Option<&str> {
+    use crate::ci::workflows::planned_field;
+    planned_field(b, "fail_fast")?.as_bool()?.then(|| planned_field(b, "key")?.as_str())?
+}
+
+/// A job failed for good: stop its matrix ([`cancel_matrix`]). An error is
+/// logged: what comes after the job's end must go on.
+///
+/// Called where a job fails, not from what [`process`] finds: a canceled job
+/// run again on its own must not be canceled by the failure of before.
+pub async fn fail_fast(state: &AppState, b: &Build) {
+    if fail_fast_key(b).is_some()
+        && let Err(e) = stop_matrix(state, b).await
+    {
+        tracing::warn!(job = b.id, error = %e, "the other jobs of the matrix not canceled");
+    }
+}
+
+async fn stop_matrix(state: &AppState, b: &Build) -> anyhow::Result<()> {
+    let mut tx = state.db.begin().await?;
+    let builds = forgust_db::ci::lock_pipeline_builds(&mut tx, b.pipeline_id).await?;
+    // run again meanwhile: no longer among them
+    let Some(failed) = builds.iter().find(|o| o.id == b.id && o.status == "failed") else { return Ok(()) };
+    let touched: Vec<_> = cancel_matrix(&mut tx, &builds, failed).await?.into_iter().map(|(i, s)| (builds[i].clone(), s)).collect();
+    tx.commit().await?;
+    if touched.is_empty() {
+        return Ok(());
+    }
+    canceled(state, b.pipeline_id, &touched).await
+}
+
+/// `b` is retried by itself, and its new attempt is there: when a job of its
+/// `fail-fast` matrix failed for good since `b` was made, stop the matrix
+/// again, as that failure may have found `b` ended and its next attempt not
+/// yet there.
+async fn fail_fast_again(state: &AppState, b: &Build) {
+    let Some(key) = fail_fast_key(b) else { return };
+    let builds = match forgust_db::ci::builds_of_pipeline(&state.db, b.pipeline_id).await {
+        Ok(builds) => builds,
+        Err(e) => return tracing::warn!(job = b.id, error = %e, "the other jobs of the matrix not looked at"),
+    };
+    let failed = builds.iter().find(|o| {
+        o.status == "failed"
+            && !o.retried
+            && !o.allow_failure
+            && o.finished_at.is_some_and(|t| t >= b.created_at)
+            // one refused, or that no user stands for, never ran: not retried
+            && (matches!(o.failure_reason.as_deref(), Some("protected_environment_failure" | "runner_configuration_error"))
+                || !retries_itself(o, o.failure_reason.as_deref(), o.exit_code))
+            && fail_fast_key(o) == Some(key)
+    });
+    if let Some(o) = failed {
+        fail_fast(state, o).await;
+    }
+}
+
+/// Jobs were canceled (each with its new status): say so, advance their
+/// pipeline, and let the next job into the resource groups they held.
+async fn canceled(state: &AppState, pipeline_id: i64, touched: &[(Build, &'static str)]) -> anyhow::Result<()> {
+    for (b, s) in touched {
+        crate::ci::hooks::announce(state, b, s).await;
+    }
+    process(state, pipeline_id).await?;
+    for (b, s) in touched {
+        // jobs that held (or waited for) a resource group let the next one go
+        if *s == "canceled" {
+            Box::pin(crate::ci::keywords::release_resource(state, b.id)).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Cancel one job.
 pub async fn cancel_job(state: &AppState, build: &Build) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
     let Some(b) = forgust_db::ci::build_for_update(&mut tx, build.id).await? else { return Ok(()) };
     let Some(status) = cancel_one(&mut tx, &b).await? else { return Ok(()) };
     tx.commit().await?;
-    crate::ci::hooks::announce(state, &b, status).await;
-    process(state, b.pipeline_id).await?;
-    if status == "canceled" {
-        Box::pin(crate::ci::keywords::release_resource(state, b.id)).await?;
-    }
-    Ok(())
+    canceled(state, build.pipeline_id, &[(b, status)]).await
 }
 
 /// A job ended (runner report, payload failure, stuck-job sweep): record it if
@@ -629,11 +746,18 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
     metrics::counter!("forgust_ci_jobs_finished_total", "status" => status.to_string()).increment(1);
     crate::ci::trace::archive_later(state, id);
     crate::ci::reports::after_job(state, id, b.project_id).await;
-    let retrying = status == "failed" && b.attempt <= b.retry_max && should_retry(&b.retry_when, reason.unwrap_or(""), exit_code);
+    let retrying = status == "failed" && retries_itself(&b, reason, exit_code);
+    // before its resource group goes to the next job, which may be one of the
+    // matrix: it must not start only to be canceled
+    if status == "failed" && !retrying {
+        fail_fast(state, &b).await;
+    }
     crate::ci::keywords::after_job(state, &b, status).await;
     if retrying {
         let ended = forgust_db::ci::build(&state.db, id).await?.context("job vanished")?;
-        retry_job(state, &ended, None, Turn::Wait).await?;
+        new_attempt(state, &ended, None).await?;
+        fail_fast_again(state, &ended).await;
+        run_again(state, b.pipeline_id, Turn::Wait).await?;
     } else {
         process(state, b.pipeline_id).await?;
     }
@@ -643,13 +767,23 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
 /// Run a pipeline's failed and canceled jobs again: how many.
 pub async fn retry_failed(state: &AppState, pipeline_id: i64, user_id: Option<i64>) -> anyhow::Result<usize> {
     let mut retried = 0;
+    let mut result = Ok(());
+    // every new attempt first, then the pipeline moves on once: a job refused
+    // at once finds the others of its `fail-fast` matrix there to cancel
     for b in forgust_db::ci::builds_of_pipeline(&state.db, pipeline_id).await? {
         if !b.retried && matches!(b.status.as_str(), "failed" | "canceled") {
-            retry_job(state, &b, user_id, Turn::Wait).await?;
+            if let Err(e) = new_attempt(state, &b, user_id).await {
+                result = Err(e);
+                break;
+            }
             retried += 1;
         }
     }
-    Ok(retried)
+    // those made run, even when one could not be
+    if retried > 0 {
+        run_again(state, pipeline_id, Turn::Wait).await?;
+    }
+    result.map(|()| retried)
 }
 
 /// Whether a played or retried job's pipeline, out of its `concurrency`
@@ -665,6 +799,22 @@ pub enum Turn {
 
 /// Run a job again as a new attempt (the old one stays, marked retried).
 pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>, turn: Turn) -> anyhow::Result<i64> {
+    let id = new_attempt(state, build, user_id).await?;
+    run_again(state, build.pipeline_id, turn).await?;
+    Ok(id)
+}
+
+/// A pipeline got new attempts of its jobs: it takes its turn and moves on.
+async fn run_again(state: &AppState, pipeline_id: i64, turn: Turn) -> anyhow::Result<()> {
+    // `process` leaves it be while it waits for its turn
+    if turn == Turn::Wait {
+        crate::ci::workflows::rejoin_group(state, pipeline_id).await?;
+    }
+    process(state, pipeline_id).await
+}
+
+/// A new attempt of a finished job, `created` until its pipeline moves on ([`run_again`]).
+async fn new_attempt(state: &AppState, build: &Build, user_id: Option<i64>) -> anyhow::Result<i64> {
     // the job's definition first, on its own: inside the transaction, adding it
     // could deadlock with a pipeline adding the same one (`add_job_definition`)
     forgust_db::ci::add_job_definition(&state.db, build.project_id, &build.spec).await?;
@@ -723,11 +873,6 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>, tu
     // jobs that were skipped because this one failed get another chance
     reset_downstream(&mut tx, b.pipeline_id, &b).await?;
     tx.commit().await?;
-    // `process` leaves it be while it waits for its turn
-    if turn == Turn::Wait {
-        crate::ci::workflows::rejoin_group(state, b.pipeline_id).await?;
-    }
-    process(state, b.pipeline_id).await?;
     Ok(id)
 }
 
@@ -763,7 +908,9 @@ pub async fn play_job(state: &AppState, build: &Build, user_id: Option<i64>, tur
     // starts with it
     let may_start = turn == Turn::Now || crate::ci::workflows::rejoin_group(state, build.pipeline_id).await?;
     let mut tx = state.db.begin().await?;
-    let mut b = forgust_db::ci::build_for_update(&mut tx, build.id).await?.context("job vanished")?;
+    // all of them, in the order `process` locks them: one may stop its matrix
+    let builds = forgust_db::ci::lock_pipeline_builds(&mut tx, build.pipeline_id).await?;
+    let mut b = builds.iter().find(|b| b.id == build.id).context("job vanished")?.clone();
     if !playable(&b.status) {
         // played twice at once: the pipeline that rejoined its group gets its
         // status back from its jobs
@@ -775,18 +922,18 @@ pub async fn play_job(state: &AppState, build: &Build, user_id: Option<i64>, tur
         forgust_db::ci::set_build_user(&mut *tx, b.id, u).await?;
         b.user_id = Some(u);
     }
-    let status = if may_start {
-        admit(state, &mut tx, &b).await?
+    let (status, stopped) = if may_start {
+        admit_or_stop(state, &mut tx, &builds, &b).await?
     } else {
         forgust_db::ci::play_later(&mut *tx, b.id).await?;
-        "created"
+        ("created", vec![])
     };
     tx.commit().await?;
     crate::ci::hooks::announce(state, &b, status).await;
     if status == "pending" {
         state.events.publish(Event::JobsQueued { project_id: b.project_id });
     }
-    process(state, b.pipeline_id).await
+    canceled(state, b.pipeline_id, &stopped).await
 }
 
 #[cfg(test)]

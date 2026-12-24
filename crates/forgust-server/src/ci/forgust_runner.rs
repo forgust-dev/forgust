@@ -1021,6 +1021,7 @@ async fn claim_with_token(state: &AppState, runner: &Runner, free: Free) -> anyh
         // jobs run as a person (their token acts for them): none, no run
         forgust_db::ci::finish_running(&mut *tx, build.id, "failed", Some("runner_configuration_error"), None).await?;
         tx.commit().await?;
+        pipeline::fail_fast(state, &build).await;
         pipeline::process(state, build.pipeline_id).await?;
     };
     if let Some(max) = runner.maximum_timeout_secs
