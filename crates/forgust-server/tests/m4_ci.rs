@@ -694,6 +694,58 @@ async fn protected_tags_get_protected_variables(pool: sqlx::PgPool) {
     }
 }
 
+/// A job canceled just as a runner takes it: neither waits for the other for good (a deadlock, and
+/// a 500 for whoever canceled), and the runner gets the next job.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_job_canceled_as_a_runner_takes_it(pool: sqlx::PgPool) {
+    use forgust_db::ci;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let two = "on: push\ndefaults: { image: alpine }\njobs:\n  one: { steps: [{ run: echo }] }\n  two: { steps: [{ run: echo }] }\n";
+    push_ci(&srv, &srv.work_dir("ci"), "acme/platform/api", two, "sha1").await;
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({})).await;
+    let db = &srv.state.db;
+    let runner = ci::runner(db, r["id"].as_i64().unwrap()).await.unwrap().unwrap();
+    let first: i64 = sqlx::query_scalar("SELECT min(build_id) FROM ci_pending_jobs").fetch_one(db).await.unwrap();
+
+    // whoever cancels has the job; the runner has its place in the queue, and waits for the job
+    let mut cancel = db.begin().await.unwrap();
+    ci::build_for_update(&mut cancel, first).await.unwrap().unwrap();
+    let claim = tokio::spawn({
+        let db = db.clone();
+        async move {
+            let mut tx = db.begin().await.unwrap();
+            let taken = ci::claim(&mut tx, &runner, true, false).await;
+            tx.commit().await.unwrap();
+            taken
+        }
+    });
+    eventually("the runner to wait for the job", Duration::from_secs(10), || async {
+        let waiting = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
+        sqlx::query_scalar::<_, bool>(waiting).fetch_one(db).await.unwrap().then_some(())
+    })
+    .await;
+    ci::dequeue(&mut *cancel, first).await.expect("canceling doesn't wait for the runner");
+    ci::set_build_status(&mut *cancel, first, "canceled", None).await.unwrap();
+    cancel.commit().await.unwrap();
+
+    let taken = claim.await.unwrap().expect("the runner doesn't fail either").expect("the other job");
+    assert_ne!(taken.id, first);
+    assert_eq!(taken.status, "running");
+    let canceled = ci::build(db, first).await.unwrap().unwrap();
+    assert_eq!((canceled.status.as_str(), canceled.runner_id), ("canceled", None));
+    let queued = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ci_pending_jobs").fetch_one(db).await.unwrap();
+    assert_eq!(queued().await, 0);
+
+    // one left in the queue, with no other job to take: the next runner that looks clears it
+    ci::enqueue(db, first).await.unwrap();
+    assert_eq!(queued().await, 1);
+    let _runner = ScriptedRunner::from_api(&srv, &r).await;
+    eventually("the queue to be empty", Duration::from_secs(20), || async { (queued().await == 0).then_some(()) }).await;
+    assert_eq!(ci::build(db, first).await.unwrap().unwrap().status, "canceled");
+}
+
 /// A merge request's pipeline is protected only when its source and target
 /// branches both are (a merge request from protected `main` into a branch of
 /// one's own must not run that branch's config with protected secrets).

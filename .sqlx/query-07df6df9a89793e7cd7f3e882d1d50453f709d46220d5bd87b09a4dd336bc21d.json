@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ci_pending_jobs\n         WHERE build_id IN (SELECT build_id FROM ci_pending_jobs WHERE build_id = $1 FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "07df6df9a89793e7cd7f3e882d1d50453f709d46220d5bd87b09a4dd336bc21d"
+}

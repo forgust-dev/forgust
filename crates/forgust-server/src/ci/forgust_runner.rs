@@ -928,7 +928,11 @@ pub async fn rotate_token(state: &AppState, runner_id: i64) -> anyhow::Result<St
 async fn claim_with_token(state: &AppState, runner: &Runner, free: Free) -> anyhow::Result<Option<(Build, String)>> {
     let (mut tx, mut build, user_id) = loop {
         let mut tx = state.db.begin().await?;
-        let Some(build) = forgust_db::ci::claim(&mut tx, runner, free.image > 0, free.host > 0).await? else { return Ok(None) };
+        let Some(build) = forgust_db::ci::claim(&mut tx, runner, free.image > 0, free.host > 0).await? else {
+            // canceled jobs it found there are off the queue
+            tx.commit().await?;
+            return Ok(None);
+        };
         if let Some(user_id) = build.user_id {
             break (tx, build, user_id);
         }
