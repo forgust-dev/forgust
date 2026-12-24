@@ -59,6 +59,10 @@ pub struct Job {
     /// them, nested ones included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub registry_credentials: Vec<RegistryCredentials>,
+    /// The host of Forgust's own registry, when the runner reaches it at the
+    /// URL it is connected to rather than at that host (which is plain http).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_registry: Option<String>,
     /// Where functions may come from (reference prefixes); empty: anywhere.
     /// The server checks the job's own; the runner, those they call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -672,6 +676,7 @@ mod tests {
                 },
             ],
             registry_credentials: vec![],
+            own_registry: None,
             action_sources: vec![],
             outputs: vec![],
             needs: Default::default(),

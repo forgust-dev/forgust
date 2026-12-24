@@ -394,8 +394,13 @@ pub struct ShellRunner {
 
 impl ShellRunner {
     pub async fn start(srv: &TestServer, runner_id: i64, token: &str, dir: &std::path::Path) -> ShellRunner {
+        Self::start_at(srv, &srv.base, runner_id, token, dir).await
+    }
+
+    /// Registered with the server at `url`.
+    pub async fn start_at(srv: &TestServer, url: &str, runner_id: i64, token: &str, dir: &std::path::Path) -> ShellRunner {
         let cfg_path = dir.join("config.toml");
-        let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, token, None).await.unwrap();
+        let mut cfg = forgust_runner::register::register(&cfg_path, url, token, None).await.unwrap();
         cfg.docker.slots = 0;
         cfg.shell.slots = 2;
         cfg.shell.agent = Some(tokio::task::spawn_blocking(step_agent).await.unwrap());

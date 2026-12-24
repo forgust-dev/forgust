@@ -62,6 +62,7 @@ impl TestServer {
             let port = free_port();
             let mut cfg = base.clone();
             cfg.server.listen = format!("127.0.0.1:{port}");
+            cfg.server.runner_tls_url = cfg.server.runner_tls_url.replace("{port}", &port.to_string());
             if cfg.server.external_url.is_empty() {
                 cfg.server.external_url = format!("http://127.0.0.1:{port}");
             }

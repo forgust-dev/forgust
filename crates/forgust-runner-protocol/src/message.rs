@@ -18,6 +18,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::JobId;
+use crate::auth::KeyUpgrade;
 use crate::job::Job;
 
 /// Runner → server.
@@ -28,6 +29,9 @@ pub enum RunnerMsg {
     /// Hex-encoded signature of the challenge payload.
     Authenticate {
         signature: String,
+        /// From a runner registered with an Ed25519 key; `signature` is the new key's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upgrade: Option<KeyUpgrade>,
     },
     /// Jobs still running from before a disconnect, with how much log the
     /// runner holds for each.

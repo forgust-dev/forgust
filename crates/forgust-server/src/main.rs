@@ -318,8 +318,9 @@ mod tests {
             }))
             .unwrap(),
         );
+        cfg.server.runner_ca = "-----BEGIN PRIVATE KEY-----ca-secret".into();
         let out = toml_like(&cfg);
-        for s in ["db-secret", "smtp-secret", "metrics-secret", "ghp_renovate_secret", "oidc-secret"] {
+        for s in ["db-secret", "smtp-secret", "metrics-secret", "ghp_renovate_secret", "oidc-secret", "ca-secret"] {
             assert!(!out.contains(s), "leaked {s} in {out}");
         }
         // where a secret is in the secret storage is no secret

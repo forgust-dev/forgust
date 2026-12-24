@@ -54,6 +54,9 @@ pub struct Functions {
     dir: PathBuf,
     actions: PathBuf,
     http: reqwest::Client,
+    /// To the server's own registry, at the URL the runner is connected to.
+    server: reqwest::Client,
+    base: String,
     /// Registries reached without TLS: the server's own, when it has none.
     plain_http: Vec<String>,
     /// A lock per digest (or commit) being pulled, so jobs wanting the same
@@ -88,7 +91,9 @@ impl Functions {
             }],
             _ => vec![],
         };
-        Ok(Self { dir, actions, http, plain_http, pulling: Mutex::default() })
+        let base = cfg.url.trim_end_matches('/').to_owned();
+        let own = crate::tls::server_client(cfg)?.read_timeout(Duration::from_secs(120)).build()?;
+        Ok(Self { dir, actions, http, server: own, base, plain_http, pulling: Mutex::default() })
     }
 
     /// The folder of the function `reference` names, at `digest` (or the
@@ -99,12 +104,18 @@ impl Functions {
         reference: &str,
         digest: Option<&str>,
         credentials: &[RegistryCredentials],
+        own_registry: Option<&str>,
         log: &Log,
     ) -> Result<(String, PathBuf, bool)> {
         let image = ImageRef::parse(reference)?;
         let creds = credentials_for(credentials, reference).map(|c| Credentials { username: c.username, password: c.password });
         let plain = self.plain_http.iter().any(|h| h.eq_ignore_ascii_case(&image.registry));
-        let mut client = forgust_oci::Client::for_image(self.http.clone(), &image, plain, creds);
+        let mut client = match own_registry {
+            Some(own) if own.eq_ignore_ascii_case(&image.registry) => {
+                forgust_oci::Client::new(self.server.clone(), &self.base, &image.repository, creds)
+            }
+            _ => forgust_oci::Client::for_image(self.http.clone(), &image, plain, creds),
+        };
         // a tag: its manifest now, which says the digest it points at
         let (digest, mut fetched) = match digest.or(image.digest.as_deref()) {
             Some(d) => (d.to_owned(), None),
@@ -549,6 +560,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = config::Config {
             url: base,
+            ca_file: None,
             runner_id: 1,
             key_file: "k".into(),
             name: "r".into(),

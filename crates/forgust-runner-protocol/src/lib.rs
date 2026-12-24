@@ -33,6 +33,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// WebSocket endpoint of the server.
 pub const CONNECT_PATH: &str = "/api/runner/v1/connect";
+/// The authority of the server's own TLS (PEM).
+pub const CA_PATH: &str = "/api/runner/v1/ca";
 
 /// Registration endpoint (plain HTTP POST of [`register::RegisterRequest`]).
 pub const REGISTER_PATH: &str = "/api/runner/v1/register";

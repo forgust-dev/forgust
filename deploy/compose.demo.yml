@@ -93,7 +93,7 @@ services:
   # Docker executor: each job runs in a container of this machine's Docker, through its
   # socket (which gives root on this machine: a demo's). deploy/seed.py registers it
   # (`forgust-runner register`, which writes its config and key into the volume); until
-  # then it waits for them, then connects to Forgust over $FORGUST_HOST:8080. Jobs run
+  # then it waits for them, then connects to Forgust over TLS, on $FORGUST_HOST:8080. Jobs run
   # on networks of their own, and reach Forgust and its registry there too.
   runner:
     image: forgust-runner:local

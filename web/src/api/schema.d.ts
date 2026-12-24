@@ -10557,6 +10557,8 @@ export interface components {
              *     `install` for one whose jobs run on the machine itself (`host`).
              */
             token: string;
+            /** @description The `<url>` to register it with. */
+            url: string;
         };
         NewTag: {
             /** @description Makes an annotated tag. */

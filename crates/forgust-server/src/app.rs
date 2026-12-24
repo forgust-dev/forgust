@@ -122,6 +122,7 @@ pub async fn build_state(
     let images = cfg.security.image_proxy.then(|| crate::render::ImageProxy::new(secrets.clone(), &cfg.server.external_url));
     let oidc = OidcClients::new(cfg.oidc.clone())?;
     let storage = storage_for(&cfg);
+    let runner_ca = Arc::new(crate::runner_tls::Authority::of(&cfg)?);
     if let Some(signer) = crate::services::commit_signing::Signer::new(&pool, secret_storage.as_ref()).await? {
         storage.sign_commits(Arc::new(signer));
     }
@@ -173,6 +174,7 @@ pub async fn build_state(
         anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute.max(1), Duration::from_secs(60)),
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
         forgust_runners: Default::default(),
+        runner_ca,
         stopping: Default::default(),
         cfg,
     })))
@@ -338,7 +340,6 @@ pub struct Running {
 
 /// Start the roles this process runs. Returns once listeners are bound.
 pub async fn start(state: AppState) -> anyhow::Result<Running> {
-    use axum::serve::ListenerExt;
     // its ports first: a server that cannot have them starts nothing, above all no worker that
     // would take jobs
     let listener = tokio::net::TcpListener::bind(&state.cfg.server.listen).await?;
@@ -400,14 +401,15 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
     let addr = listener.local_addr()?;
     tracing::info!(%addr, url = %state.cfg.server.external_url, "HTTP listening");
     let stopping = state.stopping.clone();
-    let app = router(state);
-    // small answers in a row (to a runner, or of a page's requests) don't wait
-    // for the acknowledgement of the one before
-    let listener = listener.tap_io(|conn| {
-        if let Err(e) = conn.set_nodelay(true) {
-            tracing::debug!(error = %e, "TCP_NODELAY not set");
+    let (url, fingerprint) = (state.cfg.runner_tls_url(), state.runner_ca.fingerprint());
+    tracing::info!(%url, %fingerprint, "TLS for runners, on the same port");
+    for u in state.cfg.ci.runner_urls.iter().filter(|u| u.starts_with("http://")) {
+        if !url::Url::parse(u).is_ok_and(|u| crate::oauth::is_loopback(&u)) {
+            tracing::warn!(url = %u, "ci.runner_urls: runners are refused at a plain http URL; this server's port speaks https too");
         }
-    });
+    }
+    let listener = crate::runner_tls::Port::new(listener, state.runner_ca.clone(), &state.cfg)?;
+    let app = crate::runner_tls::app(router(state.clone()), state);
     let http = tokio::spawn(async move {
         let shutdown = async move {
             let ctrl_c = tokio::signal::ctrl_c();
@@ -416,8 +418,9 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
             tracing::info!("shutting down");
             stopping.cancel();
         };
-        if let Err(e) =
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(shutdown).await
+        if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<crate::runner_tls::Peer>())
+            .with_graceful_shutdown(shutdown)
+            .await
         {
             tracing::error!(error = %e, "HTTP server stopped");
         }

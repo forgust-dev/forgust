@@ -6,7 +6,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use aws_lc_rs::signature::{ML_DSA_65, UnparsedPublicKey};
 use forgust_runner::config::{Config, Docker};
 use forgust_runner::executor::{Cancel, Executor, JobResult, Log};
 use forgust_runner::key::RunnerKey;
@@ -23,18 +23,19 @@ type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 struct Setup {
     _dir: tempfile::TempDir,
     cfg: Config,
-    public_key: [u8; 32],
+    public_key: Vec<u8>,
     listener: TcpListener,
 }
 
 async fn setup() -> Setup {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let key = RunnerKey::generate();
+    let key = RunnerKey::generate().unwrap();
     key.save(&dir.path().join("runner.key")).unwrap();
-    let public_key = hex::decode(key.public_key().key).unwrap().try_into().unwrap();
+    let public_key = hex::decode(key.public_key().key).unwrap();
     let cfg = Config {
         url: format!("http://{}/", listener.local_addr().unwrap()),
+        ca_file: None,
         runner_id: 42,
         key_file: dir.path().join("runner.key"),
         name: "test".into(),
@@ -77,11 +78,11 @@ async fn accept(s: &Setup) -> Ws {
     assert_eq!(hello.executors[0].slots_total, 2);
     let nonce = [7u8; NONCE_LEN];
     send(&mut ws, &ServerMsg::Challenge { nonce: hex::encode(nonce) }).await;
-    let RunnerMsg::Authenticate { signature } = recv(&mut ws).await else { panic!("expected a signature") };
-    let sig: [u8; 64] = hex::decode(signature).unwrap().try_into().unwrap();
+    let RunnerMsg::Authenticate { signature, upgrade: None } = recv(&mut ws).await else { panic!("expected a signature") };
     // the runner signs with the URL as configured, trailing slash or not
     let payload = challenge_payload(s.cfg.url.trim_end_matches('/'), 42, &nonce);
-    VerifyingKey::from_bytes(&s.public_key).unwrap().verify(&payload, &Signature::from_bytes(&sig)).expect("valid signature");
+    let key = UnparsedPublicKey::new(&ML_DSA_65, &s.public_key);
+    key.verify(&payload, &hex::decode(signature).unwrap()).expect("valid signature");
     ws
 }
 
@@ -99,6 +100,7 @@ fn job(id: i64) -> Job {
         runtime_env: vec![],
         steps: vec![],
         registry_credentials: vec![],
+        own_registry: None,
         action_sources: vec![],
         outputs: vec![],
         needs: Default::default(),

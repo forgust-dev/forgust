@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_builds SET contacted_at = now()\n         WHERE id IN (SELECT id FROM ci_builds WHERE runner_id = $1 AND status IN ('running', 'canceling')\n                      FOR NO KEY UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f44cde49c1679dc660e0d2a9012aba179d560c745c0a7e043a010eed281f2ccd"
+}

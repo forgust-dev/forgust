@@ -36,6 +36,8 @@ docker run -d --name forgust-runner --restart unless-stopped --stop-timeout 3600
 The token is in that command. It's spent at registration: from then on the
 runner proves itself with its key.
 
+The URL is the one Forgust shows with the token ([Encryption](#encryption)).
+
 The runner itself can be outside a container, its jobs still in some: unpack
 [a release's archive](#install-on-a-host) in `/usr/local`, then run
 `forgust-runner register …` and `forgust-runner run`. The archive has the
@@ -73,6 +75,7 @@ overridden as `FORGUST_RUNNER_<KEY>`, with `__` between levels, e.g.
 url = "https://git.example.com"   # written by register
 runner_id = 12                     # written by register
 key_file = "runner.key"            # next to the config
+# ca_file = "server-ca.pem"        # Forgust's own authority, trusted alone (written by register and trust)
 name = "ci-1"
 # node_dir = "/usr/local/lib/forgust-runner/node"   # JavaScript actions' Node; else ../lib/forgust-runner/node next to forgust-runner
 
@@ -117,6 +120,56 @@ those caches are, by kind and for the ten projects that take the most. An
 engine reached over TCP (`host = "tcp://..."`), which may be on another
 machine, only says its CPUs and memory. Who may use the runner without managing it doesn't see which projects
 it keeps caches for.
+
+## Encryption
+
+A runner never talks to Forgust in clear, unless Forgust is on the same
+machine (loopback): it refuses to, and so does Forgust. Two ways:
+
+- **Forgust's URL is https** (a reverse proxy serves it): the runner uses it,
+  and checks its certificate with the system's authorities. The proxy decides
+  the key exchange: the runner offers X25519MLKEM768 (post-quantum) first.
+- **It is not**: the runner uses Forgust's own TLS, on the port Forgust
+  already has: it answers both http and https there, so there is nothing to
+  open or set up. Its certificate comes from an authority
+  Forgust made for itself (`runner-ca.pem` in its data directory: back it up);
+  the runner's token carries the authority's fingerprint. The runner trusts
+  that authority alone (`server-ca.pem`, next to the config), and accepts
+  nothing but TLS 1.3 with X25519MLKEM768, which is compiled in both: nothing
+  is asked of the host. To
+  use it although a proxy serves Forgust over https, set
+  `server.runner_tls_url` to Forgust's own address, past the proxy, e.g.
+  `https://10.0.0.5:8080`.
+
+A runner in a container beside Forgust's reaches it by its service name: list
+that URL in Forgust's `ci.runner_urls` (`["https://forgust:8080"]`) and register
+with it, `--url https://forgust:8080`, and the token Forgust shows. When a proxy
+serves Forgust over https, set it as `server.runner_tls_url` instead.
+
+The runner proves who it is with an ML-DSA-65 key (post-quantum), made at
+registration. One registered by 0.15 or older has an Ed25519 key: it moves by itself
+the first time the new version connects, with nothing to do.
+
+A runner already registered at a plain http URL moves with its key. The URL
+and fingerprint are in the server's log at start (`TLS for runners`):
+
+```sh
+forgust-runner trust --url https://git.example.com:8080 --fingerprint 07d3…
+```
+
+One that came by a plain http entry of `ci.runner_urls` needs that entry changed to https first
+(or `server.runner_tls_url` set, behind a proxy): Forgust refuses a URL it does not know.
+
+Over Forgust's own TLS, with its URL plain http, jobs use it too: their
+checkout, `CI_SERVER_URL`, `CI_API_V4_URL`, `CI_REPOSITORY_URL`. `git` in the
+checked-out repository and Node trust its authority already; for the rest,
+`CI_SERVER_TLS_CA_FILE` is its file: `curl --cacert "$CI_SERVER_TLS_CA_FILE" …`.
+The key exchange is then what the image's `git` or `curl` has.
+
+What this doesn't cover, while Forgust's URL is plain http: images the Docker
+engine pulls from Forgust's registry or pushes there, the built-in Renovate,
+and links and `${{ github.server_url }}` in workflows, which keep Forgust's
+URL. An https URL covers them all.
 
 ## What a job gets
 

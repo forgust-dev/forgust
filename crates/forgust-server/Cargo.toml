@@ -118,6 +118,12 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 # `security.ca_file`: reading it, and the system's authorities for git and pg_dump
 rustls-pki-types = { version = "1", features = ["std"] }
 rustls-native-certs = "0.8"
+# runners' ML-DSA-65 keys; rustls brings it already
+aws-lc-rs = "1.20"
+# the runners' TLS (runner_tls): its own authority, aws-lc for post-quantum key exchange
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 hmac = "0.13"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 tantivy = { version = "0.27", default-features = false, features = ["mmap"] }
@@ -141,6 +147,8 @@ tree-sitter-php = "0.25"
 rquickjs = "0.15"
 
 [dev-dependencies]
+# speaks to it as a runner of before would
+tokio-tungstenite = "0.30"
 # the real Forgust runner, against the test server
 # the shell executor as the tests' own user (`test-support`)
 forgust-runner = { workspace = true, features = ["test-support"] }

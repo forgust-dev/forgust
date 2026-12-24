@@ -389,9 +389,11 @@ pub struct CiConfig {
     /// come back before they fail.
     pub runner_grace_secs: u32,
     /// Other URLs Forgust runners may use to reach this server, besides
-    /// `server.external_url` (e.g. `http://forgust:8080` inside a Docker
-    /// network). A runner signs the URL it connects to, so a server it was
-    /// tricked into contacting can't pass the signature on.
+    /// `server.external_url` (e.g. `https://forgust:8080` inside a Docker
+    /// network: its port speaks TLS too; when a proxy serves `external_url` over
+    /// https, set `server.runner_tls_url` to it instead, for runners to know its
+    /// authority). Runners are refused at a plain http one that isn't this machine's. A runner signs the URL it connects to, so
+    /// a server it was tricked into contacting can't pass the signature on.
     pub runner_urls: Vec<String>,
     /// Where `uses:` functions of `.forgust/workflows` may come from:
     /// reference prefixes such as `registry.example.com/functions/`. Empty:
@@ -447,6 +449,16 @@ impl Default for CiConfig {
 #[serde(default)]
 pub struct ServerConfig {
     pub listen: String,
+    /// Where runners reach this server's own port directly, over the TLS it
+    /// speaks there beside http: `external_url` with https when empty. Set
+    /// (e.g. `https://10.0.0.5:8080`), runners are told to use it even when a
+    /// reverse proxy serves `external_url` over https.
+    pub runner_tls_url: String,
+    /// The authority that signs that TLS's certificates: its certificate, then
+    /// its key (PEM). Empty: `<data_dir>/runner-ca.pem`, made on first start.
+    /// Set, nothing of it is written to the disk, and servers that share no
+    /// data directory have the same one.
+    pub runner_ca: String,
     /// Base URL users see; used in clone URLs, LFS hrefs and OIDC redirects.
     pub external_url: String,
     /// SSH listener; empty disables SSH.
@@ -775,6 +787,8 @@ impl Default for ServerConfig {
     fn default() -> Self {
         ServerConfig {
             listen: "0.0.0.0:8080".into(),
+            runner_tls_url: String::new(),
+            runner_ca: String::new(),
             external_url: "http://localhost:8080".into(),
             ssh_listen: "0.0.0.0:2222".into(),
             ssh_external: "localhost:2222".into(),
@@ -903,6 +917,8 @@ impl Config {
         let mut cfg: Config = fig.extract()?;
         cfg.server.external_url = cfg.server.external_url.trim_end_matches('/').to_string();
         cfg.check_pages()?;
+        let tls = &cfg.server.runner_tls_url;
+        anyhow::ensure!(tls.is_empty() || tls.starts_with("https://"), "server.runner_tls_url ({tls}) must be an https:// URL");
         Ok(cfg)
     }
 
@@ -941,6 +957,7 @@ impl Config {
     pub fn secrets_mut(&mut self) -> Vec<(String, &mut String)> {
         let mut out = vec![
             ("server.ssh_host_key".to_string(), &mut self.server.ssh_host_key),
+            ("server.runner_ca".into(), &mut self.server.runner_ca),
             ("database.url".into(), &mut self.database.url),
             ("blobs.s3_access_key_id".into(), &mut self.blobs.s3_access_key_id),
             ("blobs.s3_secret_access_key".into(), &mut self.blobs.s3_secret_access_key),
@@ -1024,6 +1041,31 @@ impl Config {
         format!("{}/{full_path}.git", self.server.external_url)
     }
 
+    /// Where runners reach `listen` over TLS (no trailing slash).
+    pub fn runner_tls_url(&self) -> String {
+        match self.server.runner_tls_url.trim_end_matches('/') {
+            "" => match self.server.external_url.strip_prefix("http://") {
+                // the port has to stay: https's default is another
+                Some(rest) if url::Url::parse(&self.server.external_url).is_ok_and(|u| u.port().is_none()) => format!("https://{rest}:80"),
+                Some(rest) => format!("https://{rest}"),
+                None => self.server.external_url.clone(),
+            },
+            set => set.to_owned(),
+        }
+    }
+
+    /// The URL a new runner is told to use, and whether its token names this
+    /// server's authority: not when a proxy serves `external_url` over https,
+    /// unless `runner_tls_url` is set. At this machine's URL a runner needs no
+    /// TLS, but one in a container beside comes by another name, over TLS.
+    pub fn runner_url(&self) -> (String, bool) {
+        let proxied = self.server.external_url.starts_with("https://");
+        match self.server.runner_tls_url.is_empty() && (proxied || self.is_local()) {
+            true => (self.server.external_url.clone(), !proxied),
+            false => (self.runner_tls_url(), true),
+        }
+    }
+
     /// Whether cookies only travel over https.
     /// An instance only this machine reaches: `external_url` on `localhost` or
     /// a loopback address.
@@ -1057,6 +1099,21 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runners_use_tls_whatever_serves_it() {
+        let url = |external: &str, set: &str| {
+            let mut c = Config::default();
+            c.server.external_url = external.into();
+            c.server.runner_tls_url = set.into();
+            c.runner_url()
+        };
+        assert_eq!(url("https://forge.example", ""), ("https://forge.example".into(), false));
+        assert_eq!(url("http://forge.example:8080", ""), ("https://forge.example:8080".into(), true));
+        assert_eq!(url("http://forge.example", ""), ("https://forge.example:80".into(), true));
+        assert_eq!(url("https://forge.example", "https://10.0.0.5:8080/"), ("https://10.0.0.5:8080".into(), true));
+        assert_eq!(url("http://localhost:8080", ""), ("http://localhost:8080".into(), true));
+    }
 
     #[test]
     fn pages_live_on_their_own_origin() {

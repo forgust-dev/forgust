@@ -27,6 +27,16 @@ enum Command {
     /// Make this machine a runner whose jobs run on it, without Docker (as root, with systemd):
     /// makes the user they run as, registers, and starts the runner as a service.
     Install(Registration),
+    /// Move a registered runner to the server's own TLS; its key stays. The URL and the
+    /// fingerprint are in the server's log at start ("TLS for runners").
+    Trust {
+        /// The server, e.g. https://forge.example.com:8080
+        #[arg(long)]
+        url: String,
+        /// Of its authority (SHA-256, hex).
+        #[arg(long)]
+        fingerprint: String,
+    },
     /// Connect and run jobs until stopped.
     Run,
 }
@@ -52,6 +62,11 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Install(Registration { url, token, name }) => install::install(&cli.config, &url, &token, name).await,
+        Command::Trust { url, fingerprint } => {
+            forgust_runner::tls::trust(&cli.config, &url, &fingerprint).await?;
+            println!("This runner now connects to {url}, whose authority it trusts alone: restart it");
+            Ok(())
+        }
         Command::Register(Registration { url, token, name }) => {
             let cfg = register::register(&cli.config, &url, &token, name).await?;
             println!(

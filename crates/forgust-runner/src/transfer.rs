@@ -67,6 +67,9 @@ pub struct JobRef {
 }
 
 pub struct Transfers {
+    /// To the server.
+    server: reqwest::Client,
+    /// To the object store (presigned URLs).
     http: reqwest::Client,
     base: reqwest::Url,
     cache: Arc<LocalCache>,
@@ -142,6 +145,7 @@ impl Transfers {
         // what a crash left half-written
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        let server = crate::tls::server_client(cfg)?.build()?;
         let http = reqwest::Client::builder()
             // a presigned redirect is followed without the job token
             .redirect(reqwest::redirect::Policy::none())
@@ -154,6 +158,7 @@ impl Transfers {
         // what aged while the runner was down, and the usage to report
         cache.evict(None);
         Ok(Self {
+            server,
             http,
             base,
             cache,
@@ -335,7 +340,7 @@ impl Transfers {
                         Started::Skipped | Started::Local => return Ok(()),
                     },
                 };
-                send_upload(&me.http, &me.base, &job_ref, &ticket, &kept).await
+                send_upload(&me, &job_ref, &ticket, &kept).await
             };
             match sent.await {
                 Ok(()) => tracing::info!(job = %job_ref.id, cache = %key, "shared through the server in {}", secs(at.elapsed())),
@@ -394,7 +399,7 @@ impl Transfers {
             };
             async {
                 if let Started::Ticket(t) = self.start_upload(job, &req).await? {
-                    send_upload(&self.http, &self.base, job, &t, &o.path).await?;
+                    send_upload(self, job, &t, &o.path).await?;
                 }
                 anyhow::Ok(())
             }
@@ -530,7 +535,7 @@ impl Transfers {
 
     /// Ask the server for an upload: where to send it, or why not.
     async fn start_upload(&self, job: &JobRef, req: &UploadRequest) -> Result<Started> {
-        let r = self.http.post(self.url(job, "uploads")?).header(JOB_TOKEN_HEADER, &job.token).json(req).send().await?;
+        let r = self.server.post(self.url(job, "uploads")?).header(JOB_TOKEN_HEADER, &job.token).json(req).send().await?;
         match r.status() {
             reqwest::StatusCode::NO_CONTENT if r.headers().contains_key(CACHE_LOCAL_HEADER) => Ok(Started::Local),
             reqwest::StatusCode::NO_CONTENT => Ok(Started::Skipped),
@@ -545,7 +550,7 @@ impl Transfers {
     /// commit, or why the server refused (its words).
     pub async fn resolve_action(&self, job: &JobRef, reference: &str) -> Result<String> {
         let body = ResolveAction { reference: reference.to_owned() };
-        let r = self.http.post(self.url(job, "actions")?).header(JOB_TOKEN_HEADER, &job.token).json(&body).send().await?;
+        let r = self.server.post(self.url(job, "actions")?).header(JOB_TOKEN_HEADER, &job.token).json(&body).send().await?;
         if !r.status().is_success() {
             let why = r.text().await.unwrap_or_default();
             bail!("{}", why.trim());
@@ -563,7 +568,7 @@ impl Transfers {
     /// GET `rest` of the job into a spooled file, of at most `limit` bytes;
     /// None when the server has nothing there (204).
     async fn fetch(&self, job: &JobRef, rest: String, limit: Option<u64>) -> Result<Option<Fetched>> {
-        let r = self.http.get(self.url(job, &rest)?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
+        let r = self.server.get(self.url(job, &rest)?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
         let sha256 = r.headers().get("X-Cache-Sha256").and_then(|v| v.to_str().ok()).map(str::to_owned);
         let key = r.headers().get(CACHE_KEY_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned);
         let r = match r.status() {
@@ -622,15 +627,18 @@ fn report(step: &Step, m: Moved, log: &Log) {
 }
 
 /// Send `file` for the upload `ticket`, then tell the server it is whole.
-async fn send_upload(http: &reqwest::Client, base: &reqwest::Url, job: &JobRef, ticket: &UploadTicket, file: &Path) -> Result<()> {
+async fn send_upload(t: &Transfers, job: &JobRef, ticket: &UploadTicket, file: &Path) -> Result<()> {
     let size = std::fs::metadata(file)?.len();
     let mut tries = 0;
     loop {
         tries += 1;
         let body = tokio::fs::File::open(file).await?;
         let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::with_capacity(body, CHUNK));
-        let put =
-            if ticket.presigned { http.put(&ticket.url) } else { http.put(base.join(&ticket.url)?).header(JOB_TOKEN_HEADER, &job.token) };
+        let put = if ticket.presigned {
+            t.http.put(&ticket.url)
+        } else {
+            t.server.put(t.base.join(&ticket.url)?).header(JOB_TOKEN_HEADER, &job.token)
+        };
         let sent = put.header(reqwest::header::CONTENT_LENGTH, size).body(body).send().await;
         match sent {
             Ok(r) if r.status().is_success() => break,
@@ -642,7 +650,8 @@ async fn send_upload(http: &reqwest::Client, base: &reqwest::Url, job: &JobRef, 
             _ => tokio::time::sleep(Duration::from_secs(u64::from(tries))).await,
         }
     }
-    let r = http.post(job_url(base, job, &format!("uploads/{}/done", ticket.id))?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
+    let r =
+        t.server.post(job_url(&t.base, job, &format!("uploads/{}/done", ticket.id))?).header(JOB_TOKEN_HEADER, &job.token).send().await?;
     if !r.status().is_success() {
         bail!("the server didn't keep it ({}): {}", r.status(), r.text().await.unwrap_or_default().trim());
     }

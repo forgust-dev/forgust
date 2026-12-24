@@ -54,6 +54,8 @@ pub struct NewRunnerToken {
     /// Shown once: `forgust-runner register --url <url> --token <token>`, or
     /// `install` for one whose jobs run on the machine itself (`host`).
     pub token: String,
+    /// The `<url>` to register it with.
+    pub url: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -177,6 +179,17 @@ async fn runner_dtos(state: &AppState, runners: Vec<(Runner, bool)>) -> ApiResul
         .collect())
 }
 
+/// The token as its person gets it: with the fingerprint of this
+/// server's authority when the runner may use its own TLS.
+fn new_token(state: &AppState, id: i64, token: &str) -> NewRunnerToken {
+    let (url, pinned) = state.cfg.runner_url();
+    let token = match pinned {
+        true => forgust_runner_protocol::auth::pinned_token(token, &state.runner_ca.fingerprint()),
+        false => token.to_owned(),
+    };
+    NewRunnerToken { id, token, url }
+}
+
 async fn create_runner(
     state: &AppState,
     kind: &str,
@@ -207,7 +220,7 @@ async fn create_runner(
         },
     )
     .await?;
-    Ok(NewRunnerToken { id, token })
+    Ok(new_token(state, id, &token))
 }
 
 /// Instance runners, which every project may use (administrators only).
@@ -439,7 +452,7 @@ pub async fn reset_runner_token(
     // the runner is unregistered: its key no longer connects
     let token = forgust_runner::rotate_token(&state, r.id).await?;
     state.forgust_runners.disconnect(r.id);
-    Ok(Json(NewRunnerToken { id: r.id, token }))
+    Ok(Json(new_token(&state, r.id, &token)))
 }
 
 // ================================================================ pipelines

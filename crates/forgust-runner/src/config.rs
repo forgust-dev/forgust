@@ -15,6 +15,10 @@ pub const DEFAULT_PATH: &str = "/etc/forgust-runner/config.toml";
 pub struct Config {
     /// The Forgust instance, e.g. `https://forge.example.com`.
     pub url: String,
+    /// The authority of the server's own TLS, saved at registration
+    /// (next to the config file): trusted alone. Unset, the system's are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<PathBuf>,
     /// Given by the server at registration.
     pub runner_id: i64,
     /// The runner's private key; relative paths are next to the config file.
@@ -221,6 +225,9 @@ impl Config {
             if cfg.key_file.is_relative() {
                 cfg.key_file = dir.join(&cfg.key_file);
             }
+            if let Some(ca) = cfg.ca_file.as_mut().filter(|c| c.is_relative()) {
+                *ca = dir.join(&*ca);
+            }
             match &cfg.cache.dir {
                 Some(d) if d.is_relative() => cfg.cache.dir = Some(dir.join(d)),
                 Some(_) => {}
@@ -252,6 +259,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         let cfg = Config {
             url: "https://forge.example".into(),
+            ca_file: None,
             runner_id: 4,
             key_file: "runner.key".into(),
             name: "ci-1".into(),

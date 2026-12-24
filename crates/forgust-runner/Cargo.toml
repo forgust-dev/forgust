@@ -27,6 +27,7 @@ serde_json.workspace = true
 tracing.workspace = true
 rand.workspace = true
 hex.workspace = true
+base64.workspace = true
 chrono.workspace = true
 bytes.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
@@ -34,9 +35,13 @@ clap = { version = "4", features = ["derive", "env"] }
 figment = { version = "0.10", features = ["toml", "env"] }
 toml = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-# the runner's key; the version russh already brings
+# the runner's key (ML-DSA-65); rustls brings it already
+aws-lc-rs = "1.20"
+# the key of runners registered before; the version russh already brings
 ed25519-dalek = "3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
+# the server's own TLS: its authority alone, X25519MLKEM768 only (both compiled in, nothing of the host's)
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # system roots: self-hosted instances often use an internal CA
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 bollard = "0.22"

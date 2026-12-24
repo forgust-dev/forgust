@@ -993,12 +993,18 @@ impl Agent {
         // the forge's URLs only (its other projects too: submodules): git-lfs
         // sends it on every request, and a presigned store URL refuses a second
         // authorization
-        let auth: Vec<(String, String)> = vec![
+        let ca = self.job_var("CI_SERVER_TLS_CA_FILE").filter(|_| c.url.starts_with("https://"));
+        let ca_key = format!("http.{}.sslCAInfo", c.base.as_deref().unwrap_or(&c.url));
+        let mut auth: Vec<(String, String)> = vec![
             ("GIT_TERMINAL_PROMPT".into(), "0".into()),
-            ("GIT_CONFIG_COUNT".into(), "1".into()),
+            ("GIT_CONFIG_COUNT".into(), if ca.is_some() { "2" } else { "1" }.into()),
             ("GIT_CONFIG_KEY_0".into(), format!("http.{}.extraHeader", c.base.as_deref().unwrap_or(&c.url))),
             ("GIT_CONFIG_VALUE_0".into(), format!("Authorization: Basic {}", basic_auth(&self.job.token))),
         ];
+        // the authority of the server's own TLS, for its URLs only
+        if let Some(ca) = &ca {
+            auth.extend([("GIT_CONFIG_KEY_1".into(), ca_key.clone()), ("GIT_CONFIG_VALUE_1".into(), ca.clone())]);
+        }
         let depth: Vec<String> = c.depth.map(|d| vec![format!("--depth={d}")]).unwrap_or_default();
         let git = |args: &[&str], with_auth: bool| {
             let mut cmd = Command::new("git");
@@ -1028,7 +1034,10 @@ impl Agent {
         let remote: &[&str] = &["remote", "add", "origin", c.url.as_str()];
         // the runner's copy of its mirror is the repository: nothing to fetch
         let seeded = self.take_seed();
-        let setup: &[&[&str]] = if seeded { &[remote] } else { &[init, remote] };
+        let mut setup: Vec<&[&str]> = if seeded { vec![remote] } else { vec![init, remote] };
+        // kept in the repository: the steps' own git commands reach the server too
+        let trust = ca.as_deref().map(|ca| ["config", ca_key.as_str(), ca]);
+        setup.extend(trust.as_ref().map(|t| t.as_slice()));
         for args in setup {
             match self.spawn(git(args, false), left(deadline), section, false) {
                 Ran::Exit(0) => {}
