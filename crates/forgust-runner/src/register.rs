@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use forgust_runner_protocol::auth::normalize_url;
+use forgust_runner_protocol::auth::{normalize_url, split_token};
 use forgust_runner_protocol::message::Platform;
 use forgust_runner_protocol::register::{RegisterError, RegisterRequest, RegisterResponse};
 
@@ -33,7 +33,14 @@ pub async fn register(config_path: &Path, url: &str, token: &str, name: Option<S
 /// and the config there, if any.
 pub async fn register_as(config_path: &Path, url: &str, token: &str, name: Option<String>, setup: Setup) -> Result<Config> {
     let url = normalize_url(url).to_owned();
-    let key = RunnerKey::generate();
+    crate::tls::check_url(&url)?;
+    let (token, fingerprint) = split_token(token);
+    let authority = match &fingerprint {
+        Some(fp) if url.starts_with("https://") => Some(crate::tls::fetch_authority(&url, fp).await?),
+        // none, or on this machine, in clear
+        _ => None,
+    };
+    let key = RunnerKey::generate()?;
     let name = name.unwrap_or_else(host_name);
     let key_file = PathBuf::from("runner.key");
     let key_path = config_path.parent().unwrap_or(Path::new(".")).join(&key_file);
@@ -43,7 +50,7 @@ pub async fn register_as(config_path: &Path, url: &str, token: &str, name: Optio
     // beside the key in use, if any, which is replaced only once registered.
     let pending = key_path.with_extension("key.new");
     key.save(&pending).with_context(|| format!("saving the runner's key to {}", pending.display()))?;
-    let resp = match send(&url, token, &key, &name).await {
+    let resp = match send(&url, &token, &key, &name, authority.as_deref()).await {
         Ok(resp) => resp,
         Err(e) => {
             let _ = std::fs::remove_file(&pending);
@@ -58,8 +65,16 @@ pub async fn register_as(config_path: &Path, url: &str, token: &str, name: Optio
         .with_context(|| registered(&format!("its key is in {}: move it to {}", pending.display(), key_path.display())))?;
 
     // saved relative to the config (the pair can move together), returned as the path in use
+    let ca_file = match &authority {
+        Some(pem) => Some(
+            crate::tls::save_authority(config_path, pem)
+                .with_context(|| registered(&format!("the server's certificate was not saved (key in {})", key_path.display())))?,
+        ),
+        None => None,
+    };
     let mut cfg = Config {
         url,
+        ca_file,
         runner_id,
         key_file,
         name,
@@ -72,11 +87,12 @@ pub async fn register_as(config_path: &Path, url: &str, token: &str, name: Optio
     cfg.save(config_path)
         .with_context(|| registered(&format!("its config was not written (key in {}, `runner_id = {runner_id}`)", key_path.display())))?;
     cfg.key_file = key_path;
+    cfg.ca_file = cfg.ca_file.map(|c| config_path.parent().unwrap_or(Path::new(".")).join(c));
     Ok(cfg)
 }
 
 /// Register `key`'s public half with the server; returns its answer, once it accepted.
-async fn send(url: &str, token: &str, key: &RunnerKey, name: &str) -> Result<reqwest::Response> {
+async fn send(url: &str, token: &str, key: &RunnerKey, name: &str, authority: Option<&str>) -> Result<reqwest::Response> {
     let req = RegisterRequest {
         token: token.to_owned(),
         public_key: key.public_key(),
@@ -85,7 +101,12 @@ async fn send(url: &str, token: &str, key: &RunnerKey, name: &str) -> Result<req
         platform: Platform::current(),
     };
     let endpoint = format!("{url}{}", forgust_runner_protocol::REGISTER_PATH);
-    let resp = reqwest::Client::new().post(&endpoint).json(&req).send().await.with_context(|| format!("contacting {endpoint}"))?;
+    // never followed elsewhere: the token is in the body
+    let mut http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if let Some(pem) = authority {
+        http = http.tls_backend_preconfigured(crate::tls::pinned(pem.as_bytes())?);
+    }
+    let resp = http.build()?.post(&endpoint).json(&req).send().await.with_context(|| format!("contacting {endpoint}"))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let message = resp.json::<RegisterError>().await.map(|e| e.message).unwrap_or_default();

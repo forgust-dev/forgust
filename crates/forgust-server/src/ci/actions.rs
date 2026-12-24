@@ -472,7 +472,10 @@ async fn own_archive(state: &AppState, path: &str, sha: &str, to: &Path) -> Resu
 async fn remote_archive(state: &AppState, u: &url::Url, sha: &str, dir: &Path, to: &Path) -> Result<(), Failed> {
     let repo = dir.join("repo.git");
     let mut init = forgust_storage::outside_git(&state.cfg.storage.git_bin);
-    let init = init.args(["init", "-q", "--bare"]).arg(&repo).stdin(std::process::Stdio::null()).output().await.context("git init")?;
+    // the commit's own format: git 3 makes SHA-256 repositories by default
+    let format = if sha.len() == 64 { "--object-format=sha256" } else { "--object-format=sha1" };
+    let init =
+        init.args(["init", "-q", "--bare", format]).arg(&repo).stdin(std::process::Stdio::null()).output().await.context("git init")?;
     if !init.status.success() {
         return Err(anyhow::anyhow!("git init failed").into());
     }

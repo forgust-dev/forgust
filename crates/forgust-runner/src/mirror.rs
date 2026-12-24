@@ -40,6 +40,8 @@ const EVICT_EVERY: Duration = Duration::from_secs(60);
 pub(crate) struct Mirrors {
     dir: PathBuf,
     git: PathBuf,
+    /// The server's URL and the authority of its certificate, when pinned.
+    ca_file: Option<(String, PathBuf)>,
     max_bytes: u64,
     max_age: Duration,
     /// A mirror's locks, by its folder's name.
@@ -90,6 +92,10 @@ impl Mirrors {
         let mirrors = Arc::new(Self {
             dir,
             git,
+            ca_file: match &cfg.ca_file {
+                Some(f) => Some((format!("{}/", cfg.url.trim_end_matches('/')), std::path::absolute(f)?)),
+                None => None,
+            },
             max_bytes: cfg.git.mirror_max_size_mb.saturating_mul(1024 * 1024),
             max_age: Duration::from_secs(u64::from(cfg.git.mirror_max_age_days) * 86_400),
             locks: Default::default(),
@@ -178,7 +184,7 @@ impl Mirrors {
 
     /// An empty repository in `dir`, bare or not, of the object format of
     /// commit `sha` (the flag only for SHA-256, so an older git still makes
-    /// SHA-1 ones).
+    /// SHA-1 ones: [`Mirrors::git`] says so to git 3).
     async fn init(&self, dir: &Path, sha: &str, bare: bool) -> Result<()> {
         let mut init = vec!["init", "--quiet", "--template="];
         if bare {
@@ -257,6 +263,10 @@ impl Mirrors {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_LFS_SKIP_SMUDGE", "1")
+            // not git 3's defaults (SHA-256, reftable): a seed is read by the
+            // git of the job's image, which can be older
+            .env("GIT_DEFAULT_HASH", "sha1")
+            .env("GIT_DEFAULT_REF_FORMAT", "files")
             .env("LC_ALL", "C")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -264,7 +274,15 @@ impl Mirrors {
             .kill_on_drop(true);
         // a fetch that stalls gives up after a minute: the project's next
         // jobs wait for it, and fetch by themselves after
-        let mut config = vec![("http.lowSpeedLimit".to_owned(), "1".to_owned()), ("http.lowSpeedTime".to_owned(), "60".to_owned())];
+        let mut config = vec![
+            ("http.lowSpeedLimit".to_owned(), "1".to_owned()),
+            ("http.lowSpeedTime".to_owned(), "60".to_owned()),
+            // `dir` can be a mirror, a bare repository: git 3 refuses one it finds by itself
+            ("safe.bareRepository".to_owned(), "all".to_owned()),
+        ];
+        if let Some((base, ca)) = &self.ca_file {
+            config.push((format!("http.{base}.sslCAInfo"), ca.display().to_string()));
+        }
         if let Some(a) = auth {
             config.push((
                 format!("http.{}.extraHeader", a.base),
@@ -430,6 +448,7 @@ mod tests {
             .args(args)
             .current_dir(dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_DEFAULT_HASH", "sha1")
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@t")
             .env("GIT_COMMITTER_NAME", "t")
@@ -463,6 +482,7 @@ mod tests {
         let first = commit(&origin, 1);
         let cfg = config::Config {
             url: "http://127.0.0.1:1".into(),
+            ca_file: None,
             runner_id: 1,
             key_file: "k".into(),
             name: "r".into(),

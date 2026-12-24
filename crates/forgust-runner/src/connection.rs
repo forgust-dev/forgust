@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use forgust_runner_protocol::auth::{NONCE_LEN, challenge_payload, normalize_url};
+use forgust_runner_protocol::auth::{NONCE_LEN, normalize_url};
 use forgust_runner_protocol::job::JobId;
 use forgust_runner_protocol::message::{
     ExecutorInfo, ExecutorKind, Finished, Hello, HostUsage, Platform, RefuseReason, ResumeAction, ResumeJob, Welcome,
@@ -78,7 +78,9 @@ pub async fn run_until(
     shutdown: impl Future<Output = ()>,
 ) -> Result<()> {
     let key = RunnerKey::load(&cfg.key_file)?;
+    crate::tls::check_url(&cfg.url)?;
     let url = ws_url(&cfg.url)?;
+    crate::tls::connector(&cfg)?;
     let (tx, events) = mpsc::unbounded_channel();
     let mut jobs = Jobs { executors, running: HashMap::new(), holding: HashMap::new(), tx, events, draining: false };
     let drain = drain.fuse();
@@ -344,7 +346,8 @@ async fn session(
 ) -> Result<End, SessionError> {
     // no Nagle: a small message (a job's end, what a step just printed)
     // doesn't wait for the acknowledgement of the one before
-    let connect = tokio_tungstenite::connect_async_with_config(url, None, true);
+    let tls = crate::tls::connector(cfg)?;
+    let connect = tokio_tungstenite::connect_async_tls_with_config(url, None, true, tls);
     let (ws, _) = tokio::time::timeout(HANDSHAKE_TIMEOUT, connect)
         .await
         .map_err(|_| SessionError::Protocol(format!("no answer from {url}")))?
@@ -363,8 +366,9 @@ async fn session(
         }
         other => return Err(unexpected(other)),
     };
-    let signature = key.sign(&challenge_payload(&cfg.url, cfg.runner_id, &nonce));
-    tx.send(send(RunnerMsg::Authenticate { signature })).await.context("sending the signature")?;
+    let signature = key.sign(&cfg.url, cfg.runner_id, &nonce)?;
+    let upgrade = key.upgrade(&cfg.url, cfg.runner_id, &nonce);
+    tx.send(send(RunnerMsg::Authenticate { signature, upgrade })).await.context("sending the signature")?;
     let welcome: Welcome = match recv(&mut rx).await? {
         ServerMsg::Welcome(w) => w,
         other => return Err(unexpected(other)),

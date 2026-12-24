@@ -122,6 +122,7 @@ pub async fn build_state(
     let images = cfg.security.image_proxy.then(|| crate::render::ImageProxy::new(secrets.clone(), &cfg.server.external_url));
     let oidc = OidcClients::new(cfg.oidc.clone())?;
     let storage = storage_for(&cfg);
+    let runner_ca = Arc::new(crate::runner_tls::Authority::of(&cfg)?);
     if let Some(signer) = crate::services::commit_signing::Signer::new(&pool, secret_storage.as_ref()).await? {
         storage.sign_commits(Arc::new(signer));
     }
@@ -173,21 +174,31 @@ pub async fn build_state(
         anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute.max(1), Duration::from_secs(60)),
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
         forgust_runners: Default::default(),
+        runner_ca,
         stopping: Default::default(),
         cfg,
     })))
 }
 
-/// git >= 2.45 is required: `--ref-format`, `rev-parse --show-ref-format`,
-/// `merge-tree --write-tree`, `replay` (architecture: Git version).
+/// git >= 2.54.1 is required: `last-modified` with `-z` and `--max-depth`
+/// (2.54), and the fixes of October 2026's CVEs, `merge-tree`'s overflow
+/// (CVE-2026-105437) among them. The image ships its own.
+const MIN_GIT: (u32, u32, u32) = (2, 54, 1);
+
 pub fn check_git_version(git: &std::path::Path) -> anyhow::Result<()> {
     let out = std::process::Command::new(git).arg("--version").output()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let ver = text.split_whitespace().nth(2).unwrap_or("");
-    let mut it = ver.split('.').map(|x| x.parse::<u32>().unwrap_or(0));
-    let (major, minor) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
-    anyhow::ensure!((major, minor) >= (2, 45), "git {ver} is too old: Forgust needs git 2.45 or newer");
+    let (major, minor, patch) = MIN_GIT;
+    anyhow::ensure!(git_version(ver) >= MIN_GIT, "git {ver} is too old: Forgust needs git {major}.{minor}.{patch} or newer");
     Ok(())
+}
+
+/// `2.47.3`, `2.98.0-rc1` or `2.50.1.windows.1` as numbers; 0 for what isn't one.
+fn git_version(ver: &str) -> (u32, u32, u32) {
+    let mut it = ver.split(['.', '-']).map(|x| x.parse::<u32>().unwrap_or(0));
+    let mut next = || it.next().unwrap_or(0);
+    (next(), next(), next())
 }
 
 /// Unix socket paths are limited to ~108 bytes; fall back to a short path in the
@@ -329,7 +340,6 @@ pub struct Running {
 
 /// Start the roles this process runs. Returns once listeners are bound.
 pub async fn start(state: AppState) -> anyhow::Result<Running> {
-    use axum::serve::ListenerExt;
     // its ports first: a server that cannot have them starts nothing, above all no worker that
     // would take jobs
     let listener = tokio::net::TcpListener::bind(&state.cfg.server.listen).await?;
@@ -391,14 +401,15 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
     let addr = listener.local_addr()?;
     tracing::info!(%addr, url = %state.cfg.server.external_url, "HTTP listening");
     let stopping = state.stopping.clone();
-    let app = router(state);
-    // small answers in a row (to a runner, or of a page's requests) don't wait
-    // for the acknowledgement of the one before
-    let listener = listener.tap_io(|conn| {
-        if let Err(e) = conn.set_nodelay(true) {
-            tracing::debug!(error = %e, "TCP_NODELAY not set");
+    let (url, fingerprint) = (state.cfg.runner_tls_url(), state.runner_ca.fingerprint());
+    tracing::info!(%url, %fingerprint, "TLS for runners, on the same port");
+    for u in state.cfg.ci.runner_urls.iter().filter(|u| u.starts_with("http://")) {
+        if !url::Url::parse(u).is_ok_and(|u| crate::oauth::is_loopback(&u)) {
+            tracing::warn!(url = %u, "ci.runner_urls: runners are refused at a plain http URL; this server's port speaks https too");
         }
-    });
+    }
+    let listener = crate::runner_tls::Port::new(listener, state.runner_ca.clone(), &state.cfg)?;
+    let app = crate::runner_tls::app(router(state.clone()), state);
     let http = tokio::spawn(async move {
         let shutdown = async move {
             let ctrl_c = tokio::signal::ctrl_c();
@@ -407,8 +418,9 @@ pub async fn start(state: AppState) -> anyhow::Result<Running> {
             tracing::info!("shutting down");
             stopping.cancel();
         };
-        if let Err(e) =
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(shutdown).await
+        if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<crate::runner_tls::Peer>())
+            .with_graceful_shutdown(shutdown)
+            .await
         {
             tracing::error!(error = %e, "HTTP server stopped");
         }
@@ -439,6 +451,16 @@ mod postgres_tests {
         for major in [16, 20] {
             let e = super::supported_postgres(major).unwrap_err().to_string();
             assert_eq!(e, format!("PostgreSQL {major} is not supported: Forgust runs on PostgreSQL 17 to 19"));
+        }
+    }
+
+    #[test]
+    fn git_versions_are_compared_to_the_patch() {
+        for old in ["2.39.5", "2.47.3", "2.54.0", "1.9", ""] {
+            assert!(super::git_version(old) < super::MIN_GIT, "{old}");
+        }
+        for ok in ["2.54.1", "2.55.0", "2.56.1.windows.2", "2.98.0-rc1", "3.0.0"] {
+            assert!(super::git_version(ok) >= super::MIN_GIT, "{ok}");
         }
     }
 }

@@ -71,6 +71,8 @@ pub struct Inner {
     pub http_signature_keys: tokio::sync::OnceCell<crate::services::message_signatures::Keys>,
     /// Forgust runners connected to this process.
     pub forgust_runners: crate::ci::forgust_runner::Connected,
+    /// Signs the certificates of the runners' TLS.
+    pub runner_ca: std::sync::Arc<crate::runner_tls::Authority>,
     /// Canceled when the server stops: answers without an end (a page's events)
     /// end with it, else it would wait for them.
     pub stopping: tokio_util::sync::CancellationToken,

@@ -119,7 +119,7 @@ async fn a_wrong_key_is_refused_for_good(pool: sqlx::PgPool) {
     let cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
 
     // someone copied the config but not the key
-    RunnerKey::generate().save(&cfg.key_file).unwrap();
+    RunnerKey::generate().unwrap().save(&cfg.key_file).unwrap();
     assert!(cfg.key_file.starts_with(dir.path()));
     let cfg = RunnerConfig::load(&cfg_path).unwrap();
     let err = tokio::time::timeout(Duration::from_secs(10), forgust_runner::connection::run(cfg, std::future::pending()))
@@ -128,6 +128,110 @@ async fn a_wrong_key_is_refused_for_good(pool: sqlx::PgPool) {
         .unwrap_err();
     assert!(err.to_string().contains("unknown runner or wrong key"), "{err}");
     assert!(!srv.state.forgust_runners.is_connected(runner_id));
+}
+
+/// Forgust at a localhost URL: a runner on the machine uses it as it is, one in
+/// a container comes by another name, over TLS, with the same token.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_local_server_has_runners_beside_it_too(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    for (url, pinned) in [(srv.base.clone(), false), (srv.base.replacen("http", "https", 1), true)] {
+        let r = owner.ok_post(&format!("/api/v1/projects/{}/runners", p["id"]), json!({ "description": "r" })).await;
+        assert_eq!(r["url"], srv.base);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let cfg = forgust_runner::register::register(&path, &url, r["token"].as_str().unwrap(), None).await.unwrap();
+        assert_eq!(cfg.ca_file.is_some(), pinned);
+        let runner = tokio::spawn(forgust_runner::connection::run(cfg, std::future::pending()));
+        let id = r["id"].as_i64().unwrap();
+        eventually("the runner", Duration::from_secs(10), || async { srv.state.forgust_runners.is_connected(id).then_some(()) }).await;
+        runner.abort();
+    }
+}
+
+/// A runner registered with an Ed25519 key moves to its ML-DSA one by itself;
+/// the old key is then worth nothing.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_ed25519_runner_gets_its_new_key(pool: sqlx::PgPool) {
+    use forgust_runner_protocol::auth::KeyAlg;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.toml");
+    let cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
+
+    // as one of 0.15 left it, here and on its machine
+    let old = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    let known = async || forgust_db::ci::forgust_runner_key(&srv.state.db, runner_id).await.unwrap().unwrap();
+    let registered = known().await;
+    let set = async |k: &[u8]| {
+        sqlx::query("UPDATE ci_runners SET public_key = $2 WHERE id = $1").bind(runner_id).bind(k).execute(&srv.state.db).await.unwrap();
+    };
+    set(old.verifying_key().as_bytes()).await;
+    let file = |seed: [u8; 32]| std::fs::write(&cfg.key_file, format!("forgust-runner-key ed25519 {}\n", hex::encode(seed))).unwrap();
+    let run = || forgust_runner::connection::run(RunnerConfig::load(&cfg_path).unwrap(), std::future::pending());
+
+    // another Ed25519 key can't bring its own
+    file([8; 32]);
+    let err = tokio::time::timeout(Duration::from_secs(10), run()).await.expect("refused for good").unwrap_err();
+    assert!(err.to_string().contains("wrong key"), "{err}");
+    assert_eq!(known().await, old.verifying_key().as_bytes());
+
+    // twice: the file stays the same, and works before and after
+    file([9; 32]);
+    let new = RunnerKey::load(&cfg.key_file).unwrap().public_key();
+    assert_eq!(new.alg, KeyAlg::MlDsa65);
+    for _ in 0..2 {
+        let runner = tokio::spawn(run());
+        eventually("the runner", Duration::from_secs(10), || async { srv.state.forgust_runners.is_connected(runner_id).then_some(()) })
+            .await;
+        assert_eq!(hex::encode(known().await), new.key);
+        runner.abort();
+        eventually("its end", Duration::from_secs(10), || async { (!srv.state.forgust_runners.is_connected(runner_id)).then_some(()) })
+            .await;
+    }
+    assert_ne!(known().await, registered);
+}
+
+/// A runner of 0.15 (an Ed25519 key, and no other to give) is told to upgrade,
+/// as it registers or connects, and its token isn't spent.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_old_runner_is_told_to_upgrade(pool: sqlx::PgPool) {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let old = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    let public = hex::encode(old.verifying_key().as_bytes());
+    let platform = json!({ "os": "linux", "arch": "amd64" });
+    let body = json!({ "token": token, "public_key": { "alg": "ed25519", "key": public }, "name": "old", "runner_version": "0.15.0", "platform": platform });
+    let r = reqwest::Client::new().post(format!("{}/api/runner/v1/register", srv.base)).json(&body).send().await.unwrap();
+    assert_eq!(r.status(), 400);
+    assert!(r.text().await.unwrap().contains("too old"));
+
+    let dir = tempfile::tempdir().unwrap();
+    forgust_runner::register::register(&dir.path().join("config.toml"), &srv.base, &token, None).await.expect("the token still works");
+    sqlx::query("UPDATE ci_runners SET public_key = $2 WHERE id = $1")
+        .bind(runner_id)
+        .bind(old.verifying_key().as_bytes().as_slice())
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let ws = format!("{}/api/runner/v1/connect", srv.base.replacen("http", "ws", 1));
+    let (mut ws, _) = tokio_tungstenite::connect_async(ws).await.unwrap();
+    let hello = json!({ "type": "hello", "protocol": 1, "runner_id": runner_id, "runner_version": env!("CARGO_PKG_VERSION"), "name": "old", "platform": platform, "executors": [] });
+    for m in [hello, json!({ "type": "authenticate", "signature": "00" })] {
+        ws.send(Message::text(m.to_string())).await.unwrap();
+        let answer: serde_json::Value = serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        if m["type"] == "authenticate" {
+            assert_eq!((answer["type"].as_str(), answer["reason"].as_str()), (Some("refused"), Some("unsupported_version")), "{answer}");
+            assert!(answer["message"].as_str().unwrap().contains("too old"), "{answer}");
+        }
+    }
 }
 
 /// Plays an executor: logs each `run:` step; `exit N` fails with N,
@@ -1512,7 +1616,8 @@ jobs:
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_log_slow_to_store_holds_back_no_other_job(pool: sqlx::PgPool) {
     use common::scripted_runner::{Outcome, instance_runner, job_settled};
-    let srv = TestServer::start(pool).await;
+    // heartbeats too come while the job is held
+    let srv = TestServer::start_with(pool, |c| c.ci.runner_heartbeat_secs = 1).await;
     let owner = srv.user("alice", true).await;
     let mut runner = instance_runner(&srv, &owner, &[], true).await;
     let ci = "on: push\ndefaults: { image: alpine }\njobs:\n  t: { checkout: false, steps: [{ run: echo }] }\n";
@@ -1545,6 +1650,7 @@ async fn a_log_slow_to_store_holds_back_no_other_job(pool: sqlx::PgPool) {
 
     slow.finish(Outcome::Success);
 
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     // meanwhile another is given to the runner, logs and ends
     push("other").await;
     let other = runner.next().await;
@@ -1596,4 +1702,188 @@ async fn a_log_sent_again_is_written_once(pool: sqlx::PgPool) {
     executor.release.notify_one();
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// A server at plain http, without a proxy: nobody reaches its `external_url`
+/// here, so all a runner and its jobs do goes over the TLS of its port.
+async fn tls_server(pool: sqlx::PgPool) -> (TestServer, String) {
+    let srv = TestServer::start_with(pool, |c| {
+        c.server.external_url = "http://forge.invalid:8080".into();
+        c.server.runner_tls_url = "https://localhost:{port}".into();
+    })
+    .await;
+    let url = srv.state.cfg.runner_tls_url();
+    (srv, url)
+}
+
+/// The key exchange a client with `tls` ends up with.
+async fn key_exchange(url: &str, tls: rustls::ClientConfig) -> std::io::Result<rustls::NamedGroup> {
+    let tcp = tokio::net::TcpStream::connect(url.trim_start_matches("https://")).await?;
+    let c = tokio_rustls::TlsConnector::from(std::sync::Arc::new(tls)).connect("localhost".try_into().unwrap(), tcp).await?;
+    Ok(c.get_ref().1.negotiated_key_exchange_group().unwrap().name())
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_runner_knows_the_tls_listener_by_its_token(pool: sqlx::PgPool) {
+    use forgust_runner_protocol::auth::{pinned_token, split_token};
+    let (srv, url) = tls_server(pool).await;
+    let owner = srv.user("alice", false).await;
+    let p = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await;
+    let runners = format!("/api/v1/projects/{}/runners", p["id"]);
+    let r = owner.ok_post(&runners, json!({ "description": "tls" })).await;
+    let (runner_id, token) = (r["id"].as_i64().unwrap(), r["token"].as_str().unwrap());
+    assert_eq!(r["url"], url);
+    let (secret, fingerprint) = split_token(token);
+    assert_eq!(fingerprint.as_deref(), Some(srv.state.runner_ca.fingerprint().as_str()));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let register = |token: String, url: String| {
+        let path = path.clone();
+        async move { forgust_runner::register::register(&path, &url, &token, None).await }
+    };
+    // another authority: refused, and the token never left (it still works below)
+    let e = register(pinned_token(&secret, &"0".repeat(64)), url.clone()).await.unwrap_err().to_string();
+    assert!(e.contains("fingerprint differs"), "{e}");
+    // without the fingerprint, the authority is unknown
+    assert!(register(secret.clone(), url.clone()).await.is_err());
+    // in clear, to another machine
+    let e = register(secret, "http://forge.invalid:8080".into()).await.unwrap_err().to_string();
+    assert!(e.contains("plain http"), "{e}");
+    let cfg = register(token.to_owned(), url.clone()).await.unwrap();
+    assert_eq!(cfg.runner_id, runner_id);
+
+    // post-quantum for a runner; an image's older git still gets in
+    let pem = srv.state.runner_ca.pem().as_bytes();
+    assert_eq!(key_exchange(&url, forgust_runner::tls::pinned(pem).unwrap()).await.unwrap(), rustls::NamedGroup::X25519MLKEM768);
+    let mut classical = rustls::crypto::aws_lc_rs::default_provider();
+    classical.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519];
+    let mut roots = rustls::RootCertStore::empty();
+    use rustls_pki_types::pem::PemObject;
+    roots.add(rustls_pki_types::CertificateDer::from_pem_slice(pem).unwrap()).unwrap();
+    let classical = rustls::ClientConfig::builder_with_provider(classical.into())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    assert_eq!(key_exchange(&url, classical).await.unwrap(), rustls::NamedGroup::X25519);
+
+    // the registry's token service is named where it was asked, not in clear
+    let tls = forgust_runner::tls::pinned(pem).unwrap();
+    let http = reqwest::Client::builder().tls_backend_preconfigured(tls).build().unwrap();
+    let r = http.get(format!("{url}/v2/")).send().await.unwrap();
+    let asked = r.headers()["www-authenticate"].to_str().unwrap();
+    assert!(asked.starts_with(&format!("Bearer realm=\"{url}/jwt/auth\"")), "{asked}");
+}
+
+/// Connections that say nothing hold up nobody, on the port http and TLS share.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn silent_connections_do_not_block_the_port(pool: sqlx::PgPool) {
+    use tokio::io::AsyncWriteExt;
+    let (srv, url) = tls_server(pool).await;
+    let addr = url.trim_start_matches("https://");
+    let mut held = Vec::new();
+    for n in 0..300 {
+        let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+        // most stop in the middle of a handshake
+        if n % 10 != 0 {
+            c.write_all(&[0x16]).await.unwrap();
+        }
+        held.push(c);
+    }
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(forgust_runner::tls::pinned(srv.state.runner_ca.pem().as_bytes()).unwrap())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    for base in [&srv.base, &url] {
+        assert!(http.get(format!("{base}/health")).send().await.unwrap().status().is_success(), "{base}");
+    }
+}
+
+/// A runner registered before, in clear: `trust` moves it, with the key it has.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_registered_runner_moves_to_tls(pool: sqlx::PgPool) {
+    let (srv, url) = tls_server(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let secret = forgust_runner_protocol::auth::split_token(&token).0;
+    forgust_runner::register::register(&path, &srv.base, &secret, None).await.unwrap();
+    assert!(forgust_runner::tls::trust(&path, &url, &"0".repeat(64)).await.is_err());
+    forgust_runner::tls::trust(&path, &url, &srv.state.runner_ca.fingerprint()).await.unwrap();
+    let cfg = RunnerConfig::load(&path).unwrap();
+    assert_eq!((cfg.url.as_str(), cfg.ca_file.as_deref()), (url.as_str(), Some(dir.path().join("server-ca.pem").as_path())));
+    let runner = tokio::spawn(forgust_runner::connection::run(cfg, std::future::pending()));
+    eventually("the runner to connect", Duration::from_secs(10), || async {
+        srv.state.forgust_runners.is_connected(runner_id).then_some(())
+    })
+    .await;
+    runner.abort();
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn jobs_reach_the_tls_listener_too(pool: sqlx::PgPool) {
+    let (srv, url) = tls_server(pool).await;
+    let owner = srv.user("alice", false).await;
+    let project = owner.ok_post("/api/v1/projects", json!({ "name": "app" })).await["id"].as_i64().unwrap();
+    let r = owner.ok_post(&format!("/api/v1/projects/{project}/runners"), json!({ "description": "bench", "tags": ["bench"] })).await;
+    let (runner_id, token) = (r["id"].as_i64().unwrap(), r["token"].as_str().unwrap().to_owned());
+    let dir = tempfile::tempdir().unwrap();
+    let runner = ShellRunner::start_at(&srv, &url, runner_id, &token, dir.path()).await;
+
+    // a function of the server's own registry, named by its plain http host
+    let func = "spec:\n  inputs:\n    who: { type: string }\n---\nexec:\n  command: [echo, \"hello ${{ inputs.who }}\"]\n";
+    push_image(&srv.base, "alice", "alice/app/greet", "1", &[tar_layer(&[("func.yml", func, 0o644)])]).await;
+
+    // the steps' own git too, not only the checkout
+    let workflow = r#"on: push
+jobs:
+  host:
+    runs-on: [bench]
+    checkout: { depth: 1, lfs: true }
+    steps:
+      - run: |
+          echo "lfs=$(cat big.bin)"
+          echo "api=$CI_API_V4_URL"
+          git ls-remote "$CI_REPOSITORY_URL" HEAD > /dev/null && echo steps-git-ok
+          curl -sf --cacert "$CI_SERVER_TLS_CA_FILE" "$CI_SERVER_URL/health" && echo steps-curl-ok
+          echo built > out.txt
+      - uses: forge.invalid:8080/alice/app/greet:1
+        with: { who: tls }
+    artifacts: { paths: [out.txt] }
+"#;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", workflow, "ci").await;
+    // pushed over TLS, its LFS file too: at `external_url`, nothing would take it
+    let ca = dir.path().join("server-ca.pem");
+    must(git(&work, &["config", "http.sslCAInfo", ca.to_str().unwrap()]).await);
+    must(git(&work, &["lfs", "install", "--local"]).await);
+    must(git(&work, &["lfs", "track", "*.bin"]).await);
+    must(git(&work, &["add", ".gitattributes"]).await);
+    commit_file(&work, "big.bin", "not a pointer", "a file in LFS").await;
+    let to = format!("https://alice:{}@{}/alice/app.git", password("alice"), url.trim_start_matches("https://"));
+    must(git(&work, &["remote", "add", "origin", &to]).await);
+    must(git(&work, &["push", "-q", "origin", "main"]).await);
+    wait_jobs(&srv.state).await;
+    let host = eventually("the job to end", Duration::from_secs(60), || async {
+        let id: i64 =
+            sqlx::query_scalar("SELECT id FROM ci_pipelines WHERE project_id = $1").bind(project).fetch_one(&srv.state.db).await.ok()?;
+        let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, id).await.ok()?;
+        builds.into_iter().find(|b| forgust_server::ci::pipeline::is_complete(&b.status))
+    })
+    .await;
+    let trace = owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{}/trace", host.id)).await;
+    let log = plain_log(trace["content"].as_str().unwrap());
+    assert_eq!(host.status, "success", "{log}");
+    for want in
+        [&format!("api={url}/api/v4"), "came from the runner's mirror", "steps-git-ok", "steps-curl-ok", "hello tls", "lfs=not a pointer"]
+    {
+        assert!(log.contains(want), "{want}: {log}");
+    }
+    let artifacts = forgust_db::ci::artifacts_of_build(&srv.state.db, host.id).await.unwrap();
+    assert!(artifacts.iter().any(|a| a.file_type == "archive"), "{artifacts:?}");
+    runner.stop().await;
 }

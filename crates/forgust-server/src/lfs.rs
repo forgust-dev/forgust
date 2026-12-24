@@ -263,6 +263,7 @@ fn json_lfs(v: Value) -> Response {
 
 async fn batch(state: AppState, project: Project, write: bool, req: Request) -> ApiResult<Response> {
     let auth = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let forge = crate::runner_tls::url_for(&state.cfg, &req);
     let bytes = axum::body::to_bytes(req.into_body(), 4 << 20).await.map_err(|_| ApiError::bad("batch request too large"))?;
     let br: BatchRequest = serde_json::from_slice(&bytes).map_err(|e| ApiError::bad(format!("bad batch request: {e}")))?;
     if !br.transfers.is_empty() && !br.transfers.iter().any(|t| t == "basic") {
@@ -274,7 +275,7 @@ async fn batch(state: AppState, project: Project, write: bool, req: Request) -> 
     if br.operation != "upload" && br.operation != "download" {
         return Ok(lfs_error(StatusCode::UNPROCESSABLE_ENTITY, "unknown operation"));
     }
-    let base = format!("{}/info/lfs/objects", state.cfg.http_clone_url(&project.full_path));
+    let base = format!("{forge}/{}.git/info/lfs/objects", project.full_path);
     let mut header_map = serde_json::Map::new();
     if let Some(a) = &auth {
         header_map.insert("Authorization".into(), Value::String(a.clone()));

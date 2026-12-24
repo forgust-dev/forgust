@@ -633,6 +633,12 @@ pub async fn register_forgust_runner(
     Ok(Registration::Registered(row.id))
 }
 
+/// Replace runner `id`'s public key, unless it isn't `old` any more (false).
+pub async fn upgrade_forgust_runner_key(e: impl PgExecutor<'_>, id: i64, old: &[u8], new: &[u8]) -> Result<bool> {
+    let r = sqlx::query!("UPDATE ci_runners SET public_key = $3 WHERE id = $1 AND public_key = $2", id, old, new).execute(e).await?;
+    Ok(r.rows_affected() == 1)
+}
+
 /// The public key of Forgust runner `id`, if it is one.
 pub async fn forgust_runner_key(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Vec<u8>>> {
     sqlx::query_scalar!(
@@ -1797,11 +1803,18 @@ pub async fn requeue(c: &mut PgConnection, build_id: i64) -> Result<bool> {
     Ok(true)
 }
 
-/// The runner is alive: so are the jobs it runs (for the stale-job sweep).
+/// The runner is alive: so are the jobs it runs (for the stale-job sweep). One
+/// being written to is left for the next time: the runner's connection, which
+/// hands out its jobs, would wait for it.
 pub async fn touch_runner_builds(e: impl PgExecutor<'_>, runner_id: i64) -> Result<()> {
-    sqlx::query!("UPDATE ci_builds SET contacted_at = now() WHERE runner_id = $1 AND status IN ('running', 'canceling')", runner_id)
-        .execute(e)
-        .await?;
+    sqlx::query!(
+        "UPDATE ci_builds SET contacted_at = now()
+         WHERE id IN (SELECT id FROM ci_builds WHERE runner_id = $1 AND status IN ('running', 'canceling')
+                      FOR NO KEY UPDATE SKIP LOCKED)",
+        runner_id
+    )
+    .execute(e)
+    .await?;
     Ok(())
 }
 
@@ -1841,8 +1854,17 @@ pub async fn enqueue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Take a job whose row the caller holds off the queue. Never waits: a runner
+/// that is taking it has its place there, and waits for the job's row; it
+/// drops that place itself once it sees the job is no longer pending ([`claim`]).
 pub async fn dequeue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
-    sqlx::query!("DELETE FROM ci_pending_jobs WHERE build_id = $1", build_id).execute(e).await?;
+    sqlx::query!(
+        "DELETE FROM ci_pending_jobs
+         WHERE build_id IN (SELECT build_id FROM ci_pending_jobs WHERE build_id = $1 FOR UPDATE SKIP LOCKED)",
+        build_id
+    )
+    .execute(e)
+    .await?;
     Ok(())
 }
 
@@ -1853,9 +1875,37 @@ pub async fn dequeue(e: impl PgExecutor<'_>, build_id: i64) -> Result<()> {
 /// (`host`); [`runners_in_scope`] restates the scope, keep it in step.
 /// Marks it running, and its pipeline's time goes on if it had stopped. A
 /// blocked user's jobs are canceled when they are blocked; one that slipped
-/// past that is handed to no runner, with its variables and tokens.
+/// past that is handed to no runner, with its variables and tokens. A job
+/// canceled meanwhile ([`dequeue`]) leaves the queue, and the next one is taken:
+/// commit on None too.
 pub async fn claim(c: &mut PgConnection, r: &Runner, image: bool, host: bool) -> Result<Option<Build>> {
-    let id = sqlx::query_scalar!(
+    let id = loop {
+        let Some(id) = next_pending(&mut *c, r, image, host).await? else { return Ok(None) };
+        sqlx::query!("DELETE FROM ci_pending_jobs WHERE build_id = $1", id).execute(&mut *c).await?;
+        let started = sqlx::query!(
+            "UPDATE ci_builds SET status = 'running', runner_id = $2, started_at = now(), contacted_at = now(), updated_at = now()
+             WHERE id = $1 AND status = 'pending'",
+            id,
+            r.id
+        )
+        .execute(&mut *c)
+        .await?;
+        if started.rows_affected() == 1 {
+            break id;
+        }
+    };
+    let build = build_for_update(&mut *c, id).await?;
+    if let Some(b) = &build {
+        sqlx::query!("UPDATE ci_pipelines SET running_since = $2 WHERE id = $1 AND running_since IS NULL", b.pipeline_id, b.started_at)
+            .execute(&mut *c)
+            .await?;
+    }
+    Ok(build)
+}
+
+/// The oldest job of the queue [`claim`] may take, its place there locked.
+async fn next_pending(e: impl PgExecutor<'_>, r: &Runner, image: bool, host: bool) -> Result<Option<i64>> {
+    sqlx::query_scalar!(
         "SELECT q.build_id FROM ci_pending_jobs q
          WHERE CASE $1
                  WHEN 'instance' THEN q.instance_runners_enabled
@@ -1880,25 +1930,8 @@ pub async fn claim(c: &mut PgConnection, r: &Runner, image: bool, host: bool) ->
         host,
         image
     )
-    .fetch_optional(&mut *c)
-    .await?;
-    let Some(id) = id else { return Ok(None) };
-    sqlx::query!("DELETE FROM ci_pending_jobs WHERE build_id = $1", id).execute(&mut *c).await?;
-    sqlx::query!(
-        "UPDATE ci_builds SET status = 'running', runner_id = $2, started_at = now(), contacted_at = now(), updated_at = now()
-         WHERE id = $1",
-        id,
-        r.id
-    )
-    .execute(&mut *c)
-    .await?;
-    let build = build_for_update(&mut *c, id).await?;
-    if let Some(b) = &build {
-        sqlx::query!("UPDATE ci_pipelines SET running_since = $2 WHERE id = $1 AND running_since IS NULL", b.pipeline_id, b.started_at)
-            .execute(&mut *c)
-            .await?;
-    }
-    Ok(build)
+    .fetch_optional(e)
+    .await
 }
 
 /// Whether a Forgust runner other than `runner_id` could take `build_id`,

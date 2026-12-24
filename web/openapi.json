@@ -8117,7 +8117,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "The last commit of each entry of a directory (a `git log -1 -- <path>` per\nentry, fast with the commit-graph's changed-path filters). Cached per\ncommit once complete.",
+        "summary": "The last commit of each entry of a directory. Cached per commit once complete.",
         "operationId": "last_commits",
         "responses": {
           "200": {
@@ -23043,7 +23043,8 @@
         "type": "object",
         "required": [
           "id",
-          "token"
+          "token",
+          "url"
         ],
         "properties": {
           "id": {
@@ -23053,6 +23054,10 @@
           "token": {
             "type": "string",
             "description": "Shown once: `forgust-runner register --url <url> --token <token>`, or\n`install` for one whose jobs run on the machine itself (`host`)."
+          },
+          "url": {
+            "type": "string",
+            "description": "The `<url>` to register it with."
           }
         }
       },

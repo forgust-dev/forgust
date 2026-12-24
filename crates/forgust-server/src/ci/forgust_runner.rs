@@ -13,16 +13,19 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use axum::Router;
+use aws_lc_rs::signature::{ML_DSA_65, ParsedPublicKey, UnparsedPublicKey};
 use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::{Extension, Router};
 use ed25519_dalek::{Signature, VerifyingKey};
 use forgust_db::ci::{Build, Registration, Runner};
-use forgust_runner_protocol::auth::{KeyAlg, NONCE_LEN, challenge_payload};
+use forgust_runner_protocol::auth::{
+    KeyAlg, KeyUpgrade, NONCE_LEN, PublicKey, challenge_payload, normalize_url, split_token, upgrade_payload,
+};
 use forgust_runner_protocol::job::JobId;
 use forgust_runner_protocol::message::{
     FailureReason, Finished, HostUsage, MAX_CACHE_PROJECTS, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome,
@@ -37,12 +40,15 @@ use crate::ci::runner_logs::Logs;
 use crate::ci::{pipeline, workflows};
 use crate::crypto;
 use crate::events::Event;
+use crate::runner_tls::OverTls;
 use crate::state::AppState;
 
 /// This server's version, as runners see it.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Each handshake step must come within this.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Of a public key, in bytes.
+const ML_DSA_65_KEY_LEN: usize = 1952;
 /// Largest message a runner may send (log frames are far smaller).
 const MAX_MESSAGE: usize = 16 << 20;
 
@@ -50,6 +56,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/register", post(register))
         .route("/connect", get(connect))
+        .route("/ca", get(authority))
         .merge(crate::ci::transfers::router())
         .merge(crate::ci::actions::router())
 }
@@ -104,19 +111,16 @@ impl Connected {
 
 async fn register(State(state): State<AppState>, Json(req): Json<RegisterRequest>) -> Response {
     let refuse = |status: StatusCode, message: &str| (status, Json(RegisterError { message: message.into() })).into_response();
-    if req.public_key.alg != KeyAlg::Ed25519 {
-        return refuse(StatusCode::BAD_REQUEST, "unsupported key algorithm");
+    if req.public_key.alg != KeyAlg::MlDsa65 {
+        return refuse(StatusCode::BAD_REQUEST, &too_old(&req.runner_version));
     }
-    let Some(key) = hex::decode(&req.public_key.key).ok().and_then(|k| <[u8; 32]>::try_from(k).ok()) else {
+    let Some(key) = ml_dsa_key(&req.public_key) else {
         return refuse(StatusCode::BAD_REQUEST, "malformed public key");
     };
-    if VerifyingKey::from_bytes(&key).is_err() {
-        return refuse(StatusCode::BAD_REQUEST, "malformed public key");
-    }
     let retired = crypto::token_hash(&crypto::random_token("retired-"));
     let outcome = async {
         let mut tx = state.db.begin().await?;
-        let r = forgust_db::ci::register_forgust_runner(&mut tx, &crypto::token_hash(&req.token), &key, &retired).await?;
+        let r = forgust_db::ci::register_forgust_runner(&mut tx, &crypto::token_hash(&split_token(&req.token).0), &key, &retired).await?;
         tx.commit().await?;
         anyhow::Ok(r)
     }
@@ -143,11 +147,17 @@ async fn register(State(state): State<AppState>, Json(req): Json<RegisterRequest
     }
 }
 
+/// The authority of this server's own TLS certificate: a runner compares it to
+/// its token's fingerprint before it says anything.
+async fn authority(State(state): State<AppState>) -> Response {
+    ([(axum::http::header::CONTENT_TYPE, "application/x-pem-file")], state.runner_ca.pem().to_owned()).into_response()
+}
+
 // ---------------------------------------------------------------- connection
 
-async fn connect(State(state): State<AppState>, ip: ClientIp, ws: WebSocketUpgrade) -> Response {
+async fn connect(State(state): State<AppState>, ip: ClientIp, tls: Option<Extension<OverTls>>, ws: WebSocketUpgrade) -> Response {
     let ip = ip.text().unwrap_or_default();
-    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| session(state, socket, ip))
+    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| session(state, socket, ip, tls.is_some()))
 }
 
 /// A runner's free slots: for jobs with an image (its Docker, micro-VM or
@@ -195,6 +205,8 @@ struct Admitted {
     name: String,
     executors: serde_json::Value,
     resources: Option<serde_json::Value>,
+    /// The URL it reached this server at, as it signed it.
+    url: Option<String>,
 }
 
 /// A runner's answer to `Assign` must come within this.
@@ -229,6 +241,9 @@ struct Offered {
 struct Session {
     state: AppState,
     runner: i64,
+    /// The URL it reached this server's own TLS at; None in clear or through
+    /// a proxy.
+    via: Option<String>,
     /// Free slots, as the runner last said, less the jobs sent since.
     free: Free,
     offered: HashMap<i64, Offered>,
@@ -267,8 +282,8 @@ fn db_count(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-async fn session(state: AppState, mut socket: WebSocket, ip: String) {
-    let admitted = match handshake(&state, &mut socket, &ip).await {
+async fn session(state: AppState, mut socket: WebSocket, ip: String, over_tls: bool) {
+    let admitted = match handshake(&state, &mut socket, &ip, over_tls).await {
         Ok(a) => a,
         Err((reason, message)) => {
             tracing::info!(?reason, %message, %ip, "Forgust runner refused");
@@ -295,6 +310,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
     let mut s = Session {
         state: state.clone(),
         runner,
+        via: admitted.url.filter(|_| over_tls),
         free: admitted.free,
         offered: HashMap::new(),
         revoked: HashSet::new(),
@@ -472,7 +488,7 @@ impl Session {
                     return Ok(());
                 }
             };
-            let job = match workflows::runner_job(&self.state, &runner, &build, &token).await {
+            let job = match workflows::runner_job(&self.state, &runner, &build, &token, self.via.as_deref()).await {
                 Ok(j) => j,
                 Err(e) => {
                     // never at the head of the queue for good
@@ -754,7 +770,7 @@ pub(super) async fn finished(state: &AppState, runner: i64, f: Finished) {
 }
 
 /// Hello, challenge, signature, welcome.
-async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result<Admitted, (RefuseReason, String)> {
+async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str, over_tls: bool) -> Result<Admitted, (RefuseReason, String)> {
     let protocol = |m: &str| (RefuseReason::Protocol, m.to_owned());
     let hello = match recv(socket).await {
         Some(RunnerMsg::Hello(h)) => h,
@@ -781,14 +797,38 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result
 
     let nonce: [u8; NONCE_LEN] = rand::random();
     send(socket, &ServerMsg::Challenge { nonce: hex::encode(nonce) }).await.map_err(|_| protocol("send failed"))?;
-    let signature = match recv(socket).await {
-        Some(RunnerMsg::Authenticate { signature }) => signature,
+    let (signature, upgrade) = match recv(socket).await {
+        Some(RunnerMsg::Authenticate { signature, upgrade }) => (signature, upgrade),
         _ => return Err(protocol("expected the challenge's signature")),
     };
     let urls = std::iter::once(state.cfg.server.external_url.as_str()).chain(state.cfg.ci.runner_urls.iter().map(String::as_str));
-    if !verify(urls, hello.runner_id, &nonce, &key, &signature) {
-        return Err(unauthorized());
+    let tls_url = state.cfg.runner_tls_url();
+    let urls = urls.chain(std::iter::once(tls_url.as_str()));
+    let ed25519 = <[u8; 32]>::try_from(key.as_slice()).ok();
+    let (url, new_key) = match (&ed25519, &upgrade) {
+        (None, _) => (verify(urls, hello.runner_id, &nonce, &key, &signature), None),
+        (Some(old), Some(up)) => match verify_upgrade(urls, hello.runner_id, &nonce, old, up, &signature) {
+            Some((url, new)) => (Some(url), Some(new)),
+            None => (None, None),
+        },
+        (Some(_), None) => return Err((RefuseReason::UnsupportedVersion, too_old(&hello.runner_version))),
+    };
+    let Some(url) = url.map(normalize_url) else { return Err(unauthorized()) };
+    if let Err(why) = check_way(url, &state.cfg.server.external_url, over_tls) {
+        return Err((RefuseReason::Unauthorized, why));
     }
+    if let Some(new) = new_key {
+        match forgust_db::ci::upgrade_forgust_runner_key(&state.db, hello.runner_id, &key, &new).await {
+            Ok(true) => tracing::info!(runner = hello.runner_id, "Forgust runner moved to its ML-DSA-65 key"),
+            // changed meanwhile: it comes back, and is checked against what is there
+            Ok(false) => return Err((RefuseReason::Unavailable, "this runner's key just changed".into())),
+            Err(e) => {
+                tracing::error!(error = %e, runner = hello.runner_id, "replacing a Forgust runner's key");
+                return Err((RefuseReason::Unavailable, "internal error".into()));
+            }
+        }
+    }
+    let url = Some(url.to_owned());
 
     let welcome = Welcome {
         runner_id: hello.runner_id,
@@ -813,20 +853,62 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str) -> Result
     send(socket, &ServerMsg::Welcome(welcome)).await.map_err(|_| protocol("send failed"))?;
     let free = Free::of(&hello.executors, std::iter::empty());
     let executors = serde_json::to_value(&hello.executors).unwrap_or_default();
-    Ok(Admitted { runner: hello.runner_id, free, name: hello.name, executors, resources: resources(hello.host) })
+    Ok(Admitted { runner: hello.runner_id, free, name: hello.name, executors, resources: resources(hello.host), url })
 }
 
-/// Whether the signature answers the challenge for one of the URLs this
-/// server is reached at.
-fn verify<'a>(urls: impl Iterator<Item = &'a str>, runner: i64, nonce: &[u8], key: &[u8], signature: &str) -> bool {
-    let Some(key) = <[u8; 32]>::try_from(key).ok().and_then(|k| VerifyingKey::from_bytes(&k).ok()) else {
-        return false;
-    };
-    let Some(sig) = hex::decode(signature).ok().and_then(|s| <[u8; 64]>::try_from(s).ok()) else {
-        return false;
-    };
-    let sig = Signature::from_bytes(&sig);
-    { urls }.any(|url| key.verify_strict(&challenge_payload(url, runner, nonce), &sig).is_ok())
+/// The URL, of those this server is reached at, whose challenge the signature
+/// (ML-DSA-65) answers.
+fn verify<'a>(urls: impl Iterator<Item = &'a str>, runner: i64, nonce: &[u8], key: &[u8], signature: &str) -> Option<&'a str> {
+    let key = UnparsedPublicKey::new(&ML_DSA_65, key);
+    let sig = hex::decode(signature).ok()?;
+    { urls }.find(|url| key.verify(&challenge_payload(url, runner, nonce), &sig).is_ok())
+}
+
+/// The same for a runner still known by its Ed25519 key: that one signed the
+/// new key, which signed the challenge. The new key comes with the URL.
+fn verify_upgrade<'a>(
+    urls: impl Iterator<Item = &'a str>,
+    runner: i64,
+    nonce: &[u8],
+    old: &[u8; 32],
+    up: &KeyUpgrade,
+    signature: &str,
+) -> Option<(&'a str, Vec<u8>)> {
+    let new = ml_dsa_key(&up.public_key)?;
+    let old = VerifyingKey::from_bytes(old).ok()?;
+    let sig = Signature::from_slice(&hex::decode(&up.signature).ok()?).ok()?;
+    let url = { urls }.find(|url| old.verify_strict(&upgrade_payload(url, runner, nonce, &new), &sig).is_ok())?;
+    verify(std::iter::once(url), runner, nonce, &new, signature)?;
+    Some((url, new))
+}
+
+/// `key`'s bytes, if it is a well-formed ML-DSA-65 key.
+fn ml_dsa_key(key: &PublicKey) -> Option<Vec<u8>> {
+    let raw = hex::decode(&key.key).ok().filter(|k| key.alg == KeyAlg::MlDsa65 && k.len() == ML_DSA_65_KEY_LEN)?;
+    ParsedPublicKey::new(&ML_DSA_65, &raw).ok()?;
+    Some(raw)
+}
+
+fn too_old(version: &str) -> String {
+    format!("runner {version} is too old for Forgust {VERSION} (its key isn't post-quantum): use the runner of the same release")
+}
+
+/// Whether a runner may come by `url`, which it signed: never in clear, but
+/// on this machine. Its word is enough, and all there is behind a proxy, where
+/// every request comes in clear: only an honest runner is protected by this.
+fn check_way(url: &str, external: &str, over_tls: bool) -> Result<(), String> {
+    let in_clear = |u: &str| url::Url::parse(u).is_ok_and(|u| u.scheme() != "https" && !crate::oauth::is_loopback(&u));
+    if in_clear(url) {
+        return Err(format!(
+            "{url} is plain http, which runners may not use: move this one to https with `forgust-runner trust` \
+             (its URL and fingerprint are in the server's log at start)"
+        ));
+    }
+    // through a proxy, jobs are given `external_url`
+    if url.starts_with("https://") && !over_tls && in_clear(external) {
+        return Err(format!("{url} is a proxy's, but server.external_url is plain http, and jobs would use it: set it to the https URL"));
+    }
+    Ok(())
 }
 
 /// How a runner's release stands next to this server's.
@@ -928,7 +1010,11 @@ pub async fn rotate_token(state: &AppState, runner_id: i64) -> anyhow::Result<St
 async fn claim_with_token(state: &AppState, runner: &Runner, free: Free) -> anyhow::Result<Option<(Build, String)>> {
     let (mut tx, mut build, user_id) = loop {
         let mut tx = state.db.begin().await?;
-        let Some(build) = forgust_db::ci::claim(&mut tx, runner, free.image > 0, free.host > 0).await? else { return Ok(None) };
+        let Some(build) = forgust_db::ci::claim(&mut tx, runner, free.image > 0, free.host > 0).await? else {
+            // canceled jobs it found there are off the queue
+            tx.commit().await?;
+            return Ok(None);
+        };
         if let Some(user_id) = build.user_id {
             break (tx, build, user_id);
         }
@@ -1002,16 +1088,52 @@ mod tests {
 
     #[test]
     fn signature_must_match_a_known_url() {
+        use aws_lc_rs::signature::{KeyPair, ML_DSA_65_SIGNING, PqdsaKeyPair};
         use ed25519_dalek::{Signer, SigningKey};
-        let sk = SigningKey::from_bytes(&[5; 32]);
+        let (sk, stranger) = (PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap(), PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap());
         let (nonce, other): ([u8; NONCE_LEN], [u8; NONCE_LEN]) = (rand::random(), rand::random());
-        let sign = |url: &str, runner| hex::encode(sk.sign(&challenge_payload(url, runner, &nonce)).to_bytes());
-        let pk = sk.verifying_key().to_bytes();
+        let sign = |sk: &PqdsaKeyPair, url: &str, runner| {
+            let mut sig = vec![0; ML_DSA_65_SIGNING.signature_len()];
+            sk.sign(&challenge_payload(url, runner, &nonce), &mut sig).unwrap();
+            hex::encode(sig)
+        };
+        let pk = sk.public_key().as_ref();
+        assert_eq!(pk.len(), ML_DSA_65_KEY_LEN);
         let urls = ["https://forge.example", "http://forgust:8080"];
-        assert!(verify(urls.into_iter(), 3, &nonce, &pk, &sign("http://forgust:8080/", 3)));
-        assert!(!verify(urls.into_iter(), 3, &nonce, &pk, &sign("https://evil.example", 3)));
-        assert!(!verify(urls.into_iter(), 4, &nonce, &pk, &sign("https://forge.example", 3)));
-        assert!(!verify(urls.into_iter(), 3, &other, &pk, &sign("https://forge.example", 3)));
-        assert!(!verify(urls.into_iter(), 3, &nonce, &pk, "zz"));
+        let of = |nonce: &[u8], runner, sig: &str| verify(urls.into_iter(), runner, nonce, pk, sig);
+        assert_eq!(of(&nonce, 3, &sign(&sk, "http://forgust:8080/", 3)), Some("http://forgust:8080"));
+        assert!(of(&nonce, 3, &sign(&sk, "https://evil.example", 3)).is_none());
+        assert!(of(&nonce, 4, &sign(&sk, "https://forge.example", 3)).is_none());
+        assert!(of(&other, 3, &sign(&sk, "https://forge.example", 3)).is_none());
+        assert!(of(&nonce, 3, &sign(&stranger, "https://forge.example", 3)).is_none());
+        assert!(of(&nonce, 3, "zz").is_none());
+
+        // an Ed25519 runner's new key: signed by the old one, and held by who sends it
+        let old = SigningKey::from_bytes(&[5; 32]);
+        let up = |by: &SigningKey, url: &str| KeyUpgrade {
+            public_key: PublicKey { alg: KeyAlg::MlDsa65, key: hex::encode(pk) },
+            signature: hex::encode(by.sign(&upgrade_payload(url, 3, &nonce, pk)).to_bytes()),
+        };
+        let url = "https://forge.example";
+        let known = old.verifying_key().to_bytes();
+        let upgraded = |up: &KeyUpgrade, sig: &str| verify_upgrade(urls.into_iter(), 3, &nonce, &known, up, sig);
+        assert_eq!(upgraded(&up(&old, url), &sign(&sk, url, 3)), Some((url, pk.to_vec())));
+        assert!(upgraded(&up(&SigningKey::from_bytes(&[6; 32]), url), &sign(&sk, url, 3)).is_none());
+        assert!(upgraded(&up(&old, url), &sign(&stranger, url, 3)).is_none());
+        assert!(upgraded(&up(&old, url), &sign(&sk, urls[1], 3)).is_none());
+    }
+
+    #[test]
+    fn no_runner_comes_in_clear() {
+        let (https, http) = ("https://forge.example", "http://forge.example:8080");
+        // a proxy's https, Forgust's own TLS, this machine
+        assert!(check_way(https, https, false).is_ok());
+        assert!(check_way("https://forge.example:8080", http, true).is_ok());
+        assert!(check_way("http://127.0.0.1:8080", http, false).is_ok());
+        assert!(check_way("http://localhost:8080", https, false).is_ok());
+        assert!(check_way(http, http, false).unwrap_err().contains("forgust-runner trust"));
+        assert!(check_way("http://forgust:8080", https, false).is_err());
+        assert!(check_way("http://10.0.0.5:8080", https, true).is_err());
+        assert!(check_way(https, http, false).unwrap_err().contains("external_url"));
     }
 }
