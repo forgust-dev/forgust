@@ -74,6 +74,15 @@ pub struct File {
     pub source: Result<String, String>,
 }
 
+impl File {
+    /// Its path and its workflow, or why it does not read; `builtin`: one Forgust writes itself.
+    fn read(self, builtin: bool) -> (String, Result<Workflow, String>) {
+        let parse = if builtin { forgust_workflows::parse_builtin } else { forgust_workflows::parse };
+        let wf = self.source.and_then(|src| parse(&src, &self.path).map_err(|e| e.to_string()));
+        (self.path, wf)
+    }
+}
+
 /// The commit's workflow files, by name; empty when it has none (no
 /// `.forgust/workflows`, or one that isn't a directory: a file, a submodule).
 pub async fn files(state: &AppState, project_id: i64, sha: &str) -> anyhow::Result<Vec<File>> {
@@ -111,6 +120,13 @@ pub async fn defined(state: &AppState, project_id: i64, sha: &str) -> anyhow::Re
         Some(wf.jobs.into_keys().collect())
     };
     Ok(files(state, project_id, sha).await?.into_iter().map(|f| (f.path.clone(), keys(&f))).collect())
+}
+
+/// The commit's workflow files that Run pipeline runs (`on: manual`), and
+/// those that do not read, which it fails on: their paths and what they hold.
+pub async fn manual(state: &AppState, project_id: i64, sha: &str) -> anyhow::Result<Vec<(String, Result<Workflow, String>)>> {
+    let read = files(state, project_id, sha).await?.into_iter().map(|f| f.read(false));
+    Ok(read.filter(|(_, wf)| wf.as_ref().map_or(true, |wf| wf.on.manual.is_some())).collect())
 }
 
 /// What [`create`] needs that [`crate::ci::pipeline::create`] already loaded.
@@ -268,20 +284,16 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
     if let Some((file, _)) = &schedule {
         files.retain(|f| &f.path == file);
     }
+    if let Some(file) = t.workflow {
+        files.retain(|f| f.path == file);
+    }
     let mut event = match event(state, t, s.mr.as_ref(), schedule.map(|(_, cron)| cron)).await? {
         Ok(e) => e,
         Err(why) => return Ok(Created::Skipped(why)),
     };
 
     // read every file; the broken ones become failed pipelines
-    let mut read: Vec<(String, Result<Workflow, String>)> = Vec::with_capacity(files.len());
-    for f in files {
-        let wf = f.source.and_then(|src| {
-            if builtin { forgust_workflows::parse_builtin(&src, &f.path) } else { forgust_workflows::parse(&src, &f.path) }
-                .map_err(|e| e.to_string())
-        });
-        read.push((f.path, wf));
-    }
+    let read: Vec<(String, Result<Workflow, String>)> = files.into_iter().map(|f| f.read(builtin)).collect();
     if read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|w| uses_paths(w, &event))) {
         let changed = crate::ci::pipeline::changed_paths(state, t, s.mr.as_ref()).await?;
         match &mut event {
@@ -892,7 +904,13 @@ pub async fn runner_job(
     env.extend(crate::ci::variables::dotenv_of(db, &downloads).await?.into_iter().map(var));
     // file variables are written out by the step agent
     env.extend(settings_vars.values.into_iter().map(var));
-    env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false, file: false }));
+    // an input's name may hold a `-`, a variable's can't: `${{ inputs.… }}` reads it
+    env.extend(pipeline_vars.into_iter().filter(|(name, _)| !name.contains('-')).map(|(name, value)| EnvVar {
+        name,
+        value,
+        masked: false,
+        file: false,
+    }));
     env.extend(given.secrets.into_iter().map(var));
 
     let cache_files = planned.cache_files.clone();

@@ -1,4 +1,4 @@
-import { test, expect, P, SEED, at, isMobile, csrfHeaders } from "./fixtures";
+import { test, expect, P, SEED, at, isMobile, csrfHeaders, freshProject } from "./fixtures";
 import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 test("pipelines list, graph and a job log with sections", async ({ page }) => {
@@ -120,6 +120,84 @@ test("run a pipeline, in a window over the list", async ({ page }) => {
   await page.goBack();
   await at(page, new RegExp(`^${P}/-/pipelines$`));
   await expect(run).toHaveCount(0);
+});
+
+test("run a workflow with its inputs, each by its type", async ({ page }) => {
+  const deploy = `name: Deploy
+on:
+  manual:
+    inputs:
+      target: { type: choice, options: [staging, production], required: true, description: Where it goes }
+      dry-run: { type: boolean, default: true }
+      replicas: { type: number }
+      note: { description: Said in the log }
+      region: { default: eu }
+      suffix: { type: choice, options: ["", "-rc"], required: true }
+defaults: { image: alpine }
+jobs:
+  go: { steps: [{ run: "deploy \${{ inputs.target }} \${{ inputs.dry-run }} [\${{ inputs.replicas }}]" }] }
+`;
+  const docs = "name: Docs\non: manual\ndefaults: { image: alpine }\njobs:\n  docs: { steps: [{ run: make docs }] }\n";
+  const { project, web, api, remove } = await freshProject(page, "run-inputs", {
+    ".forgust/workflows/deploy.yml": deploy,
+    ".forgust/workflows/docs.yml": docs,
+  });
+  try {
+    // another branch, where one of the targets is not one
+    await api("post", `/projects/${project.id}/repository/commits`, {
+      branch: "preview",
+      start_branch: "main",
+      commit_message: "Other targets",
+      actions: [{ action: "update", file_path: ".forgust/workflows/deploy.yml", content: deploy.replace("production]", "preview]") }],
+    });
+    await page.goto(`${web}/-/pipelines/new`);
+    const run = page.getByRole("dialog", { name: "Run pipeline" });
+    const go = run.getByRole("button", { name: "Run pipeline" });
+    const pick = async (field: string, option: string) => {
+      await run.getByRole("combobox", { name: field }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    };
+    // the first workflow and its inputs; what must be chosen is waited for
+    await expect(run.getByRole("combobox", { name: "Workflow" })).toContainText("Deploy");
+    await expect(run.getByText("Where it goes")).toBeVisible();
+    await expect(run.getByRole("checkbox", { name: "dry-run" })).toBeChecked();
+    await expect(go).toBeDisabled();
+    await pick("target", "production");
+    // an empty option is a choice as another
+    await expect(go).toBeDisabled();
+    await pick("suffix", '""');
+    await expect(go).toBeEnabled();
+    await run.getByRole("checkbox", { name: "dry-run" }).uncheck();
+    await run.getByLabel("replicas (optional)").fill("3");
+    // another one has its own, and what was typed is kept
+    await pick("Workflow", "Docs");
+    await expect(run.getByRole("checkbox")).toHaveCount(0);
+    await expect(go).toBeEnabled();
+    await pick("Workflow", "Deploy");
+    await expect(run.getByRole("combobox", { name: "target" })).toContainText("production");
+    // what the other branch's does not take is to choose again there, and kept here
+    await pick("Branch or tag", "preview");
+    await expect(run.getByRole("combobox", { name: "target" })).toContainText("Choose…");
+    await expect(go).toBeDisabled();
+    await pick("Branch or tag", "main");
+    await expect(run.getByRole("combobox", { name: "target" })).toContainText("production");
+    const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/pipelines"));
+    await go.click();
+    // not the default left as it was, which the server fills in
+    expect((await sent).postDataJSON().variables).toEqual([
+      { key: "target", value: "production" },
+      { key: "dry-run", value: "false" },
+      { key: "replicas", value: "3" },
+      { key: "suffix", value: "" },
+    ]);
+    await at(page, new RegExp(`^${web}/-/pipelines/\\d+$`));
+    const pipelines = await api("get", `/projects/${project.id}/pipelines`);
+    expect(pipelines.map((p: { workflow: string }) => p.workflow), "it alone").toEqual(["Deploy"]);
+    const { jobs } = await api("get", `/projects/${project.id}/pipelines/${pipelines[0].iid}`);
+    expect(jobs.map((j: { name: string; status: string }) => [j.name, j.status])).toEqual([["go", "pending"]]);
+  } finally {
+    await remove();
+  }
 });
 
 test("a runner is added in three steps: its settings, its command, then its machine connects", async ({ page }) => {

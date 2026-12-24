@@ -115,7 +115,11 @@
   "run": {
     "ref": "Branch or tag",
     "branches": "Branches",
-    "variables_hint": "Passed to every job; they override project variables with the same name"
+    "variables_hint": "Passed to every job; they override project variables with the same name",
+    "optional": "{{name}} (optional)",
+    "choose": "Choose…",
+    "none": "None",
+    "no_workflow": "No workflow of this branch or tag runs by hand: one does with “manual” in its “on:”."
   },
   "header": {
     "canceled": "Pipeline canceled",

@@ -115,7 +115,11 @@
   "run": {
     "ref": "Branche ou tag",
     "branches": "Branches",
-    "variables_hint": "Transmises à tous les jobs ; elles remplacent les variables du projet de même nom"
+    "variables_hint": "Transmises à tous les jobs ; elles remplacent les variables du projet de même nom",
+    "optional": "{{name}} (facultatif)",
+    "choose": "Choisir…",
+    "none": "Aucun",
+    "no_workflow": "Aucun workflow de cette branche ou de ce tag ne se lance à la main : il faut « manual » dans son « on: »."
   },
   "header": {
     "canceled": "Pipeline annulé",
