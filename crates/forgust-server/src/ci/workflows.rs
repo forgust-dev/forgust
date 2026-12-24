@@ -361,7 +361,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                     .and_then(|()| forgust_workflows::plan(&wf, &wf_ctx))
                     .map_err(|e| e.to_string());
                 if matches!(&planned, Ok(jobs) if jobs.is_empty()) {
-                    // every job's `if:` was false: nothing to run
+                    // its `if:`, or every job's, was false: nothing to run
                     continue;
                 }
                 let planned =
@@ -387,7 +387,11 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         ids.push(id);
     }
     if ids.is_empty() {
-        return Ok(Created::Skipped(format!("no workflow in {} runs for this {}", forgust_workflows::DIR, event.name())));
+        return Ok(Created::Skipped(format!(
+            "no workflow in {} runs for this {} (see their `on:` and `if:`)",
+            forgust_workflows::DIR,
+            event.name()
+        )));
     }
     Ok(Created::Pipelines(ids))
 }

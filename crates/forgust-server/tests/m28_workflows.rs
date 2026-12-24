@@ -171,6 +171,30 @@ async fn a_workflows_file_that_isnt_a_folder_is_no_ci(pool: sqlx::PgPool) {
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_workflow_whose_if_is_false_makes_no_pipeline(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, _, _) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let wf = |cond: &str| {
+        format!(
+            "on: [push, manual]\nif: {cond}\nconcurrency: one\ndefaults: {{ image: alpine }}\njobs:\n  j: {{ steps: [{{ run: x }}] }}\n"
+        )
+    };
+    let (main, other) = (wf("github.ref_name == 'main'"), wf("github.ref_name != 'main'"));
+    let files = [(".forgust/workflows/main.yml", main.as_str()), (".forgust/workflows/other.yml", other.as_str())];
+    push_files(&srv, &work, "alice", "alice/app", "main", &files, "ci").await;
+    let made = pipelines(&srv, project).await;
+    assert_eq!(made.iter().map(|p| p.1.as_deref()).collect::<Vec<_>>(), [Some("main")], "no failed one either");
+    // run by hand, it says why nothing ran
+    let url = format!("/api/v1/projects/{project}/pipelines");
+    let (status, body) = owner.post(&url, json!({ "ref": "main", "workflow": ".forgust/workflows/other.yml" })).await;
+    assert_eq!((status, body.to_string().contains("`if:`")), (400, true), "{body}");
+    assert_eq!(pipelines(&srv, project).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn each_manual_workflow_takes_its_own_inputs(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
