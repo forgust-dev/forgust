@@ -375,6 +375,13 @@ server; the job page lists each action with its commit. An action an
 action uses is pinned when the job reaches it, and listed too.
 `ci.action_sources` applies to actions as to functions.
 
+An action that isn't from the checkout (`./path`) doesn't read the job's
+token by itself, unlike on GitHub: in it, `github.token` is empty, an
+input's default included, since an action written for github.com would send
+it there. The log says so when an input is left empty. One that calls this
+Forgust is given it: `with: { token: "${{ github.token }}" }`; for
+github.com, give it a token made there.
+
 These actions are the runner's own steps, whatever the source; an input
 the table doesn't name is refused, never ignored:
 

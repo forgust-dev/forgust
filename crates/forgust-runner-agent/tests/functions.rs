@@ -701,6 +701,45 @@ runs:
 }
 
 #[test]
+fn only_an_action_of_the_checkout_reads_the_token_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    // the token is masked in the log: its length tells
+    let source = r#"
+inputs:
+  token: { default: "${{ github.token }}" }
+  elsewhere: { default: "${{ github.server_url == 'https://github.com' && github.token || 'none' }}" }
+runs:
+  using: composite
+  steps:
+    - shell: sh
+      env: { READ: "${{ github.token }}" }
+      run: echo "$GITHUB_ACTION token=${#INPUT_TOKEN} elsewhere=$INPUT_ELSEWHERE read=${#READ}"
+"#;
+    write(&dir.path().join("ws/own/action.yml"), source);
+    let repo = tar(&[("action.yml", source, false)]);
+    let mut setup = Setup::new(vec![
+        action("own", ActionSource::Local { path: "own".into() }, &[]),
+        action("fetched", git("acme/a@v1", None), &[]),
+        action("given", git("acme/a@v1", None), &[("token", "${{ github.token }}")]),
+    ]);
+    setup.env = vec![var("GITHUB_SERVER_URL", "https://forge.example")];
+    setup.fetch = Box::new(|_, _, _| Reply::Now(repo.clone(), SHA.into()));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    let len = "fgjt-test-token".len();
+    for line in [
+        format!("own token={len} elsewhere=none read={len}"),
+        "fetched token=0 elsewhere=none read=0".into(),
+        format!("given token={len} elsewhere=none read=0"),
+    ] {
+        assert!(ran.log.contains(&line), "{line}: {}", ran.log);
+    }
+    // said for the input left empty, not for the one that didn't come to it
+    assert_eq!(ran.log.matches("Input `token` is left empty").count(), 1, "{}", ran.log);
+    assert!(!ran.log.contains("Input `elsewhere`"), "{}", ran.log);
+}
+
+#[test]
 fn an_action_names_a_folder_of_a_repository_by_its_url() {
     let dir = tempfile::tempdir().unwrap();
     let outer =

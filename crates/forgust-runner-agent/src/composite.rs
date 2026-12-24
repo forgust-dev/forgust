@@ -3,15 +3,18 @@
 //! GitHub's contexts: `inputs` (text, also as `INPUT_<NAME>`), `steps` (the
 //! action's own), `env`, `github` (from the job's `GITHUB_*` variables, with
 //! `github.action_path`), `runner` and `job`. `secrets` isn't there, as on
-//! GitHub: a secret an action needs is one of its inputs.
+//! GitHub: a secret an action needs is one of its inputs. So is the job's
+//! token, unlike GitHub, but for an action of the checkout: one written for
+//! github.com would send it there (ADR-0029, amendment 11).
 //!
 //! A step's `uses:` names another action: `./path` in the workspace,
 //! `owner/repo@ref` or a URL (pinned by the server through the runner), an
 //! OCI function, or a Docker image (`docker://`, run beside the job). What steps write to `$GITHUB_ENV` and `$GITHUB_PATH`
 //! counts for the next steps, the action's and the job's.
 
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use forgust_expr::{EvalError, Scope, Val};
 use forgust_func::action::{Action, Step, StepCall};
@@ -34,8 +37,7 @@ enum Used {
 
 /// What one run of an action has while its steps run.
 struct Frame<'a> {
-    /// `github.action_path`.
-    dir: &'a Path,
+    found: &'a Found,
     /// `github.action`: the step that runs it.
     id: &'a str,
     inputs: Vec<(String, String)>,
@@ -43,6 +45,14 @@ struct Frame<'a> {
     steps: HashMap<String, StepState>,
     /// A step of the action failed (and didn't continue on error).
     failed: bool,
+    /// It read `github.token` and got nothing: to say so.
+    withheld: Cell<bool>,
+}
+
+impl<'a> Frame<'a> {
+    fn new(found: &'a Found, id: &'a str, inputs: Vec<(String, String)>) -> Self {
+        Frame { found, id, inputs, steps: HashMap::new(), failed: false, withheld: Cell::new(false) }
+    }
 }
 
 impl Agent {
@@ -63,7 +73,7 @@ impl Agent {
         depth: usize,
     ) -> Result<Called, Ran> {
         let inputs = self.action_inputs(found, id, a, given, &mut env)?;
-        let mut fr = Frame { dir: &found.dir, id, inputs, steps: HashMap::new(), failed: false };
+        let mut fr = Frame::new(found, id, inputs);
 
         let ws = PathBuf::from(&self.job.workspace);
         let mut failure: Option<Ran> = None;
@@ -147,6 +157,7 @@ impl Agent {
             };
             fr.steps.insert(key, state);
         }
+        self.say_withheld(&fr);
         if let Some(ran) = failure {
             return Err(ran);
         }
@@ -170,7 +181,7 @@ impl Agent {
         given: Vec<(String, String)>,
         env: &mut Vec<(String, String)>,
     ) -> Result<Vec<(String, String)>, Ran> {
-        let mut fr = Frame { dir: &found.dir, id, inputs: Vec::with_capacity(a.inputs.len()), steps: HashMap::new(), failed: false };
+        let mut fr = Frame::new(found, id, Vec::with_capacity(a.inputs.len()));
         for (k, _) in &given {
             if !a.inputs.iter().any(|i| i.name.eq_ignore_ascii_case(k)) {
                 let takes = a.inputs.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ");
@@ -186,6 +197,12 @@ impl Agent {
                 (None, None) if i.required => return Err(Ran::Invalid(format!("input `{}` is required", i.name))),
                 (None, None) => String::new(),
             };
+            if fr.withheld.take() {
+                self.line(&format!(
+                    "\x1b[33mInput `{0}` is left empty: its default is this job's token, given only by `with: {{ {0}: \"${{{{ github.token }}}}\" }}`\x1b[0m",
+                    i.name
+                ));
+            }
             fr.inputs.push((i.name.clone(), value));
         }
         for (k, v) in &fr.inputs {
@@ -199,15 +216,24 @@ impl Agent {
     /// `texts` of action `found` (run by step `id`) with its `inputs`, their
     /// expressions evaluated: a Docker action's `args` and `env`.
     pub(crate) fn action_texts<'t>(
-        &self,
+        &mut self,
         found: &Found,
         id: &str,
         inputs: Vec<(String, String)>,
         env: &[(String, String)],
         texts: impl IntoIterator<Item = &'t str>,
     ) -> Result<Vec<String>, String> {
-        let fr = Frame { dir: &found.dir, id, inputs, steps: HashMap::new(), failed: false };
-        texts.into_iter().map(|t| self.action_text(t, &fr, env)).collect()
+        let fr = Frame::new(found, id, inputs);
+        let texts = texts.into_iter().map(|t| self.action_text(t, &fr, env)).collect();
+        self.say_withheld(&fr);
+        texts
+    }
+
+    /// Say that an action's own text read the job's token and got nothing.
+    fn say_withheld(&mut self, fr: &Frame<'_>) {
+        if fr.withheld.get() {
+            self.line("\x1b[33mThis action reads `github.token`: one that isn't from the checkout gets it only as an input\x1b[0m");
+        }
     }
 
     /// [`Agent::action_inputs`] of an action that runs a program (a
@@ -313,8 +339,13 @@ impl ActionScope<'_> {
         let agent = self.run.agent;
         let text = |s: &str| Val::Str(s.to_owned());
         match rest {
+            // a mirror on this forge calls github.com as the original does: only the checkout's are the author's
+            ["token"] if self.fr.found.origin != Origin::Workspace => {
+                self.fr.withheld.set(true);
+                Val::Null
+            }
             ["token"] => text(&agent.job.token),
-            ["action_path"] => text(&self.fr.dir.display().to_string()),
+            ["action_path"] => text(&self.fr.found.dir.display().to_string()),
             ["action"] => text(self.fr.id),
             ["workspace"] => text(&agent.job.workspace),
             ["event", more @ ..] => {
