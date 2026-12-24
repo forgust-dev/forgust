@@ -853,23 +853,28 @@ fn check_variable_name(key: &str) -> ApiResult<()> {
 /// workflows it runs (`workflow`, else all those run by hand) too, and only an
 /// input's may hold a dash: any other would reach no job.
 async fn check_run_variables(state: &AppState, proj: &Project, sha: &str, workflow: Option<&str>, variables: &[KeyValue]) -> ApiResult<()> {
-    let (dashed, plain): (Vec<&KeyValue>, _) = variables.iter().partition(|v| v.key.contains('-'));
-    for v in plain {
-        check_variable_name(&v.key)?;
-    }
-    if dashed.is_empty() {
-        return Ok(());
+    if !variables.iter().any(|v| v.key.contains('-')) {
+        return check_variable_names(&[], variables);
     }
     let mut run = crate::ci::workflows::manual(state, proj.id, sha).await?;
     run.retain(|(file, _)| workflow.is_none_or(|w| w == file));
+    check_variable_names(&run, variables)
+}
+
+/// [`check_run_variables`] of the workflows `run`, as read.
+fn check_variable_names(run: &[(String, Result<forgust_workflows::Workflow, String>)], variables: &[KeyValue]) -> ApiResult<()> {
     let declared =
         |key: &str| run.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|wf| wf.on.manual.as_ref().is_some_and(|m| m.inputs.contains_key(key))));
-    match dashed.iter().find(|v| !declared(&v.key)) {
-        Some(v) => {
-            Err(ApiError::bad(format!("`{}` is no input of the workflow: a variable's name has letters, digits and underscores", v.key)))
+    for KeyValue { key, .. } in variables {
+        if !key.contains('-') {
+            check_variable_name(key)?;
+        } else if !declared(key) {
+            return Err(ApiError::bad(format!(
+                "`{key}` is no input of the workflow: a variable's name has letters, digits and underscores"
+            )));
         }
-        None => Ok(()),
     }
+    Ok(())
 }
 
 async fn runnable_pipeline(state: &AppState, p: &Principal, id: &str, iid: i64) -> ApiResult<(Project, Pipeline)> {
@@ -1689,8 +1694,12 @@ pub struct ScheduleBody {
     pub cron_timezone: String,
     #[serde(default = "yes")]
     pub active: bool,
+    /// The inputs of the workflow it runs, and variables for its jobs.
     #[serde(default)]
     pub variables: Vec<KeyValue>,
+    /// The workflow file to run, one that runs by hand; every such one when missing.
+    #[serde(default)]
+    pub workflow: Option<String>,
 }
 
 fn utc() -> String {
@@ -1732,9 +1741,23 @@ async fn schedule_input<'a>(
 ) -> ApiResult<cidb::ScheduleInput<'a>> {
     crate::ci::schedule::validate(b.cron.trim(), b.cron_timezone.trim()).map_err(ApiError::BadRequest)?;
     let (sha, _) = runnable_ref(state, p, proj, &b.git_ref).await?;
-    // one whose workflow lost an input can still be paused
+    // one whose workflow is gone, or lost an input, can still be paused
     if b.active {
-        check_run_variables(state, proj, &sha, None, &b.variables).await?;
+        if let Some(w) = &b.workflow {
+            let mut run = crate::ci::workflows::manual(state, proj.id, &sha).await?;
+            run.retain(|(file, _)| file == w);
+            let Some((_, wf)) = run.first() else {
+                return Err(ApiError::bad(format!("no workflow `{w}` runs by hand on {}", b.git_ref)));
+            };
+            let wf = wf.as_ref().map_err(|e| ApiError::BadRequest(e.clone()))?;
+            check_variable_names(&run, &b.variables)?;
+            // what its runs would all fail on
+            let input = |v: &&KeyValue| wf.on.manual.as_ref().is_some_and(|m| m.inputs.contains_key(&v.key));
+            let given = b.variables.iter().filter(input).map(|v| (v.key.clone(), v.value.clone())).collect();
+            forgust_workflows::plan::resolve_inputs(wf, &given, true).map_err(ApiError::BadRequest)?;
+        } else {
+            check_run_variables(state, proj, &sha, None, &b.variables).await?;
+        }
     }
     *enc = if b.variables.is_empty() {
         None
@@ -1749,6 +1772,7 @@ async fn schedule_input<'a>(
         cron_timezone: b.cron_timezone.trim(),
         active: b.active,
         variables_enc: enc.as_deref(),
+        workflow: b.workflow.as_deref(),
         next_run_at: if b.active { crate::ci::schedule::next_run(b.cron.trim(), b.cron_timezone.trim(), Utc::now()) } else { None },
     })
 }

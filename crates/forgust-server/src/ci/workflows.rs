@@ -293,7 +293,14 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
     };
 
     // read every file; the broken ones become failed pipelines
-    let read: Vec<(String, Result<Workflow, String>)> = files.into_iter().map(|f| f.read(builtin)).collect();
+    let mut read: Vec<(String, Result<Workflow, String>)> = files.into_iter().map(|f| f.read(builtin)).collect();
+    // the one a schedule runs, gone since: said at each tick, as a file that doesn't read
+    if t.source == "schedule"
+        && let Some(file) = t.workflow
+        && !read.iter().any(|(_, wf)| wf.as_ref().map_or(true, |wf| wf.triggered_by(&event)))
+    {
+        read = vec![(file.to_owned(), Err(format!("{file}: the schedule's workflow is gone, or no longer runs by hand")))];
+    }
     if read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|w| uses_paths(w, &event))) {
         let changed = crate::ci::pipeline::changed_paths(state, t, s.mr.as_ref()).await?;
         match &mut event {
@@ -345,9 +352,10 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                 if !builtin && !wf.triggered_by(&event) {
                     continue;
                 }
-                // a schedule made in the UI runs only the manual workflows it gives every
-                // required input: the others would fail at each tick
+                // a schedule that runs every manual workflow leaves out those it doesn't give
+                // every required input: they would fail at each tick
                 if t.source == "schedule"
+                    && t.workflow.is_none()
                     && event == Event::Manual
                     && wf.on.manual.as_ref().is_some_and(|m| {
                         m.inputs.iter().any(|(k, i)| i.required && i.default.is_none() && !t.variables.iter().any(|(n, _)| n == k))

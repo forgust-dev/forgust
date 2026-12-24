@@ -119,7 +119,10 @@
     "optional": "{{name}} (optional)",
     "choose": "Choose…",
     "none": "None",
-    "no_workflow": "No workflow of this branch or tag runs by hand: one does with “manual” in its “on:”."
+    "no_workflow": "No workflow of this branch or tag runs by hand: one does with “manual” in its “on:”.",
+    "all": "All that run by hand",
+    "gone": "{{file}} does not run by hand on this branch: choose another workflow.",
+    "refused": "It was saved with “{{value}}”, which the workflow no longer accepts: choose again."
   },
   "header": {
     "canceled": "Pipeline canceled",
@@ -551,7 +554,8 @@
     "name_example": "Nightly build",
     "branch": "Branch",
     "variables_hint": "Optional: passed to the pipelines it starts",
-    "empty": "No schedules yet. A schedule runs a pipeline on its own, for example every night to check what changed in your dependencies."
+    "empty": "No schedules yet. A schedule runs a pipeline on its own, for example every night to check what changed in your dependencies.",
+    "runs": "runs <a/>"
   },
   "job": {
     "page_title": "{{name}} · Job #{{id}}",

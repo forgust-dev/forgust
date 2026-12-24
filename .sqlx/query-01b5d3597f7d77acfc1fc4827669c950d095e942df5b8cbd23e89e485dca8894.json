@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,\n                  NULL::text AS \"owner_username?\", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,\n                  s.workflow_file\n           FROM ci_pipeline_schedules s\n           WHERE s.active AND s.next_run_at <= now()\n             -- an archived project's schedules wait (they stay on)\n             AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = s.project_id AND p.archived_at IS NOT NULL)\n           ORDER BY s.next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED",
+  "query": "SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,\n                  u.username AS \"owner_username?\", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,\n                  s.workflow_file, s.workflow\n           FROM ci_pipeline_schedules s LEFT JOIN users u ON u.id = s.owner_id\n           WHERE s.project_id = $1 AND s.id = $2",
   "describe": {
     "columns": [
       {
@@ -95,7 +95,12 @@
         "ordinal": 8,
         "name": "owner_username?",
         "type_info": "Text",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
       },
       {
         "ordinal": 9,
@@ -151,10 +156,22 @@
             "name": "workflow_file"
           }
         }
+      },
+      {
+        "ordinal": 14,
+        "name": "workflow",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipeline_schedules",
+            "name": "workflow"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "Int8"
       ]
     },
@@ -167,13 +184,14 @@
       false,
       false,
       true,
-      null,
+      true,
       true,
       true,
       true,
       false,
+      true,
       true
     ]
   },
-  "hash": "49809f69c42b9a8bf06e422a322da2d3a5898ba89058891323eca7be6ba07bf4"
+  "hash": "01b5d3597f7d77acfc1fc4827669c950d095e942df5b8cbd23e89e485dca8894"
 }

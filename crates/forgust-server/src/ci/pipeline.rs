@@ -168,7 +168,8 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
         Some(c) => vec![crate::ci::workflows::File { path: t.source.to_owned(), source: Ok(c.clone()) }],
         None => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
     };
-    if workflow_files.is_empty() {
+    // a schedule's own that is gone fails, it is not left out (`workflows::create`)
+    if workflow_files.is_empty() && !(t.source == "schedule" && t.workflow.is_some()) {
         return Ok(Created::NoConfig);
     }
     // independent: at once

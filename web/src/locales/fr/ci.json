@@ -119,7 +119,10 @@
     "optional": "{{name}} (facultatif)",
     "choose": "Choisir…",
     "none": "Aucun",
-    "no_workflow": "Aucun workflow de cette branche ou de ce tag ne se lance à la main : il faut « manual » dans son « on: »."
+    "no_workflow": "Aucun workflow de cette branche ou de ce tag ne se lance à la main : il faut « manual » dans son « on: ».",
+    "all": "Tous ceux qui se lancent à la main",
+    "gone": "{{file}} ne se lance pas à la main sur cette branche : choisissez un autre workflow.",
+    "refused": "Enregistré avec « {{value}} », que le workflow n’accepte plus : choisissez à nouveau."
   },
   "header": {
     "canceled": "Pipeline annulé",
@@ -551,7 +554,8 @@
     "name_example": "Build nocturne",
     "branch": "Branche",
     "variables_hint": "Facultatif : transmises aux pipelines qu’elle lance",
-    "empty": "Aucune planification pour l’instant. Une planification lance un pipeline toute seule, par exemple chaque nuit pour vérifier ce qui a changé dans vos dépendances."
+    "empty": "Aucune planification pour l’instant. Une planification lance un pipeline toute seule, par exemple chaque nuit pour vérifier ce qui a changé dans vos dépendances.",
+    "runs": "lance <a/>"
   },
   "job": {
     "page_title": "{{name}} · Job #{{id}}",

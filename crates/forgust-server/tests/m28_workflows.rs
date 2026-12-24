@@ -287,6 +287,42 @@ async fn a_manual_workflow_says_its_inputs_and_runs_alone(pool: sqlx::PgPool) {
     let schedules = format!("/api/v1/projects/{project}/pipeline_schedules");
     assert_eq!(owner.post(&schedules, schedule("dry-runs")).await.0, 400);
     owner.ok_post(&schedules, schedule("dry-run")).await;
+    // one workflow, or all that run by hand
+    let mut one = schedule("target");
+    one["variables"][0]["value"] = json!("production");
+    one["workflow"] = json!(".forgust/workflows/a.yml");
+    let s = owner.ok_post(&schedules, one.clone()).await;
+    assert_eq!((&s["workflow"], &s["workflow_file"]), (&one["workflow"], &json!(null)), "{s}");
+    let before = pipelines(&srv, project).await.len();
+    owner.ok_post(&format!("{schedules}/{}/play", s["id"]), json!({})).await;
+    assert_eq!(pipelines(&srv, project).await.len(), before + 1, "it alone");
+    let job = runner.next_where(&srv, |j| j.job.name == "go").await;
+    assert_eq!(job.job.steps[1].name, "Run deploy production true", "its input, and the other's default");
+    // one that does not run by hand is refused, but for a paused schedule: it may be gone since
+    let mut gone = one.clone();
+    gone["workflow"] = json!(".forgust/workflows/c.yml");
+    assert_eq!(owner.post(&schedules, gone.clone()).await.0, 400);
+    gone["active"] = json!(false);
+    let url = format!("{schedules}/{}", s["id"]);
+    assert_eq!(owner.ok_put(&url, gone).await["workflow"], ".forgust/workflows/c.yml");
+    // played, it fails and says why
+    owner.ok_post(&format!("{url}/play"), json!({})).await;
+    let (_, _, status, why) = pipelines(&srv, project).await.into_iter().max_by_key(|p| p.0).unwrap();
+    let why = why.unwrap_or_default();
+    assert_eq!((status.as_str(), why.contains("no longer runs by hand")), ("failed", true), "{why}");
+    // nor without what its workflow requires, or with what it refuses
+    let mut without = one.clone();
+    without["variables"] = json!([]);
+    assert!(owner.post(&schedules, without).await.1.to_string().contains("`target` is required"));
+    let mut wrong = one.clone();
+    wrong["variables"][0]["value"] = json!("moon");
+    assert_eq!(owner.post(&schedules, wrong).await.0, 400);
+    // without one: all of them, as before
+    one.as_object_mut().unwrap().remove("workflow");
+    assert_eq!(owner.ok_put(&url, one).await["workflow"], json!(null));
+    let before = pipelines(&srv, project).await.len();
+    owner.ok_post(&format!("{url}/play"), json!({})).await;
+    assert_eq!(pipelines(&srv, project).await.len(), before + 3, "the broken file's too");
     // paused, it is not checked: its workflow may have lost the input since
     let mut paused = schedule("dry-runs");
     paused["active"] = json!(false);

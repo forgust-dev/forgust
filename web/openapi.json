@@ -26685,6 +26685,13 @@
           "ref": {
             "type": "string"
           },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file one made here runs; None: every one that runs by hand."
+          },
           "workflow_file": {
             "type": [
               "string",
@@ -26720,7 +26727,15 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/KeyValue"
-            }
+            },
+            "description": "The inputs of the workflow it runs, and variables for its jobs."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file to run, one that runs by hand; every such one when missing."
           }
         }
       },
