@@ -99,7 +99,7 @@ and jobs without `needs:` start at once.
 | `push` | a push to a branch, or of a tag when it has tag filters | `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` |
 | `tag` | a pushed tag (any, without filters); the pipelines of a protected tag get the protected variables, as a protected branch's | `tags`, `tags-ignore` |
 | `merge_request` | a merge request opened, updated or reopened | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
-| `manual` | Run pipeline, in the web, and the schedules made in Pipelines > Schedules (their variables are the inputs) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
+| `manual` | Run pipeline, in the web, whose form asks for the inputs of the workflow it runs, and the schedules made in Pipelines > Schedules (their variables are the inputs) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
 | `api` | reserved for pipelines created through the API: nothing creates them yet | none |
 | `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
@@ -471,3 +471,9 @@ workflow's and the job's `env`, then the project's CI variables, then the
 pipeline's; a step's `env` comes last and wins. Masked variables read `[MASKED]` in the log. A file
 variable is written to a file only the steps' user can read, and the
 variable holds that file's path.
+
+`GITHUB_TOKEN` is not set as a variable, as on GitHub: a step that needs it
+says so, with `env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }`. It is
+this Forgust's job token, not one of github.com: tools such as `gh` send it
+to github.com, which must not have it and refuses it. For github.com, save a
+token made there as a masked CI variable (`GH_PAT`) and pass that one.

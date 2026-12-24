@@ -7,7 +7,7 @@ import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Tim
 import { api, qs, refLink, type S } from "../../../api/client";
 import { ago, moment } from "../../../words";
 import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting, useDebounced, useListed, Tabs } from "../../../components/ui";
-import { Select } from "../../../components/controls";
+import { AS_TYPED, Select } from "../../../components/controls";
 import { FormActions, FormDialog } from "../../../components/FormDialog";
 import { useCiLive } from "../../../shell/live";
 import { useMedia } from "../../../shell/media";
@@ -255,7 +255,63 @@ export function VariableRows({ rows, setRows }: { rows: { key: string; value: st
   );
 }
 
-/** Run a pipeline: the branch or the tag it is for (`?ref=` chooses it), and its variables if any. */
+type ManualInput = S["ManualInput"];
+
+/** Whether a value is one the input takes: what was typed for another branch's version may not be. */
+const fits = (i: ManualInput, v: string) =>
+  i.kind === "boolean" ? v === "true" || v === "false" : i.kind === "choice" ? i.options.includes(v) : i.kind === "number" ? Number.isFinite(Number(v)) : true;
+
+/** An input's value in the form: what was typed, else its default; undefined, a choice not made. */
+function valueOf(i: ManualInput, typed?: string): string | undefined {
+  if (typed !== undefined && fits(i, typed)) return typed;
+  return i.default ?? { boolean: "false", choice: undefined, number: "", string: "" }[i.kind];
+}
+
+/** The inputs to send: not one left at its default, which the server fills in (sent, it would be
+ *  a variable too, over the project's of that name), nor one left empty that may be. */
+const sentInputs = (inputs: ManualInput[], valueIn: (i: ManualInput) => string | undefined) =>
+  inputs.flatMap((i) => {
+    const value = valueIn(i);
+    const always = i.required && i.default == null;
+    return value === undefined || (!always && value === valueOf(i)) ? [] : [{ key: i.name, value }];
+  });
+
+/** A workflow's input: a box to check, a list to choose from, or a field; its description under it. */
+function InputField({ input: i, value, onChange }: { input: ManualInput; value: string | undefined; onChange: (v: string | undefined) => void }) {
+  const { t } = useTranslation("ci");
+  if (i.kind === "boolean") {
+    return (
+      <div className="field">
+        <label className="check">
+          <input type="checkbox" checked={value === "true"} onChange={(e) => onChange(String(e.target.checked))} /> {i.name}
+        </label>
+        {i.description && <span className="hint">{i.description}</span>}
+      </div>
+    );
+  }
+  // a number emptied of its default would be its default again
+  const needed = i.required || (i.kind === "number" && i.default != null);
+  return (
+    <Field label={needed ? i.name : t("run.optional", { name: i.name })} hint={i.description}>
+      {i.kind === "choice" ? (
+        // by its place in the list: "" is an option like another, none chosen is not one
+        <Select
+          value={value === undefined ? "" : String(i.options.indexOf(value))}
+          onChange={(at) => onChange(at === "" ? undefined : i.options[Number(at)])}
+          options={[
+            ...(i.default != null ? [] : [{ value: "", label: t(i.required ? "run.choose" : "run.none") }]),
+            ...i.options.map((o, at) => ({ value: String(at), label: o || '""' })),
+          ]}
+        />
+      ) : (
+        <input {...AS_TYPED} type={i.kind === "number" ? "number" : "text"} step="any" required={needed} value={value} onChange={(e) => onChange(e.target.value)} />
+      )}
+    </Field>
+  );
+}
+
+/** Run a pipeline: the branch or the tag it is for (`?ref=` chooses it), the workflow when several
+ *  can be run by hand, its inputs, and variables if any. */
 function RunForm({ ctx, onCancel }: { ctx: Ctx; onCancel: () => void }) {
   const { t } = useTranslation("ci");
   const nav = useNavigate();
@@ -263,15 +319,35 @@ function RunForm({ ctx, onCancel }: { ctx: Ctx; onCancel: () => void }) {
   const branches = useBranches(ctx);
   const tags = useTags(ctx);
   const [gitRef, setRef] = useState(params.get("ref") ?? ctx.p.default_branch ?? "main");
+  const workflows = useQuery({
+    queryKey: ["manual-workflows", ctx.p.id, gitRef],
+    queryFn: () => api.get<S["ManualWorkflow"][]>(`/projects/${ctx.p.id}/manual_workflows${qs({ ref: gitRef })}`),
+    // read again each time the form opens: a push may have changed them
+    staleTime: 0,
+  });
+  const [file, setFile] = useState("");
+  // by workflow and input: choosing another one or another branch, then back, loses nothing
+  const [typed, setTyped] = useState<Record<string, string | undefined>>({});
   const [rows, setRows] = useState<{ key: string; value: string }[]>([]);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const list = workflows.data ?? [];
+  const workflow = list.find((w) => w.file === file) ?? list.find((w) => !w.error) ?? list[0];
+  const keyOf = (i: ManualInput) => `${workflow?.file} ${i.name}`;
+  const valueIn = (i: ManualInput) => valueOf(i, typed[keyOf(i)]);
+  // a list, unlike a field, does not say by itself that it must be filled
+  const unchosen = workflow?.inputs.some((i) => i.required && valueIn(i) === undefined);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!workflow) return;
     setBusy(true);
     setError(null);
     try {
-      const p = await api.post<S["PipelineDetail"]>(`/projects/${ctx.p.id}/pipelines`, { ref: gitRef, variables: rows.filter((r) => r.key) });
+      const p = await api.post<S["PipelineDetail"]>(`/projects/${ctx.p.id}/pipelines`, {
+        ref: gitRef,
+        workflow: workflow.file,
+        variables: [...rows.filter((r) => r.key), ...sentInputs(workflow.inputs, valueIn)],
+      });
       // in place of the window's address: Back, from the pipeline, is the list
       nav(`${ctx.web}/-/pipelines/${p.iid}`, { replace: true });
     } catch (err) {
@@ -281,7 +357,7 @@ function RunForm({ ctx, onCancel }: { ctx: Ctx; onCancel: () => void }) {
   };
   return (
     <form className="stack" onSubmit={submit}>
-      <ErrorBox error={error} />
+      <ErrorBox error={error ?? workflows.error} />
       <Field label={t("run.ref")}>
         <Select
           value={gitRef}
@@ -292,10 +368,20 @@ function RunForm({ ctx, onCancel }: { ctx: Ctx; onCancel: () => void }) {
           ]}
         />
       </Field>
+      {workflows.data && !workflow && <div className="alert warn">{t("run.no_workflow")}</div>}
+      {workflow && list.length > 1 && (
+        <Field label={t("header.workflow")}>
+          <Select value={workflow.file} onChange={setFile} options={list.map((w) => ({ value: w.file, label: w.name }))} />
+        </Field>
+      )}
+      <ErrorBox error={workflow?.error} />
+      {workflow?.inputs.map((i) => (
+        <InputField key={keyOf(i)} input={i} value={valueIn(i)} onChange={(v) => setTyped({ ...typed, [keyOf(i)]: v })} />
+      ))}
       <FieldGroup label={t("variables.title")} hint={t("run.variables_hint")}>
         <VariableRows rows={rows} setRows={setRows} />
       </FieldGroup>
-      <FormActions label={t("run_pipeline")} busy={busy} onCancel={onCancel} />
+      <FormActions label={t("run_pipeline")} busy={busy} disabled={!workflow || !!workflow.error || unchosen} onCancel={onCancel} />
     </form>
   );
 }

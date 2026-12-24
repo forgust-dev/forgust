@@ -42,6 +42,9 @@ pub struct Trigger<'a> {
     pub user_id: Option<i64>,
     pub merge_request_id: Option<i64>,
     pub schedule_id: Option<i64>,
+    /// The path of the one workflow file to run, instead of every one its
+    /// event triggers.
+    pub workflow: Option<&'a str>,
     /// Extra variables (web form, API, schedule), stored encrypted.
     pub variables: Vec<(String, String)>,
     /// A workflow Forgust writes itself (built-in Renovate, scanners, AI
@@ -82,6 +85,7 @@ impl<'a> Trigger<'a> {
             user_id,
             merge_request_id: None,
             schedule_id: None,
+            workflow: None,
             variables: Vec::new(),
             config: None,
             reopened: false,
