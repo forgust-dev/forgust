@@ -163,7 +163,7 @@ async fn an_ed25519_runner_gets_its_new_key(pool: sqlx::PgPool) {
     let cfg_path = dir.path().join("config.toml");
     let cfg = forgust_runner::register::register(&cfg_path, &srv.base, &token, None).await.unwrap();
 
-    // as one of 0.14 left it, here and on its machine
+    // as one of 0.15 left it, here and on its machine
     let old = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
     let known = async || forgust_db::ci::forgust_runner_key(&srv.state.db, runner_id).await.unwrap().unwrap();
     let registered = known().await;
@@ -196,7 +196,7 @@ async fn an_ed25519_runner_gets_its_new_key(pool: sqlx::PgPool) {
     assert_ne!(known().await, registered);
 }
 
-/// A runner of 0.14 (an Ed25519 key, and no other to give) is told to upgrade,
+/// A runner of 0.15 (an Ed25519 key, and no other to give) is told to upgrade,
 /// as it registers or connects, and its token isn't spent.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn an_old_runner_is_told_to_upgrade(pool: sqlx::PgPool) {
@@ -208,7 +208,7 @@ async fn an_old_runner_is_told_to_upgrade(pool: sqlx::PgPool) {
     let old = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
     let public = hex::encode(old.verifying_key().as_bytes());
     let platform = json!({ "os": "linux", "arch": "amd64" });
-    let body = json!({ "token": token, "public_key": { "alg": "ed25519", "key": public }, "name": "old", "runner_version": "0.14.1", "platform": platform });
+    let body = json!({ "token": token, "public_key": { "alg": "ed25519", "key": public }, "name": "old", "runner_version": "0.15.0", "platform": platform });
     let r = reqwest::Client::new().post(format!("{}/api/runner/v1/register", srv.base)).json(&body).send().await.unwrap();
     assert_eq!(r.status(), 400);
     assert!(r.text().await.unwrap().contains("too old"));

@@ -20,7 +20,7 @@ pub const NONCE_LEN: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyAlg {
-    /// Runners registered by 0.14 or older: only to move to the other.
+    /// Runners registered by 0.15 or older: only to move to the other.
     Ed25519,
     #[serde(rename = "ml_dsa_65")]
     MlDsa65,

@@ -957,6 +957,7 @@ impl Config {
     pub fn secrets_mut(&mut self) -> Vec<(String, &mut String)> {
         let mut out = vec![
             ("server.ssh_host_key".to_string(), &mut self.server.ssh_host_key),
+            ("server.runner_ca".into(), &mut self.server.runner_ca),
             ("database.url".into(), &mut self.database.url),
             ("blobs.s3_access_key_id".into(), &mut self.blobs.s3_access_key_id),
             ("blobs.s3_secret_access_key".into(), &mut self.blobs.s3_secret_access_key),

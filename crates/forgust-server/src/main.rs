@@ -294,7 +294,6 @@ fn toml_like(cfg: &Config) -> String {
     // these can't be references
     hide(&mut cfg.security.secret_key);
     hide(&mut cfg.secret_storage.token);
-    hide(&mut cfg.server.runner_ca);
     serde_json::to_string_pretty(&cfg).unwrap_or_default()
 }
 

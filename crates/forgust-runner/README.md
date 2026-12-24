@@ -147,7 +147,7 @@ with it, `--url https://forgust:8080`, and the token Forgust shows. When a proxy
 serves Forgust over https, set it as `server.runner_tls_url` instead.
 
 The runner proves who it is with an ML-DSA-65 key (post-quantum), made at
-registration. One registered by 0.14 or older has an Ed25519 key: it moves by itself
+registration. One registered by 0.15 or older has an Ed25519 key: it moves by itself
 the first time the new version connects, with nothing to do.
 
 A runner already registered at a plain http URL moves with its key. The URL
@@ -156,6 +156,9 @@ and fingerprint are in the server's log at start (`TLS for runners`):
 ```sh
 forgust-runner trust --url https://git.example.com:8080 --fingerprint 07d3…
 ```
+
+One that came by a plain http entry of `ci.runner_urls` needs that entry changed to https first
+(or `server.runner_tls_url` set, behind a proxy): Forgust refuses a URL it does not know.
 
 Over Forgust's own TLS, with its URL plain http, jobs use it too: their
 checkout, `CI_SERVER_URL`, `CI_API_V4_URL`, `CI_REPOSITORY_URL`. `git` in the
