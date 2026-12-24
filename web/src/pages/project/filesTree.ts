@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from "react";
-import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "../../api/query";
 import { ancestors, api, parentOf, qs, type S } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
 
@@ -89,6 +89,7 @@ export function useLastCommits(base: string, pid: number, commit: string, dirs: 
       queryFn: () => api.get<S["LastCommits"]>(`${base}/last_commits${qs({ ref: commit, path: d })}`),
       refetchInterval: (q: { state: { data?: S["LastCommits"] } }) => (q.state.data && !q.state.data.complete ? 4000 : false),
       staleTime: Infinity,
+      meta: { later: true },
     })),
     combine: lasts,
   });

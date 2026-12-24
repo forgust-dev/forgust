@@ -3,15 +3,16 @@ import "@fontsource-variable/bricolage-grotesque";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
-import { StrictMode, Suspense, useEffect, useState } from "react";
+import { StrictMode, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, createRoutesFromElements, matchRoutes, useLocation, useRoutes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { chunk } from "./lazy";
+import { chunk, pageCode } from "./lazy";
 import { languageReady, soon, withWords } from "./i18n";
 import { PathRoute, pathCode } from "./pages/PathRoute";
 import { ApiError, setOnMineChanged, setOnProjectWrite } from "./api/client";
-import { refreshMine } from "./prefetch";
+import { justFailed } from "./api/query";
+import { prefetchSignIn, refreshMine } from "./prefetch";
 import { SessionProvider, useSession, wasSignedIn } from "./session";
 import { PageErrorBoundary, Spinner } from "./components/ui";
 import { RequireUser } from "./components/RequireUser";
@@ -23,6 +24,10 @@ import { Work } from "./pages/Work";
 import { NewGroup, NewProject } from "./pages/New";
 import { Shell, ShellFrame } from "./shell/Shell";
 import { KeepNav, NavProvider } from "./shell/nav";
+import { InPage, useArrived, Whole } from "./shell/arrive";
+import { useGoing } from "./shell/heading";
+import { whenIdle } from "./shell/platform";
+import { PageTop } from "./shell/scroll";
 import { TitleProvider } from "./shell/title";
 import { PaletteHost } from "./shell/palette";
 import { ThemeProvider } from "./shell/theme";
@@ -51,7 +56,14 @@ const queryClient = new QueryClient({
       staleTime: 30_000,
       retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2,
       refetchOnWindowFocus: false,
+      // asked whatever the browser says of the network, which may not be needed (a server on this
+      // machine): held until it is back, a page would stay empty
+      networkMode: "always",
+      refetchOnReconnect: true,
+      // what a page waited for and did not get is said as it shows, not asked again as it mounts
+      retryOnMount: ({ state }) => !justFailed(state),
     },
+    mutations: { networkMode: "always" },
   },
 });
 
@@ -79,10 +91,10 @@ const mine = (c: { preload: () => Promise<unknown> }): RouteCode => async () => 
 
 const routes = createRoutesFromElements(
   <>
-    <Route path="/login" element={<Login />} />
+    <Route path="/login" handle={prefetchSignIn} element={<Login />} />
     <Route path="/setup" element={<Setup />} />
     {/* GitLab's address: "users" is a reserved name, so no account or group hides behind it */}
-    <Route path="/users/sign_up" element={<SignUp />} />
+    <Route path="/users/sign_up" handle={prefetchSignIn} element={<SignUp />} />
     <Route path="/forgot-password" element={<ForgotPassword />} />
     <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/verify-email" element={<VerifyEmail />} />
@@ -110,15 +122,39 @@ const routes = createRoutesFromElements(
 // page on the way (the path's, the project's, its section's) showed a Suspense fallback,
 // and React holds what replaces a fallback for 300 ms: 600 to 900 ms before a page asked
 // for its data. A failure here is the page's to report, when it asks again.
-const routeCode = Promise.resolve((matchRoutes(routes, location.pathname)?.at(-1)?.route.handle as RouteCode | undefined)?.(queryClient, location.pathname)).catch(() => {});
+const routeCode = (pathname: string) => Promise.resolve((matchRoutes(routes, pathname)?.at(-1)?.route.handle as RouteCode | undefined)?.(queryClient, pathname)).catch(() => {});
+pageCode.ask = routeCode;
+const firstCode = routeCode(location.pathname);
+
+/** While a navigation is on its way, the page left still on screen: asks at once for what a full load
+ *  of its address does (above), and once it has lasted shows a line under the top bar. */
+function OnTheWay() {
+  const going = useGoing();
+  const to = going?.another ? going.pathname : undefined;
+  useLayoutEffect(() => {
+    if (to) void routeCode(to);
+  }, [to]);
+  useEffect(() => {
+    if (!to) return;
+    // a double click goes there once: the router, still on the page left, would keep it twice in the history
+    const twice = (e: MouseEvent) => {
+      const link = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (link?.href === window.location.href && !link.target && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) e.preventDefault();
+    };
+    document.addEventListener("click", twice, true);
+    return () => document.removeEventListener("click", twice, true);
+  }, [to]);
+  return to ? <Spinner page /> : null;
+}
 
 function App() {
   const { loading } = useSession();
   const loc = useLocation();
   const pages = useRoutes(routes);
+  useArrived();
   const [coded, setCoded] = useState(false);
   useEffect(() => {
-    void routeCode.then(() => setCoded(true));
+    void firstCode.then(() => setCoded(true));
   }, []);
   // the frame, where the page will be, while we learn who is signed in
   if (loading) return <ShellFrame />;
@@ -132,13 +168,27 @@ function App() {
   return (
     <Shell>
       <PaletteHost />
+      <OnTheWay />
       <PageErrorBoundary resetKey={loc.pathname}>
         {/* not a Suspense fallback on a full load: React would hold the page that replaces it */}
-        {coded ? <Suspense fallback={waiting}>{pages}</Suspense> : waiting}
+        {coded ? (
+          <InPage value={true}>
+            <Suspense fallback={waiting}>
+              <PageTop />
+              {pages}
+            </Suspense>
+          </InPage>
+        ) : (
+          waiting
+        )}
+        <Whole />
       </PageErrorBoundary>
     </Shell>
   );
 }
+
+/** The code font once the page has come and the browser is idle: the first path, sha or command shown is in it at once. */
+const codeFont = () => whenIdle(() => [400, 500, 600].forEach((weight) => void document.fonts.load(`${weight} 13px "JetBrains Mono"`).catch(() => {})));
 
 // the first frame in the app's own fonts rather than swapping into them: they load
 // meanwhile (a few ms from the cache), 100 ms at most, then the fallback shows as before
@@ -148,7 +198,7 @@ const fonts = Promise.race([
 ]).catch(() => {});
 
 // and in the language chosen, rather than in English first
-void Promise.all([fonts, soon(languageReady)]).then(() =>
+void Promise.all([fonts, soon(languageReady)]).then(() => {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
@@ -170,5 +220,6 @@ void Promise.all([fonts, soon(languageReady)]).then(() =>
         </BrowserRouter>
       </QueryClientProvider>
     </StrictMode>,
-  ),
-);
+  );
+  codeFont();
+});

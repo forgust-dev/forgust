@@ -1,4 +1,4 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "../../api/query";
 import { api, type S } from "../../api/client";
 
 /**

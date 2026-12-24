@@ -15,6 +15,7 @@ pub use local::{LocalStorage, LocalStorageConfig, REBASE_PREFIX, git_slot, outsi
 pub use types::*;
 
 use async_trait::async_trait;
+use std::collections::HashMap;
 use std::path::Path;
 
 pub type Result<T, E = StorageError> = std::result::Result<T, E>;
@@ -97,6 +98,17 @@ pub trait Storage: Send + Sync + 'static {
     async fn blob(&self, repo: i64, commit: &str, path: &str, max_bytes: usize) -> Result<Blob>;
     async fn commit(&self, repo: i64, rev: &str) -> Result<Option<CommitInfo>>;
     async fn log(&self, repo: i64, rev: &str, path: Option<&str>, skip: usize, limit: usize) -> Result<Vec<CommitInfo>>;
+    /// The last commit of each entry of the directory `dir` at `commit`, by its
+    /// path, or of the entries `only` of it (a few: each slows the walk). Those
+    /// found within `budget`, and whether that is all of them.
+    async fn last_commits(
+        &self,
+        repo: i64,
+        commit: &str,
+        dir: &str,
+        only: &[String],
+        budget: std::time::Duration,
+    ) -> Result<(HashMap<String, CommitInfo>, bool)>;
     /// Commits reachable from `rev`.
     async fn commit_count(&self, repo: i64, rev: &str) -> Result<u64>;
     /// Commits reachable from `to` but not from `from` (`from..to`), newest first.

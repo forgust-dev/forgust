@@ -7,8 +7,8 @@ import { test, expect, apiCall, isMobile, P } from "./fixtures";
 // Code, a log and what people wrote in Markdown are not read. `npm run words` reads the code for
 // the same thing.
 
-/** Plain words that are right: names, each language in its own, and what `Intl` writes (it has no test language). */
-const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|[AP]M)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
+/** Plain words that are right: names, each language in its own (the test's is its code), and what `Intl` writes (it has no test language). */
+const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|en-XA|[AP]M)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
 
 /** The strings the API answered with, longest first: names, titles, what the server says. A state
  *  or a kind among them is a word the page has to say in its own language. */
@@ -19,7 +19,8 @@ function answers(page: Page) {
     // what Forgust writes in an activity is said in the page's language (noteWords)
     else if (v && typeof v === "object" && "system" in v && v.system) keep({ ...v, system: false, body: "", body_html: "" });
     else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) keep(x, k);
-    else if (typeof v === "string" && /[a-z]{2}/i.test(v) && !/state|status|kind|type|role|visibility|action/.test(key)) said.add(v);
+    // with code in backticks, shown as code (Ticked), it is read in pieces
+    else if (typeof v === "string" && !/state|status|kind|type|role|visibility|action/.test(key)) for (const x of [v, ...v.split("`")]) if (/[a-z]{2}/i.test(x)) said.add(x);
   };
   const reading: Promise<void>[] = [];
   page.on("response", (r) => {
@@ -162,7 +163,7 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
   const note = (i: number, body: string, more: object = {}) => ({ id: i, body, body_html: body, system: true, internal: false, parent_id: null, author_id: 1, author_username: "root", author_name: "Root", author_bot: false, imported_author: null, created_at: ago(20 - i / 2), ...more });
   const system = [
     "closed", "closed via merge request !1", "reopened", "assigned to @ann, @bob and @cyd", "unassigned @ann", "assigned to @ann and unassigned @bob", "added ~\"q1\"", "removed ~\"q1\"", "added ~\"q1\" and removed ~\"q2\"",
-    "changed milestone to %\"q3\"", "removed milestone %\"q3\"", "changed due date to June 1, 2031", "removed due date", "mentioned in !1",
+    "changed milestone to %\"q3\"", "removed milestone %\"q3\"", "changed due date to June 1, 2031", "removed due date", "mentioned in merge request !1", "mentioned in issue #1",
   ].map((b, i) => note(i + 1, b));
   const people = { system: false, body: "Q1", body_html: "Q1" };
   await page.route(/\/issues\/\d+\/notes$/, (r) =>
@@ -217,7 +218,7 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
 
 /** What a machine reads, shown as it is: addresses, paths, scopes, events, variables, keys, commits, and
  *  what the other specs leave behind (`e2e-…`). */
-const TYPED = [/\b[0-9a-f]{8}\b/g, /\be2e-[\w./-]+/g, /SHA256:\S+|sha256=HMAC\(.*?\)|ssh-ed25519 \S+/g, /\^\(.*/g, /\S*[a-z0-9][_/@=.:\\|]+[a-z0-9]\S*/gi, /\$\w+/g, /-----[A-Z ]+-----/g, /@\w+\S*/g];
+const TYPED = [/\b[0-9a-f]{8}\b/g, /\be2e-[\w./-]+/g, /SHA256:\S+|sha256=HMAC\(.*?\)|ssh-ed25519 \S+|\bwhsec_/g, /\^\(.*/g, /\S*[a-z0-9][_/@=.:\\|]+[a-z0-9]\S*/gi, /\$\w+/g, /-----[A-Z ]+-----/g, /@\w+\S*/g];
 /** Said the same in every language: products, the examples of a form, an event's name. */
 const NAMES = /\b(UTC|SSH|X-Forgust-Signature|docker|linux|login|Claude Code|GitLab|Git|Vim|Web IDE|Playwright|SHA|HMAC|HH|MM|Acme|Marketplace|you|AAAA)\b/g;
 
@@ -262,8 +263,8 @@ const PAGES: [string, string, string[], boolean?][] = [
   ["pipelines", `${P}/-`, ["/pipelines", "/pipelines/new", "/pipelines/1", "/pipelines/1?view=timeline", "/pipeline_schedules", "/environments", "/environments/stopped"], true],
   ["a project's security, members and analytics", `${P}/-`, ["/security", "/audit", "/members", "/analytics", "/analytics/ci", "/analytics/coverage"], true],
   ["a project's settings", `${P}/-/settings`, ["", "/repository", "/merge_requests"], true],
-  ["a project's settings for its pipelines and beyond", `${P}/-/settings`, ["/ci_cd", "/automation", "/integrations"], true],
-  ["a group", "/e2e", ["", "/-/analytics", "/-/members", "/-/settings", "/-/settings/organization", "/-/settings/ci_cd", "/-/settings/automation", "/-/settings/integrations"], true],
+  ["a project's settings for its pipelines and beyond", `${P}/-/settings`, ["/ci_cd", "/automation", "/machine_access", "/integrations"], true],
+  ["a group", "/e2e", ["", "/-/analytics", "/-/members", "/-/settings", "/-/settings/organization", "/-/settings/ci_cd", "/-/settings/automation", "/-/settings/machine_access", "/-/settings/integrations"], true],
   ["projects, search and what is new", "", ["/dashboard/projects", "/dashboard/groups", "/explore", "/search?q=cart", "/search?q=cart&type=code", "/new/project", "/new/group", "/import", "/root"]],
   ["the admin area", "/admin", ["", "/health", "/users", "/projects", "/storage", "/runners", "/dependency-updates"], true],
   ["the admin area's settings", "/admin", ["/security-scanning", "/ai-review", "/smart-view", "/settings", "/secret-storage", "/jobs", "/backups", "/audit"], true],

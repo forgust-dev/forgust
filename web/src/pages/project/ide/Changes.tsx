@@ -104,8 +104,8 @@ export function Changes({
         <div className="ide-commit stack">
           {moved && (
             <div className="banner" role="status">
-              <TriangleAlert size={14} />
-              <span className="grow small">
+              <TriangleAlert size={16} />
+              <span className="grow">
                 <Trans t={t} i18nKey={empty ? "changes.moved_empty" : "changes.moved"} values={{ ref: res.ref }} components={{ code: <code /> }} />
               </span>
               <button type="button" className="btn small" disabled={busy !== null} onClick={bring}>

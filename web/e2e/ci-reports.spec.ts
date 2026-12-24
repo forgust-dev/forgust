@@ -1,5 +1,5 @@
 import zlib from "node:zlib";
-import { test, expect, P, csrfHeaders } from "./fixtures";
+import { test, expect, P, csrfHeaders, isMobile } from "./fixtures";
 import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 /** A zip with stored and deflated entries, as the runner's archives have. */
@@ -163,8 +163,9 @@ test("line coverage from a job's Cobertura report, on the merge request's diff",
     await expect(card).toContainText("75.00%");
     await expect(card).toContainText("No coverage on main to compare with.");
 
-    // the job says what its report held
+    // the job says what its report held (on a phone, among its facts, which a tap opens)
     await page.goto(`${P}/-/jobs/${job.id}`);
+    if (isMobile(page)) await page.getByRole("button", { name: "Runner, image and times" }).click();
     await expect(page.getByText("Coverage report")).toBeVisible();
     await expect(page.getByText("1 file", { exact: true })).toBeVisible();
 

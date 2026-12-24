@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE members SET expires_at = $5 WHERE source_type = $1 AND source_id = $2 AND user_id = $3 AND access_level = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Int2",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1968d513adc869017c82b9de83336d1605054138a52e9099e364cc9bc9b3abb0"
+}

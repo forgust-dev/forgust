@@ -45,6 +45,40 @@ pub async fn upsert(
     Ok(())
 }
 
+/// Move the end of a membership still at `level`. False: gone, or another role since.
+pub async fn set_expiry(
+    e: impl PgExecutor<'_>,
+    source_type: &str,
+    source_id: i64,
+    user_id: i64,
+    level: i16,
+    expires_at: Option<DateTime<Utc>>,
+) -> Result<bool> {
+    let r = sqlx::query!(
+        "UPDATE members SET expires_at = $5 WHERE source_type = $1 AND source_id = $2 AND user_id = $3 AND access_level = $4",
+        source_type,
+        source_id,
+        user_id,
+        level,
+        expires_at
+    )
+    .execute(e)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Whether the user is a member of anything but this project or group.
+pub async fn is_member_elsewhere(e: impl PgExecutor<'_>, source_type: &str, source_id: i64, user_id: i64) -> Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM members WHERE user_id = $3 AND (source_type, source_id) <> ($1, $2)) AS "e!""#,
+        source_type,
+        source_id,
+        user_id
+    )
+    .fetch_one(e)
+    .await
+}
+
 pub async fn remove(e: impl PgExecutor<'_>, source_type: &str, source_id: i64, user_id: i64) -> Result<bool> {
     let r = sqlx::query!("DELETE FROM members WHERE source_type = $1 AND source_id = $2 AND user_id = $3", source_type, source_id, user_id)
         .execute(e)

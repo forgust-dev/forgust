@@ -1,6 +1,6 @@
 // Form controls on Base UI primitives (keyboard, focus and ARIA handled there),
 // styled by `styles.css` (`.select`, `.switch`, `.segmented`, `.choices`, `.dropdown`).
-import { createContext, useContext, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Autocomplete as BAutocomplete } from "@base-ui/react/autocomplete";
 import { Combobox as BCombobox } from "@base-ui/react/combobox";
@@ -187,7 +187,8 @@ export function Combobox({
  * A text field that suggests as you type, for one among many (a person, a group): `items` are
  * the server's answer for what is typed, shown as they come. The first is highlighted; Enter or
  * a click puts its `itemValue` in the field, and the next Enter sends the form. A suggestion
- * fills the field, it does not gate it: what is typed stays valid.
+ * fills the field, it does not gate it: what is typed stays valid. Without `empty` (another
+ * server's answer, slow or refused at times), the list is closed while there is nothing in it.
  */
 export function Suggest<T>({
   value,
@@ -209,7 +210,7 @@ export function Suggest<T>({
   render: (item: T) => ReactNode;
   placeholder?: string;
   /** said when nothing matches */
-  empty: string;
+  empty?: string;
   /** the first answer is on its way */
   loading?: boolean;
   /** its name, when no label holds it */
@@ -219,8 +220,12 @@ export function Suggest<T>({
   const { t } = useTranslation();
   const layer = usePositioner();
   const font = useBoxFont<HTMLInputElement>();
+  // an open list hides the rest of the page from assistive tech: never for an empty one
+  const [wanted, setWanted] = useState(false);
+  const open = empty === undefined ? wanted && items.length > 0 : undefined;
   return (
     <BAutocomplete.Root
+      open={open}
       items={items}
       value={value}
       onValueChange={(v) => onChange(v)}
@@ -229,12 +234,15 @@ export function Suggest<T>({
       filter={null}
       autoHighlight
       openOnInputClick
-      onOpenChange={font.onOpenChange}
+      onOpenChange={(opens) => {
+        setWanted(opens);
+        font.onOpenChange(opens);
+      }}
     >
-      <BAutocomplete.Input ref={font.ref} placeholder={placeholder} autoComplete="off" aria-label={label} autoFocus={autoFocus} {...AS_TYPED} />
+      <BAutocomplete.Input ref={font.ref} placeholder={placeholder} autoComplete="off" aria-label={label} autoFocus={autoFocus} onBlur={() => open === false && setWanted(false)} {...AS_TYPED} />
       <BAutocomplete.Portal>
         <BAutocomplete.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
-          <BAutocomplete.Popup className="select-menu suggest" style={font.style}>
+          <BAutocomplete.Popup className={`select-menu suggest${empty === undefined ? " quiet" : ""}`} style={font.style}>
             <BAutocomplete.Empty className="combo-empty">{loading ? t("select.searching") : empty}</BAutocomplete.Empty>
             <BAutocomplete.List>
               {(item: T) => (
@@ -262,18 +270,51 @@ export function Switch({ checked, onChange, children, disabled }: { checked: boo
   );
 }
 
+/** The chosen segment's place and width, in pixels, where the segments are not one width: the room
+ *  is short, and a word longer than its share of it (Fast-forward) keeps its own (styles.css). */
+function useUneven(at: number, count: number) {
+  const box = useRef<HTMLDivElement>(null);
+  const [own, setOwn] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const cells = Array.from(el.querySelectorAll<HTMLElement>(".segment"));
+    const measure = () => {
+      const on = cells[at];
+      const even = cells.every((c) => Math.abs(c.offsetWidth - cells[0].offsetWidth) < 2);
+      // from the pill's own start, the control's padding
+      const next = on && !even ? { x: on.offsetLeft - cells[0].offsetLeft, w: on.offsetWidth } : null;
+      setOwn((was) => (was?.x === next?.x && was?.w === next?.w ? was : next));
+    };
+    measure();
+    // its room changes, or its font comes
+    const sizes = new ResizeObserver(measure);
+    cells.forEach((c) => sizes.observe(c));
+    return () => sizes.disconnect();
+  }, [at, count]);
+  return { box, own };
+}
+
 /** One choice among a few, shown side by side: radios (one is always chosen). */
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: (Option & { value: T })[]; label: string }) {
   const at = options.findIndex((o) => o.value === value);
+  const { box, own } = useUneven(at, options.length);
+  // the pill slides from a choice to the next, not to its place as the page comes
+  const [chose, setChose] = useState(false);
   return (
     <RadioGroup
+      ref={box}
       className="segmented"
       aria-label={label}
       value={value}
-      onValueChange={(v) => onChange(v as T)}
+      onValueChange={(v) => {
+        setChose(true);
+        onChange(v as T);
+      }}
       // where the pill of the chosen segment stands; it slides to the next one (styles.css)
-      style={{ "--n": options.length, "--at": Math.max(at, 0) } as CSSProperties}
+      style={{ "--n": options.length, "--at": Math.max(at, 0), ...(own && { "--x": `${own.x}px`, "--w": `${own.w}px` }) } as CSSProperties}
       data-none={at < 0 ? "" : undefined}
+      data-uneven={own ? (chose ? "slides" : "") : undefined}
     >
       {options.map((o) => (
         <Radio.Root key={o.value} value={o.value} className="segment" disabled={o.disabled} title={typeof o.hint === "string" ? o.hint : undefined}>
@@ -288,11 +329,13 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
   );
 }
 
-/** Radio cards: a few options, each with a line of detail under its name. Enter sends their form, as on any field. */
-export function Choices<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: (Option & { value: T })[]; label: string }) {
+/** Radio cards: a few options, each with a line of detail under its name, and the icon of what it is about
+ *  when they are about several things (`pairs`: two to a row, those about the same thing side by side).
+ *  Enter sends their form, as on any field. */
+export function Choices<T extends string>({ value, onChange, options, label, pairs }: { value: T; onChange: (v: T) => void; options: (Option & { value: T; icon?: ReactNode })[]; label: string; pairs?: boolean }) {
   return (
     <RadioGroup
-      className="choices"
+      className={`choices${pairs ? " pairs" : ""}`}
       aria-label={label}
       value={value}
       onValueChange={(v) => onChange(v as T)}
@@ -302,6 +345,7 @@ export function Choices<T extends string>({ value, onChange, options, label }: {
     >
       {options.map((o) => (
         <Radio.Root key={o.value} value={o.value} className="choice" disabled={o.disabled}>
+          {o.icon}
           <span className="choice-label">{o.label}</span>
           {o.hint && <span className="choice-hint">{o.hint}</span>}
         </Radio.Root>

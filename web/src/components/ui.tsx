@@ -1,7 +1,7 @@
 import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
-import { Link, NavLink } from "react-router-dom";
-import { ApiError, LEVELS } from "../api/client";
+import { Link, matchPath, useLocation } from "react-router-dom";
+import { ApiError, isRefusal, LEVELS } from "../api/client";
 import { size } from "../words";
 import { settingsTitled } from "../pages/project/settingsPages";
 import { AS_TYPED, Select } from "./controls";
@@ -10,9 +10,10 @@ import { usePageTitle } from "../shell/title";
 import { useAvatarVersions } from "../prefetch";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
+import { SPINNER_DELAY } from "../shell/arrive";
+import { useGoing } from "../shell/heading";
+import { useNav } from "../shell/nav";
 
-/** How long a wait goes unmarked: a page that comes sooner never shows a loader. */
-export const SPINNER_DELAY = 400;
 /** A loader that comes within this of the last one's leaving goes on with its wait. */
 const SAME_WAIT = 100;
 // One wait can pass through several loaders (the session, a page's code, then its data):
@@ -105,6 +106,29 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <div className="alert error">{msg}</div>;
 }
 
+/**
+ * What a box in a page sends (a comment, a reply, a new title): once at a time, and `done` (empty it,
+ * close it) only once `f` has ended. `f` waits for the page to be read again too: what was sent takes
+ * the box's place, where closing it first showed the page without either for a moment.
+ */
+export function useSend() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const send = async (f: () => Promise<unknown>, done: () => void) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await f();
+      setError(null);
+      done();
+    } catch (err) {
+      setError(err);
+    }
+    setBusy(false);
+  };
+  return { busy, error, setError, send };
+}
+
 type Asked = { isLoading: boolean; failureCount: number; errorUpdateCount: number };
 /** A query a page waits for before it shows (so that it comes in one piece): only its first
  *  try. A server error is tried again, seconds later: the page shows without it meanwhile, and
@@ -129,27 +153,70 @@ export function useLate(on: boolean) {
   return on && late;
 }
 
+/** What to say in place of what was asked for, if anything: refused, or never had. Read again and not
+ *  answered (the network, a restart), what is on screen stays: a page being read, a comment being written. */
+export const readError = (q: { error: unknown; data: unknown }) => (q.data === undefined || isRefusal(q.error) ? q.error : null);
+
+/** A check, about now (is the server well?): one that failed takes the place of the last that did not. */
+export const checked = <T,>(q: { isLoading: boolean; isError: boolean; error: unknown; data: T | undefined }) => ({ isLoading: q.isLoading, error: q.error, data: q.isError ? undefined : q.data });
+
+/** What asking for more of a list says when it fails, by its button: the rest of the list stays. */
+export const MoreFailed = ({ q }: { q: { isFetchNextPageError: boolean; error: unknown } }) => (q.isFetchNextPageError ? <ErrorBox error={q.error} /> : null);
+
 /** Loading / error / content in one place for queries. `hold`: something that comes in with it is
- *  still on its way. */
-export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; hold?: boolean; children: (d: T) => ReactNode }) {
+ *  still on its way. What stays on screen until the next answer comes (`keepPreviousData`) has the
+ *  page's line over it once that lasts. */
+export function Q<T>({ q, hold, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined; isPlaceholderData?: boolean }; hold?: boolean; children: (d: T) => ReactNode }) {
   if (q.isLoading || hold) return <Spinner />;
-  if (q.error) {
-    if (q.error instanceof ApiError && q.error.status === 404) return <NotFound />;
-    return <ErrorBox error={q.error} />;
+  const error = readError(q);
+  if (error) {
+    if (error instanceof ApiError && error.status === 404) return <NotFound />;
+    return <ErrorBox error={error} />;
   }
   if (q.data === undefined) return null;
-  return <>{children(q.data)}</>;
+  return (
+    <>
+      {q.isPlaceholderData && <Spinner page />}
+      {children(q.data)}
+    </>
+  );
 }
 
 export function NotFound() {
   const { t } = useTranslation();
   usePageTitle(t("not_found.title"));
   return (
-    <div className="empty">
-      <h2>{t("not_found.title")}</h2>
+    <Lost title={t("not_found.title")} ways={<WaysBack />}>
       <p>{t("not_found.text")}</p>
-      <Link to="/">{t("back_to_home")}</Link>
+    </Lost>
+  );
+}
+
+/** What a page with nothing to show at its address says (not found, not for one's role, broken):
+ *  a page's title, why, then the ways on. */
+export function Lost({ title, ways, children }: { title: string; ways: ReactNode; children: ReactNode }) {
+  return (
+    <div className="empty lost">
+      <h2>{title}</h2>
+      {children}
+      <div className="lost-ways">{ways}</div>
     </div>
+  );
+}
+
+/** The ways on from there: back to the project or the group the page is in, then Home. */
+export function WaysBack() {
+  const { t } = useTranslation(["common", "nav"]);
+  const nav = useNav();
+  const { pathname } = useLocation();
+  const at = nav.kind === "project" ? nav.project : nav.kind === "group" ? nav.group : null;
+  // its own page is the one that failed: Home alone
+  if (!at || pathname === `/${at.full_path}`) return <Link to="/">{t("back_to_home")}</Link>;
+  return (
+    <>
+      <Link to={`/${at.full_path}`}>{t("nav:back_to", { name: at.name })}</Link>
+      <Link to="/">{t("nav:menu.home")}</Link>
+    </>
   );
 }
 
@@ -180,11 +247,9 @@ export class PageErrorBoundary extends Component<{ resetKey: string; children: R
   render() {
     if (this.state.error == null) return this.props.children;
     return (
-      <div className="empty">
-        <h2>{i18next.t("page_failed")}</h2>
+      <Lost title={i18next.t("page_failed")} ways={<WaysBack />}>
         <p>{this.state.error instanceof Error ? this.state.error.message : String(this.state.error)}</p>
-        <Link to="/">{i18next.t("back_to_home")}</Link>
-      </div>
+      </Lost>
     );
   }
 }
@@ -265,14 +330,36 @@ export function Card({ title, actions, children }: { title?: ReactNode; actions?
   );
 }
 
-export function Tabs({ items }: { items: { to: string; label: string; end?: boolean }[] }) {
+/** One of a page's tabs, that has an address: `on`, the one shown where the address does not say it
+ *  alone; without one, it leads nowhere yet. */
+export type PageTab = { to?: string; label: ReactNode; end?: boolean; on?: boolean };
+
+/** The tab an address is: the one that names all of it (`?view=timeline`), else its page's. */
+const tabAt = (tabs: PageTab[], at: { pathname: string; search: string }) =>
+  tabs.find((t) => t.to === at.pathname + at.search) ?? tabs.find((t) => !!t.to && !!matchPath({ path: t.to.split("?")[0], end: !!t.end }, at.pathname));
+
+/** A page's tabs, an address each: the one chosen is lit from the click on, while what it shows
+ *  comes. `children` end their line. */
+export function Tabs({ items, className, label, children }: { items: PageTab[]; className?: string; label?: string; children?: ReactNode }) {
+  const at = useLocation();
+  const going = useGoing();
+  const next = going && tabAt(items, going);
+  const here = items.find((t) => t.on) ?? tabAt(items, at);
   return (
-    <nav className="tabs">
-      {items.map((i) => (
-        <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => (isActive ? "active" : "")}>
-          {i.label}
-        </NavLink>
-      ))}
+    <nav className={className ? `tabs ${className}` : "tabs"} aria-label={label}>
+      {items.map((t, i) => {
+        const on = t === (next ?? here);
+        return t.to ? (
+          <Link key={i} to={t.to} className={on ? "active" : ""} aria-current={on ? "page" : undefined}>
+            {t.label}
+          </Link>
+        ) : (
+          <span key={i} className="tab-disabled">
+            {t.label}
+          </span>
+        );
+      })}
+      {children}
     </nav>
   );
 }
@@ -375,6 +462,17 @@ export function useDebounced<T>(v: T, ms: number) {
     return () => clearTimeout(t);
   }, [v, ms]);
   return d;
+}
+
+/**
+ * What the list on screen was asked for. Searched or filtered, a list stays until the next one comes
+ * (`keepPreviousData`); what the page says of it ("No issue matches “…”") goes with it, not ahead of it.
+ */
+export function useListed<T>(q: { isPlaceholderData: boolean }, asked: T): T {
+  const [listed, setListed] = useState(asked);
+  const now = q.isPlaceholderData ? listed : asked;
+  if (JSON.stringify(now) !== JSON.stringify(listed)) setListed(now);
+  return now;
 }
 
 export function CopyField({ value }: { value: string }) {
@@ -488,11 +586,11 @@ export function LevelSelect({ value, onChange, levels, label }: { value: string;
 }
 
 /** One-time secret display (tokens are shown once). */
-export function NewSecret({ token, username }: { token: string; username?: string | null }) {
+export function NewSecret({ token, username, note }: { token: string; username?: string | null; note?: string }) {
   const { t } = useTranslation();
   return (
     <div className="token-box stack" style={{ gap: 6 }}>
-      <strong>{t("new_secret.copy_now")}</strong>
+      <strong>{note ?? t("new_secret.copy_now")}</strong>
       {username && (
         <span>
           <Trans t={t} i18nKey="new_secret.username" values={{ username }} components={{ code: <code /> }} />
@@ -535,7 +633,7 @@ export function ListHead({ title, sub, children }: { title: ReactNode; sub?: Rea
   if (said && !sub && !actions) return <h1 className="visually-hidden">{title}</h1>;
   return (
     <header className="list-head">
-      <div className="grow" style={{ minWidth: 0 }}>
+      <div className="grow">
         <h1 className={said ? "visually-hidden" : undefined}>{title}</h1>
         {sub && <div className="list-sub">{sub}</div>}
       </div>
@@ -623,15 +721,21 @@ export function ShaCopy({ sha, to }: { sha: string; to?: string }) {
   );
 }
 
+/** The page's title, while it shows (a phone, the menu folded): the section it starts with, when
+ *  it has the same name, leaves it to the page. */
+export const PageName = createContext<string | null>(null);
+
 /**
  * A block of a settings page: what it is about on the left (title and a
  * sentence), its controls on the right; stacked on small screens.
  */
 export function Section({ title, description, actions, danger, id, children }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; danger?: boolean; id?: string; children: ReactNode }) {
+  const page = useContext(PageName);
+  const said = page !== null && title === page;
   return (
     <section id={id} className={`settings-section ${danger ? "danger" : ""}`}>
       <div className="settings-intro">
-        <h2>{title}</h2>
+        <h2 className={said ? "page-named" : undefined}>{title}</h2>
         {description && <p>{description}</p>}
         {actions && <div className="settings-actions">{actions}</div>}
       </div>
@@ -649,20 +753,26 @@ export function hue(name: string) {
 
 /** Avatar URLs that answered 404 in this page's life: not asked again. */
 const missing = new Set<string>();
+/** Those that loaded: shown with the page the next times, not after a blink of the initial. */
+const loaded = new Set<string>();
 
 /** An image laid over a fallback (initials) once it has loaded; never a broken icon. */
 function Photo({ src }: { src?: string | null }) {
-  const [shown, setShown] = useState(false);
+  const known = !!src && loaded.has(src);
+  const [shown, setShown] = useState(known);
   const [gone, setGone] = useState(() => !src || missing.has(src));
   if (!src || gone) return null;
   return (
     <img
       src={src}
       alt=""
-      loading="lazy"
-      decoding="async"
+      loading={known ? "eager" : "lazy"}
+      decoding={known ? "sync" : "async"}
       className={shown ? "shown" : undefined}
-      onLoad={() => setShown(true)}
+      onLoad={() => {
+        loaded.add(src);
+        setShown(true);
+      }}
       onError={() => {
         missing.add(src);
         setGone(true);
@@ -686,6 +796,42 @@ export function Avatar({ name, ok, title, username, src, className }: { name: st
       {(name[0] ?? "?").toUpperCase()}
       <Photo key={url ?? ""} src={url} />
     </span>
+  );
+}
+
+/** `text` with what was searched for marked (a search ignores case); from `from` to `to`, the part of it that shows. */
+export function Marked({ text, term, from = 0, to = text.length }: { text: string; term?: string; from?: number; to?: number }) {
+  if (!term) return <>{text.slice(from, to)}</>;
+  const parts = text.split(new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"));
+  let at = 0;
+  // the separator is captured: every other part is a match
+  return (
+    <>
+      {parts.map((p, i) => {
+        const shown = p.slice(Math.max(0, from - at), Math.max(0, to - at));
+        at += p.length;
+        return i % 2 && shown ? <mark key={i}>{shown}</mark> : shown;
+      })}
+    </>
+  );
+}
+
+/** Where a project or a group is (inside a `.place`): the groups it is in, quieter, then its own name;
+ *  with no room those end in "…", not it. Its parts are boxes a screen reader reads apart: what holds
+ *  it is named whole. */
+export function PlacePath({ path, term }: { path: string; term?: string }) {
+  const own = path.lastIndexOf("/") + 1;
+  return (
+    <>
+      {own > 0 && (
+        <span className="ns">
+          <Marked text={path} term={term} to={own} />
+        </span>
+      )}
+      <span className="name">
+        <Marked text={path} term={term} from={own} />
+      </span>
+    </>
   );
 }
 
@@ -776,7 +922,7 @@ export function InternalMark() {
 export function InternalToggle({ checked, onChange, grow }: { checked: boolean; onChange: (checked: boolean) => void; grow?: boolean }) {
   const { t } = useTranslation();
   return (
-    <label className={grow ? "check grow small" : "check small"} title={t("marks.internal_comment_hint")}>
+    <label className={grow ? "check internal-check grow small" : "check small"} title={t("marks.internal_comment_hint")}>
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       {t("marks.internal_comment")}
     </label>
@@ -784,19 +930,27 @@ export function InternalToggle({ checked, onChange, grow }: { checked: boolean; 
 }
 
 /**
- * Previous / next for lists paged without a total: shown once there is more than
- * one page (`count` items on this page of `perPage`).
+ * Newer and Older under a list that comes page by page (`q` asks for `page`); nothing while it fits on
+ * one page (`count` items on this page of `perPage`). The page read stays until the next one is here
+ * (`keepPreviousData`), its buttons waiting; it then starts at its top.
  */
-export function Pager({ page, count, perPage, onPage, labels }: { page: number; count: number; perPage: number; onPage: (p: number) => void; labels?: [string, string] }) {
+export function Pager({ q, page, count, perPage, onPage, labels }: { q: { isPlaceholderData: boolean }; page: number; count: number; perPage: number; onPage: (p: number) => void; labels?: [string, string] }) {
   const { t } = useTranslation();
-  if (page === 1 && count < perPage) return null;
+  const shown = useListed(q, page);
+  const read = useRef(shown);
+  useLayoutEffect(() => {
+    if (read.current !== shown) window.scrollTo(0, 0);
+    read.current = shown;
+  }, [shown]);
+  if (shown === 1 && count < perPage) return null;
+  const waits = shown !== page;
   return (
     <div className="pager">
-      <button className="btn" disabled={page === 1} onClick={() => onPage(page - 1)}>
+      <button className="btn" disabled={waits || page === 1} onClick={() => onPage(page - 1)}>
         {labels?.[0] ?? t("pager.previous")}
       </button>
-      <span className="faint small">{t("pager.page", { page })}</span>
-      <button className="btn" disabled={count < perPage} onClick={() => onPage(page + 1)}>
+      <span className="faint small">{t("pager.page", { page: shown })}</span>
+      <button className="btn" disabled={waits || count < perPage} onClick={() => onPage(page + 1)}>
         {labels?.[1] ?? t("pager.next")}
       </button>
     </div>

@@ -131,6 +131,30 @@ test("your work lists your merge requests; projects moved to their own page", as
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
 });
 
+test("your projects fill their rows, whatever the width", async ({ page }) => {
+  await page.route(/\/api\/v1\/user\/projects\?/, async (route) => {
+    const [one] = await (await route.fetch()).json();
+    await route.fulfill({ json: Array.from({ length: 10 }, (_, i) => ({ ...one, id: 90_000 + i, name: `Project ${i + 1}` })) });
+  });
+  await page.goto("/");
+  // how many cards each row holds
+  const rows = () =>
+    page.locator(".project-card").evaluateAll((cards) => {
+      const tops = cards.filter((c) => c.checkVisibility()).map((c) => Math.round(c.getBoundingClientRect().top));
+      return [...new Set(tops)].map((top) => tops.filter((t) => t === top).length);
+    });
+  await expect.poll(rows).toEqual(isMobile(page) ? [2, 2, 2] : [3, 3]);
+  await expect(page.getByRole("link", { name: "All 10 projects" })).toBeVisible();
+  // whoever has no instance's card beside them has four in a row
+  if (isMobile(page)) return;
+  await page.route("**/api/v1/session", async (route) => {
+    const session = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...session, user: { ...session.user, is_admin: false } } });
+  });
+  await page.reload();
+  await expect.poll(rows).toEqual([4, 4]);
+});
+
 test("your work keeps review requests you already reviewed apart from those waiting", async ({ page }) => {
   const { project, api, mr, remove } = await othersMergeRequest(page, "reviewed");
   const path = `/projects/${project.id}/merge_requests/${mr.iid}`;
@@ -446,6 +470,7 @@ test("upload a picture, see it next to your name, remove it", async ({ page }) =
   await expect(page.locator(".profile-head .avatar img.shown")).toBeVisible();
   await page.goto("/profile");
   await section.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("alertdialog", { name: "Remove this picture?" }).getByRole("button", { name: "Remove picture" }).click();
   await expect(page.locator(".toast.ok").last()).toContainText("Picture removed");
   await expect(page.locator(".avatar-btn .avatar img")).toHaveCount(0);
 });

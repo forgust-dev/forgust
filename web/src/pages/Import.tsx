@@ -2,14 +2,14 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CheckCircle2, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
+import { useQuery, useQueryClient } from "../api/query";
+import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ChevronUp, ChevronsRight, CircleDashed, CircleSlash, CircleX, Download, ExternalLink, Loader2, Lock, Plus, RotateCcw, Archive } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, size as sizeOf } from "../words";
-import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, SearchField, Section, StateBadge } from "../components/ui";
-import { Choices, Segmented, Select } from "../components/controls";
+import { AS_TYPED, Empty, ErrorBox, Field, FieldGroup, ListHead, PasswordInput, Q, SearchField, Section, StateBadge, useDebounced } from "../components/ui";
+import { Choices, Segmented, Select, Suggest } from "../components/controls";
 import { Steps } from "../components/FormDialog";
-import { VisibilityBadge } from "../components/visibility";
+import { Visibility, VisibilityBadge } from "../components/visibility";
 import { useSession } from "../session";
 import { useAct } from "../shell/toast";
 import { useConfirm } from "../shell/dialog";
@@ -124,10 +124,7 @@ export function ImportPage() {
     setConnected(null);
     window.scrollTo(0, 0);
   };
-  const started = (id: number) => {
-    nav(`/import/${id}`);
-    window.scrollTo(0, 0);
-  };
+  const started = (id: number) => nav(`/import/${id}`);
 
   return (
     <div className="page stack list-page import-page">
@@ -152,34 +149,38 @@ export function ImportPage() {
               }))}
             />
           </FieldGroup>
-          <Field label={t("form.address")} hint={info ? t("form.address_hint", { host: hostOf(info.default_url), name: info.name }) : t("form.address_hint_any", { host: "" })}>
-            <input inputMode="url" {...AS_TYPED} value={url} onChange={(e) => setUrl(e.target.value)} placeholder={info?.default_url} />
-          </Field>
-          <Field
-            label={t("form.token")}
-            hint={t(source === "github" ? "form.token_hint_github" : "form.token_hint", { scopes: info?.token_scopes ?? t("form.read_access") })}
-          >
-            <PasswordInput autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
-          </Field>
-          <FieldGroup label={t("form.import")}>
-            <Segmented
-              label={t("form.what")}
-              value={mode}
-              onChange={setMode}
-              options={[
-                { value: "one", label: t("form.one") },
-                { value: "many", label: t("form.many") },
-              ]}
-            />
-          </FieldGroup>
-          {mode === "one" && (
-            <Field label={t("form.project")} hint={t("form.project_hint")}>
-              <input {...AS_TYPED} value={path} onChange={(e) => pastePath(e.target.value)} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
+          <div className="grid2">
+            <Field label={t("form.address")} hint={info ? t("form.address_hint", { host: hostOf(info.default_url), name: info.name }) : t("form.address_hint_any", { host: "" })}>
+              <input inputMode="url" {...AS_TYPED} value={url} onChange={(e) => setUrl(e.target.value)} placeholder={info?.default_url} />
             </Field>
-          )}
+            <Field
+              label={t("form.token")}
+              hint={t(source === "github" ? "form.token_hint_github" : "form.token_hint", { scopes: info?.token_scopes ?? t("form.read_access") })}
+            >
+              <PasswordInput autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+            </Field>
+          </div>
+          <div className="grid2">
+            <FieldGroup label={t("form.import")}>
+              <Segmented
+                label={t("form.what")}
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: "one", label: t("form.one") },
+                  { value: "many", label: t("form.many") },
+                ]}
+              />
+            </FieldGroup>
+            {mode === "one" && (
+              <Field label={t("form.project")} hint={t("form.project_hint")}>
+                <ProjectField conn={conn} value={path} onChange={pastePath} placeholder={source === "gitlab" ? "group/project" : "owner/repository"} />
+              </Field>
+            )}
+          </div>
           <p className="small muted" style={{ margin: 0 }}>
             <Lock size={12} />{" "}
-            {t(source === "gitlab" ? "form.people_gitlab" : "form.people")}
+            {t(source === "gitlab" ? "form.people_gitlab" : "form.people_token")}
           </p>
           <div className="form-actions">
             <button className="btn primary" aria-busy={busy} disabled={busy || !url.trim() || (mode === "one" && !path.trim())}>
@@ -190,6 +191,74 @@ export function ImportPage() {
       )}
       <ImportHistory />
     </div>
+  );
+}
+
+/** What the source suggests for `path` (`owner/`, `owner/name` or words), kept: an owner's projects are
+ * asked for once. An answer with none (its limit, it refused) is soon asked for again. */
+const useSuggested = (conn: Conn, path: string, wanted: boolean) =>
+  useQuery({
+    queryKey: ["import-suggest", conn.source, conn.url, conn.token, path],
+    queryFn: () => api.post<S["Suggestions"]>("/imports/suggest", { ...conn, path }),
+    enabled: wanted,
+    retry: false,
+    staleTime: (q) => (q.state.data?.projects.length ? 300_000 : 10_000),
+    // more of the same name: what the last one found stays until the next comes
+    placeholderData: (last, q) => (String(q?.queryKey.at(-1)).includes("/") === path.includes("/") ? last : undefined),
+  });
+
+/**
+ * A project of the source, suggested as one types: its owner's once `owner/` is there, narrowed here;
+ * without one, the token's own, else by words. It fills the field, it does not gate it: nothing is
+ * said while the source is asked, nor when it refuses, and an address is taken as it is.
+ */
+function ProjectField({ conn, value, onChange, placeholder, label }: { conn: Conn; value: string; onChange: (v: string) => void; placeholder: string; label?: string }) {
+  // asked for while the field is in use: never at each letter of the token, nor of the address
+  const [here, setHere] = useState(false);
+  const typed = value.trim().replace(/^\/+/, "").toLowerCase();
+  const at = typed.lastIndexOf("/") + 1;
+  const asked = here && parseUrl(value) === null;
+  // the owner stands once its slash is typed, whatever is typed after it
+  const owner = useDebounced(typed.slice(0, at), 200);
+  const text = useDebounced(typed, 250);
+  const theirs = useSuggested(conn, owner, asked && (owner !== "" || !!conn.token));
+  const like = (p: S["SuggestedProject"]) => {
+    const path = p.full_path.toLowerCase();
+    return path.startsWith(typed.slice(0, at)) && typed.slice(at).split(/\s+/).every((word) => path.includes(word, at));
+  };
+  const known = (theirs.data?.projects ?? []).filter(like);
+  // by its name: an owner's when they have more than was listed; without one, when the token has none like it
+  const settled = theirs.isFetched && !theirs.isPlaceholderData;
+  const wanted = text.includes("/") ? text !== owner && settled && !!theirs.data?.more : text !== "" && (!conn.token || (settled && known.length === 0));
+  const named = useSuggested(conn, text, asked && wanted);
+  const found = (named.data?.projects ?? []).filter((p) => at === 0 || like(p));
+  const rank = (p: S["SuggestedProject"]) => (p.full_path.toLowerCase() === typed ? 0 : p.full_path.toLowerCase().startsWith(typed) ? 1 : 2);
+  const seen = new Set<string>();
+  const items = (asked && (typed || conn.token) ? [...known, ...found] : [])
+    .filter((p) => !seen.has(p.full_path) && !!seen.add(p.full_path))
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 10);
+  return (
+    <span className="import-find" onFocus={() => setHere(true)} onBlur={() => setHere(false)}>
+      <Suggest
+        value={value}
+        onChange={onChange}
+        // typed whole, there is nothing left to suggest: Enter sends
+        items={items.length === 1 && rank(items[0]) === 0 ? [] : items}
+        itemValue={(p) => p.full_path}
+        placeholder={placeholder}
+        label={label}
+        render={(p) => (
+          <>
+            <span className="select-text">
+              <span>{p.full_path}</span>
+              {p.description && <span className="select-hint">{p.description}</span>}
+            </span>
+            {p.visibility !== "public" && <Visibility v={p.visibility} />}
+          </>
+        )}
+      />
+    </span>
   );
 }
 
@@ -236,7 +305,7 @@ function BringAlong({ options, setOptions }: { options: S["Options"]; setOptions
     <Section title={t("along.title")} description={t("along.about")}>
       <div className="import-options">
         {OPTIONS.map(([k, hint]) => (
-          <label className="check top" key={k}>
+          <label className="check" key={k}>
             <input type="checkbox" checked={options[k] ?? false} onChange={(e) => setOptions({ ...options, [k]: e.target.checked })} />
             <span>
               {t(`what.${k}`)} {hint && <span className="faint small">· {t(`what_hint.${hint}`)}</span>}
@@ -455,15 +524,7 @@ function ImportMany({ conn, connected, back, started }: { conn: Conn; connected:
         <div className="stack import-choose">
         <ErrorBox error={listing.error} />
         <form className="inline-form" onSubmit={add}>
-          <input
-            className="grow"
-            style={{ minWidth: 220 }}
-            {...AS_TYPED}
-            value={adding}
-            onChange={(e) => setAdding(e.target.value)}
-            placeholder={t(inGroups ? "pick.add_group_example" : "pick.add_owner_example")}
-            aria-label={t("pick.add_label")}
-          />
+          <ProjectField conn={conn} value={adding} onChange={setAdding} placeholder={t(inGroups ? "pick.add_group_example" : "pick.add_owner_example")} label={t("pick.add_label")} />
           <button className="btn" disabled={!adding.trim()}>
             <Plus size={14} /> {t("pick.add")}
           </button>
@@ -600,15 +661,16 @@ export function ImportDetailPage() {
           const planned = d.status === "planned";
           const active = ACTIVE.includes(d.status);
           const failed = d.projects.filter((p) => p.status === "failed").length;
-          const unmatched = d.users.filter((u) => !u.user_id).length;
           return (
             <>
               <ListHead
                 title={t("title")}
                 sub={
-                  <span className="row wrap" style={{ gap: 6 }}>
-                    {sourceName(d.source)} · {hostOf(d.base_url)} <ArrowRight size={13} /> <Link to={`/${d.target_path}`}>{d.target_path}</Link> · {t("started", { when: ago(d.created_at) })}
-                  </span>
+                  <>
+                    {sourceName(d.source)} · {hostOf(d.base_url)} <ArrowRight size={13} /> <Link to={`/${d.target_path}`}>{d.target_path}</Link>
+                    {"\u00a0· "}
+                    {t("started", { when: ago(d.created_at) })}
+                  </>
                 }
               />
               {/* canceled, it has no next step; done, but for a project that failed */}
@@ -658,28 +720,6 @@ export function ImportDetailPage() {
                   />
                 ))}
               </div>
-              {d.users.length > 0 && (
-                <section className="stack" style={{ gap: 10 }}>
-                  <h2 className="section-title">
-                    {t("people.title", { matched: d.users.length - unmatched, unmatched })}
-                  </h2>
-                  <p className="small muted" style={{ margin: 0 }}>
-                    {t("people.about", { source: sourceName(d.source) })}
-                  </p>
-                  <div className="import-users">
-                    {d.users.map((u) => (
-                      <span key={u.source_user_id} className={`import-user ${u.user_id ? "matched" : ""}`} title={u.email ?? t("people.no_email")}>
-                        @{u.username}
-                        {u.local_username && (
-                          <>
-                            <ArrowRight size={11} /> @{u.local_username}
-                          </>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                </section>
-              )}
               {(planned || active) && (
                 <div className="form-actions">
                   <button
@@ -698,6 +738,8 @@ export function ImportDetailPage() {
                   )}
                 </div>
               )}
+              {/* last: they come one after the other while it runs, and move nothing */}
+              <ImportPeople d={d} active={active} />
             </>
           );
         }}
@@ -719,6 +761,63 @@ function ImportCounts({ d }: { d: S["ImportDetail"] }) {
       {t("count.projects", { count: d.projects.length })}
       {parts.map((s) => ` · ${t(`count.${s}`, { count: counts.get(s) })}`)}
     </span>
+  );
+}
+
+/** People of the source with an account here, or the others: asked for only once wanted, and again when their count changes. */
+const useImportUsers = (id: number, matched: boolean, count: number, wanted: boolean) =>
+  useQuery({ queryKey: ["import-users", id, matched, count], queryFn: () => api.get<S["ImportUser"][]>(`/imports/${id}/users?matched=${matched}`), enabled: wanted });
+
+/** Who the import met on the source: those with an account here, and how many others (a big project has
+ * hundreds), their names once asked for. While it runs, the counts alone. */
+function ImportPeople({ d, active }: { d: S["ImportDetail"]; active: boolean }) {
+  const { t } = useTranslation("import");
+  const sourceName = useSourceName();
+  const { matched, unmatched, unmatched_with_email } = d.people;
+  const [all, setAll] = useState(false);
+  const [named, setNamed] = useState(false);
+  const accounts = useImportUsers(d.id, true, matched, all && !active);
+  const others = useImportUsers(d.id, false, unmatched, named && !active);
+  if (!matched && !unmatched) return null;
+  const users = accounts.data ?? d.users;
+  const names = named ? others.data : undefined;
+  return (
+    <section className="stack import-people">
+      <h2 className="section-title">{t("people.heading")}</h2>
+      {matched > 0 && <p>{t("people.matched", { count: matched })}</p>}
+      {matched > 0 && !active && (
+        <div className="import-users">
+          {users.map((u) => (
+            <span key={u.source_user_id} className="import-user" title={u.email ?? undefined}>
+              @{u.username} <ArrowRight size={11} /> @{u.local_username}
+            </span>
+          ))}
+          {!all && matched > users.length && (
+            <button type="button" className="link-btn small" onClick={() => setAll(true)}>
+              {t("people.more", { count: matched - users.length })}
+            </button>
+          )}
+        </div>
+      )}
+      {unmatched > 0 && (
+        <p>
+          {t("people.unmatched", { count: unmatched })} {unmatched_with_email > 0 && t("people.theirs", { count: unmatched, source: sourceName(d.source) })}
+        </p>
+      )}
+      {unmatched > 0 && !active && (
+        <button type="button" className="link-btn small import-fold" aria-expanded={!!names} aria-busy={others.isFetching} onClick={() => setNamed(!named)}>
+          {names ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          {t(names ? "people.hide" : "people.names")}
+        </button>
+      )}
+      <ErrorBox error={accounts.error ?? others.error} />
+      {names && (
+        <p className="import-names">
+          {names.map((u) => `@${u.username}`).join(", ")}
+          {unmatched > names.length && ` ${t("people.and_more", { count: unmatched - names.length })}`}
+        </p>
+      )}
+    </section>
   );
 }
 

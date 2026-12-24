@@ -68,6 +68,28 @@ to verify.
   passkey, ask for the password again. They are audited; a new or removed security key
   or passkey is emailed to the account.
 
+## Webhook signatures
+
+Each JSON webhook carries two HTTP Message Signatures (RFC 9421) by keys of the
+instance's own, `ed25519` and `ml-dsa-44` (post-quantum, FIPS 204). The public keys are
+at `/.well-known/http-message-signatures-directory`. A receiver that relies on them:
+
+- **Checks `X-Forgust-Hook-Id`**, which is signed, against the hook it expects. The keys
+  prove which instance sent a request, not which project: anyone who administers a
+  project there can point a webhook at any address, and it is signed as well.
+- **Requires the signature it wants** (or both), whichever others are there. Taking either one
+  is only as strong as the weaker.
+- **Compares `Content-Digest`** with the body, refuses an old `created`, and an
+  `X-Forgust-Delivery` it has already handled.
+
+The `ml-dsa-44` signature takes 3 KB of headers. A receiver that refuses them (uWSGI takes
+4 KB by default) needs a larger header buffer, or `webhooks_post_quantum = false` under
+`[features]`, which leaves `ed25519` alone. When the keys can't be read, webhooks go out
+without these signatures, and their delivery log says so.
+
+A webhook's secret (`X-Forgust-Signature`, Standard Webhooks) is per hook, and has no such
+condition. HMAC-SHA256 is not known to be weakened by quantum computers in practice.
+
 ## MCP code mode
 
 Off until an administrator turns it on (Admin, Settings). Its `search_api` and

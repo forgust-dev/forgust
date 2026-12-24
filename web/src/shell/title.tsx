@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { useNav } from "./nav";
 
 type Own = { key: string; title: string };
@@ -9,7 +11,7 @@ const TitleCtx = createContext<Register>({ set: () => {}, drop: () => {} });
 
 /**
  * The browser's tab names the page: what it shows first (the name a page gives itself,
- * else its breadcrumbs, the last first), then its project or group, then the site. Tabs,
+ * else its breadcrumbs, the last first), then its project or group or the admin area, then the site. Tabs,
  * history and bookmarks are told apart by their start. While a page's context loads, the
  * last title stays.
  */
@@ -25,14 +27,17 @@ export function TitleProvider({ children }: { children: ReactNode }) {
   const drop = useCallback((key: string) => setOwns((o) => o.filter((x) => x.key !== key)), []);
   const register = useMemo(() => ({ set, drop }), [set, drop]);
   const own = owns.at(-1)?.title;
+  const { t } = useTranslation("nav");
+  const area = /^\/admin(\/|$)/.test(useLocation().pathname) ? t("menu.admin_area") : null;
   useEffect(() => {
     if (nav.kind === "pending") return;
     const at = nav.kind === "project" ? { path: nav.project.full_path, crumbs: nav.crumbs } : nav.kind === "group" ? { path: nav.group.full_path, crumbs: nav.crumbs } : null;
     const parts = own ? [own] : (at?.crumbs ?? []).map((c) => c.label).reverse();
     if (at) parts.push(at.path);
+    else if (area) parts.push(area);
     parts.push("Forgust");
     document.title = parts.join(" · ");
-  }, [nav, own]);
+  }, [nav, own, area]);
   return <TitleCtx.Provider value={register}>{children}</TitleCtx.Provider>;
 }
 

@@ -61,6 +61,9 @@
     "upload": "Upload a picture",
     "removed": "Picture removed",
     "remove": "Remove",
+    "remove_title": "Remove this picture?",
+    "remove_body": "The first letter of the name shows {{where}} instead.",
+    "remove_action": "Remove picture",
     "hint": "PNG, JPEG, GIF or WebP, up to 5 MB. It is cropped to a square and shown {{where}}.",
     "file": "Picture file",
     "updated": "Picture updated"
@@ -83,7 +86,8 @@
     "delete_tag": "Delete tag",
     "delete_tag_name": "Delete tag {{name}}",
     "delete_tag_title": "Delete the tag {{name}}?",
-    "delete_tag_body": "{{image}} can no longer be pulled."
+    "delete_tag_body": "{{image}} can no longer be pulled.",
+    "from_server": "Pull from a server"
   },
   "cleanup": {
     "title": "Cleanup policy",
@@ -94,7 +98,7 @@
     "enable": "Clean up tags every day",
     "keep": "Keep the newest",
     "keep_hint": "tags of each image (empty: no minimum)",
-    "older": "Remove tags older than, in days",
+    "older": "Remove tags older than (days)",
     "older_hint": "empty: any age",
     "names": "Tags that may be removed",
     "names_hint": "a regular expression over the whole name, e.g. .* or v.+",

@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Container, Trash2 } from "lucide-react";
+import { queryOptions, useAhead, useMutation, useQuery, useQueryClient } from "../../api/query";
+import { Container, KeyRound, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, type S } from "../../api/client";
 import { ago, size } from "../../words";
-import { AS_TYPED, Badge, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
+import { AS_TYPED, Commands, Empty, ErrorBox, Field, ListHead, Q, Section } from "../../components/ui";
 import type { Ctx } from "./Project";
+import { giveAccessLink } from "../../machineAccessLink";
 import { useConfirm } from "../../shell/dialog";
 import { Switch } from "../../components/controls";
 import { SaveRow, useSaved } from "../../components/settings";
@@ -14,9 +16,16 @@ import { SaveRow, useSaved } from "../../components/settings";
 export function Registry({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["project", "nav"]);
   const q = useQuery({ queryKey: ["registry", ctx.p.id], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry`) });
+  useAhead(ctx.p.can_admin && cleanupOf(ctx));
   return (
     <div className="stack">
-      <ListHead title={t("nav:menu.container_registry")} sub={t("registry.sub")} />
+      <ListHead title={t("nav:menu.container_registry")} sub={t("registry.sub")}>
+        {ctx.p.can_admin && !ctx.p.archived && q.data?.enabled && (
+          <Link className="btn" to={giveAccessLink(ctx.web, "pull_images")}>
+            <KeyRound size={14} /> {t("registry.from_server")}
+          </Link>
+        )}
+      </ListHead>
       <Q q={q}>
         {(info) =>
           !info.enabled ? (
@@ -93,10 +102,9 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
         <button className="link-btn grow ellipsis mono" onClick={() => setOpen(!open)} aria-expanded={open}>
           {repo.location}
         </button>
-        <Badge>
-          {t("registry.tags", { count: repo.tags_count })}
-        </Badge>
-        <span className="small faint">{size(repo.size)}</span>
+        <span className="small faint">
+          {t("registry.tags", { count: repo.tags_count })} · {size(repo.size)}
+        </span>
         {ctx.p.can_admin && (
           <button
             className="icon-btn"
@@ -155,11 +163,14 @@ function ImageRepo({ ctx, repo }: { ctx: Ctx; repo: S["ImageRepository"] }) {
   );
 }
 
+const cleanupOf = (ctx: Ctx) =>
+  queryOptions({ queryKey: ["registry-cleanup", ctx.p.id], queryFn: () => api.get<S["CleanupPolicy"]>(`/projects/${ctx.p.id}/registry/cleanup_policy`) });
+
 function CleanupPolicy({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation("project");
   const qc = useQueryClient();
-  const key = ["registry-cleanup", ctx.p.id];
-  const q = useQuery({ queryKey: key, queryFn: () => api.get<S["CleanupPolicy"]>(`/projects/${ctx.p.id}/registry/cleanup_policy`) });
+  const key = cleanupOf(ctx).queryKey;
+  const q = useQuery(cleanupOf(ctx));
   return (
     <Section title={t("cleanup.title")} description={t("cleanup.description")}>
       <Q q={q}>{(p) => <CleanupForm ctx={ctx} initial={p} onSaved={() => qc.invalidateQueries({ queryKey: key })} />}</Q>

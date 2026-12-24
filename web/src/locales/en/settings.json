@@ -2,27 +2,13 @@
   "run_now": "Run now",
   "example": "e.g. {{example}}",
   "repository": {
-    "sub": "Protected branches and tags, push rules, locked files, and keys and tokens to clone the repository."
-  },
-  "deploy_tokens": {
-    "description": "Credentials to clone the repository without a user account.",
-    "add": "Create a deploy token",
-    "created": "Deploy token created",
-    "new": "New deploy token",
-    "create": "Create deploy token",
-    "empty": "No deploy tokens.",
-    "can_push": "Can clone and push",
-    "can_clone": "Can clone",
-    "expires": "expires {{when}}",
-    "never_expires": "never expires",
-    "revoke_title": "Revoke the deploy token “{{name}}”?",
-    "revoke_body": "Machines that clone or push with it lose access at once."
+    "about": "Protected branches and tags, push rules, locked files and mirrors."
   },
   "automation": {
     "sub": "Built-in security scanning, dependency updates, AI review and the Forgust bot."
   },
   "integrations": {
-    "sub": "Webhooks and access tokens for scripts and other services, and this project's analytics in the Prometheus metrics."
+    "about": "Webhooks for other services, and this project's analytics in the Prometheus metrics."
   },
   "webhooks": {
     "project_description": "Call a URL when something happens in this project.",
@@ -44,9 +30,13 @@
     "url": "URL",
     "url_hint": "Private and loopback addresses are refused",
     "secret": "Secret",
-    "secret_hint": "Signs each delivery: {{header}}.",
+    "secret_signs": "Signs each delivery: {{header}}. A generated secret ({{prefix}}…) also signs it as Standard Webhooks says.",
+    "generate_secret": "Generate a secret",
+    "copy_secret": "Copy this secret to the receiver now. It will not be shown again.",
+    "added": "Webhook added",
     "posts": "Posts",
-    "json_hint": "The event's JSON payload, as GitLab sends it.",
+    "json_signed": "The event's JSON payload, as GitLab sends it. Also signed with this server's own keys (HTTP Message Signatures), published at {{keys}}.",
+    "check_hook_id": "A receiver that relies on this server's keys must also check {{header}}: every project here is signed with the same keys.",
     "chat_hint": "One short message per event, in the shape of the app's incoming webhook. Not sent: pipelines starting, jobs passing, merge request updates.",
     "empty": "No webhooks.",
     "called_on": "Called on {{events}}",
@@ -62,20 +52,9 @@
     "status": {
       "pending": "Pending"
     },
-    "attempts": "{{attempts}} attempt(s) · {{ms}} ms · {{when}}"
-  },
-  "access_tokens": {
-    "project_description": "Tokens for scripts and integrations, acting as a bot member of this project.",
-    "add": "Create a token",
-    "created": "Token created",
-    "new": "New access token",
-    "role": "Role",
-    "create": "Create token",
-    "empty": "No access tokens.",
-    "used": "used {{when}}",
-    "never_used": "never used",
-    "revoke_title": "Revoke the token “{{name}}”?",
-    "revoke_body": "Scripts and integrations that use it lose access at once."
+    "attempts_one": "{{count}} attempt · {{ms}} ms · {{when}}",
+    "attempts_many": "{{count}} attempts · {{ms}} ms · {{when}}",
+    "attempts_other": "{{count}} attempts · {{ms}} ms · {{when}}"
   },
   "protect": {
     "levels": {
@@ -149,7 +128,7 @@
     "description": "Checks every push (and every commit made in the browser) must pass.",
     "secrets": "Refuse files that look like secrets (private keys, credentials)",
     "signed": "Accept only verified signed commits",
-    "max_size": "Largest file, in MB",
+    "max_size": "Largest file (MB)",
     "max_size_hint": "0: no limit (Git LFS files do not count)",
     "advanced": "Advanced rules: patterns for commit messages, author emails and branch names",
     "message": "Commit messages must match",
@@ -340,21 +319,7 @@
     "when_full": "Once a quota is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; reading, deleting and CI jobs carry on. Administrators set quotas."
   },
   "keys": {
-    "description": "SSH keys that reach this repository only, read-only unless allowed to write.",
-    "add": "Add a deploy key",
-    "new": "New deploy key",
-    "title": "Title",
-    "key": "Public key",
-    "write": "Grant write access",
-    "add_key": "Add key",
-    "empty": "No deploy keys.",
-    "can_push": "Can read and push",
-    "can_read": "Can read",
-    "added": "added {{when}}",
-    "delete_name": "Delete deploy key {{name}}",
-    "delete_title": "Delete the deploy key “{{name}}”?",
-    "delete_body": "Machines that use it can no longer reach this repository.",
-    "delete": "Delete key"
+    "key": "Public key"
   },
   "mirrors": {
     "description": "Keep this repository in step with another one, on any forge: pull its branches and tags from there (this repository is then read-only), or push them there after every change. Only the repository is mirrored: not issues, merge requests or LFS files.",
@@ -435,8 +400,7 @@
   },
   "tokens": {
     "revoked": "Revoked",
-    "revoke": "Revoke",
-    "revoke_token": "Revoke token"
+    "revoke": "Revoke"
   },
   "registries": {
     "title": "Private registries",
@@ -474,5 +438,134 @@
     "delete_body_many": "Merge requests no longer wait for its {{count}} approvals.",
     "delete_body_other": "Merge requests no longer wait for its {{count}} approvals.",
     "delete": "Delete rule"
+  },
+  "machine_access": {
+    "title": "What has access",
+    "project_description": "Servers, scripts and services that reach this project without a person's account: what each one does, when it was last used, and until when.",
+    "group_description": "Servers, scripts and services that reach every project of the group without a person's account: what each one does, when it was last used, and until when.",
+    "project_sub": "Let a server, a script or another service in, each with its own access.",
+    "group_sub": "Let a server, a script or another service into every project of the group, each with its own access.",
+    "give": "Give access",
+    "given": "Access given",
+    "empty": "No machine has access.",
+    "show_ended_one": "Show {{count}} that no longer works",
+    "show_ended_many": "Show {{count}} that no longer work",
+    "show_ended_other": "Show {{count}} that no longer work",
+    "hide_ended": "Hide those that no longer work",
+    "jobs": "A CI job of another project needs no secret: allow its project in <a>Job token access</a>.",
+    "kind": {
+      "deploy_key": "Deploy key",
+      "deploy_token": "Deploy token",
+      "access_token": "Access token"
+    },
+    "does": {
+      "pull_code": "Pulls code",
+      "push_code": "Pulls and pushes code",
+      "pull_images": "Pulls images",
+      "push_images": "Pulls and pushes images",
+      "read_api": "Reads the API",
+      "api": "Reads and changes through the API",
+      "mcp": "Reads over MCP"
+    },
+    "soon": "Expires soon",
+    "idle": "Not used for 3 months",
+    "expired": "Expired",
+    "used": "used {{when}}",
+    "never_used": "never used",
+    "use_unknown": "no use recorded",
+    "expires": "expires {{when}}",
+    "no_expiry": "never expires",
+    "overlap": "old secret stops {{when}}",
+    "purpose": "What does it need to do?",
+    "purposes": {
+      "pull_code": {
+        "name": "Pull code",
+        "hint": "A server that clones or updates"
+      },
+      "push_code": {
+        "name": "Push code",
+        "hint": "A script that commits"
+      },
+      "pull_images": {
+        "name": "Pull images",
+        "hint": "Docker, Compose, Kubernetes"
+      },
+      "push_images": {
+        "name": "Push images",
+        "hint": "A build outside Forgust"
+      },
+      "api": {
+        "name": "Call the API",
+        "hint": "A script or another service"
+      },
+      "other": {
+        "name": "Something else",
+        "hint": "Choose the token and its scopes"
+      }
+    },
+    "name_example": "prod-server",
+    "name_hint": "The machine or service it is for. One each: you can then stop one without the others.",
+    "over": "Connects with",
+    "over_https": "A token (HTTPS)",
+    "over_ssh": "An SSH key",
+    "keygen": "Made on the machine with <code>ssh-keygen -t ed25519</code>; paste the <code>.pub</code> file.",
+    "key_protected": "A protected branch takes its pushes once that branch's rule allows deploy keys.",
+    "guarded": "It pushes to protected branches",
+    "guarded_off": "Without this, protected branches refuse its pushes.",
+    "guarded_on": "It acts as a bot, with the role below: choose one that the branch's rule lets push.",
+    "api_access": "It may",
+    "api_read": "Read",
+    "api_write": "Read and change",
+    "type": "Type",
+    "scopes": "Scopes",
+    "role": "Role",
+    "role_hint": "It acts as a bot with this role: the lowest that does the work.",
+    "expiry": "Expires",
+    "last_day": "Last day",
+    "terms": {
+      "days_one": "In {{count}} day ({{date}})",
+      "days_many": "In {{count}} days ({{date}})",
+      "days_other": "In {{count}} days ({{date}})",
+      "never": "Never",
+      "date": "On a date…"
+    },
+    "on_machine": "On the machine",
+    "key_added": "The key can be used now.",
+    "recipe": {
+      "git": "Git",
+      "docker": "Docker",
+      "kubernetes": "Kubernetes",
+      "api": "API"
+    },
+    "recipe_note": {
+      "git": "Git keeps this address in the clone: later pulls need nothing more.",
+      "docker": "Docker Compose uses the same sign-in.",
+      "kubernetes": "Then name <code>{{secret}}</code> under <code>imagePullSecrets</code> in the pod.",
+      "api": "The same header works on every address of the API."
+    },
+    "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
+    "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",
+    "rotate": "Rotate",
+    "rotate_name": "Rotate {{name}}",
+    "rotate_title": "Rotate “{{name}}”",
+    "rotate_it": "Create the new secret",
+    "rotate_about": "It keeps its name and its rights, and gets a new secret to put on the machine.",
+    "rotate_again": "A machine may still use the secret before this one, due to stop {{when}}. Rotating again stops that one now.",
+    "old_secret": "The old secret",
+    "old_secret_hint": "If it may have leaked, stop it now.",
+    "overlaps": {
+      "24": "Works for 24 more hours",
+      "168": "Works for 7 more days",
+      "0": "Stops now"
+    },
+    "rotated": {
+      "24": "The old secret works for 24 more hours, or less if it was due to expire sooner.",
+      "168": "The old secret works for 7 more days, or less if it was due to expire sooner.",
+      "0": "The old secret no longer works."
+    },
+    "revoke_name": "Revoke {{name}}",
+    "revoke_title": "Revoke the access “{{name}}”?",
+    "revoke_body": "Whatever uses it loses access at once.",
+    "revoke_access": "Revoke access"
   }
 }

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../../api/query";
 import { BookOpen, ExternalLink, FileArchive, Image, Link2, Package, Paperclip, Pencil, Plus, Tag, Trash2, Clock } from "lucide-react";
 import { api, enc, refLink, type S } from "../../api/client";
 import { ago, moment, size } from "../../words";
@@ -134,7 +134,6 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
             <>
               {upcoming}
               {refs}
-              <span aria-hidden="true">·</span>
               {when}
             </>
           }
@@ -331,7 +330,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
   const toast = useToast();
   const [params] = useSearchParams();
   // editing a release keeps its tag: no picker
-  const tags = useTags(ctx, !r);
+  const tags = useTags(ctx, { enabled: !r });
   const [tag, setTag] = useState(r?.tag_name ?? params.get("tag") ?? "");
   const [from, setFrom] = useState(ctx.p.default_branch ?? "main");
   const [tagMessage, setTagMessage] = useState("");

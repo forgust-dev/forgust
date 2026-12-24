@@ -1,5 +1,5 @@
-import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useMemo, useState, type FocusEvent, type ReactNode } from "react";
+import { queryOptions, useQuery } from "../../api/query";
 import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -181,7 +181,7 @@ export function columns(ids: string[], needs: { from: string; to: string }[], pe
   return R;
 }
 
-/** Whether the columns of the picture have room in `width` pixels: a card needs 200 at least, the
+/** Whether the columns of the picture have room in `width` pixels: a card needs 190 at least, the
  *  arrows between two columns 52, the frame 52; else, and always on a phone, the cards go one
  *  under the other, the broken first. */
 export function fits(told: S["MapParts"], width: number) {
@@ -189,7 +189,7 @@ export function fits(told: S["MapParts"], width: number) {
     told.parts.map((p) => p.id),
     told.needs,
   ).length;
-  return width >= 600 && width >= n * 200 + (n - 1) * 52 + 52;
+  return width >= 600 && width >= n * 190 + (n - 1) * 52 + 52;
 }
 
 type Line = { key: string; d: string; head: string; from: string; to: string };
@@ -254,6 +254,63 @@ function Lines({ stage: el, needs, lit, bright }: { stage: HTMLDivElement | null
       ))}
     </svg>
   );
+}
+
+/** Kept between a card and the details beside it. */
+const MARGIN = 20;
+
+/** How far left the picture stands: the details, over its right side, never hide the part chosen. It
+ *  moves no further than that takes, with those its arrows lead to when they have room too, not at
+ *  all when they show already, and goes back once the details close. A card the Tab key reaches out
+ *  of sight comes back the same way. `near`: the part chosen and those next to it. */
+function useClear(stage: HTMLDivElement | null, chosen: string | undefined, near: Set<string> | null) {
+  const [by, setBy] = useState(0);
+  // a page that opens on a part opens there: the picture glides from then on
+  const [glides, setGlides] = useState(false);
+  useEffect(() => setGlides(true), []);
+  // where the cards stand on the picture, wherever that is, and how much of it the details leave
+  const measure = () => {
+    const frame = stage?.parentElement;
+    const panel = frame?.querySelector(":scope > .smart-panel");
+    // under the picture on a small screen, or none: nothing to clear
+    if (!stage || !frame || !panel || getComputedStyle(panel).position !== "absolute") return null;
+    const from = stage.getBoundingClientRect().left;
+    return {
+      free: panel.getBoundingClientRect().left - frame.getBoundingClientRect().left - MARGIN,
+      at: (card: Element | null) => {
+        const r = card?.getBoundingClientRect();
+        return r ? [{ left: r.left - from, right: r.right - from }] : [];
+      },
+    };
+  };
+  const key = near ? [...near].join(" ") : "";
+  useLayoutEffect(() => {
+    if (!stage) return;
+    const place = () => {
+      const m = measure();
+      const card = (id: string) => m?.at(stage.querySelector(`[data-part="${CSS.escape(id)}"]`)) ?? [];
+      const [mine] = chosen ? card(chosen) : [];
+      if (!m || !mine) return setBy(0);
+      const all = [...(near ?? [])].flatMap(card);
+      setBy((now) => {
+        const shows = (c: { left: number; right: number }) => c.left >= now && c.right - now <= m.free;
+        if (all.every(shows)) return now;
+        const whole = Math.max(...all.map((c) => c.right)) - m.free;
+        if (whole <= Math.min(...all.map((c) => c.left)) - MARGIN) return Math.max(0, whole);
+        return shows(mine) ? now : Math.max(0, mine.right - m.free);
+      });
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(stage);
+    return () => watch.disconnect();
+  }, [stage, chosen, key]);
+  const onFocus = (e: FocusEvent) => {
+    const m = e.target.matches(":focus-visible") ? measure() : null;
+    const [c] = m?.at(e.target.closest("[data-part]")) ?? [];
+    if (m && c) setBy((now) => (c.left < now ? Math.max(0, c.left - MARGIN) : Math.max(now, c.right - m.free)));
+  };
+  return { style: { transform: by ? `translateX(${-by}px)` : undefined, transition: glides ? undefined : "none" }, onFocus };
 }
 
 /** What is going on with a part now, the loudest first: broken, then what may break it, then who
@@ -477,6 +534,7 @@ export function PartsView({ web, map, now, chosen, select, panel, found, toAll, 
     : found
       ? new Set(parts.filter((p) => p.blocks.some((id) => found.includes(id))).map((p) => p.id))
       : null;
+  const clear = useClear(stage, mine?.id, mine ? bright : null);
   const who = useMemo(() => namer(map.blocks, me), [map.blocks, me]);
   const card = (p: ShownPart) => <PartCard key={p.id} p={p} on={mine?.id === p.id} dim={!!bright && !bright.has(p.id)} who={who} onSelect={() => select(p.id)} />;
   const elsewhere = <Elsewhere web={web} map={map} parts={parts} now={now} />;
@@ -493,7 +551,7 @@ export function PartsView({ web, map, now, chosen, select, panel, found, toAll, 
       {elsewhere}
       {told.says === "tools" && <p className="parts-say">{t("parts.tools")}</p>}
       <div className={`smart-frame parts-frame${listed ? " listed" : ""}`}>
-        <div className="parts-stage" ref={setStage}>
+        <div className="parts-stage" ref={setStage} {...clear}>
           {listed ? (
             <div className="parts-list">
               {[...parts].sort((a, b) => rank(a) - rank(b)).map(card)}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO deploy_keys_projects (deploy_key_id, project_id, can_push, expires_at, created_by) VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (deploy_key_id, project_id) DO UPDATE\n            SET can_push = EXCLUDED.can_push, expires_at = EXCLUDED.expires_at, created_by = EXCLUDED.created_by, expiry_warned_at = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Bool",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "844f479bb6fafe64f8acab222ce8d662d1ebe591fd72cfcc03ed6269b42b0678"
+}

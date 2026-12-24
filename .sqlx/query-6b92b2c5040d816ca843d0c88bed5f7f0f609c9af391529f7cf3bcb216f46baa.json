@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at,\n                  CASE WHEN deadline <= now() THEN deadline END AS archived_at,\n                  coalesce(expires_at <= now(), false) AS \"expired!\",\n                  (NOT revoked AND EXISTS (\n                      SELECT 1 FROM oauth_refresh_tokens r\n                       WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now() AND r.used_at IS NULL\n                  )) AS \"has_unexpired_refresh_token!\",\n                  CASE WHEN deadline > now() THEN deadline END AS archives_at\n             FROM personal_access_tokens t\n             CROSS JOIN LATERAL (\n                 SELECT least(revoked_at + make_interval(days => $2), expires_at + make_interval(days => $3)) AS deadline\n             ) archive\n            WHERE user_id = $1 ORDER BY created_at DESC",
+  "query": "SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at, previous_expires_at,\n                  CASE WHEN deadline <= now() THEN deadline END AS archived_at,\n                  coalesce(expires_at <= now(), false) AS \"expired!\",\n                  (NOT revoked AND EXISTS (\n                      SELECT 1 FROM oauth_refresh_tokens r\n                       WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now() AND r.used_at IS NULL\n                  )) AS \"has_unexpired_refresh_token!\",\n                  CASE WHEN deadline > now() THEN deadline END AS archives_at\n             FROM personal_access_tokens t\n             CROSS JOIN LATERAL (\n                 SELECT least(revoked_at + make_interval(days => $2), expires_at + make_interval(days => $3)) AS deadline\n             ) archive\n            WHERE user_id = $1 ORDER BY created_at DESC",
   "describe": {
     "columns": [
       {
@@ -126,24 +126,35 @@
       },
       {
         "ordinal": 11,
+        "name": "previous_expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "previous_expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "archived_at",
         "type_info": "Timestamptz",
         "origin": "Expression"
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "expired!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "has_unexpired_refresh_token!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "archives_at",
         "type_info": "Timestamptz",
         "origin": "Expression"
@@ -168,11 +179,12 @@
       true,
       false,
       true,
+      true,
       null,
       null,
       null,
       null
     ]
   },
-  "hash": "24775dc726d5ad94619ba8b542149810c7a259f906691581ee79e5aba21bdc3a"
+  "hash": "6b92b2c5040d816ca843d0c88bed5f7f0f609c9af391529f7cf3bcb216f46baa"
 }

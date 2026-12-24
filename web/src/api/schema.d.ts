@@ -556,7 +556,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The scheduled tasks an administrator may run now. */
+        /** The tasks an administrator may run now, with when each runs on its own. */
         get: operations["runnable"];
         put?: never;
         post?: never;
@@ -575,7 +575,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run a scheduled task now (queued; at most one waits at a time). */
+        /** Run a task now (queued; at most one waits at a time). */
         post: operations["run_task"];
         delete?: never;
         options?: never;
@@ -1324,6 +1324,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/groups/{id}/access_tokens/{bot_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a group access token a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session). */
+        post: operations["rotate_access_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups/{id}/analytics/ci": {
         parameters: {
             query?: never;
@@ -1459,6 +1476,23 @@ export interface paths {
         post?: never;
         /** Revoke a deploy token (Owners only). */
         delete: operations["revoke_deploy_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/deploy_tokens/{token_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a deploy token of the group a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session). */
+        post: operations["rotate_deploy_token"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1873,6 +1907,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Projects of the source for what is typed so far (`path`): an owner's once it says `owner/` (100
+         *     at most, to narrow while typing), those of that name after it (10), or by words (10); nothing
+         *     typed, the token's own. Never waits: a source that refuses, has reached its limit or is slow
+         *     suggests nothing.
+         */
+        post: operations["suggest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports/{id}": {
         parameters: {
             query?: never;
@@ -1880,7 +1936,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One import with its projects and the source users seen so far (its creator or an administrator). */
+        /** One import with its projects and how many people it matched here (its creator or an administrator). */
         get: operations["show"];
         put?: never;
         post?: never;
@@ -1935,6 +1991,23 @@ export interface paths {
         put?: never;
         /** After the dry run: import the projects for real. */
         post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{id}/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The source's people an import has seen so far, matched to an account here or not, by username (2000 at most). */
+        get: operations["users"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2043,6 +2116,23 @@ export interface paths {
         post?: never;
         /** Revoke a project access token: blocks its bot and removes its membership (Maintainers). */
         delete: operations["revoke_access_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/access_tokens/{bot_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a project access token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers who may grant its role; needs a signed-in browser session). */
+        post: operations["rotate_access_token"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2452,6 +2542,23 @@ export interface paths {
         post?: never;
         /** Revoke a deploy token (Maintainers). */
         delete: operations["revoke_deploy_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/deploy_tokens/{token_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a deploy token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers; needs a signed-in browser session). */
+        post: operations["rotate_deploy_token"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4522,11 +4629,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * The last commit of each entry of a directory (a `git log -1 -- <path>` per
-         *     entry, fast with the commit-graph's changed-path filters). Cached per
-         *     commit once complete.
-         */
+        /** The last commit of each entry of a directory. Cached per commit once complete. */
         get: operations["last_commits"];
         put?: never;
         post?: never;
@@ -6437,6 +6540,12 @@ export interface components {
              */
             mcp_used_at?: string | null;
             name: string;
+            /**
+             * Format: date-time
+             * @description Until when the secret before the last rotation still works (project and
+             *     group access tokens only).
+             */
+            previous_expires_at?: string | null;
             revoked: boolean;
             /** Format: date-time */
             revoked_at?: string | null;
@@ -6458,10 +6567,19 @@ export interface components {
             bot_user_id: number;
             bot_username: string;
             /** Format: date-time */
+            created_at: string;
+            /** @description Whether `expires_at` has passed, by the server's clock. */
+            expired: boolean;
+            /** Format: date-time */
             expires_at?: string | null;
             /** Format: date-time */
             last_used_at?: string | null;
             name: string;
+            /**
+             * Format: date-time
+             * @description Until when the secret before the last rotation still works.
+             */
+            previous_expires_at?: string | null;
             revoked: boolean;
             scopes: string[];
         };
@@ -6542,6 +6660,11 @@ export interface components {
         };
         AddDeployKey: {
             can_push?: boolean;
+            /**
+             * Format: date-time
+             * @description Until when it reaches this project; no end when left out.
+             */
+            expires_at?: string | null;
             key: string;
             title: string;
         };
@@ -8081,27 +8204,53 @@ export interface components {
         };
         DeployKey: {
             can_push: boolean;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When this project added it.
+             */
             created_at: string;
+            /** @description Whether `expires_at` has passed, by the server's clock. */
+            expired: boolean;
+            /**
+             * Format: date-time
+             * @description Until when it reaches this project.
+             */
+            expires_at?: string | null;
             fingerprint: string;
             /** Format: int64 */
             id: number;
+            /**
+             * Format: date-time
+             * @description Its last use on this project.
+             */
+            last_used_at?: string | null;
             title: string;
         };
         DeployToken: {
             /** Format: date-time */
             created_at: string;
+            /** @description Whether `expires_at` has passed, by the server's clock. */
+            expired: boolean;
             /** Format: date-time */
             expires_at?: string | null;
             /** Format: int64 */
             id: number;
+            /** Format: date-time */
+            last_used_at?: string | null;
             name: string;
             /** Format: int64 */
             namespace_id?: number | null;
+            /**
+             * Format: date-time
+             * @description Until when the secret before the last rotation still works.
+             */
+            previous_expires_at?: string | null;
             /** Format: int64 */
             project_id?: number | null;
             revoked: boolean;
             scopes: string[];
+            /** @description The secret's first characters; None for tokens made before it was kept. */
+            token_prefix?: string | null;
             username: string;
         };
         Deployment: {
@@ -8482,6 +8631,7 @@ export interface components {
             can_create_project: boolean;
             can_create_subgroup: boolean;
             policy?: components["schemas"]["OrgPolicyDto"] | null;
+            registry?: components["schemas"]["RegistryAddress"] | null;
         };
         GroupDto: {
             /** @description The avatar's URL (versioned), when it has one. */
@@ -8703,9 +8853,30 @@ export interface components {
             user_id: number;
         };
         ImportDetail: components["schemas"]["Import"] & {
+            /** @description How many of the source's people were seen so far, and have an account here. */
+            people: components["schemas"]["ImportPeople"];
             projects: components["schemas"]["ImportProject"][];
-            /** @description Source users seen so far and who they are here. */
+            /** @description The first 20 matched to an account here, by username (`/imports/{id}/users` has the others). */
             users: components["schemas"]["ImportUser"][];
+        };
+        /** @description How many of the source's people an import has seen so far. */
+        ImportPeople: {
+            /**
+             * Format: int64
+             * @description Matched to an account here, by their email.
+             */
+            matched: number;
+            /**
+             * Format: int64
+             * @description With no account here: what they wrote keeps their name.
+             */
+            unmatched: number;
+            /**
+             * Format: int64
+             * @description Those of `unmatched` whose email the source shows: what they wrote becomes theirs once an
+             *     account here confirms it.
+             */
+            unmatched_with_email: number;
         };
         ImportProject: {
             error?: string | null;
@@ -10934,6 +11105,7 @@ export interface components {
             pull_mirror?: string | null;
             /** @description Older paths that still redirect here. */
             redirects: string[];
+            registry?: components["schemas"]["RegistryAddress"] | null;
             /** @description The viewer starred it (never for someone signed out or a token). */
             starred: boolean;
             storage_warning?: components["schemas"]["Warning"] | null;
@@ -10986,7 +11158,12 @@ export interface components {
              */
             weeks: components["schemas"]["HealthWeek"][];
         };
+        /** @description A project found: what its row in any list of projects shows. */
         ProjectHit: {
+            /** @description Read-only (its Owner can unarchive it). */
+            archived: boolean;
+            /** @description The avatar's URL (versioned), when it has one. */
+            avatar_url?: string | null;
             description: string;
             full_path: string;
             /** Format: int64 */
@@ -10994,7 +11171,15 @@ export interface components {
             /** Format: date-time */
             last_activity_at: string;
             name: string;
-            /** Format: int32 */
+            /**
+             * Format: int64
+             * @description How many people starred it.
+             */
+            star_count: number;
+            /**
+             * Format: int32
+             * @description 0 private, 10 internal, 20 public.
+             */
             visibility: number;
         };
         /**
@@ -11284,6 +11469,13 @@ export interface components {
             password: string;
             username: string;
         };
+        /** @description Where a project's images are pushed and pulled. */
+        RegistryAddress: {
+            /** @description `CI_REGISTRY`: what `docker login` takes. */
+            host: string;
+            /** @description `CI_REGISTRY_IMAGE`. */
+            image: string;
+        };
         RegistryInfo: {
             enabled: boolean;
             /** @description `CI_REGISTRY`: what `docker login` takes. */
@@ -11559,6 +11751,20 @@ export interface components {
             reviews: number;
             username: string;
         };
+        /** @description A new secret for a machine's access, under the same name and rights. */
+        RotateToken: {
+            /**
+             * Format: date-time
+             * @description When the new secret expires; never when left out.
+             */
+            expires_at?: string | null;
+            /**
+             * Format: int32
+             * @description For how many hours the secret it replaces still works, so that the machine
+             *     can be given the new one: 24 when left out, 168 at most, 0 to stop it at once.
+             */
+            overlap_hours?: number;
+        };
         RuleBody: {
             /** Format: int32 */
             approvals_required: number;
@@ -11581,6 +11787,13 @@ export interface components {
         };
         Runnable: {
             description: string;
+            /**
+             * Format: date-time
+             * @description When its schedule last queued it.
+             */
+            last_scheduled_at?: string | null;
+            /** @description When it runs on its own, as a cron line (UTC); null for one that runs on demand only. */
+            schedule?: string | null;
             task: string;
         };
         Runner: {
@@ -12333,6 +12546,17 @@ export interface components {
             /** Format: int64 */
             uploads_count: number;
         };
+        SuggestedProject: {
+            description: string;
+            full_path: string;
+            /** @description private / internal / public */
+            visibility: string;
+        };
+        Suggestions: {
+            /** @description The source has others: asking with more of the name finds them. */
+            more: boolean;
+            projects: components["schemas"]["SuggestedProject"][];
+        };
         Tag: {
             /** Format: date-time */
             created_at: string;
@@ -12365,12 +12589,12 @@ export interface components {
             failed: number;
             /**
              * Format: int64
-             * @description Waiting to run (now or later).
+             * @description Waiting for their first run (now or later).
              */
             queued: number;
             /**
              * Format: int64
-             * @description Failed at least once, will try again.
+             * @description Failed at least once, waiting to try again.
              */
             retrying: number;
             /**
@@ -12379,6 +12603,11 @@ export interface components {
              */
             running: number;
             task: string;
+            /**
+             * Format: date-time
+             * @description Since when the oldest that could run now waits for a worker; null when none does.
+             */
+            waiting_since?: string | null;
         };
         TestCaseBrief: {
             classname: string;
@@ -14725,6 +14954,29 @@ export interface operations {
             };
         };
     };
+    rotate_access_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateToken"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewToken"];
+                };
+            };
+        };
+    };
     group_ci: {
         parameters: {
             query?: never;
@@ -14988,6 +15240,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    rotate_deploy_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateToken"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewToken"];
+                };
             };
         };
     };
@@ -15601,6 +15876,29 @@ export interface operations {
             };
         };
     };
+    suggest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suggestions"];
+                };
+            };
+        };
+    };
     show: {
         parameters: {
             query?: never;
@@ -15681,6 +15979,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportDetail"];
+                };
+            };
+        };
+    };
+    users: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Those matched to an account here, or the others. */
+                matched: boolean;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportUser"][];
                 };
             };
         };
@@ -15908,6 +16228,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    rotate_access_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateToken"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewToken"];
+                };
             };
         };
     };
@@ -16570,6 +16913,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    rotate_deploy_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateToken"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewToken"];
+                };
             };
         };
     };

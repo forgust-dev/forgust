@@ -61,6 +61,9 @@
     "upload": "Téléverser une image",
     "removed": "Image supprimée",
     "remove": "Supprimer",
+    "remove_title": "Supprimer cette image ?",
+    "remove_body": "À la place, la première lettre du nom s’affiche {{where}}.",
+    "remove_action": "Supprimer l’image",
     "hint": "PNG, JPEG, GIF ou WebP, jusqu’à 5 Mo. Elle est recadrée en carré et affichée {{where}}.",
     "file": "Fichier de l’image",
     "updated": "Image mise à jour"
@@ -83,7 +86,8 @@
     "delete_tag": "Supprimer le tag",
     "delete_tag_name": "Supprimer le tag {{name}}",
     "delete_tag_title": "Supprimer le tag {{name}} ?",
-    "delete_tag_body": "{{image}} ne pourra plus être récupérée."
+    "delete_tag_body": "{{image}} ne pourra plus être récupérée.",
+    "from_server": "Récupérer depuis un serveur"
   },
   "cleanup": {
     "title": "Règles de nettoyage",
@@ -94,7 +98,7 @@
     "enable": "Nettoyer les tags tous les jours",
     "keep": "Garder les plus récents",
     "keep_hint": "tags de chaque image (vide : aucun minimum)",
-    "older": "Âge minimal des tags à supprimer, en jours",
+    "older": "Âge minimal des tags à supprimer (jours)",
     "older_hint": "vide : aucun minimum",
     "names": "Tags qui peuvent être supprimés",
     "names_hint": "une expression régulière sur le nom entier, par ex. .* ou v.+",

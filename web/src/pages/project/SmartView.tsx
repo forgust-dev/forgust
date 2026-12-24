@@ -1,6 +1,6 @@
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, Ref } from "react";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "../../api/query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -17,6 +17,7 @@ import {
   HandHeart,
   History as HistoryIcon,
   Hourglass,
+  Loader2,
   Maximize2,
   Minimize2,
   Pause,
@@ -58,9 +59,11 @@ import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, authorOf, awai
 import { Segmented, Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
+import { isLeaving } from "../../shell/arrive";
 import { readPref, writePref } from "../../shell/theme";
 import { useAct } from "../../shell/toast";
 import { useNarrow } from "../../shell/media";
+import { glideTo } from "../../shell/scroll";
 import { useSession } from "../../session";
 import { composing } from "../../shell/platform";
 import type { AssayEdit } from "./assayToml";
@@ -478,7 +481,8 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
   if (run.state === "pending") {
     return (
       <div className="banner info" role="status">
-        <span className="grow small">
+        <Loader2 size={16} className="spin" aria-hidden />
+        <span className="grow">
           {view.map ? <Trans t={t} i18nKey="run.newer" values={{ commit }} components={{ code: <code /> }} /> : t("run.pending")}
         </span>
       </div>
@@ -487,7 +491,7 @@ function RunNote({ ctx, view }: { ctx: Ctx; view: S["SmartView"] }) {
   return (
     <div className="banner danger" role="alert">
       <AlertTriangle size={16} />
-      <span className="grow small">
+      <span className="grow">
         <Trans t={t} i18nKey={run.error ? "run.failed_why" : "run.failed"} values={{ commit, why: run.error ? sentenceEnd(run.error) : "" }} components={{ code: <code /> }} />
         {view.map && ` ${t("run.earlier")}`}
       </span>
@@ -804,7 +808,7 @@ function MapView({ ctx, gitRef, map, lay, found, words, broken: brokenNow, risks
         {!!on?.said.length && says}
         <div className="banner danger" role="alert">
           <AlertTriangle size={16} />
-          <span className="grow small">
+          <span className="grow">
             <NoMap why={map.config_error} file={refLink(ctx.web, "blob", gitRef, "assay.toml")} />
           </span>
         </div>
@@ -1747,7 +1751,7 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
               type="button"
               className={`smart-state ${own}`}
               title={t("ci.see_jobs")}
-              onClick={() => ci.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })}
+              onClick={() => glideTo(ci.current)}
             >
               <span aria-hidden>
                 <StatusIcon status={own} size={13} />
@@ -2273,7 +2277,8 @@ function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, ch
       return;
     }
     restart.current = false;
-    const timer = window.setTimeout(() => setAt(next.commit), PLAY_STEP);
+    // not once a link was clicked: a step changes the address, and would bring the map back
+    const timer = window.setTimeout(() => (isLeaving() ? setPlaying(false) : setAt(next.commit)), PLAY_STEP);
     return () => window.clearTimeout(timer);
   }, [playing, index, chapters, setAt]);
   // a step chosen stops the playing

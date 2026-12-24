@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
-import { CircleDot, FileSearch, FileText, FolderGit2, GitMerge, Search, Users, CornerDownLeft } from "lucide-react";
-import { AS_TYPED, useDebounced, useStyleWords } from "../components/ui";
+import { useQuery } from "../api/query";
+import { Archive, CircleDot, FileSearch, FileText, GitMerge, Search, CornerDownLeft } from "lucide-react";
+import { AS_TYPED, PlacePath, StateBadge, Tile, useDebounced, useStyleWords } from "../components/ui";
+import { Visibility, visibilityOf } from "../components/visibility";
 import type en from "../locales/en/search.json";
 import { api, escapeRe, qs, refLink, type S } from "../api/client";
 import { useSession } from "../session";
@@ -85,8 +86,10 @@ export function openPalette(mode: Mode = "all") {
   window.dispatchEvent(new CustomEvent(OPEN, { detail: mode }));
 }
 
-/** `hint`: faint, on the right; `file`: a path, its folder faint. */
-type Entry = { key: string; label: string; hint?: string; file?: boolean; icon: ReactElement; to: string };
+/** `hint`: faint, on the right; `file`: a path, its folder faint; `place`: a project or a group, drawn as in its list. */
+type Entry = { key: string; label: string; hint?: string; file?: boolean; place?: Place; icon: ReactElement; to: string };
+/** Who can see it (not known of one only visited), and whether it is archived. */
+type Place = { visibility?: number | string; archived?: boolean };
 /** A titled run of entries; `more` counts the matches left out, `moreHint` how to reach them. */
 type Section = { key: string; title: string; entries: Entry[]; more?: number; moreHint?: MoreHint; start?: number };
 /** To go on typing, or to open the file finder (`palette.more_<it>`). */
@@ -187,6 +190,24 @@ function FilePath({ path }: { path: string }) {
   );
 }
 
+/** A project or a group as its row in a list says it: its address, then who can see it. */
+function PlaceName({ path, place }: { path: string; place: Place }) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <span className="grow palette-place">
+      <span className="place">
+        <PlacePath path={path} />
+      </span>
+      {place.visibility !== undefined && <Visibility v={place.visibility} />}
+      {place.archived && (
+        <StateBadge tone="neutral" icon={Archive}>
+          {t("archived")}
+        </StateBadge>
+      )}
+    </span>
+  );
+}
+
 function Palette({ mode, close }: { mode: Mode; close: () => void }) {
   const nav = useNav();
   const navigate = useNavigate();
@@ -276,8 +297,14 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     // from the web IDE, a file opens in it
     const kind = inIde ? "ide" : "blob";
     const fileEntry = (f: string): Entry => ({ key: `f:${f}`, label: f, file: true, icon: <FileText size={15} />, to: refLink(`/${project!.full_path}`, kind, ref, f) });
-    const projectEntry = (p: { id: number; full_path: string }): Entry => ({ key: `p:${p.id}`, label: p.full_path, icon: <FolderGit2 size={15} />, to: `/${p.full_path}` });
-    const groupEntry = (g: { id: number; full_path: string }): Entry => ({ key: `g:${g.id}`, label: g.full_path, icon: <Users size={15} />, to: `/${g.full_path}` });
+    const projectEntry = (p: { id: number; name: string; full_path: string; avatar_url?: string | null } & Place): Entry => ({
+      key: `p:${p.id}`,
+      label: p.full_path,
+      place: { visibility: p.visibility, archived: p.archived },
+      icon: <Tile name={p.name} src={p.avatar_url} />,
+      to: `/${p.full_path}`,
+    });
+    const groupEntry = (g: S["GroupDto"]): Entry => ({ key: `g:${g.id}`, label: g.full_path, place: { visibility: g.visibility }, icon: <Tile name={g.name} src={g.avatar_url} group />, to: `/${g.full_path}` });
     // your projects as they are now (renamed, moved, archived)
     const mine = new Map((projects.data ?? []).map((p) => [p.id, p]));
     const lc = q.toLowerCase();
@@ -388,6 +415,14 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
     listRef.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" });
   }, [sel]);
 
+  // the window grows with what it finds and does not shrink back while it is open: its foot
+  // does not go up and down under what is typed
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el) el.style.minHeight = `min(${el.offsetHeight}px, 70vh)`;
+  });
+
   const go = (e?: Entry) => {
     if (!e) return;
     close();
@@ -410,7 +445,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
 
   return (
     <div className="dialog-backdrop" onMouseDown={close}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label={t("page.title")} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label={t("page.title")} onMouseDown={(e) => e.stopPropagation()} ref={box}>
         <input
           autoFocus
           className="palette-input"
@@ -452,9 +487,12 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
               </div>
               {s.entries.map((e, j) => {
                 const n = s.start! + j;
+                const seen = visibilityOf(e.place?.visibility);
                 return (
                   <button
                     key={e.key}
+                    // an address drawn in two boxes is read out whole
+                    aria-label={e.place && (seen ? `${e.label}, ${t(`common:visibility.${seen}`)}` : e.label)}
                     id={`pal-${n}`}
                     data-i={n}
                     role="option"
@@ -465,7 +503,7 @@ function Palette({ mode, close }: { mode: Mode; close: () => void }) {
                     onClick={() => go(e)}
                   >
                     {e.icon}
-                    {e.file ? <FilePath path={e.label} /> : <span className="grow ellipsis">{e.label}</span>}
+                    {e.file ? <FilePath path={e.label} /> : e.place ? <PlaceName path={e.label} place={e.place} /> : <span className="grow ellipsis">{e.label}</span>}
                     {e.hint && <span className="faint small ellipsis palette-hint">{e.hint}</span>}
                     {n === sel && <CornerDownLeft size={14} className="faint" />}
                   </button>

@@ -2,7 +2,8 @@ name: Advisories
 
 # Advisories are published after a dependency is merged: every week, check the
 # lockfile on main, so a new one does not first show as a failure on an
-# unrelated pull request.
+# unrelated pull request. And git, which the server's image builds from its
+# source: Dependabot and the image scan don't see it.
 on:
   schedule:
     - cron: "17 6 * * 1"
@@ -26,3 +27,18 @@ jobs:
             | tar xz --strip-components=1 -C "$HOME/.cargo/bin" "cargo-deny-${CARGO_DENY}-x86_64-unknown-linux-musl/cargo-deny"
           cargo deny --version
       - run: cargo deny --all-features check
+
+  git:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The image's git is the latest release
+        run: |
+          ours=$(sed -n 's/^ARG GIT_VERSION=//p' Dockerfile)
+          latest=$(git ls-remote --tags --refs https://github.com/git/git 'v*' | sed -n 's#.*refs/tags/v\([0-9][0-9.]*\)$#\1#p' | sort -V | tail -1)
+          echo "the image builds git $ours, the latest release is $latest"
+          test -n "$latest"
+          if [ "$ours" != "$latest" ]; then
+            echo "::error file=Dockerfile::git $latest is out: move GIT_VERSION and GIT_SHA256 (https://github.com/git/git/blob/v$latest/Documentation/RelNotes/$latest.adoc)"
+            exit 1
+          fi

@@ -157,16 +157,34 @@ pub struct DeployKey {
     pub title: String,
     pub fingerprint: String,
     pub can_push: bool,
+    /// When this project added it.
     pub created_at: DateTime<Utc>,
+    /// Until when it reaches this project.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// Whether `expires_at` has passed, by the server's clock.
+    pub expired: bool,
+    /// Its last use on this project.
+    pub last_used_at: Option<DateTime<Utc>>,
 }
 
-pub async fn link_deploy_key(e: impl PgExecutor<'_>, key_id: i64, project_id: i64, can_push: bool) -> Result<()> {
+/// Attach the key to the project; one already there takes the new rights and expiry.
+pub async fn link_deploy_key(
+    e: impl PgExecutor<'_>,
+    key_id: i64,
+    project_id: i64,
+    can_push: bool,
+    expires_at: Option<DateTime<Utc>>,
+    created_by: Option<i64>,
+) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO deploy_keys_projects (deploy_key_id, project_id, can_push) VALUES ($1, $2, $3)
-         ON CONFLICT (deploy_key_id, project_id) DO UPDATE SET can_push = EXCLUDED.can_push",
+        "INSERT INTO deploy_keys_projects (deploy_key_id, project_id, can_push, expires_at, created_by) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (deploy_key_id, project_id) DO UPDATE
+            SET can_push = EXCLUDED.can_push, expires_at = EXCLUDED.expires_at, created_by = EXCLUDED.created_by, expiry_warned_at = NULL",
         key_id,
         project_id,
-        can_push
+        can_push,
+        expires_at,
+        created_by
     )
     .execute(e)
     .await?;
@@ -176,19 +194,39 @@ pub async fn link_deploy_key(e: impl PgExecutor<'_>, key_id: i64, project_id: i6
 pub async fn deploy_keys_for_project(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<DeployKey>> {
     sqlx::query_as!(
         DeployKey,
-        "SELECT k.id, k.title, k.fingerprint, l.can_push, k.created_at FROM deploy_keys_projects l
-         JOIN ssh_keys k ON k.id = l.deploy_key_id WHERE l.project_id = $1 ORDER BY k.created_at DESC",
+        r#"SELECT k.id, k.title, k.fingerprint, l.can_push, l.created_at, l.expires_at,
+                  coalesce(l.expires_at <= now(), false) AS "expired!", l.last_used_at
+         FROM deploy_keys_projects l
+         JOIN ssh_keys k ON k.id = l.deploy_key_id WHERE l.project_id = $1 ORDER BY l.created_at DESC"#,
         project_id
     )
     .fetch_all(e)
     .await
 }
 
-/// `Some(can_push)` when the deploy key is attached to the project.
+/// A use of the key on the project, written at most once a minute.
+pub async fn touch_deploy_key(e: impl PgExecutor<'_>, key_id: i64, project_id: i64) -> Result<()> {
+    sqlx::query!(
+        "UPDATE deploy_keys_projects SET last_used_at = now()
+         WHERE deploy_key_id = $1 AND project_id = $2 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+        key_id,
+        project_id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// `Some(can_push)` when the deploy key is attached to the project and has not expired there.
 pub async fn deploy_key_access(e: impl PgExecutor<'_>, key_id: i64, project_id: i64) -> Result<Option<bool>> {
-    sqlx::query_scalar!("SELECT can_push FROM deploy_keys_projects WHERE deploy_key_id = $1 AND project_id = $2", key_id, project_id)
-        .fetch_optional(e)
-        .await
+    sqlx::query_scalar!(
+        "SELECT can_push FROM deploy_keys_projects
+         WHERE deploy_key_id = $1 AND project_id = $2 AND (expires_at IS NULL OR expires_at > now())",
+        key_id,
+        project_id
+    )
+    .fetch_optional(e)
+    .await
 }
 
 pub async fn unlink_deploy_key(e: impl PgExecutor<'_>, key_id: i64, project_id: i64) -> Result<bool> {

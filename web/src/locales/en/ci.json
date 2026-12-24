@@ -325,6 +325,7 @@
     "no_jobs": "No jobs yet.",
     "older": "Older jobs",
     "now": "Now <step/>, <time/>",
+    "took": "took <time/>",
     "shows_upgraded": "Its processors, memory and disks show once its runner is upgraded.",
     "shows_connected": "Its processors, memory and disks show once its runner connects.",
     "processors": "Processors",
@@ -563,12 +564,13 @@
     "queued": "Queued",
     "finished": "Finished",
     "attempt": "Attempt",
+    "attempt_n": "Attempt {{n}}",
     "stops": "Stops",
     "deploys_to": "Deploys to",
     "newer": "A newer attempt exists",
-    "failed": "Failed: {{reason}}",
-    "failed_allowed": "Failed (allowed to fail): {{reason}}",
-    "exit_code": "{{failed}} (exit code {{code}})",
+    "with_code": "{{reason}} (exit code {{code}})",
+    "allowed": "{{why}}, allowed to fail",
+    "facts": "Runner, image and times",
     "delayed": "This is a delayed job: it starts {{date}} ({{when}}).",
     "resource_group": "Waiting for another job of its resource group to finish.",
     "artifacts_one": "{{count}} artifact",
@@ -577,11 +579,15 @@
     "kept_until": "kept until {{date}}"
   },
   "log": {
+    "line": "Line {{n}}",
     "timestamps": "Timestamps",
+    "wrap": "Wrap",
+    "wrap_hint": "Wrap long lines",
     "follow": "Follow",
     "loading": "Loading the log…",
     "waiting": "Waiting for the runner…",
-    "none": "This job has no log."
+    "none": "This job has no log.",
+    "cut": "The log could not be read to its end. Reload the page to try again."
   },
   "pins": {
     "functions": "Functions",

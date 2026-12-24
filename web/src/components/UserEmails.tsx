@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../api/query";
 import { CircleCheck, Clock } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago } from "../words";

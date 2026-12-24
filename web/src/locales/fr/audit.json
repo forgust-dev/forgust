@@ -437,6 +437,8 @@
     "admin_access_refused": {
       "token_scope": "API d’administration refusée à <about/> : le jeton n’a pas la portée admin_mode",
       "not_admin": "API d’administration refusée à <about/> : droits d’administration absents"
-    }
+    },
+    "access_token_rotated": "<who/> a renouvelé un jeton d’accès<in> dans <about/></in>",
+    "deploy_token_rotated": "<who/> a renouvelé le jeton de déploiement « {{name}} »<in> dans <about/></in>"
   }
 }

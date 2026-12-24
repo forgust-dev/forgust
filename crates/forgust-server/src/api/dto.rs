@@ -132,6 +132,22 @@ pub struct GroupDetail {
     pub can_create_project: bool,
     pub can_create_subgroup: bool,
     pub can_admin: bool,
+    /// Where the images of its projects are, `image` being what each starts with; none while the registry is off.
+    pub registry: Option<RegistryAddress>,
+}
+
+/// Where a project's images are pushed and pulled.
+#[derive(Serialize, ToSchema)]
+pub struct RegistryAddress {
+    /// `CI_REGISTRY`: what `docker login` takes.
+    pub host: String,
+    /// `CI_REGISTRY_IMAGE`.
+    pub image: String,
+}
+
+/// The URL of a project's avatar, versioned by when it was set; none without one.
+pub fn project_avatar(id: i64, avatar_at: Option<DateTime<Utc>>) -> Option<String> {
+    avatar_at.map(|at| format!("/api/v1/projects/{id}/avatar?v={}", at.timestamp()))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -181,7 +197,7 @@ impl ProjectDto {
             web_url: cfg.web_url(&p.full_path),
             created_at: p.created_at,
             last_activity_at: p.last_activity_at,
-            avatar_url: p.avatar_at.map(|at| format!("/api/v1/projects/{}/avatar?v={}", p.id, at.timestamp())),
+            avatar_url: project_avatar(p.id, p.avatar_at),
             archived: p.archived(),
             archived_at: p.archived_at,
             star_count,
@@ -230,6 +246,8 @@ pub struct ProjectDetail {
     pub pull_mirror: Option<String>,
     /// The viewer starred it (never for someone signed out or a token).
     pub starred: bool,
+    /// Where its images are; none while the registry is off.
+    pub registry: Option<RegistryAddress>,
 }
 
 /// A quota and what it holds.
@@ -370,6 +388,11 @@ pub struct AccessTokenDto {
     pub access_level: String,
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// Whether `expires_at` has passed, by the server's clock.
+    pub expired: bool,
     pub revoked: bool,
+    pub created_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
+    /// Until when the secret before the last rotation still works.
+    pub previous_expires_at: Option<DateTime<Utc>>,
 }

@@ -37,6 +37,7 @@
     "merge_requests": "Merge requests",
     "ci_cd": "CI/CD",
     "automation": "Automatisation",
+    "machine_access": "Accès des machines",
     "integrations": "Intégrations",
     "organization": "Organisation"
   },
@@ -155,6 +156,11 @@
     "tip": "Forgust {{version}} est disponible",
     "notes": "Voir les notes de version"
   },
+  "missed": {
+    "title": "Cette page n’a pas pu être actualisée",
+    "text": "Ce que vous venez de faire n’y figure peut-être pas encore. Forgust réessaie tout seul.",
+    "again": "Réessayer"
+  },
   "inbox": {
     "title": "Notifications",
     "unread_count_one": "Notifications : {{count}} non lue",
@@ -179,8 +185,6 @@
     "protected_tags": "Tags protégés",
     "push_rules": "Règles de push",
     "locked_files": "Fichiers verrouillés",
-    "deploy_keys": "Clés de déploiement",
-    "deploy_tokens": "Jetons de déploiement",
     "mirroring": "Miroirs",
     "merge_checks": "Vérifications avant fusion",
     "approvals": "Règles d’approbation",
@@ -197,7 +201,6 @@
     "bot": "Bot Forgust",
     "smart_view": "Smart View",
     "webhooks": "Webhooks",
-    "access_tokens": "Jetons d’accès",
     "prometheus_metrics": "Métriques Prometheus",
     "policy": "Règles de l’organisation",
     "titles": {
@@ -207,7 +210,8 @@
       "ci_cd": "Paramètres CI/CD",
       "automation": "Paramètres d’automatisation",
       "integrations": "Paramètres des intégrations",
-      "organization": "Paramètres de l’organisation"
+      "organization": "Paramètres de l’organisation",
+      "machine_access": "Accès des machines"
     }
   },
   "admin_sections": {

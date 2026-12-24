@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "../api/query";
 import { fetchers } from "../prefetch";
 import { Trans, useTranslation } from "react-i18next";
 import { api, qs, type S } from "../api/client";
@@ -13,7 +13,8 @@ import { useConfirm } from "../shell/dialog";
 import { useSession } from "../session";
 
 /** What the server finds for what is typed (`/users` or `/groups`, `search`), asked once typing
- *  pauses; the last answer stays while the next comes, so the suggestions do not blink. */
+ *  pauses; the last answer stays while the next comes, so the suggestions do not blink. No page
+ *  waits for it: its list is closed. */
 function useFound<T>(what: "users" | "groups", typed: string) {
   const search = useDebounced(typed.trim(), 150);
   return useQuery({
@@ -21,6 +22,7 @@ function useFound<T>(what: "users" | "groups", typed: string) {
     queryFn: () => api.get<T[]>(`/${what}${qs({ search })}`),
     staleTime: 30_000,
     placeholderData: keepPreviousData,
+    meta: { later: true },
   });
 }
 
@@ -130,7 +132,8 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
   const members = useQuery({ queryKey: ["members", base], queryFn: () => api.get<S["MemberDto"][]>(`${base}/members`) });
   // who the groups above bring: they reach it too, and are managed there
   const inherited = useQuery({ queryKey: ["members", base, "inherited"], queryFn: () => api.get<S["InheritedMemberDto"][]>(`${base}/members/inherited`) });
-  const shares = useQuery({ queryKey: ["shares", base], queryFn: () => api.get<S["ShareDto"][]>(`${base}/shares`) });
+  // the last of the page, nothing under it moves: the people do not wait for it
+  const shares = useQuery({ queryKey: ["shares", base], queryFn: () => api.get<S["ShareDto"][]>(`${base}/shares`), meta: { later: true } });
   const [username, setUsername] = useState("");
   const [level, setLevel] = useState("developer");
   const [shareGroup, setShareGroup] = useState("");

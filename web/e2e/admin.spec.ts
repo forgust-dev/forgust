@@ -9,8 +9,9 @@ async function adminNav(page: Page, name: string) {
 
 // The administrator's views of the instance.
 
-test("admin: overview, storage, jobs and health", async ({ page }) => {
+test("admin: overview, storage, jobs and health", async ({ page, errors }) => {
   await page.goto("/admin");
+  await expect(page).toHaveTitle("Overview · Admin area · Forgust");
   await expect(page.locator(".side-facts dt", { hasText: /^Projects$/ })).toBeVisible();
   await expect(page.getByLabel(/Pipelines per day/)).toBeVisible();
 
@@ -33,11 +34,28 @@ test("admin: overview, storage, jobs and health", async ({ page }) => {
 
   await adminNav(page, "Jobs");
   await expect(page.getByText("Failed jobs")).toBeVisible();
+  // each task says how often it runs on its own, from the server's schedule
+  const task = (name: string) => page.locator(".item", { has: page.getByText(name, { exact: true }) });
+  await expect(task("mirror_sweep")).toContainText("Every 5 minutes");
+  await expect(task("update_check")).toContainText("Every 6 hours");
+  await expect(task("reindex_code")).toContainText("On demand only");
+  await page.getByRole("button", { name: "Run cleanup now" }).click();
+  await expect(page.getByText("cleanup queued")).toBeVisible();
 
+  // from a page of the area to another, the tab still says which area
+  await adminNav(page, "Secret storage");
+  await expect(page).toHaveTitle("Secret storage · Admin area · Forgust");
   await adminNav(page, "Health");
+  await expect(page).toHaveTitle("Health · Admin area · Forgust");
   for (const name of ["Database", "Blob store", "Git"]) {
     await expect(page.locator(".item", { hasText: name }).getByLabel("OK")).toBeVisible();
   }
+  // a check that fails is not the last one's answer
+  await page.route(/\/admin\/health$/, (route) => route.fulfill({ status: 503, body: "<h1>no server</h1>" }));
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.locator("main .alert.error")).toHaveText("The server could not be reached. Check your connection.", { timeout: 10_000 });
+  await expect(page.getByLabel("OK")).toHaveCount(0);
+  errors.length = 0;
 });
 
 test("admin: a project's storage quota", async ({ page }) => {
@@ -193,8 +211,23 @@ test("admin: open sign-up makes an account from the sign-in page", async ({ page
   await admin("put", "/admin/settings", { ...(await admin("get", "/admin/settings")), signup_enabled: true });
   try {
     await guest.goto("/login");
+    // each page is centered in the window by itself (a phone's starts near the top)
+    const centered = async () => {
+      const [above, below] = await guest.locator(".auth-center").evaluate((e) => [getComputedStyle(e).marginTop, getComputedStyle(e).marginBottom]);
+      if (!isMobile(guest)) expect(above).toBe(below);
+    };
+    await expect(guest.getByRole("link", { name: "Create an account" })).toBeVisible();
+    await centered();
     await guest.getByRole("link", { name: "Create an account" }).click();
     await expect(guest.getByRole("heading", { name: "Create your account" })).toBeVisible();
+    await centered();
+    // the longer form shows whole, without scrolling, in a laptop's window or a phone's
+    const size = guest.viewportSize()!;
+    for (const height of [780, 730, 660]) {
+      await guest.setViewportSize({ width: size.width, height });
+      expect(await guest.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight), `scrolls at ${height}`).toBe(0);
+    }
+    await guest.setViewportSize(size);
     await guest.getByLabel("Username").fill(username);
     await guest.getByLabel("Name", { exact: true }).fill("New Comer");
     await guest.getByLabel("Email").fill(`${username}@example.com`);

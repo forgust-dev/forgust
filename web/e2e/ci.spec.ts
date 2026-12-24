@@ -1,20 +1,30 @@
-import { test, expect, P, SEED, at, isMobile } from "./fixtures";
+import { test, expect, P, SEED, at, isMobile, csrfHeaders } from "./fixtures";
 import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const row = page.locator(".pipeline-row").filter({ hasText: "main" }).last();
   await expect(row).toBeVisible();
-  await row.locator(".status-badge").click();
+  // on a phone, an issue's row: its state's icon at the left, its title whole
+  await expect(row.locator(".status-badge")).toBeVisible({ visible: !isMobile(page) });
+  if (isMobile(page)) await expect(row.locator(".row-icon").getByRole("img")).toBeVisible();
+  await row.locator(".row-title").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const graph = page.getByRole("list", { name: "Pipeline graph" });
   await expect(graph.locator(`.job-card[data-job="build"]`)).toBeVisible();
+  // a name too long for its card ends in "…"
+  const name = graph.getByRole("link", { name: "build" });
+  await expect(name).toHaveCSS("text-overflow", "ellipsis");
+  await expect(name).toHaveCSS("display", "block");
   await expect(graph.locator(`.job-card[data-job="build"]`).getByRole("img", { name: "passed" })).toBeVisible();
   await expect(graph.locator(`.job-card[data-job="test"]`).getByRole("img", { name: "pending" })).toBeVisible();
 
   await graph.getByRole("link", { name: "build" }).click();
   await at(page, new RegExp(`^${P}/-/jobs/\\d+$`));
   await expect(page.locator(".log-header", { hasText: "Executing \"step_script\"" })).toBeVisible();
+  // its state is said once, beside its name
+  const pane = page.getByRole("region", { name: "Job build" });
+  await expect(pane.getByText("passed", { exact: true })).toHaveCount(1);
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toBeVisible();
   // colors come through as styles, not escape codes
   await expect(page.locator(".log-body")).not.toContainText("[32;1m");
@@ -23,6 +33,14 @@ test("pipelines list, graph and a job log with sections", async ({ page }) => {
   await page.locator(".log-header", { hasText: "step_script" }).getByRole("button").click();
   await expect(page.locator(".log-line", { hasText: "Compiling shop" })).toHaveCount(0);
   await expect(page.locator(".log-line", { hasText: "Job succeeded" })).toBeVisible();
+  // long lines wrap, unless asked to stay whole; the choice is kept
+  const wrap = page.locator(".log-bar").getByRole("button", { name: "Wrap" });
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".log-text").first()).toHaveCSS("white-space", "pre-wrap");
+  await wrap.click();
+  await expect(page.locator(".log-text").first()).toHaveCSS("white-space", "pre");
+  await page.reload();
+  await expect(wrap).toHaveAttribute("aria-pressed", "false");
 });
 
 test("what runs counts its time by itself", async ({ page }) => {
@@ -36,7 +54,7 @@ test("what runs counts its time by itself", async ({ page }) => {
     await route.fulfill({ response, json: { ...p, ...running, started_at: ago(86_400), counts_from: running.started_at, jobs: p.jobs.map((j: { name: string }) => (j.name === "build" ? { ...j, ...running } : j)) } });
   });
   await page.goto(`${P}/-/pipelines`);
-  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".status-badge").click();
+  await page.locator(".pipeline-row").filter({ hasText: "main" }).last().locator(".row-title").click();
   const took = page.locator(".facts-bar > div", { has: page.locator("dt", { hasText: /^Duration$/ }) }).locator("dd");
   await expect(took).toHaveText(/1m (2[3-9]|[3-5]\d)s$/);
   const first = await took.innerText();
@@ -47,7 +65,7 @@ test("what runs counts its time by itself", async ({ page }) => {
 test("a pipeline leads to its merge request, a job sits under its pipeline", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const row = page.locator(".pipeline-row").filter({ has: page.getByRole("link", { name: SEED.feature, exact: true }) });
-  await row.first().locator(".status-badge").click();
+  await row.first().locator(".row-title").click();
   await at(page, new RegExp(`^${P}/-/pipelines/\\d+$`));
   const iid = new URL(page.url()).pathname.split("/").pop();
   // a job's crumbs: its pipeline, then its name
@@ -68,6 +86,10 @@ test("run a pipeline, in a window over the list", async ({ page }) => {
   await page.goto(`${P}/-/pipelines`);
   const status = page.getByRole("navigation", { name: "Status" }).getByRole("button", { name: "Canceled" });
   await status.click();
+  // in the address: a reload keeps it
+  await expect(page).toHaveURL(/\/-\/pipelines\?status=canceled$/);
+  await page.reload();
+  await expect(status).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("link", { name: "Run pipeline" }).first().click();
   await expect(run).toBeVisible();
   await at(page, new RegExp(`^${P}/-/pipelines/new$`));
@@ -302,4 +324,64 @@ test("schedules", async ({ page }) => {
   await row.getByRole("button", { name: "Delete schedule" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete schedule" }).click();
   await expect(page.getByRole("article", { name: "Schedule Nightly e2e" })).toHaveCount(0);
+});
+
+test("a job's log: a line has its address, following it stops as the reader goes up, and its attempts lead to each other", async ({ page }) => {
+  const csrf = await csrfHeaders(page);
+  const project = await (await page.request.get(`/api/v1/resolve?path=${P.slice(1)}`)).json();
+  const api = `/api/v1/projects/${project.id}`;
+  const tag = `e2e-log-${Date.now() % 100000}`;
+  let fake: FakeForgustRunner | null = null;
+  try {
+    const ci = `on: push\njobs:\n  flaky:\n    image: alpine\n    runs-on: [${tag}]\n    allow-failure: true\n    steps:\n      - run: make\n`;
+    const c = await page.request.post(`${api}/repository/commits`, {
+      headers: csrf,
+      data: { branch: tag, start_branch: "main", commit_message: "log", actions: [{ action: "update", file_path: ".forgust/workflows/ci.yml", content: ci }] },
+    });
+    expect(c.ok(), await c.text()).toBe(true);
+    const runner = await (await page.request.post(`${api}/runners`, { headers: csrf, data: { description: tag, tags: [tag], run_untagged: false } })).json();
+    fake = await FakeForgustRunner.start(page.request, E2E_URL, runner.token);
+    const job = await fake.next();
+    const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `row ${from + i}.\n`).join("");
+    // `tput sgr0` and a link: neither is text
+    fake.log(job, `section_start:1:make[collapsed=true]\r\x1b[0Kmake\n\x1b[32mgreen\x1b(B\x1b[m \x1b]8;;https://example.com\x1b\\docs\x1b]8;;\x1b\\\r\r\n${lines(3, 100)}section_end:2:make\r\x1b[0K\n${lines(101, 200)}`);
+    await page.goto(`${P}/-/jobs/${job.id}`);
+    const row = (n: number) => page.locator(`.log-line[data-n="${n}"]`);
+
+    // it follows the end; gone up, however it was, it stays there
+    await expect(row(200)).toBeInViewport();
+    await page.evaluate(() => window.scrollTo({ top: 200 }));
+    const follow = page.getByRole("button", { name: "Follow" });
+    await expect(follow).toHaveCount(1);
+    fake.log(job, lines(201, 260));
+    await expect(row(260)).toHaveCount(1);
+    expect(await page.evaluate(() => window.scrollY)).toBe(200);
+    await follow.click();
+    await expect(row(260)).toBeInViewport();
+
+    // a line's number is its address, in a section that was closed too
+    await expect(row(50)).toHaveCount(0);
+    await page.locator(".log-header", { hasText: "make" }).locator(".log-text").click();
+    await expect(row(2).locator(".log-text")).toHaveText("green docs");
+    await row(50).locator(".log-n").click();
+    await expect(page).toHaveURL(/#L50$/);
+    await expect(row(50)).toHaveClass(/chosen/);
+    await page.reload();
+    await expect(row(50)).toBeInViewport();
+    await expect(row(50)).toHaveClass(/chosen/);
+    await expect(row(50)).toContainText("row 50.");
+
+    await fake.finish(job, "failed");
+    await expect(page.locator(".job-state")).toContainText("allowed to fail");
+    await page.locator(".job-pane-head").getByRole("button", { name: "Retry" }).click();
+    await expect(page).not.toHaveURL(new RegExp(`/jobs/${job.id}\\b`));
+    // on a phone, the facts open from their line, and stay open from an attempt to another
+    if (isMobile(page)) await page.getByRole("button", { name: "Runner, image and times", expanded: false }).click();
+    await page.getByRole("link", { name: "Attempt 1", exact: true }).click();
+    await at(page, new RegExp(`^${P}/-/jobs/${job.id}$`));
+    await expect(page.getByRole("link", { name: "Attempt 2", exact: true })).toBeVisible();
+  } finally {
+    fake?.close();
+    await page.request.delete(`${api}/repository/branches/${tag}`, { headers: csrf });
+  }
 });

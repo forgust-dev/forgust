@@ -21,6 +21,7 @@ use crate::auth::authz::ProjectAction;
 use crate::error::{ApiError, ApiResult};
 use crate::languages::is_binary;
 use crate::render;
+use crate::services::origin_links;
 use crate::state::{AppState, ResponseCache};
 
 fn json_bytes(b: Bytes) -> Response {
@@ -36,13 +37,38 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = ApiResult<T>>,
 {
+    Ok(json_bytes(cached_bytes(state, key, f).await?))
+}
+
+async fn cached_bytes<T, F, Fut>(state: &AppState, key: String, f: F) -> ApiResult<Bytes>
+where
+    T: Serialize,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = ApiResult<T>>,
+{
     if let Some(b) = state.cache.get(&key).await {
-        return Ok(json_bytes(b));
+        return Ok(b);
     }
     let v = f().await?;
     let b = Bytes::from(serde_json::to_vec(&v).map_err(|e| ApiError::Internal(e.into()))?);
     state.cache.put(key, b.clone()).await;
-    Ok(json_bytes(b))
+    Ok(b)
+}
+
+/// An answer whose `field` is a rendered text, its links to the project itself, where it was
+/// imported from, leading here. After the cache, never in it: an issue's title and state change,
+/// and not everyone sees each.
+async fn linked_here(state: &AppState, p: &Project, v: &crate::auth::Principal, answer: Bytes, field: &str) -> ApiResult<Response> {
+    let origins = origin_links::origins(state, p).await;
+    if !origin_links::may_link(&answer, &origins) {
+        return Ok(json_bytes(answer));
+    }
+    let mut answer: serde_json::Value = serde_json::from_slice(&answer).map_err(|e| ApiError::Internal(e.into()))?;
+    if let Some(serde_json::Value::String(html)) = answer.get_mut(field) {
+        let here = origin_links::find(state, p, &origins, &render::outside_links(html), true, v.search_viewer()).await;
+        *html = render::link_here(html, &here);
+    }
+    Ok(Json(answer).into_response())
 }
 
 pub(crate) async fn readable(state: &AppState, viewer: &crate::auth::Principal, id: &str) -> ApiResult<Project> {
@@ -173,10 +199,11 @@ pub struct LastCommits {
 /// Entries looked up per directory, and the time spent on them per request.
 const LAST_COMMITS_MAX: usize = 1000;
 const LAST_COMMITS_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
+/// Up to this many entries still missing are looked up by name: git compares
+/// each commit with every name, so more are faster as the whole directory.
+const LAST_COMMITS_BY_NAME: usize = 50;
 
-/// The last commit of each entry of a directory (a `git log -1 -- <path>` per
-/// entry, fast with the commit-graph's changed-path filters). Cached per
-/// commit once complete.
+/// The last commit of each entry of a directory. Cached per commit once complete.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/last_commits", responses((status = 200, body = LastCommits)), tag = "repository")]
 pub async fn last_commits(
     State(state): State<AppState>,
@@ -184,7 +211,6 @@ pub async fn last_commits(
     Path(id): Path<String>,
     Query(q): Query<RefPath>,
 ) -> ApiResult<Response> {
-    use futures::StreamExt;
     let p = readable(&state, &v, &id).await?;
     let (_, commit) = commit_of(&state, &p, q.git_ref.as_deref()).await?;
     let path = q.path.trim_matches('/').to_string();
@@ -193,36 +219,28 @@ pub async fn last_commits(
         return Ok(json_bytes(b));
     }
     let entries = state.storage.tree(p.id, &commit, &path).await?;
-    let deadline = tokio::time::Instant::now() + LAST_COMMITS_BUDGET;
     // each entry is cached on its own, so a retry after the budget ran out
     // only looks up what is still missing
-    let found: Vec<(PathCommit, bool)> = futures::stream::iter(entries.into_iter().take(LAST_COMMITS_MAX))
-        .map(|e| {
-            let (state, commit) = (&state, &commit);
-            async move {
-                let key = ResponseCache::key(p.id, "last_commit", &[commit, &e.path]);
-                if let Some(c) =
-                    state.cache.get(&key).await.and_then(|b| serde_json::from_slice::<Option<forgust_storage::CommitInfo>>(&b).ok())
-                {
-                    return (PathCommit { path: e.path, commit: c }, true);
-                }
-                match tokio::time::timeout_at(deadline, state.storage.log(p.id, commit, Some(&e.path), 0, 1)).await {
-                    Ok(r) => {
-                        let c = r.ok().and_then(|mut v| v.pop());
-                        if let Ok(b) = serde_json::to_vec(&c) {
-                            state.cache.put(key, Bytes::from(b)).await;
-                        }
-                        (PathCommit { path: e.path, commit: c }, true)
-                    }
-                    Err(_) => (PathCommit { path: e.path, commit: None }, false),
-                }
+    let mut entries: Vec<PathCommit> =
+        entries.into_iter().take(LAST_COMMITS_MAX).map(|e| PathCommit { path: e.path, commit: None }).collect();
+    let entry_key = |path: &str| ResponseCache::key(p.id, "last_commit", &[&commit, path]);
+    for e in &mut entries {
+        e.commit = state.cache.get(&entry_key(&e.path)).await.and_then(|b| serde_json::from_slice(&b).ok());
+    }
+    let missing: Vec<String> = entries.iter().filter(|e| e.commit.is_none()).map(|e| e.path.clone()).collect();
+    let mut complete = true;
+    if !missing.is_empty() {
+        let by_name = missing.len() < entries.len() && missing.len() <= LAST_COMMITS_BY_NAME;
+        let only = if by_name { missing.as_slice() } else { &[] };
+        let (mut found, all) = state.storage.last_commits(p.id, &commit, &path, only, LAST_COMMITS_BUDGET).await?;
+        for e in entries.iter_mut().filter(|e| e.commit.is_none()) {
+            e.commit = found.remove(&e.path);
+            if let Some(b) = e.commit.as_ref().and_then(|c| serde_json::to_vec(c).ok()) {
+                state.cache.put(entry_key(&e.path), Bytes::from(b)).await;
             }
-        })
-        .buffered(8)
-        .collect()
-        .await;
-    let complete = found.iter().all(|(_, done)| *done);
-    let mut entries: Vec<PathCommit> = found.into_iter().map(|(e, _)| e).collect();
+        }
+        complete = all || entries.iter().all(|e| e.commit.is_some());
+    }
     crate::services::people::link_commits(&state, entries.iter_mut().filter_map(|e| e.commit.as_mut())).await;
     let body = LastCommits { commit, complete, entries };
     let b = Bytes::from(serde_json::to_vec(&body).map_err(|e| ApiError::Internal(e.into()))?);
@@ -492,7 +510,11 @@ pub async fn blob(
     }
     // markdown links depend on the ref name, so it is part of the key
     let key = ResponseCache::key(p.id, "blob", &[&commit, &path, &git_ref]);
-    cached(&state, key, || render_blob(&state, &p, &git_ref, &commit, &path)).await
+    let answer = cached_bytes(&state, key, || render_blob(&state, &p, &git_ref, &commit, &path)).await?;
+    if !render::is_markdown(&path) {
+        return Ok(json_bytes(answer));
+    }
+    linked_here(&state, &p, &v, answer, "markdown_html").await
 }
 
 /// Raw file. Never served as HTML; LFS pointers resolve to the stored object.
@@ -569,7 +591,7 @@ pub async fn readme(
     let (git_ref, commit) = commit_of(&state, &p, q.git_ref.as_deref()).await?;
     let dir = q.path.trim_matches('/').to_string();
     let key = ResponseCache::key(p.id, "readme", &[&commit, &dir, &git_ref]);
-    cached(&state, key, || async {
+    let answer = cached_bytes(&state, key, || async {
         let entries = state.storage.tree(p.id, &commit, &dir).await?;
         let mut candidates: Vec<&TreeEntry> =
             entries.iter().filter(|e| e.kind != EntryKind::Tree && e.name.to_ascii_lowercase().starts_with("readme")).collect();
@@ -591,7 +613,8 @@ pub async fn readme(
         };
         Ok(Some(ReadmeResponse { path: e.path.clone(), html }))
     })
-    .await
+    .await?;
+    linked_here(&state, &p, &v, answer, "html").await
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]

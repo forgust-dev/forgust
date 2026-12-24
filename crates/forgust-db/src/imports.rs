@@ -7,6 +7,7 @@ use serde_json::Value;
 use sqlx::PgExecutor;
 
 use crate::Result;
+use crate::search::Viewer;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct Import {
@@ -144,17 +145,56 @@ pub async fn projects(e: impl PgExecutor<'_>, import_id: i64) -> Result<Vec<Impo
     .await
 }
 
-/// The web addresses a project was imported from: the source forge's, then the project's path
-/// there.
-pub async fn sources_of(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<String>> {
-    sqlx::query_scalar!(
-        r#"SELECT rtrim(i.base_url, '/') || '/' || ip.source_path AS "url!"
+/// Where a project was imported from.
+#[derive(Debug, Clone)]
+pub struct Origin {
+    /// The kind of forge (`github`).
+    pub source: String,
+    /// The project's web address there: the forge's, then its path.
+    pub url: String,
+}
+
+pub async fn origins(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Origin>> {
+    sqlx::query_as!(
+        Origin,
+        r#"SELECT i.source, rtrim(i.base_url, '/') || '/' || ip.source_path AS "url!"
              FROM import_projects ip JOIN imports i ON i.id = ip.import_id
             WHERE ip.project_id = $1 ORDER BY ip.id"#,
         project_id
     )
     .fetch_all(e)
     .await
+}
+
+/// (iid, title, state) of the issues an import brought, among `iids`, that `v` may see: what a
+/// number of the source names here. Not those made here since: the source has others of theirs.
+pub async fn issue_titles(e: impl PgExecutor<'_>, project_id: i64, iids: &[i64], v: Viewer) -> Result<Vec<(i64, String, String)>> {
+    let rows = sqlx::query!(
+        "SELECT i.iid, i.title, i.state FROM issues i
+          WHERE i.project_id = $1 AND i.iid = ANY($2) AND issue_visible(i, $3, $4)
+            AND i.id IN (SELECT local_id FROM imported_objects WHERE project_id = $1 AND kind = 'issue')",
+        project_id,
+        iids,
+        v.user_id,
+        v.admin
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.iid, r.title, r.state)).collect())
+}
+
+/// The same for merge requests (the caller checks who reads the code).
+pub async fn merge_request_titles(e: impl PgExecutor<'_>, project_id: i64, iids: &[i64]) -> Result<Vec<(i64, String, String)>> {
+    let rows = sqlx::query!(
+        "SELECT m.iid, m.title, m.state FROM merge_requests m
+          WHERE m.project_id = $1 AND m.iid = ANY($2)
+            AND m.id IN (SELECT local_id FROM imported_objects WHERE project_id = $1 AND kind = 'merge_request')",
+        project_id,
+        iids
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.iid, r.title, r.state)).collect())
 }
 
 pub async fn project(e: impl PgExecutor<'_>, id: i64) -> Result<Option<ImportProject>> {
@@ -285,15 +325,42 @@ pub async fn user(e: impl PgExecutor<'_>, import_id: i64, source_user_id: &str) 
     .await
 }
 
-pub async fn users(e: impl PgExecutor<'_>, import_id: i64) -> Result<Vec<ImportUser>> {
+/// Those matched to an account here (`matched`), or the others, by username: the first `limit`.
+pub async fn users(e: impl PgExecutor<'_>, import_id: i64, matched: bool, limit: i64) -> Result<Vec<ImportUser>> {
     sqlx::query_as!(
         ImportUser,
         r#"SELECT iu.source_user_id, iu.username, iu.name, iu.email, iu.user_id, u.username AS "local_username?"
            FROM import_users iu LEFT JOIN users u ON u.id = iu.user_id
-           WHERE iu.import_id = $1 ORDER BY iu.username"#,
-        import_id
+           WHERE iu.import_id = $1 AND (iu.user_id IS NOT NULL) = $2 ORDER BY lower(iu.username) LIMIT $3"#,
+        import_id,
+        matched,
+        limit
     )
     .fetch_all(e)
+    .await
+}
+
+/// How many of the source's people an import has seen so far.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ImportPeople {
+    /// Matched to an account here, by their email.
+    pub matched: i64,
+    /// With no account here: what they wrote keeps their name.
+    pub unmatched: i64,
+    /// Those of `unmatched` whose email the source shows: what they wrote becomes theirs once an
+    /// account here confirms it.
+    pub unmatched_with_email: i64,
+}
+
+pub async fn people(e: impl PgExecutor<'_>, import_id: i64) -> Result<ImportPeople> {
+    sqlx::query_as!(
+        ImportPeople,
+        r#"SELECT count(user_id) AS "matched!", count(*) FILTER (WHERE user_id IS NULL) AS "unmatched!",
+                  count(email) FILTER (WHERE user_id IS NULL) AS "unmatched_with_email!"
+           FROM import_users WHERE import_id = $1"#,
+        import_id
+    )
+    .fetch_one(e)
     .await
 }
 

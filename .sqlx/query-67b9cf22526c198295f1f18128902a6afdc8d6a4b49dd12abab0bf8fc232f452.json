@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT k.id, k.title, k.fingerprint, l.can_push, k.created_at FROM deploy_keys_projects l\n         JOIN ssh_keys k ON k.id = l.deploy_key_id WHERE l.project_id = $1 ORDER BY k.created_at DESC",
+  "query": "SELECT k.id, k.title, k.fingerprint, l.can_push, l.created_at, l.expires_at,\n                  coalesce(l.expires_at <= now(), false) AS \"expired!\", l.last_used_at\n         FROM deploy_keys_projects l\n         JOIN ssh_keys k ON k.id = l.deploy_key_id WHERE l.project_id = $1 ORDER BY l.created_at DESC",
   "describe": {
     "columns": [
       {
@@ -53,8 +53,36 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "ssh_keys",
+            "table": "deploy_keys_projects",
             "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "deploy_keys_projects",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "expired!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "deploy_keys_projects",
+            "name": "last_used_at"
           }
         }
       }
@@ -69,8 +97,11 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      null,
+      true
     ]
   },
-  "hash": "7aae5015713bda71178fbef197e9c70b5e2574dec760194a808a176d6ab46f06"
+  "hash": "67b9cf22526c198295f1f18128902a6afdc8d6a4b49dd12abab0bf8fc232f452"
 }

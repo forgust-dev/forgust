@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { Paperclip, TerminalSquare } from "lucide-react";
 import { api, qs, type S } from "../api/client";
 import { Avatar, Badge, useDebounced } from "./ui";
@@ -98,6 +98,8 @@ function useCommands(projectId: number, where?: CommandsFor): S["BotCommand"][] 
     queryKey: ["bot-commands", projectId],
     enabled: !!where,
     staleTime: 60_000,
+    // for what is typed after a "/": nothing waits for it
+    meta: { later: true },
     queryFn: () => api.get<S["BotCommand"][]>(`/projects/${projectId}/bot/commands`),
   });
   return (q.data ?? []).filter((c) => where === "merge_request" || !c.merge_request_only);
@@ -339,7 +341,7 @@ export function MarkdownEditor({
           {t("editor.preview")}
         </button>
         <span className="grow" />
-        <span className="faint small hide-narrow">
+        <span className="md-hint faint small">
           {t(botCommands.length > 0 ? "editor.hint_commands" : "editor.hint")}
         </span>
         <button type="button" className="icon-btn" title={t("editor.attach_hint")} aria-label={t("editor.attach")} onClick={() => fileInput.current?.click()}>

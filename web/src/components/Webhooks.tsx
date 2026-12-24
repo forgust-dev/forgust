@@ -1,16 +1,16 @@
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
+import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { api, type S } from "../api/client";
 import { ago, listed } from "../words";
-import { AS_TYPED, ErrorBox, Field, levelName, Q, StateBadge } from "./ui";
+import { AS_TYPED, ErrorBox, Field, levelName, NewSecret, Q, StateBadge } from "./ui";
 import { Select } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
 import { FormActions, useJustAdded } from "./FormDialog";
 import { useConfirm } from "../shell/dialog";
 import { SecretField } from "./SecretField";
-import { CircleCheck, CircleX, Clock, Trash2 } from "lucide-react";
+import { CircleCheck, CircleX, Clock, RefreshCw, Trash2 } from "lucide-react";
 
 const EVENTS = ["push", "merge_request", "issue", "confidential_issue", "note", "confidential_note", "release", "pipeline", "build"];
 
@@ -33,6 +33,12 @@ const eventWords = (e: string) => say(`webhooks.event.${e as "push"}`, { default
 /** The header that signs a delivery. */
 const SIGNATURE = "X-Forgust-Signature: sha256=HMAC(secret, body)"; // not words: a header
 
+/** Where the server's public keys are, for the signatures its deliveries carry. */
+const KEYS = "/.well-known/http-message-signatures-directory"; // not words: a path
+
+/** A new Standard Webhooks secret: `whsec_` and 32 random bytes in base64. */
+const newSecret = () => "whsec_" + btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+
 /** Webhooks of a project (`/projects/:id`) or group (`/groups/:id`). */
 export function Webhooks({ base, title, description }: { base: string; title: string; description: ReactNode }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -42,6 +48,9 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["Webhook"][]>(`${base}/hooks`) });
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
+  // the secret made here, and whether its hook was added: it is then shown, once
+  const [generated, setGenerated] = useState("");
+  const [added, setAdded] = useState(false);
   const [events, setEvents] = useState<string[]>(["push", "merge_request"]);
   const [format, setFormat] = useState("generic");
   const [open, setOpen] = useState<number | null>(null);
@@ -49,16 +58,23 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   const fresh = useJustAdded();
   const [error, setError] = useState<unknown>(null);
   const close = () => {
+    // its row, seen once the window that showed its secret is gone
+    if (added) fresh.mark(url);
     setAdding(false);
     setUrl("");
     setSecret("");
+    setGenerated("");
+    setAdded(false);
     setError(null);
   };
   const add = useMutation({
     mutationFn: () => api.post(`${base}/hooks`, { url, secret, events, format }),
     onSuccess: () => {
-      fresh.mark(url);
-      close();
+      if (generated && secret === generated) setAdded(true);
+      else {
+        fresh.mark(url);
+        close();
+      }
       qc.invalidateQueries({ queryKey: key });
     },
     onError: setError,
@@ -73,6 +89,8 @@ export function Webhooks({ base, title, description }: { base: string; title: st
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
+      result={added && <NewSecret token={generated} note={t("webhooks.copy_secret")} />}
+      resultTitle={t("webhooks.added")}
       form={
       <form
         className="stack"
@@ -87,12 +105,27 @@ export function Webhooks({ base, title, description }: { base: string; title: st
           <Field label={t("webhooks.url")} hint={t("webhooks.url_hint")}>
             <input inputMode="url" {...AS_TYPED} placeholder="https://ci.example.com/hooks/forgust" value={url} onChange={(e) => setUrl(e.target.value)} />
           </Field>
-          <SecretField label={t("webhooks.secret")} hint={t("webhooks.secret_hint", { header: SIGNATURE })} whose={base.startsWith("/projects/") ? "projects" : undefined} value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <div className="stack">
+            <SecretField label={t("webhooks.secret")} hint={t("webhooks.secret_signs", { header: SIGNATURE, prefix: "whsec_" })} whose={base.startsWith("/projects/") ? "projects" : undefined} value={secret} onChange={(e) => setSecret(e.target.value)} />
+            <div>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  const made = newSecret();
+                  setGenerated(made);
+                  setSecret(made);
+                }}
+              >
+                <RefreshCw size={13} aria-hidden /> {t("webhooks.generate_secret")}
+              </button>
+            </div>
+          </div>
         </div>
         <Field
           label={t("webhooks.posts")}
           hint={
-            t(format === "generic" ? "webhooks.json_hint" : "webhooks.chat_hint")
+            format === "generic" ? t("webhooks.json_signed", { keys: KEYS }) : t("webhooks.chat_hint")
           }
         >
           <Select label={t("webhooks.posts")} value={format} onChange={setFormat} options={FORMATS.map(({ value, label }) => ({ value, label: label ?? t("webhooks.json") }))} />
@@ -148,7 +181,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
                       </button>
                     </div>
                   </div>
-                  {open === h.id && <Deliveries base={base} id={h.id} />}
+                  {open === h.id && <Deliveries base={base} id={h.id} signed={h.format === "generic"} />}
                 </div>
               ))}
             </div>
@@ -159,11 +192,12 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   );
 }
 
-function Deliveries({ base, id }: { base: string; id: number }) {
+function Deliveries({ base, id, signed }: { base: string; id: number; signed: boolean }) {
   const { t } = useTranslation("settings");
   const q = useQuery({ queryKey: ["deliveries", base, id], queryFn: () => api.get<S["Delivery"][]>(`${base}/hooks/${id}/deliveries`) });
   return (
     <div style={{ padding: "0 14px 10px" }}>
+      {signed && <p className="muted small">{t("webhooks.check_hook_id", { header: `X-Forgust-Hook-Id: ${id}` })}</p>}
       <Q q={q}>
         {(list) =>
           list.length === 0 ? (
@@ -194,7 +228,7 @@ function Deliveries({ base, id }: { base: string; id: number }) {
                     <td>{d.response_code ?? "—"}</td>
                     <td className="muted">{d.error ?? ""}</td>
                     <td className="faint">
-                      {t("webhooks.attempts", { attempts: d.attempts, ms: d.duration_ms ?? 0, when: ago(d.created_at) })}
+                      {t("webhooks.attempts", { count: d.attempts, ms: d.duration_ms ?? 0, when: ago(d.created_at) })}
                     </td>
                   </tr>
                 ))}
@@ -277,16 +311,15 @@ export function ApprovalRules({ projectId }: { projectId: number }) {
           ) : (
             <div className="list">
               {rules.map((r) => (
-                // on a phone, what it asks goes under its name rather than over it
-                <div className={"item wrap" + fresh.fresh(r.name)} key={r.id}>
-                  <strong className="grow">{r.name}</strong>
-                  <span className="small muted">
-                    {t("approvals.needs", { count: r.approvals_required, role: levelName(names[r.min_access_level] ?? "maintainer") })}
-                  </span>
+                <div className={"item" + fresh.fresh(r.name)} key={r.id}>
+                  <div className="grow">
+                    <strong>{r.name}</strong>
+                    <div className="small muted">
+                      {t("approvals.needs", { count: r.approvals_required, role: levelName(names[r.min_access_level] ?? "maintainer") })}
+                    </div>
+                  </div>
                   <button
                     className="icon-btn"
-                    // ends the row on a phone too, where it wraps under the name
-                    style={{ marginLeft: "auto" }}
                     title={t("common:actions.delete")}
                     aria-label={t("approvals.delete_name", { name: r.name })}
                     onClick={async () => {

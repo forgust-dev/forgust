@@ -1,10 +1,12 @@
 //! Server-side syntax highlighting and Markdown (architecture: Frontend). Results
 //! are cached by blob ID, so the browser never ships grammars.
 
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
 
 use ammonia::UrlRelative;
-use syntect::highlighting::{FontStyle, Theme, ThemeSet};
+use syntect::highlighting::{Color, FontStyle, Theme, ThemeSet};
 use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
 use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
 
@@ -81,20 +83,106 @@ fn upright(mut theme: Theme) -> Theme {
     theme
 }
 
+/// A color scheme's code: its theme, and what is behind the code there, as `web/src/styles.css` has it (a test compares).
+struct Scheme {
+    name: &'static str,
+    theme: &'static str,
+    /// A file, and a block of code in a text (`--bg`, `--bg-subtle`).
+    page: [Color; 2],
+    /// The lines a diff adds and removes (`--add-bg`, `--del-bg`).
+    tinted: [Color; 2],
+}
+
+const fn rgb(hex: u32) -> Color {
+    Color { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8, a: 0xff }
+}
+
+const LIGHT: Scheme =
+    Scheme { name: "light", theme: "InspiredGitHub", page: [rgb(0xffffff), rgb(0xfbf9f6)], tinted: [rgb(0xe9f7ef), rgb(0xfdeef0)] };
+const DARK: Scheme =
+    Scheme { name: "dark", theme: "base16-ocean.dark", page: [rgb(0x0d0e12), rgb(0x17191f)], tinted: [rgb(0x17301f), rgb(0x3a1c22)] };
+
+/// How bright a color is (WCAG's relative luminance).
+fn luminance(c: Color) -> f64 {
+    let part = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+}
+
+/// How far apart two colors are to the eye (WCAG's contrast), from 1 to 21.
+fn contrast(a: Color, b: Color) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `color`, no closer to what is behind it than small text can be to be read (WCAG AA, 4.5): the same hue, as
+/// little darker as it takes, or lighter where what is behind it is the darker one.
+fn legible(color: Color, behind: &[Color]) -> Color {
+    let end = if behind.iter().all(|b| luminance(color) < luminance(*b)) { 0.0 } else { 255.0 };
+    let toward = |share: f64| {
+        let part = |v: u8| (f64::from(v) + (end - f64::from(v)) * share).round() as u8;
+        Color { r: part(color.r), g: part(color.g), b: part(color.b), a: color.a }
+    };
+    (0..=50).map(|step| toward(f64::from(step) / 50.0)).find(|c| behind.iter().all(|b| contrast(*c, *b) >= 4.5)).unwrap_or(color)
+}
+
+/// A theme's stylesheet, and the colors it uses: each is a variable named after it (`--hl-dark-65737e`), which says
+/// another one where something else is behind the code ([`colors_on`]). A rule with a background of its own is read
+/// against that one, and says its color itself.
+fn theme_css(mut theme: Theme, scheme: &Scheme) -> (String, BTreeSet<u32>) {
+    for style in theme.scopes.iter_mut().map(|item| &mut item.style) {
+        if let (Some(color), Some(own)) = (style.foreground, style.background) {
+            style.foreground = Some(legible(color, &[own]));
+        }
+    }
+    let css = css_for_theme_with_class_style(&upright(theme), CLASS_STYLE).unwrap_or_default();
+    let (mut out, mut colors) = (String::with_capacity(css.len() * 2), BTreeSet::new());
+    for rule in css.split_inclusive('}') {
+        let own = rule.contains("background-color:");
+        for line in rule.split_inclusive('\n') {
+            let color = line.trim().strip_prefix("color: #").and_then(|c| u32::from_str_radix(c.trim_end_matches(';'), 16).ok());
+            match color.filter(|_| !own) {
+                Some(color) => {
+                    colors.insert(color);
+                    let _ = writeln!(out, " color: var(--hl-{}-{color:06x});", scheme.name);
+                }
+                None => out.push_str(line),
+            }
+        }
+    }
+    (out, colors)
+}
+
+/// What a scheme's colors are, over what is behind the code.
+fn colors_on(scheme: &Scheme, colors: &BTreeSet<u32>, behind: &[Color]) -> String {
+    colors.iter().fold(String::new(), |mut out, color| {
+        let c = legible(rgb(*color), behind);
+        let _ = writeln!(out, " --hl-{}-{color:06x}: #{:02x}{:02x}{:02x};", scheme.name, c.r, c.g, c.b);
+        out
+    })
+}
+
 impl Highlighter {
     pub fn new() -> Self {
         let syntaxes = SyntaxSet::load_defaults_newlines();
         let mut themes = ThemeSet::load_defaults().themes;
-        let mut css_of =
-            |name| themes.remove(name).and_then(|t| css_for_theme_with_class_style(&upright(t), CLASS_STYLE).ok()).unwrap_or_default();
-        let light = css_of("InspiredGitHub");
-        let dark = css_of("base16-ocean.dark");
+        let (mut page, mut tinted) = (String::new(), String::new());
+        let mut css_of = |scheme: &Scheme| {
+            let (css, colors) = themes.remove(scheme.theme).map(|t| theme_css(t, scheme)).unwrap_or_default();
+            page.push_str(&colors_on(scheme, &colors, &scheme.page));
+            tinted.push_str(&colors_on(scheme, &colors, &scheme.tinted));
+            css
+        };
+        let light = css_of(&LIGHT);
+        let dark = css_of(&DARK);
         // Each theme applies only in its color scheme: the one the user
         // picked, or the system's. Scoping every selector (not only the first
         // of a list) keeps a more specific rule of one theme from winning in
         // the other, e.g. near-black JSON keys on a dark background.
         let css = format!(
-            "/* light (chosen) */\n{}\n@media (prefers-color-scheme: light) {{\n{}\n}}\n/* dark (chosen) */\n{}\n@media (prefers-color-scheme: dark) {{\n{}\n}}\n",
+            "/* light (chosen) */\n{}\n@media (prefers-color-scheme: light) {{\n{}\n}}\n/* dark (chosen) */\n{}\n@media (prefers-color-scheme: dark) {{\n{}\n}}\n/* their colors, over a page, then over the lines a diff adds or removes */\n:root {{\n{page}}}\n:root .diff-line.add,\n:root .diff-line.del,\n:root .diff-line .half.add,\n:root .diff-line .half.del {{\n{tinted}}}\n",
             scope_css(&light, ":root[data-theme=light]"),
             scope_css(&light, ":root:not([data-theme=dark])"),
             scope_css(&dark, ":root[data-theme=dark]"),
@@ -652,6 +740,9 @@ pub struct RefTargets {
     /// iid → (title, state)
     pub issues: std::collections::HashMap<i64, (String, String)>,
     pub mrs: std::collections::HashMap<i64, (String, String)>,
+    /// Merge requests `#45` names: written on a forge where issues and pull requests share their
+    /// numbers.
+    pub numbered: std::collections::HashMap<i64, (String, String)>,
 }
 
 /// References a Markdown text makes in prose: not in code, not in links.
@@ -700,7 +791,7 @@ fn each_prose_text(html: &str, mut f: impl FnMut(&str)) {
 /// Turn references into links in sanitized HTML: text outside `<a>`, `<code>`
 /// and `<pre>` only, and only references that exist.
 pub fn link_refs(html: &str, t: &RefTargets) -> String {
-    if t.users.is_empty() && t.issues.is_empty() && t.mrs.is_empty() {
+    if t.users.is_empty() && t.issues.is_empty() && t.mrs.is_empty() && t.numbered.is_empty() {
         return html.to_string();
     }
     let mut out = String::with_capacity(html.len() + 64);
@@ -750,9 +841,9 @@ fn link_text(text: &str, t: &RefTargets) -> String {
         } else {
             let (Some(kind), Some(n)) = (c.get(2), c.get(3)) else { continue };
             let iid: i64 = n.as_str().parse().unwrap_or(0);
-            let (map, path, class) =
-                if kind.as_str() == "#" { (&t.issues, "issues", "ref-issue") } else { (&t.mrs, "merge_requests", "ref-mr") };
-            let Some((title, state)) = map.get(&iid) else { continue };
+            let (issue, mr) = if kind.as_str() == "#" { (t.issues.get(&iid), t.numbered.get(&iid)) } else { (None, t.mrs.get(&iid)) };
+            let issue = issue.map(|i| (i, "issues", "ref-issue"));
+            let Some(((title, state), path, class)) = issue.or(mr.map(|m| (m, "merge_requests", "ref-mr"))) else { continue };
             let link = format!(
                 r#"<a href="{}/-/{path}/{iid}" class="gfm-ref {class} {state}" title="{}">{}{iid}</a>"#,
                 t.project_url,
@@ -767,6 +858,85 @@ fn link_text(text: &str, t: &RefTargets) -> String {
     }
     out.push_str(&text[last..]);
     out
+}
+
+/// Where an address of the forge the project came from leads here (`services::origin_links`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HereLink {
+    pub href: String,
+    /// HTML: what a link reads as here when its words are its address.
+    pub text: String,
+    /// Its class and its title then, as a reference (`#12`) has.
+    pub class: Option<String>,
+    pub title: Option<String>,
+}
+
+/// The other sites' addresses the links of sanitized HTML lead to, each once, in order.
+pub fn outside_links(html: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let tags = html.match_indices("<a ").map(|(at, _)| &html[at..]);
+    let hrefs = tags.filter_map(|tag| href_of(&tag[..tag.find('>')?]).map(|(from, to)| unescape(&tag[from..to])));
+    hrefs.filter(|a| a.starts_with("http://") || a.starts_with("https://")).filter(|a| seen.insert(a.clone())).collect()
+}
+
+/// Sanitized HTML whose links to an address of `here` lead to its place instead: one whose words
+/// are its address reads as the place, another keeps its own words.
+pub fn link_here(html: &str, here: &std::collections::HashMap<String, HereLink>) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find("<a ") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some((tag, after)) = rest.find('>').map(|end| rest.split_at(end + 1)) else { break };
+        rest = after;
+        let place = href_of(tag).and_then(|(from, to)| Some((from, to, here.get(&unescape(&tag[from..to]))?)));
+        let Some((from, to, place)) = place else {
+            out.push_str(tag);
+            continue;
+        };
+        let href = escape_html(&place.href);
+        match after.split_once("</a>") {
+            Some((words, _)) if same_address(words, &tag[from..to]) => {
+                let attr =
+                    |name: &str, v: &Option<String>| v.as_ref().map(|v| format!(" {name}=\"{}\"", escape_html(v))).unwrap_or_default();
+                out.push_str(&format!("<a href=\"{href}\"{}{}>{}", attr("class", &place.class), attr("title", &place.title), place.text));
+                rest = &after[words.len()..];
+            }
+            _ => {
+                out.push_str(&tag[..from]);
+                out.push_str(&href);
+                out.push_str(&tag[to..]);
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where the `href` of an `<a …>` is in its tag: ammonia writes every value in double quotes, and
+/// escapes those it holds.
+fn href_of(tag: &str) -> Option<(usize, usize)> {
+    let mut at = tag.find(' ')?;
+    loop {
+        let from = at + tag[at..].find("=\"")? + 2;
+        let to = from + tag[from..].find('"')?;
+        if tag[at..from - 2].trim_start() == "href" {
+            return Some((from, to));
+        }
+        at = to + 1;
+    }
+}
+
+/// The text ammonia wrote as `s`.
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&nbsp;", "\u{a0}").replace("&amp;", "&")
+}
+
+/// Whether a link's words are its address: as written (`www.` ones too), or percent-encoded.
+fn same_address(words: &str, href: &str) -> bool {
+    let decoded = |s: &str| percent_encoding::percent_decode_str(&unescape(s)).decode_utf8_lossy().into_owned();
+    let (words, href) = (decoded(words), decoded(href));
+    !words.is_empty() && (words == href || href.strip_prefix("http://") == Some(&words))
 }
 
 #[derive(Clone)]
@@ -919,6 +1089,65 @@ mod tests {
         assert!(out.contains("<code>#12</code>"), "{out}");
         assert_eq!(out.matches("/-/issues/12").count(), 1, "{out}");
         assert!(out.contains("#99 and @nobody"), "{out}");
+    }
+
+    #[test]
+    fn a_number_shared_with_merge_requests() {
+        let mut t = RefTargets { project_url: "/acme/api".into(), ..Default::default() };
+        t.issues.insert(12, ("Crash".into(), "opened".into()));
+        t.numbered.insert(45, ("Fix".into(), "merged".into()));
+        t.numbered.insert(12, ("Never: the issue is #12".into(), "merged".into()));
+        let out = link_refs("<p>#45 for #12, not !45</p>", &t);
+        assert_eq!(
+            out,
+            r#"<p><a href="/acme/api/-/merge_requests/45" class="gfm-ref ref-mr merged" title="Fix">#45</a> for <a href="/acme/api/-/issues/12" class="gfm-ref ref-issue opened" title="Crash">#12</a>, not !45</p>"#
+        );
+    }
+
+    #[test]
+    fn links_lead_here() {
+        let md = "See https://github.com/acme/shop/issues/12?a=1&b=\"2, www.github.com/acme/shop/wiki,\n[the *fix*](https://github.com/acme/shop/pull/45 \"href=\") and https://github.com/acme/shop/blob/main/é.md.\n\n`https://github.com/acme/shop/issues/12`";
+        let html = markdown(md, "/x/shop", "main", "");
+        let to = outside_links(&html);
+        assert_eq!(
+            to,
+            [
+                "https://github.com/acme/shop/issues/12?a=1&b=%222",
+                "http://www.github.com/acme/shop/wiki",
+                "https://github.com/acme/shop/pull/45",
+                "https://github.com/acme/shop/blob/main/%C3%A9.md",
+            ],
+            "{html}"
+        );
+        let place = |href: &str, text: &str| HereLink { href: href.into(), text: text.into(), class: None, title: None };
+        let here = std::collections::HashMap::from([
+            (
+                to[0].clone(),
+                HereLink {
+                    class: Some("gfm-ref ref-issue closed".into()),
+                    title: Some("A \"<b>\"".into()),
+                    ..place("/x/shop/-/issues/12", "#12")
+                },
+            ),
+            (to[1].clone(), place("/x/shop/-/wiki", "wiki")),
+            (to[2].clone(), place("/x/shop/-/merge_requests/45", "!45")),
+            (to[3].clone(), place("/x/shop/-/blob/main/%C3%A9.md", "<code>é.md</code>")),
+        ]);
+        let out = link_here(&html, &here);
+        assert!(
+            out.starts_with(
+                r#"<p>See <a href="/x/shop/-/issues/12" class="gfm-ref ref-issue closed" title="A &quot;&lt;b&gt;&quot;">#12</a>, "#
+            ),
+            "{out}"
+        );
+        assert!(out.contains(r#"<a href="/x/shop/-/wiki">wiki</a>"#), "{out}");
+        assert!(
+            out.contains(r#"<a href="/x/shop/-/merge_requests/45" title="href=" rel="noopener noreferrer">the <em>fix</em></a>"#),
+            "its own words and title stay: {out}"
+        );
+        assert!(out.contains(r#"<a href="/x/shop/-/blob/main/%C3%A9.md"><code>é.md</code></a>."#), "{out}");
+        assert!(out.contains("<code>https://github.com/acme/shop/issues/12</code>"), "code is left alone: {out}");
+        assert_eq!(link_here(&html, &Default::default()), html);
     }
 
     #[test]
@@ -1124,6 +1353,47 @@ mod css_tests {
             for sel in selectors.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                 assert!(sel.starts_with(":root"), "unscoped selector: {sel}");
             }
+        }
+    }
+
+    /// The code can be read wherever it shows, and the editor's colors are the same ones.
+    #[test]
+    fn every_color_is_legible_on_what_is_behind_it() {
+        use super::{Color, DARK, LIGHT, contrast, rgb};
+        let styles = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/src/styles.css")).unwrap();
+        let hex = |v: &str| u32::from_str_radix(v.trim().trim_end_matches(';'), 16).ok().map(rgb);
+        // what is behind the code is what the site has: light first, then dark, by the system and chosen
+        let token = |name: &str| styles.lines().filter_map(|l| hex(l.trim().strip_prefix(&format!("{name}: #"))?)).collect::<Vec<_>>();
+        for (names, light, dark) in
+            [(["--bg", "--bg-subtle"], LIGHT.page, DARK.page), (["--add-bg", "--del-bg"], LIGHT.tinted, DARK.tinted)]
+        {
+            for (i, name) in names.into_iter().enumerate() {
+                assert_eq!(token(name), [light[i], dark[i], dark[i]], "{name}");
+            }
+        }
+        let css = super::Highlighter::new().css().to_string();
+        let (page, tinted) = css.rsplit_once(":root .diff-line.add,").unwrap();
+        let colors = |css: &str, scheme: &str| -> Vec<Color> {
+            css.lines().filter_map(|l| hex(l.trim().strip_prefix(&format!("--hl-{scheme}-"))?.split_once(": #")?.1)).collect()
+        };
+        for scheme in [&LIGHT, &DARK] {
+            for (css, behind) in [(page, scheme.page), (tinted, scheme.tinted)] {
+                let colors = colors(css, scheme.name);
+                assert!(colors.len() > 10, "{}: {}", scheme.name, colors.len());
+                for c in colors {
+                    assert!(behind.iter().all(|b| contrast(c, *b) >= 4.5), "{}: {c:?} on {behind:?}", scheme.name);
+                }
+            }
+        }
+        let editor: Vec<(&str, &str)> = styles
+            .split(".code-editor .tok-")
+            .skip(1)
+            .filter_map(|rule| rule.split_once("light-dark(#")?.1.split_once(')')?.0.split_once(", #"))
+            .collect();
+        assert_eq!(editor.len(), 9, "{editor:?}");
+        for (light, dark) in editor {
+            assert!(colors(page, "light").contains(&hex(light).unwrap()), "#{light} is none of the light theme's");
+            assert!(colors(page, "dark").contains(&hex(dark).unwrap()), "#{dark} is none of the dark theme's");
         }
     }
 

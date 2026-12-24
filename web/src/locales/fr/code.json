@@ -9,7 +9,9 @@
     "title": "Cloner",
     "protocol": "Protocole",
     "editors": "Ouvrir dans un éditeur sur votre ordinateur",
-    "download": "Télécharger {{ref}}"
+    "download": "Télécharger {{ref}}",
+    "server": "Sur un serveur ou dans un script",
+    "give": "Donner accès"
   },
   "block": {
     "in": "Dans le bloc {{name}}",
@@ -71,6 +73,7 @@
     "lines_many": "{{count}} de lignes",
     "lines_other": "{{count}} lignes",
     "wrap": "Retour à la ligne automatique",
+    "no_wrap": "Sans retour à la ligne automatique",
     "lfs": "Stocké dans Git LFS ({{size}}). <a>Télécharger</a>",
     "lfs_missing": "Stocké dans Git LFS ({{size}}). L’objet n’a pas été téléversé.",
     "too_large": "Ce fichier est trop volumineux pour être affiché. <a>Voir le fichier brut</a>.",

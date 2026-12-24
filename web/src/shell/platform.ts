@@ -13,3 +13,9 @@ export function composing(e: KeyboardEvent | { nativeEvent: KeyboardEvent }): bo
   const k = "nativeEvent" in e ? e.nativeEvent : e;
   return k.isComposing || k.keyCode === 229;
 }
+
+/** Calls `fn` once the browser has nothing else to do, 2 s from now at most. */
+export function whenIdle(fn: () => void) {
+  if ("requestIdleCallback" in window) window.requestIdleCallback(fn, { timeout: 2000 });
+  else setTimeout(fn, 1000);
+}

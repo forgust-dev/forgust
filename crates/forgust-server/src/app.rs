@@ -170,6 +170,7 @@ pub async fn build_state(
         totp_failures: RateLimiter::new(5, Duration::from_secs(600)),
         login_ip_failures: RateLimiter::new(100, Duration::from_secs(600)),
         ci_signer,
+        http_signature_keys: Default::default(),
         anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute.max(1), Duration::from_secs(60)),
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
         forgust_runners: Default::default(),
@@ -179,16 +180,25 @@ pub async fn build_state(
     })))
 }
 
-/// git >= 2.45 is required: `--ref-format`, `rev-parse --show-ref-format`,
-/// `merge-tree --write-tree`, `replay` (architecture: Git version).
+/// git >= 2.54.1 is required: `last-modified` with `-z` and `--max-depth`
+/// (2.54), and the fixes of October 2026's CVEs, `merge-tree`'s overflow
+/// (CVE-2026-105437) among them. The image ships its own.
+const MIN_GIT: (u32, u32, u32) = (2, 54, 1);
+
 pub fn check_git_version(git: &std::path::Path) -> anyhow::Result<()> {
     let out = std::process::Command::new(git).arg("--version").output()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let ver = text.split_whitespace().nth(2).unwrap_or("");
-    let mut it = ver.split('.').map(|x| x.parse::<u32>().unwrap_or(0));
-    let (major, minor) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
-    anyhow::ensure!((major, minor) >= (2, 45), "git {ver} is too old: Forgust needs git 2.45 or newer");
+    let (major, minor, patch) = MIN_GIT;
+    anyhow::ensure!(git_version(ver) >= MIN_GIT, "git {ver} is too old: Forgust needs git {major}.{minor}.{patch} or newer");
     Ok(())
+}
+
+/// `2.47.3`, `2.98.0-rc1` or `2.50.1.windows.1` as numbers; 0 for what isn't one.
+fn git_version(ver: &str) -> (u32, u32, u32) {
+    let mut it = ver.split(['.', '-']).map(|x| x.parse::<u32>().unwrap_or(0));
+    let mut next = || it.next().unwrap_or(0);
+    (next(), next(), next())
 }
 
 /// Unix socket paths are limited to ~108 bytes; fall back to a short path in the
@@ -294,6 +304,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::registry::router())
         // OIDC discovery for CI id_tokens
         .merge(crate::ci::oidc::router())
+        // the public keys of webhooks' signatures
+        .merge(crate::services::message_signatures::router())
         // the MCP server and its OAuth sign-in (ADR-0025)
         .merge(crate::oauth::router())
         .fallback(crate::web::fallback)
@@ -439,6 +451,16 @@ mod postgres_tests {
         for major in [16, 20] {
             let e = super::supported_postgres(major).unwrap_err().to_string();
             assert_eq!(e, format!("PostgreSQL {major} is not supported: Forgust runs on PostgreSQL 17 to 19"));
+        }
+    }
+
+    #[test]
+    fn git_versions_are_compared_to_the_patch() {
+        for old in ["2.39.5", "2.47.3", "2.54.0", "1.9", ""] {
+            assert!(super::git_version(old) < super::MIN_GIT, "{old}");
+        }
+        for ok in ["2.54.1", "2.55.0", "2.56.1.windows.2", "2.98.0-rc1", "3.0.0"] {
+            assert!(super::git_version(ok) >= super::MIN_GIT, "{ok}");
         }
     }
 }

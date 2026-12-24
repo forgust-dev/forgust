@@ -1,7 +1,7 @@
 import { useState } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../api/query";
 import { Menu } from "@base-ui/react/menu";
 import { Bell, BellOff, BellRing, Check } from "lucide-react";
 import { api, type S } from "../api/client";
@@ -53,7 +53,7 @@ export function NotificationDefaults() {
       >
         <div role="radiogroup" aria-label={t("notifications.default_level")} className="card stack" style={{ padding: 16, gap: 8 }}>
           {LEVELS.map((l) => (
-            <label key={l} className="check top">
+            <label key={l} className="check">
               <input type="radio" name="level" checked={(picked ?? q.data?.level) === l} onChange={() => set(l)} />
               <span>
                 <strong>{label(l)}</strong> <span className="muted small">{t(`notifications.level_hint.${l}`)}</span>
@@ -121,13 +121,15 @@ function NotificationChannels() {
               const kind = t(`notifications.kind.${c.kind}`);
               const box = (channel: Channel, disabled = false) => (
                 <td>
-                  <input
-                    type="checkbox"
-                    aria-label={t(`notifications.box.${channel}`, { kind })}
-                    checked={on(c, channel) && !disabled}
-                    disabled={disabled}
-                    onChange={(e) => set(c.kind, channel, e.target.checked)}
-                  />
+                  <label className="notif-box">
+                    <input
+                      type="checkbox"
+                      aria-label={t(`notifications.box.${channel}`, { kind })}
+                      checked={on(c, channel) && !disabled}
+                      disabled={disabled}
+                      onChange={(e) => set(c.kind, channel, e.target.checked)}
+                    />
+                  </label>
                 </td>
               );
               return (

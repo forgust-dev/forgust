@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { CalendarClock, Check, CircleCheck, Dot, FileWarning, GitCommitHorizontal, GitMerge, Link2, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
+import { CalendarClock, Check, CircleCheck, Clock3, Dot, Eye, FileWarning, GitCommitHorizontal, GitMerge, Hand, Layers, Link2, Lock, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
 import { inLocale, moment } from "../words";
 import { Segmented } from "./controls";
 
@@ -23,16 +23,22 @@ export function dayLabel(at: string) {
 export function systemEvent(body: string, of: "issue" | "merge request" = "merge request"): { icon: ReactNode; tone: string } { // not words: a kind
   if (body.startsWith("merged")) return { icon: <GitMerge size={12} />, tone: "merged" };
   if (body === "approved") return { icon: <Check size={12} />, tone: "ok-solid" };
-  if (body.startsWith("added version")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
+  if (body.startsWith("added version") || body.startsWith("applied a suggestion")) return { icon: <GitCommitHorizontal size={12} />, tone: "" };
   if (body === "closed") return of === "issue" ? { icon: <CircleCheck size={12} />, tone: "" } : { icon: <X size={12} />, tone: "bad" };
-  if (body.startsWith("assigned")) return { icon: <UserPlus size={12} />, tone: "" };
-  if (body.startsWith("unassigned")) return { icon: <UserMinus size={12} />, tone: "" };
+  if (body.startsWith("assigned") || body.startsWith("requested review from")) return { icon: <UserPlus size={12} />, tone: "" };
+  if (body.startsWith("unassigned") || body.startsWith("removed review request for")) return { icon: <UserMinus size={12} />, tone: "" };
   if (body.startsWith("changed due date") || body === "removed due date") return { icon: <CalendarClock size={12} />, tone: "" };
   if (body.startsWith("mentioned in")) return { icon: <Link2 size={12} />, tone: "" };
-  if (body === "reopened") return { icon: <RotateCcw size={12} />, tone: "" };
+  if (body === "reopened" || body === "revoked approval") return { icon: <RotateCcw size={12} />, tone: "" };
   if (body.startsWith("added ~") || body.startsWith("removed ~")) return { icon: <Tag size={12} />, tone: "" };
   if (body.startsWith("changed milestone") || body.startsWith("removed milestone")) return { icon: <Milestone size={12} />, tone: "" };
   if (body === "requested changes") return { icon: <FileWarning size={12} />, tone: "bad" };
+  // it waits to merge by itself (the merge box's clock), in a stack, or on hold
+  if (body.includes("auto-merge") || body.includes("the merge train")) return { icon: <Clock3 size={12} />, tone: "" };
+  if (/^stacked on |stacked on top$|^removed from its stack|^retargeted to |^could not be rebased /.test(body)) return { icon: <Layers size={12} />, tone: "" };
+  if (/^(put|took) this merge request o(n|ff) hold/.test(body)) return { icon: <Hand size={12} />, tone: "" };
+  if (body === "made the issue confidential") return { icon: <Lock size={12} />, tone: "" };
+  if (body === "made the issue visible to everyone") return { icon: <Eye size={12} />, tone: "" };
   return { icon: <Dot size={12} />, tone: "" };
 }
 

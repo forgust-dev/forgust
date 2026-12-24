@@ -504,6 +504,199 @@ async fn chat_webhooks_post_one_message(pool: sqlx::PgPool) {
     assert_eq!(skipped.len(), 1, "the MR update is logged, not sent: {log}");
 }
 
+/// A hook with a `whsec_` secret is signed as Standard Webhooks says, beside
+/// `X-Forgust-Signature`; a retry keeps its id. Any other secret signs the latter only.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn webhooks_signed_the_standard_way(pool: sqlx::PgPool) {
+    use axum::http::{HeaderMap, StatusCode};
+    use forgust_server::services::webhooks::{deliver, sign, sign_standard, standard_key};
+    let srv = TestServer::start_with(pool, |c| c.features.webhooks_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, proj) = org_project(&owner).await;
+    // a receiver that refuses everything, so that deliveries are retried
+    let (tx, mut got) = tokio::sync::mpsc::unbounded_channel::<(HeaderMap, axum::body::Bytes)>();
+    let app = axum::Router::new().fallback(move |h: HeaderMap, body: axum::body::Bytes| {
+        let _ = tx.send((h, body));
+        async { StatusCode::SERVICE_UNAVAILABLE }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let hooks = format!("/api/v1/projects/{proj}/hooks");
+    let hook = |secret: &str| json!({ "url": url, "events": ["push"], "secret": secret });
+    let standard = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+    let key = standard_key(standard).unwrap().unwrap();
+    assert_eq!(owner.post(&hooks, hook("whsec_short")).await.0, 400);
+    owner.ok_post(&hooks, hook(standard)).await;
+    let list = owner.ok_post(&hooks, hook("hunter2")).await;
+    let db = &srv.state.db;
+    let queue = async |i: usize| {
+        let hook_id = list[i]["id"].as_i64().unwrap();
+        forgust_db::webhooks::create_delivery(db, hook_id, "push", &json!({ "a": 1 })).await.unwrap()
+    };
+    let text = |h: &HeaderMap, k: &str| h[k].to_str().unwrap().to_string();
+
+    let id = queue(0).await;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        deliver(&srv.state, id).await.expect_err("refused: to be retried");
+        let (h, body) = got.recv().await.unwrap();
+        let (msg, at) = (text(&h, "webhook-id"), text(&h, "webhook-timestamp").parse::<i64>().unwrap());
+        assert!((chrono::Utc::now().timestamp() - at).abs() < 60, "{at}");
+        assert_eq!(text(&h, "webhook-signature"), sign_standard(&key, &msg, at, &body));
+        assert_eq!(text(&h, "x-forgust-signature"), sign(standard, &body));
+        ids.push(msg);
+    }
+    assert_eq!(ids[0], ids[1], "a retry is the same message");
+
+    deliver(&srv.state, queue(1).await).await.expect_err("refused: to be retried");
+    let (h, body) = got.recv().await.unwrap();
+    assert_eq!(text(&h, "x-forgust-signature"), sign("hunter2", &body));
+    assert!(["webhook-id", "webhook-timestamp", "webhook-signature"].iter().all(|k| !h.contains_key(*k)), "{h:?}");
+
+    // a malformed whsec_ secret stored before they were refused: still sent, and the log says what is missing
+    let sealed = srv.state.secrets.encrypt(b"whsec_short").unwrap();
+    let hook_id = list[1]["id"].as_i64().unwrap();
+    sqlx::query("UPDATE webhooks SET secret_enc = $2 WHERE id = $1").bind(hook_id).bind(sealed).execute(db).await.unwrap();
+    deliver(&srv.state, queue(1).await).await.expect_err("refused: to be retried");
+    let (h, body) = got.recv().await.unwrap();
+    assert_eq!(text(&h, "x-forgust-signature"), sign("whsec_short", &body));
+    let log = owner.ok_get(&format!("{hooks}/{hook_id}/deliveries")).await;
+    assert!(log[0]["error"].as_str().unwrap().contains("no webhook-signature"), "{log}");
+}
+
+/// Whether `sig` is `key`'s (a JWK of the directory) on `base`.
+fn verifies(key: &Value, base: &str, sig: &[u8]) -> bool {
+    use base64::Engine;
+    use ed25519_dalek::Verifier;
+    use ml_dsa::MlDsa44;
+    let public = |k: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(key[k].as_str().unwrap()).unwrap();
+    if key["kty"] == "OKP" {
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&public("x").try_into().unwrap()).unwrap();
+        key.verify(base.as_bytes(), &ed25519_dalek::Signature::from_slice(sig).unwrap()).is_ok()
+    } else {
+        let key = ml_dsa::VerifyingKey::<MlDsa44>::decode(&public("pub").as_slice().try_into().unwrap());
+        key.verify(base.as_bytes(), &ml_dsa::Signature::<MlDsa44>::try_from(sig).unwrap()).is_ok()
+    }
+}
+
+/// A hook without a secret is signed too, by the instance's two keys: checked as
+/// a receiver does, from what it got and the published keys.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn webhooks_signed_by_the_instance(pool: sqlx::PgPool) {
+    use axum::http::{HeaderMap, Uri};
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use sha2::Digest;
+    let srv = TestServer::start_with(pool, |c| c.features.webhooks_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, proj) = org_project(&owner).await;
+    let (tx, mut got) = tokio::sync::mpsc::unbounded_channel::<(Uri, HeaderMap, axum::body::Bytes)>();
+    let app = axum::Router::new().fallback(move |uri: Uri, h: HeaderMap, body: axum::body::Bytes| {
+        let _ = tx.send((uri, h, body));
+        async {}
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/in%20box?from=forgust&x=%2F", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let hooks = format!("/api/v1/projects/{proj}/hooks");
+    owner.ok_post(&hooks, json!({ "url": url, "events": ["push"] })).await;
+    let list = owner.ok_post(&hooks, json!({ "url": url, "events": ["push"], "format": "slack" })).await;
+    let send = async |i: usize| {
+        let hook_id = list[i]["id"].as_i64().unwrap();
+        let id = forgust_db::webhooks::create_delivery(&srv.state.db, hook_id, "push", &json!({ "a": 1 })).await.unwrap();
+        forgust_server::services::webhooks::deliver(&srv.state, id).await.unwrap();
+    };
+
+    let resp = reqwest::get(format!("{}/.well-known/http-message-signatures-directory", srv.base)).await.unwrap();
+    assert_eq!(resp.headers()["content-type"], "application/http-message-signatures-directory+json");
+    let directory: Value = resp.json().await.unwrap();
+
+    send(0).await;
+    let (uri, h, body) = got.recv().await.unwrap();
+    let text = |k: &str| h[k].to_str().unwrap().to_string();
+    assert_eq!(text("x-forgust-hook-id"), list[0]["id"].to_string());
+    assert_eq!(text("content-digest"), format!("sha-256=:{}:", STANDARD.encode(sha2::Sha256::digest(&body))));
+    let (inputs, signatures) = (text("signature-input"), text("signature"));
+    assert!(inputs.len() + signatures.len() < 4500, "receivers take 8 KB of headers: {}", inputs.len() + signatures.len());
+    for (i, alg) in ["ed25519", "ml-dsa-44"].into_iter().enumerate() {
+        let of = |header: &str| header.split(", ").nth(i).unwrap().strip_prefix(&format!("{alg}=")).unwrap().to_string();
+        let (params, sig) = (of(&inputs), STANDARD.decode(of(&signatures).trim_matches(':')).unwrap());
+        let names = params[1..].split(')').next().unwrap();
+        assert_eq!(
+            names,
+            r#""@method" "@authority" "@path" "@query" "content-digest" "content-type" "x-forgust-event" "x-gitlab-event" "x-forgust-hook-id" "x-forgust-delivery""#
+        );
+        let mut base = String::new();
+        for name in names.split(' ') {
+            let value = match name.trim_matches('"') {
+                "@method" => "POST".into(),
+                "@authority" => text("host"),
+                "@path" => uri.path().to_string(),
+                "@query" => format!("?{}", uri.query().unwrap()),
+                header => text(header),
+            };
+            base += &format!("{name}: {value}\n");
+        }
+        base += &format!("\"@signature-params\": {params}");
+        assert!(params.ends_with(&format!(";alg=\"{alg}\"")), "{params}");
+        let key = directory["keys"].as_array().unwrap().iter().find(|k| params.contains(k["kid"].as_str().unwrap())).unwrap();
+        assert!(verifies(key, &base, &sig), "{alg}: {base}");
+        let other = base.replace("\"x-forgust-hook-id\": ", "\"x-forgust-hook-id\": 9");
+        assert!(!verifies(key, &other, &sig), "{alg}: another hook's");
+    }
+
+    // a chat app checks nothing
+    send(1).await;
+    let (_, h, _) = got.try_recv().expect("the chat message was sent");
+    assert!(!h.contains_key("signature"), "{h:?}");
+}
+
+/// Webhooks go out without the instance's signatures while its keys can't be read, and
+/// the log says so; the post-quantum one can be turned off.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn webhooks_without_the_instance_signatures(pool: sqlx::PgPool) {
+    use axum::http::HeaderMap;
+    let srv = TestServer::start_with(pool, |c| {
+        c.features.webhooks_allow_local = true;
+        c.features.webhooks_post_quantum = false;
+    })
+    .await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, proj) = org_project(&owner).await;
+    let (tx, mut got) = tokio::sync::mpsc::unbounded_channel::<HeaderMap>();
+    let app = axum::Router::new().fallback(move |h: HeaderMap| {
+        let _ = tx.send(h);
+        async {}
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let hooks = format!("/api/v1/projects/{proj}/hooks");
+    let hook_id = owner.ok_post(&hooks, json!({ "url": url, "events": ["push"] })).await[0]["id"].as_i64().unwrap();
+    let db = &srv.state.db;
+    let send = async || {
+        let id = forgust_db::webhooks::create_delivery(db, hook_id, "push", &json!({})).await.unwrap();
+        forgust_server::services::webhooks::deliver(&srv.state, id).await.unwrap();
+        owner.ok_get(&format!("{hooks}/{hook_id}/deliveries")).await[0].clone()
+    };
+
+    forgust_db::ci::put_instance_key(db, "http_signatures_ed25519", "damaged").await.unwrap();
+    let log = send().await;
+    assert!(log["status"] == "delivered" && log["error"].as_str().unwrap().starts_with("no signature: "), "{log}");
+    assert!(!got.recv().await.unwrap().contains_key("signature"));
+
+    sqlx::query("DELETE FROM instance_keys WHERE name = 'http_signatures_ed25519'").execute(db).await.unwrap();
+    let log = send().await;
+    assert_eq!(log["error"], Value::Null, "{log}");
+    let h = got.recv().await.unwrap();
+    assert!(h["signature"].to_str().unwrap().starts_with("ed25519=:") && !h["signature"].to_str().unwrap().contains("ml-dsa"), "{h:?}");
+    let directory: Value =
+        reqwest::get(format!("{}/.well-known/http-message-signatures-directory", srv.base)).await.unwrap().json().await.unwrap();
+    assert_eq!(directory["keys"].as_array().unwrap().len(), 1, "{directory}");
+}
+
 /// The last delivery attempt is final even when the hook has many newer deliveries.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn webhook_last_attempt_on_a_busy_hook(pool: sqlx::PgPool) {

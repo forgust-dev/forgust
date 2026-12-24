@@ -160,6 +160,27 @@ pub fn project_path(kind: Kind, base_url: &str, input: &str) -> Option<String> {
     valid.then_some(out)
 }
 
+/// What `input`, as typed so far in a project field, asks a source to suggest: an owner's projects
+/// once it holds a `/`, else its words, else the token's own (`token`: there is one). Nothing for an
+/// address, one or two letters (too many names hold them), or what no path holds: never the
+/// source's own search syntax (`user:`, quotes).
+pub fn typed(kind: Kind, input: &str, token: bool) -> Option<Typed<'_>> {
+    let input = input.trim().trim_start_matches('/');
+    if input.is_empty() {
+        return token.then_some(Typed::Mine);
+    }
+    if input.len() > 200 {
+        return None;
+    }
+    let Some((owner, name)) = input.rsplit_once('/') else {
+        let words = input.chars().all(|c| c.is_alphanumeric() || " -_.".contains(c));
+        return (words && input.chars().filter(|c| c.is_alphanumeric()).count() >= 3).then_some(Typed::Words(input));
+    };
+    let plain = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let owned = owner.split('/').all(|s| !matches!(s, "" | "." | "..") && plain(s)) && (kind.nested() || !owner.contains('/'));
+    (owned && plain(name)).then_some(Typed::Under { owner, name })
+}
+
 /// The warning for a project whose CI is a `.gitlab-ci.yml`: it doesn't run
 /// here.
 pub const GITLAB_CI_WARNING: &str =
@@ -1086,7 +1107,7 @@ impl<'a> Runner<'a> {
         let max_iid = mrs.iter().map(|m| m.iid).max().unwrap_or(0);
         // as for issues: the source numbers are kept before any is written
         mrdb::bump_iid(&self.state.db, p.id, "merge_requests", max_iid).await.map_err(other)?;
-        if self.src.shared_numbers() {
+        if Kind::parse(&self.import.source).is_some_and(Kind::shares_numbers) {
             mrdb::bump_iid(&self.state.db, p.id, "issues", max_iid).await.map_err(other)?;
         }
         let done_ids = idb::imported_ids(&self.state.db, p.id, "merge_request").await.map_err(other)?;
@@ -1686,6 +1707,24 @@ mod tests {
         assert_eq!(p("gitea", "https://git.example.com/gitea/", "https://git.example.com/gitea/o/r/pulls/3").as_deref(), Some("o/r"));
         assert_eq!(p("gitlab", "https://example.com/gitlab", "https://example.com/gitlab/g/sub/p/-/issues").as_deref(), Some("g/sub/p"));
         assert_eq!(p("gitea", "https://git.example.com/gitea", "https://git.example.com/other/o/r"), None, "outside the instance");
+    }
+
+    #[test]
+    fn what_a_project_field_asks_for() {
+        use super::{Kind::*, Typed::*, typed};
+        let under = |owner, name| Some(Under { owner, name });
+        assert_eq!(typed(Github, "acme/", false), under("acme", ""));
+        assert_eq!(typed(Github, " /acme/sho", false), under("acme", "sho"));
+        assert_eq!(typed(Gitlab, "acme/tools/cli-", false), under("acme/tools", "cli-"));
+        assert_eq!(typed(Github, "acme/tools/cli", false), None, "no groups in groups there");
+        assert_eq!(typed(Github, "shop front", false), Some(Words("shop front")));
+        assert_eq!(typed(Github, "sh", false), None, "too short");
+        // the token's own projects, when nothing is typed
+        assert_eq!((typed(Github, " ", true), typed(Github, "", false)), (Some(Mine), None));
+        // addresses, and the search's own syntax
+        for t in ["https://github.com/acme/shop", "user:acme shop", "\"shop\"", "acme/shop?x", "a//b", "../shop", "acme/ shop"] {
+            assert_eq!(typed(Gitlab, t, true), None, "{t}");
+        }
     }
 
     #[test]

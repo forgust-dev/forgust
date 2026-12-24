@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ImageUp, Trash2 } from "lucide-react";
+import { ImageUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
+import { useConfirm } from "../shell/dialog";
 import { useAct } from "../shell/toast";
 
 /**
@@ -14,11 +15,16 @@ export function AvatarUpload({ preview, path, hasOne, onChanged, what }: { previ
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const act = useAct(onChanged);
+  const confirm = useConfirm();
   const run = async (f: () => Promise<unknown>, done: string) => {
     setBusy(true);
     await act(f, done);
     setBusy(false);
     if (input.current) input.current.value = "";
+  };
+  const remove = async () => {
+    if (!(await confirm({ title: t("picture.remove_title"), body: t("picture.remove_body", { where: what }), action: t("picture.remove_action"), danger: true }))) return;
+    void run(() => api.del(path), t("picture.removed"));
   };
   return (
     <div className="avatar-upload">
@@ -29,8 +35,8 @@ export function AvatarUpload({ preview, path, hasOne, onChanged, what }: { previ
             <ImageUp size={14} /> {t(hasOne ? "picture.change" : "picture.upload")}
           </button>
           {hasOne && (
-            <button type="button" className="btn small ghost" disabled={busy} onClick={() => run(() => api.del(path), t("picture.removed"))}>
-              <Trash2 size={14} /> {t("picture.remove")}
+            <button type="button" className="btn small danger" disabled={busy} onClick={remove}>
+              {t("picture.remove")}
             </button>
           )}
         </div>

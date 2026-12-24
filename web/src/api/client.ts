@@ -1,3 +1,4 @@
+import i18next from "i18next";
 import type { components } from "./schema";
 
 export type S = components["schemas"];
@@ -11,6 +12,10 @@ export class ApiError extends Error {
     this.code = code;
   }
 }
+
+/** The server's answer is no: not there, not for whoever asks, signed out. Not that it could not answer: the
+ *  network, a restart, too many requests at once. */
+export const isRefusal = (e: unknown) => e instanceof ApiError && e.status < 500 && e.status !== 408 && e.status !== 429;
 
 let csrf: string | null = null;
 export function setCsrf(token: string | null) {
@@ -63,13 +68,22 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers,
     body: body === undefined ? undefined : raw ? (body as Blob | FormData) : JSON.stringify(body),
     credentials: "same-origin",
+  }).catch((cause) => {
+    // no network, or no server: in words, not the browser's own ("TypeError: Failed to fetch")
+    throw Object.assign(new Error(i18next.t("unreachable"), { cause }), { name: "" });
   });
   const date = Date.parse(res.headers.get("date") ?? "");
   if (date) ahead = Math.max(ahead, date - Date.now());
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch (e) {
+    // a proxy's own page, the server not there
+    if (res.ok) throw e;
+  }
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error ?? "error", data?.message ?? res.statusText); // not words: a code
+    throw new ApiError(res.status, data?.error ?? "error", data?.message ?? (res.status < 500 ? res.statusText : i18next.t("unreachable"))); // not words: a code
   }
   if (method !== "GET" && MINE.test(path)) onMineChanged?.();
   const wrote = method !== "GET" ? PROJECT_WRITE.exec(path) : null;

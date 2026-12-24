@@ -1,33 +1,40 @@
-import { Suspense, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "../api/query";
 import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Plus, Users } from "lucide-react";
 import { fetchers, keys } from "../prefetch";
 import { api, type S } from "../api/client";
 import { menu } from "../locales/en/nav.json";
 import { ago, size } from "../words";
-import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, Spinner, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun, levelMark } from "../components/ui";
+import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun, levelMark } from "../components/ui";
 import { AS_TYPED, Select } from "../components/controls";
 import { SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { usePrompt } from "../shell/dialog";
 import { KeepNav, useSetNav } from "../shell/nav";
-import { useTopOnSwitch } from "../shell/scroll";
-import { groupSettingsPages, groupSettingsSections, settingsTitle } from "./project/settingsPages";
-import { VariablesPanel } from "./project/ci/Settings";
-import { RunnersPanel } from "./project/ci/Runners";
+import { groupSettingsPages, groupSettingsSections, movedTo, settingsTitle } from "./project/settingsPages";
 import { Members, PlaceField } from "../components/Members";
-import { AccessTokens, DeployTokens } from "../components/Tokens";
-import { Webhooks } from "../components/Webhooks";
 import { GroupRow, ProjectRow, ProjectStateBadges } from "./Dashboard";
 import { VisibilityBadge } from "../components/visibility";
 import { AvatarUpload } from "../components/AvatarUpload";
 import { chunk } from "../lazy";
 import { withWords } from "../i18n";
 
-// the charts load with the first visit of a group's analytics
+// what one of its pages alone shows loads with that page's first visit: a group opens sooner without it
 const analytics = chunk(withWords(["analytics", "ci", "code", "mergeRequests", "smartView"], () => import("./project/Analytics")));
 const Analytics = analytics.page((m) => m.Analytics);
+const variables = chunk(() => import("./project/ci/Settings"));
+const VariablesPanel = variables.page((m) => m.VariablesPanel);
+const runners = chunk(() => import("./project/ci/Runners"));
+const RunnersPanel = runners.page((m) => m.RunnersPanel);
+const machines = chunk(() => import("../components/MachineAccess"));
+const MachineAccess = machines.page((m) => m.MachineAccess);
+const webhooks = chunk(() => import("../components/Webhooks"));
+const Webhooks = webhooks.page((m) => m.Webhooks);
+
+/** Which, by what follows `/-/` in the page's address: asked for before it renders. */
+export const sectionCode = (rest: string): Promise<unknown> =>
+  Promise.all((/^analytics(\/|$)/.test(rest) ? [analytics] : rest === "settings/ci_cd" ? [variables, runners] : rest === "settings/machine_access" ? [machines] : rest === "settings/integrations" ? [webhooks] : []).map((c) => c.preload()));
 type AnalyticsTab = import("./project/Analytics").AnalyticsTab;
 
 export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: string }) {
@@ -66,9 +73,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
               )}
               {tab === "analytics" &&
                 (group.kind === "group" && more.length <= 1 && ["", "ci", "projects"].includes(more[0] ?? "") ? (
-                  <Suspense fallback={<Spinner page />}>
-                    <Analytics scope={{ api: `/groups/${id}`, web: `/${group.full_path}` }} tab={(more[0] || "health") as AnalyticsTab} />
-                  </Suspense>
+                  <Analytics scope={{ api: `/groups/${id}`, web: `/${group.full_path}` }} tab={(more[0] || "health") as AnalyticsTab} />
                 ) : (
                   <NotFound />
                 ))}
@@ -82,6 +87,7 @@ export function GroupPage({ id, rest }: { id: number; fullPath: string; rest: st
                 />
               )}
               {tab === "settings" && (group.can_admin && more.length <= 1 ? <GroupSettings group={group} page={more[0] ?? ""} /> : <NotFound />)}
+              {!["", "analytics", "members", "settings"].includes(tab) && <NotFound />}
             </>
           );
         }}
@@ -212,17 +218,18 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
     <div className="stack list-page">
       <div className="list-toolbar plain">
         {!empty && <SearchField value={search} onChange={setSearch} placeholder={t("list.filter")} />}
-        <div className="spacer" />
-        {group.can_create_subgroup && (
-          <Link className="btn" to={`/new/group?parent=${group.id}`}>
-            <Plus size={14} /> {t("nav:new.subgroup")}
-          </Link>
-        )}
-        {group.can_create_project && (
-          <Link className="btn primary" to={`/new/project?namespace=${encodeURIComponent(group.full_path)}`}>
-            <Plus size={14} /> {t("nav:new.project")}
-          </Link>
-        )}
+        <div className="toolbar-end">
+          {group.can_create_subgroup && (
+            <Link className="btn" to={`/new/group?parent=${group.id}`}>
+              <Plus size={14} /> {t("nav:new.subgroup")}
+            </Link>
+          )}
+          {group.can_create_project && (
+            <Link className="btn primary" to={`/new/project?namespace=${encodeURIComponent(group.full_path)}`}>
+              <Plus size={14} /> {t("nav:new.project")}
+            </Link>
+          )}
+        </div>
       </div>
       <Q q={projects}>
         {(all) => {
@@ -251,13 +258,12 @@ function Overview({ group }: { group: S["GroupDetail"] }) {
  * (`settings#webhooks`) leads to the page holding it now.
  */
 function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string }) {
-  const { t } = useTranslation(["group", "nav"]);
-  useTopOnSwitch(page);
+  const { t } = useTranslation(["group", "nav", "settings"]);
   useHashSection();
   const { hash } = useLocation();
   const found = groupSettingsPages(group).find((s) => s.slug === page);
-  const moved = page === "" ? groupSettingsSections(group).find((s) => s.slug !== "" && `#${s.id}` === hash) : undefined;
-  if (moved) return <Navigate to={`/${group.full_path}/-/settings/${moved.slug}${hash}`} replace />;
+  const moved = movedTo(groupSettingsSections(group), page, hash);
+  if (moved != null) return <Navigate to={`/${group.full_path}/-/settings/${moved}`} replace />;
   if (!found) return <NotFound />;
   switch (found.slug) {
     case "":
@@ -292,13 +298,28 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
           </Section>
         </div>
       );
+    case "machine_access":
+      return (
+        <div className="stack settings-page">
+          <ListHead title={settingsTitle("machine_access")} sub={t("settings:machine_access.group_sub")} />
+          <MachineAccess
+            description={t("settings:machine_access.group_description")}
+            place={{
+              base: `/groups/${group.id}`,
+              // not words: the part to replace
+              httpUrl: `${group.web_url}/PROJECT.git`,
+              registry: group.registry && { host: group.registry.host, image: `${group.registry.image}/PROJECT` },
+              apiUrl: `${window.location.origin}/api/v1/groups/${group.id}`,
+              bots: group.kind === "group",
+            }}
+          />
+        </div>
+      );
     case "integrations":
       return (
         <div className="stack settings-page">
-          <ListHead title={settingsTitle("integrations")} sub={t("integrations.sub")} />
+          <ListHead title={settingsTitle("integrations")} sub={t("integrations.about")} />
           <Webhooks base={`/groups/${group.id}`} title={t("nav:settings_sections.webhooks")} description={t("integrations.webhooks")} />
-          <AccessTokens base={`/groups/${group.id}`} title={t("nav:settings_sections.access_tokens")} description={t("integrations.access_tokens")} />
-          <DeployTokens base={`/groups/${group.id}`} title={t("nav:settings_sections.deploy_tokens")} description={t("integrations.deploy_tokens")} />
         </div>
       );
   }
@@ -494,7 +515,7 @@ function GroupDependencyUpdates({ groupId }: { groupId: number }) {
       url={`/groups/${groupId}/renovate`}
       queryKey={["group-renovate", groupId]}
       label={t("automation.updates_switch")}
-      said={(on, r) => (on ? t("automation.turned_on", { projects: r.turned_on }) : t("automation.updates_off"))}
+      said={(on, r) => (on ? t("automation.turned_on", { count: r.turned_on }) : t("automation.updates_off"))}
       unavailable={t("automation.updates_unavailable")}
     />
   );
@@ -572,7 +593,7 @@ function GroupSecurityScanning({ groupId }: { groupId: number }) {
       url={`/groups/${groupId}/security/scanning`}
       queryKey={["group-scanning", groupId]}
       label={t("automation.scanning_switch")}
-      said={(on, r) => (on ? t("automation.turned_on", { projects: r.projects_turned_on }) : t("automation.scanning_off"))}
+      said={(on, r) => (on ? t("automation.turned_on", { count: r.projects_turned_on }) : t("automation.scanning_off"))}
     />
   );
 }

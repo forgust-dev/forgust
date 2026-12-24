@@ -120,6 +120,7 @@ metrics_token = ""
 [features]
 ci_job_token_git_http = true
 webhooks_allow_local = false   # true lets webhooks reach private/loopback addresses (SSRF risk)
+webhooks_post_quantum = true   # also sign webhooks with ML-DSA-44: 3 KB more of headers, false if receivers refuse them
 image_proxy_allow_local = false # true lets any Markdown image reach them through the proxy (tests only)
 imports_allow_local = false    # true lets imports and mirrors reach a forge on a private address (an in-house GitLab)
 

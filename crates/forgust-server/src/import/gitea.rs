@@ -397,6 +397,31 @@ impl Source for Gitea {
         Ok(self.http.get::<TRepo>(&repo_path(id), &[]).await?.source())
     }
 
+    async fn suggest(&self, typed: Typed<'_>) -> Result<Suggested> {
+        #[derive(Deserialize)]
+        struct Found {
+            data: Vec<TRepo>,
+        }
+        let (words, owner) = match typed {
+            // a page holds 50 at most
+            Typed::Mine | Typed::Under { name: "", .. } => {
+                let path = match typed {
+                    // organizations answer there too
+                    Typed::Under { owner, .. } => format!("users/{}/repos", urlencode(owner)),
+                    _ => "user/repos".into(),
+                };
+                let (list, more): (Vec<TRepo>, bool) = self.http.first(&path, &[], SUGGEST_ALL).await?;
+                return Ok((list.iter().map(TRepo::source).collect(), more));
+            }
+            Typed::Under { owner, name } => (format!("{owner}/{name}"), Some(owner)),
+            Typed::Words(words) => (words.to_string(), None),
+        };
+        let (found, more): (Found, bool) = self.http.first("repos/search", &[("q", &words)], SUGGEST_FEW).await?;
+        // `acme/shop` finds `acme-labs/shop` too
+        let theirs = |r: &&TRepo| owner.is_none_or(|o| r.full_name.split('/').next().is_some_and(|is| is.eq_ignore_ascii_case(o)));
+        Ok((found.data.iter().filter(theirs).map(TRepo::source).collect(), more))
+    }
+
     fn git_auth(&self) -> Vec<(String, String)> {
         if self.token.is_empty() {
             return Vec::new();
@@ -419,10 +444,6 @@ impl Source for Gitea {
     /// Community instances (Codeberg) ask to go easy on them.
     fn concurrency(&self) -> usize {
         4
-    }
-
-    fn shared_numbers(&self) -> bool {
-        true
     }
 
     async fn labels(&self, p: &SourceProject) -> Result<Vec<SourceLabel>> {

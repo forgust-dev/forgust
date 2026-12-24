@@ -1,9 +1,9 @@
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { CircleCheck, CircleSlash, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, moment } from "../words";
-import { Empty, Q, Section, StateBadge } from "../components/ui";
+import { checked, Empty, Q, Section, StateBadge } from "../components/ui";
 import { SettingsPage } from "./AdminSettings";
 
 // What the secret storage is used for and whether it answers. Nothing is set here: the server needs it
@@ -30,7 +30,7 @@ export function SecretStorageAdmin() {
         <Trans t={t} i18nKey="secrets.about" components={{ code: <code />, a: <a href={DOCS} target="_blank" rel="noreferrer" /> }} />
       }
     >
-      <Q q={q}>
+      <Q q={checked(q)}>
         {(s) =>
           s.connection ? (
             <Status s={s} c={s.connection} checking={q.isFetching} again={() => void q.refetch()} />

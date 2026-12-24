@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { queryOptions, type QueryKey, useAhead, useMutation, useQuery, useQueryClient } from "../api/query";
 import { api, type S } from "../api/client";
 import { ago, size } from "../words";
 import { useSession } from "../session";
@@ -111,9 +111,9 @@ function Minutes({ label, secs, min, max, onChange }: { label: string; secs: num
   );
 }
 
-/** A note under a switch. */
+/** A note under a switch, as close to it as a field's hint (the sections' rows are 14 px apart). */
 const Note = ({ children }: { children: ReactNode }) => (
-  <p className="small muted" style={{ margin: 0 }}>
+  <p className="small muted" style={{ margin: "-10px 0 0" }}>
     {children}
   </p>
 );
@@ -124,6 +124,7 @@ const Note = ({ children }: { children: ReactNode }) => (
 export function InstanceSettings() {
   const { t } = useTranslation("admin");
   const q = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.get<S["InstanceSettings"]>("/admin/settings") });
+  useAhead(bannerQuery);
   return (
     <SettingsPage sub={t("instance.about")}>
       <Q q={q}>{(s) => <InstanceSections s={s} />}</Q>
@@ -317,10 +318,12 @@ function InstanceSections({ s }: { s: S["InstanceSettings"] }) {
 /** `until` as its field shows it: local time, to the minute. */
 const localTime = (d?: string | null) => (d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
 
+const bannerQuery = queryOptions({ queryKey: ["admin-banner"], queryFn: () => api.get<S["Banner"]>("/admin/banner") });
+
 /** The banner every page shows. */
 function BannerSection() {
   const { t } = useTranslation("admin");
-  const q = useQuery({ queryKey: ["admin-banner"], queryFn: () => api.get<S["Banner"]>("/admin/banner") });
+  const q = useQuery(bannerQuery);
   return (
     <Section id="banner" title={t("banner.title")} description={t("banner.about")}>
       <Q q={q}>{(b) => <BannerForm initial={b} />}</Q>

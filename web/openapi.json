@@ -993,7 +993,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "The scheduled tasks an administrator may run now.",
+        "summary": "The tasks an administrator may run now, with when each runs on its own.",
         "operationId": "runnable",
         "responses": {
           "200": {
@@ -1016,7 +1016,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "Run a scheduled task now (queued; at most one waits at a time).",
+        "summary": "Run a task now (queued; at most one waits at a time).",
         "operationId": "run_task",
         "responses": {
           "200": {}
@@ -2102,6 +2102,36 @@
         }
       }
     },
+    "/api/v1/groups/{id}/access_tokens/{bot_id}/rotate": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Give a group access token a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session).",
+        "operationId": "rotate_access_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/groups/{id}/analytics/ci": {
       "get": {
         "tags": [
@@ -2447,6 +2477,36 @@
         "operationId": "revoke_deploy_token",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/groups/{id}/deploy_tokens/{token_id}/rotate": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Give a deploy token of the group a new secret, shown only here; the one before works for `overlap_hours` more (Owners only; needs a signed-in browser session).",
+        "operationId": "rotate_deploy_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -3150,12 +3210,42 @@
         }
       }
     },
+    "/api/v1/imports/suggest": {
+      "post": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "Projects of the source for what is typed so far (`path`): an owner's once it says `owner/` (100\nat most, to narrow while typing), those of that name after it (10), or by words (10); nothing\ntyped, the token's own. Never waits: a source that refuses, has reached its limit or is slow\nsuggests nothing.",
+        "operationId": "suggest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/imports/{id}": {
       "get": {
         "tags": [
           "imports"
         ],
-        "summary": "One import with its projects and the source users seen so far (its creator or an administrator).",
+        "summary": "One import with its projects and how many people it matched here (its creator or an administrator).",
         "operationId": "show",
         "responses": {
           "200": {
@@ -3243,6 +3333,40 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/imports/{id}/users": {
+      "get": {
+        "tags": [
+          "imports"
+        ],
+        "summary": "The source's people an import has seen so far, matched to an account here or not, by username (2000 at most).",
+        "operationId": "users",
+        "parameters": [
+          {
+            "name": "matched",
+            "in": "path",
+            "description": "Those matched to an account here, or the others.",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportUser"
+                  }
                 }
               }
             }
@@ -3529,6 +3653,36 @@
         "operationId": "revoke_access_token",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/access_tokens/{bot_id}/rotate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Give a project access token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers who may grant its role; needs a signed-in browser session).",
+        "operationId": "rotate_access_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -4395,6 +4549,36 @@
         "operationId": "revoke_deploy_token",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/deploy_tokens/{token_id}/rotate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Give a deploy token a new secret, shown only here; the one before works for `overlap_hours` more (Maintainers; needs a signed-in browser session).",
+        "operationId": "rotate_deploy_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewToken"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -7827,7 +8011,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "The last commit of each entry of a directory (a `git log -1 -- <path>` per\nentry, fast with the commit-graph's changed-path filters). Cached per\ncommit once complete.",
+        "summary": "The last commit of each entry of a directory. Cached per commit once complete.",
         "operationId": "last_commits",
         "responses": {
           "200": {
@@ -10838,6 +11022,14 @@
           "name": {
             "type": "string"
           },
+          "previous_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the secret before the last rotation still works (project and\ngroup access tokens only)."
+          },
           "revoked": {
             "type": "boolean"
           },
@@ -10875,7 +11067,9 @@
           "name",
           "access_level",
           "scopes",
-          "revoked"
+          "expired",
+          "revoked",
+          "created_at"
         ],
         "properties": {
           "access_level": {
@@ -10888,6 +11082,14 @@
           },
           "bot_username": {
             "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "Whether `expires_at` has passed, by the server's clock."
           },
           "expires_at": {
             "type": [
@@ -10905,6 +11107,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "previous_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the secret before the last rotation still works."
           },
           "revoked": {
             "type": "boolean"
@@ -11059,6 +11269,14 @@
         "properties": {
           "can_push": {
             "type": "boolean"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it reaches this project; no end when left out."
           },
           "key": {
             "type": "string"
@@ -15434,7 +15652,8 @@
           "title",
           "fingerprint",
           "can_push",
-          "created_at"
+          "created_at",
+          "expired"
         ],
         "properties": {
           "can_push": {
@@ -15442,7 +15661,20 @@
           },
           "created_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When this project added it."
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "Whether `expires_at` has passed, by the server's clock."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it reaches this project."
           },
           "fingerprint": {
             "type": "string"
@@ -15450,6 +15682,14 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Its last use on this project."
           },
           "title": {
             "type": "string"
@@ -15463,6 +15703,7 @@
           "name",
           "username",
           "scopes",
+          "expired",
           "revoked",
           "created_at"
         ],
@@ -15470,6 +15711,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "Whether `expires_at` has passed, by the server's clock."
           },
           "expires_at": {
             "type": [
@@ -15482,6 +15727,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "name": {
             "type": "string"
           },
@@ -15491,6 +15743,14 @@
               "null"
             ],
             "format": "int64"
+          },
+          "previous_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the secret before the last rotation still works."
           },
           "project_id": {
             "type": [
@@ -15507,6 +15767,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "token_prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret's first characters; None for tokens made before it was kept."
           },
           "username": {
             "type": "string"
@@ -16838,6 +17105,17 @@
                     "type": "null"
                   }
                 ]
+              },
+              "registry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RegistryAddress",
+                    "description": "Where the images of its projects are, `image` being what each starts with; none while the registry is off."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -17494,9 +17772,14 @@
             "type": "object",
             "required": [
               "projects",
+              "people",
               "users"
             ],
             "properties": {
+              "people": {
+                "$ref": "#/components/schemas/ImportPeople",
+                "description": "How many of the source's people were seen so far, and have an account here."
+              },
               "projects": {
                 "type": "array",
                 "items": {
@@ -17508,11 +17791,37 @@
                 "items": {
                   "$ref": "#/components/schemas/ImportUser"
                 },
-                "description": "Source users seen so far and who they are here."
+                "description": "The first 20 matched to an account here, by username (`/imports/{id}/users` has the others)."
               }
             }
           }
         ]
+      },
+      "ImportPeople": {
+        "type": "object",
+        "description": "How many of the source's people an import has seen so far.",
+        "required": [
+          "matched",
+          "unmatched",
+          "unmatched_with_email"
+        ],
+        "properties": {
+          "matched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Matched to an account here, by their email."
+          },
+          "unmatched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With no account here: what they wrote keeps their name."
+          },
+          "unmatched_with_email": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of `unmatched` whose email the source shows: what they wrote becomes theirs once an\naccount here confirms it."
+          }
+        }
       },
       "ImportProject": {
         "type": "object",
@@ -23778,6 +24087,17 @@
                 },
                 "description": "Older paths that still redirect here."
               },
+              "registry": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RegistryAddress",
+                    "description": "Where its images are; none while the registry is off."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "starred": {
                 "type": "boolean",
                 "description": "The viewer starred it (never for someone signed out or a token)."
@@ -23931,15 +24251,29 @@
       },
       "ProjectHit": {
         "type": "object",
+        "description": "A project found: what its row in any list of projects shows.",
         "required": [
           "id",
           "full_path",
           "name",
           "description",
           "visibility",
-          "last_activity_at"
+          "last_activity_at",
+          "archived",
+          "star_count"
         ],
         "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Read-only (its Owner can unarchive it)."
+          },
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The avatar's URL (versioned), when it has one."
+          },
           "description": {
             "type": "string"
           },
@@ -23957,9 +24291,15 @@
           "name": {
             "type": "string"
           },
+          "star_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people starred it."
+          },
           "visibility": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "0 private, 10 internal, 20 public."
           }
         }
       },
@@ -24716,6 +25056,24 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "RegistryAddress": {
+        "type": "object",
+        "description": "Where a project's images are pushed and pulled.",
+        "required": [
+          "host",
+          "image"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "`CI_REGISTRY`: what `docker login` takes."
+          },
+          "image": {
+            "type": "string",
+            "description": "`CI_REGISTRY_IMAGE`."
           }
         }
       },
@@ -25517,6 +25875,26 @@
           }
         }
       },
+      "RotateToken": {
+        "type": "object",
+        "description": "A new secret for a machine's access, under the same name and rights.",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the new secret expires; never when left out."
+          },
+          "overlap_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "For how many hours the secret it replaces still works, so that the machine\ncan be given the new one: 24 when left out, 168 at most, 0 to stop it at once.",
+            "minimum": 0
+          }
+        }
+      },
       "RuleBody": {
         "type": "object",
         "required": [
@@ -25592,6 +25970,21 @@
         "properties": {
           "description": {
             "type": "string"
+          },
+          "last_scheduled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its schedule last queued it."
+          },
+          "schedule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it runs on its own, as a cron line (UTC); null for one that runs on demand only."
           },
           "task": {
             "type": "string"
@@ -27632,6 +28025,45 @@
           }
         }
       },
+      "SuggestedProject": {
+        "type": "object",
+        "required": [
+          "full_path",
+          "description",
+          "visibility"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "full_path": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "private / internal / public"
+          }
+        }
+      },
+      "Suggestions": {
+        "type": "object",
+        "required": [
+          "projects",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean",
+            "description": "The source has others: asking with more of the name finds them."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedProject"
+            }
+          }
+        }
+      },
       "Tag": {
         "type": "object",
         "required": [
@@ -27743,12 +28175,12 @@
           "queued": {
             "type": "integer",
             "format": "int64",
-            "description": "Waiting to run (now or later)."
+            "description": "Waiting for their first run (now or later)."
           },
           "retrying": {
             "type": "integer",
             "format": "int64",
-            "description": "Failed at least once, will try again."
+            "description": "Failed at least once, waiting to try again."
           },
           "running": {
             "type": "integer",
@@ -27757,6 +28189,14 @@
           },
           "task": {
             "type": "string"
+          },
+          "waiting_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when the oldest that could run now waits for a worker; null when none does."
           }
         }
       },

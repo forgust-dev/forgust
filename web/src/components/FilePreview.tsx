@@ -3,7 +3,7 @@
 // as it renders Markdown's (`markdown_html`). FOR-48.
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "../api/query";
 import { nameOf, refLink, type S } from "../api/client";
 import { chunk, useChunk } from "../lazy";
 import { fetchers, rawQuery } from "../prefetch";
