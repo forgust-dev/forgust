@@ -86,7 +86,7 @@ jobs:
 | `on` | The events that start it (below). |
 | `env` | Variables for every job. |
 | `defaults` | `image`, `runs-on`, and `run: { shell, working-directory }` for every job. |
-| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. A pipeline that ended, or was left with only a manual job, takes the group again when a job of it is retried, played or starts after its delay: it waits while another one runs, canceling none (an environment's stop job runs at once). |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. It never cancels a merge train's pipeline, or one its user may not cancel (a protected branch's): it waits for those. A group whose name comes out empty is an error. A pipeline that ended, or was left with only a manual job, takes the group again when a job of it is retried, played or starts after its delay: it waits while another one runs, canceling none (an environment's stop job runs at once). |
 | `jobs` | The jobs, by id (at most 256). |
 
 There are no stages: a job starts when the jobs in its `needs:` are done,
@@ -128,7 +128,7 @@ checked, then refused: it comes in a later version.
 | `allow-failure` | `true`, or `{ exit-codes: [4, 137] }`. |
 | `timeout` / `timeout-minutes` | `timeout: 1h 30m` (or `90s`, `2 days`), or a number of minutes. |
 | `retry` | A number up to 2, or `{ max, when, exit-codes }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`, and `exit-codes: [137]`: the exit codes of a failed script that are retried. |
-| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. Each gets `CI_NODE_INDEX` (from 1) and `CI_NODE_TOTAL`, as GitLab's `parallel:` jobs do. |
+| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. Each gets `CI_NODE_INDEX` (from 1) and `CI_NODE_TOTAL`, as GitLab's `parallel:` jobs do. With `fail-fast: true` beside the axes, a job of the matrix that fails (its retries used up, and the failure not allowed by `allow-failure`) cancels the others that have not ended, but manual ones nobody started. Off by default, unlike GitHub. |
 | `runs-on` | Runner tags: the job goes to a runner that has them all. A label the instance maps to an image (`ci.runs_on_images`, e.g. `ubuntu-latest`) is no tag: it gives the image of a job that sets none. |
 | `image` | `rust:1.92`, or `{ name, entrypoint }`. Here or in `defaults`, unless a `runs-on` label stands for one. Without one, a job with `runs-on:` tags runs on a host runner's shell ([Runners](#runners)), and can't have `services`; without tags either, it's an error. |
 | `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
@@ -144,7 +144,7 @@ checked, then refused: it comes in a later version.
 | `secrets` | Secrets the job reads from the secret storage when it starts: `{ NAME: { path, field, role } }`, each a masked variable (below). |
 | `pages` | `true`, or `{ publish: dir }` (`public` by default): once the job passed on the default branch, that folder of its artifacts is the project's site (the folder is added to `artifacts.paths`). |
 | `release` | GitLab's fields `{ tag-name, tag-message, name, description, ref, released-at, assets: { links: [{ name, url, filepath, link-type }] } }`, decided when the pipeline is created: the release is made, as the job's user, once the job passed. |
-| `concurrency` | A group's name, or `{ group }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). With `cancel-in-progress: true`, a job that is ready to run cancels the group's jobs of older pipelines, running or waiting their turn, and is the next to start once they have stopped. It never cancels a job of its own pipeline or of a newer one, an environment's stop job, a merge train's job, or one its user may not cancel (a protected branch's): it waits for those. A group whose name comes out empty is an error. |
 | `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
 `secrets:` needs an instance with a secret storage, OpenBao or HashiCorp Vault (`[secret_storage]`), or the

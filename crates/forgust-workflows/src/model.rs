@@ -26,7 +26,8 @@ pub struct Workflow {
 
 /// GitHub's `concurrency:`. On a workflow: one pipeline of the group runs
 /// at a time, the newest waits (or, with `cancel_in_progress`, cancels the
-/// others). On a job: one job of the group runs at a time (a resource group).
+/// others). On a job: one job of the group runs at a time (a resource group),
+/// and with `cancel_in_progress` it cancels those of older pipelines.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Concurrency {
     pub group: Text,
@@ -371,6 +372,8 @@ pub struct Matrix {
     pub axes: Vec<(String, Vec<String>)>,
     pub include: Vec<Vec<(String, String)>>,
     pub exclude: Vec<Vec<(String, String)>>,
+    /// One job of it that fails cancels the others (off unless asked for).
+    pub fail_fast: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

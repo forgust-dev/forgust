@@ -1128,19 +1128,28 @@ jobs:
     concurrency: "deploy-${{ ref }}"
     steps: [{ run: ./deploy }]
   docs:
-    concurrency: { group: docs }
+    concurrency: { group: docs, cancel-in-progress: true }
     steps: [{ run: ./docs }]
 "#);
     assert_eq!(forgust_workflows::plan::concurrency(&wf, &push("main")).unwrap(), Some(("ci-main".into(), true)));
     let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
     let group = |n: &str| jobs.iter().find(|j| j.name == n).unwrap().resource_group.clone();
     assert_eq!((group("deploy"), group("docs")), (Some("deploy-main".into()), Some("docs".into())));
+    let cancels = |n: &str| jobs.iter().find(|j| j.name == n).unwrap().cancel_in_progress;
+    assert_eq!((cancels("deploy"), cancels("docs")), (false, true), "asked for on the job, not taken from the workflow");
     let plain = ok("on: push\nconcurrency: deploy\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n");
     assert_eq!(forgust_workflows::plan::concurrency(&plain, &push("main")).unwrap(), Some(("deploy".into(), false)));
 
     let refused =
         |job: &str| errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n{job}")).to_string();
-    assert!(refused("    concurrency: { group: g, cancel-in-progress: true }\n").contains("on a job comes later"));
+    assert!(refused("    concurrency: { cancel-in-progress: true }\n").contains("add the `group`"));
+    assert!(refused("    concurrency: { group: g, cancel_in_progress: true }\n").contains("write `cancel-in-progress`"));
+    // `github.head_ref` is a merge request's: a push would share one group with every branch's
+    let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  d: { concurrency: '${{ github.head_ref }}', steps: [{ run: x }] }\n");
+    assert!(plan(&wf, &push("main")).unwrap_err().to_string().contains("the group's name is empty here"));
+    let wf = ok("on: push\nconcurrency: '${{ github.head_ref }}'\ndefaults: { image: alpine }\njobs:\n  d: { steps: [{ run: x }] }\n");
+    let refused_group = forgust_workflows::plan::concurrency(&wf, &push("main")).unwrap_err().to_string();
+    assert!(refused_group.contains("the group's name is empty here"), "{refused_group}");
     assert!(refused("    resource_group: production\n").contains("concurrency: { group: NAME }"));
     assert!(refused("    interruptible: true\n").contains("cancel-in-progress"));
     assert!(refused("    concurrency: { cancel: true }\n").contains("`group`"));
@@ -1153,6 +1162,28 @@ fn matrix_nodes_count_the_planned_jobs() {
     );
     let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(jobs.iter().map(|j| j.node).collect::<Vec<_>>(), [Some((1, 2)), Some((2, 2))], "shard 2 isn't planned");
+}
+
+#[test]
+fn fail_fast_is_asked_for_on_the_matrix() {
+    let planned = |matrix: &str| {
+        let wf = ok(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    matrix: {matrix}\n    steps: [{{ run: x }}]\n"));
+        let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+        jobs.iter().map(|j| (j.name.clone(), j.fail_fast)).collect::<Vec<_>>()
+    };
+    let named = |on: bool| vec![("t (1)".to_owned(), on), ("t (2)".to_owned(), on)];
+    assert_eq!(planned("{ shard: [1, 2], fail-fast: true }"), named(true), "no axis of its own");
+    assert_eq!(planned("{ shard: [1, 2], fail-fast: false }"), named(false));
+    assert_eq!(planned("{ shard: [1, 2] }"), named(false), "off unless asked for");
+
+    let refused = |matrix: &str| {
+        errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    matrix: {matrix}\n    steps: [{{ run: x }}]\n"))
+            .to_string()
+    };
+    assert!(refused("{ shard: [1, 2], fail_fast: true }").contains("write `fail-fast`"));
+    assert!(refused("{ shard: [1, 2], fail-fast: [1] }").contains("fail-fast"));
+    assert!(refused("{ fail-fast: true }").contains("at least one axis"));
+    assert!(refused("{ shard: [1, 2], max-parallel: 1 }").contains("max-parallel"));
 }
 
 #[test]

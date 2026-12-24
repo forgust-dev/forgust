@@ -534,6 +534,52 @@ async fn a_train_pipeline_replaces_one_waiting_in_its_concurrency_group(pool: sq
     assert_eq!(owner.ok_get(&mrp).await["state"], "merged");
 }
 
+/// A job's `cancel-in-progress` cancels none of the train's: every car's
+/// pipeline has the same jobs, and a car whose pipeline is canceled leaves.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_car_cancels_no_job_of_the_one_ahead(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let mut runner = Runner::start(&srv, &owner, project).await;
+    let work = srv.work_dir("cp");
+    let ci = "on: merge_request\njobs:\n  test: { image: alpine, concurrency: { group: e2e, cancel-in-progress: true }, steps: [{ run: make test }] }\n";
+    push_ci(&srv, &work, REPO, ci, "sha1").await;
+    let url = srv.http_url("olivia", REPO);
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true,
+                    "merge_trains_enabled": true }),
+        )
+        .await;
+    let mrp = |iid: i64| format!("/api/v1/projects/{project}/merge_requests/{iid}");
+    for (iid, b) in [(1, "a"), (2, "b")] {
+        must(git(&work, &["checkout", "-q", "-b", b, "main"]).await);
+        commit_file(&work, &format!("{b}.txt"), &format!("{b}\n"), &format!("add {b}")).await;
+        must(git(&work, &["push", "-q", &url, b]).await);
+        wait_jobs(&srv.state).await;
+        owner
+            .ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": b, "title": format!("Add {b}") }))
+            .await;
+        wait_jobs(&srv.state).await;
+        // its own pipeline, out of the way
+        runner.runner.next().await.complete(&srv, &[], Outcome::Success).await;
+        assert_eq!(owner.ok_get(&mrp(iid)).await["state"], "opened");
+    }
+    owner.ok_post(&format!("{}/merge_train", mrp(1)), json!({})).await;
+    let first = train_job(&srv, &mut runner, 1).await;
+    owner.ok_post(&format!("{}/merge_train", mrp(2)), json!({})).await;
+    wait_jobs(&srv.state).await;
+    assert!(!first.canceled(&srv).await, "the car ahead goes on");
+    first.complete(&srv, &[], Outcome::Success).await;
+    train_job(&srv, &mut runner, 2).await.complete(&srv, &[], Outcome::Success).await;
+    wait_jobs(&srv.state).await;
+    for iid in [1, 2] {
+        assert_eq!(owner.ok_get(&mrp(iid)).await["state"], "merged");
+    }
+}
+
 /// Without merge request workflows a car waits for its head's own pipeline:
 /// when the head's message says `[skip ci]`, none will ever run, so the car
 /// leaves the train at once instead of holding it up.
