@@ -37,7 +37,7 @@ export function systemEvent(body: string, of: "issue" | "merge request" = "merge
   if (body.includes("auto-merge") || body.includes("the merge train")) return { icon: <Clock3 size={12} />, tone: "" };
   if (/^stacked on |stacked on top$|^removed from its stack|^retargeted to |^could not be rebased /.test(body)) return { icon: <Layers size={12} />, tone: "" };
   if (/^(put|took) this merge request o(n|ff) hold/.test(body)) return { icon: <Hand size={12} />, tone: "" };
-  if (/^(asked for a|canceled the) backport to |, the backport to /.test(body)) return { icon: <GitBranchPlus size={12} />, tone: "" };
+  if (/^(asked for a|canceled the|opened !\d+, the) backport to /.test(body)) return { icon: <GitBranchPlus size={12} />, tone: "" };
   if (body === "made the issue confidential") return { icon: <Lock size={12} />, tone: "" };
   if (body === "made the issue visible to everyone") return { icon: <Eye size={12} />, tone: "" };
   return { icon: <Dot size={12} />, tone: "" };
