@@ -471,3 +471,9 @@ workflow's and the job's `env`, then the project's CI variables, then the
 pipeline's; a step's `env` comes last and wins. Masked variables read `[MASKED]` in the log. A file
 variable is written to a file only the steps' user can read, and the
 variable holds that file's path.
+
+`GITHUB_TOKEN` is not set as a variable, as on GitHub: a step that needs it
+says so, with `env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }`. It is
+this Forgust's job token, not one of github.com: tools such as `gh` send it
+to github.com, which must not have it and refuses it. For github.com, save a
+token made there as a masked CI variable (`GH_PAT`) and pass that one.
