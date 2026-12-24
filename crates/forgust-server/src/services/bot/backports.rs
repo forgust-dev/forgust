@@ -10,6 +10,7 @@
 //! On conflict nothing is pushed: a comment names the files, and gives the
 //! commands to do it by hand.
 
+use forgust_db::bot::WaitingBackport;
 use forgust_db::merge_requests::{self as mrdb, MergeRequest};
 use forgust_db::projects::Project;
 use forgust_db::users::User;
@@ -31,6 +32,8 @@ use crate::state::AppState;
 pub const LABEL: &str = "backport/";
 /// At most this many branches in one command.
 pub const MAX_BRANCHES: usize = 10;
+/// The longest title [`mr::create`] takes, in bytes.
+const MAX_TITLE: usize = 255;
 /// At most this many files named in a comment.
 const MAX_FILES: usize = 20;
 
@@ -95,7 +98,7 @@ async fn request(
         }
     }
     let mut conn = state.db.acquire().await?;
-    let asked = forgust_db::bot::ask_backport(&mut *conn, m.id, branch, user.id, by_label).await?;
+    let asked = forgust_db::bot::ask_backport(&mut *conn, m.id, branch, (user.id, principal.is_admin()), by_label).await?;
     // read after it is written: merged meanwhile, the merge may not have seen it
     let merged = mrdb::find(&mut *conn, p.id, m.iid).await?.is_some_and(|m| m.state == "merged");
     if merged {
@@ -231,6 +234,7 @@ async fn run(state: &AppState, project_id: i64, iid: i64, last: bool) -> ApiResu
         return Ok(());
     }
     let Some(p) = forgust_db::projects::find(&state.db, project_id).await? else { return Ok(()) };
+    let waiting = still_labeled(state, &m, waiting).await?;
     // the same for every branch, read by the first that needs it
     let brought = OnceCell::new();
     let mut again = None;
@@ -265,6 +269,25 @@ async fn run(state: &AppState, project_id: i64, iid: i64, last: bool) -> ApiResu
         comment(state, &p, &m, &format!("{who}I could not backport this to {}: {}", code(&w.branch), failed.text())).await;
     }
     again.map_or(Ok(()), Err)
+}
+
+/// Without those whose label is gone: the project's label deleted or renamed, which changes no
+/// merge request by itself.
+async fn still_labeled(state: &AppState, m: &MergeRequest, waiting: Vec<WaitingBackport>) -> ApiResult<Vec<WaitingBackport>> {
+    if !waiting.iter().any(|w| w.by_label) {
+        return Ok(waiting);
+    }
+    let labels = forgust_db::issues::labels_of_mrs(&state.db, &[m.id]).await?;
+    let labeled = asked_by(labels.iter().map(|(_, l)| &l.name));
+    let (kept, gone): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|w| !w.by_label || labeled.contains(&w.branch));
+    if !gone.is_empty() {
+        let bot = super::account(state).await?.id;
+        let gone: Vec<String> = gone.into_iter().map(|w| w.branch).collect();
+        for branch in forgust_db::bot::cancel_label_backports(&state.db, m.id, &gone).await? {
+            note(state, m, Some(bot), &format!("canceled the backport to {}", code(&branch))).await;
+        }
+    }
+    Ok(kept)
 }
 
 /// Why a backport was not made.
@@ -360,12 +383,15 @@ async fn one(
     state: &AppState,
     p: &Project,
     m: &MergeRequest,
-    w: &forgust_db::bot::WaitingBackport,
+    w: &WaitingBackport,
     user: Option<User>,
     brought: &OnceCell<Option<Landed>>,
 ) -> ApiResult<Result<MergeRequest, Failed>> {
     let Some(user) = user else { return Ok(Err(Failed::because("the account of who asked for it is gone or blocked"))) };
-    let principal = Principal::User { user: user.clone(), scopes: None };
+    let principal = match w.as_admin {
+        true => Principal::User { user: user.clone(), scopes: None },
+        false => Principal::member(user.clone()),
+    };
     if !mr::branch_rights(state, &principal, p, &w.branch, false).await? {
         return Ok(Err(Failed::because(format!("you are not allowed to merge into {}", code(&w.branch)))));
     }
@@ -404,7 +430,7 @@ async fn one(
         mr::CreateMr {
             source_branch: &source,
             target_branch: &w.branch,
-            title: &m.title,
+            title: short_title(&m.title),
             description: &format!("Backport of !{} to {}.", m.iid, code(&w.branch)),
             draft: false,
             squash: false,
@@ -425,7 +451,7 @@ async fn push(
     user: &User,
     p: &Project,
     m: &MergeRequest,
-    w: &forgust_db::bot::WaitingBackport,
+    w: &WaitingBackport,
     source: &str,
     brought: &OnceCell<Option<Landed>>,
 ) -> ApiResult<Result<(), Failed>> {
@@ -439,7 +465,10 @@ async fn push(
         return Ok(Err(Failed::because("the branch no longer exists")));
     };
     let committer = mr::committer(state);
-    let replayed = if *linear {
+    // replayed commits are never signed (nobody checked their authors): where unsigned ones are
+    // refused, they come as one commit of Forgust's
+    let one_by_one = *linear && !forgust_db::push_rules::get(&state.db, p.id).await?.reject_unsigned_commits;
+    let replayed = if one_by_one {
         state.storage.rebase(p.id, &onto, base, head, &committer).await
     } else {
         match state.storage.merge_tree(p.id, &onto, head, Some(base)).await {
@@ -468,9 +497,28 @@ async fn push(
     forgust_db::bot::backport_head(&state.db, w.id, &new).await?;
     let mut tx = state.db.begin().await?;
     follow_push(state, &mut tx, principal, p, w, source, &new).await?;
-    state.storage.update_ref(p.id, &name, &new, Some(ZERO_OID)).await?;
+    if let Err(e) = state.storage.update_ref(p.id, &name, &new, Some(ZERO_OID)).await {
+        return match in_the_way(state, p, &name).await? {
+            Some(branch) => Ok(Err(Failed::because(format!(
+                "git cannot have the branch {} beside {}: rename that one, then ask again",
+                code(source),
+                code(&branch)
+            )))),
+            None => Err(e.into()),
+        };
+    }
     tx.commit().await?;
     Ok(Ok(()))
+}
+
+/// The branch git cannot have beside the ref `name`: `backport` and `backport/12` are a file and
+/// a folder of the same name.
+async fn in_the_way(state: &AppState, p: &Project, name: &str) -> ApiResult<Option<String>> {
+    const HEADS: &str = "refs/heads/";
+    let top = name.strip_prefix(HEADS).and_then(|b| b.split('/').next()).unwrap_or_default();
+    let found = state.storage.ref_targets(p.id, &[&format!("{HEADS}{top}")]).await?;
+    let under = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
+    Ok(found.into_iter().find(|(n, _)| under(name, n) || under(n, name)).map(|(n, _)| n.trim_start_matches(HEADS).to_string()))
 }
 
 /// Queue what follows a push for the new branch `source`, once.
@@ -479,7 +527,7 @@ async fn follow_push(
     tx: &mut sqlx::PgConnection,
     principal: &Principal,
     p: &Project,
-    w: &forgust_db::bot::WaitingBackport,
+    w: &WaitingBackport,
     source: &str,
     head: &str,
 ) -> ApiResult<()> {
@@ -519,6 +567,11 @@ async fn copy_labels(state: &AppState, principal: &Principal, p: &Project, m: &M
         mr::set_labels(state, principal, p, opened, &names).await?;
     }
     Ok(())
+}
+
+/// As much of a title as a new merge request takes: an edited one may be longer.
+fn short_title(title: &str) -> &str {
+    title[..title.floor_char_boundary(MAX_TITLE)].trim_end()
 }
 
 /// `s` as one word of a shell command.
@@ -570,6 +623,12 @@ mod tests {
         // a branch's name runs nothing where it is pasted
         assert_eq!(quoted("a;$(id)"), "'a;$(id)'");
         assert_eq!(quoted("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn long_titles_are_cut() {
+        assert_eq!(short_title("fix: a"), "fix: a");
+        assert_eq!(short_title(&"é".repeat(200)), "é".repeat(127));
     }
 
     #[test]

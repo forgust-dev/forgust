@@ -209,6 +209,10 @@ pub struct WaitingBackport {
     pub id: i64,
     pub branch: String,
     pub user_id: Option<i64>,
+    /// Asked with an administrator's powers.
+    pub as_admin: bool,
+    /// Asked by the label alone.
+    pub by_label: bool,
     /// What its branch was made at, when an earlier run got that far.
     pub head_sha: Option<String>,
     /// What follows a push was queued for it.
@@ -217,17 +221,26 @@ pub struct WaitingBackport {
 
 /// Ask for the backport of a merge request to `branch`; false when it waits already. A command
 /// takes over one that waits: from a label (it no longer goes with it), or from somebody else.
-pub async fn ask_backport(e: impl PgExecutor<'_>, merge_request_id: i64, branch: &str, user_id: i64, by_label: bool) -> Result<bool> {
+pub async fn ask_backport(
+    e: impl PgExecutor<'_>,
+    merge_request_id: i64,
+    branch: &str,
+    (user_id, as_admin): (i64, bool),
+    by_label: bool,
+) -> Result<bool> {
     let n = sqlx::query!(
-        "INSERT INTO merge_request_backports AS b (merge_request_id, branch, user_id, by_label) VALUES ($1, $2, $3, $4)
+        "INSERT INTO merge_request_backports AS b (merge_request_id, branch, user_id, by_label, as_admin) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (merge_request_id, branch) DO UPDATE
-            SET state = 'waiting', user_id = excluded.user_id, by_label = excluded.by_label, opened_id = NULL
+            SET state = 'waiting', user_id = excluded.user_id, by_label = excluded.by_label, as_admin = excluded.as_admin,
+                opened_id = NULL
           WHERE b.state <> 'waiting'
-             OR (NOT excluded.by_label AND (b.by_label OR b.user_id IS DISTINCT FROM excluded.user_id))",
+             OR (NOT excluded.by_label AND (b.by_label OR b.user_id IS DISTINCT FROM excluded.user_id
+                                              OR (excluded.as_admin AND NOT b.as_admin)))",
         merge_request_id,
         branch,
         user_id,
-        by_label
+        by_label,
+        as_admin
     )
     .execute(e)
     .await?
@@ -251,7 +264,7 @@ pub async fn backport_opened(e: impl PgExecutor<'_>, merge_request_id: i64, bran
 pub async fn waiting_backports(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Vec<WaitingBackport>> {
     sqlx::query_as!(
         WaitingBackport,
-        "SELECT id, branch, user_id, head_sha, pushed FROM merge_request_backports
+        "SELECT id, branch, user_id, as_admin, by_label, head_sha, pushed FROM merge_request_backports
           WHERE merge_request_id = $1 AND state = 'waiting' ORDER BY id",
         merge_request_id
     )

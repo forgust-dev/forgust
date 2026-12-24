@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, branch, user_id, head_sha, pushed FROM merge_request_backports\n          WHERE merge_request_id = $1 AND state = 'waiting' ORDER BY id",
+  "query": "SELECT id, branch, user_id, as_admin, by_label, head_sha, pushed FROM merge_request_backports\n          WHERE merge_request_id = $1 AND state = 'waiting' ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,28 @@
       },
       {
         "ordinal": 3,
+        "name": "as_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "merge_request_backports",
+            "name": "as_admin"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "by_label",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "merge_request_backports",
+            "name": "by_label"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "head_sha",
         "type_info": "Text",
         "origin": {
@@ -48,7 +70,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 6,
         "name": "pushed",
         "type_info": "Bool",
         "origin": {
@@ -68,9 +90,11 @@
       false,
       false,
       true,
+      false,
+      false,
       true,
       false
     ]
   },
-  "hash": "12be2a58c1f3543aeb07b4774ece9cbc62df41b18cb7551810afb91db6a77dc8"
+  "hash": "4b641a275beaf295354db3ea8801d7743d4ee772b05ece394001e63089a4812c"
 }

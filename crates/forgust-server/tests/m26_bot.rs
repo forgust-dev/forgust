@@ -756,3 +756,74 @@ async fn backports_by_label_and_what_stops_them(pool: sqlx::PgPool) {
     merge(&srv, &owner, &mr, "merge").await;
     assert_eq!(count().await, n);
 }
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn backports_at_the_edges(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, _org, proj, work) = setup(&srv).await;
+    let base = format!("/api/v1/projects/{proj}");
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:release/1.2"]).await);
+    wait_jobs(&srv.state).await;
+    let rule = json!({ "name": "release/1.2", "push_access_level": "maintainer", "merge_access_level": "maintainer" });
+    owner.ok_post(&format!("{base}/protected_branches"), rule).await;
+    let label = owner.ok_post(&format!("{base}/labels"), json!({ "name": "backport/release/1.2" })).await["id"].clone();
+    let on = json!({ "labels": ["backport/release/1.2"] });
+    let count = async || owner.ok_get(&format!("{base}/merge_requests?state=all")).await.as_array().unwrap().len();
+
+    // a label whose asker was refused: `/label` asks again, for its writer. A title too long is cut
+    let mr = propose(&srv, &dev, &base, &work, "fix/a", &[("a.txt", "1\n", "one")]).await;
+    dev.ok_put(&format!("{mr}/labels"), on.clone()).await;
+    say(&srv, &owner, &mr, "/label ~backport/release/1.2").await;
+    owner.ok_put(&mr, json!({ "title": "é".repeat(200) })).await;
+    // nor does a name that is no branch pass as a new target
+    assert_eq!(owner.put(&mr, json!({ "target_branch": "main~1" })).await.0, 400);
+    merge(&srv, &owner, &mr, "merge").await;
+    let b = owner.ok_get(&format!("{base}/merge_requests/2")).await;
+    assert_eq!((&b["title"], &b["author_username"]), (&json!("é".repeat(127)), &json!("olivia")));
+
+    // the project's label deleted: what it asked for is canceled
+    let mr = propose(&srv, &dev, &base, &work, "fix/b", &[("b.txt", "1\n", "one")]).await;
+    owner.ok_put(&format!("{mr}/labels"), on).await;
+    assert_eq!(owner.delete(&format!("{base}/labels/{label}")).await.0, 200);
+    let n = count().await;
+    merge(&srv, &owner, &mr, "merge").await;
+    assert_eq!(count().await, n);
+    assert!(dev.ok_get(&format!("{mr}/notes")).await.to_string().contains("canceled the backport to `release/1.2`"));
+
+    // an administrator's token without `admin_mode` asks with their memberships alone, when it is done too
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:refs/heads/release/1.3"]).await);
+    wait_jobs(&srv.state).await;
+    let rule = json!({ "name": "backport/*", "push_access_level": "maintainer", "merge_access_level": "developer" });
+    owner.ok_post(&format!("{base}/protected_branches"), rule).await;
+    sqlx::query("UPDATE users SET is_admin = true WHERE username = 'dave'").execute(&srv.state.db).await.unwrap();
+    let token = dev.ok_post("/api/v1/user/tokens", json!({ "name": "t", "scopes": ["api"] })).await;
+    let token = Client::with_token(&srv.base, token["token"].as_str().unwrap());
+    say(&srv, &token, &mr, "/backport release/1.3").await;
+    assert_eq!(count().await, n, "{}", last_reply(&dev, &mr).await);
+    assert!(last_reply(&dev, &mr).await.contains("I could not backport this to `release/1.3`"));
+    say(&srv, &dev, &mr, "/backport release/1.3").await;
+    assert_eq!(count().await, n + 1, "their session has their powers");
+    let rules = owner.ok_get(&format!("{base}/protected_branches")).await;
+    let rule = rules.as_array().unwrap().iter().find(|r| r["name"] == "backport/*").unwrap()["id"].clone();
+    assert_eq!(owner.delete(&format!("{base}/protected_branches/{rule}")).await.0, 200);
+
+    // a branch git cannot have beside the backport's is named
+    must(
+        git(
+            &work,
+            &[
+                "push",
+                "-q",
+                &srv.http_url("olivia", REPO),
+                ":backport/1/release/1.2",
+                ":backport/3/release/1.3",
+                "main:refs/heads/backport",
+            ],
+        )
+        .await,
+    );
+    wait_jobs(&srv.state).await;
+    say(&srv, &owner, &mr, "/backport release/1.2").await;
+    let reply = last_reply(&dev, &mr).await;
+    assert!(reply.contains("cannot have the branch `backport/3/release/1.2` beside `backport`"), "{reply}");
+}

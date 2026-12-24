@@ -178,11 +178,7 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
     let draft = c.draft.unwrap_or_else(|| if c.title.is_some() { is_draft_title(title) } else { m.draft });
     let target = c.target_branch.unwrap_or(&m.target_branch);
     let retarget = target != m.target_branch;
-    if retarget
-        && (m.state != "opened"
-            || target == m.source_branch
-            || state.storage.resolve(p.id, &format!("refs/heads/{target}")).await?.is_none())
-    {
+    if retarget && (m.state != "opened" || target == m.source_branch || branch_head(state, p.id, target).await?.is_none()) {
         return Err(ApiError::bad("invalid target branch"));
     }
     if retarget && m.stack_id.is_some() {

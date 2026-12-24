@@ -7,6 +7,8 @@ CREATE TABLE merge_request_backports (
     branch            text    NOT NULL,
     -- who asked: it is done in their name, with the rights they have then
     user_id           bigint  REFERENCES users (id) ON DELETE SET NULL,
+    -- they asked with an administrator's powers (not with a token that lacks them)
+    as_admin          boolean NOT NULL DEFAULT false,
     -- asked by the label alone: taking the label off cancels it
     by_label          boolean NOT NULL,
     state             text    NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'opened', 'failed')),

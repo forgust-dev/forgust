@@ -613,7 +613,11 @@ impl Ctx<'_> {
                 };
                 let current: Vec<String> = current.into_iter().map(|(_, l)| l.name).collect();
                 // the bot puts it on, its writer asks for the backport
-                let backports = backports::asked_by(c.args.iter().filter(|n| add && !current.contains(n)));
+                let backports = match add {
+                    // on already too: whoever put it on may have been refused
+                    true => backports::asked_by(&c.args),
+                    false => Vec::new(),
+                };
                 let names = Self::changed(current, &c.args, add);
                 match target {
                     Target::Issue(i) => {
