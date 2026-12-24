@@ -48,7 +48,7 @@ impl ImageRepository {
 pub async fn info(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<RegistryInfo>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let image = crate::registry::image_of(&state, &p.full_path);
-    let repositories = rdb::repositories(&state.db, p.id, None).await?;
+    let repositories = services::images::repositories(&state, p.id, None).await?;
     let repositories = repositories.into_iter().map(|r| ImageRepository::of(&state, &p.full_path, r)).collect();
     Ok(Json(RegistryInfo { enabled: state.cfg.registry.enabled, host: crate::registry::host(&state), image, repositories }))
 }
@@ -65,7 +65,7 @@ pub async fn repository(
     Path((id, repo_id)): Path<(String, i64)>,
 ) -> ApiResult<Json<ImageRepository>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let found = rdb::repositories(&state.db, p.id, Some(repo_id)).await?.pop().ok_or(ApiError::NotFound)?;
+    let found = services::images::repositories(&state, p.id, Some(repo_id)).await?.pop().ok_or(ApiError::NotFound)?;
     Ok(Json(ImageRepository::of(&state, &p.full_path, found)))
 }
 

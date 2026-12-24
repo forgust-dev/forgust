@@ -84,7 +84,7 @@ test("the registry's cleanup waits for its Save, then runs", async ({ page }) =>
     else {
       await run.click();
       await page.getByRole("alertdialog").getByRole("button", { name: "Remove tags" }).click();
-      await expect(page.getByText(/tags? removed\./)).toBeVisible();
+      await expect(page.getByText(/tags? removed\. The space/)).toBeVisible();
     }
     // off again, once saved
     await on.click();

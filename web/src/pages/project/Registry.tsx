@@ -8,6 +8,7 @@ import { ago, moment, size } from "../../words";
 import { AS_TYPED, Commands, CopyIcon, Empty, ErrorBox, Field, ListHead, NotFound, Pager, Q, SearchField, Section, useCopy, useDebounced, useListed, UserLink } from "../../components/ui";
 import { DetailHead } from "../../components/DetailHead";
 import type { Ctx } from "./Project";
+import { useListAddress } from "../../components/listAddress";
 import { giveAccessLink } from "../../machineAccessLink";
 import { imageName, imageQuery } from "../../prefetch";
 import { useConfirm } from "../../shell/dialog";
@@ -25,6 +26,8 @@ const images = (ctx: Ctx) => ["registry", ctx.p.id];
 const at = (ctx: Ctx, repo?: number, tag?: string) => `${ctx.web}/-/container_registry${repo ? `/${repo}` : ""}${tag ? `/${enc(tag)}` : ""}`;
 
 const pullOf = (reference: string) => `docker pull ${reference}`; // not words: a command
+/** The commands that pull it, whole: only a public project's images are pulled without signing in. */
+const pullLines = (ctx: Ctx, reference: string) => (ctx.p.visibility === "public" ? "" : `docker login ${reference.split("/")[0]}\n`) + pullOf(reference); // not words: commands
 
 /** `container_registry`, `container_registry/<image>` and `container_registry/<image>/<tag>`. */
 export function RegistryRoute({ ctx, more }: { ctx: Ctx; more: string[] }) {
@@ -61,7 +64,7 @@ function Images({ ctx }: { ctx: Ctx }) {
               {info.repositories.length === 0 ? (
                 <Empty>
                   <Container size={28} />
-                  <p>{t("registry.empty", { image: "$CI_REGISTRY_IMAGE" })}</p>
+                  <p>{ctx.p.archived ? t("registry.empty_archived") : t("registry.empty", { image: "$CI_REGISTRY_IMAGE" })}</p>
                 </Empty>
               ) : (
                 <div className="list rows">
@@ -152,18 +155,13 @@ function ImagePage({ ctx, id }: { ctx: Ctx; id: number }) {
   const q = useQuery(imageQuery(ctx.p.id, id));
   usePageTitle(q.data && t("registry.image", { name: imageName(q.data) }));
   // asked with the image, not after it
-  const [typed, setTyped] = useState("");
-  const search = useDebounced(typed.trim(), 250);
-  const [page, setPage] = useState({ of: search, n: 1 });
-  const n = page.of === search ? page.n : 1;
+  const { search, typed, setTyped, page: n, setPage } = useListAddress();
   const tags = useQuery({
     queryKey: [...images(ctx), id, "tags", search, n],
     queryFn: () => api.get<ImageTag[]>(`/projects/${ctx.p.id}/registry/repositories/${id}/tags${qs({ search, page: n, per_page: TAGS_PER_PAGE })}`),
     placeholderData: keepPreviousData,
   });
   const listed = useListed(tags, search);
-  // the last tag of the last page went: the page before it
-  if (n > 1 && !tags.isPlaceholderData && tags.data?.length === 0) setPage({ of: search, n: n - 1 });
   return (
     <Q q={q}>
       {(repo) => (
@@ -176,7 +174,7 @@ function ImagePage({ ctx, id }: { ctx: Ctx; id: number }) {
             </Empty>
           ) : (
             <>
-              {repo.newest_tags.length > 0 && repo.newest_is_image && <Commands text={pullOf(`${repo.location}:${repo.newest_tags[0]}`)} />}
+              {repo.newest_tags.length > 0 && repo.newest_is_image && <Commands text={pullLines(ctx, `${repo.location}:${repo.newest_tags[0]}`)} />}
               <div className="list-toolbar plain">
                 <SearchField value={typed} onChange={setTyped} placeholder={t("registry.find")} />
               </div>
@@ -193,7 +191,7 @@ function ImagePage({ ctx, id }: { ctx: Ctx; id: number }) {
                   )
                 }
               </Q>
-              <Pager q={tags} page={n} count={tags.data?.length ?? 0} perPage={TAGS_PER_PAGE} onPage={(p) => setPage({ of: search, n: p })} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+              <Pager q={tags} page={n} count={tags.data?.length} perPage={TAGS_PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
             </>
           )}
         </div>
@@ -211,7 +209,7 @@ function ImageHead({ ctx, repo }: { ctx: Ctx; repo: Repo }) {
   const remove = async () => {
     const ok = await confirm({
       title: t("registry.delete_image_title", { name: repo.location }),
-      body: t("registry.delete_image_body"),
+      body: repo.tags_count === 0 ? t("registry.delete_image_empty") : t("registry.delete_image_body", { count: repo.tags_count }),
       action: t("registry.delete_image"),
       danger: true,
     });
@@ -282,7 +280,8 @@ function TagRow({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: ImageTag }) {
         </div>
         <div className="row-meta">
           <Platforms of={tag} />
-          <span>{size(tag.total_size)}</span>
+          {/* its page gives each platform's own */}
+          <span>{(tag.platforms?.length ?? 0) > 1 ? t("registry.size_all", { size: size(tag.total_size) }) : size(tag.total_size)}</span>
           <PushedFrom ctx={ctx} tag={tag} />
           <span className="row-when">{ago(tag.updated_at)}</span>
         </div>
@@ -368,7 +367,14 @@ function TagPage({ ctx, id, name }: { ctx: Ctx; id: number; name: string }) {
                     <PushedFrom ctx={ctx} tag={tag} />
                   </>
                 }
-                title={`${imageName(repo)}:${name}`}
+                title={
+                  <>
+                    <Link className="registry-of" to={at(ctx, id)}>
+                      {imageName(repo)}
+                    </Link>
+                    :{name}
+                  </>
+                }
                 remove={
                   ctx.p.can_push &&
                   !ctx.p.archived && {
@@ -410,26 +416,28 @@ function TagView({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: S["ImageTagDet
             ]}
           />
         </div>
-        <Commands text={tag.is_image ? pullOf(reference) : reference} />
+        <Commands text={tag.is_image ? pullLines(ctx, reference) : reference} />
         <p className="small muted">{t(by === "tag" ? "registry.by_tag_says" : "registry.by_digest_says")}</p>
       </section>
+      {/* over all it changes: the layers and the card, whichever comes first */}
+      {image && options.length > 1 && (
+        <div className="row wrap">
+          <h2 className="section-title">{t("registry.platform")}</h2>
+          {options.length <= 3 ? (
+            <Segmented value={image.digest} onChange={setPlatform} options={options} label={t("registry.platform")} />
+          ) : (
+            <Select value={image.digest} onChange={setPlatform} options={options} label={t("registry.platform")} />
+          )}
+        </div>
+      )}
       <div className="repo-layout">
         <section className="repo-main stack" aria-label={t("registry.layers")}>
           {image ? (
             <>
-              <div className="row wrap">
-                <h2 className="section-title">
-                  {t("registry.layers")}
-                  <span className="section-count"> {image.layers_count}</span>
-                </h2>
-                <span className="grow" />
-                {options.length > 1 &&
-                  (options.length <= 3 ? (
-                    <Segmented value={image.digest} onChange={setPlatform} options={options} label={t("registry.platform")} />
-                  ) : (
-                    <Select value={image.digest} onChange={setPlatform} options={options} label={t("registry.platform")} />
-                  ))}
-              </div>
+              <h2 className="section-title">
+                {t("registry.layers")}
+                <span className="section-count"> {image.layers_count}</span>
+              </h2>
               <Layers image={image} />
             </>
           ) : (
@@ -503,6 +511,8 @@ function About({ tag, image }: { tag: S["ImageTagDetail"]; image?: S["ImageDetai
   const { t } = useTranslation(["project", "common"]);
   const [copied, copy] = useCopy();
   const labels = Object.entries(image?.labels ?? {});
+  // the platform's own, beside its name; the whole tag's is in "By digest"
+  const digest = image?.digest ?? tag.digest;
   return (
     <section className="side-card">
       <h2>{t("registry.about")}</h2>
@@ -517,8 +527,8 @@ function About({ tag, image }: { tag: S["ImageTagDetail"]; image?: S["ImageDetai
         </Fact>
         <Fact icon={Hash} name={t("registry.digest")}>
           <span className="sha-copy">
-            <code title={tag.digest}>{tag.digest.slice(7, 19)}</code>
-            <button type="button" className="icon-btn" title={t("registry.copy_digest")} aria-label={t("registry.copy_digest")} onClick={() => copy(tag.digest)}>
+            <code title={digest}>{digest.slice(7, 19)}</code>
+            <button type="button" className="icon-btn" title={t("registry.copy_digest")} aria-label={t("registry.copy_digest")} onClick={() => copy(digest)}>
               <CopyIcon copied={copied} size={13} />
             </button>
           </span>

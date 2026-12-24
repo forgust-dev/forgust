@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use forgust_db::registry::{self as rdb, ImageTag, ListedManifest, Manifest};
+use forgust_db::registry::{self as rdb, ImageTag, ListedManifest, Manifest, RepositorySummary};
 use futures::TryStreamExt;
 use futures::future::join_all;
 use serde::Serialize;
@@ -100,11 +100,52 @@ fn platform(v: &Value) -> Option<String> {
     })
 }
 
+/// A RUN without the values of its build arguments (`|1 NPM_TOKEN=abc /bin/sh -c npm ci`), often
+/// secrets: what the shell runs, from the shell on. The values are not quoted, so where one ends is
+/// not told: with no shell after them (`RUN ["npm", "ci"]`), or several, one of which may be in a
+/// value, nothing of it is shown.
+fn without_args(s: &str) -> Option<String> {
+    let (count, rest) = s.strip_prefix("RUN ").unwrap_or(s).strip_prefix('|')?.split_once(' ')?;
+    let count: usize = count.parse().ok()?;
+    let mut words = Vec::new();
+    let mut at = 0;
+    for w in rest.split(' ') {
+        words.push((at, w));
+        at += w.len() + 1;
+    }
+    let named = |w: &str| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    // `/bin/sh -c`, `/bin/bash -eo pipefail -c`
+    let is_shell = |i: usize| {
+        let w = words[i].1;
+        w.starts_with('/')
+            && w.ends_with("sh")
+            && words[i + 1..]
+                .iter()
+                .take(6)
+                .take_while(|(_, o)| o.starts_with('-') || *o == "pipefail")
+                .any(|(_, o)| o.starts_with('-') && !o.starts_with("--") && o.ends_with('c'))
+    };
+    let mut seen = 0;
+    let mut shells = Vec::new();
+    for (i, (start, w)) in words.iter().enumerate() {
+        if seen >= count && is_shell(i) {
+            shells.push(*start);
+        }
+        seen += usize::from(named(w));
+    }
+    Some(match shells[..] {
+        [start] => format!("RUN {}", &rest[start..]),
+        _ => "RUN …".into(),
+    })
+}
+
 /// The step a layer comes from, as its Dockerfile wrote it.
 fn step(s: &str) -> String {
     let s = s.trim();
     let s = s.strip_prefix("/bin/sh -c #(nop)").map(str::trim).unwrap_or(s);
     let s = s.strip_suffix("# buildkit").map(str::trim).unwrap_or(s);
+    let bare = without_args(s);
+    let s = bare.as_deref().unwrap_or(s);
     // the classic builder writes a RUN as the shell it starts
     let s = match s.strip_prefix("/bin/sh -c ") {
         Some(run) => format!("RUN {run}"),
@@ -220,6 +261,44 @@ pub async fn fill_platforms(state: &AppState, repository_id: i64, tags: &mut [Im
     Ok(())
 }
 
+/// Reads how many things a repository got after its last image, at most, to find that image.
+const MAX_AFTER: usize = 10;
+
+/// Know a project's newest images from what is pushed beside them (a build cache, a signature), where
+/// that was never read.
+async fn settle_newest(state: &AppState, project_id: i64, id: Option<i64>) -> anyhow::Result<()> {
+    let mut tried = std::collections::HashSet::new();
+    for _ in 0..MAX_AFTER {
+        // one that can't be read stays so: it counts as an image
+        let unread: Vec<_> = rdb::unread_newest(&state.db, project_id, id).await?.into_iter().filter(|u| tried.insert(u.clone())).collect();
+        if unread.is_empty() {
+            break;
+        }
+        for chunk in unread.chunks(AT_ONCE) {
+            let read = chunk.iter().map(|(repository_id, digest)| async move {
+                if let Some(m) = rdb::manifest(&state.db, *repository_id, digest).await? {
+                    read_platforms(state, *repository_id, &m).await?;
+                }
+                anyhow::Ok(())
+            });
+            join_all(read).await.into_iter().collect::<anyhow::Result<()>>()?;
+        }
+    }
+    Ok(())
+}
+
+/// [`rdb::repositories`], sure of which image is the newest of each.
+pub async fn repositories(state: &AppState, project_id: i64, id: Option<i64>) -> anyhow::Result<Vec<RepositorySummary>> {
+    settle_newest(state, project_id, id).await?;
+    Ok(rdb::repositories(&state.db, project_id, id).await?)
+}
+
+/// [`rdb::newest_tags`], sure of which image is the newest of each.
+pub async fn newest_tags(state: &AppState, project_id: i64) -> anyhow::Result<Vec<(String, String)>> {
+    settle_newest(state, project_id, None).await?;
+    Ok(rdb::newest_tags(&state.db, project_id).await?)
+}
+
 async fn detail(state: &AppState, repository_id: i64, m: &Manifest, listed_as: Option<String>) -> ImageDetail {
     let doc = json(&m.payload);
     let config = config_of(state, repository_id, &doc).await.unwrap_or_default();
@@ -230,7 +309,8 @@ async fn detail(state: &AppState, repository_id: i64, m: &Manifest, listed_as: O
     let steps = if steps.len() == layers.len() { steps } else { Vec::new() };
     let run = &config["config"];
     ImageDetail {
-        platform: platform(&config).or(listed_as),
+        // the index's word first, as in the list: a configuration often leaves the variant out
+        platform: listed_as.or_else(|| platform(&config)),
         digest: m.digest.clone(),
         total_size: m.total_size,
         created: config["created"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc)),
@@ -315,6 +395,24 @@ mod tests {
         assert_eq!(step("/bin/sh -c apk add curl"), "RUN apk add curl");
         assert_eq!(step("RUN /bin/sh -c apk add curl # buildkit"), "RUN apk add curl");
         assert_eq!(step("COPY /app /app # buildkit"), "COPY /app /app");
+        assert_eq!(step("COPY |1 A=b /app"), "COPY |1 A=b /app");
         assert_eq!(step(&"é".repeat(MAX_TEXT + 5)).chars().count(), MAX_TEXT + 1);
+    }
+
+    #[test]
+    fn steps_keep_the_values_of_build_arguments() {
+        assert_eq!(step("RUN |1 NPM_TOKEN=abc123 /bin/sh -c npm ci # buildkit"), "RUN npm ci");
+        assert_eq!(step("|1 NPM_TOKEN=abc123 /bin/sh -c npm ci"), "RUN npm ci", "the classic builder");
+        // values are written as they are, spaces too
+        assert_eq!(step("RUN |2 KEY=my secret key B= /bin/sh -c make A=1  B=2 # buildkit"), "RUN make A=1  B=2");
+        assert_eq!(step("RUN |2 KEY=/bin/sh -c x B=1 /bin/sh -c make # buildkit"), "RUN make");
+        assert_eq!(
+            step("RUN |1 T=abc /bin/bash -eo pipefail -c make | tee log # buildkit"),
+            "RUN /bin/bash -eo pipefail -c make | tee log"
+        );
+        assert_eq!(step("RUN |2 HOOK=env A=1 /bin/sh -c x NPM_TOKEN=abc123 /bin/sh -c npm ci # buildkit"), "RUN …");
+        // no shell: where the values end is not told
+        assert_eq!(step("RUN |1 T=my secret npm ci # buildkit"), "RUN …");
+        assert_eq!(step("RUN |1 T=abc"), "RUN …");
     }
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.name AS repo, t.name AS tag FROM (\n             SELECT DISTINCT ON (t.repository_id) t.repository_id, t.name FROM registry_tags t\n               JOIN registry_repositories r ON r.id = t.repository_id\n              WHERE r.project_id = $1 ORDER BY t.repository_id, t.updated_at DESC\n         ) t JOIN registry_repositories r ON r.id = t.repository_id ORDER BY r.name",
+  "query": "SELECT r.name AS repo, t.name AS tag FROM (\n             SELECT DISTINCT ON (t.repository_id) t.repository_id, t.name FROM registry_tags t\n               JOIN registry_repositories r ON r.id = t.repository_id\n               JOIN registry_manifests m ON m.id = t.manifest_id\n              WHERE r.project_id = $1\n              ORDER BY t.repository_id, coalesce(cardinality(m.platforms) = 0, false), t.updated_at DESC, t.name\n         ) t JOIN registry_repositories r ON r.id = t.repository_id ORDER BY r.name",
   "describe": {
     "columns": [
       {
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "3874f055aecaf2deb8d51966eeeb539b3e70bf8149b81fb4f5c5db5a8425e7fe"
+  "hash": "04f609fe3086fc7c05aeeaad24c21e636ee0555632b3e6c9e7ef90a4ae326078"
 }

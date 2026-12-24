@@ -12597,6 +12597,17 @@ span.ide-deleted {
   font-variant-ligatures: none;
   overflow-wrap: anywhere;
 }
+/* a tag's page, titled with its image, which leads to it: seen without a pointer to hover it */
+.registry-of {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+.registry-of:hover {
+  color: var(--accent);
+}
 .registry-place {
   color: var(--text-muted);
   font-weight: 400;

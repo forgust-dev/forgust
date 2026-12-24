@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.name, r.created_at,\n                  (SELECT count(*) FROM registry_tags t WHERE t.repository_id = r.id) AS \"tags_count!\",\n                  (SELECT COALESCE(sum(b.size), 0)::bigint FROM registry_blobs b\n                    WHERE b.digest IN (SELECT unnest(m.blob_digests) FROM registry_manifests m WHERE m.repository_id = r.id)) AS \"size!\",\n                  n.updated_at AS \"updated_at?\",\n                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = n.manifest_id\n                         ORDER BY o.updated_at DESC, o.name LIMIT 100) AS \"newest_tags!\",\n                  coalesce(cardinality(n.platforms) > 0, true) AS \"newest_is_image!\"\n             FROM registry_repositories r\n             -- the newest image, else the newest of anything: each a step of the index\n             LEFT JOIN LATERAL (SELECT * FROM (\n                    (SELECT 0 AS rank, t.manifest_id, t.updated_at, m.platforms FROM registry_tags t\n                       JOIN registry_manifests m ON m.id = t.manifest_id\n                      WHERE t.repository_id = r.id AND cardinality(m.platforms) IS DISTINCT FROM 0\n                      ORDER BY t.updated_at DESC, t.name LIMIT 1)\n                    UNION ALL\n                    (SELECT 1, t.manifest_id, t.updated_at, m.platforms FROM registry_tags t\n                       JOIN registry_manifests m ON m.id = t.manifest_id\n                      WHERE t.repository_id = r.id ORDER BY t.updated_at DESC, t.name LIMIT 1)\n                  ) c ORDER BY rank LIMIT 1) n ON true\n            WHERE r.project_id = $1 AND ($2::bigint IS NULL OR r.id = $2) ORDER BY r.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tags_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "updated_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "newest_tags!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "newest_is_image!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6c85ca93dda4880e4b28e1e3297acb8c872e9a2af90a2eedb2d5106e11bf700f"
+}

@@ -575,10 +575,41 @@ fn image_config(arch: &str) -> Vec<u8> {
         "history": [
             { "created_by": "/bin/sh -c #(nop) ADD file:1 in / " },
             { "created_by": "ENV A=1", "empty_layer": true },
-            { "created_by": "RUN /bin/sh -c apk add curl # buildkit" },
+            { "created_by": "RUN |1 NPM_TOKEN=arg-not-for-the-page /bin/sh -c apk add curl # buildkit" },
         ],
     }))
     .unwrap()
+}
+
+/// CI pushes an image, then its build cache beside it: the image stays the newest, on the pages and
+/// for the security scan.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_build_cache_is_not_the_newest_image(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let reg = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), IMAGE).await;
+    let (_, empty) = reg.blob(IMAGE, b"{}").await;
+    let mut cache = image_manifest(&(empty, 2), &[]);
+    cache["config"]["mediaType"] = json!("application/vnd.buildkit.cacheconfig.v0");
+    let newest = async || {
+        let repo = owner.ok_get(&format!("/api/v1/projects/{project}/registry")).await["repositories"][0].clone();
+        let scanned = forgust_server::services::images::newest_tags(&srv.state, project).await.unwrap();
+        (repo["newest_tags"].clone(), repo["newest_is_image"].clone(), scanned[0].1.clone())
+    };
+    // nothing else: the cache is what there is
+    assert_eq!(reg.put_manifest(IMAGE, "buildcache", OCI_MANIFEST, &cache).await.status(), 201);
+    assert_eq!(newest().await, (json!(["buildcache"]), json!(false), "buildcache".into()));
+
+    let config = image_config("amd64");
+    let (_, c) = reg.blob(IMAGE, &config).await;
+    assert_eq!(reg.put_manifest(IMAGE, "1.0.0", OCI_MANIFEST, &image_manifest(&(c, config.len()), &[])).await.status(), 201);
+    assert_eq!(reg.put_manifest(IMAGE, "buildcache", OCI_MANIFEST, &cache).await.status(), 201);
+    let image = (json!(["1.0.0"]), json!(true), "1.0.0".to_string());
+    assert_eq!(newest().await, image);
+    // pushed before what they are was kept: read as the page is asked for
+    sqlx::query("UPDATE registry_manifests SET platforms = NULL").execute(&srv.state.db).await.unwrap();
+    assert_eq!(newest().await, image);
 }
 
 /// What the pages say of a tag: its platforms, its layers and what made them,
@@ -646,7 +677,7 @@ async fn a_tag_says_what_is_in_it(pool: sqlx::PgPool) {
     assert_eq!(i["ports"], json!(["8080/tcp"]));
     assert_eq!(i["layers"][0]["created_by"], "ADD file:1 in /");
     assert_eq!(i["layers"][1]["created_by"], "RUN apk add curl");
-    assert!(!tag.to_string().contains("not-for-the-page"), "its environment stays in the image");
+    assert!(!tag.to_string().contains("not-for-the-page"), "its environment and its build arguments stay in the image");
     let sbom = owner.ok_get(&format!("{base}/tags/sbom")).await;
     assert_eq!((&sbom["images"], &sbom["artifact_type"]), (&json!([]), &json!("application/vnd.oci.empty.v1+json")));
 

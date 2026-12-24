@@ -57,19 +57,23 @@ pub struct RepositorySummary {
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
     /// The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a
-    /// hundred at most.
+    /// hundred at most. A build cache, a signature or a chart only where there is no image.
     pub newest_tags: Vec<String>,
     /// What was pushed last is a container image, as far as is known: not a chart or a signature.
     pub newest_is_image: bool,
 }
 
+/// `1.3`, `v2`, `2026-12-01`; not a commit's sha, though it may start with a digit, or be all digits.
+fn is_version(tag: &str) -> bool {
+    let tag = tag.strip_prefix('v').unwrap_or(tag);
+    let after = tag.trim_start_matches(|c: char| c.is_ascii_digit());
+    after.len() < tag.len() && (after.starts_with(['.', '-', '_', '+']) || (after.is_empty() && tag.len() < 7))
+}
+
 /// Tags of one image, the one that says most first: versions, the longest of them (`1.3.0`, then
 /// `1.3`), then other names, the longest first (`main-3f2a`, then `main`), and `latest` last.
 fn most_precise_first(tags: &mut [String]) {
-    tags.sort_by_cached_key(|t| {
-        let version = t.strip_prefix('v').unwrap_or(t).starts_with(|c: char| c.is_ascii_digit());
-        (t == "latest", !version, std::cmp::Reverse(t.len()), t.clone())
-    });
+    tags.sort_by_cached_key(|t| (t == "latest", !is_version(t), std::cmp::Reverse(t.len()), t.clone()));
 }
 
 /// The project's image repositories by name, or the one of them named by `id`.
@@ -85,9 +89,17 @@ pub async fn repositories(e: impl PgExecutor<'_>, project_id: i64, id: Option<i6
                          ORDER BY o.updated_at DESC, o.name LIMIT 100) AS "newest_tags!",
                   coalesce(cardinality(n.platforms) > 0, true) AS "newest_is_image!"
              FROM registry_repositories r
-             LEFT JOIN LATERAL (SELECT t.manifest_id, t.updated_at, m.platforms FROM registry_tags t
-                                  JOIN registry_manifests m ON m.id = t.manifest_id WHERE t.repository_id = r.id
-                                 ORDER BY t.updated_at DESC, t.name LIMIT 1) n ON true
+             -- the newest image, else the newest of anything: each a step of the index
+             LEFT JOIN LATERAL (SELECT * FROM (
+                    (SELECT 0 AS rank, t.manifest_id, t.updated_at, m.platforms FROM registry_tags t
+                       JOIN registry_manifests m ON m.id = t.manifest_id
+                      WHERE t.repository_id = r.id AND cardinality(m.platforms) IS DISTINCT FROM 0
+                      ORDER BY t.updated_at DESC, t.name LIMIT 1)
+                    UNION ALL
+                    (SELECT 1, t.manifest_id, t.updated_at, m.platforms FROM registry_tags t
+                       JOIN registry_manifests m ON m.id = t.manifest_id
+                      WHERE t.repository_id = r.id ORDER BY t.updated_at DESC, t.name LIMIT 1)
+                  ) c ORDER BY rank LIMIT 1) n ON true
             WHERE r.project_id = $1 AND ($2::bigint IS NULL OR r.id = $2) ORDER BY r.name"#,
         project_id,
         id
@@ -489,14 +501,39 @@ pub async fn project_tags(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec
     Ok(out)
 }
 
-/// Each image repository of a project with its most recently pushed tag:
+/// Where a project's newest image was never read (pushed before its platforms were kept), so that it may be
+/// none: `(repository, digest)`, one a repository; `id`: of that repository alone.
+pub async fn unread_newest(e: impl PgExecutor<'_>, project_id: i64, id: Option<i64>) -> Result<Vec<(i64, String)>> {
+    Ok(sqlx::query!(
+        "SELECT n.repository_id, n.digest FROM (
+             SELECT r.id AS repository_id, i.digest, i.platforms FROM registry_repositories r
+              CROSS JOIN LATERAL (SELECT m.digest, m.platforms FROM registry_tags t
+                                    JOIN registry_manifests m ON m.id = t.manifest_id
+                                   WHERE t.repository_id = r.id AND cardinality(m.platforms) IS DISTINCT FROM 0
+                                   ORDER BY t.updated_at DESC, t.name LIMIT 1) i
+              WHERE r.project_id = $1 AND ($2::bigint IS NULL OR r.id = $2)
+         ) n WHERE n.platforms IS NULL",
+        project_id,
+        id
+    )
+    .fetch_all(e)
+    .await?
+    .into_iter()
+    .map(|r| (r.repository_id, r.digest))
+    .collect())
+}
+
+/// Each image repository of a project with the tag of its most recently pushed image (of
+/// whatever it holds, a build cache or a chart, where there is no image):
 /// `(repository name, tag)`, by repository name.
 pub async fn newest_tags(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query!(
         "SELECT r.name AS repo, t.name AS tag FROM (
              SELECT DISTINCT ON (t.repository_id) t.repository_id, t.name FROM registry_tags t
                JOIN registry_repositories r ON r.id = t.repository_id
-              WHERE r.project_id = $1 ORDER BY t.repository_id, t.updated_at DESC
+               JOIN registry_manifests m ON m.id = t.manifest_id
+              WHERE r.project_id = $1
+              ORDER BY t.repository_id, coalesce(cardinality(m.platforms) = 0, false), t.updated_at DESC, t.name
          ) t JOIN registry_repositories r ON r.id = t.repository_id ORDER BY r.name",
         project_id
     )
@@ -778,5 +815,8 @@ mod tests {
         let mut tags = ["latest", "1", "main", "1.3", "v1.3.0", "main-3f2a"].map(String::from);
         super::most_precise_first(&mut tags);
         assert_eq!(tags, ["v1.3.0", "1.3", "1", "main-3f2a", "main", "latest"]);
+        let mut tags = ["4f90b33d", "12345678", "latest", "1.11.0"].map(String::from);
+        super::most_precise_first(&mut tags);
+        assert_eq!(tags, ["1.11.0", "12345678", "4f90b33d", "latest"], "a sha is no version");
     }
 }
