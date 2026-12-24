@@ -478,19 +478,26 @@ fn cancels_older(b: &Build) -> bool {
 }
 
 /// Whether a `cancel-in-progress` job may cancel this one of an older pipeline:
-/// - its user could cancel it by hand: a group's name is anyone's to write, and
-///   a feature branch must not stop a protected one's deploy;
-/// - it doesn't stop an environment, which would stay half removed;
-/// - its pipeline isn't a merge train's, whose car would leave the train.
+/// its user may ([`may_replace_pipeline`]), and it doesn't stop an environment,
+/// which would stay half removed.
 async fn may_replace(state: &AppState, b: &Build, older: &Build) -> anyhow::Result<bool> {
     let stops = crate::ci::environments::env_of(older).is_some_and(|e| e.action == "stop");
-    if stops || forgust_db::merge_trains::of_pipeline(&state.db, older.pipeline_id).await?.is_some() {
+    Ok(!stops && may_replace_pipeline(state, b.user_id, older.pipeline_id).await?)
+}
+
+/// Whether what this user runs may cancel a pipeline (or a job of it) of its
+/// `concurrency` group:
+/// - they could cancel it by hand: a group's name is anyone's to write, and a
+///   feature branch must not stop a protected one's deploy;
+/// - it isn't a merge train's, whose car would leave the train.
+pub async fn may_replace_pipeline(state: &AppState, user_id: Option<i64>, pipeline_id: i64) -> anyhow::Result<bool> {
+    if forgust_db::merge_trains::of_pipeline(&state.db, pipeline_id).await?.is_some() {
         return Ok(false);
     }
-    let Some(user) = b.user_id else { return Ok(false) };
+    let Some(user) = user_id else { return Ok(false) };
     let Some(user) = forgust_db::users::find(&state.db, user).await? else { return Ok(false) };
-    let Some(project) = forgust_db::projects::find(&state.db, b.project_id).await? else { return Ok(false) };
-    let Some(pipeline) = forgust_db::ci::pipeline(&state.db, older.pipeline_id).await? else { return Ok(false) };
+    let Some(pipeline) = forgust_db::ci::pipeline(&state.db, pipeline_id).await? else { return Ok(false) };
+    let Some(project) = forgust_db::projects::find(&state.db, pipeline.project_id).await? else { return Ok(false) };
     let principal = crate::auth::Principal::User { user, scopes: None };
     crate::ci::may_run(state, &principal, &project, &pipeline.git_ref, pipeline.tag).await.map_err(|e| anyhow::anyhow!("{e}"))
 }

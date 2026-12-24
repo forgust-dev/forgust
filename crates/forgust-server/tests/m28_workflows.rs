@@ -817,6 +817,45 @@ async fn cancel_in_progress(pool: sqlx::PgPool) {
     assert_eq!(statuses(&srv, project).await, ["canceled", "success"]);
 }
 
+/// A workflow's `concurrency` cancels no pipeline its user could not cancel by
+/// hand, running or waiting: a feature branch waits for a protected one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_feature_branch_cancels_no_pipeline_of_a_protected_one(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = |cancel: bool| {
+        format!(
+            "on: push\nconcurrency: {{ group: prod, cancel-in-progress: {cancel} }}\ndefaults: {{ image: alpine }}\njobs:\n  t: {{ steps: [{{ run: ./t }}] }}\n"
+        )
+    };
+    let file = ".forgust/workflows/ci.yml";
+    push_files(&srv, &work, "alice", "alice/app", "main", &[(file, &ci(false))], "ci").await;
+    let protected = json!({ "name": "main", "push_access_level": "maintainer", "merge_access_level": "maintainer" });
+    owner.ok_post(&format!("/api/v1/projects/{project}/protected_branches"), protected).await;
+    srv.user("dave", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    let running = runner.next().await;
+    push_files(&srv, &work, "alice", "alice/app", "release", &[("a", "a")], "waits").await;
+    let protected = json!({ "name": "release", "push_access_level": "maintainer", "merge_access_level": "maintainer" });
+    owner.ok_post(&format!("/api/v1/projects/{project}/protected_branches"), protected).await;
+    assert_eq!(statuses(&srv, project).await, ["running", "waiting_for_resource"]);
+
+    push_files(&srv, &work, "dave", "alice/app", "one", &[("b", "b")], "would replace the one that waits").await;
+    assert_eq!(statuses(&srv, project).await, ["running", "waiting_for_resource", "waiting_for_resource"]);
+    push_files(&srv, &work, "dave", "alice/app", "two", &[(file, &ci(true))], "would cancel them all").await;
+    // their own they may
+    assert_eq!(statuses(&srv, project).await, ["running", "waiting_for_resource", "canceled", "waiting_for_resource"]);
+    // each has its turn
+    running.complete(&srv, &[], Outcome::Success).await;
+    runner.next().await.complete(&srv, &[], Outcome::Success).await;
+    runner.next().await.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(statuses(&srv, project).await, ["success", "success", "canceled", "success"]);
+}
+
 /// The workflow of the project's pipeline `iid`, and its source.
 async fn pipeline_of(owner: &Client, project: i64, iid: &serde_json::Value) -> (String, String) {
     let p = owner.ok_get(&format!("/api/v1/projects/{project}/pipelines/{iid}")).await;

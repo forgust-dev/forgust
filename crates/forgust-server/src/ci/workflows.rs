@@ -694,7 +694,8 @@ fn holds_group(p: &forgust_db::ci::GroupPipeline) -> bool {
 enum Join {
     /// A new pipeline, GitHub's way: with `cancel_in_progress` the others of
     /// the group are canceled and it runs; otherwise it waits while one runs,
-    /// and replaces the one that waited (canceled).
+    /// and replaces the one that waited (canceled). It waits for those it may
+    /// not cancel ([`crate::ci::pipeline::may_replace_pipeline`]).
     New { cancel_in_progress: bool },
     /// One out of the group runs again (a retried, played or delayed job): it
     /// waits while another one runs, and cancels none (a retry is no newer
@@ -713,8 +714,13 @@ async fn join_group(state: &AppState, pipeline: &forgust_db::ci::Pipeline, group
     lock_group(&mut tx, pipeline.project_id, group).await?;
     forgust_db::ci::set_concurrency_group(&mut *tx, pipeline.id, group).await?;
     let others = forgust_db::ci::group_pipelines(&mut *tx, pipeline.project_id, group, pipeline.id).await?;
-    let waits = !cancel_all && others.iter().any(holds_group);
-    let to_cancel: Vec<i64> = others.iter().filter(|o| cancel_all || (replace && o.waits)).map(|o| o.id).collect();
+    let mut to_cancel = Vec::new();
+    for o in others.iter().filter(|o| cancel_all || (replace && o.waits)) {
+        if crate::ci::pipeline::may_replace_pipeline(state, pipeline.user_id, o.id).await? {
+            to_cancel.push(o.id);
+        }
+    }
+    let waits = others.iter().any(|o| holds_group(o) && !to_cancel.contains(&o.id));
     for o in others.iter().filter(|o| o.waits && to_cancel.contains(&o.id)) {
         // canceled like any other (`process` leaves waiting ones alone)
         forgust_db::ci::set_group_wait(&mut *tx, o.id, false).await?;

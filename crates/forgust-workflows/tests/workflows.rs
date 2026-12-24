@@ -1147,6 +1147,9 @@ jobs:
     // `github.head_ref` is a merge request's: a push would share one group with every branch's
     let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  d: { concurrency: '${{ github.head_ref }}', steps: [{ run: x }] }\n");
     assert!(plan(&wf, &push("main")).unwrap_err().to_string().contains("the group's name is empty here"));
+    let wf = ok("on: push\nconcurrency: '${{ github.head_ref }}'\ndefaults: { image: alpine }\njobs:\n  d: { steps: [{ run: x }] }\n");
+    let refused_group = forgust_workflows::plan::concurrency(&wf, &push("main")).unwrap_err().to_string();
+    assert!(refused_group.contains("the group's name is empty here"), "{refused_group}");
     assert!(refused("    resource_group: production\n").contains("concurrency: { group: NAME }"));
     assert!(refused("    interruptible: true\n").contains("cancel-in-progress"));
     assert!(refused("    concurrency: { cancel: true }\n").contains("`group`"));

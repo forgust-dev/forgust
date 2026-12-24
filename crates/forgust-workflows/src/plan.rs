@@ -944,6 +944,10 @@ pub fn concurrency(wf: &Workflow, ctx: &Context) -> Result<Option<(String, bool)
     let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual).unwrap_or_default();
     let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
     match p.render(&c.group, None) {
+        // else every pipeline whose group comes out empty would share one
+        Some(group) if group.trim().is_empty() => {
+            Err(with_file(wf, vec![Error::invalid(c.group.pos, &c.group.path, "the group's name is empty here")]))
+        }
         Some(group) => Ok(Some((group, c.cancel_in_progress))),
         None => Err(with_file(wf, p.errs)),
     }
