@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use forgust_db::ci::Append;
@@ -25,11 +26,16 @@ use crate::state::AppState;
 const MAX_WAITING: usize = 8 << 20;
 /// The most pieces written at once.
 const MAX_BATCH: usize = 64;
+/// The waits before a piece the database refused is tried again.
+const RETRIES: [Duration; 4] =
+    [Duration::from_millis(100), Duration::from_millis(400), Duration::from_millis(1000), Duration::from_millis(2500)];
 
 /// The logs of one connection's jobs.
 pub(super) struct Logs {
     state: AppState,
     runner: i64,
+    /// The connection, among the runner's.
+    conn: u64,
     /// Where each job's writer takes what comes of it.
     writers: HashMap<i64, mpsc::UnboundedSender<Item>>,
     /// [`MAX_WAITING`], less what waits.
@@ -52,10 +58,11 @@ struct Piece {
 }
 
 impl Logs {
-    /// The logs of `runner`'s jobs, and what to send it about them.
-    pub(super) fn new(state: AppState, runner: i64) -> (Self, mpsc::UnboundedReceiver<ServerMsg>) {
+    /// The logs of the jobs of `runner`, connected as `conn`, and what to
+    /// send it about them.
+    pub(super) fn new(state: AppState, runner: i64, conn: u64) -> (Self, mpsc::UnboundedReceiver<ServerMsg>) {
         let (answers, rx) = mpsc::unbounded_channel();
-        (Self { state, runner, writers: HashMap::new(), room: Arc::new(Semaphore::new(MAX_WAITING)), answers }, rx)
+        (Self { state, runner, conn, writers: HashMap::new(), room: Arc::new(Semaphore::new(MAX_WAITING)), answers }, rx)
     }
 
     /// Have `data` written at `offset` of `job`'s log, once there's room.
@@ -87,16 +94,27 @@ impl Logs {
         self.writers.retain(|_, w| !w.is_closed());
         let (items, rx) = mpsc::unbounded_channel();
         let _ = items.send(item);
-        let writer = JobLog { state: self.state.clone(), runner: self.runner, job, answers: self.answers.clone() };
+        let writer = JobLog { state: self.state.clone(), runner: self.runner, conn: self.conn, job, answers: self.answers.clone() };
         tokio::spawn(writer.write(rx));
         self.writers.insert(job, items);
     }
+}
+
+/// What came of a piece.
+enum Written {
+    /// Stored, or there already.
+    Stored,
+    /// The job is no longer the runner's to write to.
+    NotHeld,
+    /// Not stored, however often it was tried.
+    Lost,
 }
 
 /// One job's writer.
 struct JobLog {
     state: AppState,
     runner: i64,
+    conn: u64,
     job: i64,
     answers: mpsc::UnboundedSender<ServerMsg>,
 }
@@ -139,7 +157,20 @@ impl JobLog {
                     data.extend_from_slice(&p.data);
                     room.merge(p.room);
                 }
-                held = self.append(offset, &data).await;
+                match self.append(offset, &data).await {
+                    Written::Stored => {}
+                    Written::NotHeld => held = false,
+                    // what follows can't be stored without it, nor the job's end
+                    // recorded: the runner comes back, and resumes from what is stored
+                    Written::Lost => {
+                        self.state.forgust_runners.remove(self.runner, self.conn);
+                        drop(room);
+                        drop(waiting);
+                        // takes the rest, until the connection is gone: no other writer may
+                        while items.recv().await.is_some() {}
+                        return;
+                    }
+                }
             }
             drop(waiting);
             if !held {
@@ -148,20 +179,26 @@ impl JobLog {
         }
     }
 
-    /// Store `data` at `offset`: whether the job is still the runner's.
-    async fn append(&self, offset: u64, data: &[u8]) -> bool {
+    /// Store `data` at `offset`, tried again for a few seconds while the
+    /// database refuses it.
+    async fn append(&self, offset: u64, data: &[u8]) -> Written {
         let keep = |b: &forgust_db::ci::Build| b.runner_id == Some(self.runner) && pipeline::holds_runner(&b.status);
-        match trace::append(&self.state, self.job, offset as i64, data, keep).await {
-            // a gap or a resend: the runner continues from what we have
-            Ok(Some((Append::Ok(size) | Append::RangeMismatch(size), _))) => {
-                let ack = LogAck { job: JobId(self.job), offset: size.max(0) as u64 };
-                let _ = self.answers.send(ServerMsg::LogAck { acks: vec![ack] });
-                true
-            }
-            Ok(None) => false,
-            Err(e) => {
-                tracing::warn!(job = self.job, error = %e, "a piece of a job's log not stored");
-                true
+        let mut waits = RETRIES.iter();
+        loop {
+            match trace::append(&self.state, self.job, offset as i64, data, keep).await {
+                // a mismatch: sent again, and stored already
+                Ok(Some((Append::Ok(size) | Append::RangeMismatch(size), _))) => {
+                    let ack = LogAck { job: JobId(self.job), offset: size.max(0) as u64 };
+                    let _ = self.answers.send(ServerMsg::LogAck { acks: vec![ack] });
+                    return Written::Stored;
+                }
+                Ok(None) => return Written::NotHeld,
+                Err(e) => {
+                    let wait = waits.next();
+                    tracing::warn!(job = self.job, error = %e, again = wait.is_some(), "a piece of a job's log not stored");
+                    let Some(wait) = wait else { return Written::Lost };
+                    tokio::time::sleep(*wait).await;
+                }
             }
         }
     }
