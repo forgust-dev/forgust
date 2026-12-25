@@ -2489,7 +2489,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Latest pipeline status of each commit (commit lists, branch lists). */
+        /** What the workflows of each commit say, together and each (commit lists, branch lists). */
         get: operations["commit_statuses"];
         put?: never;
         post?: never;
@@ -7809,10 +7809,17 @@ export interface components {
             parents: string[];
             subject: string;
         };
+        /** @description A commit's status for commit lists. */
         CommitStatus: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The newest pipeline that tells it, where a link leads.
+             */
             pipeline_iid: number;
+            /** @description The newest pipeline of each of its workflows, by name. */
+            pipelines: components["schemas"]["WorkflowPipeline"][];
             sha: string;
+            /** @description What its workflows' pipelines say together: failed when one failed. */
             status: string;
         };
         CommitSummary: {
@@ -10274,9 +10281,19 @@ export interface components {
             head_sha?: string | null;
             /** @description The project merges through merge trains. */
             merge_trains_enabled: boolean;
+            /**
+             * Format: int64
+             * @description The newest of them that tells it, where a link leads.
+             */
+            pipeline_iid?: number | null;
             pipeline_required: boolean;
-            /** @description Status of the newest pipeline for the source head (MR or branch pipeline). */
+            /**
+             * @description What the source head's pipelines say together (the merge request's or
+             *     its branch's): every workflow's newest must pass.
+             */
             pipeline_status?: string | null;
+            /** @description Those pipelines, one per workflow, by its name. */
+            pipelines: components["schemas"]["WorkflowPipeline"][];
             target_sha?: string | null;
             /**
              * Format: int64
@@ -13272,6 +13289,14 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description The newest pipeline of a workflow for a commit. */
+        WorkflowPipeline: {
+            /** Format: int64 */
+            iid: number;
+            status: string;
+            /** @description The workflow's name. */
+            workflow: string;
         };
         /** @description A part you know that is broken now. */
         YourBrokenBlock: {

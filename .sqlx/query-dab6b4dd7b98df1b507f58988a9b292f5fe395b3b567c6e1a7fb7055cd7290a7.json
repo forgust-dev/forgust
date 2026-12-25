@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.merge_request_id = $1 OR (p.project_id = $3 AND p.ref = $2 AND NOT p.tag AND p.source <> 'merge_request_event' AND NOT is_system_source(p.source))\n             ORDER BY p.id DESC LIMIT $4",
+  "query": "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                    p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                    p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file\n             FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id WHERE p.merge_request_id = $1 OR (p.project_id = $3 AND p.ref = $2 AND NOT p.tag AND is_ref_pipeline(p.source, p.merge_request_id) AND NOT is_system_source(p.source))\n             ORDER BY p.id DESC LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -303,5 +303,5 @@
       false
     ]
   },
-  "hash": "2044d07968ee237b2781664aa3e325818e02fe9ee791c33a9f70595340566d6e"
+  "hash": "dab6b4dd7b98df1b507f58988a9b292f5fe395b3b567c6e1a7fb7055cd7290a7"
 }

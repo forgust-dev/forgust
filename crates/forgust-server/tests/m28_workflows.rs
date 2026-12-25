@@ -69,7 +69,23 @@ async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
     // the commit failed, and leads to the pipeline that did, not to the newer one
     let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
     let st = owner.ok_get(&format!("/api/v1/projects/{project}/commit_statuses?shas={sha}")).await;
-    assert_eq!(st, json!([{ "sha": sha, "status": "failed", "pipeline_iid": 1 }]));
+    assert_eq!(
+        st,
+        json!([{ "sha": sha, "status": "failed", "pipeline_iid": 1, "pipelines": [
+            { "iid": 2, "workflow": "CI", "status": "pending" }, { "iid": 1, "workflow": "broken", "status": "failed" }] }])
+    );
+    // their badges: the commit's, and each workflow's (its name, or its file's)
+    for (query, key, value) in [
+        ("", "pipeline", "failed"),
+        ("?workflow=CI", "CI", "pending"),
+        ("?workflow=ci.yml&key_text=tests", "tests", "pending"),
+        ("?workflow=Nope", "Nope", "unknown"),
+    ] {
+        let (status, svg) = owner.get_bytes(&format!("/acme/platform/api/-/badges/main/pipeline.svg{query}")).await;
+        let svg = String::from_utf8(svg).unwrap();
+        assert!(status == 200 && svg.contains(&format!("aria-label=\"{key}: {value}\"")), "{query}: {svg}");
+    }
+    assert_eq!(Client::new(&srv.base).get_bytes("/acme/platform/api/-/badges/main/pipeline.svg").await.0, 404, "a private project");
     let pipeline = forgust_db::ci::pipeline(&srv.state.db, ci.0).await.unwrap().unwrap();
     assert_eq!((pipeline.workflow.as_str(), pipeline.workflow_file.as_str()), ("CI", ".forgust/workflows/ci.yml"));
 
@@ -1298,6 +1314,82 @@ async fn job_paths_of_a_push(pool: sqlx::PgPool) {
 /// A workflow named `name`, with one job.
 fn one_job(name: &str, on: &str, more: &str, job: &str) -> String {
     format!("name: {name}\non: {on}\n{more}jobs:\n  {job}: {{ image: alpine, steps: [{{ run: x }}] }}\n")
+}
+
+/// Pipelines that follow come after newer commits' ones: they neither take their place nor hide
+/// what they say.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_follows_an_older_commit(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "forgust").await;
+    let mut runner = ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let on = |conclusion: &str| format!("{{ workflow: {{ workflows: [CI], conclusions: [{conclusion}] }} }}");
+    let (ci, deploy, alert) = (
+        one_job("CI", "push", "", "test"),
+        one_job("Deploy", &on("success"), "concurrency: { group: prod, cancel-in-progress: true }\n", "deploy"),
+        one_job("Alert", &on("failure"), "", "alert"),
+    );
+    let files = [
+        (".forgust/workflows/ci.yml", ci.as_str()),
+        (".forgust/workflows/deploy.yml", deploy.as_str()),
+        (".forgust/workflows/alert.yml", alert.as_str()),
+    ];
+    // each push's test runs before the next push
+    let two = async |runner: &mut ScriptedRunner, n: usize| {
+        let mut jobs = Vec::new();
+        for i in [n, n + 1] {
+            let mut files = files.to_vec();
+            let text = i.to_string();
+            files.push(("n.txt", &text));
+            push_files(&srv, &work, "alice", "alice/app", "main", &files, &format!("c{i}")).await;
+            jobs.push(runner.next().await);
+        }
+        let newer = jobs.pop().unwrap();
+        (jobs.pop().unwrap(), newer)
+    };
+    let names = || async { pipelines(&srv, project).await.into_iter().map(|p| p.1.unwrap()).collect::<Vec<_>>() };
+    let badge = |file: &str| {
+        let (owner, url) = (&owner, format!("/alice/app/-/badges/main/{file}.svg"));
+        async move { String::from_utf8(owner.get_bytes(&url).await.1).unwrap() }
+    };
+
+    let (older, newer) = two(&mut runner, 1).await;
+    sqlx::query("UPDATE ci_builds SET coverage = 92").execute(&srv.state.db).await.unwrap();
+    newer.complete(&srv, &[], Outcome::Success).await;
+    let deploy = runner.next().await;
+    assert_eq!(deploy.job.name, "deploy");
+    older.complete(&srv, &[], Outcome::Success).await;
+    assert!(runner.idle().await);
+    assert_eq!(names().await, ["CI", "CI", "Deploy"], "the older commit isn't deployed over the newer one");
+    deploy.complete(&srv, &[], Outcome::Success).await;
+    wait_jobs(&srv.state).await;
+    assert!(badge("coverage").await.contains("92.00%"), "not the deploy's, which has none");
+
+    // the newest commit fails: what follows it, or an older one, passes and changes nothing to that
+    let (older, newer) = two(&mut runner, 3).await;
+    let sha = newer.value("CI_COMMIT_SHA").unwrap().to_owned();
+    newer.complete(&srv, &[], Outcome::Failed).await;
+    let alert = runner.next().await;
+    assert_eq!(alert.job.name, "alert");
+    alert.complete(&srv, &[], Outcome::Success).await;
+    older.complete(&srv, &[], Outcome::Success).await;
+    let deploy = runner.next().await;
+    assert_eq!(deploy.job.name, "deploy", "nothing newer was deployed");
+    deploy.complete(&srv, &[], Outcome::Success).await;
+    wait_jobs(&srv.state).await;
+    assert!(badge("pipeline").await.contains("failed"));
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{project}/attention")).await["default_branch_failed"], true);
+    assert_eq!(owner.ok_get(&format!("/api/v4/projects/{project}/repository/commits/{sha}")).await["status"], "failed");
+    let branches = owner.ok_get(&format!("/api/v1/projects/{project}/repository/branches?details=true")).await;
+    assert_eq!(branches[0]["pipeline"]["status"], "failed", "{branches}");
+    let fixed: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind::text = 'pipeline_fixed'")
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(fixed, 0, "the alert that passed fixes nothing");
 }
 
 /// Who may not run pipelines there any more starts none by what follows theirs; and a file that

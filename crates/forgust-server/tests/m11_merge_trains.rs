@@ -710,11 +710,17 @@ async fn a_workflow_that_follows_must_pass(pool: sqlx::PgPool) {
 
     runner.next().await.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(status().await, "running", "what follows isn't there yet");
+    let of_workflows = || async { owner.ok_get(&format!("{mrp}/merge_status")).await["pipelines"].clone() };
+    let first = of_workflows().await;
+    assert_eq!((first.as_array().unwrap().len(), &first[0]["status"]), (1, &json!("running")));
+    assert_eq!(owner.ok_get(&format!("{mrp}/merge_status")).await["pipeline_iid"], first[0]["iid"]);
     let after = runner.next_within(std::time::Duration::from_secs(60)).await.expect("the following workflow's job");
     assert_eq!(after.job.name, "after");
     assert_eq!((after.value("CI_MERGE_REQUEST_IID"), after.value("CI_COMMIT_BRANCH")), (Some("1"), None));
     after.complete(&srv, &[], Outcome::Success).await;
     assert_eq!(status().await, "success");
+    let both = of_workflows().await;
+    assert_eq!((&both[0]["workflow"], &both[1]["workflow"], &both[1]["status"]), (&json!("After"), &json!("CI"), &json!("success")));
 
     owner.ok_post(&format!("{mrp}/merge_train"), json!({})).await;
     let test = runner.next().await;

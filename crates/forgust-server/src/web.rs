@@ -57,14 +57,15 @@ pub async fn fallback(State(state): State<AppState>, req: Request) -> Response {
         let (sig, encoded) = (sig.to_string(), encoded.to_string());
         return proxied_image(&state, &sig, &encoded).await;
     }
-    // GitLab's coverage badge: /<project>/badges/<ref>/coverage.svg (or /-/badges/);
-    // not a project's page (a file of that name under /-/blob/ is the file)
-    if let Some(rest) = path.trim_start_matches('/').strip_suffix("/coverage.svg")
+    // GitLab's badges: /<project>/badges/<ref>/coverage.svg and pipeline.svg (or
+    // /-/badges/); not a project's page (a file of that name under /-/blob/ is the file)
+    let badge = |file, kind| Some((path.trim_start_matches('/').strip_suffix(file)?, kind));
+    if let Some((rest, kind)) = badge("/coverage.svg", Badge::Coverage).or_else(|| badge("/pipeline.svg", Badge::Pipeline))
         && let readings = badge_candidates(rest)
         && !readings.is_empty()
     {
         let readings: Vec<(String, String)> = readings.into_iter().map(|(p, r)| (p.to_string(), percent_decode(r))).collect();
-        return match coverage_badge(&state, req, readings).await {
+        return match project_badge(&state, req, readings, kind).await {
             Ok(r) => r,
             Err(e) => e.into_response(),
         };
@@ -100,6 +101,12 @@ async fn raw(state: &AppState, req: Request, project_path: &str, rest: &str) -> 
     crate::api::repo::raw_response(state, &p, &resolved.commit, &resolved.path).await
 }
 
+#[derive(Clone, Copy)]
+enum Badge {
+    Coverage,
+    Pipeline,
+}
+
 /// The badge's options, as GitLab's: strings, so that one that does not parse
 /// is left out on its own.
 #[derive(serde::Deserialize, Default)]
@@ -107,6 +114,8 @@ async fn raw(state: &AppState, req: Request, project_path: &str, rest: &str) -> 
 struct BadgeQuery {
     /// One job's coverage instead of the pipeline's average.
     job: Option<String>,
+    /// One workflow's status (its name, or its file's) instead of the commit's.
+    workflow: Option<String>,
     key_text: Option<String>,
     key_width: Option<String>,
     min_good: Option<String>,
@@ -133,7 +142,7 @@ fn badge_candidates(rest: &str) -> Vec<(&str, &str)> {
 
 /// The badge of the longest reading that names a project the viewer may read
 /// (the longest project path wins, as for Pages).
-async fn coverage_badge(state: &AppState, req: Request, readings: Vec<(String, String)>) -> Result<Response, ApiError> {
+async fn project_badge(state: &AppState, req: Request, readings: Vec<(String, String)>, kind: Badge) -> Result<Response, ApiError> {
     let (mut parts, _) = req.into_parts();
     let Viewer(v) = Viewer::from_request_parts(&mut parts, state).await?;
     let q: BadgeQuery = axum::extract::Query::try_from_uri(&parts.uri).map(|q| q.0).unwrap_or_default();
@@ -149,22 +158,24 @@ async fn coverage_badge(state: &AppState, req: Request, readings: Vec<(String, S
         }
     }
     let (p, git_ref) = found.ok_or(ApiError::NotFound)?;
-    let coverage = forgust_db::ci::badge_coverage(&state.db, p.id, &git_ref, q.job.as_deref()).await?;
-    let svg = badge_svg(&q, coverage);
+    let svg = match kind {
+        Badge::Coverage => coverage_svg(&q, forgust_db::ci::badge_coverage(&state.db, p.id, &git_ref, q.job.as_deref()).await?),
+        Badge::Pipeline => {
+            let workflow = q.workflow.as_deref().filter(|w| !w.is_empty());
+            pipeline_svg(&q, workflow, forgust_db::ci::badge_status(&state.db, p.id, &git_ref, workflow).await?.as_deref())
+        }
+    };
     let mut r = Response::new(Body::from(svg));
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"));
-    // the coverage changes with each pipeline: never kept, as GitLab
+    // it changes with each pipeline: never kept, as GitLab
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"));
     Ok(r)
 }
 
-/// A flat badge, as GitLab draws it: the key on grey, the coverage on a color
-/// by its thresholds (95, 90 and 75 % by default), or `unknown`.
-fn badge_svg(q: &BadgeQuery, coverage: Option<f64>) -> String {
-    let key: String = q.key_text.as_deref().filter(|k| !k.is_empty()).unwrap_or("coverage").chars().take(64).collect();
-    let key_width = q.key_width.as_deref().and_then(|w| w.parse::<u32>().ok()).filter(|w| (1..=512).contains(w)).unwrap_or(62);
+/// The coverage, on a color by its thresholds (95, 90 and 75 % by default), or `unknown`.
+fn coverage_svg(q: &BadgeQuery, coverage: Option<f64>) -> String {
     let min =
         |v: &Option<String>, default: f64| v.as_deref().and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(default);
     let (value, color) = match coverage {
@@ -182,7 +193,30 @@ fn badge_svg(q: &BadgeQuery, coverage: Option<f64>) -> String {
             (format!("{c:.2}%"), color)
         }
     };
-    let value_width = 54;
+    badge_svg(q, ("coverage", Some(62)), (&value, 54), color)
+}
+
+/// What a branch's pipelines, or a workflow's, say; `unknown` without one.
+fn pipeline_svg(q: &BadgeQuery, workflow: Option<&str>, status: Option<&str>) -> String {
+    let (value, color) = match status {
+        Some("success") => ("passed", "#4c1"),
+        Some("failed") => ("failed", "#e05d44"),
+        Some("running") => ("running", "#007ec6"),
+        Some("pending" | "waiting_for_resource") => ("pending", "#dfb317"),
+        Some(s @ ("canceled" | "skipped" | "manual" | "scheduled")) => (s, "#9f9f9f"),
+        _ => ("unknown", "#9f9f9f"),
+    };
+    badge_svg(q, (workflow.unwrap_or("pipeline"), None), (value, 58), color)
+}
+
+/// A flat badge, as GitLab draws it: the key on grey, the value on a color;
+/// each with its width, the key's own text and width when `q` has them.
+fn badge_svg(q: &BadgeQuery, key: (&str, Option<u32>), (value, value_width): (&str, u32), color: &str) -> String {
+    let (key, default_width) = key;
+    let key: String = q.key_text.as_deref().filter(|k| !k.is_empty()).unwrap_or(key).chars().take(64).collect();
+    // else wide enough for its letters, in this font
+    let default_width = default_width.unwrap_or(key.chars().count() as u32 * 7 + 12);
+    let key_width = q.key_width.as_deref().and_then(|w| w.parse::<u32>().ok()).filter(|w| (1..=512).contains(w)).unwrap_or(default_width);
     let width = key_width + value_width;
     let key = crate::render::escape_html(&key);
     let (kx, vx) = (key_width as f64 / 2.0, key_width as f64 + value_width as f64 / 2.0);
@@ -311,24 +345,24 @@ mod badge_tests {
     #[test]
     fn coverage_badge_colors_and_text() {
         let q = BadgeQuery::default();
-        let good = badge_svg(&q, Some(96.0));
+        let good = coverage_svg(&q, Some(96.0));
         assert!(good.contains("96.00%") && good.contains("#4c1") && good.contains(">coverage<"), "{good}");
-        assert!(badge_svg(&q, Some(91.0)).contains("#a3c51c"));
-        assert!(badge_svg(&q, Some(80.0)).contains("#dfb317"));
-        assert!(badge_svg(&q, Some(12.5)).contains("#e05d44"));
-        assert!(badge_svg(&q, None).contains("unknown"));
+        assert!(coverage_svg(&q, Some(91.0)).contains("#a3c51c"));
+        assert!(coverage_svg(&q, Some(80.0)).contains("#dfb317"));
+        assert!(coverage_svg(&q, Some(12.5)).contains("#e05d44"));
+        assert!(coverage_svg(&q, None).contains("unknown"));
         let custom = BadgeQuery {
             key_text: Some("<unit \"x\">".into()),
             key_width: Some("80".into()),
             min_medium: Some("10".into()),
             ..BadgeQuery::default()
         };
-        let svg = badge_svg(&custom, Some(12.5));
+        let svg = coverage_svg(&custom, Some(12.5));
         assert!(svg.contains("&lt;unit &quot;x&quot;&gt;") && !svg.contains("<unit"), "{svg}");
         assert!(svg.contains(r#"width="134""#) && svg.contains("#dfb317"));
         // an option that does not parse is left out, alone
         let bad = BadgeQuery { key_width: Some("abc".into()), min_medium: Some("NaN".into()), ..BadgeQuery::default() };
-        let svg = badge_svg(&bad, Some(80.0));
+        let svg = coverage_svg(&bad, Some(80.0));
         assert!(svg.contains(r#"width="116""#) && svg.contains("#dfb317"), "{svg}");
     }
 

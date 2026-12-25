@@ -4454,7 +4454,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Latest pipeline status of each commit (commit lists, branch lists).",
+        "summary": "What the workflows of each commit say, together and each (commit lists, branch lists).",
         "operationId": "commit_statuses",
         "responses": {
           "200": {
@@ -14509,21 +14509,32 @@
       },
       "CommitStatus": {
         "type": "object",
+        "description": "A commit's status for commit lists.",
         "required": [
           "sha",
           "status",
-          "pipeline_iid"
+          "pipeline_iid",
+          "pipelines"
         ],
         "properties": {
           "pipeline_iid": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "The newest pipeline that tells it, where a link leads."
+          },
+          "pipelines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowPipeline"
+            },
+            "description": "The newest pipeline of each of its workflows, by name."
           },
           "sha": {
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "What its workflows' pipelines say together: failed when one failed."
           }
         }
       },
@@ -21671,6 +21682,7 @@
           "approval_rules",
           "unresolved_threads",
           "user_can_merge",
+          "pipelines",
           "pipeline_required",
           "merge_trains_enabled"
         ],
@@ -21713,6 +21725,14 @@
             "type": "boolean",
             "description": "The project merges through merge trains."
           },
+          "pipeline_iid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The newest of them that tells it, where a link leads."
+          },
           "pipeline_required": {
             "type": "boolean"
           },
@@ -21721,7 +21741,14 @@
               "string",
               "null"
             ],
-            "description": "Status of the newest pipeline for the source head (MR or branch pipeline)."
+            "description": "What the source head's pipelines say together (the merge request's or\nits branch's): every workflow's newest must pass."
+          },
+          "pipelines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowPipeline"
+            },
+            "description": "Those pipelines, one per workflow, by its name."
           },
           "target_sha": {
             "type": [
@@ -30042,6 +30069,28 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "WorkflowPipeline": {
+        "type": "object",
+        "description": "The newest pipeline of a workflow for a commit.",
+        "required": [
+          "iid",
+          "workflow",
+          "status"
+        ],
+        "properties": {
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string",
+            "description": "The workflow's name."
           }
         }
       },

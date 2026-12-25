@@ -921,30 +921,17 @@ pub struct ShaQuery {
     shas: String,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct CommitStatus {
-    pub sha: String,
-    pub status: String,
-    pub pipeline_iid: i64,
-}
-
-/// Latest pipeline status of each commit (commit lists, branch lists).
-#[utoipa::path(get, path = "/api/v1/projects/{id}/commit_statuses", responses((status = 200, body = [CommitStatus])), tag = "ci")]
+/// What the workflows of each commit say, together and each (commit lists, branch lists).
+#[utoipa::path(get, path = "/api/v1/projects/{id}/commit_statuses", responses((status = 200, body = [cidb::CommitStatus])), tag = "ci")]
 pub async fn commit_statuses(
     State(state): State<AppState>,
     Viewer(v): Viewer,
     Path(id): Path<String>,
     Query(q): Query<ShaQuery>,
-) -> ApiResult<Json<Vec<CommitStatus>>> {
+) -> ApiResult<Json<Vec<cidb::CommitStatus>>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let shas: Vec<String> = q.shas.split(',').filter(|s| forgust_storage::is_valid_oid(s)).take(200).map(String::from).collect();
-    Ok(Json(
-        cidb::statuses_for_shas(&state.db, p.id, &shas)
-            .await?
-            .into_iter()
-            .map(|(sha, status, pipeline_iid)| CommitStatus { sha, status, pipeline_iid })
-            .collect(),
-    ))
+    Ok(Json(cidb::statuses_for_shas(&state.db, p.id, &shas).await?))
 }
 
 /// The merge request's 20 latest pipelines: its own and its source branch's (anyone who can read the code).

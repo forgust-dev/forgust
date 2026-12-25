@@ -376,8 +376,13 @@ pub struct MergeStatus {
     pub head_sha: Option<String>,
     pub target_sha: Option<String>,
     pub user_can_merge: bool,
-    /// Status of the newest pipeline for the source head (MR or branch pipeline).
+    /// What the source head's pipelines say together (the merge request's or
+    /// its branch's): every workflow's newest must pass.
     pub pipeline_status: Option<String>,
+    /// The newest of them that tells it, where a link leads.
+    pub pipeline_iid: Option<i64>,
+    /// Those pipelines, one per workflow, by its name.
+    pub pipelines: Vec<forgust_db::ci::WorkflowPipeline>,
     pub pipeline_required: bool,
     /// The project merges through merge trains.
     pub merge_trains_enabled: bool,
@@ -535,20 +540,18 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
     }
     let members = can_project(state, principal, ProjectAction::ReadInternal, p).await?;
     let unresolved_threads = mrdb::unresolved_threads(&state.db, mr.id, members).await?;
-    // "pipelines must succeed": the newest pipeline for the source head
-    let mut pipeline_status = None;
-    if let Some(h) = &head {
-        pipeline_status = forgust_db::ci::latest_status_for_sha(&state.db, p.id, h, mr.id).await?;
-    }
-    // on a merge train, the train's pipeline is the one that counts
-    if let Some(car) = forgust_db::merge_trains::of_mr(&state.db, mr.id).await?
-        && car.pipeline_id.is_some()
-    {
-        pipeline_status = car.pipeline_status;
-    }
+    // "pipelines must succeed": the newest of each workflow for the source head
+    let car = forgust_db::merge_trains::of_mr(&state.db, mr.id).await?;
+    let pipelines = match (&car, &head) {
+        // on a merge train, the train's pipelines are those that count
+        (Some(car), _) if car.pipeline_id.is_some() => forgust_db::merge_trains::car_pipelines(&state.db, car).await?,
+        (_, Some(h)) => forgust_db::ci::ci_for_merge_request(&state.db, p.id, h, mr.id).await?.map(|c| c.pipelines).unwrap_or_default(),
+        _ => vec![],
+    };
+    let (pipeline_iid, pipeline_status) = forgust_db::ci::told(pipelines.iter().map(|p| (p.iid, p.id, p.status.as_str()))).unzip();
     let settings = forgust_db::ci::settings(&state.db, p.id).await?;
     if settings.only_merge_if_pipeline_succeeds {
-        match pipeline_status.as_deref() {
+        match pipeline_status {
             Some("success") => {}
             Some(s) => blockers.push(format!("the pipeline must succeed (it is {s})")),
             None => blockers.push("the pipeline must succeed (no pipeline ran for the latest commit)".into()),
@@ -582,7 +585,7 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
     if !user_can_merge && !p.archived() {
         blockers.push(merge_rule(state, principal, p, &mr.target_branch).await?);
     }
-    let train_position = match forgust_db::merge_trains::of_mr(&state.db, mr.id).await? {
+    let train_position = match &car {
         Some(car) => forgust_db::merge_trains::cars(&state.db, p.id, Some(&car.target_branch))
             .await?
             .iter()
@@ -592,7 +595,9 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
     };
     Ok(MergeStatus {
         can_merge: blockers.is_empty(),
-        pipeline_status,
+        pipeline_status: pipeline_status.map(str::to_owned),
+        pipeline_iid,
+        pipelines,
         pipeline_required: settings.only_merge_if_pipeline_succeeds,
         merge_trains_enabled: settings.merge_trains_enabled,
         train_position,

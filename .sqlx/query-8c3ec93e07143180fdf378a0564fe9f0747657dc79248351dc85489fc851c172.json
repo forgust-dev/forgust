@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.iid, c.coverage AS \"coverage!\"\n             FROM ci_pipelines p\n             CROSS JOIN LATERAL (SELECT AVG(b.coverage) AS coverage FROM ci_builds b\n                                  WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) c\n            WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND NOT is_system_source(p.source)\n              AND p.source <> 'merge_request_event' AND p.status IN ('success', 'failed')\n              AND c.coverage IS NOT NULL\n            ORDER BY p.id DESC LIMIT 1",
+  "query": "SELECT p.id, p.iid, c.coverage AS \"coverage!\"\n             FROM ci_pipelines p\n             CROSS JOIN LATERAL (SELECT AVG(b.coverage) AS coverage FROM ci_builds b\n                                  WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) c\n            WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND NOT is_system_source(p.source)\n              AND is_ref_pipeline(p.source, p.merge_request_id) AND p.status IN ('success', 'failed')\n              AND c.coverage IS NOT NULL\n            ORDER BY p.id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -44,5 +44,5 @@
       null
     ]
   },
-  "hash": "997c25281b0b4ad2699fbda8c27275ce027d4a97950a76f802c4a1b590627115"
+  "hash": "8c3ec93e07143180fdf378a0564fe9f0747657dc79248351dc85489fc851c172"
 }

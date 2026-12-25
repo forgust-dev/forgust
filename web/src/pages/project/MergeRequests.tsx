@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, queryOptions, useAhead, useQuery, useQueryClient } from "../../api/query";
+import { keepPreviousData, queryOptions, useAhead, useQueries, useQuery, useQueryClient } from "../../api/query";
 import { api, ApiError, qs, refLink, type S } from "../../api/client";
 import { ago, moment } from "../../words";
 import { useSession } from "../../session";
@@ -414,16 +414,16 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const path = `/projects/${ctx.p.id}/merge_requests/${iid}`;
   const status = useQuery({ queryKey: ["mr", ctx.p.id, iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`), enabled: open });
   const pipes = useQuery({ queryKey: ["mr-pipelines", ctx.p.id, iid], queryFn: () => api.get<S["PipelineSummary"][]>(`${path}/pipelines`), enabled: open });
-  // and its pipeline's jobs, which the card lists
-  const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
-  const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
+  // and its pipelines' jobs, which the card lists
+  const ci = ciPipelines(status.data, pipes.data);
+  const jobs = useQueries({ queries: ci.map((x) => ({ ...pipelineQuery(ctx.p.id, x.iid), enabled: open })) });
   // and what it does to the Smart View's blocks, whatever its state: its card is over the description
   // (its diff, where a line says who still reads what goes, waits for it by itself)
   const waiting = useWaiting(useMrBlocks(ctx, tab === "commits" ? undefined : iid));
   const owners = useMrCodeOwners(ctx, tab === "overview" ? iid : undefined);
   // and what stands under its description, and in its side card (StackOnFact)
   useAhead(...(tab === "overview" ? [notesOf(ctx, iid), reactionsOf(path), mrTests(ctx, iid), mrCoverage(ctx, iid), mrSecurity(ctx, iid), open && ctx.p.can_push && openMrsOf(ctx)] : []));
-  const holding = tab === "overview" && (waiting || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)))));
+  const holding = tab === "overview" && (waiting || awaiting(owners) || (open && (awaiting(status) || awaiting(pipes) || jobs.some(awaiting))));
   // a tab that shows stays: a loader for what comes later (a first pipeline's jobs) would take away
   // a comment being written
   const [shown, setShown] = useState<Tab>();
@@ -589,6 +589,11 @@ function useMrRefresh(ctx: Ctx, iid: number) {
     return Promise.all([qc.refetchQueries({ queryKey: mr, exact: true, type: "active" }, joined), qc.refetchQueries({ queryKey: [...mr, "notes"], type: "active" }, joined)]);
   }, [qc, pid, iid]);
 }
+
+/** The merge request's CI: each workflow's pipeline for its latest commit, which the merge check
+ *  reads, else the newest it had; not an AI review or a scan. */
+const ciPipelines = (s?: S["MergeStatus"], all?: S["PipelineSummary"][]): S["WorkflowPipeline"][] =>
+  s?.pipelines.length ? s.pipelines : (all ?? []).filter((x) => !isSystemPipeline(x)).slice(0, 1);
 
 /** Pipelines of this MR (MR and branch pipelines), newest first. */
 function useMrPipelines(ctx: Ctx, m: S["MrDetail"]) {
@@ -961,8 +966,9 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
     <div className="readiness">
       <Q q={st}>
         {(s) => {
-          // the merge request's CI: not an AI review or a scan run on the same commit
-          const p = pipelines.data?.find((x) => !isSystemPipeline(x));
+          const ci = ciPipelines(s, pipelines.data);
+          // where the check leads: to the one that tells the status
+          const p = ci.find((x) => x.iid === s.pipeline_iid) ?? ci[0];
           const pstatus = s.pipeline_status ?? p?.status;
           const canRebase = s.user_can_merge && !s.fast_forward && s.conflicts.length === 0;
           // which checks there are and how they stand: shared with the rings of "Your work"
@@ -973,7 +979,7 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
               return {
                 key: c.key,
                 tone: c.tone,
-                text: pstatus ? (p ? t("ready.pipeline_n", { iid: p.iid, status: statusWord(pstatus) }) : t("ready.pipeline", { status: statusWord(pstatus) })) : none ? t("ready.no_workflow") : t("ready.no_pipeline"),
+                text: pstatus ? (ci.length > 1 ? t("ready.workflows", { count: ci.length, status: statusWord(pstatus) }) : p ? t("ready.pipeline_n", { iid: p.iid, status: statusWord(pstatus) }) : t("ready.pipeline", { status: statusWord(pstatus) })) : none ? t("ready.no_workflow") : t("ready.no_pipeline"),
                 action: p ? (
                   <Link className="small" to={`${ctx.web}/-/pipelines/${p.iid}`}>
                     {t("ready.checks")}
@@ -1079,7 +1085,9 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                       </li>
                     ))}
                 </ul>
-                {p && <MrJobs ctx={ctx} iid={p.iid} />}
+                {ci.map((x) => (
+                  <MrJobs key={x.iid} ctx={ctx} iid={x.iid} workflow={ci.length > 1 ? x.workflow : undefined} />
+                ))}
                 {other.length > 0 && (
                   <ul className="blockers">
                     {other.map((b) => (
@@ -1231,14 +1239,29 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
   );
 }
 
-/** The latest pipeline's jobs at a glance (name, status, duration), like
- *  GitHub's checks: open when something failed or still runs. */
-function MrJobs({ ctx, iid }: { ctx: Ctx; iid: number }) {
+/** A pipeline's jobs at a glance (name, status, duration), like GitHub's
+ *  checks: open when something failed or still runs. `workflow`: its name,
+ *  where several have a pipeline. */
+function MrJobs({ ctx, iid, workflow }: { ctx: Ctx; iid: number; workflow?: string }) {
   const { t } = useTranslation("mergeRequests");
   const q = usePipeline(ctx, iid);
   const [open, setOpen] = useState<boolean | null>(null);
   const jobs = (q.data?.jobs ?? []).filter((j) => !j.retried).sort((a, b) => a.depth - b.depth || a.id - b.id);
-  if (jobs.length === 0) return null;
+  if (jobs.length === 0) {
+    // a workflow that doesn't read has no job: its pipeline says why
+    if (!workflow || !q.data) return null;
+    return (
+      <div className="mr-jobs">
+        <Link className="mr-jobs-toggle" to={`${ctx.web}/-/pipelines/${iid}`}>
+          <ChevronRight size={14} visibility="hidden" />
+          <StatusIcon status={q.data.status} size={14} />
+          <span className="grow">
+            <strong>{workflow}</strong> <span className="muted">{statusWord(q.data.status)}</span>
+          </span>
+        </Link>
+      </div>
+    );
+  }
   const count = (f: (s: string) => boolean) => jobs.filter((j) => f(j.status)).length;
   const failed = count((s) => s === "failed");
   const running = count((s) => isActive(s));
@@ -1254,7 +1277,9 @@ function MrJobs({ ctx, iid }: { ctx: Ctx; iid: number }) {
     <div className="mr-jobs">
       <button type="button" className="mr-jobs-toggle" aria-expanded={shown} onClick={() => setOpen(!shown)}>
         {shown ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        {workflow && q.data && <StatusIcon status={q.data.status} size={14} />}
         <span className="grow">
+          {workflow && <strong>{workflow} </strong>}
           {t("jobs.all", { count: jobs.length })}
           <span className="muted"> · {parts.flatMap(([how, n]) => (n ? [t(`jobs.${how}`, { count: n })] : [])).join(", ")}</span>
         </span>

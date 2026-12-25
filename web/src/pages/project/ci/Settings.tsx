@@ -3,7 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "../../../api/query";
 import { Eye, EyeOff, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, type S } from "../../../api/client";
+import { api, encPath, type S } from "../../../api/client";
 import { ago } from "../../../words";
 import { AS_TYPED, Commands, Section, ErrorBox, Field, FieldGroup, Q, ListHead } from "../../../components/ui";
 import { RunnersPanel } from "./Runners";
@@ -339,32 +339,35 @@ export function CiSettings({ ctx }: { ctx: Ctx }) {
       >
         <PagesSite ctx={ctx} />
       </Section>
-      <CoverageBadge ctx={ctx} />
+      <ReadmeBadge ctx={ctx} kind="pipeline" />
+      <ReadmeBadge ctx={ctx} kind="coverage" />
       <JobTokenAllowlist ctx={ctx} />
     </div>
   );
 }
 
-/** The coverage badge of the default branch, its address and its Markdown, for a README. */
-function CoverageBadge({ ctx }: { ctx: Ctx }) {
+/** A badge of the default branch, its address and its Markdown, for a README. */
+function ReadmeBadge({ ctx, kind }: { ctx: Ctx; kind: "pipeline" | "coverage" }) {
   const { t } = useTranslation("ci");
   const branch = ctx.p.default_branch ?? "main";
   const site = `${window.location.origin}${ctx.web}`;
-  const image = `${site}/badges/${branch.split("/").map(encodeURIComponent).join("/")}/coverage.svg`;
+  const image = `${site}/badges/${encPath(branch)}/${kind}.svg`;
   return (
     <Section
-      id="coverage-badge"
-      title={t("badge.title")}
-      description={<Trans t={t} i18nKey="badge.hint" components={{ code: <code />, job: <code>?job=&lt;name&gt;</code> }} />}
+      id={`${kind}-badge`}
+      title={t(`${kind}_badge.title`)}
+      description={
+        <Trans t={t} i18nKey={`${kind}_badge.hint`} components={{ code: <code />, workflow: <code>?workflow=&lt;name&gt;</code>, job: <code>?job=&lt;name&gt;</code> }} />
+      }
     >
       {/* whole, in a box with Copy: an address cut in a field could not be checked */}
       <div className="stack">
-        <img src={image} alt={t("badge.alt", { branch })} height={20} style={{ alignSelf: "flex-start" }} />
+        <img src={image} alt={t(`${kind}_badge.alt`, { branch })} height={20} style={{ alignSelf: "flex-start" }} />
         <FieldGroup label={t("image")}>
           <Commands text={image} />
         </FieldGroup>
-        <FieldGroup label={t("badge.markdown")}>
-          <Commands text={`[![coverage](${image})](${site}/-/pipelines)`} />
+        <FieldGroup label={t("markdown")}>
+          <Commands text={`[![${kind}](${image})](${site}/-/pipelines)`} />
         </FieldGroup>
       </div>
     </Section>
