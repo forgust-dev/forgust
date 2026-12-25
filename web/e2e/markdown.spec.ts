@@ -110,7 +110,8 @@ test("a README written for GitHub", async ({ page }) => {
     await page.evaluate(() => delete document.documentElement.dataset.theme);
     await expect(md.locator("picture source")).toHaveAttribute("media", "(prefers-color-scheme: dark)");
     // code coloured as files are, with a button to copy it
-    const def = md.locator("code.language-python span", { hasText: /^def$/ }).first();
+    // (the innermost span of the word has its color)
+    const def = md.locator("code.language-python span", { hasText: /^def$/ }).last();
     const [word, text] = await def.evaluate((s) => [getComputedStyle(s).color, getComputedStyle(s.closest("pre")!).color]);
     expect(word).not.toBe(text);
     const block = md.locator(".code-block", { hasText: "pip install shop" });
