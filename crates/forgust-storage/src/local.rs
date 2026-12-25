@@ -20,6 +20,8 @@ use forgust_diff::{Diff, DiffOptions, parse_numstat_z, parse_unified_diff};
 const MERGE_ATTRIBUTES: &str = "* conflict-marker-size=7";
 const SHORT: Duration = Duration::from_secs(30);
 const LONG: Duration = Duration::from_secs(600);
+/// What is only said beside the rest (the titles of the commits images are of): a busy server goes without.
+const ASIDE: Duration = Duration::from_secs(5);
 /// How old an unreachable loose object is before the full maintenance deletes
 /// it: git gc's own default (`gc.pruneExpire`).
 const PRUNE_EXPIRE: &str = "2.weeks.ago";
@@ -961,6 +963,21 @@ impl Storage for LocalStorage {
 
     async fn commit(&self, repo: i64, rev: &str) -> Result<Option<CommitInfo>> {
         Ok(self.log(repo, rev, None, 0, 1).await.ok().and_then(|mut v| v.pop()))
+    }
+
+    async fn commits_named(&self, repo: i64, shas: &[String]) -> Result<Vec<CommitInfo>> {
+        self.ensure(repo).await?;
+        // git also reads options there
+        if shas.iter().any(|s| !(7..=64).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err(StorageError::Invalid("not a sha".into()));
+        }
+        if shas.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut c = self.git(repo);
+        c.args(["log", "--no-walk=unsorted", "--ignore-missing", "--stdin", LOG_FORMAT]);
+        let out = cli::run_input(c, (shas.join("\n") + "\n").into_bytes(), 64 << 20, ASIDE).await?;
+        Ok(parse_log(&out.stdout))
     }
 
     async fn log(&self, repo: i64, rev: &str, path: Option<&str>, skip: usize, limit: usize) -> Result<Vec<CommitInfo>> {

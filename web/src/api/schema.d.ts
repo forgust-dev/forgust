@@ -4282,7 +4282,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The container image the project pushed last, under its most precise tag, else its last Helm chart; null when it has none. */
+        /** The container image the project pushed last under a name (`1.3.0`, `latest`), or under a commit's sha where none has a name, else its last Helm chart; null when it has none. */
         get: operations["newest"];
         put?: never;
         post?: never;
@@ -4317,7 +4317,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Images of one of the project's image repositories, the last pushed first, a page at a time, each with all its tags: what it runs on, who pushed it last and from which job; `x-total` counts those a tag of which matches. */
+        /** Images of one of the project's image repositories, by their names or by their commits' shas, the last pushed first, a page at a time, each with all its tags: what it runs on, which commit it is of, who pushed it last and from which job; `x-total` counts those listed. */
         get: operations["images"];
         put?: never;
         post?: never;
@@ -7462,14 +7462,16 @@ export interface components {
         BuiltImage: {
             digest: string;
             kind: components["schemas"]["ManifestKind"];
+            /** @description Its names that nothing pushed since that job, the most precise first (`1.3.0`, `latest`); a hundred at most. */
+            names: string[];
             /** @description `linux/amd64`…, null when unknown. */
             platforms?: string[] | null;
             /** @description Below the project's path: `""` for the project's own image. */
             repository: string;
             /** Format: int64 */
             repository_id: number;
-            /** @description Its tags that nothing pushed since that job, the most precise first; a hundred at most. */
-            tags: string[];
+            /** @description Its tags that say a commit's sha, the same, the shortest first (`e37a083f`, `main-e37a083f`). */
+            shas: string[];
             /** Format: int64 */
             total_size: number;
         };
@@ -7723,12 +7725,14 @@ export interface components {
         CleanupPreview: {
             /** @description How many tags would go. */
             removed: number;
-            /** @description The first hundred that would go: those of an image together, the last pushed first, then its signatures. */
+            /** @description The first hundred that would go: those of an image together, its names first, the last pushed first, then its signatures. */
             tags: components["schemas"]["CleanupPreviewTag"][];
             /** @description Of how many. */
             tags_count: number;
         };
         CleanupPreviewTag: {
+            /** @description Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name. */
+            is_sha: boolean;
             name: string;
             /** @description Its image, below the project's path: `""` for the project's own. */
             repository: string;
@@ -8974,7 +8978,10 @@ export interface components {
         };
         /** @description A tag as the registry's pages show it. */
         ImageTag: {
+            commit_title?: string | null;
             digest: string;
+            /** @description Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name. */
+            is_sha: boolean;
             /**
              * Format: int64
              * @description The CI job that pushed it.
@@ -8990,7 +8997,10 @@ export interface components {
             platforms?: string[] | null;
             /** @description The username of who pushed it, or of who its job ran for. */
             pushed_by?: string | null;
-            /** @description The commit that job ran on. */
+            /**
+             * @description The project's commit it was built from: the one it says; a name's, the one its job ran on, unless the
+             *     other tags of its image all say another.
+             */
             sha?: string | null;
             /** Format: int64 */
             total_size: number;
@@ -9007,8 +9017,25 @@ export interface components {
             images: components["schemas"]["ImageDetail"][];
             /** @description What to pull: `host/group/project[/name]:tag`. */
             location: string;
-            /** @description The other tags on this same image. */
+            /** @description The other names on this same image, the most precise first (`1.3.0`, `1.3`, `latest`). */
             same_as: string[];
+            /** @description Its other tags that say a commit's sha, the shortest first (`e37a083f`, `main-e37a083f`). */
+            same_shas: string[];
+        };
+        ImagesPage: {
+            /** @description What they are listed by. */
+            by: components["schemas"]["ListedBy"];
+            images: components["schemas"]["TaggedImage"][];
+            /**
+             * Format: int64
+             * @description Tags that match the search, on any of its images: those that are names.
+             */
+            names_count: number;
+            /**
+             * Format: int64
+             * @description Those that say a commit's sha.
+             */
+            shas_count: number;
         };
         Import: {
             base_url: string;
@@ -9716,6 +9743,12 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        /**
+         * @description What images are listed by, those of one with the others apart: an image pushed at each commit would bury
+         *     the names.
+         * @enum {string}
+         */
+        ListedBy: "name" | "sha";
         LoginRequest: {
             /** @description Username or email. */
             login: string;
@@ -10795,7 +10828,7 @@ export interface components {
             repository: string;
             /** Format: int64 */
             repository_id: number;
-            /** @description Its most precise tag (`1.3.0` rather than `latest`). */
+            /** @description Its most precise name (`1.3.0` rather than `latest`); its commit's sha where no image has a name. */
             tag: string;
             /** Format: date-time */
             updated_at: string;
@@ -11940,13 +11973,21 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
+            /** @description Whether they are shas. */
+            newest_is_sha: boolean;
             /** @description What those tags are on. */
             newest_kind: components["schemas"]["ManifestKind"];
             /**
-             * @description The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a
-             *     hundred at most. A chart only where there is no image, a build cache or a signature where there is neither.
+             * @description The names on the image pushed last under one, the most precise first (`1.3.0`, `1.3`, `latest`), or
+             *     the shas of the last one where none has a name; a hundred at most. A chart only where there is no
+             *     image, a build cache or a signature where there is neither.
              */
             newest_tags: string[];
+            /**
+             * Format: int64
+             * @description How many of them say a commit's sha (`e37a083f`, `main-e37a083f`); the others are names.
+             */
+            shas_count: number;
             /**
              * Format: int64
              * @description Bytes of the distinct blobs its manifests use.
@@ -12836,6 +12877,7 @@ export interface components {
         };
         /** @description An image with all its tags, as its page lists them: or a chart, a build cache, a signature. */
         TaggedImage: {
+            commit_title?: string | null;
             digest: string;
             /**
              * Format: int64
@@ -12844,23 +12886,36 @@ export interface components {
             job_id?: number | null;
             job_name?: string | null;
             kind: components["schemas"]["ManifestKind"];
+            /**
+             * @description Its tags that are names: those the search found first, then the most precise first (`1.3.0`, `1.3`,
+             *     `latest`); a hundred at most.
+             */
+            names: string[];
+            /** Format: int64 */
+            names_count: number;
             /** Format: int64 */
             pipeline_iid?: number | null;
             /** @description `linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown. */
             platforms?: string[] | null;
             /** @description The username of who did, or of who their job ran for. */
             pushed_by?: string | null;
-            /** @description The commit that job ran on. */
+            /**
+             * @description The project's commit it was built from: listed by its shas, the one the first of them says; by its
+             *     names, the one its job ran on, unless its shas all say another.
+             */
             sha?: string | null;
-            /** @description Those the search found first, then the most precise first (`1.3.0`, `1.3`, `latest`); a hundred at most. */
-            tags: string[];
+            /**
+             * @description Those that say a commit's sha: those the search found first, then the shortest first (`e37a083f`,
+             *     `main-e37a083f`); a hundred at most.
+             */
+            shas: string[];
             /** Format: int64 */
-            tags_count: number;
+            shas_count: number;
             /** Format: int64 */
             total_size: number;
             /**
              * Format: date-time
-             * @description When it was pushed last, under any of its tags.
+             * @description When it was pushed last, under any of its names, or of its shas: those it is listed by.
              */
             updated_at: string;
         };
@@ -19865,7 +19920,9 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Part of the name of one of its tags. */
+                /** @description Those that have a name (`1.3.0`, `latest`), or those a tag of which says their commit's sha (`e37a083f`, `main-e37a083f`): by default those that have a name, or the others where no image has one. */
+                by: components["schemas"]["ListedBy"] | null;
+                /** @description Part of one of its names, or of its shas, as `by` says; a commit's whole sha finds its image too. */
                 search: string;
                 /** @description Page, from 1. */
                 page: number;
@@ -19885,7 +19942,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaggedImage"][];
+                    "application/json": components["schemas"]["ImagesPage"];
                 };
             };
         };

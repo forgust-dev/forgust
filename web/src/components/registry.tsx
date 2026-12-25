@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Container, Package, ShipWheel, Tag } from "lucide-react";
+import { Container, GitCommitHorizontal, Package, ShipWheel, Tag } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { enc, type S } from "../api/client";
@@ -38,11 +38,20 @@ export function platformsText(platforms: string[]) {
   return platforms.slice(0, 3).map((p) => p.replace(/^linux\//, "")).join(", ") + (more > 0 ? ` +${more}` : "");
 }
 
+/** The tag to take an image by: its most precise name, its commit's sha when it has none. */
+export const takenBy = (image: { names: string[]; shas: string[] }) => image.names[0] ?? image.shas[0];
+
+/** What a tag says: a name (`1.3.0`), or its commit's sha (`e37a083f`), by the server's rule. */
+export function TagIcon({ sha, size }: { sha?: boolean; size: number }) {
+  const Icon = sha ? GitCommitHorizontal : Tag;
+  return <Icon size={size} />;
+}
+
 /** A tag, leading to its page. */
-export function TagChip({ to, name, title, small }: { to: string; name: string; title?: string; small?: boolean }) {
+export function TagChip({ to, name, sha, small }: { to: string; name: string; sha?: boolean; small?: boolean }) {
   return (
-    <Link className={small ? "ref-chip small registry-tag" : "ref-chip registry-tag"} to={to} title={title}>
-      <Tag size={small ? 11 : 12} />
+    <Link className={small ? "ref-chip small registry-tag" : "ref-chip registry-tag"} to={to}>
+      <TagIcon sha={sha} size={small ? 11 : 12} />
       <span className="ellipsis">{name}</span>
     </Link>
   );
@@ -57,8 +66,8 @@ function first(tags: string[]) {
   return at < CHIPS ? tags : [...tags.slice(0, CHIPS - 1), "latest", ...tags.slice(CHIPS - 1).filter((name) => name !== "latest")];
 }
 
-/** The tags of one image: five, then how many more, which shows them in place. */
-export function TagChips({ to, tags, count = tags.length }: { to: (tag: string) => string; tags: string[]; count?: number }) {
+/** The names of one image, or its shas: five, then how many more, which shows them in place. */
+export function TagChips({ to, tags, sha, count = tags.length }: { to: (tag: string) => string; tags: string[]; sha?: boolean; count?: number }) {
   const { t } = useTranslation();
   const [all, setAll] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -68,10 +77,11 @@ export function TagChips({ to, tags, count = tags.length }: { to: (tag: string) 
   }, [all]);
   const shown = all ? first(tags) : first(tags).slice(0, CHIPS);
   const more = count - shown.length;
+  if (tags.length === 0) return null;
   return (
     <div className="registry-tags" ref={box}>
       {shown.map((name) => (
-        <TagChip key={name} to={to(name)} name={name} small />
+        <TagChip key={name} to={to(name)} name={name} sha={sha} small />
       ))}
       {more > 0 &&
         (all ? (

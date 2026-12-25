@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id, m.repository_id, r.name AS repository, m.digest, coalesce(m.kind, 'image') AS \"kind!: ManifestKind\",\n                  m.subject, m.manifest_digests, t.names AS \"names!\", t.pushed AS \"pushed!\"\n             FROM registry_repositories r\n             JOIN LATERAL (SELECT manifest_id, array_agg(name ORDER BY name) AS names, array_agg(updated_at ORDER BY name) AS pushed\n                             FROM registry_tags WHERE repository_id = r.id GROUP BY manifest_id) t ON true\n             JOIN registry_manifests m ON m.id = t.manifest_id\n            WHERE r.project_id = $1 ORDER BY r.name, m.id",
+  "query": "SELECT m.id, m.repository_id, r.name AS repository, m.digest, coalesce(m.kind, 'image') AS \"kind!: ManifestKind\",\n                  m.subject, m.manifest_digests, t.names AS \"names!\", t.shas AS \"shas!\", t.pushed AS \"pushed!\"\n             FROM registry_repositories r\n             JOIN LATERAL (SELECT manifest_id, array_agg(name ORDER BY name) AS names, array_agg(sha IS NOT NULL ORDER BY name) AS shas,\n                                  array_agg(updated_at ORDER BY name) AS pushed\n                             FROM registry_tags WHERE repository_id = r.id GROUP BY manifest_id) t ON true\n             JOIN registry_manifests m ON m.id = t.manifest_id\n            WHERE r.project_id = $1 ORDER BY r.name, m.id",
   "describe": {
     "columns": [
       {
@@ -83,6 +83,12 @@
       },
       {
         "ordinal": 8,
+        "name": "shas!",
+        "type_info": "BoolArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
         "name": "pushed!",
         "type_info": "TimestamptzArray",
         "origin": "Expression"
@@ -102,8 +108,9 @@
       true,
       false,
       null,
+      null,
       null
     ]
   },
-  "hash": "9e68ed16a9b76d2a2e3e58dc406035f3246b34ce33ba937dd7fe61cf8fe7d334"
+  "hash": "5bc2b01f4493570f8f3dd46f8bbc01290e904327f1659eb9e6a301b0f361b582"
 }

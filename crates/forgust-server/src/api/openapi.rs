@@ -120,7 +120,7 @@ use super::{
         crate::services::mr::MergeMethod, crate::services::mr::NewPosition,
         forgust_db::push_rules::PushRules, forgust_db::gpg_keys::GpgKey, forgust_db::lfs_locks::LfsLock, review::AddGpgKey, review::SignaturesQuery,
         crate::services::signatures::Verification, crate::services::codeowners::CodeOwners, crate::services::codeowners::SectionReport,
-        registry::RegistryInfo, registry::ImageRepository, forgust_db::registry::RepositorySummary, forgust_db::registry::ManifestKind, forgust_db::registry::TaggedImage, forgust_db::registry::RegistryPart,
+        registry::RegistryInfo, registry::ImageRepository, forgust_db::registry::RepositorySummary, forgust_db::registry::ManifestKind, registry::ImagesPage, forgust_db::registry::TaggedImage, forgust_db::registry::ListedBy, forgust_db::registry::RegistryPart,
         forgust_db::registry::BuiltImage, forgust_db::registry::NewestImage, registry::NewestPush, ci::PushedImage, forgust_db::registry::ImageTag,
         registry::CleanupPreview, registry::CleanupPreviewTag, crate::services::images::ImageTagDetail, crate::services::images::ImageDetail, crate::services::images::ImageLayer,
         forgust_db::registry::CleanupPolicy,

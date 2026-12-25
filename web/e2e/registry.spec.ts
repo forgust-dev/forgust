@@ -4,8 +4,8 @@ import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 import { name, push, pushTo, signIn } from "./image";
 
 // What is pushed over /v2/ (as docker and helm do) shows by itself: on its registry's page, an image to a
-// row with all its tags, each tag its own page where it is deleted; in the project's menu, on its Overview
-// and on the job that pushed it.
+// row with all its tags, its commit's sha in a list apart, each its own page where it is deleted; in the
+// project's menu, on its Overview and on the job that pushed it.
 
 const unique = (page: Page) => `${Date.now() % 1_000_000}-${isMobile(page) ? "m" : "d"}`;
 /** The image of the shared project itself, as the pages call it. */
@@ -72,6 +72,91 @@ test("an image is one row with all its tags: five, the others in place, and any 
   await expect(tags.or(rows(page).first().locator(".registry-tag")).first()).toHaveText("stable");
   await page.getByRole("searchbox", { name: "Find a tag" }).fill("nothing-has-this");
   await expect(page.getByText("No tag matches “nothing-has-this”.")).toBeVisible();
+});
+
+test("an image pushed at each commit has two lists: its tags, and its SHAs, each with its commit", async ({ page, request }) => {
+  const image = `apart-${unique(page)}`;
+  const api = await apiCall(page);
+  const project = await api("get", `/resolve?path=${name}`);
+  const [commit] = await api("get", `/projects/${project.id}/repository/commits?ref=main&per_page=1`);
+  // whole: digits alone, as a short one may be, are a name where no job says otherwise
+  const { bearer } = await pushTo(request, `${name}/${image}`, [commit.id, "1.3.0", "1.3", "latest"]);
+  for (const sha of ["main-4f90b33d", "sha-0123abc"]) await pushTo(request, `${name}/${image}`, [sha], { bearer });
+
+  // its name stands for it, whatever was pushed since
+  await page.goto(`${P}/-/container_registry`);
+  const inList = page.getByRole("region", { name: `Image ${image}`, exact: true });
+  await expect(inList.locator(".registry-tag")).toHaveText(["1.3.0"]);
+  await expect(inList).toContainText("3 tags");
+  await expect(inList).toContainText("3 SHAs");
+  await open(page, image);
+
+  const by = page.getByRole("navigation", { name: "Listed by" }).getByRole("button");
+  const chips = rows(page).locator(".registry-tag");
+  await expect(by).toHaveText([/^Tags\s*3$/, /^SHA\s*3$/]);
+  await expect(by.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(chips).toHaveText(["1.3.0", "1.3", "latest"]);
+  await expect(page.getByText(new RegExp(`docker pull \\S+/${name}/${image}:1\\.3\\.0$`))).toBeVisible();
+
+  await by.nth(1).click();
+  await expect(page).toHaveURL(/\?by=sha$/);
+  await expect(rows(page)).toHaveCount(3);
+  // the last pushed first; the commit in words, and the name the image has too
+  const row = rows(page).nth(2);
+  await expect(chips).toHaveText(["sha-0123abc", "main-4f90b33d", commit.id, "1.3.0"]);
+  await expect(row.getByRole("link", { name: commit.subject, exact: true })).toHaveAttribute("href", `${P}/-/commit/${commit.id}`);
+  await expect(row).toContainText("+2");
+  // a sha that is none of the project's commits leads to none
+  await expect(rows(page).first().locator("a[href*='/-/commit/']")).toHaveCount(0);
+
+  // each list is searched for its own, and both are counted
+  await page.getByRole("searchbox", { name: "Find a SHA" }).fill("main-");
+  await expect(chips).toHaveText(["main-4f90b33d"]);
+  await expect(by).toHaveText([/^Tags\s*0$/, /^SHA\s*1$/]);
+  await page.getByRole("searchbox", { name: "Find a SHA" }).fill("1.3");
+  await expect(page.getByText("No SHA matches “1.3”.")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Find a SHA" }).fill("");
+  await expect(rows(page)).toHaveCount(3);
+
+  // its page says the commit, and the names apart; Back finds the SHAs
+  await row.getByRole("link", { name: commit.id, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(new RegExp(`:${commit.id}$`));
+  await expect(page.getByRole("link", { name: commit.subject, exact: true })).toBeVisible();
+  await expect(page.locator(".registry-same .registry-tag")).toHaveText(["1.3.0", "1.3", "latest"]);
+  await page.goBack();
+  await expect(page).toHaveURL(/\?by=sha$/);
+  await expect(by.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(rows(page)).toHaveCount(3);
+
+  // one deleted leads back to the others; with the last, to the tags, which are all there is: an address
+  // that asks for the SHAs still shows them
+  for (const [sha, left] of [["sha-0123abc", 2], ["main-4f90b33d", 1], [commit.id, 0]] as const) {
+    await chips.getByText(sha, { exact: true }).click();
+    await page.getByRole("button", { name: `Delete tag ${sha}`, exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete tag", exact: true }).click();
+    await expect(page).toHaveURL(left ? /\?by=sha$/ : /\/container_registry\/\d+$/);
+    if (left) await expect(rows(page)).toHaveCount(left);
+  }
+  for (const address of [page.url(), `${page.url()}?by=sha`]) {
+    await page.goto(address);
+    await expect(chips).toHaveText(["1.3.0", "1.3", "latest"]);
+    await expect(page.getByRole("searchbox", { name: "Find a tag" })).toBeVisible();
+    await expect(by).toHaveCount(0);
+  }
+});
+
+test("an image with SHAs alone lists them at once", async ({ page, request }) => {
+  const image = `shas-${unique(page)}`;
+  await pushTo(request, `${name}/${image}`, ["sha-0123abc"]);
+  await page.goto(`${P}/-/container_registry`);
+  const inList = page.getByRole("region", { name: `Image ${image}`, exact: true });
+  await expect(inList).toContainText("1 SHA");
+  await expect(inList).not.toContainText("tag");
+  await open(page, image);
+  await expect(rows(page).locator(".registry-tag")).toHaveText(["sha-0123abc"]);
+  await expect(page.getByText(/docker pull \S+:sha-0123abc$/)).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Find a SHA" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Listed by" })).toHaveCount(0);
 });
 
 test("a tag pushed while the page is open comes in by itself", async ({ page, request }) => {
@@ -267,12 +352,13 @@ test("a job says which image it pushed, until its tags are gone", async ({ page,
 
     // signed in as the job is, by its own token
     const bearer = await signIn(request, project.full_path, "gitlab-ci-token", job.token);
-    await pushTo(request, project.full_path, ["2.0.0", "latest"], { bearer });
+    await pushTo(request, project.full_path, ["main-e37a083f", "2.0.0", "latest"], { bearer });
     await says.click();
     const pushed = page.locator(".pushed-images");
     await expect(pushed).toContainText("linux/amd64");
-    // its most precise tag first, which its command names
-    await expect(pushed.locator(".registry-tag")).toHaveText(["2.0.0", "latest"]);
+    // its most precise name first, which its command says, and its commit's sha after the names
+    await expect(pushed.locator(".registry-tag")).toHaveText(["2.0.0", "latest", "main-e37a083f"]);
+    await expect(pushed.getByRole("button", { name: /^Copy the command for \S+:2\.0\.0$/ })).toBeVisible();
     await fake.finish(job, "success");
 
     // the tag's page says the job, and leads back to it
@@ -281,7 +367,7 @@ test("a job says which image it pushed, until its tags are gone", async ({ page,
     await page.getByRole("link", { name: "release", exact: true }).first().click();
     await expect(page).toHaveURL(new RegExp(`${web}/-/jobs/${job.id}`));
     const { repositories } = await api("get", `/projects/${project.id}/registry`);
-    for (const tag of ["2.0.0", "latest"]) await api("delete", `/projects/${project.id}/registry/repositories/${repositories[0].id}/tags/${tag}`);
+    for (const tag of ["2.0.0", "latest", "main-e37a083f"]) await api("delete", `/projects/${project.id}/registry/repositories/${repositories[0].id}/tags/${tag}`);
     await expect(says).toHaveCount(0);
   } finally {
     fake?.close();

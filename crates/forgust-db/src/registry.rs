@@ -52,13 +52,18 @@ pub struct RepositorySummary {
     pub id: i64,
     pub name: String,
     pub tags_count: i64,
+    /// How many of them say a commit's sha (`e37a083f`, `main-e37a083f`); the others are names.
+    pub shas_count: i64,
     /// Bytes of the distinct blobs its manifests use.
     pub size: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
-    /// The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a
-    /// hundred at most. A chart only where there is no image, a build cache or a signature where there is neither.
+    /// The names on the image pushed last under one, the most precise first (`1.3.0`, `1.3`, `latest`), or
+    /// the shas of the last one where none has a name; a hundred at most. A chart only where there is no
+    /// image, a build cache or a signature where there is neither.
     pub newest_tags: Vec<String>,
+    /// Whether they are shas.
+    pub newest_is_sha: bool,
     /// What those tags are on.
     pub newest_kind: ManifestKind,
 }
@@ -77,15 +82,15 @@ pub enum ManifestKind {
     Other,
 }
 
-/// `1.3`, `v2`, `2026-12-01`; not a commit's sha, though it may start with a digit, or be all digits.
+/// `1.3`, `v2`, `2026-12-01`; not a long number (`20261201`), which says less than `1.3.0` beside it.
 fn is_version(tag: &str) -> bool {
     let tag = tag.strip_prefix('v').unwrap_or(tag);
     let after = tag.trim_start_matches(|c: char| c.is_ascii_digit());
     after.len() < tag.len() && (after.starts_with(['.', '-', '_', '+']) || (after.is_empty() && tag.len() < 7))
 }
 
-/// Orders the tags of one image, the one that says most first: versions, the longest of them (`1.3.0`,
-/// then `1.3`), then other names, the longest first (`main-3f2a`, then `main`), and `latest` last.
+/// Orders the names of one image, the one that says most first: versions, the longest of them (`1.3.0`,
+/// then `1.3`), then other names, the longest first (`release-candidate`, then `main`), and `latest` last.
 fn precision(tag: &str) -> impl Ord + use<> {
     (tag == "latest", !is_version(tag), std::cmp::Reverse(tag.len()), tag.to_string())
 }
@@ -105,21 +110,29 @@ pub async fn repositories(
     let mut found = sqlx::query_as!(
         RepositorySummary,
         r#"SELECT r.id, r.name, r.created_at,
-                  (SELECT count(*) FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
-                    WHERE t.repository_id = r.id AND ($3::bool IS NULL OR $3 = (m.kind IS NOT DISTINCT FROM 'chart'))) AS "tags_count!",
+                  CASE WHEN $3::bool THEN c.versions WHEN NOT $3 THEN a.tags - c.versions ELSE a.tags END AS "tags_count!",
+                  CASE WHEN $3 THEN 0 ELSE a.shas END AS "shas_count!",
                   (SELECT COALESCE(sum(b.size), 0)::bigint FROM registry_blobs b
                     WHERE b.digest IN (SELECT unnest(m.blob_digests) FROM registry_manifests m WHERE m.repository_id = r.id)) AS "size!",
                   n.updated_at AS "updated_at?",
-                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = n.manifest_id
+                  ARRAY(SELECT o.name FROM registry_tags o
+                         WHERE o.manifest_id = coalesce(named.manifest_id, n.manifest_id) AND (o.sha IS NULL OR named.manifest_id IS NULL)
                          ORDER BY o.updated_at DESC, o.name LIMIT 100) AS "newest_tags!",
+                  (n.manifest_id IS NOT NULL AND named.manifest_id IS NULL) AS "newest_is_sha!",
                   coalesce(n.kind, 'image') AS "newest_kind!: ManifestKind"
              FROM registry_repositories r
+            CROSS JOIN LATERAL (SELECT count(*) AS tags, count(t.sha) AS shas FROM registry_tags t WHERE t.repository_id = r.id) a
+             -- of them, its charts' versions, which are no shas
+            CROSS JOIN LATERAL (SELECT count(*) AS versions FROM registry_manifests m JOIN registry_tags t ON t.manifest_id = m.id
+                                 WHERE m.repository_id = r.id AND m.kind = 'chart') c
             CROSS JOIN LATERAL (SELECT
                     EXISTS (SELECT 1 FROM registry_manifests m WHERE m.repository_id = r.id AND m.kind = 'chart'
                                AND (EXISTS (SELECT 1 FROM registry_tags t WHERE t.manifest_id = m.id)
                                     OR NOT EXISTS (SELECT 1 FROM registry_tags t WHERE t.repository_id = r.id))) AS charts,
-                    EXISTS (SELECT 1 FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
-                             WHERE t.repository_id = r.id AND coalesce(m.kind, 'image') = 'image') AS images) h
+                    -- by its tags, the last first: asked with EXISTS, all the instance's images may be read
+                    coalesce((SELECT true FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+                               WHERE t.repository_id = r.id AND coalesce(m.kind, 'image') = 'image'
+                               ORDER BY t.updated_at DESC, t.name LIMIT 1), false) AS images) h
              -- the newest image, else the newest chart, else the newest of anything: each a step of the
              -- index, and none looked for where there is none
              LEFT JOIN LATERAL (SELECT * FROM (
@@ -138,6 +151,10 @@ pub async fn repositories(
                       WHERE t.repository_id = r.id AND $3 IS NOT TRUE AND ($3 IS NULL OR m.kind IS DISTINCT FROM 'chart')
                       ORDER BY t.updated_at DESC, t.name LIMIT 1)
                   ) c ORDER BY rank LIMIT 1) n ON true
+             -- of what that one is, the last that has a name: one is pushed at each commit, a release now and then
+             LEFT JOIN LATERAL (SELECT t.manifest_id FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+                                 WHERE t.repository_id = r.id AND t.sha IS NULL AND coalesce(m.kind, 'image') = coalesce(n.kind, 'image')
+                                 ORDER BY t.updated_at DESC, t.name LIMIT 1) named ON true
             WHERE r.project_id = $1 AND ($2::bigint IS NULL OR r.id = $2)
               -- a chart's signature makes no container image of it, nor does its last version, deleted; a build
               -- cache alone, or nothing, is one's
@@ -150,7 +167,10 @@ pub async fn repositories(
     .fetch_all(e)
     .await?;
     for r in &mut found {
-        most_precise_first(&mut r.newest_tags);
+        match r.newest_is_sha {
+            true => r.newest_tags.sort_by_key(|t| t.len()),
+            false => most_precise_first(&mut r.newest_tags),
+        }
     }
     Ok(found)
 }
@@ -542,18 +562,36 @@ pub struct Pusher {
     pub job_token_id: Option<i64>,
 }
 
-pub async fn set_tag(e: impl PgExecutor<'_>, repository_id: i64, name: &str, manifest_id: i64, by: Pusher) -> Result<()> {
+/// Whether a tag says a commit's sha by itself; else it may still, by the commit it is given.
+pub async fn says_sha(e: impl PgExecutor<'_>, tag: &str) -> Result<bool> {
+    sqlx::query_scalar!(r#"SELECT registry_tag_sha($1, NULL) IS NOT NULL AS "says!""#, tag).fetch_one(e).await
+}
+
+/// `named`: the project's commit that a part of the tag begins, looked for where the tag alone doesn't tell.
+pub async fn set_tag(
+    e: impl PgExecutor<'_>,
+    repository_id: i64,
+    name: &str,
+    manifest_id: i64,
+    by: Pusher,
+    named: Option<&str>,
+) -> Result<()> {
     // read here, not trusted: a token outlives a person or a job deleted meanwhile
     sqlx::query!(
-        "INSERT INTO registry_tags (repository_id, name, manifest_id, pushed_by, build_id)
-         VALUES ($1, $2, $3, (SELECT id FROM users WHERE id = $4), (SELECT build_id FROM ci_job_tokens WHERE id = $5))
+        "INSERT INTO registry_tags (repository_id, name, manifest_id, pushed_by, build_id, sha)
+         VALUES ($1, $2, $3, (SELECT id FROM users WHERE id = $4), (SELECT build_id FROM ci_job_tokens WHERE id = $5),
+                 (SELECT coalesce(registry_tag_sha($2, (SELECT p.sha FROM ci_job_tokens k JOIN ci_builds b ON b.id = k.build_id
+                                                          JOIN ci_pipelines p ON p.id = b.pipeline_id WHERE k.id = $5)),
+                                  registry_tag_sha($2, $6))
+                    FROM registry_manifests m WHERE m.id = $3 AND m.kind IS DISTINCT FROM 'chart'))
          ON CONFLICT (repository_id, name) DO UPDATE SET manifest_id = EXCLUDED.manifest_id, updated_at = now(),
-                pushed_by = EXCLUDED.pushed_by, build_id = EXCLUDED.build_id",
+                pushed_by = EXCLUDED.pushed_by, build_id = EXCLUDED.build_id, sha = EXCLUDED.sha",
         repository_id,
         name,
         manifest_id,
         by.user_id,
-        by.job_token_id
+        by.job_token_id,
+        named
     )
     .execute(e)
     .await?;
@@ -597,6 +635,8 @@ pub async fn delete_unmoved(e: impl PgExecutor<'_>, all: &[&TaggedManifest]) -> 
 #[derive(Debug, Clone)]
 pub struct Tag {
     pub name: String,
+    /// Whether it says a commit's sha; else it is a name.
+    pub is_sha: bool,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -621,9 +661,10 @@ pub struct TaggedManifest {
 pub async fn tagged_manifests(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<TaggedManifest>> {
     let rows = sqlx::query!(
         r#"SELECT m.id, m.repository_id, r.name AS repository, m.digest, coalesce(m.kind, 'image') AS "kind!: ManifestKind",
-                  m.subject, m.manifest_digests, t.names AS "names!", t.pushed AS "pushed!"
+                  m.subject, m.manifest_digests, t.names AS "names!", t.shas AS "shas!", t.pushed AS "pushed!"
              FROM registry_repositories r
-             JOIN LATERAL (SELECT manifest_id, array_agg(name ORDER BY name) AS names, array_agg(updated_at ORDER BY name) AS pushed
+             JOIN LATERAL (SELECT manifest_id, array_agg(name ORDER BY name) AS names, array_agg(sha IS NOT NULL ORDER BY name) AS shas,
+                                  array_agg(updated_at ORDER BY name) AS pushed
                              FROM registry_tags WHERE repository_id = r.id GROUP BY manifest_id) t ON true
              JOIN registry_manifests m ON m.id = t.manifest_id
             WHERE r.project_id = $1 ORDER BY r.name, m.id"#,
@@ -631,9 +672,10 @@ pub async fn tagged_manifests(e: impl PgExecutor<'_>, project_id: i64) -> Result
     )
     .fetch_all(e)
     .await?;
-    let of = |names: Vec<String>, pushed: Vec<DateTime<Utc>>| {
-        let mut tags: Vec<Tag> = names.into_iter().zip(pushed).map(|(name, updated_at)| Tag { name, updated_at }).collect();
-        tags.sort_by_cached_key(|t| precision(&t.name));
+    let of = |names: Vec<String>, shas: Vec<bool>, pushed: Vec<DateTime<Utc>>| {
+        let tags = names.into_iter().zip(shas).zip(pushed);
+        let mut tags: Vec<Tag> = tags.map(|((name, is_sha), updated_at)| Tag { name, is_sha, updated_at }).collect();
+        tags.sort_by_cached_key(|t| (t.is_sha, precision(&t.name)));
         tags
     };
     Ok(rows
@@ -646,23 +688,27 @@ pub async fn tagged_manifests(e: impl PgExecutor<'_>, project_id: i64) -> Result
             kind: r.kind,
             subject: r.subject,
             manifest_digests: r.manifest_digests,
-            tags: of(r.names, r.pushed),
+            tags: of(r.names, r.shas, r.pushed),
         })
         .collect())
 }
 
-/// Where a project's newest image was never read (pushed before its platforms were kept), so that it may be
-/// none: `(repository, digest)`, one a repository; `id`: of that repository alone.
+/// Where a project's newest image, or its newest that has a name, was never read (pushed before its
+/// platforms were kept), so that it may be none: `(repository, digest)`; `id`: of that repository alone.
 pub async fn unread_newest(e: impl PgExecutor<'_>, project_id: i64, id: Option<i64>) -> Result<Vec<(i64, String)>> {
     Ok(sqlx::query!(
-        "SELECT n.repository_id, n.digest FROM (
+        r#"SELECT DISTINCT n.repository_id AS "repository_id!", n.digest AS "digest!" FROM (
              SELECT r.id AS repository_id, i.digest, i.platforms FROM registry_repositories r
-              CROSS JOIN LATERAL (SELECT m.digest, m.platforms FROM registry_tags t
-                                    JOIN registry_manifests m ON m.id = t.manifest_id
-                                   WHERE t.repository_id = r.id AND cardinality(m.platforms) IS DISTINCT FROM 0
-                                   ORDER BY t.updated_at DESC, t.name LIMIT 1) i
+              CROSS JOIN LATERAL (
+                    (SELECT m.digest, m.platforms FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+                      WHERE t.repository_id = r.id AND cardinality(m.platforms) IS DISTINCT FROM 0
+                      ORDER BY t.updated_at DESC, t.name LIMIT 1)
+                    UNION ALL
+                    (SELECT m.digest, m.platforms FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+                      WHERE t.repository_id = r.id AND t.sha IS NULL AND cardinality(m.platforms) IS DISTINCT FROM 0
+                      ORDER BY t.updated_at DESC, t.name LIMIT 1)) i
               WHERE r.project_id = $1 AND ($2::bigint IS NULL OR r.id = $2)
-         ) n WHERE n.platforms IS NULL",
+         ) n WHERE n.platforms IS NULL"#,
         project_id,
         id
     )
@@ -703,6 +749,8 @@ pub struct ImageTag {
     pub total_size: i64,
     /// When it was pushed last.
     pub updated_at: DateTime<Utc>,
+    /// Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name.
+    pub is_sha: bool,
     /// `linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown.
     pub platforms: Option<Vec<String>>,
     pub kind: ManifestKind,
@@ -712,8 +760,13 @@ pub struct ImageTag {
     pub job_id: Option<i64>,
     pub job_name: Option<String>,
     pub pipeline_iid: Option<i64>,
-    /// The commit that job ran on.
+    /// The project's commit it was built from: the one it says; a name's, the one its job ran on, unless the
+    /// other tags of its image all say another.
     pub sha: Option<String>,
+    pub commit_title: Option<String>,
+    /// The sha it says, or another tag of its image (its job's first), as it is written: `sha` is still its job's.
+    #[serde(skip)]
+    pub said: Option<String>,
 }
 
 /// The repository's tags whose name holds `search` (any case), or the one named
@@ -728,9 +781,12 @@ pub async fn image_tags(
 ) -> Result<Vec<ImageTag>> {
     sqlx::query_as!(
         ImageTag,
-        r#"SELECT t.name, m.digest, m.media_type, m.total_size, t.updated_at, m.platforms,
+        r#"SELECT t.name, m.digest, m.media_type, m.total_size, t.updated_at, t.sha IS NOT NULL AS "is_sha!", m.platforms,
                   coalesce(m.kind, 'image') AS "kind!: ManifestKind", u.username AS "pushed_by?",
-                  b.id AS "job_id?", b.name AS "job_name?", p.iid AS "pipeline_iid?", p.sha AS "sha?"
+                  b.id AS "job_id?", b.name AS "job_name?", p.iid AS "pipeline_iid?", p.sha AS "sha?", p.commit_title,
+                  coalesce(t.sha, (SELECT o.sha FROM registry_tags o WHERE o.manifest_id = t.manifest_id AND o.sha IS NOT NULL
+                                    ORDER BY starts_with(p.sha, o.sha) DESC NULLS LAST, length(o.name), o.updated_at DESC, o.name
+                                    LIMIT 1)) AS said
              FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
              LEFT JOIN users u ON u.id = t.pushed_by
              LEFT JOIN ci_builds b ON b.id = t.build_id
@@ -770,10 +826,15 @@ pub struct TaggedImage {
     pub total_size: i64,
     /// `linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown.
     pub platforms: Option<Vec<String>>,
-    /// Those the search found first, then the most precise first (`1.3.0`, `1.3`, `latest`); a hundred at most.
-    pub tags: Vec<String>,
-    pub tags_count: i64,
-    /// When it was pushed last, under any of its tags.
+    /// Its tags that are names: those the search found first, then the most precise first (`1.3.0`, `1.3`,
+    /// `latest`); a hundred at most.
+    pub names: Vec<String>,
+    pub names_count: i64,
+    /// Those that say a commit's sha: those the search found first, then the shortest first (`e37a083f`,
+    /// `main-e37a083f`); a hundred at most.
+    pub shas: Vec<String>,
+    pub shas_count: i64,
+    /// When it was pushed last, under any of its names, or of its shas: those it is listed by.
     pub updated_at: DateTime<Utc>,
     /// The username of who did, or of who their job ran for.
     pub pushed_by: Option<String>,
@@ -781,34 +842,66 @@ pub struct TaggedImage {
     pub job_id: Option<i64>,
     pub job_name: Option<String>,
     pub pipeline_iid: Option<i64>,
-    /// The commit that job ran on.
+    /// The project's commit it was built from: listed by its shas, the one the first of them says; by its
+    /// names, the one its job ran on, unless its shas all say another.
     pub sha: Option<String>,
+    pub commit_title: Option<String>,
+    /// What that sha is, as it is written: `sha` is still its job's.
+    #[serde(skip)]
+    pub said: Option<String>,
 }
 
-/// The repository's images, the last pushed first, each with all its tags once one of them holds
-/// `search` (any case). `charts`: its Helm charts only, or only the rest.
+/// What images are listed by, those of one with the others apart: an image pushed at each commit would bury
+/// the names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ListedBy {
+    /// Their names: `1.3.0`, `latest`.
+    Name,
+    /// The sha of their commit, which one of their tags says: `e37a083f`, `main-e37a083f`.
+    Sha,
+}
+
+/// The repository's images that have a name, or a sha (`by`), the last pushed first, each with all its tags
+/// once one of those holds `search` (any case), or says the sha that `search` starts with. `charts`: its
+/// Helm charts only, or only the rest.
 pub async fn tagged_images(
     e: impl PgExecutor<'_>,
     repository_id: i64,
     search: &str,
     charts: Option<bool>,
+    by: ListedBy,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<TaggedImage>> {
     let mut found = sqlx::query_as!(
         TaggedImage,
-        r#"SELECT m.digest, coalesce(m.kind, 'image') AS "kind!: ManifestKind", m.total_size, m.platforms, i.tags_count AS "tags_count!",
-                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = m.id
-                         ORDER BY position(lower($2) IN lower(o.name)) = 0, o.updated_at DESC, o.name LIMIT 100) AS "tags!",
+        r#"SELECT m.digest, coalesce(m.kind, 'image') AS "kind!: ManifestKind", m.total_size, m.platforms,
+                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = m.id AND o.sha IS NULL
+                         ORDER BY position(lower($2) IN lower(o.name)) = 0, o.updated_at DESC, o.name LIMIT 100) AS "names!",
+                  c.names AS "names_count!", s.shas AS "shas!", c.shas AS "shas_count!",
+                  -- the same image may be pushed again by a later commit: its name stays its own job's
+                  CASE WHEN $6 THEN s.said
+                       ELSE (SELECT o.sha FROM registry_tags o WHERE o.manifest_id = m.id AND o.sha IS NOT NULL
+                              ORDER BY starts_with(p.sha, o.sha) DESC NULLS LAST, length(o.name), o.updated_at DESC, o.name LIMIT 1)
+                   END AS said,
                   l.updated_at, u.username AS "pushed_by?",
-                  b.id AS "job_id?", b.name AS "job_name?", p.iid AS "pipeline_iid?", p.sha AS "sha?"
-             FROM (SELECT t.manifest_id, count(*) AS tags_count, max(t.updated_at) AS updated_at
+                  b.id AS "job_id?", b.name AS "job_name?", p.iid AS "pipeline_iid?", p.sha AS "sha?", p.commit_title
+             FROM (SELECT t.manifest_id, max(t.updated_at) AS updated_at
                      FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
-                    WHERE t.repository_id = $1 AND ($3::bool IS NULL OR $3 = (m.kind IS NOT DISTINCT FROM 'chart'))
-                    GROUP BY t.manifest_id HAVING bool_or(position(lower($2) IN lower(t.name)) > 0)
+                    WHERE t.repository_id = $1 AND (t.sha IS NOT NULL) = $6
+                      AND ($3::bool IS NULL OR $3 = (m.kind IS NOT DISTINCT FROM 'chart'))
+                    GROUP BY t.manifest_id HAVING bool_or(position(lower($2) IN lower(t.name)) > 0 OR starts_with(lower($2), t.sha))
                     ORDER BY max(t.updated_at) DESC, t.manifest_id DESC LIMIT $4 OFFSET $5) i
              JOIN registry_manifests m ON m.id = i.manifest_id
-             JOIN LATERAL (SELECT o.updated_at, o.pushed_by, o.build_id FROM registry_tags o WHERE o.manifest_id = m.id
+            CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE o.sha IS NULL) AS names, count(o.sha) AS shas
+                                  FROM registry_tags o WHERE o.manifest_id = m.id) c
+            CROSS JOIN LATERAL (SELECT coalesce(array_agg(f.name), '{}') AS shas, (array_agg(f.sha))[1] AS said
+                                  FROM (SELECT o.name, o.sha FROM registry_tags o WHERE o.manifest_id = m.id AND o.sha IS NOT NULL
+                                         ORDER BY position(lower($2) IN lower(o.name)) = 0 AND NOT starts_with(lower($2), o.sha),
+                                                  length(o.name), o.updated_at DESC, o.name LIMIT 100) f) s
+             JOIN LATERAL (SELECT o.updated_at, o.pushed_by, o.build_id FROM registry_tags o
+                            WHERE o.manifest_id = m.id AND (o.sha IS NOT NULL) = $6
                             ORDER BY o.updated_at DESC, o.name LIMIT 1) l ON true
              LEFT JOIN users u ON u.id = l.pushed_by
              LEFT JOIN ci_builds b ON b.id = l.build_id
@@ -818,28 +911,56 @@ pub async fn tagged_images(
         search,
         charts,
         limit,
-        offset
+        offset,
+        by == ListedBy::Sha
     )
     .fetch_all(e)
     .await?;
     let search = search.to_lowercase();
     for i in &mut found {
-        i.tags.sort_by_cached_key(|t| (!t.to_lowercase().contains(&search), precision(t)));
+        i.names.sort_by_cached_key(|t| (!t.to_lowercase().contains(&search), precision(t)));
     }
     Ok(found)
 }
 
-pub async fn count_images(e: impl PgExecutor<'_>, repository_id: i64, search: &str, charts: Option<bool>) -> Result<i64> {
-    sqlx::query_scalar!(
-        r#"SELECT count(DISTINCT t.manifest_id) AS "n!" FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
-            WHERE t.repository_id = $1 AND position(lower($2) IN lower(t.name)) > 0
+/// How much of a repository a search finds.
+#[derive(Debug, Clone, Copy)]
+pub struct Found {
+    /// Images, among those `tagged_images` lists.
+    pub images: i64,
+    /// Tags, whatever the images are listed by.
+    pub names: i64,
+    pub shas: i64,
+}
+
+pub async fn count_images(e: impl PgExecutor<'_>, repository_id: i64, search: &str, charts: Option<bool>, by: ListedBy) -> Result<Found> {
+    sqlx::query_as!(
+        Found,
+        r#"SELECT count(DISTINCT t.manifest_id) FILTER (WHERE (t.sha IS NOT NULL) = $4) AS "images!",
+                  count(*) FILTER (WHERE t.sha IS NULL) AS "names!", count(t.sha) AS "shas!"
+             FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+            WHERE t.repository_id = $1 AND (position(lower($2) IN lower(t.name)) > 0 OR starts_with(lower($2), t.sha))
               AND ($3::bool IS NULL OR $3 = (m.kind IS NOT DISTINCT FROM 'chart'))"#,
         repository_id,
         search,
-        charts
+        charts,
+        by == ListedBy::Sha
     )
     .fetch_one(e)
     .await
+}
+
+/// What a repository's images are best listed by: their names, unless none of them has one.
+pub async fn listed_by(e: impl PgExecutor<'_>, repository_id: i64) -> Result<ListedBy> {
+    let shas_alone = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM registry_tags t WHERE t.repository_id = $1 AND t.sha IS NOT NULL)
+              AND NOT EXISTS (SELECT 1 FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+                               WHERE t.repository_id = $1 AND t.sha IS NULL AND coalesce(m.kind, 'image') = 'image') AS "shas_alone!""#,
+        repository_id
+    )
+    .fetch_one(e)
+    .await?;
+    Ok(if shas_alone { ListedBy::Sha } else { ListedBy::Name })
 }
 
 /// An image, or a chart, that a CI job pushed.
@@ -853,8 +974,10 @@ pub struct BuiltImage {
     pub total_size: i64,
     /// `linux/amd64`…, null when unknown.
     pub platforms: Option<Vec<String>>,
-    /// Its tags that nothing pushed since that job, the most precise first; a hundred at most.
-    pub tags: Vec<String>,
+    /// Its names that nothing pushed since that job, the most precise first (`1.3.0`, `latest`); a hundred at most.
+    pub names: Vec<String>,
+    /// Its tags that say a commit's sha, the same, the shortest first (`e37a083f`, `main-e37a083f`).
+    pub shas: Vec<String>,
 }
 
 /// What a project's job pushed to its registry and still leads somewhere, by name, fifty at most: not the
@@ -863,7 +986,9 @@ pub async fn images_of_build(e: impl PgExecutor<'_>, project_id: i64, build_id: 
     let mut found = sqlx::query_as!(
         BuiltImage,
         r#"SELECT r.id AS repository_id, r.name AS repository, m.digest, coalesce(m.kind, 'image') AS "kind!: ManifestKind",
-                  m.total_size, m.platforms, (array_agg(t.name ORDER BY t.updated_at DESC, t.name))[1:100] AS "tags!"
+                  m.total_size, m.platforms,
+                  coalesce((array_agg(t.name ORDER BY t.updated_at DESC, t.name) FILTER (WHERE t.sha IS NULL))[1:100], '{}') AS "names!",
+                  coalesce((array_agg(t.name ORDER BY length(t.name), t.updated_at DESC, t.name) FILTER (WHERE t.sha IS NOT NULL))[1:100], '{}') AS "shas!"
              FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id JOIN registry_repositories r ON r.id = t.repository_id
             WHERE t.build_id = $2 AND r.project_id = $1 AND coalesce(m.kind, 'image') IN ('image', 'chart')
             GROUP BY r.id, m.id ORDER BY r.name, max(t.updated_at) DESC LIMIT 50"#,
@@ -873,7 +998,7 @@ pub async fn images_of_build(e: impl PgExecutor<'_>, project_id: i64, build_id: 
     .fetch_all(e)
     .await?;
     for i in &mut found {
-        most_precise_first(&mut i.tags);
+        most_precise_first(&mut i.names);
     }
     Ok(found)
 }
@@ -885,33 +1010,42 @@ pub struct NewestImage {
     /// Below the project's path: `""` for the project's own image.
     pub repository: String,
     pub kind: ManifestKind,
-    /// Its most precise tag (`1.3.0` rather than `latest`).
+    /// Its most precise name (`1.3.0` rather than `latest`); its commit's sha where no image has a name.
     pub tag: String,
     pub updated_at: DateTime<Utc>,
     /// How many more of the project's image repositories hold an image (a chart, for a chart).
     pub others: i64,
 }
 
-/// The last pushed of what is of that kind in a project.
+/// The last pushed under a name of what is of that kind in a project; under a sha, where none has a name.
 pub async fn newest_of(e: impl PgExecutor<'_>, project_id: i64, kind: ManifestKind) -> Result<Option<NewestImage>> {
     let found = sqlx::query!(
         r#"WITH newest AS (
-                SELECT r.id, r.name, n.manifest_id, n.updated_at FROM registry_repositories r
-                 CROSS JOIN LATERAL (SELECT t.manifest_id, t.updated_at FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
-                                      WHERE t.repository_id = r.id AND coalesce(m.kind, 'image') = $2
-                                      ORDER BY t.updated_at DESC, t.name LIMIT 1) n
-                 WHERE r.project_id = $1)
-           SELECT id, name, updated_at, (SELECT count(*) - 1 FROM newest) AS "others!",
-                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = newest.manifest_id
-                         ORDER BY o.updated_at DESC, o.name LIMIT 100) AS "tags!"
-             FROM newest ORDER BY updated_at DESC, id LIMIT 1"#,
+                SELECT r.id, r.name, coalesce(named.manifest_id, said.manifest_id) AS manifest_id,
+                       coalesce(named.updated_at, said.updated_at) AS updated_at, named.manifest_id IS NULL AS is_sha
+                  FROM registry_repositories r
+                  LEFT JOIN LATERAL (SELECT t.manifest_id, t.updated_at FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+                                      WHERE t.repository_id = r.id AND t.sha IS NULL AND coalesce(m.kind, 'image') = $2
+                                      ORDER BY t.updated_at DESC, t.name LIMIT 1) named ON true
+                  -- by a sha, looked for only where nothing has a name
+                  LEFT JOIN LATERAL (SELECT t.manifest_id, t.updated_at FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+                                      WHERE named.manifest_id IS NULL AND t.repository_id = r.id AND t.sha IS NOT NULL
+                                        AND coalesce(m.kind, 'image') = $2
+                                      ORDER BY t.updated_at DESC, t.name LIMIT 1) said ON true
+                 WHERE r.project_id = $1 AND coalesce(named.manifest_id, said.manifest_id) IS NOT NULL)
+           SELECT id, name, updated_at AS "updated_at!", is_sha AS "is_sha!", (SELECT count(*) - 1 FROM newest) AS "others!",
+                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = newest.manifest_id AND (o.sha IS NOT NULL) = is_sha
+                         ORDER BY length(o.name), o.updated_at DESC, o.name LIMIT 100) AS "tags!"
+             FROM newest ORDER BY is_sha, updated_at DESC, id LIMIT 1"#,
         project_id,
         kind as ManifestKind
     )
     .fetch_optional(e)
     .await?;
     Ok(found.and_then(|mut n| {
-        most_precise_first(&mut n.tags);
+        if !n.is_sha {
+            most_precise_first(&mut n.tags);
+        }
         let tag = n.tags.into_iter().next()?;
         Some(NewestImage { repository_id: n.id, repository: n.name, kind, tag, updated_at: n.updated_at, others: n.others })
     }))
@@ -936,8 +1070,10 @@ pub async fn parts(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Regist
                     EXISTS (SELECT 1 FROM registry_manifests m WHERE m.repository_id = r.id AND m.kind = 'chart'
                                AND (EXISTS (SELECT 1 FROM registry_tags t WHERE t.manifest_id = m.id)
                                     OR NOT EXISTS (SELECT 1 FROM registry_tags t WHERE t.repository_id = r.id))) AS charts,
-                    EXISTS (SELECT 1 FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
-                             WHERE t.repository_id = r.id AND coalesce(m.kind, 'image') = 'image') AS images) h
+                    -- by its tags, the last first: asked with EXISTS, all the instance's images may be read
+                    coalesce((SELECT true FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id
+                               WHERE t.repository_id = r.id AND coalesce(m.kind, 'image') = 'image'
+                               ORDER BY t.updated_at DESC, t.name LIMIT 1), false) AS images) h
             WHERE r.project_id = $1"#,
         project_id
     )
@@ -947,26 +1083,32 @@ pub async fn parts(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Regist
     Ok(has.into_iter().filter_map(|(has, part)| has.then_some(part)).collect())
 }
 
-/// The other tags on the same manifest, the most precise first, at most `limit`.
-pub async fn same_tags(e: impl PgExecutor<'_>, repository_id: i64, name: &str, limit: i64) -> Result<Vec<String>> {
-    let mut names = sqlx::query_scalar!(
-        "SELECT o.name FROM registry_tags t JOIN registry_tags o ON o.manifest_id = t.manifest_id AND o.name <> t.name
-          WHERE t.repository_id = $1 AND t.name = $2 ORDER BY o.name LIMIT $3",
+/// The other tags on the same manifest, at most `limit`: the names, the most precise first, then those that
+/// say a commit's sha, the shortest first.
+pub async fn same_tags(e: impl PgExecutor<'_>, repository_id: i64, name: &str, limit: i64) -> Result<(Vec<String>, Vec<String>)> {
+    let found = sqlx::query!(
+        r#"SELECT o.name, o.sha IS NOT NULL AS "is_sha!" FROM registry_tags t
+             JOIN registry_tags o ON o.manifest_id = t.manifest_id AND o.name <> t.name
+            WHERE t.repository_id = $1 AND t.name = $2
+            ORDER BY o.sha IS NOT NULL, length(o.name), o.updated_at DESC, o.name LIMIT $3"#,
         repository_id,
         name,
         limit
     )
     .fetch_all(e)
     .await?;
+    let (shas, names): (Vec<_>, Vec<_>) = found.into_iter().partition(|t| t.is_sha);
+    let mut names: Vec<String> = names.into_iter().map(|t| t.name).collect();
     most_precise_first(&mut names);
-    Ok(names)
+    Ok((names, shas.into_iter().map(|t| t.name).collect()))
 }
 
 /// Tags in name order, after `last`, at most `limit`.
 pub async fn tags(e: impl PgExecutor<'_>, repository_id: i64, last: &str, limit: i64) -> Result<Vec<Tag>> {
     sqlx::query_as!(
         Tag,
-        "SELECT name, updated_at FROM registry_tags WHERE repository_id = $1 AND name > $2 ORDER BY name LIMIT $3",
+        r#"SELECT name, sha IS NOT NULL AS "is_sha!", updated_at FROM registry_tags
+            WHERE repository_id = $1 AND name > $2 ORDER BY name LIMIT $3"#,
         repository_id,
         last,
         limit
@@ -1147,12 +1289,9 @@ pub async fn delete_unreferenced_blobs(c: &mut PgConnection) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn tags_say_the_most_first() {
-        let mut tags = ["latest", "1", "main", "1.3", "v1.3.0", "main-3f2a"].map(String::from);
-        super::most_precise_first(&mut tags);
-        assert_eq!(tags, ["v1.3.0", "1.3", "1", "main-3f2a", "main", "latest"]);
-        let mut tags = ["4f90b33d", "12345678", "latest", "1.11.0"].map(String::from);
-        super::most_precise_first(&mut tags);
-        assert_eq!(tags, ["1.11.0", "12345678", "4f90b33d", "latest"], "a sha is no version");
+    fn names_say_the_most_first() {
+        let mut names = ["latest", "1", "main", "1.3", "v1.3.0", "main-arm64", "20261225"].map(String::from);
+        super::most_precise_first(&mut names);
+        assert_eq!(names, ["v1.3.0", "1.3", "1", "main-arm64", "20261225", "main", "latest"]);
     }
 }

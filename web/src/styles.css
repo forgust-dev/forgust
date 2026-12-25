@@ -9241,14 +9241,14 @@ a.row-title:hover,
 }
 /* the dot in the part's padding, out of its flow: a part on two lines has both under its first
    word, and a link's underline leaves the dot out */
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge) {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
   position: relative;
   min-width: 0;
   margin-left: calc(-1 * var(--sep));
   padding-left: var(--sep);
   overflow-wrap: anywhere;
 }
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge)::before {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
   content: "·";
   position: absolute;
   left: 0;
@@ -9257,7 +9257,7 @@ a.row-title:hover,
   font-weight: 400;
   text-align: center;
 }
-:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge)) {
+:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)) {
   margin-right: calc(8px - var(--sep));
 }
 /* what only a phone shows: on a wider screen it stands elsewhere in the row; a badge among the
@@ -12666,6 +12666,13 @@ span.ide-deleted {
 .registry-tags > button.pill:hover {
   background: var(--row-hover);
   color: var(--text);
+}
+/* the name an image listed by its commit also has, and how many more: a chip among its facts */
+.registry-named {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 /* the cleanup in words, its buttons at the right, under them where there is no room */
 .registry-cleanup {

@@ -310,11 +310,13 @@ test("what a registry holds says nothing outside the catalogs", async ({ page, r
   const id = `e2e-words-${isMobile(page) ? "m" : "d"}`;
   await push(request, id);
   await pushTo(request, `${name}/${id}`, ["0.1.0"], { chart: true });
+  await pushTo(request, `${name}/${id}`, ["1.0.0", "main-e37a083f"]);
   const call = await apiCall(page);
   const { id: project } = await call("get", `/projects/${encodeURIComponent(name)}`);
   const at = async (charts: boolean, path: string) => (await call("get", `/projects/${project}/registry?charts=${charts}`)).repositories.find((r: { name: string }) => r.name === path).id;
-  const [image, chart] = [await at(false, ""), await at(true, id)];
-  await reads(page, [`container_registry/new`, `container_registry/${image}`, `container_registry/${image}/${id}`, `helm_charts`, `helm_charts/new`, `helm_charts/${chart}`, `helm_charts/${chart}/0.1.0`].map((x) => `${P}/-/${x}`));
+  const [image, both, chart] = [await at(false, ""), await at(false, id), await at(true, id)];
+  const images = [`new`, image, `${image}/${id}`, both, `${both}?by=sha`, `${both}/main-e37a083f`].map((x) => `container_registry/${x}`);
+  await reads(page, [...images, `helm_charts`, `helm_charts/new`, `helm_charts/${chart}`, `helm_charts/${chart}/0.1.0`].map((x) => `${P}/-/${x}`));
 });
 
 test.describe("signed out", () => {

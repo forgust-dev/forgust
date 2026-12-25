@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT name, updated_at FROM registry_tags WHERE repository_id = $1 AND name > $2 ORDER BY name LIMIT $3",
+  "query": "SELECT name, sha IS NOT NULL AS \"is_sha!\", updated_at FROM registry_tags\n            WHERE repository_id = $1 AND name > $2 ORDER BY name LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,12 @@
       },
       {
         "ordinal": 1,
+        "name": "is_sha!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -35,8 +41,9 @@
     },
     "nullable": [
       false,
+      null,
       false
     ]
   },
-  "hash": "86a50646875f9f9ca89c5ab31bca3a75b2ef91ceb241311ef956ddea176f3f23"
+  "hash": "c581bd61b48be3e7058af7bea4b952c9d8e5bc385ce87056266674b201d7aab4"
 }

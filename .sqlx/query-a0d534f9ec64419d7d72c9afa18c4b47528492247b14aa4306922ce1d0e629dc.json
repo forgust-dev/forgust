@@ -1,0 +1,69 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH newest AS (\n                SELECT r.id, r.name, coalesce(named.manifest_id, said.manifest_id) AS manifest_id,\n                       coalesce(named.updated_at, said.updated_at) AS updated_at, named.manifest_id IS NULL AS is_sha\n                  FROM registry_repositories r\n                  LEFT JOIN LATERAL (SELECT t.manifest_id, t.updated_at FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                                      WHERE t.repository_id = r.id AND t.sha IS NULL AND coalesce(m.kind, 'image') = $2\n                                      ORDER BY t.updated_at DESC, t.name LIMIT 1) named ON true\n                  -- by a sha, looked for only where nothing has a name\n                  LEFT JOIN LATERAL (SELECT t.manifest_id, t.updated_at FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                                      WHERE named.manifest_id IS NULL AND t.repository_id = r.id AND t.sha IS NOT NULL\n                                        AND coalesce(m.kind, 'image') = $2\n                                      ORDER BY t.updated_at DESC, t.name LIMIT 1) said ON true\n                 WHERE r.project_id = $1 AND coalesce(named.manifest_id, said.manifest_id) IS NOT NULL)\n           SELECT id, name, updated_at AS \"updated_at!\", is_sha AS \"is_sha!\", (SELECT count(*) - 1 FROM newest) AS \"others!\",\n                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = newest.manifest_id AND (o.sha IS NOT NULL) = is_sha\n                         ORDER BY length(o.name), o.updated_at DESC, o.name LIMIT 100) AS \"tags!\"\n             FROM newest ORDER BY is_sha, updated_at DESC, id LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "updated_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "is_sha!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "others!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "tags!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a0d534f9ec64419d7d72c9afa18c4b47528492247b14aa4306922ce1d0e629dc"
+}

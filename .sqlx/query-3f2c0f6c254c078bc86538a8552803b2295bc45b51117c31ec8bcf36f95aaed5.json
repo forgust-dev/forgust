@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO registry_tags (repository_id, name, manifest_id, pushed_by, build_id, sha)\n         VALUES ($1, $2, $3, (SELECT id FROM users WHERE id = $4), (SELECT build_id FROM ci_job_tokens WHERE id = $5),\n                 (SELECT coalesce(registry_tag_sha($2, (SELECT p.sha FROM ci_job_tokens k JOIN ci_builds b ON b.id = k.build_id\n                                                          JOIN ci_pipelines p ON p.id = b.pipeline_id WHERE k.id = $5)),\n                                  registry_tag_sha($2, $6))\n                    FROM registry_manifests m WHERE m.id = $3 AND m.kind IS DISTINCT FROM 'chart'))\n         ON CONFLICT (repository_id, name) DO UPDATE SET manifest_id = EXCLUDED.manifest_id, updated_at = now(),\n                pushed_by = EXCLUDED.pushed_by, build_id = EXCLUDED.build_id, sha = EXCLUDED.sha",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3f2c0f6c254c078bc86538a8552803b2295bc45b51117c31ec8bcf36f95aaed5"
+}

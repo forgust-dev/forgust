@@ -68,8 +68,10 @@ pub struct ImageTagDetail {
     pub images: Vec<ImageDetail>,
     /// What it is when it is no image (`application/vnd.cncf.helm.config.v1+json`).
     pub artifact_type: Option<String>,
-    /// The other tags on this same image.
+    /// The other names on this same image, the most precise first (`1.3.0`, `1.3`, `latest`).
     pub same_as: Vec<String>,
+    /// Its other tags that say a commit's sha, the shortest first (`e37a083f`, `main-e37a083f`).
+    pub same_shas: Vec<String>,
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -310,6 +312,47 @@ pub async fn fill_platforms<'a>(state: &AppState, repository_id: i64, listed: im
     Ok(())
 }
 
+/// Of an image a page lists: the sha one of its tags says, if any, then the commit its job ran on and its title.
+pub type OfCommit<'a> = (Option<&'a str>, &'a mut Option<String>, &'a mut Option<String>);
+
+/// Say which commit each is of: the one its tag says, where the project has it (a job may tag what an earlier
+/// one built, and any registry client may push), or else unknown; its job's where that is the one, or no tag
+/// says any.
+pub async fn fill_commits<'a>(state: &AppState, project_id: i64, listed: impl Iterator<Item = OfCommit<'a>>) {
+    let elsewhere: Vec<(&str, _, _)> = listed
+        .filter_map(|(said, sha, title)| Some((said?, sha, title)))
+        .filter(|(said, sha, _)| !sha.as_deref().is_some_and(|sha| sha.starts_with(said)))
+        .collect();
+    let mut shas: Vec<String> = elsewhere.iter().map(|(said, ..)| said.to_string()).collect();
+    shas.sort();
+    shas.dedup();
+    // the images are there, whatever becomes of the code
+    let commits = state.storage.commits_named(project_id, &shas).await.unwrap_or_else(|e| {
+        tracing::warn!(project = project_id, error = %e, "the commits of its images were not read");
+        Vec::new()
+    });
+    for (said, sha, title) in elsewhere {
+        let of = commits.iter().find(|c| c.id.starts_with(said));
+        (*sha, *title) = (of.map(|c| c.id.clone()), of.map(|c| c.subject.clone()));
+    }
+}
+
+/// The project's commit a tag says by a part that alone doesn't tell, digits (`48213907`, as one short sha in
+/// forty is) or letters: the repository tells it from a number, a date or a word.
+pub async fn commit_named(state: &AppState, project_id: i64, tag: &str) -> anyhow::Result<Option<String>> {
+    let parts = tag.split(|c| !matches!(c, '0'..='9' | 'a'..='f')).filter(|p| (7..=64).contains(&p.len()));
+    let parts: Vec<String> = parts.map(str::to_string).collect();
+    if parts.is_empty() || rdb::says_sha(&state.db, tag).await? {
+        return Ok(None);
+    }
+    // the image is pushed, whatever becomes of the code
+    let found = state.storage.commits_named(project_id, &parts).await.unwrap_or_else(|e| {
+        tracing::warn!(project = project_id, error = %e, "the commit of a tag was not looked for");
+        Vec::new()
+    });
+    Ok(found.into_iter().next().map(|c| c.id))
+}
+
 /// Reads how many things a repository got after its last image, at most, to find that image.
 const MAX_AFTER: usize = 10;
 
@@ -421,7 +464,7 @@ async fn listed_images(state: &AppState, repository_id: i64, entries: &[Value]) 
 
 /// All a tag's page says; `location` is what to pull.
 pub async fn describe(state: &AppState, repository_id: i64, tag: ImageTag, location: String) -> anyhow::Result<Option<ImageTagDetail>> {
-    let (m, same_as) = tokio::try_join!(
+    let (m, (same_as, same_shas)) = tokio::try_join!(
         rdb::manifest(&state.db, repository_id, &tag.digest),
         rdb::same_tags(&state.db, repository_id, &tag.name, MAX_SAME)
     )?;
@@ -438,7 +481,7 @@ pub async fn describe(state: &AppState, repository_id: i64, tag: ImageTag, locat
     } else {
         images.push(detail(state, repository_id, &m, None).await);
     }
-    Ok(Some(ImageTagDetail { tag, location, images, artifact_type, same_as }))
+    Ok(Some(ImageTagDetail { tag, location, images, artifact_type, same_as, same_shas }))
 }
 
 #[cfg(test)]

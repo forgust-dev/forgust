@@ -340,22 +340,24 @@ async fn ci_jobs_log_in_with_their_token(pool: sqlx::PgPool) {
     // and the job, what it pushed: each image once, until its tags are another push's, and not what is
     // signed as an image, empty (`ci`)
     let (first, built) = (image(&reg, IMAGE, "first").await, image(&reg, IMAGE, "built").await);
-    for (tag, manifest) in [("1.1.0", &first), ("edge", &built), ("1.2.0", &built)] {
+    let commit = tags[0]["sha"].as_str().unwrap().to_string();
+    let (short, of_main) = (commit[..8].to_string(), format!("main-{}", &commit[..8]));
+    for (tag, manifest) in [("1.1.0", &first), (of_main.as_str(), &built), ("edge", &built), (short.as_str(), &built), ("1.2.0", &built)] {
         assert_eq!(reg.put_manifest(IMAGE, tag, OCI_MANIFEST, manifest).await.status(), 201);
     }
     let job_id = tags[0]["job_id"].clone();
     let pushed = async || owner.ok_get(&format!("/api/v1/projects/{project}/jobs/{job_id}")).await["pushed_images"].clone();
     let list = pushed().await;
-    let tags_of = |list: &Value| list.as_array().unwrap().iter().map(|i| i["tags"].clone()).collect::<Vec<_>>();
-    assert_eq!(tags_of(&list), [json!(["1.2.0", "edge"]), json!(["1.1.0"])]);
+    let tags_of = |list: &Value| list.as_array().unwrap().iter().map(|i| (i["names"].clone(), i["shas"].clone())).collect::<Vec<_>>();
+    assert_eq!(tags_of(&list), [(json!(["1.2.0", "edge"]), json!([short, of_main])), (json!(["1.1.0"]), json!([]))]);
     assert_eq!((&list[0]["location"], &list[0]["platforms"]), (&json!(format!("{host}/{IMAGE}")), &json!(["linux/amd64"])));
     assert_eq!((&list[0]["repository_id"], &list[0]["kind"]), (&repo, &json!("image")));
     let by_hand = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), IMAGE).await;
-    for tag in ["1.1.0", "edge"] {
+    for tag in ["1.1.0", "edge", "1.2.0", &of_main] {
         assert_eq!(by_hand.put_manifest(IMAGE, tag, OCI_MANIFEST, &built).await.status(), 201);
     }
-    assert_eq!(tags_of(&pushed().await), [json!(["1.2.0"])]);
-    assert_eq!(by_hand.put_manifest(IMAGE, "1.2.0", OCI_MANIFEST, &built).await.status(), 201);
+    assert_eq!(tags_of(&pushed().await), [(json!([]), json!([short]))]);
+    assert_eq!(by_hand.put_manifest(IMAGE, &short, OCI_MANIFEST, &built).await.status(), 201);
     assert_eq!(pushed().await, json!([]));
     job.complete(&srv, &[], Outcome::Success).await;
 }
@@ -693,7 +695,7 @@ async fn a_tag_says_what_is_in_it(pool: sqlx::PgPool) {
 
     let tag = owner.ok_get(&format!("{base}/tags/v1.2")).await;
     assert!(tag["location"].as_str().unwrap().ends_with(&format!("/{IMAGE}:v1.2")), "{tag}");
-    assert_eq!(tag["same_as"], json!(["stable"]));
+    assert_eq!((&tag["same_as"], &tag["same_shas"], &tag["is_sha"]), (&json!(["stable"]), &json!([]), &json!(false)));
     let images = tag["images"].as_array().unwrap();
     assert_eq!(images.len(), 2, "the attestations are no image: {tag}");
     let i = &images[1];
@@ -849,25 +851,33 @@ async fn an_image_is_one_whatever_its_tags(pool: sqlx::PgPool) {
     let base = format!("/api/v1/projects/{project}/registry");
     let id = owner.ok_get(&base).await["repositories"][0]["id"].clone();
     let images = async |query: &str| -> Vec<(Value, Value)> {
-        let list = owner.ok_get(&format!("{base}/repositories/{id}/images{query}")).await;
-        list.as_array().unwrap().iter().map(|i| (i["kind"].clone(), i["tags"].clone())).collect()
+        let page = owner.ok_get(&format!("{base}/repositories/{id}/images{query}")).await;
+        page["images"].as_array().unwrap().iter().map(|i| (i["kind"].clone(), i["names"].clone())).collect()
     };
-    let release = |tags: Value| (json!("image"), tags);
+    let release = |names: Value| (json!("image"), names);
     let all = images("").await;
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 6);
     assert_eq!(
         all[..3],
-        [release(json!(["1.11.0", "1.11", "latest"])), (json!("other"), json!([signature])), release(json!(["1.10.0", "1.10"]))]
+        [release(json!(["1.11.0", "1.11", "latest"])), release(json!(["1.10.0", "1.10"])), (json!("cache"), json!(["buildcache"]))]
     );
-    assert_eq!(images("?per_page=1&page=3").await, all[2..3], "a page holds whole images");
+    assert_eq!(images("?per_page=1&page=2").await, all[1..2], "a page holds whole images");
+    // a signature has no name: it says the digest it signs, no commit
+    let by_sha = owner.ok_get(&format!("{base}/repositories/{id}/images?by=sha")).await;
+    assert_eq!((&by_sha["names_count"], &by_sha["shas_count"]), (&json!(9), &json!(1)));
+    let signs = &by_sha["images"][0];
+    assert_eq!((&signs["kind"], &signs["names"], &signs["shas"]), (&json!("other"), &json!([]), &json!([signature])));
+    assert_eq!((&signs["sha"], &signs["commit_title"]), (&Value::Null, &Value::Null));
     // found by any of its tags, which comes first
     assert_eq!(images("?search=LATE").await, [release(json!(["latest", "1.11.0", "1.11"]))]);
     assert_eq!(images("?charts=true").await.iter().map(|(_, t)| &t[0]).collect::<Vec<_>>(), ["0.3.0", "0.2.0", "0.1.0"]);
-    assert_eq!(images("?charts=false").await.len(), 4);
+    assert_eq!(images("?charts=false").await.len(), 3);
     let r = owner.req(Method::GET, &format!("{base}/repositories/{id}/images?search=1.1&per_page=1")).send().await.unwrap();
     assert_eq!((r.status().as_u16(), r.headers()["x-total"].to_str().unwrap()), (200, "2"));
     let one: Value = r.json().await.unwrap();
-    assert_eq!((&one[0]["tags_count"], &one[0]["platforms"], &one[0]["pushed_by"]), (&json!(3), &json!(["linux/amd64"]), &json!("olivia")));
+    let i = &one["images"][0];
+    assert_eq!((&i["names_count"], &i["platforms"], &i["pushed_by"]), (&json!(3), &json!(["linux/amd64"]), &json!("olivia")));
+    assert_eq!((&one["by"], &one["names_count"]), (&json!("name"), &json!(4)));
     let other = srv.user("mallory", false).await;
     assert_eq!(other.get(&format!("{base}/repositories/{id}/images")).await.0, 404);
 
@@ -892,6 +902,222 @@ async fn an_image_is_one_whatever_its_tags(pool: sqlx::PgPool) {
     assert_eq!(owner.ok_post(&format!("{base}/cleanup"), json!({})).await["removed"], 5);
     let left = images("").await.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
     assert_eq!(left, [json!(["1.11.0", "1.11", "latest"]), json!(["buildcache"]), json!(["0.3.0"])]);
+    assert!(images("?by=sha").await.is_empty(), "the signature went with what it signs");
+}
+
+/// Which tags say a commit's sha, and which one: the database's rule, the only one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_tag_is_a_name_or_a_sha(pool: sqlx::PgPool) {
+    const COMMIT: &str = "1b44f8d0c2a94f7be0d1c5a3f6e7b8091a2b3c4d";
+    // which holds a date by chance
+    const DATED: &str = "a94f20261225c5a3f6e7b8091a2b3c4d1b44f8d0";
+    let long = "e37a083f".repeat(8);
+    let signature = format!("sha256-{long}.sig");
+    let read = async |tag: &str, commit: Option<&str>| -> Option<String> {
+        sqlx::query_scalar("SELECT registry_tag_sha($1, $2)").bind(tag).bind(commit).fetch_one(&pool).await.unwrap()
+    };
+    for (tag, sha) in [
+        ("e37a083f", "e37a083f"),
+        (COMMIT, COMMIT),
+        (DATED, DATED),
+        ("sha-3f2c1ab", "3f2c1ab"),
+        ("main-1b44f8d0", "1b44f8d0"),
+        ("1b44f8d0-main", "1b44f8d0"),
+        ("1.4.2-3f2c1ab", "3f2c1ab"),
+        ("0.3.1_3f2c1ab", "3f2c1ab"),
+        // git describe
+        ("v1.4.0-3-ge37a083f", "e37a083f"),
+        ("20261225-e37a083f", "e37a083f"),
+        ("pr-12-e37a083f", "e37a083f"),
+        // said to be one, digits alone as it may be
+        ("sha-4821390", "4821390"),
+        ("v1.4.0-3-g4821390", "4821390"),
+        (signature.as_str(), long.as_str()),
+    ] {
+        assert_eq!(read(tag, None).await.as_deref(), Some(sha), "{tag}");
+        assert_eq!(read(tag, Some("0000000000000000000000000000000000000000")).await.as_deref(), Some(sha), "{tag}, of another job");
+    }
+    for name in [
+        "latest",
+        "main",
+        "1.3.0",
+        "1.3",
+        "v1.2.3-rc1",
+        "pr-12",
+        "buildcache",
+        "x86_64",
+        "arm64v8",
+        "release-2026.12.25",
+        "e37a08",
+        "E37A083F",
+        "maine37a083f",
+        "20261225",
+        "20261225b",
+        "2.0.0a20261225",
+        "1234567",
+        "deadbeef",
+        "defaced",
+    ] {
+        assert_eq!(read(name, None).await, None, "{name}");
+        assert_eq!(read(name, Some(COMMIT)).await, None, "{name}, of another commit");
+    }
+    // digits alone, letters alone, a date: the sha of the commit it is given (its job's, one of the project's), or nothing
+    for (tag, commit) in [
+        ("12345678", "12345678c2a94f7be0d1c5a3f6e7b8091a2b3c4d"),
+        ("main-deadbeef", "deadbeefc2a94f7be0d1c5a3f6e7b8091a2b3c4d"),
+        ("20261225b", "20261225b2a94f7be0d1c5a3f6e7b8091a2b3c4d"),
+    ] {
+        assert_eq!(read(tag, Some(commit)).await.as_deref(), tag.rsplit('-').next(), "{tag}");
+    }
+    // two in one: the job's own commit
+    assert_eq!(read("e37a083f0-1b44f8d0", Some(COMMIT)).await.as_deref(), Some("1b44f8d0"));
+}
+
+/// Of a tag pushed before the upgrade nothing says which job did: the commits the project's pipelines ran on
+/// tell a sha of digits alone from a number.
+#[sqlx::test(migrations = false)]
+async fn the_tags_of_before_are_told_apart(pool: sqlx::PgPool) {
+    forgust_db::MIGRATOR.run_to(20261225209999, &pool).await.unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO namespaces (id, kind, name, path) VALUES (1, 'user', 'ada', 'ada');
+           INSERT INTO projects (id, namespace_id, name, path) VALUES (1, 1, 'shop', 'shop'), (2, 1, 'blog', 'blog');
+           INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, workflow, workflow_file)
+           VALUES (1, 1, 'main', '36615159c2a94f7be0d1c5a3f6e7b8091a2b3c4d', 'push', 'ci', 'ci.yml'),
+                  (2, 1, 'main', '48213907c2a94f7be0d1c5a3f6e7b8091a2b3c4d', 'push', 'ci', 'ci.yml');
+           INSERT INTO registry_repositories (id, project_id, name) VALUES (1, 1, '');
+           INSERT INTO registry_manifests (id, repository_id, digest, media_type, payload)
+           VALUES (1, 1, 'sha256:a', 'application/vnd.oci.image.manifest.v1+json', '{}'),
+                  (2, 1, 'sha256:b', 'application/vnd.oci.image.manifest.v1+json',
+                   '{"config":{"mediaType":"application/vnd.cncf.helm.config.v1+json"}}');
+           INSERT INTO registry_tags (repository_id, name, manifest_id)
+           VALUES (1, '1.3.0', 1), (1, 'e37a083f', 1), (1, '36615159', 1), (1, 'main-3661515', 1), (1, '20261225', 1),
+                  (1, '48213907', 1), (1, '0.3.0-e37a083f', 2)"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    forgust_db::MIGRATOR.run(&pool).await.unwrap();
+    let said: std::collections::BTreeMap<String, Option<String>> =
+        sqlx::query_as("SELECT name, sha FROM registry_tags").fetch_all(&pool).await.unwrap().into_iter().collect();
+    for (tag, sha) in [("e37a083f", "e37a083f"), ("36615159", "36615159"), ("main-3661515", "3661515")] {
+        assert_eq!(said[tag].as_deref(), Some(sha), "{tag}");
+    }
+    // the last two: another project's commit, a chart's version
+    for name in ["1.3.0", "20261225", "48213907", "0.3.0-e37a083f"] {
+        assert_eq!(said[name], None, "{name}");
+    }
+}
+
+/// An image pushed at each commit doesn't bury the names: they are two lists, and wherever one tag stands
+/// for an image, it is a name. Its commit is the one its sha says.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn names_and_shas_are_apart(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("apart");
+    let ci = "on: push\njobs:\n  build: { image: docker, steps: [{ run: docker build . }] }\n";
+    push_ci(&srv, &work, IMAGE, ci, "sha1").await;
+    let mut runner = project_runner_of(&srv, &owner, project, &[], true).await;
+    let job = runner.next().await;
+    let commit = must(git(&work, &["rev-parse", "HEAD"]).await);
+    // one that nothing ran on, its short sha digits alone, as one in forty is: the repository tells it from a date
+    let day = "2026-12-01T10:00:00Z";
+    let dates = [("GIT_AUTHOR_DATE", day), ("GIT_COMMITTER_DATE", day)];
+    let (mut title, mut hello) = (String::new(), String::new());
+    for n in 1.. {
+        title = format!("say hello {n}");
+        hello = must(git_env(&work, &["commit-tree", "-m", &title, "HEAD^{tree}"], &dates).await);
+        if hello[..8].bytes().all(|b| b.is_ascii_digit()) {
+            break;
+        }
+    }
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", IMAGE), &format!("{hello}:refs/heads/hello")]).await);
+
+    let base = format!("/api/v1/projects/{project}/registry");
+    let by_hand = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), IMAGE).await;
+    let in_ci = Reg::login(&srv.base, Some(("gitlab-ci-token", &job.job.token)), IMAGE).await;
+    let push =
+        async |reg: &Reg, tag: &str, m: &Value| assert_eq!(reg.put_manifest(IMAGE, tag, OCI_MANIFEST, m).await.status(), 201, "{tag}");
+    let (a, b, c) = (image(&by_hand, IMAGE, "a").await, image(&by_hand, IMAGE, "b").await, image(&by_hand, IMAGE, "c").await);
+
+    // shas alone: that is what the image's page lists, and what it is taken by
+    push(&by_hand, &hello[..8], &a).await;
+    let repo = async || owner.ok_get(&base).await["repositories"][0].clone();
+    let said = |r: &Value| (r["tags_count"].clone(), r["shas_count"].clone(), r["newest_tags"].clone(), r["newest_is_sha"].clone());
+    let alone = repo().await;
+    assert_eq!(said(&alone), (json!(1), json!(1), json!([&hello[..8]]), json!(true)));
+    let one = format!("{base}/repositories/{}", alone["id"]);
+    let list = async |query: &str| owner.ok_get(&format!("{one}/images{query}")).await;
+    assert_eq!((list("").await["by"].clone(), list("?by=name").await["images"].clone()), (json!("sha"), json!([])));
+    let newest = async || owner.ok_get(&format!("{base}/newest")).await["tag"].clone();
+    assert_eq!(newest().await, json!(&hello[..8]));
+    // its cache's name is no reason to open on names
+    push(&by_hand, "buildcache", &artifact(&by_hand, IMAGE, "application/vnd.buildkit.cacheconfig.v0", "cache").await).await;
+    assert_eq!(list("").await["by"], "sha");
+
+    // a release, then two more commits: the release still stands for the image
+    let (short, of_main) = (commit[..8].to_string(), format!("main-{}", &commit[..8]));
+    for tag in ["1.3.0", "latest", &of_main, &short] {
+        push(&in_ci, tag, &b).await;
+    }
+    push(&by_hand, "sha-0123abc", &c).await;
+    let r = repo().await;
+    assert_eq!(said(&r), (json!(7), json!(4), json!(["1.3.0", "latest"]), json!(false)));
+    assert_eq!((newest().await, list("").await["by"].clone()), (json!("1.3.0"), json!("name")));
+    let of = |page: &Value, what: &str| page["images"].as_array().unwrap().iter().map(|i| i[what].clone()).collect::<Vec<_>>();
+    let named = list("").await;
+    assert_eq!(of(&named, "names"), [json!(["1.3.0", "latest"]), json!(["buildcache"])]);
+    assert_eq!((&named["names_count"], &named["shas_count"]), (&json!(3), &json!(4)));
+    let page = owner.req(Method::GET, &format!("{one}/images?by=sha&per_page=1")).send().await.unwrap();
+    assert_eq!(page.headers()["x-total"].to_str().unwrap(), "3");
+    let shas = list("?by=sha").await;
+    assert_eq!(of(&shas, "shas"), [json!(["sha-0123abc"]), json!([short, of_main]), json!([&hello[..8]])]);
+    assert_eq!(of(&shas, "names"), [json!([]), json!(["1.3.0", "latest"]), json!([])]);
+    // the commit each is of: one the project doesn't have is said by nobody, one pushed by hand by git
+    assert_eq!(of(&shas, "sha"), [Value::Null, json!(commit), json!(hello)]);
+    assert_eq!(of(&shas, "commit_title"), [Value::Null, json!("add ci"), json!(title)]);
+    assert_eq!((&named["images"][0]["sha"], &named["images"][0]["commit_title"]), (&json!(commit), &json!("add ci")));
+
+    // each list is searched for its own kind, and counts both; a whole sha finds its image
+    let found = list(&format!("?by=sha&search={commit}")).await;
+    assert_eq!((of(&found, "shas"), &found["names_count"]), (vec![json!([short, of_main])], &json!(0)));
+    let found = list("?by=name&search=main").await;
+    assert_eq!((of(&found, "names"), &found["shas_count"]), (vec![], &json!(1)));
+    assert_eq!(of(&list("?by=sha&search=MAIN-").await, "shas"), [json!([of_main, short])], "what is searched for comes first");
+
+    // a job that tags an earlier commit's image says that commit, not its own
+    push(&in_ci, "rebuilt", &a).await;
+    let tag = async |name: &str| owner.ok_get(&format!("{one}/tags/{name}")).await;
+    let rebuilt = tag("rebuilt").await;
+    assert_eq!((&rebuilt["is_sha"], &rebuilt["sha"], &rebuilt["commit_title"]), (&json!(false), &json!(hello), &json!(title)));
+    assert_eq!((&rebuilt["same_as"], &rebuilt["same_shas"]), (&json!([]), &json!([&hello[..8]])));
+    // what a cleanup would remove says which are which, an image's names first
+    push(&by_hand, "edge", &c).await;
+    let policy = json!({ "enabled": true, "keep_n": 1, "older_than_days": null, "name_regex": ".*", "name_regex_keep": "" });
+    let preview = owner.ok_post(&format!("{base}/cleanup/preview"), policy).await;
+    let gone = preview["tags"].as_array().unwrap().iter().map(|t| (t["name"].clone(), t["is_sha"].clone())).collect::<Vec<_>>();
+    assert_eq!(gone, [(json!("rebuilt"), json!(false)), (json!(&hello[..8]), json!(true))]);
+    push(&by_hand, "20261225", &a).await;
+    assert_eq!(tag("20261225").await["is_sha"], json!(false), "a date, and no commit's");
+    let unknown = tag("sha-0123abc").await;
+    assert_eq!((&unknown["is_sha"], &unknown["sha"], &unknown["commit_title"]), (&json!(true), &Value::Null, &Value::Null));
+    assert!(list("").await["images"].as_array().unwrap().iter().all(|i| i.get("said").is_none()), "the server's own");
+    // a later commit that changes nothing in the image pushes it again: the release is still its own job's
+    push(&by_hand, &hello[..7], &b).await;
+    let release = tag("1.3.0").await;
+    assert_eq!((&release["sha"], &release["same_shas"]), (&json!(commit), &json!([&hello[..7], short, of_main])));
+    assert_eq!(
+        (of(&list("?search=1.3.0").await, "sha"), of(&list("?by=sha").await, "sha")[0].clone()),
+        (vec![json!(commit)], json!(hello))
+    );
+
+    // the same once its pipeline is gone: the tag kept what it says, and git the commit
+    sqlx::query("DELETE FROM ci_pipelines").execute(&srv.state.db).await.unwrap();
+    let of_job = tag(&short).await;
+    assert_eq!((&of_job["job_id"], &of_job["is_sha"]), (&Value::Null, &json!(true)));
+    assert_eq!((&of_job["sha"], &of_job["commit_title"]), (&json!(commit), &json!("add ci")));
+    assert_eq!((&of_job["same_as"], &of_job["same_shas"]), (&json!(["1.3.0", "latest"]), &json!([&hello[..7], of_main])));
 }
 
 /// A project says what its registry holds (its menu's entries) and what was pushed last (its Overview):
@@ -942,8 +1168,9 @@ async fn a_project_says_what_its_registry_holds(pool: sqlx::PgPool) {
     assert_eq!(parts(&guest).await, json!([]));
     assert_ne!(guest.get(&newest).await.0, 200);
 
-    // a chart under its image's name: each list tells its own, and deletes its own
-    push(&web, "9.0.0", Some(CHART)).await;
+    // a chart under its image's name: each list tells its own, and deletes its own; a version is a name,
+    // the sha it may hold with it
+    push(&web, "9.0.0-e37a083f", Some(CHART)).await;
     assert_eq!((names(false).await, names(true).await), (vec!["".to_string(), "web".into()], vec!["chart".to_string(), "web".into()]));
     let info = owner.ok_get(&format!("/api/v1/projects/{project}/registry")).await;
     let id = info["repositories"].as_array().unwrap().iter().find(|r| r["name"] == "web").unwrap()["id"].clone();
@@ -952,7 +1179,7 @@ async fn a_project_says_what_its_registry_holds(pool: sqlx::PgPool) {
         let r = owner.ok_get(&format!("{one}{query}")).await;
         (r["tags_count"].clone(), r["newest_tags"].clone(), r["newest_kind"].clone())
     };
-    let (image, chart) = ((json!(1), json!(["2.0.0"]), json!("image")), (json!(1), json!(["9.0.0"]), json!("chart")));
+    let (image, chart) = ((json!(1), json!(["2.0.0"]), json!("image")), (json!(1), json!(["9.0.0-e37a083f"]), json!("chart")));
     assert_eq!((told("?charts=false").await, told("?charts=true").await), (image.clone(), chart));
     assert_eq!(told("").await, (json!(2), json!(["2.0.0"]), json!("image")));
     assert_eq!(owner.delete(&format!("{one}?charts=true")).await.0, 200);

@@ -7407,7 +7407,7 @@
         "tags": [
           "registry"
         ],
-        "summary": "The container image the project pushed last, under its most precise tag, else its last Helm chart; null when it has none.",
+        "summary": "The container image the project pushed last under a name (`1.3.0`, `latest`), or under a commit's sha where none has a name, else its last Helm chart; null when it has none.",
         "operationId": "newest",
         "responses": {
           "200": {
@@ -7492,13 +7492,29 @@
         "tags": [
           "registry"
         ],
-        "summary": "Images of one of the project's image repositories, the last pushed first, a page at a time, each with all its tags: what it runs on, who pushed it last and from which job; `x-total` counts those a tag of which matches.",
+        "summary": "Images of one of the project's image repositories, by their names or by their commits' shas, the last pushed first, a page at a time, each with all its tags: what it runs on, which commit it is of, who pushed it last and from which job; `x-total` counts those listed.",
         "operationId": "images",
         "parameters": [
           {
+            "name": "by",
+            "in": "path",
+            "description": "Those that have a name (`1.3.0`, `latest`), or those a tag of which says their commit's sha (`e37a083f`, `main-e37a083f`): by default those that have a name, or the others where no image has one.",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ListedBy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
             "name": "search",
             "in": "path",
-            "description": "Part of the name of one of its tags.",
+            "description": "Part of one of its names, or of its shas, as `by` says; a commit's whole sha finds its image too.",
             "required": true,
             "schema": {
               "type": "string"
@@ -7551,10 +7567,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TaggedImage"
-                  }
+                  "$ref": "#/components/schemas/ImagesPage"
                 }
               }
             }
@@ -13662,7 +13675,8 @@
           "digest",
           "kind",
           "total_size",
-          "tags"
+          "names",
+          "shas"
         ],
         "properties": {
           "digest": {
@@ -13670,6 +13684,13 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ManifestKind"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its names that nothing pushed since that job, the most precise first (`1.3.0`, `latest`); a hundred at most."
           },
           "platforms": {
             "type": [
@@ -13689,12 +13710,12 @@
             "type": "integer",
             "format": "int64"
           },
-          "tags": {
+          "shas": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Its tags that nothing pushed since that job, the most precise first; a hundred at most."
+            "description": "Its tags that say a commit's sha, the same, the shortest first (`e37a083f`, `main-e37a083f`)."
           },
           "total_size": {
             "type": "integer",
@@ -14396,7 +14417,7 @@
             "items": {
               "$ref": "#/components/schemas/CleanupPreviewTag"
             },
-            "description": "The first hundred that would go: those of an image together, the last pushed first, then its signatures."
+            "description": "The first hundred that would go: those of an image together, its names first, the last pushed first, then its signatures."
           },
           "tags_count": {
             "type": "integer",
@@ -14411,9 +14432,14 @@
           "repository_id",
           "repository",
           "name",
+          "is_sha",
           "updated_at"
         ],
         "properties": {
+          "is_sha": {
+            "type": "boolean",
+            "description": "Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name."
+          },
           "name": {
             "type": "string"
           },
@@ -18212,11 +18238,22 @@
           "media_type",
           "total_size",
           "updated_at",
+          "is_sha",
           "kind"
         ],
         "properties": {
+          "commit_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "digest": {
             "type": "string"
+          },
+          "is_sha": {
+            "type": "boolean",
+            "description": "Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name."
           },
           "job_id": {
             "type": [
@@ -18270,7 +18307,7 @@
               "string",
               "null"
             ],
-            "description": "The commit that job ran on."
+            "description": "The project's commit it was built from: the one it says; a name's, the one its job ran on, unless the\nother tags of its image all say another."
           },
           "total_size": {
             "type": "integer",
@@ -18293,7 +18330,8 @@
             "required": [
               "location",
               "images",
-              "same_as"
+              "same_as",
+              "same_shas"
             ],
             "properties": {
               "artifact_type": {
@@ -18319,11 +18357,49 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "The other tags on this same image."
+                "description": "The other names on this same image, the most precise first (`1.3.0`, `1.3`, `latest`)."
+              },
+              "same_shas": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its other tags that say a commit's sha, the shortest first (`e37a083f`, `main-e37a083f`)."
               }
             }
           }
         ]
+      },
+      "ImagesPage": {
+        "type": "object",
+        "required": [
+          "by",
+          "images",
+          "names_count",
+          "shas_count"
+        ],
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/ListedBy",
+            "description": "What they are listed by."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaggedImage"
+            }
+          },
+          "names_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tags that match the search, on any of its images: those that are names."
+          },
+          "shas_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that say a commit's sha."
+          }
+        }
       },
       "Import": {
         "type": "object",
@@ -20295,6 +20371,14 @@
             "minimum": 0
           }
         }
+      },
+      "ListedBy": {
+        "type": "string",
+        "description": "What images are listed by, those of one with the others apart: an image pushed at each commit would bury\nthe names.",
+        "enum": [
+          "name",
+          "sha"
+        ]
       },
       "LoginRequest": {
         "type": "object",
@@ -23462,7 +23546,7 @@
           },
           "tag": {
             "type": "string",
-            "description": "Its most precise tag (`1.3.0` rather than `latest`)."
+            "description": "Its most precise name (`1.3.0` rather than `latest`); its commit's sha where no image has a name."
           },
           "updated_at": {
             "type": "string",
@@ -26527,9 +26611,11 @@
           "id",
           "name",
           "tags_count",
+          "shas_count",
           "size",
           "created_at",
           "newest_tags",
+          "newest_is_sha",
           "newest_kind"
         ],
         "properties": {
@@ -26544,6 +26630,10 @@
           "name": {
             "type": "string"
           },
+          "newest_is_sha": {
+            "type": "boolean",
+            "description": "Whether they are shas."
+          },
           "newest_kind": {
             "$ref": "#/components/schemas/ManifestKind",
             "description": "What those tags are on."
@@ -26553,7 +26643,12 @@
             "items": {
               "type": "string"
             },
-            "description": "The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a\nhundred at most. A chart only where there is no image, a build cache or a signature where there is neither."
+            "description": "The names on the image pushed last under one, the most precise first (`1.3.0`, `1.3`, `latest`), or\nthe shas of the last one where none has a name; a hundred at most. A chart only where there is no\nimage, a build cache or a signature where there is neither."
+          },
+          "shas_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them say a commit's sha (`e37a083f`, `main-e37a083f`); the others are names."
           },
           "size": {
             "type": "integer",
@@ -28989,11 +29084,19 @@
           "digest",
           "kind",
           "total_size",
-          "tags",
-          "tags_count",
+          "names",
+          "names_count",
+          "shas",
+          "shas_count",
           "updated_at"
         ],
         "properties": {
+          "commit_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "digest": {
             "type": "string"
           },
@@ -29013,6 +29116,17 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ManifestKind"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its tags that are names: those the search found first, then the most precise first (`1.3.0`, `1.3`,\n`latest`); a hundred at most."
+          },
+          "names_count": {
+            "type": "integer",
+            "format": "int64"
           },
           "pipeline_iid": {
             "type": [
@@ -29043,16 +29157,16 @@
               "string",
               "null"
             ],
-            "description": "The commit that job ran on."
+            "description": "The project's commit it was built from: listed by its shas, the one the first of them says; by its\nnames, the one its job ran on, unless its shas all say another."
           },
-          "tags": {
+          "shas": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Those the search found first, then the most precise first (`1.3.0`, `1.3`, `latest`); a hundred at most."
+            "description": "Those that say a commit's sha: those the search found first, then the shortest first (`e37a083f`,\n`main-e37a083f`); a hundred at most."
           },
-          "tags_count": {
+          "shas_count": {
             "type": "integer",
             "format": "int64"
           },
@@ -29063,7 +29177,7 @@
           "updated_at": {
             "type": "string",
             "format": "date-time",
-            "description": "When it was pushed last, under any of its tags."
+            "description": "When it was pushed last, under any of its names, or of its shas: those it is listed by."
           }
         }
       },

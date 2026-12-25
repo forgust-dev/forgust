@@ -9,7 +9,7 @@ import { SPINNER_DELAY, useArriving } from "../../../shell/arrive";
 import { api, nameOf, type S } from "../../../api/client";
 import { ago, inLocale, moment, size, until } from "../../../words";
 import { CopyCommand, Q, useWaiting } from "../../../components/ui";
-import { partOf, platformsText, registryLink, TagChips, takeCommand } from "../../../components/registry";
+import { partOf, platformsText, registryLink, TagChips, takeCommand, takenBy } from "../../../components/registry";
 import { columns, remeasure, useCharWidth, useWidth } from "../../../components/hscroll";
 import { useProjectEvents } from "../../../shell/live";
 import { useMedia } from "../../../shell/media";
@@ -474,6 +474,8 @@ function Pushed({ ctx, images }: { ctx: Ctx; images: S["PushedImage"][] }) {
       {images.map((i) => {
         const part = partOf(i.kind);
         const name = i.repository || nameOf(i.location);
+        const to = (tag: string) => registryLink(ctx.web, part, i.repository_id, tag);
+        const tag = takenBy(i);
         return (
           <li key={`${i.repository_id}:${i.digest}`}>
             <div className="grow">
@@ -481,14 +483,15 @@ function Pushed({ ctx, images }: { ctx: Ctx; images: S["PushedImage"][] }) {
                 <Link to={registryLink(ctx.web, part, i.repository_id)}>
                   <strong>{name}</strong>
                 </Link>
-                <TagChips to={(tag) => registryLink(ctx.web, part, i.repository_id, tag)} tags={i.tags} />
+                <TagChips to={to} tags={i.names} />
+                <TagChips to={to} tags={i.shas} sha />
               </div>
               <div className="row-meta">
                 <span>{size(i.total_size)}</span>
                 {!!i.platforms?.length && <span title={i.platforms.join(", ")}>{platformsText(i.platforms)}</span>}
               </div>
             </div>
-            <CopyCommand text={takeCommand(part, i.location, i.tags[0])} of={`${name}:${i.tags[0]}`} />
+            <CopyCommand text={takeCommand(part, i.location, tag)} of={`${name}:${tag}`} />
           </li>
         );
       })}

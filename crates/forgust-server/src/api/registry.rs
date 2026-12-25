@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderValue;
 use axum::response::{IntoResponse, Response};
-use forgust_db::registry::{self as rdb, CleanupPolicy, ImageTag, NewestImage, RepositorySummary, TaggedImage};
+use forgust_db::registry::{self as rdb, CleanupPolicy, ImageTag, ListedBy, ManifestKind, NewestImage, RepositorySummary, TaggedImage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::{IntoParams, ToSchema};
@@ -89,7 +89,7 @@ pub struct NewestPush {
     pub location: String,
 }
 
-/// The container image the project pushed last, under its most precise tag, else its last Helm chart; null when it has none.
+/// The container image the project pushed last under a name (`1.3.0`, `latest`), or under a commit's sha where none has a name, else its last Helm chart; null when it has none.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/registry/newest", responses((status = 200, body = Option<NewestPush>)), tag = "registry")]
 pub async fn newest(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<Option<NewestPush>>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
@@ -102,7 +102,9 @@ pub async fn newest(State(state): State<AppState>, Viewer(v): Viewer, Path(id): 
 
 #[derive(Deserialize, IntoParams)]
 pub struct ImagesQuery {
-    /// Part of the name of one of its tags.
+    /// Those that have a name (`1.3.0`, `latest`), or those a tag of which says their commit's sha (`e37a083f`, `main-e37a083f`): by default those that have a name, or the others where no image has one.
+    by: Option<ListedBy>,
+    /// Part of one of its names, or of its shas, as `by` says; a commit's whole sha finds its image too.
     #[serde(default)]
     search: String,
     /// Page, from 1.
@@ -115,8 +117,19 @@ pub struct ImagesQuery {
     charts: Option<bool>,
 }
 
-/// Images of one of the project's image repositories, the last pushed first, a page at a time, each with all its tags: what it runs on, who pushed it last and from which job; `x-total` counts those a tag of which matches.
-#[utoipa::path(get, path = "/api/v1/projects/{id}/registry/repositories/{repository_id}/images", params(ImagesQuery), responses((status = 200, body = [TaggedImage], headers(("x-total" = usize, description = "Images a tag of which matches the search")))), tag = "registry")]
+#[derive(Serialize, ToSchema)]
+pub struct ImagesPage {
+    /// What they are listed by.
+    pub by: ListedBy,
+    pub images: Vec<TaggedImage>,
+    /// Tags that match the search, on any of its images: those that are names.
+    pub names_count: i64,
+    /// Those that say a commit's sha.
+    pub shas_count: i64,
+}
+
+/// Images of one of the project's image repositories, by their names or by their commits' shas, the last pushed first, a page at a time, each with all its tags: what it runs on, which commit it is of, who pushed it last and from which job; `x-total` counts those listed.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/registry/repositories/{repository_id}/images", params(ImagesQuery), responses((status = 200, body = ImagesPage, headers(("x-total" = usize, description = "Images a tag of which matches the search")))), tag = "registry")]
 pub async fn images(
     State(state): State<AppState>,
     Viewer(v): Viewer,
@@ -128,14 +141,23 @@ pub async fn images(
     let (limit, offset) = super::page_window(q.page, q.per_page);
     let search = q.search.trim();
     services::images::look_at_all(&state, p.id).await?;
-    let (mut images, total) = tokio::try_join!(
-        rdb::tagged_images(&state.db, repo.id, search, q.charts, limit, offset),
-        rdb::count_images(&state.db, repo.id, search, q.charts)
+    let by = match q.by {
+        Some(by) => by,
+        None if q.charts == Some(true) => ListedBy::Name,
+        None => rdb::listed_by(&state.db, repo.id).await?,
+    };
+    let (mut images, found) = tokio::try_join!(
+        rdb::tagged_images(&state.db, repo.id, search, q.charts, by, limit, offset),
+        rdb::count_images(&state.db, repo.id, search, q.charts, by)
     )?;
     let listed = images.iter_mut().map(|i| (i.digest.as_str(), &mut i.platforms, &mut i.kind));
     services::images::fill_platforms(&state, repo.id, listed).await?;
-    let mut r = Json(images).into_response();
-    r.headers_mut().insert("x-total", HeaderValue::from(total));
+    // a signature says the digest it signs
+    let of_commits = images.iter_mut().filter(|i| i.kind == ManifestKind::Image);
+    let of_commits = of_commits.map(|i| (i.said.as_deref(), &mut i.sha, &mut i.commit_title));
+    services::images::fill_commits(&state, p.id, of_commits).await;
+    let mut r = Json(ImagesPage { by, images, names_count: found.names, shas_count: found.shas }).into_response();
+    r.headers_mut().insert("x-total", HeaderValue::from(found.images));
     Ok(r)
 }
 
@@ -171,6 +193,9 @@ pub async fn tags(
         tokio::try_join!(rdb::image_tags(&state.db, repo.id, search, None, limit, offset), rdb::count_tags(&state.db, repo.id, search))?;
     let listed = tags.iter_mut().map(|t| (t.digest.as_str(), &mut t.platforms, &mut t.kind));
     services::images::fill_platforms(&state, repo.id, listed).await?;
+    let of_commits =
+        tags.iter_mut().filter(|t| t.kind == ManifestKind::Image).map(|t| (t.said.as_deref(), &mut t.sha, &mut t.commit_title));
+    services::images::fill_commits(&state, p.id, of_commits).await;
     let mut r = Json(tags).into_response();
     r.headers_mut().insert("x-total", HeaderValue::from(total));
     Ok(r)
@@ -188,6 +213,10 @@ pub async fn tag(
     let mut tag = rdb::image_tag(&state.db, repo.id, &name).await?.ok_or(ApiError::NotFound)?;
     let listed = std::iter::once((tag.digest.as_str(), &mut tag.platforms, &mut tag.kind));
     services::images::fill_platforms(&state, repo.id, listed).await?;
+    if tag.kind == ManifestKind::Image {
+        let of_commit = std::iter::once((tag.said.as_deref(), &mut tag.sha, &mut tag.commit_title));
+        services::images::fill_commits(&state, p.id, of_commit).await;
+    }
     let location = format!("{}:{name}", crate::registry::location(&state, &p.full_path, &repo.name));
     // deleted between the two reads: not found either
     let found = services::images::describe(&state, repo.id, tag, location).await?.ok_or(ApiError::NotFound)?;
@@ -296,7 +325,7 @@ pub struct CleanupPreview {
     pub removed: usize,
     /// Of how many.
     pub tags_count: usize,
-    /// The first hundred that would go: those of an image together, the last pushed first, then its signatures.
+    /// The first hundred that would go: those of an image together, its names first, the last pushed first, then its signatures.
     pub tags: Vec<CleanupPreviewTag>,
 }
 
@@ -306,6 +335,8 @@ pub struct CleanupPreviewTag {
     /// Its image, below the project's path: `""` for the project's own.
     pub repository: String,
     pub name: String,
+    /// Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name.
+    pub is_sha: bool,
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -327,6 +358,7 @@ pub async fn preview_cleanup(
             repository_id: m.repository_id,
             repository: m.repository.clone(),
             name: t.name.clone(),
+            is_sha: t.is_sha,
             updated_at: t.updated_at,
         })
     });

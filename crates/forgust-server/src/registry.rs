@@ -916,6 +916,7 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
     };
     let subject = doc["subject"]["digest"].as_str().map(str::to_string);
     let platforms = images::platforms(state, repo.id, &doc, &listed).await;
+    let named = if is_tag { images::commit_named(state, t.project.id, reference).await? } else { None };
     let mut tx = state.db.begin().await?;
     // checked above, held now: a garbage collection between the check and this
     // commit would otherwise leave the manifest naming deleted layers
@@ -943,7 +944,7 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
     .await?;
     if is_tag {
         let by = rdb::Pusher { user_id: t.by.user, job_token_id: t.by.id.filter(|_| t.by.kind == "job") };
-        rdb::set_tag(&mut *tx, repo.id, reference, id, by).await?;
+        rdb::set_tag(&mut *tx, repo.id, reference, id, by, named.as_deref()).await?;
     }
     tx.commit().await?;
     if is_tag {
@@ -1418,7 +1419,7 @@ mod tests {
             kind,
             subject: None,
             manifest_digests: vec![],
-            tags: tags.iter().map(|(name, days)| Tag { name: name.to_string(), updated_at: at(*days) }).collect(),
+            tags: tags.iter().map(|(name, days)| Tag { name: name.to_string(), is_sha: false, updated_at: at(*days) }).collect(),
         }
     }
     fn digest_of(n: u64) -> String {

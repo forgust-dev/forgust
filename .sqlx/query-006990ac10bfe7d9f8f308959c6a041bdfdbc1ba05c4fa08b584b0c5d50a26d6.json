@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS repository_id, r.name AS repository, m.digest, coalesce(m.kind, 'image') AS \"kind!: ManifestKind\",\n                  m.total_size, m.platforms, (array_agg(t.name ORDER BY t.updated_at DESC, t.name))[1:100] AS \"tags!\"\n             FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id JOIN registry_repositories r ON r.id = t.repository_id\n            WHERE t.build_id = $2 AND r.project_id = $1 AND coalesce(m.kind, 'image') IN ('image', 'chart')\n            GROUP BY r.id, m.id ORDER BY r.name, max(t.updated_at) DESC LIMIT 50",
+  "query": "SELECT r.id AS repository_id, r.name AS repository, m.digest, coalesce(m.kind, 'image') AS \"kind!: ManifestKind\",\n                  m.total_size, m.platforms,\n                  coalesce((array_agg(t.name ORDER BY t.updated_at DESC, t.name) FILTER (WHERE t.sha IS NULL))[1:100], '{}') AS \"names!\",\n                  coalesce((array_agg(t.name ORDER BY length(t.name), t.updated_at DESC, t.name) FILTER (WHERE t.sha IS NOT NULL))[1:100], '{}') AS \"shas!\"\n             FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id JOIN registry_repositories r ON r.id = t.repository_id\n            WHERE t.build_id = $2 AND r.project_id = $1 AND coalesce(m.kind, 'image') IN ('image', 'chart')\n            GROUP BY r.id, m.id ORDER BY r.name, max(t.updated_at) DESC LIMIT 50",
   "describe": {
     "columns": [
       {
@@ -66,7 +66,13 @@
       },
       {
         "ordinal": 6,
-        "name": "tags!",
+        "name": "names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "shas!",
         "type_info": "TextArray",
         "origin": "Expression"
       }
@@ -84,8 +90,9 @@
       null,
       false,
       true,
+      null,
       null
     ]
   },
-  "hash": "09acbbbad91276d66e5fab06a13ee6f5dd619676c86998b8439760ce1c391737"
+  "hash": "006990ac10bfe7d9f8f308959c6a041bdfdbc1ba05c4fa08b584b0c5d50a26d6"
 }

@@ -366,7 +366,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="References" description="A branch, a tag, a commit, a milestone: a grey chip in mono, clickable, the same on every page (.ref-chip, .sha, .milestone-chip). An image's tags, in its row: five, latest among them, then how many more, which shows the others in place (TagChips).">
+      <Section title="References" description="A branch, a tag, a commit, a milestone: a grey chip in mono, clickable, the same on every page (.ref-chip, .sha, .milestone-chip). An image's names, in its row: five, latest among them, then how many more, which shows the others in place (TagChips); its commit's shas apart from them, by a commit's icon.">
         <div className="ui-kit-row">
           <a className="ref-chip" href="#references">
             <GitBranch size={12} /> main
@@ -384,6 +384,7 @@ export function UiKit() {
             <Milestone size={12} /> v1.1
           </a>
           <TagChips to={() => "/-/ui"} tags={["1.4.2", "1.4", "1", "stable", "main", "nightly", "latest"]} />
+          <TagChips to={() => "/-/ui"} tags={["e37a083f", "main-e37a083f"]} sha />
         </div>
       </Section>
 
