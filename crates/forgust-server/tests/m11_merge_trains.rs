@@ -668,3 +668,105 @@ async fn a_car_whose_head_skips_ci_leaves_the_train(pool: sqlx::PgPool) {
     let notes = owner.ok_get(&format!("{mrp}/notes")).await;
     assert!(notes.as_array().unwrap().iter().any(|n| n["body"].as_str().unwrap_or("").contains("says to skip ci")), "{notes}");
 }
+
+/// A workflow that starts after another one counts too, on the merge request
+/// and on the train; until its pipeline is there (here the server fails to
+/// make it, twice), nothing merges on the first one's success alone.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_workflow_that_follows_must_pass(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let mut runner = project_runner_of(&srv, &owner, project, &[], true).await;
+    let work = srv.work_dir("wf");
+    push_ci(&srv, &work, REPO, &format!("name: CI\n{CI}"), "sha1").await;
+    let url = srv.http_url("olivia", REPO);
+    let after = "name: After\non: { workflow: { workflows: [CI], conclusions: [success] } }\njobs:\n  after: { image: alpine, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/after.yml", after, "add after").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true,
+                    "auto_cancel_redundant": false, "merge_trains_enabled": true }),
+        )
+        .await;
+    sqlx::raw_sql(
+        "CREATE SEQUENCE tries;
+         CREATE FUNCTION fail_twice() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN IF nextval('tries') < 3 THEN RAISE 'the database is away'; END IF; RETURN NEW; END $$;
+         CREATE TRIGGER fail_twice BEFORE INSERT ON ci_pipelines FOR EACH ROW WHEN (NEW.source = 'workflow') EXECUTE FUNCTION fail_twice()",
+    )
+    .execute(&srv.state.db)
+    .await
+    .unwrap();
+    must(git(&work, &["checkout", "-q", "-b", "a", "main"]).await);
+    commit_file(&work, "a.txt", "a\n", "add a").await;
+    must(git(&work, &["push", "-q", &url, "a"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "a", "title": "Add a" })).await;
+    let mrp = format!("/api/v1/projects/{project}/merge_requests/1");
+    let status = || async { owner.ok_get(&format!("{mrp}/merge_status")).await["pipeline_status"].clone() };
+
+    runner.next().await.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(status().await, "running", "what follows isn't there yet");
+    let after = runner.next_within(std::time::Duration::from_secs(60)).await.expect("the following workflow's job");
+    assert_eq!(after.job.name, "after");
+    assert_eq!((after.value("CI_MERGE_REQUEST_IID"), after.value("CI_COMMIT_BRANCH")), (Some("1"), None));
+    after.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(status().await, "success");
+
+    owner.ok_post(&format!("{mrp}/merge_train"), json!({})).await;
+    let test = runner.next().await;
+    assert_eq!(test.value("CI_MERGE_REQUEST_EVENT_TYPE"), Some("merge_train"));
+    test.complete(&srv, &[], Outcome::Success).await;
+    assert_eq!(owner.ok_get(&mrp).await["state"], "opened", "the following workflow still runs");
+    let after = runner.next().await;
+    assert_eq!((after.job.name.as_str(), after.value("CI_MERGE_REQUEST_EVENT_TYPE")), ("after", Some("merge_train")));
+    after.complete(&srv, &[], Outcome::Success).await;
+    eventually("the car to merge", std::time::Duration::from_secs(10), || async {
+        (owner.ok_get(&mrp).await["state"] == "merged").then_some(())
+    })
+    .await;
+}
+
+/// A train's pipeline that fails takes its car off, and still starts what follows a failure.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_failure_on_the_train_is_followed(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let mut runner = project_runner_of(&srv, &owner, project, &[], true).await;
+    let work = srv.work_dir("wf");
+    push_ci(&srv, &work, REPO, &format!("name: CI\n{CI}"), "sha1").await;
+    let url = srv.http_url("olivia", REPO);
+    let alert = "name: Alert\non: { workflow: { workflows: [CI], conclusions: [failure] } }\njobs:\n  alert: { image: alpine, steps: [{ run: x }] }\n";
+    commit_file(&work, ".forgust/workflows/alert.yml", alert, "add alert").await;
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true,
+                    "auto_cancel_redundant": false, "merge_trains_enabled": true }),
+        )
+        .await;
+    must(git(&work, &["checkout", "-q", "-b", "a", "main"]).await);
+    commit_file(&work, "a.txt", "a\n", "add a").await;
+    must(git(&work, &["push", "-q", &url, "a"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "a", "title": "Add a" })).await;
+    runner.next().await.complete(&srv, &[], Outcome::Success).await;
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests/1/merge_train"), json!({})).await;
+    let test = runner.next().await;
+    assert_eq!(test.value("CI_MERGE_REQUEST_EVENT_TYPE"), Some("merge_train"));
+    test.complete(&srv, &[], Outcome::Failed).await;
+    let alert = runner.next().await;
+    assert_eq!(alert.job.name, "alert");
+    let cars: i64 = sqlx::query_scalar("SELECT count(*) FROM merge_train_cars").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(cars, 0, "it left the train first");
+    let id = alert.job.pipeline_id;
+    alert.complete(&srv, &[], Outcome::Success).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(forgust_db::ci::pipeline(&srv.state.db, id).await.unwrap().unwrap().status, "success", "not canceled as the car left");
+}

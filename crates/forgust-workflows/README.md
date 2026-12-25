@@ -36,7 +36,8 @@ Each `.yml` or `.yaml` file directly in `.forgust/workflows/` is one
 workflow; anything else there (subfolders, a README) is ignored. Every
 workflow the event triggers becomes a pipeline of its own, named after the
 workflow. A file that doesn't read, or a workflow that doesn't plan, still
-makes a failed pipeline with the error at its line and column. Keys that
+makes a failed pipeline with the error at its line and column, under its
+`name:` as long as the file is YAML. Keys that
 come in a later version, and GitLab or GitHub keys with a Forgust
 equivalent, are errors that say what to write instead; nothing is ignored
 silently.
@@ -106,6 +107,7 @@ and jobs without `needs:` start at once.
 | `merge_request` | a merge request opened, updated or reopened | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
 | `manual` | Run pipeline, in the web, whose form asks for the inputs of the workflow it runs, and the schedules made in Pipelines > Schedules, whose form asks the same (a schedule runs one workflow, or all that run by hand) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
 | `api` | reserved for pipelines created through the API: nothing creates them yet | none |
+| `workflow` | the end of another workflow's pipeline, for the same commit | `workflows` (their names; required), `conclusions` (`success`, `failure`, `cancelled`; all without it) |
 | `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
 `on: push` alone, or `on: [push, merge_request]`, takes every branch and no
@@ -117,8 +119,38 @@ request workflows, a car whose latest commit says so leaves the train, since
 no pipeline would test it.
 The default branch's `schedule:` lines are schedules of the project
 (Pipelines > Schedules lists them): each runs its own workflow, as the person
-who pushed the line, and changes with the file only. `workflow` is read and
-checked, then refused: it comes in a later version.
+who pushed the line, and changes with the file only.
+
+```yaml
+name: Deploy
+on:
+  workflow: { workflows: [CI], conclusions: [success] }
+if: github.ref_name == 'main'
+```
+
+`on: workflow` starts a pipeline once the pipeline of a workflow it names has
+ended: on its commit, its branch or tag and its merge request, as the same
+person, with the same rights. The file is read at that commit too (GitHub's
+`workflow_run` reads the default branch's).
+
+- It starts once per pipeline and conclusion: a job played or retried later
+  starts it again only if the pipeline then ends another way.
+- A skipped pipeline, and Forgust's own, start nothing. One that waits for a
+  manual job hasn't ended.
+- Workflows can follow each other, three in a row at most after the first; one
+  can't name itself.
+- It starts only if that person may still run pipelines on the branch or tag.
+- With a `concurrency` group (its own or a job's), it doesn't start for a commit
+  when it already did for a newer one of the same branch: a slow test of an
+  older commit doesn't undo the newer one's deployment.
+- On a merge train, a failure is followed once the merge request has left the
+  train, and a canceled pipeline by nothing: a train that changes cancels its
+  own.
+- If the server can't start them, after trying for a while, the first pipeline
+  fails and says so.
+- It counts for "the pipeline must succeed" and merge trains, as the commit's
+  other workflows: a merge request isn't ready between the end of the first and
+  the start of those that follow.
 
 ### Jobs
 

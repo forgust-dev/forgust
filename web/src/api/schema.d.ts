@@ -11003,7 +11003,7 @@ export interface components {
             /** Format: int64 */
             schedule_id?: number | null;
             sha: string;
-            /** @description `push`, `web`, `api`, `schedule`, `merge_request_event`. */
+            /** @description `push`, `web`, `api`, `schedule`, `merge_request_event`, `workflow`. */
             source: string;
             /** Format: date-time */
             started_at?: string | null;
@@ -11059,6 +11059,14 @@ export interface components {
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
             merge_request?: components["schemas"]["MrRef"] | null;
+            upstream?: components["schemas"]["PipelineRef"] | null;
+        };
+        /** @description A pipeline as another one names it. */
+        PipelineRef: {
+            /** Format: int64 */
+            iid: number;
+            status: string;
+            workflow: string;
         };
         PipelineSummary: components["schemas"]["Pipeline"] & {
             /** @description Each column's status, in order, for the mini graph. */

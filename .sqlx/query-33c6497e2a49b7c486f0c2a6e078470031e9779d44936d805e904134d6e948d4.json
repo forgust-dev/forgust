@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (coalesce(workflow_file, '')) id, status FROM ci_pipelines\n            WHERE merge_request_id = $1 AND sha = $2 AND source = 'merge_request_event'\n            ORDER BY coalesce(workflow_file, ''), id DESC",
+  "query": "SELECT DISTINCT ON (coalesce(workflow_file, '')) id, status FROM ci_pipelines\n            WHERE merge_request_id = $1 AND sha = $2 AND source IN ('merge_request_event', 'workflow')\n            ORDER BY coalesce(workflow_file, ''), id DESC",
   "describe": {
     "columns": [
       {
@@ -37,5 +37,5 @@
       false
     ]
   },
-  "hash": "5a40b116939886a1866cdfa15b43312eb8c172766dd910c78ebac5b1ea1d0a52"
+  "hash": "33c6497e2a49b7c486f0c2a6e078470031e9779d44936d805e904134d6e948d4"
 }

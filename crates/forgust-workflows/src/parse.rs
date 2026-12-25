@@ -24,6 +24,20 @@ const MAX_STEPS: usize = 256;
 const MAX_CACHES: usize = 4;
 const MAX_SECRETS: usize = 50;
 
+/// `.forgust/workflows/ci.yml` → `ci`.
+fn stem(file: &str) -> &str {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.strip_suffix(".yml").or_else(|| name.strip_suffix(".yaml")).unwrap_or(name)
+}
+
+pub fn name_of(source: &str, file: &str) -> String {
+    let name = match yaml::parse(source) {
+        Ok(Node { value: Value::Map(m), .. }) => get(&m, "name").and_then(scalar),
+        _ => None,
+    };
+    name.unwrap_or_else(|| stem(file).to_owned())
+}
+
 /// `builtin`: a workflow Forgust writes itself (built-in Renovate, scanners,
 /// AI review, SBOMs): no `on:` (the server starts it), and the
 /// reports only those upload.
@@ -422,9 +436,7 @@ impl Reader {
                 ("default", "use `defaults:`"),
             ],
         );
-        let stem = file.rsplit('/').next().unwrap_or(file);
-        let stem = stem.strip_suffix(".yml").or_else(|| stem.strip_suffix(".yaml")).unwrap_or(stem);
-        let name = get(m, "name").and_then(|n| self.string(n, "name")).unwrap_or_else(|| stem.to_owned());
+        let name = get(m, "name").and_then(|n| self.string(n, "name")).unwrap_or_else(|| stem(file).to_owned());
 
         let on = match get(m, "on") {
             Some(n) => self.triggers(n),
@@ -434,6 +446,11 @@ impl Reader {
                 Triggers::default()
             }
         };
+        if let Some(n) = get(m, "on")
+            && on.workflow.as_ref().is_some_and(|f| f.workflows.contains(&name))
+        {
+            self.err(n.pos, "on.workflow", format!("`{name}` is this workflow: it can't start when it ends itself"));
+        }
         let condition = get(m, "if").and_then(|n| self.condition(n, "if", IfOf::Workflow));
         let env = get(m, "env").map(|n| self.env(n, "env")).unwrap_or_default();
         let defaults = get(m, "defaults").map(|n| self.defaults(n)).unwrap_or_default();
@@ -578,14 +595,7 @@ impl Reader {
                     }
                 }
                 "manual" => t.manual = self.manual(v, &path),
-                "workflow" => {
-                    t.workflow = self.workflow_filter(v, &path);
-                    self.errs.push(Error::unsupported(
-                        pos,
-                        &path,
-                        "`workflow` (starting when another workflow ends comes in a later milestone)",
-                    ));
-                }
+                "workflow" => t.workflow = self.workflow_filter(v, &path),
                 "api" => {
                     if !matches!(v.value, Value::Null) {
                         self.err(v.pos, &path, "`api` takes no options");

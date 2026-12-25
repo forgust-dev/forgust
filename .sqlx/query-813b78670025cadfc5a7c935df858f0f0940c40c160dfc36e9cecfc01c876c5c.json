@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE up AS (\n             SELECT upstream_pipeline_id AS id FROM ci_pipelines WHERE id = $1\n             UNION ALL\n             SELECT p.upstream_pipeline_id FROM up JOIN ci_pipelines p ON p.id = up.id\n           ) SELECT count(id) AS \"n!\" FROM up",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "813b78670025cadfc5a7c935df858f0f0940c40c160dfc36e9cecfc01c876c5c"
+}

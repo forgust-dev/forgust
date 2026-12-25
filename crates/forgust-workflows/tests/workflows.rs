@@ -1,7 +1,7 @@
 //! Whole workflow files: what's read, what's refused (and where), what's planned.
 
 use forgust_runner_protocol::job::{Piece, Shell, StepKind, StepVar, Text, When};
-use forgust_workflows::model::{AllowFailure, JobWhen, MergeRequestAction, WorkflowFilter};
+use forgust_workflows::model::{AllowFailure, JobWhen, MergeRequestAction};
 use forgust_workflows::{Context, ErrorKind, Errors, Event, GitRef, PlannedJob, Workflow, parse, plan};
 use indexmap::IndexMap;
 
@@ -440,7 +440,7 @@ fn expressions_are_checked_where_they_are_decided() {
 
 #[test]
 fn tags_and_other_triggers() {
-    let mut wf = ok("on:\n  push: { tags: ['v*'] }\n  api:\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
+    let wf = ok("on:\n  push: { tags: ['v*'] }\n  api:\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
     assert!(wf.triggered_by(&Event::Push { git_ref: GitRef::Tag("v1.0".into()), changed: None }));
     assert!(!wf.triggered_by(&Event::Push { git_ref: GitRef::Tag("nightly".into()), changed: None }));
     assert!(!wf.triggered_by(&Event::Push { git_ref: GitRef::Branch("main".into()), changed: None }), "tag filters only: no branches");
@@ -453,12 +453,17 @@ fn tags_and_other_triggers() {
     let wf_both = ok("on: [push, tag]\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
     assert!(wf_both.triggered_by(&Event::Push { git_ref: GitRef::Tag("v1.0".into()), changed: None }));
 
-    // nothing creates workflow events yet: refused, after being checked
-    let e = errs(
-        "on:\n  push:\n  workflow: { workflows: [CI], conclusions: [success] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
-    );
-    assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
-    assert!(e.to_string().contains(":3:3: on.workflow: not supported yet: `workflow`"), "{e}");
+    let after = |name: &str, filter: &str| {
+        format!("name: {name}\non:\n  workflow: {filter}\ndefaults: {{ image: alpine }}\njobs:\n  t: {{ steps: [{{ run: x }}] }}\n")
+    };
+    let mut wf = ok(&after("Deploy", "{ workflows: [CI], conclusions: [success] }"));
+    assert!(wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "success".into() }));
+    assert!(!wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "failure".into() }));
+    assert!(!wf.triggered_by(&Event::Workflow { name: "Docs".into(), conclusion: "success".into() }));
+    let e = errs(&after("CI", "{ workflows: [Docs, CI] }")).to_string();
+    assert!(e.contains("on.workflow: `CI` is this workflow"), "{e}");
+    let e = errs(&after("Deploy", "{ workflows: [CI], conclusions: [passed] }")).to_string();
+    assert!(e.contains("unknown conclusion `passed`"), "{e}");
     let e = errs("on: { schedule: [{ cron: '0 3 * *' }] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
     assert!(e.to_string().contains("a cron line has 5 fields"), "{e}");
     let e = errs(
@@ -475,12 +480,8 @@ fn tags_and_other_triggers() {
             forgust_workflows::model::Cron { cron: "30 1 * * 1".into(), timezone: "UTC".into() },
         ]
     );
-    // what a workflow event will do, once it runs
     wf.on.schedule = vec![forgust_workflows::model::Cron { cron: "0 3 * * *".into(), timezone: "UTC".into() }];
-    wf.on.workflow = Some(WorkflowFilter { workflows: vec!["CI".into()], conclusions: vec!["success".into()] });
     assert!(wf.triggered_by(&Event::Schedule { cron: "0 3 * * *".into() }));
-    assert!(wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "success".into() }));
-    assert!(!wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "failure".into() }));
 
     let wf =
         ok("on: [push, tag]\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: 'echo ${{ event }} ${{ github.ref_type }}' }] }\n");

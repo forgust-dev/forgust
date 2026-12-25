@@ -76,10 +76,28 @@ pub struct File {
 
 impl File {
     /// Its path and its workflow, or why it does not read; `builtin`: one Forgust writes itself.
-    fn read(self, builtin: bool) -> (String, Result<Workflow, String>) {
+    fn read(self, builtin: bool) -> (String, Result<Workflow, Unread>) {
         let parse = if builtin { forgust_workflows::parse_builtin } else { forgust_workflows::parse };
-        let wf = self.source.and_then(|src| parse(&src, &self.path).map_err(|e| e.to_string()));
+        let wf = match self.source {
+            Ok(src) => {
+                parse(&src, &self.path).map_err(|e| Unread { name: forgust_workflows::name_of(&src, &self.path), error: e.to_string() })
+            }
+            Err(error) => Err(Unread::new(&self.path, error)),
+        };
         (self.path, wf)
+    }
+}
+
+/// A workflow file that doesn't read: its pipeline fails.
+struct Unread {
+    /// What the file calls it, as far as that can be read.
+    name: String,
+    error: String,
+}
+
+impl Unread {
+    fn new(path: &str, error: String) -> Self {
+        Self { name: forgust_workflows::name_of("", path), error }
     }
 }
 
@@ -125,7 +143,7 @@ pub async fn defined(state: &AppState, project_id: i64, sha: &str) -> anyhow::Re
 /// The commit's workflow files that Run pipeline runs (`on: manual`), and
 /// those that do not read, which it fails on: their paths and what they hold.
 pub async fn manual(state: &AppState, project_id: i64, sha: &str) -> anyhow::Result<Vec<(String, Result<Workflow, String>)>> {
-    let read = files(state, project_id, sha).await?.into_iter().map(|f| f.read(false));
+    let read = files(state, project_id, sha).await?.into_iter().map(|f| f.read(false)).map(|(path, wf)| (path, wf.map_err(|u| u.error)));
     Ok(read.filter(|(_, wf)| wf.as_ref().map_or(true, |wf| wf.on.manual.is_some())).collect())
 }
 
@@ -178,6 +196,10 @@ async fn event(
         Some("schedule") => match cron {
             Some(cron) => Event::Schedule { cron },
             None => Event::Manual,
+        },
+        Some("workflow") => match &t.upstream {
+            Some(u) => Event::Workflow { name: u.pipeline.workflow.clone(), conclusion: u.conclusion.to_owned() },
+            None => return Ok(Err("the pipeline it follows is gone".into())),
         },
         _ => return Ok(Err(format!("`{}` pipelines don't run workflows", t.source))),
     }))
@@ -247,6 +269,7 @@ fn event_name(source: &str, tag: bool) -> Option<&'static str> {
         "web" => "manual",
         "api" => "api",
         "schedule" => "schedule",
+        "workflow" => "workflow",
         _ => return None,
     })
 }
@@ -280,26 +303,40 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
     }
     // a file's schedule starts its own workflow, not another with the same line
     let schedule = schedule_of(state, t).await?;
-    let mut files = files;
-    if let Some((file, _)) = &schedule {
-        files.retain(|f| &f.path == file);
-    }
-    if let Some(file) = t.workflow {
-        files.retain(|f| f.path == file);
-    }
-    let mut event = match event(state, t, s.mr.as_ref(), schedule.map(|(_, cron)| cron)).await? {
+    let mut event = match event(state, t, s.mr.as_ref(), schedule.as_ref().map(|(_, cron)| cron.clone())).await? {
         Ok(e) => e,
         Err(why) => return Ok(Created::Skipped(why)),
     };
 
     // read every file; the broken ones become failed pipelines
-    let mut read: Vec<(String, Result<Workflow, String>)> = files.into_iter().map(|f| f.read(builtin)).collect();
+    let mut read: Vec<(String, Result<Workflow, Unread>)> = files.into_iter().map(|f| f.read(builtin)).collect();
+    // the workflows others start after
+    let mut followed: HashSet<String> = HashSet::new();
+    if !builtin && t.upstream.as_ref().map_or(0, |u| u.depth) < MAX_FOLLOW_UPS {
+        let filters = read.iter().filter_map(|(_, wf)| wf.as_ref().ok()?.on.workflow.as_ref());
+        followed.extend(filters.flat_map(|f| f.workflows.iter().cloned()));
+    }
+    if let Some((file, _)) = &schedule {
+        read.retain(|(path, _)| path == file);
+    }
+    if let Some(file) = t.workflow {
+        read.retain(|(path, _)| path == file);
+    }
+    if let Some(u) = &t.upstream {
+        // a broken file was said by the pipelines of the commit's first event
+        // (one that was made and never started, the server failing then, is taken up below)
+        read.retain(|(path, wf)| wf.is_ok() && !u.started.iter().any(|f| f.workflow_file == *path && f.status != "created"));
+        if !read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|wf| wf.triggered_by(&event))) {
+            return Ok(Created::Skipped("no workflow starts after it".into()));
+        }
+    }
     // the one a schedule runs, gone since: said at each tick, as a file that doesn't read
     if t.source == "schedule"
         && let Some(file) = t.workflow
         && !read.iter().any(|(_, wf)| wf.as_ref().map_or(true, |wf| wf.triggered_by(&event)))
     {
-        read = vec![(file.to_owned(), Err(format!("{file}: the schedule's workflow is gone, or no longer runs by hand")))];
+        let gone = format!("{file}: the schedule's workflow is gone, or no longer runs by hand");
+        read = vec![(file.to_owned(), Err(Unread::new(file, gone)))];
     }
     if read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|w| uses_paths(w, &event))) {
         let changed = crate::ci::pipeline::changed_paths(state, t, s.mr.as_ref()).await?;
@@ -353,11 +390,9 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
 
     let mut ids = Vec::new();
     for (path, wf) in read {
-        let stem = path.rsplit('/').next().unwrap_or(&path);
-        let stem = stem.strip_suffix(".yml").or_else(|| stem.strip_suffix(".yaml")).unwrap_or(stem).to_owned();
         let mut concurrency = None;
         let (name, planned) = match wf {
-            Err(e) => (stem, Err(e)),
+            Err(u) => (u.name, Err(u.error)),
             Ok(wf) => {
                 if !builtin && !wf.triggered_by(&event) {
                     continue;
@@ -397,9 +432,23 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                 (wf.name.clone(), planned)
             }
         };
+        let made = t.upstream.as_ref().and_then(|u| u.started.iter().find(|f| f.workflow_file == path));
+        if let Some(u) = &t.upstream
+            && made.is_none()
+            && (concurrency.is_some() || planned.as_ref().is_ok_and(|jobs| jobs.iter().any(|j| j.resource_group.is_some())))
+            && forgust_db::ci::followed_by_newer(&state.db, u.pipeline, &path).await?
+        {
+            // the group takes its newest pipeline for the newest commit's: a late one
+            // would cancel, or undo, what a newer commit deployed
+            tracing::info!(upstream = u.pipeline.id, workflow = path, "not started: it ran for a newer commit");
+            continue;
+        }
         // Forgust's own workflow is no file of the repository
         let file = if builtin { "" } else { path.as_str() };
-        let id = insert(state, t, &s, &name, file, planned).await?;
+        let id = match made {
+            Some(f) => f.id,
+            None => insert(state, t, &s, (&name, file), followed.contains(&name), planned).await?,
+        };
         // at once: a later insert that fails must not leave this one unstarted
         after_insert(state, &s.settings, t, id, concurrency).await?;
         ids.push(id);
@@ -585,8 +634,8 @@ async fn insert(
     state: &AppState,
     t: &Trigger<'_>,
     s: &Setup,
-    name: &str,
-    file: &str,
+    workflow: (&str, &str),
+    followed: bool,
     planned: Result<Vec<PlannedJob>, String>,
 ) -> anyhow::Result<i64> {
     let variables_enc = if t.variables.is_empty() { None } else { Some(state.secrets.encrypt_json(&t.variables)?) };
@@ -609,7 +658,10 @@ async fn insert(
             yaml_errors: planned.as_ref().err().map(String::as_str),
             variables_enc: variables_enc.as_deref(),
             commit_title: s.commit.as_ref().map(|c| c.subject.as_str()),
-            workflow: (name, file),
+            workflow,
+            upstream: t.upstream.as_ref().map(|u| (u.pipeline.id, u.conclusion)),
+            followed,
+            merge_train: t.merge_train,
         },
     )
     .await?;
@@ -646,12 +698,133 @@ async fn insert(
             }
         }
     }
+    if planned.is_err()
+        && let Some(pipeline) = forgust_db::ci::pipeline(&mut *tx, pipeline_id).await?
+    {
+        // it ended as it was made
+        ended(state, &mut tx, &pipeline, "failed").await?;
+    }
     tx.commit().await.context("pipeline not stored")?;
     if let Ok(jobs) = &planned {
         let pins = jobs.iter().flat_map(|j| &j.steps).filter_map(|s| s.kind.pin()).map(|(r, digest, _)| (r, digest));
         crate::ci::actions::record_uses(state, t.project_id, false, pins).await;
     }
     Ok(pipeline_id)
+}
+
+/// Most pipelines in a row that `on: workflow` starts after the first one:
+/// workflows that name each other would go on for ever.
+const MAX_FOLLOW_UPS: i64 = 3;
+
+/// How a pipeline ended, as `on: workflow` names it; None while it runs, and
+/// for one whose jobs were all skipped.
+fn conclusion(status: &str) -> Option<&'static str> {
+    match status {
+        "success" => Some("success"),
+        "failed" => Some("failure"),
+        "canceled" => Some("cancelled"),
+        _ => None,
+    }
+}
+
+/// `pipeline` got the status `status` (`tx` records it): when that ends it, a
+/// job starts the workflows that wait for it ([`follow_up`]).
+pub async fn ended(state: &AppState, tx: &mut sqlx::PgConnection, pipeline: &forgust_db::ci::Pipeline, status: &str) -> anyhow::Result<()> {
+    if conclusion(status).is_some() && forgust_db::ci::follow_ups_due(&mut *tx, pipeline.id).await? {
+        let job = crate::jobs::WorkflowEnded { pipeline_id: pipeline.id, status: status.to_owned() };
+        state.jobs.enqueue(tx, job.request()).await?;
+    }
+    Ok(())
+}
+
+/// Start the `on: workflow` workflows of a pipeline that ended with `status`:
+/// for its commit, ref and merge request, as its user. Then what waited for
+/// them (auto-merge, a merge train) looks again. At the `last` try, a pipeline
+/// that passed fails when they can't be started.
+pub async fn follow_up(state: &AppState, pipeline_id: i64, status: &str, last: bool) -> anyhow::Result<()> {
+    let Some(pl) = forgust_db::ci::pipeline(&state.db, pipeline_id).await? else { return Ok(()) };
+    let started = start_followers(state, &pl, status).await;
+    let failed = started.is_err();
+    let mut tx = state.db.begin().await?;
+    let status = match started {
+        Ok(()) => {
+            forgust_db::ci::follow_ups_done(&mut *tx, pl.id).await?;
+            status
+        }
+        Err(e) if last && pl.status == "success" => {
+            tracing::error!(pipeline = pl.id, error = format!("{e:#}"), "the workflows that follow it were not started");
+            let why = "the workflows that start after this one could not be started: run the pipeline again";
+            forgust_db::ci::follow_ups_failed(&mut *tx, pl.id, why).await?;
+            forgust_db::ci::set_pipeline_status(&mut *tx, pl.id, "failed").await?;
+            "failed"
+        }
+        Err(e) => return Err(e),
+    };
+    crate::services::merge_train::after_pipeline(state, &mut tx, &pl, status).await?;
+    tx.commit().await?;
+    if failed {
+        // one that was made and can't be started would hold its `concurrency` group
+        for f in forgust_db::ci::follow_ups(&state.db, pl.id, "success").await?.iter().filter(|f| f.status == "created") {
+            crate::ci::pipeline::cancel(state, f.id).await?;
+        }
+        crate::ci::pipeline::status_changed(state, &pl, status).await;
+    } else {
+        crate::ci::on_pipeline_status(state, &pl).await;
+    }
+    Ok(())
+}
+
+async fn start_followers(state: &AppState, pl: &forgust_db::ci::Pipeline, status: &str) -> anyhow::Result<()> {
+    let Some(conclusion) = conclusion(status) else { return Ok(()) };
+    if !may_follow(state, pl).await? {
+        return Ok(());
+    }
+    let merge_train = forgust_db::ci::is_merge_train(&state.db, pl.id).await?;
+    if merge_train {
+        // the train first: one being rebuilt is read once it's done, and a car
+        // that leaves cancels its pipelines, not those that say why it left
+        crate::services::merge_train::pipeline_changed(state, pl.project_id, pl.id, status).await?;
+        let starts = match conclusion {
+            "success" => forgust_db::merge_trains::of_pipeline(&state.db, pl.id).await?.is_some(),
+            "failure" => true,
+            // a rebuilt train cancels its old pipelines: that is no news
+            _ => false,
+        };
+        if !starts {
+            return Ok(());
+        }
+    }
+    let started = forgust_db::ci::follow_ups(&state.db, pl.id, conclusion).await?;
+    let upstream = crate::ci::pipeline::Upstream {
+        pipeline: pl,
+        conclusion,
+        depth: forgust_db::ci::upstream_depth(&state.db, pl.id).await? + 1,
+        started: &started,
+    };
+    let trigger = Trigger {
+        tag: pl.tag,
+        before_sha: &pl.before_sha,
+        merge_request_id: pl.merge_request_id,
+        merge_train,
+        upstream: Some(upstream),
+        ..Trigger::new(pl.project_id, &pl.git_ref, &pl.sha, "workflow", pl.user_id)
+    };
+    crate::ci::pipeline::create(state, trigger).await?;
+    Ok(())
+}
+
+/// Whether workflows still start after `pl`, in the name of its user: not in
+/// an archived project, nor for someone who may not run them there any more
+/// (a merge request's get protected variables by their own rule).
+async fn may_follow(state: &AppState, pl: &forgust_db::ci::Pipeline) -> anyhow::Result<bool> {
+    let Some(project) = forgust_db::projects::find(&state.db, pl.project_id).await?.filter(|p| !p.archived()) else { return Ok(false) };
+    let Some(user) = pl.user_id else { return Ok(false) };
+    let Some(user) = forgust_db::users::find(&state.db, user).await?.filter(|u| u.is_active()) else { return Ok(false) };
+    if pl.merge_request_id.is_some() {
+        return Ok(true);
+    }
+    let principal = crate::auth::Principal::User { user, scopes: None };
+    crate::ci::may_run(state, &principal, &project, &pl.git_ref, pl.tag).await.map_err(|e| anyhow::anyhow!("{e:?}"))
 }
 
 async fn after_insert(

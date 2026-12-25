@@ -587,6 +587,8 @@ pub struct PipelineDetail {
     /// The merge request it ran for: its own, the open one from its branch,
     /// or the one whose merge made its commit.
     pub merge_request: Option<forgust_db::merge_requests::MrRef>,
+    /// The pipeline whose end started it (`on: workflow`).
+    pub upstream: Option<cidb::PipelineRef>,
 }
 
 #[derive(Deserialize)]
@@ -691,6 +693,7 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     .await?;
     Ok(PipelineDetail {
         merge_request,
+        upstream: cidb::upstream_of(&state.db, pipeline.id).await?,
         columns: columns(&live),
         jobs,
         duration: pipeline.duration(),

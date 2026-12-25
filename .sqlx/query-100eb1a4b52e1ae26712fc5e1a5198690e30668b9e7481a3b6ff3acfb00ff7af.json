@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE up AS (\n             SELECT q.id AS of, q.id FROM ci_pipelines q\n              WHERE q.project_id = $1 AND q.id >= $2 AND q.ref = $3 AND q.tag = $4 AND q.merge_request_id IS NOT DISTINCT FROM $5\n                AND (q.id = $2 OR (q.source = 'workflow' AND q.workflow_file = $6 AND q.sha <> $7))\n             UNION ALL\n             SELECT up.of, p.upstream_pipeline_id FROM up JOIN ci_pipelines p ON p.id = up.id WHERE p.upstream_pipeline_id IS NOT NULL\n           ), first AS (SELECT of, min(id) AS id FROM up GROUP BY of)\n           SELECT EXISTS (SELECT 1 FROM first WHERE id > (SELECT id FROM first WHERE of = $2)) AS \"newer!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "newer!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Bool",
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "100eb1a4b52e1ae26712fc5e1a5198690e30668b9e7481a3b6ff3acfb00ff7af"
+}

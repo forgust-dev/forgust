@@ -34,6 +34,12 @@ pub fn parse(source: &str, file: &str) -> Result<Workflow, Errors> {
     parse::workflow(source, file, false)
 }
 
+/// The name of a workflow, even of one [`parse`] refuses: its `name:` when the
+/// file is YAML, else the file's without its extension.
+pub fn name_of(source: &str, file: &str) -> String {
+    parse::name_of(source, file)
+}
+
 /// Read a workflow Forgust writes itself (built-in Renovate, scanners, AI
 /// review, SBOMs): it has no `on:`, since the server starts it, and
 /// may upload the reports of [`forgust_runner_protocol::job::BUILTIN_REPORTS`],

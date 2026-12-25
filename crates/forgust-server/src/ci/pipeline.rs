@@ -56,6 +56,19 @@ pub struct Trigger<'a> {
     /// A merge train's pipeline, for one of its cars (its jobs see
     /// `CI_MERGE_REQUEST_EVENT_TYPE=merge_train`).
     pub merge_train: bool,
+    /// The pipeline whose end it is, for `on: workflow`.
+    pub upstream: Option<Upstream<'a>>,
+}
+
+/// A pipeline that ended, for the workflows that start then.
+pub struct Upstream<'a> {
+    pub pipeline: &'a forgust_db::ci::Pipeline,
+    /// `success`, `failure` or `cancelled`.
+    pub conclusion: &'static str,
+    /// How many pipelines started one another before the new ones.
+    pub depth: i64,
+    /// The pipelines it started already.
+    pub started: &'a [forgust_db::ci::FollowUp],
 }
 
 /// A pipeline Forgust runs itself (built-in Renovate, security scans, AI review, SBOMs): instance
@@ -90,6 +103,7 @@ impl<'a> Trigger<'a> {
             config: None,
             reopened: false,
             merge_train: false,
+            upstream: None,
         }
     }
 }
@@ -284,6 +298,33 @@ fn unit_secs(u: &str) -> Option<i64> {
     })
 }
 
+/// `pipeline` got the status `status`, stored: tell everyone.
+pub(crate) async fn status_changed(state: &AppState, pipeline: &forgust_db::ci::Pipeline, status: &str) {
+    crate::services::renovate::on_pipeline_finished(state, pipeline, status).await;
+    crate::services::sbom::on_pipeline_finished(state, pipeline, status).await;
+    state.events.publish(Event::Pipeline { project_id: pipeline.project_id, pipeline_id: pipeline.id, status: status.to_string() });
+    crate::ci::hooks::pipeline(state, pipeline.project_id, pipeline.id).await;
+    crate::ci::on_pipeline_status(state, pipeline).await;
+    // `refs/pipelines/<id>` keeps the commit fetchable while jobs may run
+    // (a retry or a played job makes the pipeline active again)
+    if crate::ci::workflows::out_of_group(status)
+        && let Err(e) = Box::pin(crate::ci::workflows::group_moves_on(state, pipeline)).await
+    {
+        tracing::warn!(pipeline_id = pipeline.id, error = %e, "the next pipeline of the group not started");
+    }
+    if is_complete(status) {
+        crate::services::notify::pipeline_finished(state, pipeline, status).await;
+        // findings are resolved by the default branch's scans only: not a
+        // tag's or a merge request's pipeline (no job queued for nothing)
+        if !pipeline.tag && pipeline.merge_request_id.is_none() {
+            crate::services::security::after_pipeline(state, pipeline.id, pipeline.project_id).await;
+        }
+        crate::ci::unpin_commit(state, pipeline.project_id, pipeline.id).await;
+    } else {
+        crate::ci::pin_commit(state, pipeline.project_id, pipeline.id, &pipeline.sha).await;
+    }
+}
+
 /// Advance the pipeline: start jobs whose prerequisites are done, skip jobs
 /// that can no longer run, and recompute the pipeline status.
 pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
@@ -354,6 +395,7 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
     if pipeline_changed {
         // a merge train car: merges when it passed, leaves when it failed
         crate::services::merge_train::after_pipeline(state, &mut tx, &pipeline, status).await?;
+        crate::ci::workflows::ended(state, &mut tx, &pipeline, status).await?;
     }
     tx.commit().await?;
 
@@ -364,29 +406,7 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         state.events.publish(Event::JobsQueued { project_id: pipeline.project_id });
     }
     if pipeline_changed {
-        crate::services::renovate::on_pipeline_finished(state, &pipeline, status).await;
-        crate::services::sbom::on_pipeline_finished(state, &pipeline, status).await;
-        state.events.publish(Event::Pipeline { project_id: pipeline.project_id, pipeline_id, status: status.to_string() });
-        crate::ci::hooks::pipeline(state, pipeline.project_id, pipeline_id).await;
-        crate::ci::on_pipeline_status(state, &pipeline).await;
-        // `refs/pipelines/<id>` keeps the commit fetchable while jobs may run
-        // (a retry or a played job makes the pipeline active again)
-        if crate::ci::workflows::out_of_group(status)
-            && let Err(e) = Box::pin(crate::ci::workflows::group_moves_on(state, &pipeline)).await
-        {
-            tracing::warn!(pipeline_id, error = %e, "the next pipeline of the group not started");
-        }
-        if is_complete(status) {
-            crate::services::notify::pipeline_finished(state, &pipeline, status).await;
-            // findings are resolved by the default branch's scans only: not a
-            // tag's or a merge request's pipeline (no job queued for nothing)
-            if !pipeline.tag && pipeline.merge_request_id.is_none() {
-                crate::services::security::after_pipeline(state, pipeline_id, pipeline.project_id).await;
-            }
-            crate::ci::unpin_commit(state, pipeline.project_id, pipeline_id).await;
-        } else {
-            crate::ci::pin_commit(state, pipeline.project_id, pipeline_id, &pipeline.sha).await;
-        }
+        status_changed(state, &pipeline, status).await;
     }
     for &i in &changed {
         admitted(state, &builds[i], &builds[i].status).await;

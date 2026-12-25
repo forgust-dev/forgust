@@ -23806,7 +23806,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`push`, `web`, `api`, `schedule`, `merge_request_event`."
+            "description": "`push`, `web`, `api`, `schedule`, `merge_request_event`, `workflow`."
           },
           "started_at": {
             "type": [
@@ -23947,10 +23947,42 @@
                     "type": "null"
                   }
                 ]
+              },
+              "upstream": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PipelineRef",
+                    "description": "The pipeline whose end started it (`on: workflow`)."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
         ]
+      },
+      "PipelineRef": {
+        "type": "object",
+        "description": "A pipeline as another one names it.",
+        "required": [
+          "iid",
+          "workflow",
+          "status"
+        ],
+        "properties": {
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string"
+          }
+        }
       },
       "PipelineSummary": {
         "allOf": [

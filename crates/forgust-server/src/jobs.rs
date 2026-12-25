@@ -1006,6 +1006,38 @@ impl TaskHandler for MergeTrainPipeline {
     }
 }
 
+/// A pipeline ended that other workflows wait for (`on: workflow`): they
+/// start. Tried for hours: until it's done, its merge request can't merge.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WorkflowEnded {
+    pub pipeline_id: i64,
+    pub status: String,
+}
+
+impl WorkflowEnded {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            // each end counts, one at a time
+            job_key: None,
+            queue: Some(format!("workflow-ended:{}", self.pipeline_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            max_attempts: Some(12),
+        }
+    }
+}
+
+impl TaskHandler for WorkflowEnded {
+    const IDENTIFIER: &'static str = "workflow_ended";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        let last = ctx.job().attempts() >= ctx.job().max_attempts();
+        crate::ci::workflows::follow_up(state, self.pipeline_id, &self.status, last).await.map_err(|e| format!("{e:#}"))?;
+        Ok::<(), String>(())
+    }
+}
+
 /// A merge train that couldn't be rebuilt or merged for a reason of the
 /// server's own (the database, the storage) is tried again, a few times over
 /// some minutes ([`crate::services::merge_train::retry`]).
@@ -1210,6 +1242,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<ResolveSecurityFindings>()
         .define_job::<MergeTrainPipeline>()
         .define_job::<MergeTrainRetry>()
+        .define_job::<WorkflowEnded>()
         .define_job::<Backup>()
         .define_job::<Ping>()
         .define_job::<ParseTestReport>()

@@ -104,7 +104,7 @@ pub fn pipeline_vars(state: &AppState, i: &PipelineInfo<'_>) -> Vec<Var> {
     ]);
     if pl.tag {
         v.push(Var::new("CI_COMMIT_TAG", pl.git_ref.as_str()));
-    } else if pl.source.as_str() != "merge_request_event" {
+    } else if pl.source != "merge_request_event" && !(pl.source == "workflow" && pl.merge_request_id.is_some()) {
         v.push(Var::new("CI_COMMIT_BRANCH", pl.git_ref.as_str()));
     }
     if let Some(c) = i.commit {

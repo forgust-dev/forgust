@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (p.sha) p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file\n         FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id\n         WHERE p.project_id = $1 AND p.sha = ANY($2) AND NOT is_system_source(p.source)\n         ORDER BY p.sha, p.id DESC",
+  "query": "SELECT DISTINCT ON (p.sha) p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,\n                p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,\n                p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file\n         FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id\n         WHERE p.project_id = $1 AND p.sha = ANY($2) AND starts_commit(p.source)\n         ORDER BY p.sha, p.id DESC",
   "describe": {
     "columns": [
       {
@@ -301,5 +301,5 @@
       false
     ]
   },
-  "hash": "9a80253c62ec9ed88ee091a3fe402fc6a98437515710d163d1a565ec32bc7124"
+  "hash": "36efc2854ff8054282915cfe21b0046b2f08c67c86b7c7be2f1a9a7aeedce3df"
 }
