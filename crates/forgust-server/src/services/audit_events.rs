@@ -435,6 +435,27 @@ pub const EVENTS: &[EventType] = &[
         "The Forgust bot asked for the review of a merge request by the `[reviewers]` rules of `.forgust/bot.toml`: `reviewers` are \
          the usernames it chose, `code_owners` those of them who own a changed file.",
     ),
+    e(
+        "backport_requested",
+        BUILTIN,
+        P,
+        &["merge_request", "branch", "by", "label"],
+        "Someone (`by`) asked the Forgust bot to carry a merge request over to another branch, with `/backport` or a label (`label`).",
+    ),
+    e(
+        "backport_opened",
+        BUILTIN,
+        P,
+        &["merge_request", "branch", "by", "backport"],
+        "The Forgust bot opened the merge request `backport`, which carries `merge_request` over to `branch`, in the name of `by`.",
+    ),
+    e(
+        "backport_failed",
+        BUILTIN,
+        P,
+        &["merge_request", "branch", "by", "reason", "files"],
+        "The Forgust bot could not carry a merge request over to `branch`: the `reason`, and the `files` in conflict.",
+    ),
     e("ai_review_enabled", BUILTIN, P, &[], "AI review turned on for the project."),
     e("ai_review_disabled", BUILTIN, P, &[], "AI review turned off for the project."),
     e(

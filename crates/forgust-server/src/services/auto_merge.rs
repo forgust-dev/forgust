@@ -115,7 +115,8 @@ pub async fn disable(state: &AppState, principal: &Principal, p: &Project, m: &M
     Ok(())
 }
 
-async fn note(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) {
+/// A line of the merge request's activity.
+pub(crate) async fn note(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) {
     let r: anyhow::Result<()> = async {
         mrdb::add_note(&state.db, m.id, author, None, text, true, false, Position::default()).await?;
         mrdb::touch(&state.db, m.id).await?;
@@ -123,7 +124,7 @@ async fn note(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &st
     }
     .await;
     if let Err(e) = r {
-        tracing::warn!(mr = m.id, error = %e, "auto-merge note not added");
+        tracing::warn!(mr = m.id, error = %e, "activity note not added");
     }
     state.events.publish(Event::MergeRequest { project_id: m.project_id, iid: m.iid });
 }

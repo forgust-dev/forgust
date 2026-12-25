@@ -8,7 +8,7 @@
 //! whoever `.forgust/bot.toml` adds ([`config`]), read from the target
 //! branch of a merge request (the default branch for an issue), never from
 //! the merge request's own changes. Triage commands are carried out as the
-//! bot; `/merge`, `/rebase` and `/retest` as the commenter, with their own
+//! bot; `/merge`, `/rebase`, `/retest` and `/backport` as the commenter, with their own
 //! rights: they make commits and pipelines in a person's name.
 //!
 //! A command that worked leaves its system note and nothing else; what was
@@ -18,8 +18,10 @@
 //!
 //! It also labels merge requests by the same file's `[labels]` rules
 //! ([`labels`]) and asks for their review by its `[reviewers]` rules
-//! ([`reviewers`]).
+//! ([`reviewers`]), and carries merged ones over to other branches
+//! ([`backports`]).
 
+pub mod backports;
 pub mod config;
 pub mod labels;
 pub mod parse;
@@ -121,7 +123,8 @@ pub(crate) async fn chosen_on(db: &sqlx::PgPool, project_id: i64) -> ApiResult<b
 }
 
 /// Turn the bot on or off for a project. On: it joins as a Developer. Off: it
-/// leaves (what it did stays), and lifts its holds: nobody could `/unhold` them.
+/// leaves (what it did stays), lifts its holds (nobody could `/unhold` them) and
+/// forgets the backports that wait for a merge.
 pub async fn configure(state: &AppState, principal: &Principal, project: &Project, enabled: bool) -> ApiResult<()> {
     if enabled && !state.cfg.bot.enabled {
         return Err(ApiError::conflict("the Forgust bot is turned off on this instance"));
@@ -133,6 +136,7 @@ pub async fn configure(state: &AppState, principal: &Principal, project: &Projec
         let mut tx = state.db.begin().await?;
         forgust_db::members::remove(&mut *tx, "project", project.id, bot.id).await?;
         forgust_db::members::refresh_authorizations(&mut tx, &[bot.id]).await?;
+        forgust_db::bot::cancel_project_backports(&mut *tx, project.id).await?;
         let held = forgust_db::bot::unhold_project(&mut *tx, project.id).await?;
         for (id, _) in &held {
             let text = "took this merge request off hold: the Forgust bot was turned off";
@@ -337,6 +341,15 @@ struct Ctx<'a> {
 /// A command that was not carried out, and why (shown to the commenter).
 type Outcome = ApiResult<Result<(), String>>;
 
+/// The services' own refusals are answers too: in words, or the error that is none.
+fn said(e: ApiError) -> ApiResult<String> {
+    match e {
+        ApiError::BadRequest(_) | ApiError::Forbidden(_) | ApiError::Conflict(_) | ApiError::TooLarge(_) => Ok(e.to_string()),
+        ApiError::NotFound => Ok("not found".into()),
+        e => Err(e),
+    }
+}
+
 fn refused(why: impl Into<String>) -> Outcome {
     Ok(Err(why.into()))
 }
@@ -377,15 +390,10 @@ async fn run(
             for c in &parsed.commands {
                 let outcome = match ctx.command(target, c).await {
                     Ok(o) => o,
-                    // the services' own refusals are answers too
-                    Err(e @ (ApiError::BadRequest(_) | ApiError::Forbidden(_) | ApiError::Conflict(_) | ApiError::TooLarge(_))) => {
-                        Err(e.to_string())
-                    }
-                    Err(ApiError::NotFound) => Err("not found".to_string()),
-                    Err(e) => {
+                    Err(e) => Err(said(e).unwrap_or_else(|e| {
                         tracing::warn!(project_id = p.id, command = c.kind.name(), error = ?e, "bot: command failed");
-                        Err("something went wrong on the server".to_string())
-                    }
+                        "something went wrong on the server".to_string()
+                    })),
                 };
                 ctx.audit(target, c, outcome.as_ref().err()).await;
                 if let Err(why) = outcome {
@@ -603,7 +611,14 @@ impl Ctx<'_> {
                     Target::Issue(i) => forgust_db::issues::labels_of_issues(&state.db, &[i.id]).await?,
                     Target::MergeRequest(m) => forgust_db::issues::labels_of_mrs(&state.db, &[m.id]).await?,
                 };
-                let names = Self::changed(current.into_iter().map(|(_, l)| l.name).collect(), &c.args, add);
+                let current: Vec<String> = current.into_iter().map(|(_, l)| l.name).collect();
+                // the bot puts it on, its writer asks for the backport
+                let backports = match add {
+                    // on already too: whoever put it on may have been refused
+                    true => backports::asked_by(&c.args),
+                    false => Vec::new(),
+                };
+                let names = Self::changed(current, &c.args, add);
                 match target {
                     Target::Issue(i) => {
                         let change = super::issues::UpdateIssue { labels: Some(&names), ..Default::default() };
@@ -611,6 +626,10 @@ impl Ctx<'_> {
                     }
                     Target::MergeRequest(m) => {
                         super::mr::set_labels(state, bot, p, m, &names).await?;
+                        let refusals = backports::labeled(state, self.principal, self.user, p, m, &backports).await?;
+                        if !refusals.is_empty() {
+                            return refused(format!("labeled, without the backport: {}", refusals.join("; ")));
+                        }
                     }
                 }
             }
@@ -644,6 +663,7 @@ impl Ctx<'_> {
                 | Kind::Retest
                 | Kind::Merge
                 | Kind::Rebase
+                | Kind::Backport
                 | Kind::Review
                 | Kind::Describe
                 | Kind::Ask,
@@ -687,7 +707,7 @@ impl Ctx<'_> {
         Ok(Ok(()))
     }
 
-    /// `/merge`, `/rebase`, `/retest`: what the page's buttons do, as the
+    /// `/merge`, `/rebase`, `/retest`, `/backport`: what the page's buttons do, as the
     /// commenter and with their rights.
     async fn as_commenter(&self, m: &MergeRequest, c: &Command) -> Outcome {
         let (state, principal, p) = (self.state, self.principal, self.p);
@@ -707,6 +727,22 @@ impl Ctx<'_> {
             }
             Kind::Rebase => {
                 super::mr::rebase_source(state, principal, p, m).await?;
+            }
+            Kind::Backport => {
+                if c.args.is_empty() {
+                    let known = self.rules.backport_branches.iter().map(|b| backports::code(b)).collect::<Vec<_>>().join(", ");
+                    return refused(match known.is_empty() {
+                        true => "to which branch? `/backport release/1.2`".to_string(),
+                        false => format!("to which branch? The supported ones are {known}"),
+                    });
+                }
+                if c.args.len() > backports::MAX_BRANCHES {
+                    return refused(format!("at most {} branches at once", backports::MAX_BRANCHES));
+                }
+                let refusals = backports::request_all(state, principal, self.user, p, m, &c.args, false).await?;
+                if !refusals.is_empty() {
+                    return refused(refusals.into_iter().map(|(_, why)| why).collect::<Vec<_>>().join("; "));
+                }
             }
             Kind::Merge => {
                 if forgust_db::ci::settings(&state.db, p.id).await?.merge_trains_enabled {

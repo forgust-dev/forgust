@@ -171,12 +171,7 @@ struct CommitMeta {
 }
 
 fn check_ref_name(name: &str) -> Result<()> {
-    let ok = name.starts_with("refs/")
-        && !name.contains("..")
-        && !name.ends_with('/')
-        && !name.ends_with(".lock")
-        && !name.bytes().any(|b| b <= b' ' || b == 0x7f || b"~^:?*[\\".contains(&b));
-    if ok { Ok(()) } else { Err(StorageError::Invalid(format!("bad ref name {name}"))) }
+    if validate_ref(name) { Ok(()) } else { Err(StorageError::Invalid(format!("bad ref name {name}"))) }
 }
 
 fn join_path(dir: &str, name: &str) -> String {

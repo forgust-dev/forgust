@@ -88,11 +88,11 @@ async fn commands_on_issues(pool: sqlx::PgPool) {
     assert_eq!((s["enabled"].clone(), s["username"].clone(), s["config_error"].clone()), (json!(true), json!(BOT), Value::Null), "{s}");
     assert_eq!(bot_level(&srv, proj).await, Some(forgust_db::access::DEVELOPER));
     assert_eq!(srv.audit_events("bot_enabled").await.len(), 1);
-    assert_eq!(s["commands"].as_array().unwrap().len(), 14, "the settings list no AI command: AI review is off");
+    assert_eq!(s["commands"].as_array().unwrap().len(), 15, "the settings list no AI command: AI review is off");
 
     // what the composer suggests after a `/` (anyone who can comment asks)
     let offered = rep.ok_get(&format!("{base}/bot/commands")).await;
-    assert_eq!(offered.as_array().unwrap().len(), 14, "no AI command: AI review is off");
+    assert_eq!(offered.as_array().unwrap().len(), 15, "no AI command: AI review is off");
     assert_eq!(
         offered[2],
         json!({ "name": "label", "arguments": "~label …", "description": "Add labels", "merge_request_only": false, "ai": false })
@@ -473,4 +473,357 @@ async fn reviewers_on_merge_requests(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     let mr = open("docs/b.md", "By load", json!({})).await;
     assert_eq!(reviewers(&mr).await, vec!["bob", "olivia"]);
+}
+
+/// Titles of the commits `branch` has and `base` has not, oldest first, as pushed.
+async fn commits(srv: &TestServer, work: &std::path::Path, base: &str, branch: &str) -> Vec<String> {
+    must(git(work, &["fetch", "-q", &srv.http_url("olivia", REPO), "+refs/heads/*:refs/remotes/origin/*"]).await);
+    let out = git(work, &["log", "--reverse", "--format=%s", &format!("origin/{base}..origin/{branch}")]).await;
+    assert!(out.ok, "{}", out.stderr);
+    out.stdout.lines().map(str::to_string).collect()
+}
+
+/// A merge request of dave's from a new branch `name` of main, with these commits (file, content, message).
+async fn propose(srv: &TestServer, dev: &Client, base: &str, work: &std::path::Path, name: &str, files: &[(&str, &str, &str)]) -> String {
+    must(git(work, &["fetch", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    must(git(work, &["checkout", "-q", "-b", name, "FETCH_HEAD"]).await);
+    for (file, content, message) in files {
+        commit_file(work, file, content, message).await;
+    }
+    must(git(work, &["push", "-q", &srv.http_url("dave", REPO), name]).await);
+    wait_jobs(&srv.state).await;
+    let m = dev.ok_post(&format!("{base}/merge_requests"), json!({ "source_branch": name, "title": format!("fix: {name}") })).await;
+    format!("{base}/merge_requests/{}", m["iid"])
+}
+
+async fn merge(srv: &TestServer, owner: &Client, mr: &str, method: &str) {
+    let head = owner.ok_get(&format!("{mr}/merge_status")).await["head_sha"].clone();
+    owner.ok_post(&format!("{mr}/merge"), json!({ "method": method, "sha": head, "remove_source_branch": true })).await;
+    wait_jobs(&srv.state).await;
+}
+
+async fn say(srv: &TestServer, c: &Client, mr: &str, body: &str) {
+    c.ok_post(&format!("{mr}/notes"), json!({ "body": body })).await;
+    wait_jobs(&srv.state).await;
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn backports_to_release_branches(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, rep, _org, proj, work) = setup(&srv).await;
+    let base = format!("/api/v1/projects/{proj}");
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:release/1.2", "main:release/1.1"]).await);
+    let rules = "[backports]\nbranches = [\"release/1.2\"]\n[commands.label]\nallow = [\"anyone\"]\n[labels.title]\nfix = \"backport/release/1.1\"\n";
+    commit_file(&work, ".forgust/bot.toml", rules, "bot rules").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    wait_jobs(&srv.state).await;
+    // only Maintainers merge into release/1.2
+    let rule = json!({ "name": "release/1.2", "push_access_level": "maintainer", "merge_access_level": "maintainer" });
+    owner.ok_post(&format!("{base}/protected_branches"), rule).await;
+    for l in ["bug", "backport/release/1.2"] {
+        owner.ok_post(&format!("{base}/labels"), json!({ "name": l })).await;
+    }
+
+    let mr = propose(&srv, &dev, &base, &work, "fix/a", &[("a.txt", "1\n", "one"), ("a.txt", "1\n2\n", "two")]).await;
+    // whoever may not merge there may not backport there, by command or by label
+    for c in [&rep, &dev] {
+        say(&srv, c, &mr, "/backport release/1.2").await;
+        assert!(last_reply(&dev, &mr).await.contains("you are not allowed to merge into `release/1.2`"));
+    }
+    dev.ok_put(&format!("{mr}/labels"), json!({ "labels": ["bug", "backport/release/1.1", "backport/release/1.2"] })).await;
+    let reply = last_reply(&dev, &mr).await;
+    assert!(reply.contains("@dave") && reply.contains("`~backport/release/1.2`: you are not allowed"), "{reply}");
+    dev.ok_put(&format!("{mr}/labels"), json!({ "labels": ["bug", "backport/release/1.1"] })).await;
+    say(&srv, &rep, &mr, "/label ~backport/release/1.2").await;
+    assert!(last_reply(&dev, &mr).await.contains("labeled, without the backport"), "the bot's rights are not lent");
+    say(&srv, &owner, &mr, "/backport").await;
+    assert!(last_reply(&dev, &mr).await.contains("The supported ones are `release/1.2`"));
+    say(&srv, &owner, &mr, "/backport main nope bad..name release/1.2~1 release/1.2").await;
+    let reply = last_reply(&dev, &mr).await;
+    for why in
+        ["`main` is the branch it merges into", "there is no branch `nope`", "invalid branch name", "invalid branch name `release/1.2~1`"]
+    {
+        assert!(reply.contains(why), "{why}: {reply}");
+    }
+    let mrs = format!("{base}/merge_requests?state=all");
+    assert_eq!(owner.ok_get(&mrs).await.as_array().unwrap().len(), 1, "nothing before it is merged");
+    assert!(dev.ok_get(&format!("{mr}/notes")).await.to_string().contains("asked for a backport to `release/1.2` once this is merged"));
+
+    // merged: its two commits, not the merge, in a merge request of whoever asked. The label
+    // of the bot's own rule asked for nothing
+    merge(&srv, &owner, &mr, "merge").await;
+    let all = owner.ok_get(&mrs).await;
+    assert_eq!(all.as_array().unwrap().len(), 2, "{all}");
+    let b = owner.ok_get(&format!("{base}/merge_requests/2")).await;
+    assert_eq!((&b["title"], &b["target_branch"], &b["state"]), (&json!("fix: fix/a"), &json!("release/1.2"), &json!("opened")), "{b}");
+    assert_eq!((&b["source_branch"], &b["author_username"]), (&json!("backport/1/release/1.2"), &json!("olivia")));
+    assert!(b["description"].as_str().unwrap().contains("Backport of !1 to `release/1.2`"));
+    assert_eq!(names(&b["assignees"], "username"), vec!["dave"]);
+    // (the bot reads no rules on release/1.2: no label of its own there)
+    assert_eq!(names(&b["labels"], "name"), vec!["bug"]);
+    assert_eq!(commits(&srv, &work, "release/1.2", "backport/1/release/1.2").await, vec!["one", "two"]);
+    assert!(dev.ok_get(&format!("{mr}/notes")).await.to_string().contains("opened !2, the backport to `release/1.2`"));
+
+    // asked again: it is there; to another branch, once merged: now
+    say(&srv, &owner, &mr, "/backport release/1.2 release/1.1").await;
+    assert!(last_reply(&dev, &mr).await.contains("!2 is its backport to `release/1.2`"));
+    let b = owner.ok_get(&format!("{base}/merge_requests/3")).await;
+    assert_eq!(b["target_branch"], "release/1.1");
+
+    // closed, its branch deleted: it may be asked for again
+    owner.ok_post(&format!("{base}/merge_requests/3/close"), json!({})).await;
+    say(&srv, &owner, &mr, "/backport release/1.1").await;
+    assert!(last_reply(&dev, &mr).await.contains("reopen it, or delete its branch first"));
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), ":backport/1/release/1.1"]).await);
+    say(&srv, &owner, &mr, "/backport release/1.1").await;
+    assert_eq!(owner.ok_get(&format!("{base}/merge_requests/4")).await["target_branch"], "release/1.1");
+
+    // carried over by hand, or merged since: nothing to do
+    merge(&srv, &owner, &format!("{base}/merge_requests/4"), "squash").await;
+    let twin = propose(&srv, &dev, &base, &work, "fix/twin", &[("b.txt", "b\n", "b")]).await;
+    must(git(&work, &["fetch", "-q", &srv.http_url("olivia", REPO), "release/1.1"]).await);
+    must(git(&work, &["checkout", "-q", "-B", "by-hand", "FETCH_HEAD"]).await);
+    commit_file(&work, "b.txt", "b\n", "b by hand").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "by-hand:release/1.1"]).await);
+    merge(&srv, &owner, &twin, "merge").await;
+    say(&srv, &owner, &twin, "/backport release/1.1").await;
+    assert!(last_reply(&dev, &twin).await.contains("the branch has these changes already"), "{}", last_reply(&dev, &twin).await);
+
+    assert_eq!(srv.audit_events("backport_opened").await.len(), 3);
+    let asked = srv.audit_events("backport_requested").await;
+    let olivia = srv.user_id("olivia").await;
+    assert_eq!(asked[0].2, json!({ "merge_request": 1, "branch": "release/1.2", "by": olivia, "label": false }));
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn backports_by_label_and_what_stops_them(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, org, proj, work) = setup(&srv).await;
+    let base = format!("/api/v1/projects/{proj}");
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:release/1.2"]).await);
+    wait_jobs(&srv.state).await;
+    for l in ["bug", "backport/release/1.2"] {
+        owner.ok_post(&format!("{base}/labels"), json!({ "name": l })).await;
+    }
+    let count = async || owner.ok_get(&format!("{base}/merge_requests?state=all")).await.as_array().unwrap().len();
+
+    // squashed: its squash commit. A label taken off cancels, put back it asks again
+    let mr = propose(&srv, &dev, &base, &work, "fix/a", &[("a.txt", "1\n", "one"), ("a.txt", "1\n2\n", "two")]).await;
+    let label = async |mr: &str, on: bool| {
+        let labels = if on { json!(["backport/release/1.2"]) } else { json!([]) };
+        dev.ok_put(&format!("{mr}/labels"), json!({ "labels": labels })).await;
+    };
+    label(&mr, true).await;
+    label(&mr, false).await;
+    assert!(dev.ok_get(&format!("{mr}/notes")).await.to_string().contains("canceled the backport to `release/1.2`"));
+    merge(&srv, &owner, &mr, "squash").await;
+    assert_eq!(count().await, 1);
+    label(&mr, true).await;
+    wait_jobs(&srv.state).await;
+    let b = owner.ok_get(&format!("{base}/merge_requests/2")).await;
+    assert_eq!((&b["author_username"], &b["labels"]), (&json!("dave"), &json!([])), "{b}");
+    assert_eq!(commits(&srv, &work, "release/1.2", "backport/1/release/1.2").await, vec!["fix: fix/a"]);
+
+    // its squash commit too when it says what its last commit says
+    let mr = propose(&srv, &dev, &base, &work, "fix/same", &[("s.txt", "1\n", "wip"), ("s.txt", "1\n2\n", "fix: fix/same")]).await;
+    merge(&srv, &owner, &mr, "squash").await;
+    say(&srv, &dev, &mr, "/backport release/1.2").await;
+    assert_eq!(commits(&srv, &work, "release/1.2", "backport/3/release/1.2").await, vec!["fix: fix/same"]);
+
+    // merged before what it landed on was written down: its own commits
+    let old = propose(&srv, &dev, &base, &work, "fix/old", &[("o.txt", "1\n", "o one"), ("o.txt", "1\n2\n", "o two")]).await;
+    merge(&srv, &owner, &old, "squash").await;
+    sqlx::query("UPDATE merge_requests SET merged_onto = NULL WHERE source_branch = 'fix/old'").execute(&srv.state.db).await.unwrap();
+    say(&srv, &dev, &old, "/backport release/1.2").await;
+    assert_eq!(commits(&srv, &work, "release/1.2", "backport/5/release/1.2").await, vec!["o one", "o two"]);
+
+    // rebased: its commits
+    let mr = propose(&srv, &dev, &base, &work, "fix/b", &[("b.txt", "1\n", "b one"), ("b.txt", "1\n2\n", "b two")]).await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["pull", "-q", "--ff-only", &srv.http_url("olivia", REPO), "main"]).await);
+    commit_file(&work, "src/main.rs", "fn main() {}\n", "main moves").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    wait_jobs(&srv.state).await;
+    merge(&srv, &owner, &mr, "rebase").await;
+    say(&srv, &dev, &mr, "/backport release/1.2").await;
+    assert_eq!(commits(&srv, &work, "release/1.2", "backport/7/release/1.2").await, vec!["b one", "b two"]);
+
+    // main merged into it: its changes in one commit, without main's
+    let mr = propose(&srv, &dev, &base, &work, "fix/c", &[("c.txt", "c\n", "c one")]).await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["pull", "-q", "--ff-only", &srv.http_url("olivia", REPO), "main"]).await);
+    commit_file(&work, "main.txt", "m\n", "main moves again").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    must(git(&work, &["checkout", "-q", "fix/c"]).await);
+    must(git(&work, &["merge", "-q", "--no-edit", "main"]).await);
+    commit_file(&work, "c2.txt", "c\n", "c two").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "fix/c"]).await);
+    wait_jobs(&srv.state).await;
+    merge(&srv, &owner, &mr, "merge").await;
+    say(&srv, &dev, &mr, "/backport release/1.2").await;
+    assert_eq!(commits(&srv, &work, "release/1.2", "backport/9/release/1.2").await, vec!["fix: fix/c"]);
+    let files = git(&work, &["diff", "--name-only", "origin/release/1.2", "origin/backport/9/release/1.2"]).await.stdout;
+    assert_eq!(files.lines().collect::<Vec<_>>(), vec!["c.txt", "c2.txt"]);
+
+    // a conflict: nothing is pushed, the files are named, with what to run
+    let n = count().await;
+    let mr = propose(&srv, &dev, &base, &work, "fix/d", &[("src/main.rs", "fn main() { d() }\n", "d")]).await;
+    merge(&srv, &owner, &mr, "merge").await;
+    say(&srv, &dev, &mr, "/backport release/1.2").await;
+    let reply = last_reply(&dev, &mr).await;
+    for part in ["@dave I could not backport this to `release/1.2`: there are conflicts in:", "- `src/main.rs`", "git cherry-pick -x -m 1 "]
+    {
+        assert!(reply.contains(part), "{part}: {reply}");
+    }
+    assert_eq!(count().await, n + 1);
+    let heads = git(&work, &["ls-remote", "--heads", &srv.http_url("olivia", REPO)]).await.stdout;
+    assert!(!heads.contains("backport/11"), "{heads}");
+    assert_eq!(srv.audit_events("backport_failed").await[0].2["files"], json!(["src/main.rs"]));
+
+    // the same of one whose last commit merges main, fast-forwarded: not main's side
+    let mr = propose(&srv, &dev, &base, &work, "fix/ff", &[("src/main.rs", "fn main() { ff() }\n", "ff")]).await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    must(git(&work, &["pull", "-q", "--ff-only", &srv.http_url("olivia", REPO), "main"]).await);
+    commit_file(&work, "main.txt", "again\n", "main moves on").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    must(git(&work, &["checkout", "-q", "fix/ff"]).await);
+    must(git(&work, &["merge", "-q", "--no-edit", "main"]).await);
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "fix/ff"]).await);
+    wait_jobs(&srv.state).await;
+    merge(&srv, &owner, &mr, "fast_forward").await;
+    say(&srv, &dev, &mr, "/backport release/1.2").await;
+    let reply = last_reply(&dev, &mr).await;
+    assert!(reply.contains("git diff --binary") && !reply.contains("-m 1"), "{reply}");
+
+    // no longer allowed when it is merged
+    let mr = propose(&srv, &dev, &base, &work, "fix/e", &[("e.txt", "e\n", "e")]).await;
+    say(&srv, &dev, &mr, "/backport release/1.2").await;
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "reporter" })).await;
+    let n = count().await;
+    merge(&srv, &owner, &mr, "merge").await;
+    assert_eq!(count().await, n);
+    assert!(last_reply(&owner, &mr).await.contains("you are not allowed to merge into `release/1.2`"));
+
+    // asked for by somebody else since: theirs
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    let mr = propose(&srv, &dev, &base, &work, "fix/both", &[("both.txt", "b\n", "both")]).await;
+    label(&mr, true).await;
+    say(&srv, &owner, &mr, "/backport release/1.2").await;
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "reporter" })).await;
+    let n = count().await;
+    merge(&srv, &owner, &mr, "merge").await;
+    let b = owner.ok_get(&format!("{base}/merge_requests/{}", n + 1)).await;
+    assert_eq!((&b["author_username"], &b["target_branch"]), (&json!("olivia"), &json!("release/1.2")), "{b}");
+
+    // cut short after its merge request was opened: the next run goes on from there
+    sqlx::query(
+        "UPDATE merge_request_backports SET state = 'waiting', opened_id = NULL, pushed = false WHERE state = 'opened' AND user_id = $1",
+    )
+    .bind(srv.user_id("olivia").await)
+    .execute(&srv.state.db)
+    .await
+    .unwrap();
+    let id = b["id"].as_i64().unwrap();
+    for q in
+        ["DELETE FROM merge_request_diffs WHERE merge_request_id = $1", "DELETE FROM merge_request_assignees WHERE merge_request_id = $1"]
+    {
+        sqlx::query(q).bind(id).execute(&srv.state.db).await.unwrap();
+    }
+    let iid: i64 = mr.rsplit('/').next().unwrap().parse().unwrap();
+    let mut conn = srv.state.db.acquire().await.unwrap();
+    let job = forgust_server::services::bot::backports::Backport { project_id: proj, iid };
+    srv.state.jobs.enqueue(&mut conn, job.request()).await.unwrap();
+    drop(conn);
+    wait_jobs(&srv.state).await;
+    assert_eq!(count().await, n + 1);
+    let b = owner.ok_get(&format!("{base}/merge_requests/{}", n + 1)).await;
+    assert_eq!(names(&b["assignees"], "username"), vec!["dave"]);
+    let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM merge_request_diffs WHERE merge_request_id = $1")
+        .bind(id)
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(versions, 1);
+
+    // turned off, the bot forgets what waits
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    let mr = propose(&srv, &dev, &base, &work, "fix/f", &[("f.txt", "f\n", "f")]).await;
+    say(&srv, &dev, &mr, "/backport release/1.2").await;
+    for on in [false, true] {
+        owner.ok_put(&format!("{base}/bot"), json!({ "enabled": on })).await;
+    }
+    let n = count().await;
+    merge(&srv, &owner, &mr, "merge").await;
+    assert_eq!(count().await, n);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn backports_at_the_edges(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, _org, proj, work) = setup(&srv).await;
+    let base = format!("/api/v1/projects/{proj}");
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:release/1.2"]).await);
+    wait_jobs(&srv.state).await;
+    let rule = json!({ "name": "release/1.2", "push_access_level": "maintainer", "merge_access_level": "maintainer" });
+    owner.ok_post(&format!("{base}/protected_branches"), rule).await;
+    let label = owner.ok_post(&format!("{base}/labels"), json!({ "name": "backport/release/1.2" })).await["id"].clone();
+    let on = json!({ "labels": ["backport/release/1.2"] });
+    let count = async || owner.ok_get(&format!("{base}/merge_requests?state=all")).await.as_array().unwrap().len();
+
+    // a label whose asker was refused: `/label` asks again, for its writer. A title too long is cut
+    let mr = propose(&srv, &dev, &base, &work, "fix/a", &[("a.txt", "1\n", "one")]).await;
+    dev.ok_put(&format!("{mr}/labels"), on.clone()).await;
+    say(&srv, &owner, &mr, "/label ~backport/release/1.2").await;
+    owner.ok_put(&mr, json!({ "title": "é".repeat(200) })).await;
+    // nor does a name that is no branch pass as a new target
+    assert_eq!(owner.put(&mr, json!({ "target_branch": "main~1" })).await.0, 400);
+    merge(&srv, &owner, &mr, "merge").await;
+    let b = owner.ok_get(&format!("{base}/merge_requests/2")).await;
+    assert_eq!((&b["title"], &b["author_username"]), (&json!("é".repeat(127)), &json!("olivia")));
+
+    // the project's label deleted: what it asked for is canceled
+    let mr = propose(&srv, &dev, &base, &work, "fix/b", &[("b.txt", "1\n", "one")]).await;
+    owner.ok_put(&format!("{mr}/labels"), on).await;
+    assert_eq!(owner.delete(&format!("{base}/labels/{label}")).await.0, 200);
+    let n = count().await;
+    merge(&srv, &owner, &mr, "merge").await;
+    assert_eq!(count().await, n);
+    assert!(dev.ok_get(&format!("{mr}/notes")).await.to_string().contains("canceled the backport to `release/1.2`"));
+
+    // an administrator's token without `admin_mode` asks with their memberships alone, when it is done too
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:refs/heads/release/1.3"]).await);
+    wait_jobs(&srv.state).await;
+    let rule = json!({ "name": "backport/*", "push_access_level": "maintainer", "merge_access_level": "developer" });
+    owner.ok_post(&format!("{base}/protected_branches"), rule).await;
+    sqlx::query("UPDATE users SET is_admin = true WHERE username = 'dave'").execute(&srv.state.db).await.unwrap();
+    let token = dev.ok_post("/api/v1/user/tokens", json!({ "name": "t", "scopes": ["api"] })).await;
+    let token = Client::with_token(&srv.base, token["token"].as_str().unwrap());
+    say(&srv, &token, &mr, "/backport release/1.3").await;
+    assert_eq!(count().await, n, "{}", last_reply(&dev, &mr).await);
+    assert!(last_reply(&dev, &mr).await.contains("I could not backport this to `release/1.3`"));
+    say(&srv, &dev, &mr, "/backport release/1.3").await;
+    assert_eq!(count().await, n + 1, "their session has their powers");
+    let rules = owner.ok_get(&format!("{base}/protected_branches")).await;
+    let rule = rules.as_array().unwrap().iter().find(|r| r["name"] == "backport/*").unwrap()["id"].clone();
+    assert_eq!(owner.delete(&format!("{base}/protected_branches/{rule}")).await.0, 200);
+
+    // a branch git cannot have beside the backport's is named
+    must(
+        git(
+            &work,
+            &[
+                "push",
+                "-q",
+                &srv.http_url("olivia", REPO),
+                ":backport/1/release/1.2",
+                ":backport/3/release/1.3",
+                "main:refs/heads/backport",
+            ],
+        )
+        .await,
+    );
+    wait_jobs(&srv.state).await;
+    say(&srv, &owner, &mr, "/backport release/1.2").await;
+    let reply = last_reply(&dev, &mr).await;
+    assert!(reply.contains("cannot have the branch `backport/3/release/1.2` beside `backport`"), "{reply}");
 }

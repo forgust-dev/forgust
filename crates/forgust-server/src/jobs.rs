@@ -1195,6 +1195,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<MirrorVulnerabilityDbs>()
         .define_job::<crate::services::sbom::StoreSbom>()
         .define_job::<crate::services::auto_merge::AutoMergeCheck>()
+        .define_job::<crate::services::bot::backports::Backport>()
         .define_job::<crate::import::ImportJob>()
         .define_job::<crate::services::repo_mirrors::MirrorUpdate>()
         .define_job::<crate::services::repo_mirrors::MirrorSweep>()

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE merge_request_backports SET opened_id = $2, state = CASE WHEN $2::bigint IS NULL THEN 'failed' ELSE 'opened' END\n          WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fbd29e3e85e340d5fc96b96072cda7b7d41eb7f6d80c55482c025299081cf4f6"
+}

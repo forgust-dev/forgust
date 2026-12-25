@@ -233,6 +233,9 @@
     "hold": "a mis cette merge request en attente",
     "unhold": "a levé la mise en attente de cette merge request",
     "unhold_off": "a levé la mise en attente de cette merge request : le bot Forgust a été désactivé",
+    "backport_asked": "a demandé un backport vers {{target}} une fois celle-ci fusionnée",
+    "backport_off": "a annulé le backport vers {{target}}",
+    "backport_opened": "a ouvert {{ref}}, le backport vers {{target}}",
     "why": {
       "target": "la branche cible a changé",
       "setter": "la personne qui l’avait activée ne peut plus fusionner",

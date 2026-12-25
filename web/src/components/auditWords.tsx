@@ -134,6 +134,8 @@ const WAYS: Record<string, (d: Details, self: boolean) => Way> = {
     way: `${d.outcome === "refused" ? "refused" : "ran"}${d.merge_request != null ? "_mr" : d.issue != null ? "_issue" : ""}`,
     parts: { why: !!d.reason },
   }),
+  backport_failed: (d) => ({ parts: { why: !!d.reason } }),
+  backport_opened: (d) => ({ values: { ref: `!${s(d.backport)}` } }),
   bot_reviewers: (d) => ({ values: { people: listed((Array.isArray(d.reviewers) ? d.reviewers : []).map((r) => `@${s(r)}`)) } }),
 
   // refusals

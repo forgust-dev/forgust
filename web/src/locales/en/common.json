@@ -233,6 +233,9 @@
     "hold": "put this merge request on hold",
     "unhold": "took this merge request off hold",
     "unhold_off": "took this merge request off hold: the Forgust bot was turned off",
+    "backport_asked": "asked for a backport to {{target}} once this is merged",
+    "backport_off": "canceled the backport to {{target}}",
+    "backport_opened": "opened {{ref}}, the backport to {{target}}",
     "why": {
       "target": "the target branch changed",
       "setter": "the person who set it can no longer merge",

@@ -48,8 +48,8 @@ pub(crate) fn identity(u: &User) -> Identity {
     Identity { name: if u.name.is_empty() { u.username.clone() } else { u.name.clone() }, email: u.email.clone() }
 }
 
-async fn branch_head(state: &AppState, project_id: i64, branch: &str) -> ApiResult<Option<String>> {
-    if !forgust_storage::validate_rev(branch) {
+pub(crate) async fn branch_head(state: &AppState, project_id: i64, branch: &str) -> ApiResult<Option<String>> {
+    if !forgust_storage::validate_branch(branch) {
         return Err(ApiError::bad(format!("invalid branch name `{branch}`")));
     }
     Ok(state.storage.resolve(project_id, &format!("refs/heads/{branch}")).await?)
@@ -178,11 +178,7 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
     let draft = c.draft.unwrap_or_else(|| if c.title.is_some() { is_draft_title(title) } else { m.draft });
     let target = c.target_branch.unwrap_or(&m.target_branch);
     let retarget = target != m.target_branch;
-    if retarget
-        && (m.state != "opened"
-            || target == m.source_branch
-            || state.storage.resolve(p.id, &format!("refs/heads/{target}")).await?.is_none())
-    {
+    if retarget && (m.state != "opened" || target == m.source_branch || branch_head(state, p.id, target).await?.is_none()) {
         return Err(ApiError::bad("invalid target branch"));
     }
     if retarget && m.stack_id.is_some() {
@@ -758,7 +754,7 @@ pub async fn merge(
     // another connection for the whole merge): committed, the next state
     // change may look
     let mut tx = guard;
-    mrdb::set_merged(&mut *tx, mr.id, &new_target, user.id).await?;
+    mrdb::set_merged(&mut *tx, mr.id, &target_old, &new_target, user.id).await?;
     mrdb::add_note(
         &mut *tx,
         mr.id,
@@ -797,6 +793,10 @@ pub async fn merge(
     }
     // same follow-up a push gets (events, default branch, maintenance, webhooks)
     state.jobs.enqueue(&mut tx, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
+    // the backports asked for meanwhile
+    if state.cfg.bot.enabled {
+        state.jobs.enqueue(&mut tx, super::bot::backports::Backport { project_id: p.id, iid: mr.iid }.request()).await?;
+    }
     tx.commit().await?;
 
     let merged = mrdb::find(&state.db, p.id, mr.iid).await?.ok_or(ApiError::NotFound)?;
@@ -949,6 +949,7 @@ pub async fn set_labels(
     }
     tx.commit().await?;
     state.events.publish(Event::MergeRequest { project_id: p.id, iid: m.iid });
+    super::bot::backports::on_labels(state, principal, p, m, &added, &removed).await;
     Ok(labels)
 }
 
