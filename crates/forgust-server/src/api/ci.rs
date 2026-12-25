@@ -588,7 +588,9 @@ pub struct PipelineDetail {
     /// or the one whose merge made its commit.
     pub merge_request: Option<forgust_db::merge_requests::MrRef>,
     /// The pipeline whose end started it (`on: workflow`).
-    pub upstream: Option<cidb::PipelineRef>,
+    pub upstream: Option<cidb::WorkflowPipeline>,
+    /// Its jobs passed, but the workflows that follow it could not be started: Retry starts them.
+    pub could_not_follow: bool,
 }
 
 #[derive(Deserialize)]
@@ -693,7 +695,8 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     .await?;
     Ok(PipelineDetail {
         merge_request,
-        upstream: cidb::upstream_of(&state.db, pipeline.id).await?,
+        upstream: if pipeline.source == "workflow" { cidb::upstream_of(&state.db, pipeline.id).await? } else { None },
+        could_not_follow: pipeline.status == "failed" && cidb::could_not_follow(&state.db, pipeline.id).await?,
         columns: columns(&live),
         jobs,
         duration: pipeline.duration(),

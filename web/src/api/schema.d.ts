@@ -11093,6 +11093,8 @@ export interface components {
             can_run: boolean;
             /** @description The graph's columns in order: the `depth`s its jobs have. */
             columns: number[];
+            /** @description Its jobs passed, but the workflows that follow it could not be started: Retry starts them. */
+            could_not_follow: boolean;
             /**
              * Format: date-time
              * @description While it runs, the moment its duration counts from; null while it doesn't go up.
@@ -11112,14 +11114,7 @@ export interface components {
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
             merge_request?: components["schemas"]["MrRef"] | null;
-            upstream?: components["schemas"]["PipelineRef"] | null;
-        };
-        /** @description A pipeline as another one names it. */
-        PipelineRef: {
-            /** Format: int64 */
-            iid: number;
-            status: string;
-            workflow: string;
+            upstream?: components["schemas"]["WorkflowPipeline"] | null;
         };
         PipelineSummary: components["schemas"]["Pipeline"] & {
             /** @description Each column's status, in order, for the mini graph. */
@@ -13332,7 +13327,7 @@ export interface components {
             sha?: string | null;
             workflows: components["schemas"]["LintedWorkflow"][];
         };
-        /** @description The newest pipeline of a workflow for a commit. */
+        /** @description A workflow's pipeline: its newest for a commit, or the one another followed. */
         WorkflowPipeline: {
             /** Format: int64 */
             iid: number;

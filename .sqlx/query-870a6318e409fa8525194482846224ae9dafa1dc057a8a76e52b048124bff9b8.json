@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT follow_ups_failed FROM ci_pipelines WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "follow_ups_failed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "follow_ups_failed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "870a6318e409fa8525194482846224ae9dafa1dc057a8a76e52b048124bff9b8"
+}

@@ -30,7 +30,7 @@ export function LintPage({ ctx }: { ctx: Ctx }) {
   // the branch and the file are in the address: a link leads to a file's errors
   const [params, setParams] = useSearchParams();
   const gitRef = params.get("ref") ?? ctx.p.default_branch ?? "main";
-  const go = (to: { ref: string; file?: string }) => setParams(to.file ? { ref: to.ref, file: to.file } : { ref: to.ref }, { replace: true });
+  const go = (to: { ref: string; file: string }) => setParams(to, { replace: true });
   useEffect(() => void editor.preload(), []);
   const q = useQuery({
     queryKey: ["workflow-lint", ctx.p.id, gitRef],
@@ -66,7 +66,17 @@ export function LintPage({ ctx }: { ctx: Ctx }) {
                   </Link>
                 )}
               </div>
-              <Checked key={`${lint.sha} ${file}`} ctx={ctx} gitRef={gitRef} sha={shown ? lint.sha : null} file={file} committed={shown} />
+              {/* not by its commit: a push meanwhile keeps what is typed */}
+              <Checked
+                key={`${gitRef} ${file}`}
+                ctx={ctx}
+                gitRef={gitRef}
+                sha={shown ? lint.sha : null}
+                file={file}
+                committed={shown}
+                // the address keeps the file: the one shown first changes with what is pushed
+                onType={() => asked !== file && go({ ref: gitRef, file })}
+              />
             </>
           );
         }}
@@ -81,11 +91,15 @@ export function LintPage({ ctx }: { ctx: Ctx }) {
 
 /** A file in the editor, and what the server says of its text as it is typed. `sha`: null for one that isn't there yet;
  *  `committed`: what it said of the one that is. */
-function Checked({ ctx, gitRef, sha, file, committed }: { ctx: Ctx; gitRef: string; sha: string | null | undefined; file: string; committed: Linted | undefined }) {
+function Checked({ ctx, gitRef, sha, file, committed, onType }: { ctx: Ctx; gitRef: string; sha: string | null | undefined; file: string; committed: Linted | undefined; onType: () => void }) {
   const { t } = useTranslation(["ci", "code"]);
   const source = useQuery({ ...rawQuery(ctx.p.id, sha ?? "", file), enabled: !!sha });
   const [typed, setTyped] = useState<string>();
   const [goTo, setGoTo] = useState<{ line: number; column: number }>();
+  const type = (text: string) => {
+    setTyped(text);
+    onType();
+  };
   const text = typed ?? (sha ? source.data : STARTER);
   const content = useDebounced(text, 300);
   const asCommitted = !!committed && content === source.data;
@@ -107,7 +121,7 @@ function Checked({ ctx, gitRef, sha, file, committed }: { ctx: Ctx; gitRef: stri
           room
         ) : (
           <Suspense fallback={room}>
-            <CodeEditor value={text} onChange={setTyped} path={file} label={t("lint.content")} goTo={goTo} />
+            <CodeEditor value={text} onChange={type} path={file} label={t("lint.content")} goTo={goTo} />
           </Suspense>
         )}
       </div>

@@ -208,7 +208,11 @@ pub async fn newer_scan_exists(
 ) -> Result<bool> {
     sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM security_scans s JOIN ci_pipelines p ON p.id = s.pipeline_id
-                           WHERE p.project_id = $1 AND p.id > $2 AND s.report_type = $3 AND p.ref = $4 AND NOT p.tag
+                           WHERE p.project_id = $1 AND (commit_order(p.id, p.first_pipeline_id), p.id) >
+                                 (SELECT commit_order(id, first_pipeline_id), id FROM ci_pipelines WHERE id = $2)
+                             -- implied: what the index reads
+                             AND p.id >= (SELECT commit_order(id, first_pipeline_id) FROM ci_pipelines WHERE id = $2)
+                             AND s.report_type = $3 AND p.ref = $4 AND NOT p.tag
                              AND p.merge_request_id IS NULL) AS "x!""#,
         project_id,
         pipeline_id,
@@ -469,12 +473,13 @@ pub async fn open_first(e: impl PgExecutor<'_>, project_id: i64, per_file: i64) 
 /// The newest default-branch pipeline that read security reports.
 pub async fn latest_default_scan(e: impl PgExecutor<'_>, project_id: i64, default_branch: &str) -> Result<Option<i64>> {
     sqlx::query_scalar!(
-        "SELECT max(s.pipeline_id) FROM security_scans s JOIN ci_pipelines p ON p.id = s.pipeline_id
-          WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND p.merge_request_id IS NULL",
+        "SELECT s.pipeline_id FROM security_scans s JOIN ci_pipelines p ON p.id = s.pipeline_id
+          WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND p.merge_request_id IS NULL
+          ORDER BY commit_order(p.id, p.first_pipeline_id) DESC, p.id DESC LIMIT 1",
         project_id,
         default_branch
     )
-    .fetch_one(e)
+    .fetch_optional(e)
     .await
 }
 

@@ -144,7 +144,6 @@
   },
   "ready": {
     "title": "Merge readiness",
-    "pipeline": "Pipeline {{status}}",
     "pipeline_n": "Pipeline #{{iid}} {{status}}",
     "workflows_one": "{{count}} workflow: {{status}}",
     "workflows_many": "{{count}} workflows: {{status}}",

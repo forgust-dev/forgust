@@ -424,7 +424,7 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
   // what Retry runs again, named as it is
   const failedJobs = live.filter((j) => j.status === "failed").length;
   const canceledJobs = live.filter((j) => j.status === "canceled").length;
-  const retryWhat = t(failedJobs && canceledJobs ? "header.retry_both" : failedJobs ? "header.retry_failed" : "header.retry_canceled");
+  const retryWhat = t(failedJobs && canceledJobs ? "header.retry_both" : failedJobs ? "header.retry_failed" : canceledJobs ? "header.retry_canceled" : "header.retry_followers");
   const first = pickJob(p.jobs);
   return (
     <div className="stack" style={{ gap: 14 }}>
@@ -448,7 +448,7 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
                 <Square size={14} /> {t("common:actions.cancel")}
               </button>
             )}
-            {p.can_run && failedJobs + canceledJobs > 0 && !isActive(p.status) && (
+            {p.can_run && (failedJobs + canceledJobs > 0 || p.could_not_follow) && !isActive(p.status) && (
               <button className="btn" onClick={() => send("retry")}>
                 <RotateCcw size={14} /> {retryWhat}
               </button>

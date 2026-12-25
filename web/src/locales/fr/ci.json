@@ -130,6 +130,7 @@
     "retry_both": "Relancer les jobs échoués et annulés",
     "retry_failed": "Relancer les jobs échoués",
     "retry_canceled": "Relancer les jobs annulés",
+    "retry_followers": "Démarrer les workflows suivants",
     "source_by": "{{source}} par {{name}}",
     "mr": "Merge request !{{iid}}",
     "mr_label": "Merge request !{{iid}} : {{title}}",

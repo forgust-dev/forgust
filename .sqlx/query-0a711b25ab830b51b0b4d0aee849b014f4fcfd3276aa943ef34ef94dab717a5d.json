@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.iid, u.workflow, u.status FROM ci_pipelines p JOIN ci_pipelines u ON u.id = p.upstream_pipeline_id WHERE p.id = $1",
+  "query": "SELECT u.id, u.iid, u.workflow, u.status FROM ci_pipelines p JOIN ci_pipelines u ON u.id = p.upstream_pipeline_id WHERE p.id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "iid",
         "type_info": "Int8",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "workflow",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -45,8 +56,9 @@
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "3f374f13c0825e565e060ecc8461c3cc652fb227ce309ba4f7a81d7bd067d6d5"
+  "hash": "0a711b25ab830b51b0b4d0aee849b014f4fcfd3276aa943ef34ef94dab717a5d"
 }

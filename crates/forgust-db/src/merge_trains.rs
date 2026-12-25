@@ -42,7 +42,7 @@ pub async fn cars(e: impl PgExecutor<'_>, project_id: i64, target: Option<&str>)
                                merge_status_of(q.status, q.follow_ups_due)
                           FROM ci_pipelines q
                          WHERE c.pipeline_id IS NOT NULL AND q.merge_request_id = c.merge_request_id AND q.sha = c.train_sha
-                           AND q.source IN ('merge_request_event', 'workflow')
+                           AND NOT is_system_source(q.source)
                          ORDER BY coalesce(q.workflow_file, ''), q.id DESC) AS "pipeline_statuses!"
              FROM merge_train_cars c JOIN merge_requests m ON m.id = c.merge_request_id
             WHERE c.project_id = $1 AND ($2::text IS NULL OR c.target_branch = $2) ORDER BY c.target_branch, c.id"#,
@@ -65,7 +65,7 @@ pub async fn of_mr(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Opti
                                merge_status_of(q.status, q.follow_ups_due)
                           FROM ci_pipelines q
                          WHERE c.pipeline_id IS NOT NULL AND q.merge_request_id = c.merge_request_id AND q.sha = c.train_sha
-                           AND q.source IN ('merge_request_event', 'workflow')
+                           AND NOT is_system_source(q.source)
                          ORDER BY coalesce(q.workflow_file, ''), q.id DESC) AS "pipeline_statuses!"
              FROM merge_train_cars c JOIN merge_requests m ON m.id = c.merge_request_id
             WHERE c.merge_request_id = $1"#,
@@ -129,7 +129,7 @@ pub async fn of_pipeline(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Opt
     Ok(sqlx::query!(
         "SELECT c.project_id, c.target_branch FROM merge_train_cars c
            JOIN ci_pipelines p ON p.merge_request_id = c.merge_request_id AND p.sha = c.train_sha
-          WHERE p.id = $1 AND p.source IN ('merge_request_event', 'workflow') AND c.pipeline_id IS NOT NULL",
+          WHERE p.id = $1 AND NOT is_system_source(p.source) AND c.pipeline_id IS NOT NULL",
         pipeline_id
     )
     .fetch_optional(e)
@@ -144,7 +144,7 @@ pub async fn car_pipelines(e: impl PgExecutor<'_>, car: &Car) -> Result<Vec<crat
     let pipelines = sqlx::query_as!(
         crate::ci::WorkflowPipeline,
         r#"SELECT DISTINCT ON (coalesce(workflow_file, '')) id, iid, workflow, merge_status_of(status, follow_ups_due) AS "status!" FROM ci_pipelines
-            WHERE merge_request_id = $1 AND sha = $2 AND source IN ('merge_request_event', 'workflow')
+            WHERE merge_request_id = $1 AND sha = $2 AND NOT is_system_source(source)
             ORDER BY coalesce(workflow_file, ''), id DESC"#,
         car.merge_request_id,
         sha
@@ -159,7 +159,7 @@ pub async fn unfinished(e: impl PgExecutor<'_>, car: &Car) -> Result<Vec<i64>> {
     let (Some(_), Some(sha)) = (car.pipeline_id, &car.train_sha) else { return Ok(vec![]) };
     sqlx::query_scalar!(
         "SELECT id FROM ci_pipelines
-          WHERE merge_request_id = $1 AND sha = $2 AND source IN ('merge_request_event', 'workflow')
+          WHERE merge_request_id = $1 AND sha = $2 AND NOT is_system_source(source)
             AND status NOT IN ('success', 'failed', 'canceled', 'skipped') ORDER BY id",
         car.merge_request_id,
         sha

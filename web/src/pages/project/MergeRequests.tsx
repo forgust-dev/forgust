@@ -979,7 +979,12 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
               return {
                 key: c.key,
                 tone: c.tone,
-                text: pstatus ? (ci.length > 1 ? t("ready.workflows", { count: ci.length, status: statusWord(pstatus) }) : p ? t("ready.pipeline_n", { iid: p.iid, status: statusWord(pstatus) }) : t("ready.pipeline", { status: statusWord(pstatus) })) : none ? t("ready.no_workflow") : t("ready.no_pipeline"),
+                text:
+                  !pstatus || !p
+                    ? t(none ? "ready.no_workflow" : "ready.no_pipeline")
+                    : ci.length > 1
+                      ? t("ready.workflows", { count: ci.length, status: statusWord(pstatus) })
+                      : t("ready.pipeline_n", { iid: p.iid, status: statusWord(pstatus) }),
                 action: p ? (
                   <Link className="small" to={`${ctx.web}/-/pipelines/${p.iid}`}>
                     {t("ready.checks")}

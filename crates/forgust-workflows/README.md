@@ -158,7 +158,8 @@ person, with the same rights. The file is read at that commit too (GitHub's
   manual job hasn't ended.
 - Workflows can follow each other, three in a row at most after the first; one
   can't name itself.
-- It starts only if that person may still run pipelines on the branch or tag.
+- It starts only if that person may still run pipelines on the branch or tag (for
+  a merge request, push to the project).
 - With a `concurrency` group (its own or a job's), it doesn't start for a commit
   when it already did for a newer one of the same branch: a slow test of an
   older commit doesn't undo the newer one's deployment.
@@ -166,7 +167,7 @@ person, with the same rights. The file is read at that commit too (GitHub's
   train, and a canceled pipeline by nothing: a train that changes cancels its
   own.
 - If the server can't start them, after trying for a while, the first pipeline
-  fails and says so.
+  fails and says so; retrying it starts them again.
 - It counts for "the pipeline must succeed" and merge trains, as the commit's
   other workflows: a merge request isn't ready between the end of the first and
   the start of those that follow.

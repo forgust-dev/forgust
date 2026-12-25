@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipelines SET yaml_errors = NULL, follow_ups_failed = false\n          WHERE id = $1 AND follow_ups_failed AND status = 'failed'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d510cf66ec51c99c45cb5f72d9a2cfdb3555666c17759a9b8e559e47a04dcc0f"
+}

@@ -747,10 +747,10 @@ pub async fn follow_ups_due(e: impl PgExecutor<'_>, id: i64) -> Result<bool> {
 
 /// The workflows one end of `id` starts were started.
 pub async fn follow_ups_done(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
-    // what [`follow_ups_failed`] said is over; a file that doesn't read keeps its errors
+    // what [`follow_ups_failed`] said is over
     sqlx::query!(
         "UPDATE ci_pipelines p SET follow_ups_due = greatest(follow_ups_due - 1, 0),
-                yaml_errors = CASE WHEN EXISTS (SELECT 1 FROM ci_builds b WHERE b.pipeline_id = p.id) THEN NULL ELSE yaml_errors END
+                follow_ups_failed = false, yaml_errors = CASE WHEN follow_ups_failed THEN NULL ELSE yaml_errors END
           WHERE id = $1",
         id
     )
@@ -762,34 +762,61 @@ pub async fn follow_ups_done(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
 /// The workflows of a pipeline that passed can't be started: why, for its page. It then fails
 /// ([`set_pipeline_status`]): what waits for them would wait for ever, or go on without them.
 pub async fn follow_ups_failed(e: impl PgExecutor<'_>, id: i64, why: &str) -> Result<()> {
-    sqlx::query!("UPDATE ci_pipelines SET yaml_errors = $2, follow_ups_due = greatest(follow_ups_due - 1, 0) WHERE id = $1", id, why)
+    sqlx::query!("UPDATE ci_pipelines SET follow_ups_failed = true, yaml_errors = $2, follow_ups_due = greatest(follow_ups_due - 1, 0) WHERE id = $1", id, why)
         .execute(e)
         .await?;
     Ok(())
 }
 
 /// Whether the workflow `file` started already, after another one, for a later commit of the
-/// ref (and merge request) of `upstream`: one whose first pipeline is newer than its own.
-pub async fn followed_by_newer(e: impl PgExecutor<'_>, upstream: &Pipeline, file: &str) -> Result<bool> {
+/// ref (and merge request) of `p`: one whose first pipeline is newer than its own.
+pub async fn followed_by_newer(e: impl PgExecutor<'_>, p: &Pipeline, file: &str) -> Result<bool> {
     sqlx::query_scalar!(
-        r#"WITH RECURSIVE up AS (
-             SELECT q.id AS of, q.id FROM ci_pipelines q
-              WHERE q.project_id = $1 AND q.id >= $2 AND q.ref = $3 AND q.tag = $4 AND q.merge_request_id IS NOT DISTINCT FROM $5
-                AND (q.id = $2 OR (q.source = 'workflow' AND q.workflow_file = $6 AND q.sha <> $7))
-             UNION ALL
-             SELECT up.of, p.upstream_pipeline_id FROM up JOIN ci_pipelines p ON p.id = up.id WHERE p.upstream_pipeline_id IS NOT NULL
-           ), first AS (SELECT of, min(id) AS id FROM up GROUP BY of)
-           SELECT EXISTS (SELECT 1 FROM first WHERE id > (SELECT id FROM first WHERE of = $2)) AS "newer!""#,
-        upstream.project_id,
-        upstream.id,
-        upstream.git_ref,
-        upstream.tag,
-        upstream.merge_request_id,
+        r#"SELECT EXISTS (
+             SELECT 1 FROM ci_pipelines q, (SELECT commit_order(id, first_pipeline_id) AS place FROM ci_pipelines WHERE id = $2) own
+              WHERE q.project_id = $1 AND q.ref = $3 AND q.tag = $4 AND q.merge_request_id IS NOT DISTINCT FROM $5
+                AND q.source = 'workflow' AND q.workflow_file = $6 AND q.sha <> $7
+                -- its own id is newer still: what the index reads
+                AND q.id > own.place AND q.first_pipeline_id > own.place) AS "newer!""#,
+        p.project_id,
+        p.id,
+        p.git_ref,
+        p.tag,
+        p.merge_request_id,
         file,
-        upstream.sha
+        p.sha
     )
     .fetch_one(e)
     .await
+}
+
+/// Whether the pipeline failed only as the workflows that follow it could not be started.
+pub async fn could_not_follow(e: impl PgExecutor<'_>, id: i64) -> Result<bool> {
+    sqlx::query_scalar!("SELECT follow_ups_failed FROM ci_pipelines WHERE id = $1", id).fetch_one(e).await
+}
+
+/// The workflows of `id` that could not be started ([`follow_ups_failed`]) are to start again:
+/// it passed. Whether that is what it failed for.
+pub async fn follow_ups_again(c: &mut PgConnection, id: i64) -> Result<bool> {
+    let n = sqlx::query!(
+        "UPDATE ci_pipelines SET yaml_errors = NULL, follow_ups_failed = false
+          WHERE id = $1 AND follow_ups_failed AND status = 'failed'",
+        id
+    )
+    .execute(&mut *c)
+    .await?;
+    if n.rows_affected() == 0 {
+        return Ok(false);
+    }
+    // those made and canceled then don't count as started
+    sqlx::query!(
+        "UPDATE ci_pipelines SET upstream_conclusion = NULL
+          WHERE upstream_pipeline_id = $1 AND upstream_conclusion = 'success' AND status = 'canceled'",
+        id
+    )
+    .execute(&mut *c)
+    .await?;
+    set_pipeline_status(&mut *c, id, "success").await
 }
 
 /// A pipeline another one's end started.
@@ -826,19 +853,11 @@ pub async fn upstream_depth(e: impl PgExecutor<'_>, id: i64) -> Result<i64> {
     .await
 }
 
-/// A pipeline as another one names it.
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct PipelineRef {
-    pub iid: i64,
-    pub workflow: String,
-    pub status: String,
-}
-
 /// The pipeline whose end started `id`.
-pub async fn upstream_of(e: impl PgExecutor<'_>, id: i64) -> Result<Option<PipelineRef>> {
+pub async fn upstream_of(e: impl PgExecutor<'_>, id: i64) -> Result<Option<WorkflowPipeline>> {
     sqlx::query_as!(
-        PipelineRef,
-        "SELECT u.iid, u.workflow, u.status FROM ci_pipelines p JOIN ci_pipelines u ON u.id = p.upstream_pipeline_id WHERE p.id = $1",
+        WorkflowPipeline,
+        "SELECT u.id, u.iid, u.workflow, u.status FROM ci_pipelines p JOIN ci_pipelines u ON u.id = p.upstream_pipeline_id WHERE p.id = $1",
         id
     )
     .fetch_optional(e)
@@ -874,9 +893,10 @@ pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Resu
     sqlx::query_scalar!(
         "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, before_sha, source, protected, merge_request_id, schedule_id,
                                    user_id, yaml_errors, variables_enc, commit_title, status, workflow, workflow_file,
-                                   upstream_pipeline_id, upstream_conclusion, followed, merge_train)
+                                   upstream_pipeline_id, upstream_conclusion, followed, merge_train, first_pipeline_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 CASE WHEN $12::text IS NULL THEN 'created' ELSE 'failed' END, $15, $16, $17, $18, $19, $20)
+                 CASE WHEN $12::text IS NULL THEN 'created' ELSE 'failed' END, $15, $16, $17, $18, $19, $20,
+                 (SELECT commit_order(id, first_pipeline_id) FROM ci_pipelines WHERE id = $17))
          RETURNING id",
         p.project_id,
         p.iid,
@@ -1122,7 +1142,7 @@ pub fn combined_status<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Optio
     })
 }
 
-/// The newest pipeline of a workflow for a commit.
+/// A workflow's pipeline: its newest for a commit, or the one another followed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct WorkflowPipeline {
     #[serde(skip)]
@@ -2889,13 +2909,13 @@ pub async fn pipelines_with_tests(
 ) -> Result<Vec<(i64, i64)>> {
     Ok(sqlx::query!(
         r#"SELECT id AS "id!", iid AS "iid!" FROM (
-             SELECT DISTINCT ON (coalesce(p.workflow_file, '')) p.id, p.iid FROM ci_pipelines p
+             SELECT DISTINCT ON (coalesce(p.workflow_file, '')) p.id, p.iid, commit_order(p.id, p.first_pipeline_id) AS place FROM ci_pipelines p
               WHERE p.project_id = $1 AND NOT p.tag AND NOT is_system_source(p.source)
                 AND ($2::text IS NULL OR p.sha = $2)
                 AND ($3::text IS NULL OR (p.ref = $3 AND is_ref_pipeline(p.source, p.merge_request_id) AND p.status IN ('success', 'failed')))
                 AND EXISTS (SELECT 1 FROM ci_build_test_reports t WHERE t.pipeline_id = p.id)
-              ORDER BY coalesce(p.workflow_file, ''), p.id DESC
-           ) newest ORDER BY id DESC"#,
+              ORDER BY coalesce(p.workflow_file, ''), place DESC, p.id DESC
+           ) newest ORDER BY place DESC, id DESC"#,
         project_id,
         sha,
         branch
@@ -3059,14 +3079,26 @@ pub async fn head_coverage(e: impl PgExecutor<'_>, project_id: i64, sha: &str) -
 /// on its own, so that the search stops at the first.
 pub async fn branch_coverage(e: impl PgExecutor<'_>, project_id: i64, branch: &str) -> Result<Option<PipelineCoverage>> {
     Ok(sqlx::query!(
-        r#"SELECT p.id, p.iid, c.coverage AS "coverage!"
-             FROM ci_pipelines p
-             CROSS JOIN LATERAL (SELECT AVG(b.coverage) AS coverage FROM ci_builds b
-                                  WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) c
-            WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND NOT is_system_source(p.source)
-              AND is_ref_pipeline(p.source, p.merge_request_id) AND p.status IN ('success', 'failed')
-              AND c.coverage IS NOT NULL
-            ORDER BY p.id DESC LIMIT 1"#,
+        // the last one with a coverage, or one of a newer commit made since that one's first
+        r#"WITH last AS (
+              SELECT p.id, commit_order(p.id, p.first_pipeline_id) AS place
+                FROM ci_pipelines p
+                CROSS JOIN LATERAL (SELECT AVG(b.coverage) AS coverage FROM ci_builds b
+                                     WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) c
+               WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND NOT is_system_source(p.source)
+                 AND is_ref_pipeline(p.source, p.merge_request_id) AND p.status IN ('success', 'failed')
+                 AND c.coverage IS NOT NULL
+               ORDER BY p.id DESC LIMIT 1
+           )
+           SELECT p.id, p.iid, c.coverage AS "coverage!"
+                FROM ci_pipelines p
+                CROSS JOIN LATERAL (SELECT AVG(b.coverage) AS coverage FROM ci_builds b
+                                     WHERE b.pipeline_id = p.id AND NOT b.retried AND b.coverage IS NOT NULL) c
+               WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND NOT is_system_source(p.source)
+                 AND is_ref_pipeline(p.source, p.merge_request_id) AND p.status IN ('success', 'failed')
+                 AND c.coverage IS NOT NULL
+                 AND p.id BETWEEN (SELECT place FROM last) AND (SELECT id FROM last)
+               ORDER BY commit_order(p.id, p.first_pipeline_id) DESC, p.id DESC LIMIT 1"#,
         project_id,
         branch
     )
@@ -3081,14 +3113,17 @@ pub async fn branch_coverage(e: impl PgExecutor<'_>, project_id: i64, branch: &s
 pub async fn badge_coverage(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, job: Option<&str>) -> Result<Option<f64>> {
     Ok(sqlx::query!(
         r#"SELECT c.coverage
-             FROM (SELECT p.id FROM ci_pipelines p
-                    WHERE p.project_id = $1 AND p.ref = $2 AND p.status = 'success'
-                      AND NOT is_system_source(p.source) AND is_ref_pipeline(p.source, p.merge_request_id)
-                    ORDER BY p.id DESC LIMIT 100) p
+             -- in order before their jobs are read: it stops at the first that has one
+             FROM (SELECT id, place FROM (
+                     SELECT p.id, commit_order(p.id, p.first_pipeline_id) AS place FROM ci_pipelines p
+                      WHERE p.project_id = $1 AND p.ref = $2 AND p.status = 'success'
+                        AND NOT is_system_source(p.source) AND is_ref_pipeline(p.source, p.merge_request_id)
+                      ORDER BY p.id DESC LIMIT 100) last
+                    ORDER BY place DESC, id DESC) p
              CROSS JOIN LATERAL (SELECT AVG(b.coverage) AS coverage FROM ci_builds b
                                   WHERE b.pipeline_id = p.id AND NOT b.retried AND ($3::text IS NULL OR b.name = $3)) c
             WHERE c.coverage IS NOT NULL
-            ORDER BY p.id DESC LIMIT 1"#,
+            ORDER BY p.place DESC, p.id DESC LIMIT 1"#,
         project_id,
         git_ref,
         job
