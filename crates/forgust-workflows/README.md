@@ -349,7 +349,9 @@ It isn't the job's own Node: a job that builds with another takes it from its
   (`setup-node`'s or `setup-python`'s `cache:`, `setup-go`'s caching) skip
   it with a warning: use `actions/cache` or `cache:`.
 - Forgust doesn't have GitHub's API, REST or GraphQL: an action that calls
-  it here gets a 501 that says so, which most show as their error. One call
+  it here gets a 501 that says so, which most show as their error. That is
+  at `$GITHUB_API_URL` (`/api/v3`, as on GitHub Enterprise); Forgust's own API
+  is at `$GITHUB_SERVER_URL/api/v1`. One call
   is answered, `GET /repos/{owner}/{repo}`, for actions that start by reading
   the repository: without a token for a public project, else with the job's.
 

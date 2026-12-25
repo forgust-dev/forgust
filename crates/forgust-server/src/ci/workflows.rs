@@ -1122,10 +1122,10 @@ impl GitHubVars<'_> {
         let mut out = vec![plain("GITHUB_ACTIONS", "true".into()), plain("CI", "true".into())];
         out.extend(github.fields().into_iter().map(|(k, v)| plain(&format!("GITHUB_{}", k.to_ascii_uppercase()), v)));
         out.extend([
-            plain("GITHUB_API_URL", format!("{server}/api/v1")),
+            plain("GITHUB_API_URL", format!("{server}{}", crate::github_api::PATH)),
             // no such API here (`github_api` says so), but without it GitHub's
             // toolkit takes github.com's, and an action sends it the token it was given
-            plain("GITHUB_GRAPHQL_URL", format!("{server}/api/v1/graphql")),
+            plain("GITHUB_GRAPHQL_URL", format!("{server}{}/graphql", crate::github_api::PATH)),
             plain("GITHUB_RUN_ID", pl.id.to_string()),
             plain("GITHUB_RUN_NUMBER", pl.iid.to_string()),
             plain("GITHUB_RUN_ATTEMPT", self.build.attempt.to_string()),
