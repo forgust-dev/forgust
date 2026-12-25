@@ -34,7 +34,7 @@ import { StackChip, StackMap, RecentBranchBanner, StackOnFact, openMrsOf, useOpe
 import { useBranches } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
-import { readinessChecks, readinessScore } from "../../components/readiness";
+import { isReady, mergeRule, readinessChecks, readinessScore, trainBlockers } from "../../components/readiness";
 import { ActivityHead, Timeline, mergeRuns, systemEvent, threadsOf, type ActivityShows, type LogEntry } from "../../components/timeline";
 import { BlockFaces, ChipName } from "./blockMark";
 import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
@@ -1039,9 +1039,8 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
               ),
             });
           // who may merge, for one who may not: the rule, in grey under the rest, not an error
-          const rule = s.user_can_merge ? undefined : s.blockers.find((b) => / merge into `[^`]+`$/.test(b));
-          // nothing else stands in the way: ready, for whoever may merge it
-          const ready = s.can_merge || (!!rule && s.blockers.length === 1);
+          const rule = mergeRule(s);
+          const ready = isReady(s);
           // blockers the checklist does not already show
           const other = s.blockers.filter((b) => b !== rule && !/^(there are merge conflicts|approval rule|the pipeline must succeed)/.test(b));
           const { passed, total } = readinessScore(checks);
@@ -1150,8 +1149,7 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                     <Trans t={t} i18nKey="method.delete_after" values={{ branch: m.source_branch }} components={{ code: <code /> }} />
                   </Switch>
                   {(() => {
-                    // as the server: the train runs the pipeline, everything else must be ready
-                    const blockers = s.blockers.filter((b) => !b.startsWith("the pipeline must succeed"));
+                    const blockers = trainBlockers(s);
                     const broken = pstatus === "failed" || pstatus === "canceled";
                     const why = broken
                       ? t(pstatus === "failed" ? "train.failed" : "train.canceled")

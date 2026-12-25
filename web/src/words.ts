@@ -52,6 +52,29 @@ export function day(d: string): string {
   return inLocale(d.length === 10 ? new Date(y, m - 1, dd) : new Date(d), { day: "numeric", month: "short", year: "numeric" });
 }
 
+const ON_24_HOURS = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
+
+/** A time of day, on 24 hours: "14:12". */
+export const clock = (at: number | string) => new Date(at).toLocaleTimeString(locale(), ON_24_HOURS);
+
+/** "today" or "yesterday", when it is: by the calendar, a day the clocks change has not 24 hours. */
+function near(at: number, now: number): string | undefined {
+  const [day, today] = [at, now].map((t) => new Date(t)).map((d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const days = (day - today) / 86_400_000;
+  return days === 0 || days === -1 ? new Intl.RelativeTimeFormat(i18next.language, { numeric: "auto" }).format(days, "day") : undefined;
+}
+/** "Dec 23", its year with it when that is not this one. */
+const dated = (at: number, now: number) => ({ day: "numeric", month: "short", year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric" }) as const;
+
+/** A day as one calls it now: "today", "yesterday", then "Dec 23". */
+export const dayName = (at: number, now = Date.now()) => near(at, now) ?? inLocale(new Date(at), dated(at, now));
+
+/** A day and its time, as one says them now: "yesterday 18:10", "Dec 23, 14:12". */
+export function dayTime(at: number, now = Date.now()): string {
+  const day = near(at, now);
+  return day ? i18next.t("day_time", { day, time: clock(at) }) : inLocale(new Date(at), { ...dated(at, now), ...ON_24_HOURS });
+}
+
 /** Several things named in a row: "a, b and c". */
 export const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : i18next.t("and", { list: xs.slice(0, -1).join(", "), last: xs.at(-1) }));
 

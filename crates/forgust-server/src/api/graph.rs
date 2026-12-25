@@ -529,6 +529,7 @@ async fn coming(branch: &Branch<'_>, v: &Principal, p: &Project, mrs: Vec<MergeR
     for (id, _) in mrdb::approvers(&state.db, &ids).await? {
         *approvals.entry(id).or_default() += 1;
     }
+    let names: HashMap<i64, String> = mrdb::author_names(&state.db, &ids).await?.into_iter().collect();
     // where each is, and all it has that the branch does not: nothing for one whose commits are gone
     let reads: Vec<_> = mrs
         .iter()
@@ -570,6 +571,7 @@ async fn coming(branch: &Branch<'_>, v: &Principal, p: &Project, mrs: Vec<MergeR
         .into_iter()
         .map(|(m, on, mut own, oldest, tip)| {
             let approvals = approvals.get(&m.id).copied().unwrap_or(0);
+            let author_name = names.get(&m.id).cloned();
             async move {
                 let beside = async |c: Option<String>| match c {
                     Some(c) => branch.beside(&c).await.unwrap_or((0, None)),
@@ -589,7 +591,7 @@ async fn coming(branch: &Branch<'_>, v: &Principal, p: &Project, mrs: Vec<MergeR
                     title: m.title.clone(),
                     draft: m.draft,
                     author_username: m.author_username.clone(),
-                    author_name: m.imported_author.clone(),
+                    author_name,
                     source_branch: m.source_branch.clone(),
                     target_branch: m.target_branch.clone(),
                     created_at: m.created_at,

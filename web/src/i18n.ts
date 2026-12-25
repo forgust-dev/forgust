@@ -26,6 +26,7 @@ type PageWords = {
   audit: typeof import("./locales/en/audit.json");
   ci: typeof import("./locales/en/ci.json");
   code: typeof import("./locales/en/code.json");
+  commits: typeof import("./locales/en/commits.json");
   group: typeof import("./locales/en/group.json");
   ide: typeof import("./locales/en/ide.json");
   import: typeof import("./locales/en/import.json");

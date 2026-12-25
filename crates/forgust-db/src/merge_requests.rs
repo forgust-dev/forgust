@@ -1177,7 +1177,8 @@ pub struct Merged {
 pub async fn merged_as(e: impl PgExecutor<'_>, project_id: i64, commits: &[String]) -> Result<Vec<Merged>> {
     sqlx::query_as!(
         Merged,
-        r#"SELECT m.iid, m.title, u.username AS "author_username?", coalesce(u.name, m.imported_author) AS author_name,
+        r#"SELECT m.iid, m.title, u.username AS "author_username?",
+                  coalesce(nullif(u.name, ''), u.username, m.imported_author) AS author_name,
                   m.source_branch, m.target_branch, m.merge_commit_sha AS "merge_commit_sha!", m.merged_at,
                   d.base_sha AS "base_sha?", d.head_sha AS "head_sha?", coalesce(d.commits_count, 0) AS "commits_count!"
              FROM merge_requests m
@@ -1191,6 +1192,18 @@ pub async fn merged_as(e: impl PgExecutor<'_>, project_id: i64, commits: &[Strin
     )
     .fetch_all(e)
     .await
+}
+
+/// Who opened each of these, by name: their own here, else the one they had where it was imported from.
+pub async fn author_names(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<(i64, String)>> {
+    let rows = sqlx::query!(
+        r#"SELECT m.id AS "id!", coalesce(nullif(u.name, ''), u.username, m.imported_author) AS name
+             FROM merge_requests m LEFT JOIN users u ON u.id = m.author_id WHERE m.id = ANY($1)"#,
+        mr_ids
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().filter_map(|r| Some((r.id, r.name?))).collect())
 }
 
 /// The open merge requests into these branches, the ones updated last first.

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.iid, m.title, u.username AS \"author_username?\", coalesce(u.name, m.imported_author) AS author_name,\n                  m.source_branch, m.target_branch, m.merge_commit_sha AS \"merge_commit_sha!\", m.merged_at,\n                  d.base_sha AS \"base_sha?\", d.head_sha AS \"head_sha?\", coalesce(d.commits_count, 0) AS \"commits_count!\"\n             FROM merge_requests m\n             LEFT JOIN users u ON u.id = m.author_id\n             LEFT JOIN LATERAL (SELECT base_sha, head_sha, commits_count FROM merge_request_diffs\n                                 WHERE merge_request_id = m.id ORDER BY version DESC LIMIT 1) d ON true\n            WHERE m.project_id = $1 AND m.state = 'merged' AND m.merge_commit_sha = ANY($2)\n            ORDER BY m.iid",
+  "query": "SELECT m.iid, m.title, u.username AS \"author_username?\",\n                  coalesce(nullif(u.name, ''), u.username, m.imported_author) AS author_name,\n                  m.source_branch, m.target_branch, m.merge_commit_sha AS \"merge_commit_sha!\", m.merged_at,\n                  d.base_sha AS \"base_sha?\", d.head_sha AS \"head_sha?\", coalesce(d.commits_count, 0) AS \"commits_count!\"\n             FROM merge_requests m\n             LEFT JOIN users u ON u.id = m.author_id\n             LEFT JOIN LATERAL (SELECT base_sha, head_sha, commits_count FROM merge_request_diffs\n                                 WHERE merge_request_id = m.id ORDER BY version DESC LIMIT 1) d ON true\n            WHERE m.project_id = $1 AND m.state = 'merged' AND m.merge_commit_sha = ANY($2)\n            ORDER BY m.iid",
   "describe": {
     "columns": [
       {
@@ -135,5 +135,5 @@
       null
     ]
   },
-  "hash": "6deba5b5f5ec720540d4553c9ae9deea80986b793cb6b87cbf2985c4afe67e23"
+  "hash": "415a867429f5cc1dd18f478f9e7b5b4a2ae594f4e00ccc718c8b21f8c0dc3fd6"
 }

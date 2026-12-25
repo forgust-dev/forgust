@@ -9,6 +9,7 @@
   "dismiss": "Dismiss",
   "undo": "Undo",
   "just_now": "just now",
+  "day_time": "{{day}} {{time}}",
   "not_found": {
     "title": "Not found",
     "text": "This page does not exist, or you do not have access to it."

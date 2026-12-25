@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useAhead, useQuery } from "../../api/query";
+import { keepPreviousData, queryOptions, useAhead, useQuery } from "../../api/query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
 import { api, encPath, qs, refName, type S } from "../../api/client";
 import { ago, inLocale } from "../../words";
@@ -14,11 +14,12 @@ import { useCiLive } from "../../shell/live";
 import { StatusIcon } from "./ci/Status";
 import { SignatureBadge, useSignatures } from "./Signatures";
 import { usePageTitle } from "../../shell/title";
+import { chunk } from "../../lazy";
+import { withWords } from "../../i18n";
 
-/** Latest pipeline status per commit, for lists. */
-export function useCommitStatuses(ctx: Ctx, shas: string[]) {
-  useCiLive(ctx.p.id);
-  const q = useQuery({
+/** Latest pipeline status per commit, for lists (200 at a time). */
+export const commitStatusesQuery = (ctx: Ctx, shas: string[]) =>
+  queryOptions({
     queryKey: ["commit-statuses", ctx.p.id, shas.join(",")],
     queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: shas.join(",") })}`),
     enabled: shas.length > 0 && ctx.p.can_read_code,
@@ -26,6 +27,10 @@ export function useCommitStatuses(ctx: Ctx, shas: string[]) {
     // a mark at the end of a row: its page does not wait for it
     meta: { later: true },
   });
+
+export function useCommitStatuses(ctx: Ctx, shas: string[]) {
+  useCiLive(ctx.p.id);
+  const q = useQuery(commitStatusesQuery(ctx, shas));
   return new Map((q.data ?? []).map((s) => [s.sha, s]));
 }
 
@@ -105,9 +110,27 @@ export function CommitList({ ctx, list }: { ctx: Ctx; list: S["CommitInfo"][] })
   );
 }
 
+/** A branch's page: its commits a row each merge request, and the tree of what is coming into it. */
+export const branchCommits = chunk(withWords(["ci", "code", "commits", "mergeRequests"], () => import("./commits/BranchCommits")));
+const BranchCommits = branchCommits.page((m) => m.BranchCommits);
+
+/** Where the commits are: a branch's (or a tag's, or from a commit down), or those of a file or a folder. */
+export const Commits = ({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) =>
+  // no path in it: the name alone says it all
+  !refAndPath.includes("/") || refAndPath === ctx.p.default_branch ? (
+    <BranchCommits key={refAndPath} ctx={ctx} gitRef={refAndPath} />
+  ) : (
+    <Resolved key={refAndPath} ctx={ctx} refAndPath={refAndPath} />
+  );
+
+function Resolved({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
+  const r = useResolved(ctx, refAndPath);
+  return <Q q={r}>{(res) => (res.path ? <PathCommits ctx={ctx} refAndPath={refAndPath} /> : <BranchCommits ctx={ctx} gitRef={res.ref} />)}</Q>;
+}
+
 const PER_PAGE = 40;
 
-export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
+function PathCommits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const { t } = useTranslation(["code", "common"]);
   const r = useResolved(ctx, refAndPath);
   const { page, setPage } = useListAddress();
@@ -124,7 +147,7 @@ export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
           <ListHead title={t("commits.title")} />
           <div className="repo-toolbar">
             <RefPicker ctx={ctx} current={res.ref} path={res.path} kind="commits" />
-            {res.path && <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />}
+            <PathCrumbs ctx={ctx} gitRef={res.ref} path={res.path} />
             <div className="spacer" />
             <CompareButton ctx={ctx} gitRef={res.ref} />
           </div>
@@ -138,7 +161,7 @@ export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
 
 /** To the Compare page: what the ref read has that the default branch has not; from the default
  *  branch, the page to pick the other side. */
-function CompareButton({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
+export function CompareButton({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const { t } = useTranslation("code");
   const base = ctx.p.default_branch;
   const other = !!base && gitRef !== base;
@@ -148,7 +171,7 @@ function CompareButton({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
       to={other ? `${ctx.web}/-/compare/${encPath(`${base}...${gitRef}`)}` : `${ctx.web}/-/compare`}
       title={other ? t("commits.compare_with", { ref: refName(gitRef), base }) : t("commits.compare_two")}
     >
-      <ArrowLeftRight size={14} /> {t("compare.title")}
+      <ArrowLeftRight size={14} aria-hidden /> <span className="repo-wide-only">{t("compare.title")}</span>
     </Link>
   );
 }

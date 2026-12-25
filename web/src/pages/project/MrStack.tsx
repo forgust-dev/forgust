@@ -20,7 +20,7 @@ export const openMrsOf = (ctx: Ctx) =>
 export const useOpenMrs = (ctx: Ctx, enabled = true) => useQuery({ ...openMrsOf(ctx), enabled });
 
 /** "2/3" chip for list rows. */
-export function StackChip({ stack }: { stack?: S["StackBadge"] | null }) {
+export function StackChip({ stack }: { stack?: Pick<S["StackBadge"], "position" | "size"> | null }) {
   const { t } = useTranslation("mergeRequests");
   if (!stack) return null;
   return (

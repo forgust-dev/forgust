@@ -133,8 +133,9 @@ export function useCiLive(pid: number) {
         // and what a finished job's reports feed (once read, in the background,
         // the job's event comes again; what the Smart View says of each block's CI)
         // and the environments' deployments (a deploy is a job), and what the menu's notes
-        // say (a failed pipeline or schedule run, production)
-        for (const key of ["pipelines", "pipeline", "pipeline-broken", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "map-ci", "map-broken", "folder-block", "environments", "environment", "attention"])
+        // say (a failed pipeline or schedule run, production), and where a branch stands (its
+        // commits not in production yet, how what is coming into it goes)
+        for (const key of ["graph", "pipelines", "pipeline", "pipeline-broken", "job", "commit-statuses", "mr-pipelines", "mr-tests", "mr-coverage", "mr-coverage-change", "map-ci", "map-broken", "folder-block", "environments", "environment", "attention"])
           qc.invalidateQueries({ queryKey: [key, pid] });
       }, 250),
     );
@@ -145,13 +146,14 @@ const ciTimers = new Map<number, number>();
 /**
  * Refetch what is read from this project's Smart View when one of its maps changes (a commit
  * starts being mapped, its map comes in, or could not be made): the map and what is said on it,
- * the block of a file or a folder, the parts a pipeline broke, the blocks merge requests change.
+ * the block of a file or a folder, the parts a pipeline broke, the blocks merge requests and
+ * commits change.
  */
 export function useMapLive(pid: number) {
   const qc = useQueryClient();
   useProjectEvents(pid, (ev) => {
     if (ev.type !== "smart_view") return;
-    for (const key of ["map", "map-ci", "map-broken", "map-parts", "mr-map", "path-block", "folder-block", "pipeline-broken"]) qc.invalidateQueries({ queryKey: [key, pid] });
+    for (const key of ["map", "graph-blocks", "map-ci", "map-broken", "map-parts", "mr-map", "path-block", "folder-block", "pipeline-broken"]) qc.invalidateQueries({ queryKey: [key, pid] });
     // the lines of the merge requests' list
     qc.invalidateQueries({ queryKey: ["mrs", pid, "blocks"] });
     // a first read still running (a merge request just created) starts again: invalidateQueries

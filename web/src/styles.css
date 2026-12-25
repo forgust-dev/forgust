@@ -99,6 +99,14 @@
   --time-soft: #d8cec0;
   --time: #9c907e;
   --time-long: #4a433b;
+  /* the open branches of the commits' tree (pages/project/commits): to know one from another, never a
+     state, and what is merged has none */
+  --branch-1: #c62f7e;
+  --branch-2: #1a6fcc;
+  --branch-3: #7446d8;
+  --branch-4: #0c8276;
+  --branch-5: #5c7a10;
+  --branch-6: #4a5bd8;
   --shadow: 0 1px 2px rgba(60, 40, 20, 0.05), 0 1px 3px rgba(60, 40, 20, 0.04);
   /* what floats over the page: menus, popovers, toasts */
   --shadow-pop: 0 12px 32px rgba(60, 40, 20, 0.14), 0 2px 6px rgba(60, 40, 20, 0.06);
@@ -191,6 +199,12 @@
     --time-soft: #3b414c;
     --time: #767e8c;
     --time-long: #d9dbe0;
+    --branch-1: #ff8fc4;
+    --branch-2: #67b7ff;
+    --branch-3: #b99bff;
+    --branch-4: #4fd1c0;
+    --branch-5: #b5d75c;
+    --branch-6: #8fa2ff;
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
   }
@@ -274,6 +288,12 @@
   --time-soft: #3b414c;
   --time: #767e8c;
   --time-long: #d9dbe0;
+  --branch-1: #ff8fc4;
+  --branch-2: #67b7ff;
+  --branch-3: #b99bff;
+  --branch-4: #4fd1c0;
+  --branch-5: #b5d75c;
+  --branch-6: #8fa2ff;
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
@@ -4240,6 +4260,28 @@ details[open] > summary:not(.markdown *)::before {
 @container (width < 820px) {
   .repo-wide-only {
     display: none;
+  }
+}
+/* a branch's commits: with little room, the branch and the view on a line, then what the list is asked
+   for on the next, Compare its icon */
+.commits-toolbar-break ~ .select {
+  width: auto;
+  max-width: 220px;
+}
+@container (width < 700px) {
+  .commits-toolbar-break {
+    flex: 1 0 100%;
+    height: 0;
+    margin-top: -8px;
+  }
+  .commits-toolbar-break ~ .select {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 42%;
+  }
+  .commits-toolbar-break ~ .search-field {
+    flex: 1 1 120px;
+    width: auto;
   }
 }
 /* Edit: the web IDE, what it is on the right; then the editors on your computer */
@@ -9435,14 +9477,14 @@ a.row-title:hover,
 }
 /* the dot in the part's padding, out of its flow: a part on two lines has both under its first
    word, and a link's underline leaves the dot out */
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
   position: relative;
   min-width: 0;
   margin-left: calc(-1 * var(--sep));
   padding-left: var(--sep);
   overflow-wrap: anywhere;
 }
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
   content: "·";
   position: absolute;
   left: 0;
@@ -9657,6 +9699,1090 @@ a.row-title:hover,
 .sha-copy .icon-btn {
   width: 26px;
   height: 26px;
+}
+/* ---- a branch's commits (pages/project/commits): a row of text each, and one drawing behind them all,
+   the branch and those coming into it. Where the lines go (--x0, --tx) comes from lines.ts, which draws
+   them; `.small` is a box with little room, whatever the window */
+.branch-1 {
+  --c: var(--branch-1);
+}
+.branch-2 {
+  --c: var(--branch-2);
+}
+.branch-3 {
+  --c: var(--branch-3);
+}
+.branch-4 {
+  --c: var(--branch-4);
+}
+.branch-5 {
+  --c: var(--branch-5);
+}
+.branch-6 {
+  --c: var(--branch-6);
+}
+.flow {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+.flow-rows {
+  position: relative;
+  padding: 14px 0 16px;
+}
+.flow.tree > .flow-rows {
+  padding-top: 18px;
+}
+/* there is more below: the lines go on, and fade under its button; the text never does */
+.flow.more > .flow-rows {
+  padding-bottom: 76px;
+}
+.flow.more .flow-lines {
+  mask-image: linear-gradient(#000 calc(100% - 84px), transparent calc(100% - 16px));
+}
+.flow-older {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  bottom: 18px;
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.flow-older > * {
+  background: var(--bg);
+  pointer-events: auto;
+}
+
+/* the drawing: over the ground of a row, under its words */
+.flow-lines {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.flow-lines .soon {
+  stroke: var(--border-strong);
+  stroke-width: 2;
+  stroke-dasharray: 3 6;
+}
+.flow-lines :is(.trunk, .old, .red) {
+  stroke-width: 2.25;
+}
+.flow-lines .trunk {
+  stroke: var(--text);
+}
+.flow-lines .old {
+  stroke: var(--border-strong);
+}
+.flow-lines .red {
+  stroke: var(--danger);
+}
+/* a commit: its dot cut out of the line it is on */
+.flow-lines .dots {
+  fill: var(--text);
+  stroke: var(--bg);
+  stroke-width: 5;
+  paint-order: stroke;
+}
+.flow-lines .dots.was {
+  fill: var(--text-faint);
+}
+.flow-lines .dots.sick {
+  fill: var(--danger);
+}
+.flow-lines .turning {
+  stroke: var(--info);
+  stroke-width: 2;
+  stroke-dasharray: 0.68 0.32;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.flow-lines .twig {
+  stroke: var(--text-faint);
+  stroke-width: 1.75;
+}
+.flow-lines .buds {
+  fill: var(--text-faint);
+  stroke: var(--bg);
+  stroke-width: 4;
+  paint-order: stroke;
+}
+.flow-lines .clash {
+  stroke: var(--warn);
+  stroke-width: 1.75;
+}
+.flow-lane {
+  transition: opacity 180ms;
+}
+.flow-lane .cut {
+  stroke: var(--bg);
+  stroke-width: 8;
+  stroke-linecap: butt;
+}
+.flow-lane :is(.link, .dash, .live, .node, .pour) {
+  stroke: var(--c);
+}
+.flow-lane .link {
+  stroke-width: 1.25;
+  opacity: 0.4;
+  transition: opacity 180ms;
+}
+.flow-lane .dash {
+  stroke-width: 2;
+  stroke-dasharray: 5 5.5;
+  stroke-linecap: butt;
+}
+.flow-lane .live {
+  stroke-width: 2.25;
+}
+.flow-lane .node {
+  fill: var(--bg);
+  stroke-width: 2.25;
+}
+.flow-lane.lit .link {
+  opacity: 1;
+}
+.flow-lane.lit :is(.dash, .live) {
+  stroke-width: 2.75;
+}
+
+/* a row: when it was, left of the branch; what it says, right of those that are open */
+.flow-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 46px;
+  padding: 0 24px 0 var(--tx);
+}
+.flat > .flow-rows > .flow-row {
+  gap: 11px;
+  min-height: 42px;
+  /* a commit's Copy stands past it */
+  padding-right: 38px;
+}
+/* an item of the row, not a box of its own for what stands across it (the title's link) */
+.flow-row > * {
+  z-index: 2;
+  transition: opacity 180ms;
+}
+.flow-at {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 74px;
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 46px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.flat .flow-at {
+  line-height: 42px;
+}
+/* the whole row leads where its title does, but for what leads elsewhere in it */
+.flow-row.leads::before {
+  content: "";
+  position: absolute;
+  inset: 0 10px 0 calc(var(--tx) - 12px);
+  border-radius: var(--radius-lg);
+}
+.flat .flow-row.leads::before {
+  right: 8px;
+}
+.flow-row.leads:hover::before {
+  background: var(--row-hover);
+}
+.leads .flow-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.flow-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.flow-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.flow-title > :not(.flow-name) {
+  position: relative;
+  z-index: 1;
+  flex: none;
+}
+.flow-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.flow-name:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+/* what stands for several says no title of its own */
+span.flow-name {
+  color: var(--text-muted);
+}
+.flow-num {
+  color: var(--text-faint);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+/* its facts, on one line: what has no room is left out, the last first */
+.flow-row .row-meta {
+  --sep: 18px;
+  height: 18px;
+  margin-top: 1px;
+  line-height: 18px;
+  clip-path: inset(-2px -8px -2px -3px);
+  pointer-events: none;
+}
+.flow-row .row-meta :is(a, button, [title]) {
+  pointer-events: auto;
+}
+/* the branch's chip says whose they are: no dot after it */
+.flow-row .row-meta > .flow-branch + *::before {
+  content: none;
+}
+.flow-row .row-meta > .flow-branch + * {
+  margin-left: calc(8px - 2 * var(--sep));
+}
+.flow-row .row-meta > .flow-branch + .badge {
+  margin-left: calc(8px - var(--sep));
+}
+/* an open branch, by its name in its tone */
+.flow-branch {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+  height: 18px;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--c) 15%, transparent);
+  color: color-mix(in srgb, var(--c) 84%, var(--text));
+  font: 500 11.5px/18px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-ligatures: none;
+}
+.flow-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.flow-fold:hover {
+  color: var(--accent);
+}
+.flow-title > .flow-fold {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+:is(.flow-fold, .flow-next .icon-btn) > svg {
+  flex: none;
+  transition: transform 150ms var(--ease-out);
+}
+:is(.flow-fold, .flow-next .icon-btn)[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.flow-block {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+a.flow-block:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.flow-block > .block-name {
+  overflow: hidden;
+}
+.flow-block > .block-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-ci {
+  display: inline-flex;
+}
+.pill.ill {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--bg));
+}
+.pill.ill svg {
+  color: var(--danger);
+}
+/* in the list, on a line: who, what, then where and which commit, each in its column */
+.flow-face {
+  position: relative;
+  z-index: 3;
+}
+.flow-face > .avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 10px;
+}
+.flow-where {
+  display: flex;
+  flex: none;
+  width: 158px;
+}
+.flow-sha {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  width: 78px;
+}
+.flow-sha .sha-copy {
+  position: relative;
+}
+.flow-sha .icon-btn {
+  position: absolute;
+  left: 100%;
+}
+@media (hover: hover) {
+  .flow-sha .icon-btn {
+    opacity: 0;
+  }
+  .flow-row:hover .flow-sha .icon-btn,
+  .flow-sha .icon-btn:focus-visible {
+    opacity: 1;
+  }
+}
+/* whoever pushed stands on the line it was pushed to; a release has its tag there */
+.flow-spot {
+  position: absolute;
+  top: 9px;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  padding: 3px;
+  border-radius: 50%;
+  background: var(--bg);
+}
+.flow-spot.trunk {
+  --c: var(--text);
+  left: var(--x0);
+}
+.flat .flow-spot {
+  top: 7px;
+}
+.flow-spot > .avatar {
+  display: flex;
+  width: 22px;
+  height: 22px;
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.75px var(--c);
+  font-size: 10px;
+  transition: opacity 180ms;
+}
+.flow-tag {
+  position: absolute;
+  top: 12px;
+  left: calc(var(--x0) - 11px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--text);
+  box-shadow: 0 0 0 3px var(--bg);
+  color: var(--bg);
+}
+.flat .flow-tag {
+  top: 10px;
+}
+.flow-verb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 84px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.flow-verb > svg {
+  color: var(--text-faint);
+}
+/* those a row stands for */
+.flow-rows > .flow-row.flow-sub {
+  min-height: 28px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.flow-sub > .flow-at {
+  line-height: 28px;
+}
+.flow-sub .flow-name {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.flow-sub > .sha {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+/* the days, in the column of the times */
+.flow-rows > .flow-row.flow-day {
+  min-height: 36px;
+  margin: 0;
+}
+.flat > .flow-rows > .flow-row.flow-day {
+  min-height: 40px;
+}
+.flow-day > .flow-at {
+  color: var(--text-muted);
+  font-weight: 600;
+  line-height: 36px;
+}
+.flat .flow-day > .flow-at {
+  line-height: 44px;
+}
+.flow-rows > .flow-row.flow-none {
+  min-height: 66px;
+  color: var(--text-muted);
+}
+.flow-rest > a {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.flow-rows > .flow-row.flow-rest {
+  min-height: 28px;
+}
+
+/* the branch's name, where its line starts */
+.flow-chip {
+  /* where what stands beside it starts */
+  --end: 151px;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  /* centered on the branch, until its name is too long for that */
+  min-width: calc(2 * (var(--end) - var(--x0)));
+  max-width: min(46%, 340px);
+  margin-left: calc(2 * var(--x0) - var(--end));
+}
+.flow-chip > .ref-chip {
+  position: relative;
+  z-index: 2;
+}
+.flow-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding-right: 24px;
+}
+.flow-head h2 {
+  /* over the rows' words */
+  margin: 0 0 0 max(12px, calc(var(--tx) - 151px));
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.flow-head h2 .section-count {
+  margin-left: 4px;
+}
+
+/* now, between what is coming and what came; and the two lines across what came: where you left it,
+   and what production has. What they say stands on its line */
+:is(.flow-now, .flow-mark)::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 0.75px);
+  right: 0;
+  left: 74px;
+  height: 1.5px;
+  background: linear-gradient(90deg, var(--line), color-mix(in srgb, var(--line) 34%, transparent) 26%, color-mix(in srgb, var(--line) 8%, transparent));
+}
+.flow-rows > .flow-row:is(.flow-now, .flow-mark) {
+  gap: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.flow-now {
+  --line: var(--text);
+}
+.tree > .flow-rows > .flow-row.flow-now {
+  min-height: 58px;
+}
+.flat > .flow-rows > .flow-row.flow-now {
+  min-height: 52px;
+  padding-left: 0;
+}
+.flat .flow-now::after {
+  content: none;
+}
+.flow-rows > .flow-row.flow-mark {
+  min-height: 40px;
+}
+.flow-mark {
+  --line: var(--text-faint);
+}
+.flow-mark.seen {
+  --line: var(--accent);
+}
+.flow-mark::after {
+  left: calc(var(--x0) - 12px);
+}
+.flow-says {
+  min-width: 0;
+  margin-left: -12px;
+  padding: 0 12px;
+  background: var(--bg);
+}
+.flat .flow-now > .flow-says {
+  margin-left: 0;
+}
+.flow-row .flow-says > .row-meta {
+  height: auto;
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.flow-row .flow-says strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.flow-row.seen .flow-says strong {
+  color: var(--accent);
+}
+.flow-says + .pill {
+  margin-left: auto;
+}
+:is(.flow-now, .flow-mark) > .pill {
+  background: var(--bg);
+}
+:is(.flow-now, .flow-mark) > .pill + .pill {
+  margin-left: 6px;
+}
+.flow-clock {
+  position: absolute;
+  right: calc(100% - var(--x0) + 12px);
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* one that is coming, and what it opens on */
+.flow-rows > .flow-row.flow-next {
+  display: grid;
+  grid-template-rows: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  padding-right: 14px;
+}
+.flow-card {
+  min-width: 0;
+  min-height: 0;
+  margin-left: -15px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+}
+.flow-next:not(.sel) > .flow-card:hover {
+  background: var(--row-hover);
+}
+.flow-next.sel > .flow-card {
+  margin-block: 4px 10px;
+  border-color: color-mix(in srgb, var(--c) 60%, var(--border));
+  background: color-mix(in srgb, var(--bg-subtle) 78%, var(--bg));
+  box-shadow: var(--shadow-pop);
+}
+.flow-card-head {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 64px;
+}
+.flow-card-head > .avatar {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+.flow-card-head .flow-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.flow-stands {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.flow-stands > .ready-ring {
+  width: 20px;
+  height: 20px;
+}
+.flow-stands .track {
+  stroke: var(--border-strong);
+}
+.ready-ring.mini.care .done {
+  stroke: var(--warn);
+}
+.flow-unfold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.flow-unfold > div {
+  min-height: 0;
+  padding-left: 47px;
+  overflow: hidden;
+}
+.flow-about {
+  display: -webkit-box;
+  max-width: 640px;
+  margin: 0 0 14px;
+  overflow: hidden;
+  color: var(--text-muted);
+  line-height: 21px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.flow-files {
+  padding: 9px 0;
+  border-block: 1px solid var(--border);
+  font-size: 13px;
+}
+.flow-files > a {
+  display: inline-block;
+  padding: 4px 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.flow-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px 46px 46px;
+  align-items: center;
+  gap: 12px;
+  min-height: 27px;
+}
+/* a file's name stays whole: its folders give way */
+.flow-path {
+  display: flex;
+  min-width: 0;
+  font: 12.5px/1.5 var(--mono);
+  font-variant-ligatures: none;
+}
+.flow-path > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-path > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+}
+.flow-path > :last-child {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.flow-bar {
+  display: flex;
+  gap: 2px;
+  height: 4px;
+}
+.flow-bar > i {
+  flex: 0 1 0;
+  border-radius: 2px;
+}
+.flow-bar > .add {
+  min-width: 2px;
+  background: var(--ok);
+}
+.flow-bar > .del {
+  min-width: 2px;
+  background: var(--danger);
+}
+.flow-file > :is(.stat-add, .stat-del) {
+  font-size: 12.5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.flow-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 28px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.flow-facts > div {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.flow-facts dt {
+  flex: 0 0 96px;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-facts dd {
+  min-width: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.flow-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 0 18px;
+}
+.flow-why {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+/* two that cannot both land */
+.flow-rows > .flow-row.flow-clash {
+  min-height: 28px;
+  color: var(--warn);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.flow-clash .mono {
+  font-size: 12px;
+}
+.flow-bang {
+  position: absolute;
+  top: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--bg);
+  color: var(--bg);
+}
+.flow-bang::before {
+  content: "!";
+  font: 700 12px/1 var(--sans);
+}
+
+/* one pointed at, or open: its line stands out, the rest steps back */
+.flow.hot .flow-lane:not(.lit) {
+  opacity: 0.28;
+}
+.flow.hot .flow-row:not(.own) > .flow-spot:not(.trunk) > * {
+  opacity: 0.35;
+}
+.flow.focus .flow-lane:not(.lit) {
+  opacity: 0.16;
+}
+.flow.focus :is(.flow-row:not(.sel, .own, .flow-now) > :not(.flow-spot, .flow-tag), .flow-row:not(.own) > .flow-spot > *, .flow-head > h2) {
+  opacity: 0.3;
+}
+.flow.focus .flow-lines :is(.clash, .twig, .buds) {
+  opacity: 0.25;
+}
+.flow.focus .flow-now :is(.flow-says, .flow-says *, .pill) {
+  color: color-mix(in srgb, var(--text) 34%, var(--bg));
+}
+
+/* what moves: one that opens or closes in its place, and one that gets in (commits/queries.ts, `useLanding`):
+   its line fills up to the branch, its node lands there, then its row folds away as its commit's comes in
+   under now. The one motion longer than a menu's: it says who came in, where from, and what became of
+   its row */
+@media (prefers-reduced-motion: no-preference) {
+  .flow-unfold {
+    animation: flow-unfold 240ms var(--ease-out);
+  }
+  .flow-unfold.out {
+    animation: flow-fold 165ms var(--ease-in-out) both;
+  }
+  .flow-lane.go .pour {
+    animation: flow-pour 700ms cubic-bezier(0.55, 0.05, 0.25, 1) both;
+  }
+  .flow-lane.go .node {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: flow-land 260ms 640ms var(--ease-out) both;
+  }
+  .flow-next.gone {
+    animation: flow-leave 300ms var(--ease-out) both;
+  }
+  .flow-next.gone > .flow-card {
+    overflow: hidden;
+  }
+  .flow-row.fresh {
+    overflow: hidden;
+    animation: flow-enter 300ms var(--ease-out);
+  }
+}
+.flow-lane .pour {
+  stroke-width: 3;
+  stroke-dasharray: 1 1;
+}
+@keyframes flow-unfold {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes flow-fold {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes flow-pour {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes flow-land {
+  to {
+    fill: var(--c);
+    transform: scale(1.25);
+  }
+}
+@keyframes flow-leave {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes flow-enter {
+  from {
+    height: 0;
+    min-height: 0;
+    opacity: 0;
+  }
+  to {
+    height: 46px;
+  }
+}
+
+/* with little room: no column of times, the facts on as many lines as they take, the title on two */
+.flow.small > .flow-rows {
+  padding-top: 12px;
+}
+.flow.small .flow-row {
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 0;
+  padding-right: 12px;
+}
+.flow.small :is(.flow-came, .flow-push) {
+  padding-block: 10px;
+}
+.flow.small .flow-row.leads::before {
+  inset: 2px 6px 2px calc(var(--tx) - 8px);
+}
+.flow.small .flow-title {
+  align-items: flex-start;
+}
+.flow.small .flow-name {
+  display: -webkit-box;
+  font-size: 14px;
+  line-height: 19px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.flow.small .row-meta {
+  height: auto;
+  clip-path: inset(-8px -8px -8px -3px);
+}
+.flow.small .flow-spot {
+  top: 9px;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  padding: 2px;
+}
+.flow.small .flow-spot > .avatar {
+  width: 20px;
+  height: 20px;
+  box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px var(--c);
+}
+.flow.small .flow-tag {
+  top: 10px;
+}
+.flow.small .flow-row.flow-sub {
+  align-items: center;
+  min-height: 26px;
+}
+.flow.small .flow-sub .flow-name {
+  -webkit-line-clamp: 1;
+  font-size: 13px;
+}
+.flow.small .flow-row.flow-day {
+  min-height: 0;
+  padding-block: 14px 4px;
+}
+.flow.small .flow-day > .flow-at {
+  position: static;
+  width: auto;
+  line-height: 18px;
+  text-align: left;
+}
+.flow.small .flow-chip {
+  justify-content: flex-start;
+  min-width: 0;
+  max-width: 42%;
+  margin-left: 8px;
+}
+.flow.small .flow-head h2 {
+  margin-left: 12px;
+}
+.flow.small .flow-row:is(.flow-now, .flow-mark) {
+  align-items: center;
+}
+.flow.small.tree .flow-row.flow-now {
+  min-height: 56px;
+}
+.flow.small.flat .flow-row.flow-now {
+  min-height: 48px;
+}
+.flow.small .flow-row.flow-mark {
+  min-height: 38px;
+}
+.flow.small .flow-now::after {
+  left: 20px;
+}
+.flow.small .flow-mark::after {
+  left: 10px;
+}
+.flow.small .flow-clock {
+  right: auto;
+  left: 6px;
+}
+.flow.small .flow-says {
+  margin-left: -8px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  line-height: 17px;
+}
+.flow.small.flat .flow-now > .flow-says {
+  margin-left: 2px;
+}
+.flow.small .flow-row.flow-next {
+  padding-right: 8px;
+}
+.flow.small .flow-card {
+  margin-left: -9px;
+  padding: 0 4px 0 8px;
+}
+.flow.small .flow-card-head {
+  position: relative;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 0;
+  padding-block: 15px 10px;
+}
+.flow.small .flow-card-head > .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+}
+.flow.small .flow-card-head .flow-title {
+  padding-right: 4px;
+}
+.flow.small .flow-card-head .flow-name {
+  font-size: 14.5px;
+  line-height: 20px;
+}
+.flow.small .flow-card-head .row-meta {
+  margin-top: 4px;
+}
+/* the last line, which its button ends */
+.flow.small .flow-stands {
+  margin: 5px 36px 0 0;
+}
+.flow.small .flow-card-head > .icon-btn {
+  position: absolute;
+  right: -2px;
+  bottom: 2px;
+}
+.flow.small .flow-unfold > div {
+  padding-right: 4px;
+  padding-left: 0;
+}
+.flow.small .flow-file {
+  grid-template-columns: minmax(0, 1fr) 40px 42px 40px;
+  gap: 8px;
+}
+.flow.small .flow-path > :first-child {
+  display: none;
+}
+.flow.small .flow-facts {
+  grid-template-columns: minmax(0, 1fr);
+}
+.flow.small .flow-row.flow-clash {
+  padding-block: 4px 6px;
+  line-height: 18px;
+}
+.flow.small .flow-bang {
+  top: 9px;
+}
+@media (pointer: coarse) {
+  /* a finger takes 32 px, whatever shows */
+  .flow-fold::before,
+  .flow-row .row-meta a::after,
+  .flow-title > a:not(.flow-name)::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+  }
+  .flow-fold {
+    position: relative;
+  }
 }
 .pager {
   display: flex;
