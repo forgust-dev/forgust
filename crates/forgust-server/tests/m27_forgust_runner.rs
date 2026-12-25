@@ -702,6 +702,75 @@ async fn a_job_survives_a_lost_connection(pool: sqlx::PgPool) {
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
 }
 
+/// A job whose log the database refuses `refusals` times, midway and at its
+/// end: the log is whole all the same, each line once.
+async fn a_log_survives_refused_writes(pool: sqlx::PgPool, refusals: u32, reconnects: bool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (_, runner_id, token) = project_runner(&owner, "forgust").await;
+    let project = forgust_db::ci::runner(&srv.state.db, runner_id).await.unwrap().unwrap().project_id.unwrap();
+    let mut runner = common::scripted_runner::ScriptedRunner::start(&srv, runner_id, &token).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", "on: push\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n", "ci")
+        .await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let job = runner.next().await;
+    let id = job.job.id.0;
+
+    // a sequence counts them: a refused write takes nothing back from it
+    let refuse = format!(
+        "CREATE SEQUENCE refused;
+         CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+             IF nextval('refused') <= {refusals} THEN RAISE EXCEPTION 'refused by the test'; END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER refuse BEFORE INSERT ON ci_job_trace_chunks FOR EACH ROW EXECUTE FUNCTION refuse()"
+    );
+    let stored = |line: &'static str| {
+        let (owner, url) = (owner.clone(), format!("/api/v1/projects/{project}/jobs/{id}/trace"));
+        async move {
+            eventually("the line to be stored", Duration::from_secs(30), || async {
+                let log = plain_log(owner.ok_get(&url).await["content"].as_str().unwrap());
+                log.contains(line).then_some(log)
+            })
+            .await
+        }
+    };
+    job.line("one");
+    stored("one").await;
+    let connected = || async { forgust_db::ci::machine(&srv.state.db, runner_id).await.unwrap().unwrap().connected_at };
+    let first = connected().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(refuse)).execute(&srv.state.db).await.unwrap();
+    job.line("two");
+    // a frame of its own, after the refused one
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    job.line("three");
+    stored("three").await;
+    assert_eq!(connected().await != first, reconnects, "whether the runner had to come back");
+
+    // the last piece: nothing comes after it but the job's end
+    sqlx::query("SELECT setval('refused', 1, false)").execute(&srv.state.db).await.unwrap();
+    job.line("four");
+    job.finish(common::scripted_runner::Outcome::Success);
+    eventually("the job to end", Duration::from_secs(30), || async { (the_build(&srv).await.status == "success").then_some(()) }).await;
+    let log = stored("one").await;
+    assert!(log.ends_with("one\ntwo\nthree\nfour\n"), "{log}");
+    assert_eq!(log.matches("two").count(), 1, "nothing sent twice: {log}");
+    runner.stop().await;
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_log_write_refused_for_a_moment_is_tried_again(pool: sqlx::PgPool) {
+    a_log_survives_refused_writes(pool, 2, false).await;
+}
+
+/// Longer than the server tries: the runner comes back, and sends again what isn't stored.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_log_write_refused_for_long_is_sent_again(pool: sqlx::PgPool) {
+    a_log_survives_refused_writes(pool, 6, true).await;
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_runner_that_never_comes_back_fails_its_jobs(pool: sqlx::PgPool) {
     let srv = TestServer::start_with(pool, |c| c.ci.runner_grace_secs = 1).await;

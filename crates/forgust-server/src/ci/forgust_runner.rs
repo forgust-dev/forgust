@@ -86,7 +86,8 @@ impl Connected {
         id
     }
 
-    fn remove(&self, runner: i64, id: u64) {
+    /// Close connection `id` of `runner`, unless a newer one took its place.
+    pub(super) fn remove(&self, runner: i64, id: u64) {
         let mut conns = self.conns.lock().unwrap();
         if conns.get(&runner).is_some_and(|c| c.id == id) {
             conns.remove(&runner);
@@ -311,7 +312,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String, over_tls: b
         }
     };
 
-    let (logs, mut log_answers) = Logs::new(state.clone(), runner);
+    let (logs, mut log_answers) = Logs::new(state.clone(), runner, conn);
     let mut s = Session {
         state: state.clone(),
         runner,
