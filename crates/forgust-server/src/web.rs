@@ -13,6 +13,16 @@ use crate::auth::authz::ProjectAction;
 use crate::error::ApiError;
 use crate::state::AppState;
 
+/// The JSON schema of `.forgust/workflows`, for editors: public, and read from any site.
+pub async fn workflow_schema() -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, "application/schema+json"),
+        (header::CACHE_CONTROL, "public, max-age=3600"),
+        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+    ];
+    (headers, forgust_workflows::SCHEMA).into_response()
+}
+
 /// Everything that is not `/api`, `/health` or `/metrics`.
 pub async fn fallback(State(state): State<AppState>, req: Request) -> Response {
     let path = req.uri().path().to_string();

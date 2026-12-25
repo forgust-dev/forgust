@@ -535,6 +535,12 @@ impl Reader {
                     found
                 });
                 let platform = get(m, "platform").and_then(|v| self.text(v, &join(path, "platform"), true));
+                if let Some(t) = &platform
+                    && !t.value.contains("${{")
+                    && let Err(e) = check_platform(&t.value)
+                {
+                    self.err(t.pos, &t.path, e);
+                }
                 Some(ImageSpec { name, entrypoint, pull_policy, platform })
             }
             _ => {
@@ -810,7 +816,7 @@ impl Reader {
                 self.err(n.pos, &join(path, "conclusions"), format!("unknown conclusion `{c}`: use success, failure or cancelled"));
             }
         }
-        Some(WorkflowFilter { workflows, conclusions })
+        Some(WorkflowFilter { pos: n.pos, workflows, conclusions })
     }
 
     // ---- jobs

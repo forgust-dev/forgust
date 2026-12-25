@@ -142,6 +142,7 @@ pub enum InputKind {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WorkflowFilter {
+    pub pos: Pos,
     /// Names of the workflows whose end triggers this one.
     pub workflows: Vec<String>,
     /// Empty: any.
@@ -402,6 +403,10 @@ pub const PLATFORMS: [&str; 10] = [
     "linux/loong64",
     "linux/mips64le",
 ];
+
+pub fn check_platform(p: &str) -> Result<(), String> {
+    if PLATFORMS.contains(&p) { Ok(()) } else { Err(format!("`{p}` is not a platform: {}", PLATFORMS.join(", "))) }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServiceSpec {

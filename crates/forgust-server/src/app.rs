@@ -309,6 +309,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::services::message_signatures::router())
         // the MCP server and its OAuth sign-in (ADR-0025)
         .merge(crate::oauth::router())
+        .route("/-/schemas/workflow.json", get(crate::web::workflow_schema))
         .fallback(crate::web::fallback)
         .layer(middleware::from_fn_with_state(state.clone(), security_headers))
         // Pages sites (their own hosts, their own headers): before anything else

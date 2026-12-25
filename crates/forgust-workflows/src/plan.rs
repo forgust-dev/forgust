@@ -511,8 +511,8 @@ impl Planner<'_> {
             None => None,
             Some(t) => {
                 let p = self.render(t, matrix)?;
-                if !PLATFORMS.contains(&p.as_str()) {
-                    self.errs.push(Error::invalid(t.pos, &t.path, format!("`{p}` is not a platform: {}", PLATFORMS.join(", "))));
+                if let Err(e) = check_platform(&p) {
+                    self.errs.push(Error::invalid(t.pos, &t.path, e));
                     return None;
                 }
                 Some(p)
