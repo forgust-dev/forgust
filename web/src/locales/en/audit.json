@@ -34,7 +34,14 @@
     "Own": "rename, move or delete",
     "CreateProject": "create projects",
     "CreateSubgroup": "create subgroups",
-    "ManageMembers": "members"
+    "ManageMembers": "members",
+    "Merge": "merge",
+    "Review": "review",
+    "Assign": "assign issues",
+    "Comments": "delete comments",
+    "Deploy": "protected environments",
+    "Findings": "security findings",
+    "Internal": "internal comments and confidential issues"
   },
   "visibility": {
     "private": "private",
@@ -300,7 +307,7 @@
     "group_transferred": "<who/> moved the group {{from}} to <about/>",
     "group_deleted": "<who/> deleted the group {{path}}",
     "project_created": "<who/> created the project <about/>",
-    "project_updated": "<who/> changed <about/>'s settings<now>, now {{visibility}}</now>",
+    "project_updated": "<who/> changed <about/>'s settings<now>, now {{visibility}}</now><main>, default branch now <ref>{{main}}</ref></main>",
     "project_path_changed": "<who/> renamed {{from}} to <about/>",
     "project_transferred": "<who/> moved {{from}} to <about/>",
     "project_archived": "<who/> archived <about/>",
@@ -359,6 +366,15 @@
     "approval_rule_removed": "<who/> removed the approval rule “{{name}}”<in> in <about/></in>",
     "push_rules_changed": "<who/> changed the push rules<in> in <about/></in>",
     "webhook_added": "<who/> added a webhook to {{url}}<in> in <about/></in>",
+    "webhook_removed": "<who/> removed the webhook to {{url}}<in> from <about/></in>",
+    "ci_variable_set": {
+      "added": "<who/> added the CI/CD variable <code>{{key}}</code><in> to <about/></in>",
+      "changed": "<who/> changed the CI/CD variable <code>{{key}}</code><in> in <about/></in>"
+    },
+    "ci_variable_removed": "<who/> removed the CI/CD variable <code>{{key}}</code><in> from <about/></in>",
+    "job_token_access_added": "<who/> let the CI jobs of {{project}} read <about/>",
+    "job_token_access_removed": "<who/> stopped the CI jobs of {{project}} from reading <about/>",
+    "ci_settings_changed": "<who/> changed the CI/CD settings<in> in <about/></in>",
     "branch_created": "<who/> created the branch <ref>{{branch}}</ref><in> in <about/></in>",
     "branch_deleted": "<who/> deleted the branch <ref>{{branch}}</ref><in> in <about/></in>",
     "tag_created": "<who/> created the tag <ref>{{tag}}</ref><in> in <about/></in>",
@@ -387,6 +403,22 @@
       "git": "<who/> cloned or fetched <about/> over {{protocol}}"
     },
     "environment_stopped": "<who/> stopped the environment {{environment}}<in> in <about/></in>",
+    "runner_added": "<who/> added the runner “{{name}}”<in> to <about/></in>",
+    "runner_changed": {
+      "paused": "<who/> paused the runner “{{name}}”<in> in <about/></in>",
+      "resumed": "<who/> resumed the runner “{{name}}”<in> in <about/></in>",
+      "changed": "<who/> changed the runner “{{name}}”<in> in <about/></in>"
+    },
+    "runner_removed": "<who/> removed the runner “{{name}}”<in> from <about/></in>",
+    "runner_token_reset": "<who/> gave the runner “{{name}}” a new token<in> in <about/></in>",
+    "schedule_added": "<who/> added the pipeline schedule “{{name}}”<in> to <about/></in>",
+    "schedule_changed": {
+      "paused": "<who/> paused the pipeline schedule “{{name}}”<in> in <about/></in>",
+      "resumed": "<who/> resumed the pipeline schedule “{{name}}”<in> in <about/></in>",
+      "changed": "<who/> changed the pipeline schedule “{{name}}”<in> in <about/></in>"
+    },
+    "schedule_removed": "<who/> removed the pipeline schedule “{{name}}”<in> from <about/></in>",
+    "environment_deleted": "<who/> deleted the environment {{environment}}<in> in <about/></in>",
     "registry_tag_deleted": "<who/> deleted the image {{repository}}:{{tag}}<in> in <about/></in>",
     "registry_repository_deleted": "<who/> deleted the images of {{repository}}<in> in <about/></in>",
     "registry_chart_deleted": "<who/> deleted the Helm chart {{repository}}<in> in <about/></in>",

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::auth::authz::{ProjectAction, can_project};
+use crate::auth::authz::{ProjectAction, asking, can_project};
 use crate::auth::{ClientIp, Principal};
 use crate::error::ApiError;
 use crate::services::images;
@@ -206,13 +206,13 @@ fn valid_name(name: &str) -> bool {
     name.len() <= 255 && re.is_match(name)
 }
 
-/// What a principal may do on a project's images.
+/// What a principal may do on a project's images (asked, not used: [`token`] audits what it grants).
 async fn actions_for(state: &AppState, principal: &Principal, p: &Project) -> RegResult<Vec<String>> {
     let mut actions = Vec::new();
     if can_project(state, principal, ProjectAction::PullImages, p).await? {
         actions.push("pull".to_string());
     }
-    if can_project(state, principal, ProjectAction::PushImages, p).await? {
+    if asking(can_project(state, principal, ProjectAction::PushImages, p)).await? {
         actions.extend(["push".to_string(), "delete".to_string()]);
     }
     Ok(actions)
@@ -270,6 +270,10 @@ async fn token(State(state): State<AppState>, Query(q): Query<TokenQuery>, ip: C
             // answers as one that does not exist
             if granted.is_empty() {
                 continue;
+            }
+            // a pull asks for no more: only a token that can push uses an administrator's rights
+            if principal.is_admin() && granted.iter().any(|a| a != "pull") {
+                can_project(&state, &principal, ProjectAction::PushImages, &p).await?;
             }
             access.push(Access { kind: "repository".into(), name: name.into(), actions: granted });
         }

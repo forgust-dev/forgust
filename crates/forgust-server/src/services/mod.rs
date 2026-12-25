@@ -83,16 +83,41 @@ pub(crate) async fn check_note_change(
         Some(_) if !own => Err(ApiError::forbidden("you can only edit your own comments")),
         Some(b) if b.trim().is_empty() => Err(ApiError::bad("the comment is empty")),
         Some(_) => Ok(()),
-        None if own || crate::auth::authz::project_role(state, principal, p).await?.level >= forgust_db::access::MAINTAINER => Ok(()),
+        None if own => Ok(()),
+        None if crate::auth::authz::project_role(state, principal, p).await?.level >= forgust_db::access::MAINTAINER => {
+            crate::auth::authz::past_role(state, principal, p.id, "Comments", forgust_db::access::MAINTAINER).await;
+            Ok(())
+        }
         None => Err(ApiError::forbidden("only the author or a Maintainer can delete a comment")),
     }
 }
 
-/// Append to the audit log; failures are logged, never surfaced.
+/// What an event is about: a project, else a group; neither, the instance.
+pub(crate) fn owner_target(project_id: Option<i64>, namespace_id: Option<i64>) -> Option<(&'static str, i64)> {
+    project_id.map(|i| ("project", i)).or(namespace_id.map(|i| ("namespace", i)))
+}
+
+/// Remove an LFS lock; someone else's (than `by`'s) is audited.
+pub(crate) async fn remove_lfs_lock(
+    state: &AppState,
+    principal: &Principal,
+    lock: &forgust_db::lfs_locks::LfsLock,
+    by: i64,
+) -> crate::error::ApiResult<()> {
+    forgust_db::lfs_locks::delete(&state.db, lock.project_id, lock.id).await?;
+    if lock.owner_id != by {
+        let details = serde_json::json!({ "path": lock.path, "user_id": lock.owner_id });
+        audit(state, principal, "lfs_lock_removed", Some(("project", lock.project_id)), details, None).await;
+    }
+    Ok(())
+}
+
+/// Append to the audit log; failures are logged, never surfaced. `ip`: none for the request's own, when it is `principal`'s.
 pub async fn audit(state: &AppState, principal: &Principal, action: &str, target: Option<(&str, i64)>, details: Value, ip: Option<&str>) {
     // done by an administrator signed in as the user: say so
     let details = with_field(details, "impersonated_by", principal.impersonator());
-    write_audit(state, principal.kind(), principal.id(), action, target, details, ip).await;
+    let request = crate::auth::request_ip(principal);
+    write_audit(state, principal.kind(), principal.id(), action, target, details, ip.or(request.as_deref())).await;
 }
 
 /// The one way an audit row is written: checked against the catalogue (in
@@ -123,6 +148,17 @@ pub(crate) async fn write_audit(
     if let Err(e) = forgust_db::audit::insert(&state.db, ev).await {
         tracing::warn!(error = %e, action, "failed to write audit event");
     }
+}
+
+/// The settings `now` holds, with those it changed as they were (`previous`): the details of an
+/// event about a whole settings object.
+pub(crate) fn settings_change(before: &impl serde::Serialize, now: &impl serde::Serialize) -> Value {
+    let (before, now) = (serde_json::to_value(before).unwrap_or_default(), serde_json::to_value(now).unwrap_or_default());
+    let previous: serde_json::Map<String, Value> = match before {
+        Value::Object(m) => m.into_iter().filter(|(k, v)| now.get(k) != Some(v)).collect(),
+        _ => Default::default(),
+    };
+    with_field(now, "previous", Some(Value::Object(previous)))
 }
 
 /// `details` with `key` set, when there is a value (details that are no

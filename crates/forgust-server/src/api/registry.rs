@@ -303,16 +303,10 @@ pub async fn set_cleanup_policy(
 ) -> ApiResult<Json<CleanupPolicy>> {
     let p = project_for(&state, &principal, &id, ProjectAction::Admin).await?;
     check_policy(&policy)?;
+    let before = rdb::cleanup_policy(&state.db, p.id).await?;
     rdb::set_cleanup_policy(&state.db, p.id, &policy).await?;
-    services::audit(
-        &state,
-        &principal,
-        "registry_cleanup_policy_changed",
-        Some(("project", p.id)),
-        serde_json::to_value(&policy).unwrap_or_default(),
-        None,
-    )
-    .await;
+    let details = services::settings_change(&before, &policy);
+    services::audit(&state, &principal, "registry_cleanup_policy_changed", Some(("project", p.id)), details, None).await;
     Ok(Json(rdb::cleanup_policy(&state.db, p.id).await?))
 }
 

@@ -14,7 +14,7 @@
 //!   while an administrator is signed in as the user;
 //! - `repeated` is on throttled events (at most one row a minute per
 //!   principal, action and target): how many were held back since the last
-//!   row;
+//!   row; `also_from`: a few of the other addresses those came from;
 //! - people are referenced by id, never by name or address, so that erasing
 //!   a person leaves nothing of them in `details` (the API looks names up
 //!   when the log is read: `target_name`, and `user_name` for `user_id`, the
@@ -23,7 +23,7 @@
 use serde::Serialize;
 
 /// The catalogue's version, see the module docs.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
 pub struct EventType {
@@ -63,6 +63,7 @@ const P: &[&str] = &["project"];
 const N: &[&str] = &["namespace"];
 const PN: &[&str] = &["project", "namespace"];
 const NONE: &[&str] = &[];
+const SCHEDULE: &[&str] = &["schedule", "name", "ref", "cron", "cron_timezone", "active", "workflow", "owner_id"];
 
 pub const EVENTS: &[EventType] = &[
     // sign-in and sessions
@@ -195,13 +196,19 @@ pub const EVENTS: &[EventType] = &[
     e("admin_granted", ADMIN, U, &["provider"], "The user became an administrator (`provider`: when a sign-in provider's groups said so)."),
     e("admin_revoked", ADMIN, U, &["provider"], "The user is no longer an administrator."),
     e("admin_bypass", ADMIN, PN, &["action"], "An administrator did something their own role would not allow (principal `admin`)."),
-    e("instance_settings_updated", ADMIN, NONE, &["*"], "Instance settings changed; `details` holds every setting after the change."),
-    e("banner_set", ADMIN, NONE, &["text", "until"], "The instance banner changed."),
+    e(
+        "instance_settings_updated",
+        ADMIN,
+        NONE,
+        &["*"],
+        "Instance settings changed; `details` holds every setting after the change, `previous` those it changed.",
+    ),
+    e("banner_set", ADMIN, NONE, &["text", "tone", "until", "previous"], "The instance banner changed."),
     e(
         "storage_quota_changed",
         ADMIN,
         &["namespace", "project"],
-        &["scope", "bytes"],
+        &["scope", "bytes", "previous_bytes"],
         "A storage quota changed (no target, `scope: default`: the default one).",
     ),
     e("backup_started", ADMIN, NONE, &[], "An administrator started a backup."),
@@ -276,7 +283,7 @@ pub const EVENTS: &[EventType] = &[
         "project_updated",
         SPACES,
         P,
-        &["visibility", "previous_visibility"],
+        &["visibility", "previous_visibility", "default_branch", "previous_default_branch"],
         "A project's name, description, default branch or visibility changed.",
     ),
     e("project_path_changed", SPACES, P, &["from", "to"], "A project was renamed (its path)."),
@@ -356,8 +363,26 @@ pub const EVENTS: &[EventType] = &[
         "A merge request approval rule was added or changed.",
     ),
     e("approval_rule_removed", ACCESS, P, &["id", "name", "previous"], "An approval rule was removed."),
-    e("push_rules_changed", ACCESS, P, &["*"], "Push rules changed; `details` holds them."),
-    e("webhook_added", ACCESS, PN, &["url", "events", "format"], "A webhook was added."),
+    e("push_rules_changed", ACCESS, P, &["*"], "Push rules changed; `details` holds them, `previous` those it changed."),
+    e("webhook_added", ACCESS, PN, &["url", "events", "format"], "A webhook was added (`url`: its site alone, the rest can be a secret)."),
+    e("webhook_removed", ACCESS, PN, &["url", "events"], "A webhook was removed (`url`: its site alone)."),
+    e(
+        "ci_variable_set",
+        ACCESS,
+        PN,
+        &["key", "source", "type", "protected", "masked", "value_entered", "previous"],
+        "A CI/CD variable was added or changed (`previous` null: a new one; `value_entered`: whether its value was written, never the value).",
+    ),
+    e("ci_variable_removed", ACCESS, PN, &["key"], "A CI/CD variable was removed."),
+    e("job_token_access_added", ACCESS, P, &["project", "project_id"], "Another project's CI jobs may read this one (`project`: which)."),
+    e("job_token_access_removed", ACCESS, P, &["project", "project_id"], "Another project's CI jobs may no longer read this one."),
+    e(
+        "ci_settings_changed",
+        ACCESS,
+        P,
+        &["*"],
+        "CI/CD settings changed (what merging needs, job tokens, runners); `details` holds them, `previous` those it changed.",
+    ),
     // repositories and code
     e(
         "push_rejected",
@@ -403,6 +428,26 @@ pub const EVENTS: &[EventType] = &[
     e("release_link_added", CODE, P, &["tag", "name", "url", "path", "link_type"], "A link (an asset) was added to a release."),
     e("release_link_deleted", CODE, P, &["tag", "name", "url", "path", "link_type"], "A link (an asset) of a release was removed."),
     // CI, registry and built-in services
+    e("runner_added", BUILTIN, PN, &["runner", "name", "kind"], "A runner was added, to a project, a group or (no target) the instance."),
+    e(
+        "runner_changed",
+        BUILTIN,
+        PN,
+        &["runner", "name", "kind", "tags", "run_untagged", "protected_only", "paused", "maximum_timeout_secs", "host", "previous"],
+        "A runner was paused, resumed, or what it takes changed (`previous`: what it changed).",
+    ),
+    e("runner_removed", BUILTIN, PN, &["runner", "name", "kind"], "A runner was removed."),
+    e("runner_token_reset", BUILTIN, PN, &["runner", "name", "kind"], "A runner got a new token: its machine is to be registered again."),
+    e("schedule_added", BUILTIN, P, SCHEDULE, "A pipeline schedule was added."),
+    e(
+        "schedule_changed",
+        BUILTIN,
+        P,
+        &["schedule", "name", "ref", "cron", "cron_timezone", "active", "workflow", "owner_id", "previous"],
+        "A pipeline schedule changed (`previous`: what it changed; who changes it becomes its owner).",
+    ),
+    e("schedule_removed", BUILTIN, P, SCHEDULE, "A pipeline schedule was removed."),
+    e("environment_deleted", BUILTIN, P, &["environment"], "A stopped environment was deleted, with its deployments."),
     e("environment_stopped", BUILTIN, P, &["environment"], "An environment was stopped."),
     e("registry_tag_deleted", BUILTIN, P, &["repository", "tag"], "A container image tag was deleted."),
     e("registry_repository_deleted", BUILTIN, P, &["repository"], "A container image repository was deleted."),
@@ -421,7 +466,13 @@ pub const EVENTS: &[EventType] = &[
         &["removed", "tags"],
         "The registry's cleanup removed tags, run by hand or by its schedule (`system`); `tags` names the first hundred.",
     ),
-    e("registry_cleanup_policy_changed", BUILTIN, P, &["*"], "The registry cleanup policy changed; `details` holds it."),
+    e(
+        "registry_cleanup_policy_changed",
+        BUILTIN,
+        P,
+        &["*"],
+        "The registry cleanup policy changed; `details` holds it, `previous` what it changed.",
+    ),
     e("renovate_enabled", BUILTIN, P, &[], "Built-in Renovate turned on for the project."),
     e("renovate_disabled", BUILTIN, P, &[], "Built-in Renovate turned off for the project."),
     e("renovate_group_default", BUILTIN, N, &["enabled", "projects"], "A group turned Renovate on or off for its projects."),
@@ -517,7 +568,7 @@ pub const EVENTS: &[EventType] = &[
 ];
 
 /// Keys every event may carry, see the module docs.
-const CONVENTIONAL: &[&str] = &["impersonated_by", "repeated"];
+const CONVENTIONAL: &[&str] = &["impersonated_by", "repeated", "also_from"];
 
 /// What is wrong with an event about to be written, against its entry: not
 /// catalogued, a target type it does not list, a `details` key it does not
@@ -613,6 +664,7 @@ mod tests {
         use serde_json::json;
         assert_eq!(mismatch("logout", Some("user"), &json!({})), None);
         assert_eq!(mismatch("logout", Some("user"), &json!({ "impersonated_by": 1 })), None, "conventional keys");
+        assert_eq!(mismatch("logout", Some("user"), &json!({ "repeated": 2, "also_from": ["10.0.0.5"] })), None, "a throttled event's");
         assert!(mismatch("nope", None, &json!({})).is_some());
         assert!(mismatch("logout", Some("project"), &json!({})).is_some(), "a target it does not list");
         assert!(mismatch("logout", Some("user"), &json!({ "why": 1 })).is_some(), "a field it does not list");

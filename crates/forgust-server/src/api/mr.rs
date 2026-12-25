@@ -286,7 +286,7 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
     let versions = mrdb::diffs(&state.db, m.id).await?;
     let approvals = mrdb::approvals(&state.db, m.id, p.id).await?;
     let me = v.direct_user().map(|u| u.id);
-    let can_edit = mr::may_edit(&state, &v, &p, &m).await.is_ok();
+    let can_edit = crate::auth::authz::asking(mr::may_edit(&state, &v, &p, &m)).await.is_ok();
     let role = crate::auth::authz::project_role(&state, &v, &p).await?;
     let level = role.level;
     let labels = labels_by_mr(&state, &[m.id]).await?.remove(&m.id).unwrap_or_default();
@@ -832,10 +832,16 @@ pub async fn create_hook(
         None => None,
     };
     forgust_db::webhooks::create(&state.db, pid, nid, &req.url, sealed.as_deref(), &req.events, format).await?;
-    let target = pid.map(|i| ("project", i)).or(nid.map(|i| ("namespace", i)));
-    crate::services::audit(&state, &p0, "webhook_added", target, json!({ "url": req.url, "events": req.events, "format": format }), None)
-        .await;
+    let target = crate::services::owner_target(pid, nid);
+    let details = json!({ "url": hook_site(&req.url), "events": req.events, "format": format });
+    crate::services::audit(&state, &p0, "webhook_added", target, details, None).await;
     Ok(Json(forgust_db::webhooks::list(&state.db, pid, nid).await?))
+}
+
+/// Where a webhook goes, for the audit log: its site alone, as a chat app's whole address lets
+/// whoever has it post there.
+fn hook_site(url: &str) -> String {
+    url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default()
 }
 
 /// Delete a webhook of a project or a group (`{kind}`: `projects` or `groups`; admins).
@@ -846,9 +852,13 @@ pub async fn delete_hook(
     Path((kind, id, hook_id)): Path<(String, String, i64)>,
 ) -> ApiResult<Json<Value>> {
     let (pid, nid) = hook_owner(&state, &p0, &kind, &id).await?;
+    let hook = forgust_db::webhooks::find(&state.db, hook_id).await?;
     if !forgust_db::webhooks::delete(&state.db, hook_id, pid, nid).await? {
         return Err(ApiError::NotFound);
     }
+    let details = json!({ "url": hook.as_ref().map(|h| hook_site(&h.url)), "events": hook.as_ref().map(|h| &h.events) });
+    let target = crate::services::owner_target(pid, nid);
+    crate::services::audit(&state, &p0, "webhook_removed", target, details, None).await;
     Ok(Json(json!({ "ok": true })))
 }
 
