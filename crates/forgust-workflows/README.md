@@ -347,8 +347,11 @@ It isn't the job's own Node: a job that builds with another takes it from its
   of the job.
 - Actions that use GitHub's cache service through its toolkit
   (`setup-node`'s or `setup-python`'s `cache:`, `setup-go`'s caching) skip
-  it with a warning: use `actions/cache` or `cache:`. Actions that call
-  GitHub's REST API don't work.
+  it with a warning: use `actions/cache` or `cache:`.
+- Forgust doesn't have GitHub's API, REST or GraphQL: an action that calls
+  it here gets a 501 that says so, which most show as their error. One call
+  is answered, `GET /repos/{owner}/{repo}`, for actions that start by reading
+  the repository: without a token for a public project, else with the job's.
 
 **Docker actions** run in a container of their own beside the job's, on the
 job's network (its services answer by alias), with its CPU and memory
@@ -407,7 +410,9 @@ token by itself, unlike on GitHub: in it, `github.token` is empty, an
 input's default included, since an action written for github.com would send
 it there. The log says so when an input is left empty. One that calls this
 Forgust is given it: `with: { token: "${{ github.token }}" }`; for
-github.com, give it a token made there.
+github.com, give it a token made there. `actions/github-script`, which
+refuses an empty token, gets the word `not-given` for one: its script runs,
+and a call it makes with it is refused.
 
 These actions are the runner's own steps, whatever the source; an input
 the table doesn't name is refused, never ignored:
@@ -418,6 +423,33 @@ the table doesn't name is refused, never ignored:
 | `actions/cache`, `actions/cache/restore`, `actions/cache/save` | A cache restored there and, for `actions/cache`, saved after the job's steps when they succeeded, unless it was found under its own key: that save step is then skipped (as on GitHub; a fallback's doesn't count). `actions/cache/save` always saves, as does `cache:`, unless the files are still as they were restored under that key. | `key`: text, values known when the pipeline is created, `runner.os`, and at its end one `hashFiles(…)` of up to 32 workspace paths or patterns (`**/Cargo.lock`, `!` to leave some out); `restore-keys`: one start of an older key a line, as `key` but without `hashFiles`; `path`: workspace paths, `!` to leave one out. Outputs `cache-hit` (the key itself was there) and `cache-matched-key`. |
 | `actions/upload-artifact` | The paths join the job's artifacts, uploaded when the job ends: a job's uploads share one `if:` (`success()`, `failure()`, `always()`). | `name` (`artifact` by default), `path`, `retention-days`; `compression-level` changes nothing. |
 | `actions/download-artifact` | The artifacts of the jobs it `needs`: those that uploaded `name`, or all. They are unpacked where they were, in the workspace. | `name`, `path` (`.` only). |
+
+#### What works
+
+Widely used actions of the GitHub marketplace, each run from github.com on
+2026-12-25 with `runs-on: ubuntu-latest` (`buildpack-deps:noble`), and those of
+`docker/` that run `docker` in `docker:29-cli`:
+
+| Action | | |
+|---|---|---|
+| `actions/checkout`, `cache`, `upload-artifact`, `download-artifact` | Works | The runner's own steps, with the inputs above. |
+| `actions/setup-node@v7`, `setup-python@v7`, `setup-java@v6`, `setup-go@v7` | Works | Their own caching is skipped with a warning. |
+| `astral-sh/setup-uv@v7`, `ruby/setup-ruby@v1` | Works | |
+| `pnpm/action-setup@v6` | Works | After `actions/setup-node`: it runs the job's `npm`. |
+| `hashicorp/setup-terraform@v4` | Works | With `terraform_wrapper: false`, or after `actions/setup-node`: its wrapper runs on the job's Node. |
+| `dtolnay/rust-toolchain@stable` | Works | |
+| `Swatinem/rust-cache@v2` | Does nothing | It needs GitHub's cache service, and ends without a word: use `actions/cache`. |
+| `golangci/golangci-lint-action@v9` | Works | After `actions/setup-go`; its cache is skipped with a warning. |
+| `dorny/paths-filter@v4` | Works on a push | On a merge request it asks GitHub's API if it is given a `token`: leave it out. |
+| `docker/login-action@v4` | Works | In an image with the `docker` command. |
+| `peaceiris/actions-gh-pages@v4` | Works | It pushes a branch, which the job's token can't: give it a token with `write_repository` as `personal_token`. |
+| `aws-actions/configure-aws-credentials@v6` | Reaches AWS | Tried with keys AWS refuses, not with real ones. |
+| `actions/github-script@v9` | In part | A script that doesn't call `github.*` works. |
+| `docker/setup-qemu-action@v4`, `setup-buildx-action@v4`, `build-push-action@v7` | No | They need a Docker engine, and a job has none. |
+| `docker/metadata-action@v6` | Works | For a private project, or one in a subgroup, with `github-token: "${{ github.token }}"`. |
+| `codecov/codecov-action@v7` | Works | Tried with `dry_run`, without an upload. |
+| `softprops/action-gh-release@v3`, `peter-evans/create-pull-request@v8`, `actions/stale@v11` | No | GitHub's API. `create-pull-request` pushes its branch first, when its `token` may. |
+| `actions/labeler@v7` | No | GitHub's API; it takes the refusal for a missing pull request, and ends well having done nothing. |
 
 ### Expressions
 
@@ -444,7 +476,8 @@ expression can't mix them with the ones above.
 | `env.NAME` | The job's variables, with those earlier steps added. |
 | `secrets.NAME` | A masked CI variable, or one of the job's `secrets:`; `secrets.GITHUB_TOKEN` is the job token. |
 | `job.status` | `success`, `failure` or `cancelled`. |
-| `runner.os`, `runner.arch`, `runner.temp` | `Linux`; `X64` or `ARM64`; a temporary directory. |
+| `runner.os`, `runner.arch`, `runner.temp`, `runner.tool_cache` | `Linux`; `X64` or `ARM64`; a temporary directory; where `setup-*` actions install. |
+| `runner.debug` | Empty: there is no debug logging to turn on. |
 | `needs.<job>.outputs.NAME` | An output of a job this one needs (its `outputs:`). |
 | `needs.<job>.result` | How that job ended: `success`, `failure`, `cancelled` or `skipped`; a matrix's jobs as one. |
 | `success()`, `failure()`, `always()`, `cancelled()` | In `if:`. |

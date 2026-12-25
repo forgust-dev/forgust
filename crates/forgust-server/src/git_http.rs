@@ -61,7 +61,7 @@ pub async fn find_project(state: &AppState, full_path: &str) -> ApiResult<Option
 /// Passwords are rate limited like the web login.
 pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp) -> ApiResult<Principal> {
     let Some(raw) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else { return Ok(Principal::Anonymous) };
-    if let Some(bearer) = raw.strip_prefix("Bearer ") {
+    if let Some(bearer) = crate::auth::credentials(raw, "Bearer") {
         let bearer = bearer.trim();
         // job tokens over git HTTP are a switch, whichever way they are sent
         if bearer.starts_with(crypto::prefix::JOB) && !state.cfg.features.ci_job_token_git_http {
@@ -69,7 +69,7 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         }
         return principal_from_token(state, bearer).await?.ok_or(ApiError::Unauthorized);
     }
-    let Some(b64) = raw.strip_prefix("Basic ") else { return Err(ApiError::Unauthorized) };
+    let Some(b64) = crate::auth::credentials(raw, "Basic") else { return Err(ApiError::Unauthorized) };
     let decoded = STANDARD.decode(b64.trim()).map_err(|_| ApiError::Unauthorized)?;
     let decoded = String::from_utf8(decoded).map_err(|_| ApiError::Unauthorized)?;
     let (username, password) = decoded.split_once(':').ok_or(ApiError::Unauthorized)?;

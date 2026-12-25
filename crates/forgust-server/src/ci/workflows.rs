@@ -980,7 +980,7 @@ fn over_tls(env: &mut Vec<forgust_runner_protocol::job::EnvVar>, external: &str,
     let (from, to) = (external.trim_start_matches("http://"), via.trim_start_matches("https://"));
     for e in env.iter_mut() {
         match e.name.as_str() {
-            "CI_SERVER_URL" | "CI_API_V4_URL" | "GITHUB_SERVER_URL" | "GITHUB_API_URL" => {
+            "CI_SERVER_URL" | "CI_API_V4_URL" | "GITHUB_SERVER_URL" | "GITHUB_API_URL" | "GITHUB_GRAPHQL_URL" => {
                 if let Some(rest) = e.value.strip_prefix(external) {
                     e.value = format!("{via}{rest}");
                 }
@@ -1084,7 +1084,6 @@ impl GitHubVars<'_> {
         let (p, pl) = (self.project, self.pipeline);
         let git_ref = if pl.tag { GitRef::Tag(pl.git_ref.clone()) } else { GitRef::Branch(pl.git_ref.clone()) };
         let server = state.cfg.server.external_url.trim_end_matches('/');
-        let owner = p.full_path.rsplit_once('/').map_or("", |(o, _)| o);
         let actor = self.user.map(|u| u.username.as_str()).unwrap_or_default();
         let github = forgust_workflows::GitHub {
             event_name: event_name(&pl.source, pl.tag).unwrap_or_default(),
@@ -1099,13 +1098,7 @@ impl GitHubVars<'_> {
         let mut ev = serde_json::json!({
             "ref": git_ref.full(),
             "after": pl.sha,
-            "repository": {
-                "full_name": p.full_path,
-                "name": p.full_path.rsplit('/').next().unwrap_or(&p.full_path),
-                "owner": { "login": owner },
-                "html_url": format!("{server}/{}", p.full_path),
-                "default_branch": p.default_branch.clone().unwrap_or_default(),
-            },
+            "repository": crate::github_api::repository_json(&state.cfg, p),
             "sender": { "login": actor },
         });
         if !pl.before_sha.is_empty() && pl.before_sha.bytes().any(|b| b != b'0') {
@@ -1128,6 +1121,9 @@ impl GitHubVars<'_> {
         out.extend(github.fields().into_iter().map(|(k, v)| plain(&format!("GITHUB_{}", k.to_ascii_uppercase()), v)));
         out.extend([
             plain("GITHUB_API_URL", format!("{server}/api/v1")),
+            // no such API here (`github_api` says so), but without it GitHub's
+            // toolkit takes github.com's, and an action sends it the token it was given
+            plain("GITHUB_GRAPHQL_URL", format!("{server}/api/v1/graphql")),
             plain("GITHUB_RUN_ID", pl.id.to_string()),
             plain("GITHUB_RUN_NUMBER", pl.iid.to_string()),
             plain("GITHUB_RUN_ATTEMPT", self.build.attempt.to_string()),

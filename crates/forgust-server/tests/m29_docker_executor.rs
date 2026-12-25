@@ -1085,9 +1085,12 @@ async fn start_runner(
         engine(&["volume", "rm", "-f", v]).await;
     }
     let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
+    // over the server's own TLS when the test asks for it
+    let (url, _) = srv.state.cfg.runner_url();
     let cfg_path = dir.join("config.toml");
-    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, token, None).await.unwrap();
-    cfg.docker.slots = 2;
+    let mut cfg = forgust_runner::register::register(&cfg_path, &url, token, None).await.unwrap();
+    // more for the marketplace's many jobs
+    cfg.docker.slots = if std::env::var_os("FORGUST_TEST_MARKETPLACE").is_some() { 4 } else { 2 };
     cfg.docker.agent = Some(agent);
     if host_network {
         cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
@@ -1964,4 +1967,83 @@ async fn a_machine_becomes_a_runner_in_one_command(pool: sqlx::PgPool) {
     let (_, runner_log) = engine(&["exec", &name, "cat", "/tmp/runner.log"]).await;
     assert_eq!(status, "success", "{log}\n--- runner:\n{runner_log}");
     assert!(log.contains("user=forgust-ci in=/var/lib/forgust-runner/builds/"), "{log}");
+}
+
+/// The marketplace's most used actions, from github.com, one job each
+/// (`fixtures/marketplace.yml`), over the server's own TLS: those that work
+/// here, and what the others say. Opt in with `FORGUST_TEST_MARKETPLACE` too,
+/// a folder for the jobs' logs: it needs github.com, and tells what the
+/// actions do today, so CI doesn't run it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn marketplace_actions(pool: sqlx::PgPool) {
+    const NO_API: &str = "Forgust doesn't have GitHub's API";
+    const NO_ENGINE: &str = "failed to connect to the docker API";
+    /// The jobs that fail, and what their log says.
+    const FAIL: &[(&str, &str)] = &[
+        // the example keys of AWS's documentation, which AWS itself refuses
+        ("aws-credentials", "The security token included in the request is invalid"),
+        ("docker-qemu", NO_ENGINE),
+        ("docker-buildx", NO_ENGINE),
+        ("docker-build-push", NO_ENGINE),
+        ("gh-release", NO_API),
+        ("script-api", NO_API),
+        ("script-graphql", NO_API),
+        ("create-pull-request", NO_API),
+        ("stale", NO_API),
+    ];
+    /// It takes any error of the API for a merge request that isn't there.
+    const DOES_NOTHING: (&str, &str) = ("labeler", "Could not find pull request #1, skipping");
+    let logs = std::env::var_os("FORGUST_TEST_MARKETPLACE").map(std::path::PathBuf::from);
+    let Some(logs) = logs.filter(|_| enabled()) else {
+        eprintln!("skipped: set FORGUST_TEST_MARKETPLACE to a folder for the logs, to run github.com's actions");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let node_dir = test_node_dir(dir.path()).expect("a Node (FORGUST_TEST_NODE_DIR)");
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start_with(pool, |c| c.server.runner_tls_url = "https://localhost:{port}".into()).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    // the job's token doesn't push
+    let push = owner.ok_post("/api/v1/user/tokens", json!({ "name": "push", "scopes": ["write_repository"] })).await;
+    owner
+        .ok_post(&format!("/api/v1/projects/{project}/variables"), json!({ "key": "PUSH_TOKEN", "value": push["token"], "masked": true }))
+        .await;
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir), true).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, "go.mod", "module example.com/app\n\ngo 1.25\n", "go").await;
+    commit_file(&work, "main.go", "package main\n\nfunc main() {}\n", "main").await;
+    commit_file(&work, "Dockerfile", "FROM scratch\nCOPY main.go /\n", "image").await;
+    commit_file(&work, ".forgust/workflows/ci.yml", include_str!("fixtures/marketplace.yml"), "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let builds = eventually("the jobs to end", Duration::from_secs(1800), || async {
+        let pipeline: Option<(i64, Option<String>)> = sqlx::query_as("SELECT id, yaml_errors FROM ci_pipelines WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        let (id, refused) = pipeline?;
+        assert_eq!(refused, None, "the pipeline was refused");
+        let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, id).await.unwrap();
+        (!builds.is_empty() && builds.iter().all(ended)).then_some(builds)
+    })
+    .await;
+    let mut wrong = vec![];
+    for b in &builds {
+        let log = job_log(&owner, project, b.id).await;
+        std::fs::write(logs.join(format!("{}.log", b.name)), &log).unwrap();
+        println!("{:8} {}", b.status, b.name);
+        let as_said = match FAIL.iter().find(|(name, _)| *name == b.name) {
+            Some((_, why)) => b.status == "failed" && log.contains(why),
+            None => b.status == "success" && (b.name != DOES_NOTHING.0 || log.contains(DOES_NOTHING.1)),
+        };
+        if !as_said {
+            wrong.push(&b.name);
+        }
+    }
+    assert!(wrong.is_empty(), "not as said here and in the README: {wrong:?} (logs in {})", logs.display());
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }
