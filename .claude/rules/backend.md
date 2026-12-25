@@ -7,7 +7,7 @@ paths:
 - A v1 handler has `#[utoipa::path]` and a doc comment (it becomes the OpenAPI description), its route in `api/mod.rs` and its path in `api/openapi.rs`; `v4/` follows GitLab's API and field names
 - What the viewer may not see is `ApiError::NotFound`, never `Forbidden`: a private project's existence must not leak
 - Authorize with `project_for(…, ProjectAction::…)` and the narrowest action: `ReadCode` for code and CI data, `Push` to change them, `Admin` for settings
-- Changes an owner or administrator would want to trace go through `services::audit`, with the event added to `services/audit_events.rs` (debug builds fail on one it doesn't list)
+- Changes an owner or administrator would want to trace go through `services::audit`, with the event added to `services/audit_events.rs` (debug builds fail on one it doesn't list), its sentence to `audit.json` and the details it says to `components/auditWords.tsx`
 - Slow work or work that can fail outside the request (reading a report, a network call, a scan) is a task in `jobs.rs` with a `job_key`, enqueued in the same transaction as what triggers it; when its result lands, publish an `Event`: the web app only refetches on events
 - A text is stored as written, an imported one too: its links are worked out as it is shown, for whoever reads it (`services::refs`: `#12`, `!45`, `@name`; `services::origin_links`: the project's own address where it was imported from), so after a cache shared by its readers (`ResponseCache`), never in it
 - Untrusted input (reports, archives, uploads, YAML) is bounded: compressed size, inflated size, counts; past a limit keep what was read and say so; a file that can't be read is recorded, not a failed job; XML through the helpers in `ci/reports.rs`

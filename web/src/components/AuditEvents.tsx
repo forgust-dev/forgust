@@ -137,7 +137,7 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
           ) : (
             <div className="list">
               {rows(events).map((r) => (
-                <div className="item small" key={r.e.id}>
+                <div className="item small audit-row" key={r.e.id}>
                   {/* the event's name for whoever looks it up in the catalogue */}
                   <span className="grow" title={r.e.action}>
                     {r.more.length === 0 ? <AuditSentence e={r.e} where={target} /> : r.e.action === "session_expired" ? <Expired r={r} /> : <Rights r={r} where={target} />}

@@ -108,6 +108,10 @@ test("the registry's cleanup is said in words, changed in a window, and runs onc
     await save.click();
     await expect(card).toContainText("Off: everything stays until someone deletes it.");
     expect((await api("get", policy)).enabled).toBe(false);
+
+    // the project's log keeps that it ran, and what it took
+    await page.goto(`${web}/-/audit`);
+    await expect(page.getByText(/ran the registry's cleanup: 3\stags removed$/)).toBeVisible();
   } finally {
     await remove();
   }

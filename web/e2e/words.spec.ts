@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { test, expect, apiCall, isMobile, P } from "./fixtures";
 import { name, push, pushTo } from "./image";
@@ -276,6 +277,19 @@ for (const [what, under, paths, forms] of PAGES)
     test.slow();
     await reads(page, paths.map((x) => under + x), forms);
   });
+
+test("every event of the audit log is a whole sentence, even with none of its details", async ({ page }) => {
+  test.skip(isMobile(page), "the sentences are the same on a phone");
+  const { event } = JSON.parse(readFileSync(new URL("../src/locales/en/audit.json", import.meta.url), "utf8"));
+  const actions = [...new Set(Object.keys(event).map((k) => k.replace(/_(one|many|other)$/, "")))];
+  const of = { details: {}, created_at: ago(1), principal_kind: "user", principal_name: "root", target_type: "project", target_id: 1, target_name: name };
+  await page.route("**/api/v1/admin/audit", (r) => r.fulfill({ json: actions.map((action, i) => ({ id: i + 1, action, ...of })) }));
+  await page.goto("/admin/audit");
+  const rows = page.locator("main .list > .item");
+  await expect(rows).toHaveCount(actions.length);
+  // a value the sentence is not given shows by its name: "{{tag}}"
+  expect((await rows.allTextContents()).filter((x) => x.includes("{{"))).toEqual([]);
+});
 
 test("a job, a commit and Ctrl+K say nothing outside the catalogs", async ({ page }) => {
   const call = await apiCall(page);

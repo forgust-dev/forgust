@@ -13699,6 +13699,11 @@ mark {
 .list > .item.wrap > .grow {
   min-width: 12rem;
 }
+/* an event names what machines read, with no space to break at (an image, an address): on a phone it
+   breaks before it reaches the time */
+.list > .item.audit-row > .grow {
+  overflow-wrap: anywhere;
+}
 /* a machine's access says too much to share its lines with its buttons there */
 @media (max-width: 600px) {
   .list > .item.access-row > .grow {
