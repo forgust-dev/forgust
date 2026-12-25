@@ -1,4 +1,5 @@
-import { test, expect, P, apiCall, isMobile } from "./fixtures";
+import { test, expect, P, apiCall, freshProject, isMobile } from "./fixtures";
+import { pushTo } from "./image";
 
 // A form of several fields saves with its one Save, grey until something in it changes, "Saved"
 // beside it after (SaveRow, useSaved); a switch whose options say what gets deleted waits for it.
@@ -52,48 +53,62 @@ test("the default storage quota saves as every setting does", async ({ page }) =
   }
 });
 
-test("the registry's cleanup waits for its Save, then runs", async ({ page }) => {
+test("the registry's cleanup is said in words, changed in a window, and runs once asked", async ({ page, request }) => {
   test.skip(isMobile(page), "the form is the same on a phone");
-  const api = await apiCall(page);
-  const pid = (await api("get", `/resolve?path=${P.slice(1)}`)).id;
-  const policy = `/projects/${pid}/registry/cleanup_policy`;
-  const was = await api("get", policy);
-  await page.goto(`${P}/-/container_registry`);
-  const on = page.getByRole("switch", { name: "Clean up tags every day" });
-  const form = page.locator("form", { has: on });
-  const save = form.getByRole("button", { name: "Save", exact: true });
+  const { project, web, api, remove } = await freshProject(page, "cleanup", { "README.md": "# Cleanup\n" });
+  const policy = `/projects/${project.id}/registry/cleanup_policy`;
   try {
-    await expect(on).not.toBeChecked();
-    await expect(save).toBeDisabled();
+    // two images to go, one of them under two tags, and the one to keep
+    const { bearer } = await pushTo(request, project.full_path, ["1.0.0"]);
+    await pushTo(request, project.full_path, ["1.1.0", "stable"], { bearer });
+    await pushTo(request, project.full_path, ["1.2.0", "latest"], { bearer });
+    await page.goto(`${web}/-/container_registry`);
+    const card = page.getByRole("region", { name: "Cleanup", exact: true });
+    await expect(card).toContainText("Off: everything stays until someone deletes it.");
+    const window_ = page.getByRole("dialog", { name: "Change the cleanup" });
+    const on = window_.getByRole("switch", { name: "Clean up tags every day" });
+    const save = window_.getByRole("button", { name: "Save", exact: true });
+    const change = () => card.getByRole("button", { name: "Change" }).click();
+
     // its options once it is on; flipping it saved nothing
+    await change();
+    await expect(on).not.toBeChecked();
     await on.click();
-    const keep = form.getByLabel("Keep the newest");
-    await expect(keep).toBeVisible();
+    await window_.getByLabel("Keep the newest").fill("1");
+    await window_.getByLabel("Remove tags older than (days)").fill("");
     expect((await api("get", policy)).enabled).toBe(false);
-    await keep.fill("3");
+    // what it would remove is said before it is saved
+    await expect(window_.getByRole("group", { name: "What it would remove now" })).toContainText("stable");
+    await expect(window_.locator("details")).not.toHaveAttribute("open");
     await save.click();
-    await expect(form.getByRole("status")).toContainText("Saved");
-    await page.reload();
-    await expect(on).toBeChecked();
-    await expect(keep).toHaveValue("3");
-    // what it would remove is said before it runs: as many as the button then asks about
-    const says = form.getByText(/^Now, it would remove/);
-    await expect(says).toBeVisible();
-    const run = form.getByRole("button", { name: "Run now" });
-    if (/nothing/.test((await says.textContent()) ?? "")) await expect(run).toBeDisabled();
-    else {
-      await run.click();
-      await page.getByRole("alertdialog").getByRole("button", { name: "Remove tags" }).click();
-      await expect(page.getByText(/tags? removed\. The space/)).toBeVisible();
-    }
+    await expect(window_).toHaveCount(0);
+    await expect(card).toContainText("Cleanup, every day");
+    await expect(card).toContainText("Keeps the newest of each image. Removes the others. Today, it would remove 3 tags.");
+
+    // it asks, naming them; then there is nothing left to run it for
+    await card.getByRole("button", { name: "Run now" }).click();
+    const asked = page.getByRole("alertdialog");
+    for (const tag of ["1.0.0", "1.1.0", "stable"]) await expect(asked).toContainText(`${project.path}:${tag}`);
+    await asked.getByRole("button", { name: "Remove tags" }).click();
+    await expect(page.getByText(/^3 tags removed\. The space/)).toBeVisible();
+    await expect(card).toContainText("Today, it would remove nothing.");
+    await expect(card.getByRole("button", { name: "Run now" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: `Image ${project.path}`, exact: true })).toContainText("2 tags");
+
+    // chosen by their names, the card says the pattern and its fields are open
+    await change();
+    await window_.locator("summary").click();
+    await window_.getByLabel("Tags that may be removed").fill("dev-.*");
+    await save.click();
+    await expect(card).toContainText("Removes only tags that match dev-.*.");
+    await change();
+    await expect(window_.getByLabel("Tags that may be removed")).toHaveValue("dev-.*");
     // off again, once saved
     await on.click();
     await save.click();
-    await expect(form.getByRole("status")).toContainText("Saved");
-    await page.reload();
-    await expect(on).not.toBeChecked();
+    await expect(card).toContainText("Off: everything stays until someone deletes it.");
     expect((await api("get", policy)).enabled).toBe(false);
   } finally {
-    await api("put", policy, was);
+    await remove();
   }
 });

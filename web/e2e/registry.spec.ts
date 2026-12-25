@@ -1,21 +1,31 @@
-import { ADMIN, test, expect, P, isMobile } from "./fixtures";
-import { name, push, pushTo } from "./image";
+import type { Page } from "@playwright/test";
+import { ADMIN, test, expect, P, apiCall, freshProject, isMobile } from "./fixtures";
+import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
+import { name, push, pushTo, signIn } from "./image";
 
-// An image pushed over /v2/ (as docker does) shows on the project's Container registry page, with
-// a page of its own, one per tag, and where its tag is deleted.
+// What is pushed over /v2/ (as docker and helm do) shows by itself: on its registry's page, an image to a
+// row with all its tags, each tag its own page where it is deleted; in the project's menu, on its Overview
+// and on the job that pushed it.
+
+const unique = (page: Page) => `${Date.now() % 1_000_000}-${isMobile(page) ? "m" : "d"}`;
+/** The image of the shared project itself, as the pages call it. */
+const SHOP = name.split("/").at(-1)!;
+const rows = (page: Page) => page.locator("main .list.rows > .item");
+/** The image, or the chart, a page is about: from its row in the list. */
+const open = (page: Page, image: string) => page.getByRole("region", { name: `Image ${image}`, exact: true }).getByRole("link", { name: image, exact: true }).click();
 
 test("an image pushed over the registry API has its page, its tag's, and can be deleted there", async ({ page, request }) => {
-  const tag = `e2e-${Date.now() % 1_000_000}-${isMobile(page) ? "m" : "d"}`;
+  const tag = `e2e-${unique(page)}`;
   const bearer = await push(request, tag);
 
   await page.goto(`${P}/-/container_registry`);
-  await expect(page.getByText("Push an image")).toBeVisible();
-  await page.getByRole("region", { name: `Image ${name}`, exact: true }).getByRole("link", { name }).click();
+  await expect(page.getByRole("link", { name: "Push an image" })).toBeVisible();
+  await open(page, SHOP);
   await expect(page).toHaveURL(/container_registry\/\d+$/);
 
   // one tag among them, then what is in it
   await page.getByRole("searchbox", { name: "Find a tag" }).fill(tag);
-  const row = page.getByRole("region", { name: `Tag ${tag}`, exact: true });
+  const row = page.getByRole("region", { name: tag, exact: true });
   await expect(row).toContainText("linux/amd64");
   await expect(row).toContainText(`by ${ADMIN}`);
   await row.getByRole("link", { name: tag, exact: true }).click();
@@ -31,27 +41,56 @@ test("an image pushed over the registry API has its page, its tag's, and can be 
   await expect(page.getByRole("alertdialog")).toContainText(`Delete the tag ${tag}?`);
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete tag", exact: true }).click();
   await expect(page).toHaveURL(/container_registry\/\d+$/);
-  await expect(page.getByRole("region", { name: `Tag ${tag}`, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: tag, exact: true })).toHaveCount(0);
   const gone = await request.get(`/v2/${name}/manifests/${tag}`, { headers: bearer });
   expect(gone.status()).toBe(404);
 });
 
+test("an image is one row with all its tags: five, the others in place, and any of them finds it", async ({ page, request }) => {
+  const image = `tags-${unique(page)}`;
+  const { bearer } = await pushTo(request, `${name}/${image}`, ["latest", "1", "1.4", "1.4.2", "stable", "main", "nightly"]);
+  await pushTo(request, `${name}/${image}`, ["1.4.3"], { bearer });
+  await page.goto(`${P}/-/container_registry`);
+  await expect(page.getByRole("region", { name: `Image ${image}`, exact: true })).toContainText("8 tags");
+  await open(page, image);
+
+  // the last pushed first; `latest`, pushed long before the others, is still one of the five
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).first().locator(".registry-tag")).toHaveText(["1.4.3"]);
+  const row = rows(page).nth(1);
+  const tags = row.locator(".registry-tag");
+  await expect(tags).toHaveCount(5);
+  await expect(tags.last()).toHaveText("latest");
+  await row.getByRole("button", { name: "Show 2 more tags" }).click();
+  await expect(tags).toHaveCount(7);
+  // the button is gone: the keyboard is on the first tag it brought
+  await expect(tags.nth(5)).toBeFocused();
+
+  // found by any of them, it keeps the others: those that match first
+  await page.getByRole("searchbox", { name: "Find a tag" }).fill("stab");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(tags.or(rows(page).first().locator(".registry-tag")).first()).toHaveText("stable");
+  await page.getByRole("searchbox", { name: "Find a tag" }).fill("nothing-has-this");
+  await expect(page.getByText("No tag matches “nothing-has-this”.")).toBeVisible();
+});
+
 test("a tag pushed while the page is open comes in by itself", async ({ page, request }) => {
-  const id = `${Date.now() % 1_000_000}-${isMobile(page) ? "m" : "d"}`;
+  const id = unique(page);
   await push(request, `live-a-${id}`);
   await page.goto(`${P}/-/container_registry`);
-  await page.getByRole("region", { name: `Image ${name}`, exact: true }).getByRole("link", { name }).click();
-  await expect(page.getByRole("region", { name: `Tag live-a-${id}` })).toBeVisible();
+  await open(page, SHOP);
+  await expect(page.getByRole("region", { name: `live-a-${id}` })).toBeVisible();
   await push(request, `live-b-${id}`);
-  await expect(page.getByRole("region", { name: `Tag live-b-${id}` })).toBeVisible();
+  await expect(page.getByRole("region", { name: `live-b-${id}` })).toBeVisible();
 });
 
 test("a tag of several platforms says which one its page is about, and leads back to its image", async ({ page, request }) => {
-  const tag = `multi-${Date.now() % 1_000_000}-${isMobile(page) ? "m" : "d"}`;
-  const { digests } = await pushTo(request, name, [tag], ["amd64", "arm64"]);
+  const tag = `multi-${unique(page)}`;
+  const { digests } = await pushTo(request, name, [tag], { archs: ["amd64", "arm64"] });
   await page.goto(`${P}/-/container_registry`);
-  await page.getByRole("region", { name: `Image ${name}`, exact: true }).getByRole("link", { name }).click();
-  const row = page.getByRole("region", { name: `Tag ${tag}`, exact: true });
+  await open(page, SHOP);
+  const row = page.getByRole("region", { name: tag, exact: true });
+  await expect(row).toContainText("amd64, arm64");
   await expect(row).toContainText(/\d [kKM]?B in all/);
   await row.getByRole("link", { name: tag, exact: true }).click();
 
@@ -75,29 +114,30 @@ test("a tag of several platforms says which one its page is about, and leads bac
 });
 
 test("Back finds a list on its page, with its search", async ({ page, request }) => {
-  const id = `${Date.now() % 1_000_000}-${isMobile(page) ? "m" : "d"}`;
-  const image = `${name}/pages-${id}`;
-  await pushTo(request, image, Array.from({ length: 51 }, (_, i) => `t${i + 1}`));
+  const image = `pages-${unique(page)}`;
+  // a page holds fifty images, whatever their tags
+  const bearer = await signIn(request, `${name}/${image}`);
+  for (let i = 1; i <= 51; i++) await pushTo(request, `${name}/${image}`, [`t${i}`], { bearer });
   await page.goto(`${P}/-/container_registry`);
-  await page.getByRole("region", { name: `Image ${image}`, exact: true }).getByRole("link", { name: image }).click();
+  await open(page, image);
   const back = async () => {
-    await page.getByRole("region", { name: /^Tag / }).first().getByRole("link").first().click();
+    await rows(page).first().getByRole("link").first().click();
     await expect(page).toHaveURL(/container_registry\/\d+\/t\d+$/);
     await page.goBack();
   };
   await page.getByRole("button", { name: "Older" }).click();
   await expect(page).toHaveURL(/\?page=2$/);
-  await expect(page.getByRole("region", { name: /^Tag / })).toHaveCount(1);
+  await expect(rows(page)).toHaveCount(1);
   await back();
   await expect(page.getByText("Page 2")).toBeVisible();
   // a search starts at the first page
   const field = page.getByRole("searchbox", { name: "Find a tag" });
   await field.fill("t4");
   await expect(page).toHaveURL(/\?search=t4$/);
-  await expect(page.getByRole("region", { name: /^Tag / })).toHaveCount(11);
+  await expect(rows(page)).toHaveCount(11);
   await back();
   await expect(field).toHaveValue("t4");
-  await expect(page.getByRole("region", { name: /^Tag / })).toHaveCount(11);
+  await expect(rows(page)).toHaveCount(11);
 
   // issues and commits keep theirs the same way
   // (a page that has nothing, or no longer, gives way to one that has)
@@ -109,4 +149,142 @@ test("Back finds a list on its page, with its search", async ({ page, request })
   await expect(page.getByRole("searchbox").last()).toHaveValue("nothing-has-this");
   await page.goto(`${P}/-/commits/main?page=99`);
   await expect(page).toHaveURL(/\/commits\/main$/);
+});
+
+test("a registry comes in the menu, and its image on the Overview, with its first push", async ({ page, request, context }) => {
+  const { project, web, remove } = await freshProject(page, "pushes", { "README.md": "# Pushes\n" });
+  const own = project.path;
+  const menu = page.locator(".sidebar").getByRole("group", { name: "Registries" });
+  const inMenu = async (names: string[]) => {
+    // on a phone the menu is a drawer
+    if (isMobile(page)) await page.getByLabel("Open navigation").click();
+    await expect(menu.getByRole("link")).toHaveText(names);
+    if (isMobile(page)) await page.keyboard.press("Escape");
+  };
+  const overview = await context.newPage();
+  try {
+    await overview.goto(web);
+    await expect(overview.getByRole("heading", { level: 1 }).first()).toBeVisible();
+    // nothing yet: the page itself says how to push one, no window over it
+    await page.goto(`${web}/-/container_registry/new`);
+    await expect(page).toHaveURL(new RegExp(`${web}/-/container_registry$`));
+    await expect(page.getByRole("region", { name: "Push an image" })).toContainText(`docker push`);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Push an image" })).toHaveCount(0);
+    await inMenu([]);
+
+    await pushTo(request, project.full_path, ["latest", "1.0.0"]);
+    await expect(page.getByRole("region", { name: `Image ${own}`, exact: true })).toContainText("2 tags");
+    await expect(page.getByRole("region", { name: "Push an image" })).toHaveCount(0);
+    await inMenu(["Containers"]);
+    const where = overview.getByRole("region", { name: "Where it is" });
+    await expect(where).toContainText(`${own}:1.0.0`);
+    await expect(where.getByRole("button", { name: `Copy the command for ${own}:1.0.0` })).toHaveAttribute("title", new RegExp(`^docker pull \\S+/${project.full_path}:1\\.0\\.0$`));
+
+    // a chart is another registry's: its own entry, its own page
+    await pushTo(request, `${project.full_path}/charts/web`, ["0.1.0"], { chart: true });
+    await inMenu(["Containers", "Helm"]);
+    await expect(rows(page)).toHaveCount(1);
+    await expect(where).toContainText(`${own}:1.0.0`);
+    await page.goto(`${web}/-/helm_charts`);
+    await rows(page).getByRole("link", { name: "charts/web" }).click();
+    await page.getByRole("link", { name: "0.1.0", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Install it" })).toContainText(`helm install web oci://`);
+
+    // its last version deleted, it is still there to push to again; deleted itself, Helm goes
+    const asked = page.getByRole("alertdialog");
+    await page.getByRole("button", { name: "Delete version 0.1.0", exact: true }).click();
+    await asked.getByRole("button", { name: "Delete version", exact: true }).click();
+    await expect(page.getByText("No versions: nothing to install.")).toBeVisible();
+    await page.getByRole("button", { name: /^Delete chart / }).click();
+    await asked.getByRole("button", { name: "Delete chart", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${web}/-/helm_charts$`));
+    await expect(page.getByRole("region", { name: "Push a chart" })).toContainText("helm push");
+    await inMenu(["Containers"]);
+
+    // the image too: the Overview has nothing to say of it any more
+    await page.goto(`${web}/-/container_registry`);
+    await open(page, own);
+    await page.getByRole("button", { name: /^Delete image / }).click();
+    await expect(asked).toContainText("Its 2 tags go with it");
+    await asked.getByRole("button", { name: "Delete image", exact: true }).click();
+    await inMenu([]);
+    await expect(overview.getByText(`${own}:1.0.0`)).toHaveCount(0);
+  } finally {
+    await overview.close();
+    await remove();
+  }
+});
+
+test("how to push is a window over the list, at its own address, from the menu's “+” too", async ({ page, request }) => {
+  await push(request, `window-${unique(page)}`);
+  const list = `${P}/-/container_registry`;
+  const here = (path: string) => expect(page).toHaveURL(new RegExp(`${path}$`));
+  const push_ = page.getByRole("link", { name: "Push an image" });
+  const window_ = page.getByRole("dialog", { name: "Push an image" });
+  await page.goto(`${P}/-/releases`);
+  await page.goto(list);
+  await push_.click();
+  await expect(window_).toContainText(`docker push`);
+  await here(`${list}/new`);
+  // closed, the list's address again and the keyboard back where it was; not once more in the history
+  await page.keyboard.press("Escape");
+  await expect(window_).toHaveCount(0);
+  await here(list);
+  await expect(push_).toBeFocused();
+  await page.goBack();
+  await here(`${P}/-/releases`);
+  // its address opens it, and Done leads to the list
+  await page.goto(`${list}/new`);
+  await window_.getByRole("button", { name: "Done" }).click();
+  await expect(window_).toHaveCount(0);
+  await here(list);
+
+  if (isMobile(page)) await page.getByLabel("Open navigation").click();
+  await page.locator(".sidebar").getByRole("button", { name: "Push to a registry" }).click();
+  const menu = page.getByRole("menu", { name: "Push to a registry" }).or(page.getByRole("menu")).first();
+  await expect(menu).toContainText("Push to a registry");
+  // those to come are said unavailable
+  await expect(menu.getByRole("menuitem", { name: /^Cargo/ })).toHaveAttribute("aria-disabled", "true");
+  await menu.getByRole("menuitem", { name: "Helm" }).click();
+  // over the charts, or in their page while there is none
+  await expect(page).toHaveURL(new RegExp(`${P}/-/helm_charts(/new)?$`));
+  await expect(page.getByText(/helm push/)).toBeVisible();
+});
+
+test("a job says which image it pushed, until its tags are gone", async ({ page, request }) => {
+  const ci = "on: push\njobs:\n  release:\n    image: docker:29\n    runs-on: [e2e-images]\n    steps:\n      - run: docker push\n";
+  const { project, web, api, remove } = await freshProject(page, "shipped", { ".forgust/workflows/ci.yml": ci, "README.md": "# Shipped\n" });
+  let fake: FakeForgustRunner | null = null;
+  try {
+    const runner = await api("post", `/projects/${project.id}/runners`, { description: "e2e images", tags: ["e2e-images"], run_untagged: false });
+    fake = await FakeForgustRunner.start(page.request, E2E_URL, runner.token);
+    const job = await fake.next();
+    await page.goto(`${web}/-/jobs/${job.id}`);
+    await expect(page.locator(".job-pane-head")).toContainText("release");
+    const says = page.getByRole("button", { name: /^1 image/ });
+    await expect(says).toHaveCount(0);
+
+    // signed in as the job is, by its own token
+    const bearer = await signIn(request, project.full_path, "gitlab-ci-token", job.token);
+    await pushTo(request, project.full_path, ["2.0.0", "latest"], { bearer });
+    await says.click();
+    const pushed = page.locator(".pushed-images");
+    await expect(pushed).toContainText("linux/amd64");
+    // its most precise tag first, which its command names
+    await expect(pushed.locator(".registry-tag")).toHaveText(["2.0.0", "latest"]);
+    await fake.finish(job, "success");
+
+    // the tag's page says the job, and leads back to it
+    await pushed.getByRole("link", { name: "2.0.0", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(new RegExp(":2\\.0\\.0$"));
+    await page.getByRole("link", { name: "release", exact: true }).first().click();
+    await expect(page).toHaveURL(new RegExp(`${web}/-/jobs/${job.id}`));
+    const { repositories } = await api("get", `/projects/${project.id}/registry`);
+    for (const tag of ["2.0.0", "latest"]) await api("delete", `/projects/${project.id}/registry/repositories/${repositories[0].id}/tags/${tag}`);
+    await expect(says).toHaveCount(0);
+  } finally {
+    fake?.close();
+    await remove();
+  }
 });
