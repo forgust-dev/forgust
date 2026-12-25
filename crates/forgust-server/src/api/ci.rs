@@ -723,8 +723,81 @@ pub struct KeyValue {
 pub struct RunPipeline {
     #[serde(rename = "ref")]
     pub git_ref: String,
+    /// The workflow file to run (`.forgust/workflows/deploy.yml`); without
+    /// it, every workflow with `on: manual`.
+    #[serde(default)]
+    pub workflow: Option<String>,
+    /// The workflows' inputs, by their names, and CI/CD variables for every job.
     #[serde(default)]
     pub variables: Vec<KeyValue>,
+}
+
+/// A workflow that can be run by hand.
+#[derive(Serialize, ToSchema)]
+pub struct ManualWorkflow {
+    /// Its file, e.g. `.forgust/workflows/deploy.yml`.
+    pub file: String,
+    pub name: String,
+    pub inputs: Vec<ManualInput>,
+    /// Why the file can't be read: its pipeline would fail.
+    pub error: Option<String>,
+}
+
+/// An input of a workflow's `on: manual`.
+#[derive(Serialize, ToSchema)]
+pub struct ManualInput {
+    pub name: String,
+    pub kind: ManualInputKind,
+    pub description: Option<String>,
+    pub required: bool,
+    pub default: Option<String>,
+    /// What a `choice` chooses from.
+    pub options: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ManualInputKind {
+    String,
+    Boolean,
+    Number,
+    Choice,
+}
+
+#[derive(Deserialize)]
+pub struct ManualWorkflowsQuery {
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+}
+
+/// The workflows of a branch or tag that can be run by hand, with the inputs each takes (anyone who can read the code).
+#[utoipa::path(get, path = "/api/v1/projects/{id}/manual_workflows", params(("ref" = String, Query, description = "Branch or tag")), responses((status = 200, body = [ManualWorkflow])), tag = "ci")]
+pub async fn manual_workflows(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<ManualWorkflowsQuery>,
+) -> ApiResult<Json<Vec<ManualWorkflow>>> {
+    use forgust_workflows::model::InputKind;
+    let proj = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
+    let (sha, _) = crate::ci::resolve_ref(&state, proj.id, &q.git_ref).await?.ok_or(ApiError::NotFound)?;
+    let read = crate::ci::workflows::manual(&state, proj.id, &sha).await?;
+    let workflows = read.into_iter().map(|(file, wf)| match wf {
+        Err(e) => ManualWorkflow { name: file.clone(), file, inputs: vec![], error: Some(e) },
+        Ok(wf) => {
+            let inputs = wf.on.manual.unwrap_or_default().inputs.into_iter().map(|(name, i)| {
+                let (kind, options) = match i.kind {
+                    InputKind::String => (ManualInputKind::String, vec![]),
+                    InputKind::Boolean => (ManualInputKind::Boolean, vec![]),
+                    InputKind::Number => (ManualInputKind::Number, vec![]),
+                    InputKind::Choice(options) => (ManualInputKind::Choice, options),
+                };
+                ManualInput { name, kind, description: i.description, required: i.required, default: i.default, options }
+            });
+            ManualWorkflow { inputs: inputs.collect(), file, name: wf.name, error: None }
+        }
+    });
+    Ok(Json(workflows.collect()))
 }
 
 /// Run a pipeline for a branch or tag ("Run pipeline").
@@ -737,13 +810,12 @@ pub async fn run_pipeline(
 ) -> ApiResult<Json<PipelineDetail>> {
     let proj = project_for(&state, &p, &id, ProjectAction::ReadCode).await?;
     let (sha, tag) = runnable_ref(&state, &p, &proj, &req.git_ref).await?;
-    for v in &req.variables {
-        check_variable_name(&v.key)?;
-    }
+    check_run_variables(&state, &proj, &sha, req.workflow.as_deref(), &req.variables).await?;
     let created = pl::create(
         &state,
         pl::Trigger {
             tag,
+            workflow: req.workflow.as_deref(),
             variables: req.variables.iter().map(|v| (v.key.clone(), v.value.clone())).collect(),
             ..pl::Trigger::new(proj.id, &req.git_ref, &sha, "web", Some(me.id))
         },
@@ -773,6 +845,34 @@ async fn runnable_ref(state: &AppState, p: &Principal, proj: &Project, name: &st
 fn check_variable_name(key: &str) -> ApiResult<()> {
     if key.is_empty() || key.len() > 255 || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(ApiError::bad(format!("invalid variable name `{key}`: use letters, digits and underscores")));
+    }
+    Ok(())
+}
+
+/// The names of a run's or a schedule's variables: they are inputs of the
+/// workflows it runs (`workflow`, else all those run by hand) too, and only an
+/// input's may hold a dash: any other would reach no job.
+async fn check_run_variables(state: &AppState, proj: &Project, sha: &str, workflow: Option<&str>, variables: &[KeyValue]) -> ApiResult<()> {
+    if !variables.iter().any(|v| v.key.contains('-')) {
+        return check_variable_names(&[], variables);
+    }
+    let mut run = crate::ci::workflows::manual(state, proj.id, sha).await?;
+    run.retain(|(file, _)| workflow.is_none_or(|w| w == file));
+    check_variable_names(&run, variables)
+}
+
+/// [`check_run_variables`] of the workflows `run`, as read.
+fn check_variable_names(run: &[(String, Result<forgust_workflows::Workflow, String>)], variables: &[KeyValue]) -> ApiResult<()> {
+    let declared =
+        |key: &str| run.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|wf| wf.on.manual.as_ref().is_some_and(|m| m.inputs.contains_key(key))));
+    for KeyValue { key, .. } in variables {
+        if !key.contains('-') {
+            check_variable_name(key)?;
+        } else if !declared(key) {
+            return Err(ApiError::bad(format!(
+                "`{key}` is no input of the workflow: a variable's name has letters, digits and underscores"
+            )));
+        }
     }
     Ok(())
 }
@@ -1594,8 +1694,12 @@ pub struct ScheduleBody {
     pub cron_timezone: String,
     #[serde(default = "yes")]
     pub active: bool,
+    /// The inputs of the workflow it runs, and variables for its jobs.
     #[serde(default)]
     pub variables: Vec<KeyValue>,
+    /// The workflow file to run, one that runs by hand; every such one when missing.
+    #[serde(default)]
+    pub workflow: Option<String>,
 }
 
 fn utc() -> String {
@@ -1636,9 +1740,24 @@ async fn schedule_input<'a>(
     enc: &'a mut Option<String>,
 ) -> ApiResult<cidb::ScheduleInput<'a>> {
     crate::ci::schedule::validate(b.cron.trim(), b.cron_timezone.trim()).map_err(ApiError::BadRequest)?;
-    runnable_ref(state, p, proj, &b.git_ref).await?;
-    for v in &b.variables {
-        check_variable_name(&v.key)?;
+    let (sha, _) = runnable_ref(state, p, proj, &b.git_ref).await?;
+    // one whose workflow is gone, or lost an input, can still be paused
+    if b.active {
+        if let Some(w) = &b.workflow {
+            let mut run = crate::ci::workflows::manual(state, proj.id, &sha).await?;
+            run.retain(|(file, _)| file == w);
+            let Some((_, wf)) = run.first() else {
+                return Err(ApiError::bad(format!("no workflow `{w}` runs by hand on {}", b.git_ref)));
+            };
+            let wf = wf.as_ref().map_err(|e| ApiError::BadRequest(e.clone()))?;
+            check_variable_names(&run, &b.variables)?;
+            // what its runs would all fail on
+            let input = |v: &&KeyValue| wf.on.manual.as_ref().is_some_and(|m| m.inputs.contains_key(&v.key));
+            let given = b.variables.iter().filter(input).map(|v| (v.key.clone(), v.value.clone())).collect();
+            forgust_workflows::plan::resolve_inputs(wf, &given, true).map_err(ApiError::BadRequest)?;
+        } else {
+            check_run_variables(state, proj, &sha, None, &b.variables).await?;
+        }
     }
     *enc = if b.variables.is_empty() {
         None
@@ -1653,6 +1772,7 @@ async fn schedule_input<'a>(
         cron_timezone: b.cron_timezone.trim(),
         active: b.active,
         variables_enc: enc.as_deref(),
+        workflow: b.workflow.as_deref(),
         next_run_at: if b.active { crate::ci::schedule::next_run(b.cron.trim(), b.cron_timezone.trim(), Utc::now()) } else { None },
     })
 }

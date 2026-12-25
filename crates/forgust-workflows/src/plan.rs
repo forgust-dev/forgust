@@ -167,6 +167,9 @@ pub struct PlannedJob {
     /// Its `concurrency` group: one job of the group runs at a time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_group: Option<String>,
+    /// Once ready, it cancels the group's jobs of older pipelines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancel_in_progress: bool,
     /// The jobs (names) it needs whose artifacts it takes, reports included:
     /// their dotenv reports are its variables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -178,6 +181,10 @@ pub struct PlannedJob {
     /// `CI_NODE_INDEX` and `CI_NODE_TOTAL`, which sharding scripts read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<(u32, u32)>,
+    /// `matrix: { fail-fast: true }`: when it fails, the other jobs of its
+    /// matrix (those of its `key`) are canceled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fail_fast: bool,
 }
 
 /// A job's release (GitLab's fields).
@@ -253,7 +260,7 @@ impl PlannedJob {
 /// GitHub's `workflow_dispatch` inputs, they are the manual run's only: for
 /// any other event, the declared inputs are empty (no default, nothing
 /// required).
-pub(crate) fn resolve_inputs(wf: &Workflow, given: &IndexMap<String, String>, manual: bool) -> Result<IndexMap<String, String>, String> {
+pub fn resolve_inputs(wf: &Workflow, given: &IndexMap<String, String>, manual: bool) -> Result<IndexMap<String, String>, String> {
     let declared = wf.on.manual.as_ref().map(|m| &m.inputs);
     let mut out = IndexMap::new();
     for (name, value) in given {
@@ -453,6 +460,14 @@ impl Planner<'_> {
 
     /// An `if:`: decided now, a lone status call, or (a step's, `steps`
     /// being the ids of the earlier ones) left for the step agent.
+    /// Whether the workflow's `if:` lets it make a pipeline; None: it can't be told (an error).
+    fn runs(&mut self) -> Option<bool> {
+        let wf = self.wf;
+        let Some(c) = &wf.condition else { return Some(true) };
+        // the parser lets through only what is known now
+        self.condition(c, None, None).map(|c| !matches!(c, Cond::Decided(false)))
+    }
+
     fn condition(&mut self, c: &Condition, matrix: Option<&[(String, String)]>, steps: Option<&[String]>) -> Option<Cond> {
         let decided = match (c.expr.as_status(), c.expr.moment()) {
             (Some("success"), _) => Ok(Cond::Status(When::Success)),
@@ -603,6 +618,13 @@ impl Planner<'_> {
             }
         };
         let resource_group = self.render_opt(job.concurrency.as_ref().map(|c| &c.group), combo)?;
+        if let Some(c) = &job.concurrency
+            && resource_group.as_deref().is_some_and(|g| g.trim().is_empty())
+        {
+            // else every job whose group comes out empty would share one
+            self.errs.push(Error::invalid(c.group.pos, &c.group.path, "the group's name is empty here"));
+            return None;
+        }
         let release = match &job.release {
             None => None,
             Some(r) => {
@@ -755,8 +777,10 @@ impl Planner<'_> {
             pages: job.pages.clone(),
             release,
             resource_group,
+            cancel_in_progress: job.concurrency.as_ref().is_some_and(|c| c.cancel_in_progress),
             artifacts_from: vec![],
             node: None,
+            fail_fast: job.matrix.as_ref().is_some_and(|m| m.fail_fast),
             manual_confirmation: job.manual_confirmation.clone(),
         };
         Some((planned, status_when, Shimmed { downloads: shimmed.downloads, uploaded }))
@@ -923,11 +947,19 @@ pub(crate) fn fresh_id(base: &str, taken: &mut Vec<String>) -> String {
 
 /// The workflow's `concurrency` group for a pipeline of `ctx`, and whether
 /// a new pipeline cancels the others of the group (`cancel-in-progress`).
+/// None too when its `if:` is false: it makes no pipeline.
 pub fn concurrency(wf: &Workflow, ctx: &Context) -> Result<Option<(String, bool)>, Errors> {
     let Some(c) = &wf.concurrency else { return Ok(None) };
     let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual).unwrap_or_default();
     let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
+    if p.runs() == Some(false) {
+        return Ok(None);
+    }
     match p.render(&c.group, None) {
+        // else every pipeline whose group comes out empty would share one
+        Some(group) if group.trim().is_empty() => {
+            Err(with_file(wf, vec![Error::invalid(c.group.pos, &c.group.path, "the group's name is empty here")]))
+        }
         Some(group) => Ok(Some((group, c.cancel_in_progress))),
         None => Err(with_file(wf, p.errs)),
     }
@@ -948,14 +980,26 @@ fn with_file(wf: &Workflow, errs: Vec<Error>) -> Errors {
 }
 
 /// The jobs of the pipeline `ctx` creates from `wf`, in an order where every
-/// job comes after its needs. Empty when every job's `if:` is false.
+/// job comes after its needs. Empty when the workflow's `if:` is false, or
+/// every job's.
 /// Doesn't check that `ctx.event` triggers the workflow: see
 /// [`Workflow::triggered_by`].
 pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
     let with_file = |errs: Vec<Error>| with_file(wf, errs);
-    let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual)
-        .map_err(|e| with_file(vec![Error::invalid(Pos::START, "on.manual.inputs", e)]))?;
+    let (inputs, refused) = match resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual) {
+        Ok(inputs) => (inputs, None),
+        Err(e) => (IndexMap::new(), Some(Error::invalid(Pos::START, "on.manual.inputs", e))),
+    };
     let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
+    // a workflow that wouldn't run isn't asked for its inputs, unless its `if:` reads them
+    let reads_inputs = wf.condition.as_ref().is_some_and(|c| c.expr.uses("inputs"));
+    let runs = if refused.is_some() && reads_inputs { None } else { p.runs() };
+    match (runs, refused) {
+        (Some(false), _) => return Ok(vec![]),
+        (_, Some(e)) => return Err(with_file(vec![e])),
+        (None, None) => return Err(with_file(p.errs)),
+        (Some(true), None) => {}
+    }
 
     // needs first: the parser refused cycles, so this ends
     let mut order: Vec<&Job> = Vec::with_capacity(wf.jobs.len());
@@ -1267,6 +1311,7 @@ mod tests {
             axes: axes.iter().map(|(a, v)| (a.to_string(), v.iter().map(|s| s.to_string()).collect())).collect(),
             include: combos(include),
             exclude: combos(exclude),
+            fail_fast: false,
         }
     }
 

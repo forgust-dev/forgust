@@ -5330,6 +5330,40 @@
         }
       }
     },
+    "/api/v1/projects/{id}/manual_workflows": {
+      "get": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "The workflows of a branch or tag that can be run by hand, with the inputs each takes (anyone who can read the code).",
+        "operationId": "manual_workflows",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "Branch or tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ManualWorkflow"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/markdown": {
       "post": {
         "tags": [
@@ -20279,6 +20313,86 @@
           }
         }
       },
+      "ManualInput": {
+        "type": "object",
+        "description": "An input of a workflow's `on: manual`.",
+        "required": [
+          "name",
+          "kind",
+          "required",
+          "options"
+        ],
+        "properties": {
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ManualInputKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a `choice` chooses from."
+          },
+          "required": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ManualInputKind": {
+        "type": "string",
+        "enum": [
+          "string",
+          "boolean",
+          "number",
+          "choice"
+        ]
+      },
+      "ManualWorkflow": {
+        "type": "object",
+        "description": "A workflow that can be run by hand.",
+        "required": [
+          "file",
+          "name",
+          "inputs"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the file can't be read: its pipeline would fail."
+          },
+          "file": {
+            "type": "string",
+            "description": "Its file, e.g. `.forgust/workflows/deploy.yml`."
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManualInput"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "MapBlock": {
         "type": "object",
         "description": "A part of the repository built, run or deployed apart.",
@@ -26370,7 +26484,15 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/KeyValue"
-            }
+            },
+            "description": "The workflows' inputs, by their names, and CI/CD variables for every job."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file to run (`.forgust/workflows/deploy.yml`); without\nit, every workflow with `on: manual`."
           }
         }
       },
@@ -26976,6 +27098,13 @@
           "ref": {
             "type": "string"
           },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file one made here runs; None: every one that runs by hand."
+          },
           "workflow_file": {
             "type": [
               "string",
@@ -27011,7 +27140,15 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/KeyValue"
-            }
+            },
+            "description": "The inputs of the workflow it runs, and variables for its jobs."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file to run, one that runs by hand; every such one when missing."
           }
         }
       },

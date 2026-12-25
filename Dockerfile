@@ -55,7 +55,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo auditable build --release --locked -p forgust-server \
  && cp target/release/forgust /usr/local/bin/forgust
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # upgrade: security fixes Debian published after the pinned base image was built.
 # PostgreSQL's client from its own repository, of the newest version Forgust supports: pg_dump and
 # pg_restore read and restore every older server (17 to 19); Debian's own is 17's, which a newer

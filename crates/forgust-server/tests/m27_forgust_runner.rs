@@ -524,11 +524,11 @@ async fn runs_workflow_jobs(pool: sqlx::PgPool) {
     let now = eventually("the running job's step", Duration::from_secs(10), || async {
         let running = owner.ok_get(&format!("/api/v1/runners/{runner_id}/running_jobs")).await;
         assert_eq!(running.as_array().unwrap().len(), 1, "{running}");
-        Some(running[0].clone()).filter(|j| j["phase"]["kind"] == "step")
+        // its checkout is a step too, and may still be going
+        Some(running[0].clone()).filter(|j| j["phase"]["kind"] == "step" && j["step_name"] == "Run sleep forever")
     })
     .await;
     assert_eq!((now["id"].as_i64(), now["project_path"].as_str()), (Some(wait.id), Some("alice/app")), "{now}");
-    assert_eq!(now["step_name"], "Run sleep forever", "{now}");
     // someone who can't manage the runner doesn't see them
     let bob = srv.user("bob", false).await;
     for list in ["jobs", "running_jobs"] {

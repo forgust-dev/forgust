@@ -3,10 +3,10 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, queryOptions, useAhead, useQuery, useQueryClient } from "../../../api/query";
-import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
+import { Clock3, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Shield } from "lucide-react";
 import { api, qs, refLink, type S } from "../../../api/client";
 import { ago, moment } from "../../../words";
-import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting, useDebounced, useListed, Tabs } from "../../../components/ui";
+import { Empty, ErrorBox, Field, FilterTabs, ListHead, Q, SearchField, useNamed, useWaiting, useDebounced, useListed, Tabs } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { FormActions, FormDialog } from "../../../components/FormDialog";
 import { useCiLive } from "../../../shell/live";
@@ -15,6 +15,7 @@ import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
 import { BrokenCard, brokenBy } from "../broken";
 import type { Ctx } from "../Project";
+import { RunInputs, useRunInputs } from "./RunInputs";
 import { PipelineTests, testsOf } from "./Tests";
 import { PipeTimeline } from "./Timeline";
 import { Lasted, MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, isActive, sourceWord } from "./Status";
@@ -232,30 +233,8 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
   );
 }
 
-/** Rows of key/value inputs (pipeline and schedule variables). */
-export function VariableRows({ rows, setRows }: { rows: { key: string; value: string }[]; setRows: (r: { key: string; value: string }[]) => void }) {
-  const { t } = useTranslation("ci");
-  return (
-    <div className="stack" style={{ gap: 6 }}>
-      {rows.map((r, i) => (
-        <div className="row" key={i}>
-          <input className="grow" placeholder={t("variables.key")} value={r.key} aria-label={t("variables.name_label")} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))} style={{ fontFamily: "var(--mono)", maxWidth: 220 }} />
-          <input className="grow" placeholder={t("variables.value")} value={r.value} aria-label={t("variables.value_label")} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
-          <button type="button" className="icon-btn" aria-label={t("variables.remove")} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
-            <X size={15} />
-          </button>
-        </div>
-      ))}
-      <div>
-        <button type="button" className="btn small" onClick={() => setRows([...rows, { key: "", value: "" }])}>
-          <Plus size={14} /> {t("variables.add")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Run a pipeline: the branch or the tag it is for (`?ref=` chooses it), and its variables if any. */
+/** Run a pipeline: the branch or the tag it is for (`?ref=` chooses it), the workflow when several
+ *  can be run by hand, its inputs, and variables if any. */
 function RunForm({ ctx, onCancel }: { ctx: Ctx; onCancel: () => void }) {
   const { t } = useTranslation("ci");
   const nav = useNavigate();
@@ -263,15 +242,19 @@ function RunForm({ ctx, onCancel }: { ctx: Ctx; onCancel: () => void }) {
   const branches = useBranches(ctx);
   const tags = useTags(ctx);
   const [gitRef, setRef] = useState(params.get("ref") ?? ctx.p.default_branch ?? "main");
-  const [rows, setRows] = useState<{ key: string; value: string }[]>([]);
+  const run = useRunInputs(ctx, gitRef);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!run.ready) return;
     setBusy(true);
     setError(null);
     try {
-      const p = await api.post<S["PipelineDetail"]>(`/projects/${ctx.p.id}/pipelines`, { ref: gitRef, variables: rows.filter((r) => r.key) });
+      const p = await api.post<S["PipelineDetail"]>(`/projects/${ctx.p.id}/pipelines`, {
+        ref: gitRef,
+        ...run.sent(),
+      });
       // in place of the window's address: Back, from the pipeline, is the list
       nav(`${ctx.web}/-/pipelines/${p.iid}`, { replace: true });
     } catch (err) {
@@ -292,10 +275,8 @@ function RunForm({ ctx, onCancel }: { ctx: Ctx; onCancel: () => void }) {
           ]}
         />
       </Field>
-      <FieldGroup label={t("variables.title")} hint={t("run.variables_hint")}>
-        <VariableRows rows={rows} setRows={setRows} />
-      </FieldGroup>
-      <FormActions label={t("run_pipeline")} busy={busy} onCancel={onCancel} />
+      <RunInputs run={run} hint={t("run.variables_hint")} />
+      <FormActions label={t("run_pipeline")} busy={busy} disabled={!run.ready} onCancel={onCancel} />
     </form>
   );
 }

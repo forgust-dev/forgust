@@ -46,6 +46,14 @@ pub fn workflow(source: &str, file: &str, builtin: bool) -> Result<Workflow, Err
     }
 }
 
+/// Whose `if:` it is: what it may read depends on it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IfOf {
+    Workflow,
+    Job,
+    Step,
+}
+
 struct Reader {
     errs: Vec<Error>,
     builtin: bool,
@@ -361,7 +369,8 @@ impl Reader {
         }
     }
 
-    fn condition(&mut self, n: &Node, path: &str, job: bool) -> Option<Condition> {
+    /// `of`: whose `if:` it is.
+    fn condition(&mut self, n: &Node, path: &str, of: IfOf) -> Option<Condition> {
         let (expr, src) = match &n.value {
             Value::Bool(b) => (expr::Expr::Lit(expr::Val::Bool(*b)), b.to_string()),
             _ => {
@@ -380,12 +389,13 @@ impl Reader {
                 self.err(n.pos, path, e);
                 return None;
             }
-            Ok(Moment::Runtime) if job && expr.as_status().is_none() => {
+            Ok(Moment::Runtime) if of == IfOf::Workflow || of == IfOf::Job && expr.as_status().is_none() => {
                 let part = expr.runtime_part().unwrap_or_default();
+                let whose = if of == IfOf::Workflow { "a workflow's" } else { "a job's" };
                 self.err(
                     n.pos,
                     path,
-                    format!("a job's `if:` is decided when the pipeline is created, and `{part}` is only known while a job runs"),
+                    format!("{whose} `if:` is decided when the pipeline is created, and `{part}` is only known while a job runs"),
                 );
                 return None;
             }
@@ -401,12 +411,13 @@ impl Reader {
         self.keys(
             m,
             "",
-            &["name", "on", "env", "defaults", "jobs", "concurrency"],
+            &["name", "on", "if", "env", "defaults", "jobs", "concurrency"],
             &[("permissions", "the job token's rights are fixed for now"), ("run-name", "pipelines are named after their workflow")],
             &[
                 ("stages", "there are no stages: order jobs with `needs:`"),
                 ("variables", "use `env:`"),
-                ("workflow", "triggers go in `on:`"),
+                ("workflow", "triggers go in `on:`, and a condition in `if:`"),
+                ("rules", "use `on:` with its filters, and `if:`"),
                 ("include", "each workflow is one file"),
                 ("default", "use `defaults:`"),
             ],
@@ -423,9 +434,10 @@ impl Reader {
                 Triggers::default()
             }
         };
+        let condition = get(m, "if").and_then(|n| self.condition(n, "if", IfOf::Workflow));
         let env = get(m, "env").map(|n| self.env(n, "env")).unwrap_or_default();
         let defaults = get(m, "defaults").map(|n| self.defaults(n)).unwrap_or_default();
-        let concurrency = get(m, "concurrency").and_then(|n| self.concurrency(n, "concurrency", true));
+        let concurrency = get(m, "concurrency").and_then(|n| self.concurrency(n, "concurrency"));
 
         let mut jobs = IndexMap::new();
         match get(m, "jobs") {
@@ -453,7 +465,7 @@ impl Reader {
         }
         self.check_needs(&jobs);
         self.check_on_stop(&jobs);
-        Some(Workflow { file: file.to_owned(), name, on, env, defaults, concurrency, jobs })
+        Some(Workflow { file: file.to_owned(), name, on, condition, env, defaults, concurrency, jobs })
     }
 
     fn defaults(&mut self, n: &Node) -> Defaults {
@@ -845,7 +857,7 @@ impl Reader {
                 }
             }
         }
-        let condition = get(m, "if").and_then(|v| self.condition(v, &join(path, "if"), true));
+        let condition = get(m, "if").and_then(|v| self.condition(v, &join(path, "if"), IfOf::Job));
         self.exclusive(m, path, "paths", "paths-ignore");
         let paths = self.patterns(m, "paths", path);
         let paths_ignore = self.patterns(m, "paths-ignore", path);
@@ -983,7 +995,7 @@ impl Reader {
             }
         }
         let release = get(m, "release").and_then(|v| self.release(v, &join(path, "release")));
-        let concurrency = get(m, "concurrency").and_then(|v| self.concurrency(v, &join(path, "concurrency"), false));
+        let concurrency = get(m, "concurrency").and_then(|v| self.concurrency(v, &join(path, "concurrency")));
         let manual_confirmation = get(m, "manual-confirmation").and_then(|v| {
             let at = join(path, "manual-confirmation");
             let text = self.string(v, &at)?;
@@ -1284,13 +1296,16 @@ impl Reader {
         let mut axes = Vec::new();
         let mut include = Vec::new();
         let mut exclude = Vec::new();
+        let mut fail_fast = false;
         for (k, v) in m {
             let at = join(path, &k.name);
             match k.name.as_str() {
                 "include" => include = self.combos(v, &at),
                 "exclude" => exclude = self.combos(v, &at),
-                "fail-fast" | "max-parallel" => {
-                    self.errs.push(Error::unsupported(k.pos, &at, format!("`{}` (comes with the scheduler)", k.name)));
+                "fail-fast" => fail_fast = self.bool(v, &at).unwrap_or_default(),
+                "fail_fast" => self.err(k.pos, &at, "write `fail-fast`"),
+                "max-parallel" => {
+                    self.errs.push(Error::unsupported(k.pos, &at, "`max-parallel` (comes with the scheduler)"));
                 }
                 name => {
                     if !valid_name(name) {
@@ -1328,7 +1343,7 @@ impl Reader {
                 }
             }
         }
-        Some(Matrix { pos: n.pos, axes, include, exclude })
+        Some(Matrix { pos: n.pos, axes, include, exclude, fail_fast })
     }
 
     fn combos(&mut self, n: &Node, path: &str) -> Vec<Vec<(String, String)>> {
@@ -1622,23 +1637,16 @@ impl Reader {
     }
 
     /// `concurrency:` a group's name, or `{ group, cancel-in-progress }`
-    /// (the workflow's only: a job's group is a resource group).
-    fn concurrency(&mut self, n: &Node, path: &str, workflow: bool) -> Option<Concurrency> {
+    /// (a job's group is a resource group).
+    fn concurrency(&mut self, n: &Node, path: &str) -> Option<Concurrency> {
         let (group, cancel_in_progress) = match &n.value {
             Value::Map(m) => {
-                let known: &[&str] = if workflow { &["group", "cancel-in-progress"] } else { &["group"] };
-                let later: &[(&str, &str)] =
-                    if workflow { &[] } else { &[("cancel-in-progress", "on a job comes later: set it on the workflow's `concurrency`")] };
-                self.keys(m, path, known, later, &[("cancel_in_progress", "write `cancel-in-progress`")]);
+                self.keys(m, path, &["group", "cancel-in-progress"], &[], &[("cancel_in_progress", "write `cancel-in-progress`")]);
                 let Some(g) = get(m, "group") else {
                     self.err(n.pos, path, "add the `group`, e.g. `group: deploy-${{ ref }}`");
                     return None;
                 };
-                let cancel = if workflow {
-                    get(m, "cancel-in-progress").and_then(|v| self.bool(v, &join(path, "cancel-in-progress")))
-                } else {
-                    None
-                };
+                let cancel = get(m, "cancel-in-progress").and_then(|v| self.bool(v, &join(path, "cancel-in-progress")));
                 (self.text(g, &join(path, "group"), true)?, cancel.unwrap_or(false))
             }
             _ => (self.text(n, path, true)?, false),
@@ -1875,7 +1883,7 @@ impl Reader {
             id,
             name: get(m, "name").and_then(|v| self.text(v, &join(path, "name"), false)),
             kind,
-            condition: get(m, "if").and_then(|v| self.condition(v, &join(path, "if"), false)),
+            condition: get(m, "if").and_then(|v| self.condition(v, &join(path, "if"), IfOf::Step)),
             env: get(m, "env").map(|v| self.env(v, &join(path, "env"))).unwrap_or_default(),
             working_directory: get(m, "working-directory").and_then(|v| self.text(v, &join(path, "working-directory"), false)),
             timeout_secs,

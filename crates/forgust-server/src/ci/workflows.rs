@@ -74,6 +74,15 @@ pub struct File {
     pub source: Result<String, String>,
 }
 
+impl File {
+    /// Its path and its workflow, or why it does not read; `builtin`: one Forgust writes itself.
+    fn read(self, builtin: bool) -> (String, Result<Workflow, String>) {
+        let parse = if builtin { forgust_workflows::parse_builtin } else { forgust_workflows::parse };
+        let wf = self.source.and_then(|src| parse(&src, &self.path).map_err(|e| e.to_string()));
+        (self.path, wf)
+    }
+}
+
 /// The commit's workflow files, by name; empty when it has none (no
 /// `.forgust/workflows`, or one that isn't a directory: a file, a submodule).
 pub async fn files(state: &AppState, project_id: i64, sha: &str) -> anyhow::Result<Vec<File>> {
@@ -111,6 +120,13 @@ pub async fn defined(state: &AppState, project_id: i64, sha: &str) -> anyhow::Re
         Some(wf.jobs.into_keys().collect())
     };
     Ok(files(state, project_id, sha).await?.into_iter().map(|f| (f.path.clone(), keys(&f))).collect())
+}
+
+/// The commit's workflow files that Run pipeline runs (`on: manual`), and
+/// those that do not read, which it fails on: their paths and what they hold.
+pub async fn manual(state: &AppState, project_id: i64, sha: &str) -> anyhow::Result<Vec<(String, Result<Workflow, String>)>> {
+    let read = files(state, project_id, sha).await?.into_iter().map(|f| f.read(false));
+    Ok(read.filter(|(_, wf)| wf.as_ref().map_or(true, |wf| wf.on.manual.is_some())).collect())
 }
 
 /// What [`create`] needs that [`crate::ci::pipeline::create`] already loaded.
@@ -268,19 +284,22 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
     if let Some((file, _)) = &schedule {
         files.retain(|f| &f.path == file);
     }
+    if let Some(file) = t.workflow {
+        files.retain(|f| f.path == file);
+    }
     let mut event = match event(state, t, s.mr.as_ref(), schedule.map(|(_, cron)| cron)).await? {
         Ok(e) => e,
         Err(why) => return Ok(Created::Skipped(why)),
     };
 
     // read every file; the broken ones become failed pipelines
-    let mut read: Vec<(String, Result<Workflow, String>)> = Vec::with_capacity(files.len());
-    for f in files {
-        let wf = f.source.and_then(|src| {
-            if builtin { forgust_workflows::parse_builtin(&src, &f.path) } else { forgust_workflows::parse(&src, &f.path) }
-                .map_err(|e| e.to_string())
-        });
-        read.push((f.path, wf));
+    let mut read: Vec<(String, Result<Workflow, String>)> = files.into_iter().map(|f| f.read(builtin)).collect();
+    // the one a schedule runs, gone since: said at each tick, as a file that doesn't read
+    if t.source == "schedule"
+        && let Some(file) = t.workflow
+        && !read.iter().any(|(_, wf)| wf.as_ref().map_or(true, |wf| wf.triggered_by(&event)))
+    {
+        read = vec![(file.to_owned(), Err(format!("{file}: the schedule's workflow is gone, or no longer runs by hand")))];
     }
     if read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|w| uses_paths(w, &event))) {
         let changed = crate::ci::pipeline::changed_paths(state, t, s.mr.as_ref()).await?;
@@ -333,9 +352,10 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                 if !builtin && !wf.triggered_by(&event) {
                     continue;
                 }
-                // a schedule made in the UI runs only the manual workflows it gives every
-                // required input: the others would fail at each tick
+                // a schedule that runs every manual workflow leaves out those it doesn't give
+                // every required input: they would fail at each tick
                 if t.source == "schedule"
+                    && t.workflow.is_none()
                     && event == Event::Manual
                     && wf.on.manual.as_ref().is_some_and(|m| {
                         m.inputs.iter().any(|(k, i)| i.required && i.default.is_none() && !t.variables.iter().any(|(n, _)| n == k))
@@ -349,7 +369,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
                     .and_then(|()| forgust_workflows::plan(&wf, &wf_ctx))
                     .map_err(|e| e.to_string());
                 if matches!(&planned, Ok(jobs) if jobs.is_empty()) {
-                    // every job's `if:` was false: nothing to run
+                    // its `if:`, or every job's, was false: nothing to run
                     continue;
                 }
                 let planned =
@@ -375,7 +395,11 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         ids.push(id);
     }
     if ids.is_empty() {
-        return Ok(Created::Skipped(format!("no workflow in {} runs for this {}", forgust_workflows::DIR, event.name())));
+        return Ok(Created::Skipped(format!(
+            "no workflow in {} runs for this {} (see their `on:` and `if:`)",
+            forgust_workflows::DIR,
+            event.name()
+        )));
     }
     Ok(Created::Pipelines(ids))
 }
@@ -694,7 +718,8 @@ fn holds_group(p: &forgust_db::ci::GroupPipeline) -> bool {
 enum Join {
     /// A new pipeline, GitHub's way: with `cancel_in_progress` the others of
     /// the group are canceled and it runs; otherwise it waits while one runs,
-    /// and replaces the one that waited (canceled).
+    /// and replaces the one that waited (canceled). It waits for those it may
+    /// not cancel ([`crate::ci::pipeline::may_replace_pipeline`]).
     New { cancel_in_progress: bool },
     /// One out of the group runs again (a retried, played or delayed job): it
     /// waits while another one runs, and cancels none (a retry is no newer
@@ -713,8 +738,13 @@ async fn join_group(state: &AppState, pipeline: &forgust_db::ci::Pipeline, group
     lock_group(&mut tx, pipeline.project_id, group).await?;
     forgust_db::ci::set_concurrency_group(&mut *tx, pipeline.id, group).await?;
     let others = forgust_db::ci::group_pipelines(&mut *tx, pipeline.project_id, group, pipeline.id).await?;
-    let waits = !cancel_all && others.iter().any(holds_group);
-    let to_cancel: Vec<i64> = others.iter().filter(|o| cancel_all || (replace && o.waits)).map(|o| o.id).collect();
+    let mut to_cancel = Vec::new();
+    for o in others.iter().filter(|o| cancel_all || (replace && o.waits)) {
+        if crate::ci::pipeline::may_replace_pipeline(state, pipeline.user_id, o.id).await? {
+            to_cancel.push(o.id);
+        }
+    }
+    let waits = others.iter().any(|o| holds_group(o) && !to_cancel.contains(&o.id));
     for o in others.iter().filter(|o| o.waits && to_cancel.contains(&o.id)) {
         // canceled like any other (`process` leaves waiting ones alone)
         forgust_db::ci::set_group_wait(&mut *tx, o.id, false).await?;
@@ -886,7 +916,13 @@ pub async fn runner_job(
     env.extend(crate::ci::variables::dotenv_of(db, &downloads).await?.into_iter().map(var));
     // file variables are written out by the step agent
     env.extend(settings_vars.values.into_iter().map(var));
-    env.extend(pipeline_vars.into_iter().map(|(name, value)| EnvVar { name, value, masked: false, file: false }));
+    // an input's name may hold a `-`, a variable's can't: `${{ inputs.… }}` reads it
+    env.extend(pipeline_vars.into_iter().filter(|(name, _)| !name.contains('-')).map(|(name, value)| EnvVar {
+        name,
+        value,
+        masked: false,
+        file: false,
+    }));
     env.extend(given.secrets.into_iter().map(var));
 
     let cache_files = planned.cache_files.clone();

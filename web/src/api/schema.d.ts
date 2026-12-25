@@ -3055,6 +3055,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/manual_workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workflows of a branch or tag that can be run by hand, with the inputs each takes (anyone who can read the code). */
+        get: operations["manual_workflows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/markdown": {
         parameters: {
             query?: never;
@@ -9715,6 +9732,27 @@ export interface components {
             blocks: components["schemas"]["MapBlock"][];
             parts?: components["schemas"]["MapParts"] | null;
         };
+        /** @description An input of a workflow's `on: manual`. */
+        ManualInput: {
+            default?: string | null;
+            description?: string | null;
+            kind: components["schemas"]["ManualInputKind"];
+            name: string;
+            /** @description What a `choice` chooses from. */
+            options: string[];
+            required: boolean;
+        };
+        /** @enum {string} */
+        ManualInputKind: "string" | "boolean" | "number" | "choice";
+        /** @description A workflow that can be run by hand. */
+        ManualWorkflow: {
+            /** @description Why the file can't be read: its pipeline would fail. */
+            error?: string | null;
+            /** @description Its file, e.g. `.forgust/workflows/deploy.yml`. */
+            file: string;
+            inputs: components["schemas"]["ManualInput"][];
+            name: string;
+        };
         /** @description A part of the repository built, run or deployed apart. */
         MapBlock: {
             /**
@@ -11902,7 +11940,13 @@ export interface components {
         };
         RunPipeline: {
             ref: string;
+            /** @description The workflows' inputs, by their names, and CI/CD variables for every job. */
             variables?: components["schemas"]["KeyValue"][];
+            /**
+             * @description The workflow file to run (`.forgust/workflows/deploy.yml`); without
+             *     it, every workflow with `on: manual`.
+             */
+            workflow?: string | null;
         };
         Runnable: {
             description: string;
@@ -12097,6 +12141,8 @@ export interface components {
             /** Format: int64 */
             project_id: number;
             ref: string;
+            /** @description The workflow file one made here runs; None: every one that runs by hand. */
+            workflow?: string | null;
             /**
              * @description The workflow file that declares it (`on: schedule` on the default
              *     branch), kept in step with it; None for one made here.
@@ -12109,7 +12155,10 @@ export interface components {
             cron_timezone?: string;
             description?: string;
             ref: string;
+            /** @description The inputs of the workflow it runs, and variables for its jobs. */
             variables?: components["schemas"]["KeyValue"][];
+            /** @description The workflow file to run, one that runs by hand; every such one when missing. */
+            workflow?: string | null;
         };
         ScheduleDto: components["schemas"]["Schedule"] & {
             last_pipeline?: [
@@ -17754,6 +17803,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    manual_workflows: {
+        parameters: {
+            query: {
+                /** @description Branch or tag */
+                ref: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualWorkflow"][];
+                };
             };
         };
     };

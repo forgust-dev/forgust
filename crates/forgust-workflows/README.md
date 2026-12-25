@@ -84,9 +84,10 @@ jobs:
 |---|---|
 | `name` | The pipelines' name; the file's name without `.yml` by default. |
 | `on` | The events that start it (below). |
+| `if` | A condition, evaluated when the pipeline is created, from what a job's `if:` reads but `matrix` and the status functions: false makes no pipeline, as when every job's `if:` is false. It comes after `on:` and its filters. |
 | `env` | Variables for every job. |
 | `defaults` | `image`, `runs-on`, and `run: { shell, working-directory }` for every job. |
-| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. A pipeline that ended, or was left with only a manual job, takes the group again when a job of it is retried, played or starts after its delay: it waits while another one runs, canceling none (an environment's stop job runs at once). |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. It never cancels a merge train's pipeline, or one its user may not cancel (a protected branch's): it waits for those. A group whose name comes out empty is an error. A pipeline that ended, or was left with only a manual job, takes the group again when a job of it is retried, played or starts after its delay: it waits while another one runs, canceling none (an environment's stop job runs at once). |
 | `jobs` | The jobs, by id (at most 256). |
 
 There are no stages: a job starts when the jobs in its `needs:` are done,
@@ -99,7 +100,7 @@ and jobs without `needs:` start at once.
 | `push` | a push to a branch, or of a tag when it has tag filters | `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` |
 | `tag` | a pushed tag (any, without filters); the pipelines of a protected tag get the protected variables, as a protected branch's | `tags`, `tags-ignore` |
 | `merge_request` | a merge request opened, updated or reopened | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
-| `manual` | Run pipeline, in the web, and the schedules made in Pipelines > Schedules (their variables are the inputs) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
+| `manual` | Run pipeline, in the web, whose form asks for the inputs of the workflow it runs, and the schedules made in Pipelines > Schedules, whose form asks the same (a schedule runs one workflow, or all that run by hand) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
 | `api` | reserved for pipelines created through the API: nothing creates them yet | none |
 | `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
@@ -128,7 +129,7 @@ checked, then refused: it comes in a later version.
 | `allow-failure` | `true`, or `{ exit-codes: [4, 137] }`. |
 | `timeout` / `timeout-minutes` | `timeout: 1h 30m` (or `90s`, `2 days`), or a number of minutes. |
 | `retry` | A number up to 2, or `{ max, when, exit-codes }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`, and `exit-codes: [137]`: the exit codes of a failed script that are retried. |
-| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. Each gets `CI_NODE_INDEX` (from 1) and `CI_NODE_TOTAL`, as GitLab's `parallel:` jobs do. |
+| `matrix` | Axes of values; one job per combination, with `include` and `exclude`. Each gets `CI_NODE_INDEX` (from 1) and `CI_NODE_TOTAL`, as GitLab's `parallel:` jobs do. With `fail-fast: true` beside the axes, a job of the matrix that fails (its retries used up, and the failure not allowed by `allow-failure`) cancels the others that have not ended, but manual ones nobody started. Off by default, unlike GitHub. |
 | `runs-on` | Runner tags: the job goes to a runner that has them all. A label the instance maps to an image (`ci.runs_on_images`, e.g. `ubuntu-latest`) is no tag: it gives the image of a job that sets none. |
 | `image` | `rust:1.92`, or `{ name, entrypoint }`. Here or in `defaults`, unless a `runs-on` label stands for one. Without one, a job with `runs-on:` tags runs on a host runner's shell ([Runners](#runners)), and can't have `services`; without tags either, it's an error. |
 | `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
@@ -144,7 +145,7 @@ checked, then refused: it comes in a later version.
 | `secrets` | Secrets the job reads from the secret storage when it starts: `{ NAME: { path, field, role } }`, each a masked variable (below). |
 | `pages` | `true`, or `{ publish: dir }` (`public` by default): once the job passed on the default branch, that folder of its artifacts is the project's site (the folder is added to `artifacts.paths`). |
 | `release` | GitLab's fields `{ tag-name, tag-message, name, description, ref, released-at, assets: { links: [{ name, url, filepath, link-type }] } }`, decided when the pipeline is created: the release is made, as the job's user, once the job passed. |
-| `concurrency` | A group's name, or `{ group }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). |
+| `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one job of the group runs at a time in the project, the others wait their turn (GitLab's resource groups). With `cancel-in-progress: true`, a job that is ready to run cancels the group's jobs of older pipelines, running or waiting their turn, and is the next to start once they have stopped. It never cancels a job of its own pipeline or of a newer one, an environment's stop job, a merge train's job, or one its user may not cancel (a protected branch's): it waits for those. A group whose name comes out empty is an error. |
 | `coverage` | GitLab's `'/regex/'`: the job's coverage, from the last line of its log that matches (the last group when it has groups). |
 
 `secrets:` needs an instance with a secret storage, OpenBao or HashiCorp Vault (`[secret_storage]`), or the
@@ -375,6 +376,13 @@ server; the job page lists each action with its commit. An action an
 action uses is pinned when the job reaches it, and listed too.
 `ci.action_sources` applies to actions as to functions.
 
+An action that isn't from the checkout (`./path`) doesn't read the job's
+token by itself, unlike on GitHub: in it, `github.token` is empty, an
+input's default included, since an action written for github.com would send
+it there. The log says so when an input is left empty. One that calls this
+Forgust is given it: `with: { token: "${{ github.token }}" }`; for
+github.com, give it a token made there.
+
 These actions are the runner's own steps, whatever the source; an input
 the table doesn't name is refused, never ignored:
 
@@ -471,3 +479,9 @@ workflow's and the job's `env`, then the project's CI variables, then the
 pipeline's; a step's `env` comes last and wins. Masked variables read `[MASKED]` in the log. A file
 variable is written to a file only the steps' user can read, and the
 variable holds that file's path.
+
+`GITHUB_TOKEN` is not set as a variable, as on GitHub: a step that needs it
+says so, with `env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }`. It is
+this Forgust's job token, not one of github.com: tools such as `gh` send it
+to github.com, which must not have it and refuses it. For github.com, save a
+token made there as a masked CI variable (`GH_PAT`) and pass that one.

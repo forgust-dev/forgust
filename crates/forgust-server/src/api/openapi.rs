@@ -30,7 +30,7 @@ use super::{
         mirrors::list, mirrors::create, mirrors::update, mirrors::delete, mirrors::update_now, imports::sources, imports::connect, imports::projects, imports::lookup, imports::suggest, imports::create, imports::list, imports::show, imports::users, imports::start, imports::cancel, imports::retry,
         ci::instance_runners, ci::create_instance_runner, ci::group_runners, ci::create_group_runner, ci::project_runners,
         ci::create_project_runner, ci::show_runner, ci::update_runner, ci::delete_runner, ci::reset_runner_token, ci::runner_jobs, ci::runner_running_jobs,
-        ci::list_pipelines, ci::run_pipeline, ci::show_pipeline, ci::cancel_pipeline, ci::retry_pipeline, ci::commit_statuses,
+        ci::list_pipelines, ci::manual_workflows, ci::run_pipeline, ci::show_pipeline, ci::cancel_pipeline, ci::retry_pipeline, ci::commit_statuses,
         ci::mr_pipelines, ci::show_job, ci::job_trace, ci::job_raw, ci::cancel_job, ci::retry_job, ci::play_job, ci::job_artifacts,
         ci::ci_settings, ci::update_ci_settings, ci::project_variables, ci::set_project_variable, ci::delete_project_variable,
         ci::group_variables, ci::set_group_variable, ci::delete_group_variable, ci::artifact_tree, ci::artifact_file, ci::job_token_allowlist, ci::allow_job_token,

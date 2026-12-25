@@ -85,6 +85,16 @@ fn job_named<'a>(p: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no job {name} in {p}"))
 }
 
+fn status(p: &Value, name: &str) -> String {
+    job_named(p, name)["status"].as_str().unwrap().to_string()
+}
+
+/// The owner plays or retries (`action`) a job of pipeline `iid`.
+async fn job_action(fx: &Fx, iid: i64, name: &str, action: &str) {
+    let id = job_named(&pipeline(fx, iid).await, name)["id"].as_i64().unwrap();
+    fx.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{id}/{action}", fx.project), json!({})).await;
+}
+
 async fn srv_member(fx: &Fx, user: &str, role: &str) {
     fx.srv.user(user, false).await;
     fx.owner.ok_post(&format!("/api/v1/projects/{}/members", fx.project), json!({ "username": user, "access_level": role })).await;
@@ -230,6 +240,116 @@ async fn a_resource_group_runs_one_job_at_a_time(pool: sqlx::PgPool) {
     a.complete(&fx.srv, &[], Outcome::Success).await;
     let b = fx.next().await;
     assert_eq!(b.job.name, "b", "b runs now");
+}
+
+/// `cancel-in-progress` on a job's `concurrency`: the newest pipeline wins,
+/// whatever the order its jobs get ready in, and never two jobs run at once.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_newer_job_cancels_the_older_ones_of_its_group(pool: sqlx::PgPool) {
+    let ci = workflow(
+        "  deploy: { concurrency: { group: prod, cancel-in-progress: true }, steps: [{ run: x }] }\n  again: { when: manual, concurrency: { group: prod, cancel-in-progress: true }, steps: [{ run: y }] }\n  lint: { steps: [{ run: z }] }\n",
+    );
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    // not the project's setting, which cancels whole pipelines
+    keep_redundant(&fx).await;
+    // kept: a job let go of here is one its runner lost
+    let _older = [fx.next().await, fx.next().await];
+    // one that waits its turn is canceled as well as the one that runs
+    job_action(&fx, 1, "again", "play").await;
+    let p = pipeline(&fx, 1).await;
+    assert_eq!((status(&p, "deploy"), status(&p, "again")), ("running".into(), "waiting_for_resource".into()), "{p}");
+    push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[("a.txt", "a")], "more").await;
+    let (a, b) = (fx.next().await, fx.next().await);
+    let (newer, _lint) = if a.job.name == "deploy" { (a, b) } else { (b, a) };
+    assert_eq!(newer.job.name, "deploy");
+    let (p1, p2) = (pipeline(&fx, 1).await, pipeline(&fx, 2).await);
+    assert_eq!((status(&p1, "deploy"), status(&p1, "again")), ("canceled".into(), "canceled".into()), "{p1}");
+    assert_eq!(status(&p1, "lint"), "running", "not of the group: {p1}");
+    let time = |j: &Value, k: &str| chrono::DateTime::parse_from_rfc3339(j[k].as_str().unwrap()).unwrap();
+    let (stopped, started) = (time(job_named(&p1, "deploy"), "finished_at"), time(job_named(&p2, "deploy"), "started_at"));
+    assert!(stopped <= started, "one at a time: {stopped} {started}");
+
+    // an older pipeline's job that gets ready later cancels nothing: it waits
+    job_action(&fx, 1, "deploy", "retry").await;
+    let (p1, p2) = (pipeline(&fx, 1).await, pipeline(&fx, 2).await);
+    assert_eq!((status(&p1, "deploy"), status(&p2, "deploy")), ("waiting_for_resource".into(), "running".into()), "{p1} {p2}");
+    // nor does one of the same pipeline, but it takes the older one's turn
+    job_action(&fx, 2, "again", "play").await;
+    let (p1, p2) = (pipeline(&fx, 1).await, pipeline(&fx, 2).await);
+    assert_eq!((status(&p2, "deploy"), status(&p2, "again")), ("running".into(), "waiting_for_resource".into()), "{p2}");
+    assert_eq!(status(&p1, "deploy"), "canceled", "{p1}");
+    newer.complete(&fx.srv, &[], Outcome::Success).await;
+    assert_eq!(fx.next().await.job.name, "again");
+}
+
+/// Pushes cancel no older pipeline of the branch: only `concurrency` does.
+async fn keep_redundant(fx: &Fx) {
+    let url = format!("/api/v1/projects/{}/ci/settings", fx.project);
+    let mut settings = fx.owner.ok_get(&url).await;
+    settings["auto_cancel_redundant"] = json!(false);
+    fx.owner.ok_put(&url, settings).await;
+}
+
+/// The group goes to the newer job that waits for it, not to what the older
+/// pipeline still has: a job made ready by the cancel, or the next attempt of
+/// one that failed as the newer one came.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_newer_job_goes_before_what_the_older_pipeline_has_left(pool: sqlx::PgPool) {
+    let ci = workflow(
+        "  deploy: { concurrency: { group: prod, cancel-in-progress: true }, retry: 1, steps: [{ run: x }] }\n  cleanup: { needs: [deploy], when: always, concurrency: prod, steps: [{ run: y }] }\n",
+    );
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    keep_redundant(&fx).await;
+    push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[("a.txt", "a")], "second").await;
+    let (p1, p2) = (pipeline(&fx, 1).await, pipeline(&fx, 2).await);
+    assert_eq!((status(&p1, "deploy"), status(&p1, "cleanup")), ("canceled".into(), "canceled".into()), "{p1}");
+    assert_eq!(status(&p2, "deploy"), "pending", "{p2}");
+
+    // the second one's deploy failed, and the third one's comes before its next
+    // attempt is there: as if, since no test can hold it there
+    let older = fx.next().await;
+    let set = async |status: &str| {
+        sqlx::query("UPDATE ci_builds SET status = $2 WHERE id = $1")
+            .bind(older.job.id.0)
+            .bind(status)
+            .execute(&fx.srv.state.db)
+            .await
+            .unwrap();
+    };
+    set("failed").await;
+    push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[("b.txt", "b")], "third").await;
+    set("running").await;
+    older.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
+    stopped_before_its_retry(&pipeline(&fx, 2).await, "deploy");
+}
+
+/// What `cancel-in-progress` leaves alone: a job its user could not cancel by
+/// hand, and one that stops an environment. It waits for them.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_newer_job_waits_for_those_it_may_not_cancel(pool: sqlx::PgPool) {
+    let ci = workflow(
+        "  deploy: { concurrency: { group: prod, cancel-in-progress: true }, environment: { name: review, on-stop: stop }, steps: [{ run: x }] }\n  stop: { when: manual, concurrency: prod, environment: { name: review, action: stop }, steps: [{ run: y }] }\n",
+    );
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    keep_redundant(&fx).await;
+    srv_member(&fx, "dave", "developer").await;
+    let protected = json!({ "name": "main", "push_access_level": "maintainer", "merge_access_level": "maintainer" });
+    fx.owner.ok_post(&format!("/api/v1/projects/{}/protected_branches", fx.project), protected).await;
+    let deploy = fx.next().await;
+    push_files(&fx.srv, &fx.work, "dave", REPO, "feature", &[("a.txt", "a")], "mine now").await;
+    let (p1, p2) = (pipeline(&fx, 1).await, pipeline(&fx, 2).await);
+    assert_eq!((status(&p1, "deploy"), status(&p2, "deploy")), ("running".into(), "waiting_for_resource".into()), "{p1} {p2}");
+    deploy.complete(&fx.srv, &[], Outcome::Success).await;
+    fx.next().await.complete(&fx.srv, &[], Outcome::Success).await;
+
+    job_action(&fx, 1, "stop", "play").await;
+    let stop = fx.next().await;
+    assert_eq!(stop.job.name, "stop");
+    push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[("b.txt", "b")], "newer").await;
+    let (p1, p3) = (pipeline(&fx, 1).await, pipeline(&fx, 3).await);
+    assert_eq!((status(&p1, "stop"), status(&p3, "deploy")), ("running".into(), "waiting_for_resource".into()), "{p1} {p3}");
+    stop.complete(&fx.srv, &[], Outcome::Success).await;
+    assert_eq!(fx.next().await.job.name, "deploy");
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -534,7 +654,6 @@ async fn what_a_failure_skipped_skips_the_jobs_after_it(pool: sqlx::PgPool) {
         "  report: { needs: [image], when: always, steps: [{ run: report }] }\n  alert: { needs: [lint], when: on_failure, steps: [{ run: alert }] }\n  after: { needs: [rollback], steps: [{ run: after }] }\n  rollback: { needs: [image], when: on_failure, steps: [{ run: rollback }] }\n  deploy: { needs: [build], when: manual, steps: [{ run: deploy }] }\n  image: { needs: [build], steps: [{ run: image }] }\n  build: { needs: [lint], steps: [{ run: make }] }\n  lint: { steps: [{ run: lint }] }\n",
     );
     let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
-    let status = |p: &Value, name: &str| job_named(p, name)["status"].as_str().unwrap().to_string();
     let lint = fx.next().await;
     assert_eq!(lint.job.name, "lint");
     lint.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
@@ -637,6 +756,181 @@ async fn a_retried_attempt_is_not_the_jobs_failure(pool: sqlx::PgPool) {
     assert_eq!((flaky["status"].as_str(), flaky["allow_failure"].as_bool()), (Some("failed"), Some(false)), "{p}");
     assert_eq!(job_named(&p, "later")["status"], "skipped", "{p}");
     assert_eq!(p["status"], "failed", "{p}");
+}
+
+/// `matrix: { fail-fast: true }`: a job of the matrix that fails for good
+/// cancels the others, running or waiting, and no job outside the matrix.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_failed_matrix_job_cancels_the_others(pool: sqlx::PgPool) {
+    let ci = workflow(
+        "  t:\n    matrix: { shard: [1, 2, 3], fail-fast: true }\n    retry: { max: 1, exit-codes: [137] }\n    steps: [{ run: x }]\n  lint: { steps: [{ run: lint }] }\n  later: { needs: [t], steps: [{ run: y }] }\n",
+    );
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    let mut jobs = std::collections::BTreeMap::new();
+    for _ in 0..4 {
+        let j = fx.next().await;
+        jobs.insert(j.job.name.clone(), j);
+    }
+    // a failure that is retried cancels nothing
+    jobs.remove("t (1)").unwrap().complete(&fx.srv, &[], Outcome::ExitCode(137)).await;
+    let again = fx.next().await;
+    assert_eq!(again.job.name, "t (1)", "the retry runs");
+    let p = pipeline(&fx, 1).await;
+    assert_eq!((status(&p, "t (2)").as_str(), status(&p, "t (3)").as_str()), ("running", "running"), "{p}");
+    // the last attempt's does
+    again.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
+    let p = pipeline(&fx, 1).await;
+    // `canceling` until the runner says they stopped
+    for name in ["t (2)", "t (3)"] {
+        assert!(jobs[name].canceled(&fx.srv).await, "{name}: {p}");
+    }
+    assert_eq!(status(&p, "lint"), "running", "not of the matrix: {p}");
+    for (_, j) in jobs {
+        j.complete(&fx.srv, &[], Outcome::Success).await;
+    }
+    let p = pipeline(&fx, 1).await;
+    let ended = ["t (1)", "t (2)", "t (3)", "lint", "later"].map(|n| status(&p, n));
+    assert_eq!(ended, ["failed", "canceled", "canceled", "success", "skipped"], "{p}");
+    assert_eq!(p["status"], "failed", "{p}");
+
+    // jobs that have not started are canceled at once; one run again on its own runs
+    let ci = workflow("  t:\n    matrix: { shard: [1, 2, 3], fail-fast: true }\n    concurrency: one\n    steps: [{ run: x }]\n");
+    push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[(CI_FILE, &ci)], "one at a time").await;
+    let first = fx.next().await;
+    let failed = first.job.name.clone();
+    first.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
+    let p = pipeline(&fx, 2).await;
+    let others: Vec<&str> = ["t (1)", "t (2)", "t (3)"].into_iter().filter(|n| *n != failed).collect();
+    assert_eq!((status(&p, others[0]).as_str(), status(&p, others[1]).as_str()), ("canceled", "canceled"), "{p}");
+    assert_eq!(p["status"], "failed", "{p}");
+    let id = job_named(&p, others[0])["id"].as_i64().unwrap();
+    fx.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{id}/retry", fx.project), json!({})).await;
+    let alone = fx.next().await;
+    assert_eq!(alone.job.name, others[0]);
+    alone.complete(&fx.srv, &[], Outcome::Success).await;
+    assert_eq!(status(&pipeline(&fx, 2).await, others[0]), "success", "the failure of before does not cancel it");
+
+    // an allowed failure cancels nothing, nor does any without `fail-fast`
+    for (iid, keys) in [(3, "matrix: { shard: [1, 2], fail-fast: true }\n    allow-failure: true"), (4, "matrix: { shard: [1, 2] }")] {
+        let ci = workflow(&format!("  t:\n    {keys}\n    steps: [{{ run: x }}]\n"));
+        push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[(CI_FILE, &ci)], "no cancel").await;
+        let (one, two) = (fx.next().await, fx.next().await);
+        let left = two.job.name.clone();
+        one.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
+        assert_eq!(status(&pipeline(&fx, iid).await, &left), "running", "{keys}");
+        two.complete(&fx.srv, &[], Outcome::Success).await;
+    }
+}
+
+/// A job that its protected environment refuses never reaches a runner: its
+/// failure cancels the others of its matrix all the same.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_refused_matrix_job_cancels_the_others(pool: sqlx::PgPool) {
+    let mut fx = fixture(pool, &[(CI_FILE, &workflow("  build: { steps: [{ run: make }] }\n"))]).await;
+    fx.next().await.complete(&fx.srv, &[], Outcome::Success).await;
+    protect_production_and_main(&fx).await;
+    let ci = workflow(
+        "  deploy:\n    matrix: { to: [staging, production], fail-fast: true }\n    environment: '${{ matrix.to }}'\n    steps: [{ run: deploy }]\n",
+    );
+    push_files(&fx.srv, &fx.work, "dave", REPO, "main", &[(CI_FILE, &ci)], "deploy").await;
+    // the runner waits for a job all along, and never gets staging's; nor when
+    // the whole pipeline is run again, by someone who may not deploy either
+    for attempt in 1..=2 {
+        let p = pipeline(&fx, 2).await;
+        let (production, staging) = (job_named(&p, "deploy (production)"), job_named(&p, "deploy (staging)"));
+        assert_eq!(production["failure_reason"], "protected_environment_failure", "{p}");
+        assert_eq!((staging["status"].as_str(), staging["started_at"].is_null()), (Some("canceled"), true), "{p}");
+        assert_eq!((&production["attempt"], &staging["attempt"]), (&json!(attempt), &json!(attempt)), "{p}");
+        assert_eq!(p["status"], "failed", "{p}");
+        if attempt == 1 {
+            let mut dave = Client::new(&fx.srv.base);
+            dave.login("dave", &password("dave")).await;
+            dave.ok_post(&format!("/api/v1/projects/{}/pipelines/2/retry", fx.project), json!({})).await;
+        }
+    }
+}
+
+/// A job refused as someone starts it stops its matrix too.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_refused_played_job_cancels_the_others(pool: sqlx::PgPool) {
+    let ci = workflow(
+        "  deploy:\n    when: manual\n    matrix: { to: [staging, production], fail-fast: true }\n    environment: '${{ matrix.to }}'\n    steps: [{ run: deploy }]\n",
+    );
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    protect_production_and_main(&fx).await;
+    let mut dave = Client::new(&fx.srv.base);
+    dave.login("dave", &password("dave")).await;
+    let p = pipeline(&fx, 1).await;
+    for name in ["deploy (staging)", "deploy (production)"] {
+        let id = job_named(&p, name)["id"].as_i64().unwrap();
+        dave.ok_post(&format!("/api/v1/projects/{}/jobs/{id}/play", fx.project), json!({})).await;
+    }
+    // no runner was there yet: staging waited for one, and none gets it
+    let p = pipeline(&fx, 1).await;
+    assert_eq!(status(&p, "deploy (production)"), "failed", "{p}");
+    assert_eq!(status(&p, "deploy (staging)"), "canceled", "{p}");
+    assert!(fx.idle().await);
+}
+
+/// What `fail-fast` leaves alone, and what it does not miss: a manual job
+/// nobody started stays, and a job that retries itself just as another of its
+/// matrix fails for good does not run again.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn fail_fast_with_manual_and_retried_jobs(pool: sqlx::PgPool) {
+    let ci = workflow("  t:\n    when: manual\n    matrix: { shard: [1, 2], fail-fast: true }\n    steps: [{ run: x }]\n");
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    let id = job_named(&pipeline(&fx, 1).await, "t (1)")["id"].as_i64().unwrap();
+    fx.owner.ok_post(&format!("/api/v1/projects/{}/jobs/{id}/play", fx.project), json!({})).await;
+    fx.next().await.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
+    let p = pipeline(&fx, 1).await;
+    assert_eq!((status(&p, "t (1)").as_str(), status(&p, "t (2)").as_str()), ("failed", "manual"), "{p}");
+
+    let ci = workflow(
+        "  t:\n    matrix: { shard: [1, 2], fail-fast: true }\n    retry: { max: 1, exit-codes: [137] }\n    steps: [{ run: x }]\n",
+    );
+    push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[(CI_FILE, &ci)], "retried").await;
+    let (one, two) = (fx.next().await, fx.next().await);
+    // `one` failed for good and stopped its matrix while `two` was between its
+    // failure and its next attempt: as if, since no test can hold it there
+    sqlx::query(
+        "UPDATE ci_builds SET status = 'failed', exit_code = 1, failure_reason = 'script_failure', finished_at = now() WHERE id = $1",
+    )
+    .bind(one.job.id.0)
+    .execute(&fx.srv.state.db)
+    .await
+    .unwrap();
+    let name = two.job.name.clone();
+    two.complete(&fx.srv, &[], Outcome::ExitCode(137)).await;
+    let p = pipeline(&fx, 2).await;
+    stopped_before_its_retry(&p, &name);
+    assert_eq!(p["status"], "failed", "{p}");
+
+    // `retry: 1` retries any failure, but not a refusal: that one is for good
+    let ci = workflow("  t:\n    matrix: { shard: [1, 2], fail-fast: true }\n    retry: 1\n    steps: [{ run: x }]\n");
+    push_files(&fx.srv, &fx.work, "olivia", REPO, "main", &[(CI_FILE, &ci)], "refused").await;
+    let (one, two) = (fx.next().await, fx.next().await);
+    sqlx::query(
+        "UPDATE ci_builds SET status = 'failed', failure_reason = 'protected_environment_failure', finished_at = now() WHERE id = $1",
+    )
+    .bind(one.job.id.0)
+    .execute(&fx.srv.state.db)
+    .await
+    .unwrap();
+    let name = two.job.name.clone();
+    two.complete(&fx.srv, &[], Outcome::ExitCode(1)).await;
+    let p = pipeline(&fx, 3).await;
+    stopped_before_its_retry(&p, &name);
+    assert_eq!(p["status"], "failed", "{p}");
+}
+
+/// The job's second attempt was canceled before any runner got it.
+fn stopped_before_its_retry(p: &Value, name: &str) {
+    let again = job_named(p, name);
+    assert_eq!(
+        (again["attempt"].as_i64(), again["status"].as_str(), again["started_at"].is_null()),
+        (Some(2), Some("canceled"), true),
+        "{p}"
+    );
 }
 
 /// A group's list says how each project is doing in one request: its open
