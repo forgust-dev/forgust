@@ -2267,12 +2267,14 @@ name = "forgust-db"
 version = "0.15.0"
 dependencies = [
  "chrono",
+ "crc",
  "futures",
  "globset",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "utoipa",
  "uuid",

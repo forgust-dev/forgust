@@ -88,8 +88,7 @@ pub(crate) fn names_root_cert(url: &str) -> bool {
 }
 
 pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
-    // advisory lock: only one instance migrates at a time
-    forgust_db::MIGRATOR.run(pool).await?;
+    forgust_db::migrate(pool).await?;
     crate::jobs::migrate(pool).await?;
     Ok(())
 }
