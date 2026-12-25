@@ -665,6 +665,7 @@ pub async fn archive(
 pub struct CommitsQuery {
     #[serde(rename = "ref")]
     git_ref: Option<String>,
+    not: Option<String>,
     #[serde(default)]
     path: String,
     #[serde(default = "one")]
@@ -680,7 +681,8 @@ fn per() -> usize {
     40
 }
 
-/// The history from a ref (the default branch by default), of one path if given, 40 commits a page (at most 100).
+/// The history from a ref (the default branch by default), of one path if given, without the commits another
+/// ref has (`not`: those a merge brought are its second parent's, `not` its first), 40 commits a page (at most 100).
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/commits", responses((status = 200, body = [forgust_storage::CommitInfo])), tag = "repository")]
 pub async fn commits(
     State(state): State<AppState>,
@@ -695,9 +697,17 @@ pub async fn commits(
     let per_page = q.per_page.clamp(1, 100);
     let skip = (q.page.max(1) - 1) * per_page;
     let path = q.path.trim_matches('/').to_string();
-    let key = ResponseCache::key(p.id, "log", &[&commit, &path, &skip.to_string(), &per_page.to_string()]);
-    cached(&state, key, || async {
-        let mut log = state.storage.log(p.id, &commit, if path.is_empty() { None } else { Some(&path) }, skip, per_page).await?;
+    let not = match q.not.as_deref().filter(|n| !n.is_empty()) {
+        Some(_) if !path.is_empty() => return Err(ApiError::bad("`not` and `path` cannot be asked together")),
+        Some(n) => Some(commit_of(&state, &p, Some(n)).await?.1),
+        None => None,
+    };
+    let of = [&commit, not.as_deref().unwrap_or_default(), &path, &skip.to_string(), &per_page.to_string()];
+    cached(&state, ResponseCache::key(p.id, "log", &of), || async {
+        let mut log = match &not {
+            Some(not) => state.storage.log_between(p.id, not, &commit, skip + per_page).await?.into_iter().skip(skip).collect(),
+            None => state.storage.log(p.id, &commit, if path.is_empty() { None } else { Some(&path) }, skip, per_page).await?,
+        };
         crate::services::people::link_commits(&state, &mut log).await;
         Ok(log)
     })

@@ -1,0 +1,727 @@
+//! The commits page: where a branch stands (its own line of commits, each with the merge request it
+//! came by, what is released and deployed), and what is coming into it (the open merge requests and
+//! the branches being worked on).
+
+use std::collections::{HashMap, HashSet};
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use chrono::{DateTime, Utc};
+use forgust_db::environments::Running;
+use forgust_db::merge_requests::{self as mrdb, MergeRequest};
+use forgust_db::projects::Project;
+use forgust_storage::{CommitInfo, Person, TrunkFilter};
+use futures::{StreamExt, stream};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use super::folder_block::of_files;
+use super::repo::{commit_of, readable};
+use super::smart_view::{MapBlock, ShownMap, kept_if_on};
+use crate::auth::{ClientIp, Principal, Viewer, heavy_read_allowed};
+use crate::error::{ApiError, ApiResult};
+use crate::services::bot::labels::is_breaking;
+use crate::services::graph::{AT_ONCE, Ahead, Branch, Line, MANY, kept};
+use crate::services::mr::{MergeStatus, conflicts_between, merge_status};
+use crate::state::{AppState, ResponseCache};
+
+const PER_PAGE: usize = 40;
+/// The open merge requests shown first, and the most there are with those on them and those asked for.
+const SHOWN: i64 = 5;
+const LANES: usize = 12;
+/// The branches without a merge request, and the days since their last commit.
+const BRANCHES: usize = 3;
+const RECENT_DAYS: i64 = 7;
+/// The open merge requests compared two by two, and the pairs of them.
+const COMPARED: i64 = 20;
+const PAIRS: usize = 60;
+/// The longest words looked for.
+const WORDS: usize = 200;
+
+// ------------------------------------------------------------------ the branch
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct GraphQuery {
+    /// Branch, tag or commit; the default branch without one.
+    #[serde(rename = "ref")]
+    git_ref: Option<String>,
+    /// The commit to go on from: the `next` of the page before.
+    from: Option<String>,
+    /// Only what changes this block of the Smart View, by its id.
+    block: Option<String>,
+    /// Only the commits whose message has these words, a merge request (`!12`), or a commit by the start of its SHA.
+    q: Option<String>,
+}
+
+/// A page of a branch's own line of commits, newest first: a merge is one commit.
+#[derive(Serialize, ToSchema)]
+pub struct Graph {
+    /// The commit the branch is at.
+    pub head: String,
+    /// Whether it is a branch (else a tag or a commit): what can be coming into it is told by `graph/open`.
+    pub branch: bool,
+    /// Whether `q` named one thing (a merge request, a commit): the commits it is on the line, not
+    /// those that say it.
+    pub named: bool,
+    pub commits: Vec<GraphCommit>,
+    /// `from` of the next page; none once the whole line was read. With `q` or `block`, a page that
+    /// is not full and has one is a search that ran out of time there.
+    pub next: Option<String>,
+    /// The merge requests these commits came by.
+    pub merge_requests: Vec<GraphMergeRequest>,
+    /// The releases whose tag is on one of these commits.
+    pub releases: Vec<GraphRelease>,
+    /// The environments whose last successful deployment is of one of these commits.
+    pub environments: Vec<GraphEnvironment>,
+    /// What production, or without one the last release, does not have yet; none without either.
+    pub ahead: Option<GraphAhead>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GraphCommit {
+    pub id: String,
+    pub parents: Vec<String>,
+    pub subject: String,
+    pub author: Person,
+    pub committer: Person,
+    /// The merge request it came by; all the commits a rebase put on the branch name theirs.
+    pub merge_request: Option<i64>,
+    /// Its message says that what uses it must change (a `!` before the title's colon, `BREAKING CHANGE:`).
+    pub breaking: bool,
+    /// Of a merge: how many commits it brought, other merges left out (1,000 at most).
+    pub brought: Option<usize>,
+    /// Whether production has it; none without one.
+    pub in_production: Option<bool>,
+}
+
+impl GraphCommit {
+    fn new(c: CommitInfo) -> GraphCommit {
+        let breaking = is_breaking(&c.subject, &c.body);
+        GraphCommit {
+            id: c.id,
+            parents: c.parents,
+            subject: c.subject,
+            author: c.author,
+            committer: c.committer,
+            merge_request: None,
+            breaking,
+            brought: None,
+            in_production: None,
+        }
+    }
+}
+
+/// A merged merge request, as the history names it.
+#[derive(Serialize, ToSchema)]
+pub struct GraphMergeRequest {
+    pub iid: i64,
+    pub title: String,
+    pub author_username: Option<String>,
+    pub author_name: Option<String>,
+    pub source_branch: String,
+    pub merged_at: Option<DateTime<Utc>>,
+    /// Its title says that what uses it must change.
+    pub breaking: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GraphRelease {
+    pub tag: String,
+    pub name: String,
+    pub released_at: DateTime<Utc>,
+    pub commit: String,
+}
+
+/// An environment, and its last deployment that went through.
+#[derive(Serialize, ToSchema)]
+pub struct GraphEnvironment {
+    pub id: i64,
+    pub name: String,
+    /// production, staging, testing, development or other
+    pub tier: String,
+    pub commit: String,
+    pub deployed_at: DateTime<Utc>,
+}
+
+impl From<Running> for GraphEnvironment {
+    fn from(e: Running) -> Self {
+        Self { id: e.id, name: e.name, tier: e.tier, commit: e.sha, deployed_at: e.deployed_at }
+    }
+}
+
+/// What production, or the last release, does not have of a branch.
+#[derive(Serialize, ToSchema)]
+pub struct GraphAhead {
+    /// The production environment, the furthest behind of several.
+    pub environment: Option<GraphEnvironment>,
+    /// Without a production, the last release the branch has.
+    pub release: Option<GraphRelease>,
+    /// When it was deployed, or released.
+    pub since: DateTime<Utc>,
+    /// The commits of the branch it does not have (20,000 at most).
+    pub commits: usize,
+    /// How many breaking changes are among them: a merge request is one.
+    pub breaking: usize,
+    /// With `block`: how many of them change it.
+    pub in_block: Option<usize>,
+}
+
+/// A branch's own line of commits, 40 a page, each with the merge request it came by, what was
+/// released and deployed of them, and how far production is behind. By words, by block of the
+/// Smart View.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph", params(GraphQuery), responses((status = 200, body = Graph)), tag = "repository")]
+pub async fn show(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    Query(q): Query<GraphQuery>,
+) -> ApiResult<Json<Graph>> {
+    heavy_read_allowed(&state, &v, ip)?;
+    let p = readable(&state, &v, &id).await?;
+    let (name, head) = commit_of(&state, &p, q.git_ref.as_deref()).await?;
+    let branch = Branch { state: &state, project: p.id, name: &name, head: &head };
+    let from = match q.from.as_deref() {
+        Some(f) if forgust_storage::is_valid_oid(f) => state.storage.resolve(p.id, f).await?.ok_or(ApiError::NotFound)?,
+        Some(_) => return Err(ApiError::bad("from: a commit's whole SHA")),
+        None => head.clone(),
+    };
+    let block = q.block.as_deref().filter(|b| !b.is_empty());
+    let paths = match block {
+        Some(b) => paths_of(&*kept_if_on(&state, &p, None).await?.ok_or(ApiError::NotFound)?, b).ok_or(ApiError::NotFound)?,
+        None => TrunkFilter::default(),
+    };
+    let words = q.q.as_deref().map(words).filter(|w| !w.is_empty());
+    let line = async {
+        let line = match words {
+            Some(w) => match branch.named(&w, &paths).await? {
+                Some(line) => return Ok((line, true)),
+                None => branch.found(&from, &TrunkFilter { words: Some(w), ..paths.clone() }, PER_PAGE).await?,
+            },
+            None if !paths.is_empty() => branch.found(&from, &paths, PER_PAGE).await?,
+            None => branch.line(&from, PER_PAGE).await?,
+        };
+        Ok((line, false))
+    };
+    // beside the commits, never in their place
+    let ahead = async {
+        let ahead = branch.ahead().await.unwrap_or_else(|e| {
+            tracing::warn!(project_id = p.id, error = ?e, "what production has of a branch not read");
+            None
+        });
+        let in_block = match &ahead {
+            Some(a) if block.is_some() => branch.ahead_in(a, &paths).await.ok(),
+            _ => None,
+        };
+        Ok(ahead.map(|a| (a, in_block)))
+    };
+    let is_branch = async { ApiResult::Ok(crate::services::edits::qualify(&state, p.id, &name).await?.starts_with("refs/heads/")) };
+    let ((line, named), ahead, is_branch) = tokio::try_join!(line, ahead, is_branch)?;
+    let Line { mut commits, by, merged, next } = line;
+    let ids: Vec<String> = commits.iter().map(|c| c.id.clone()).collect();
+    let merges = commits.iter().filter(|c| c.parents.len() > 1).map(|c| (c.id.clone(), c.parents.clone())).collect();
+    let (releases, running, brought, ()) = tokio::join!(
+        releases_on(&state, &p, &ids),
+        forgust_db::environments::running(&state.db, p.id, &ids),
+        branch.brought(merges),
+        crate::services::people::link_commits(&state, &mut commits)
+    );
+    let missing: Option<HashSet<&String>> =
+        ahead.as_ref().filter(|(a, _)| a.environment.is_some()).map(|(a, _)| a.commits.iter().collect());
+    let mut out = Vec::with_capacity(commits.len());
+    for (c, by) in commits.into_iter().zip(by) {
+        let (brought, in_production) = (brought.get(&c.id).copied(), missing.as_ref().map(|m| !m.contains(&c.id)));
+        out.push(GraphCommit { merge_request: by.map(|m| merged[m].iid), brought, in_production, ..GraphCommit::new(c) });
+    }
+    let here: HashSet<&String> = ids.iter().collect();
+    Ok(Json(Graph {
+        head,
+        branch: is_branch,
+        named,
+        commits: out,
+        next,
+        merge_requests: merged
+            .into_iter()
+            .map(|m| GraphMergeRequest {
+                breaking: is_breaking(&m.title, ""),
+                iid: m.iid,
+                title: m.title,
+                author_username: m.author_username,
+                author_name: m.author_name,
+                source_branch: m.source_branch,
+                merged_at: m.merged_at,
+            })
+            .collect(),
+        releases: releases?,
+        environments: running?.into_iter().filter(|e| here.contains(&e.sha)).map(Into::into).collect(),
+        ahead: ahead.map(|(a, in_block)| told(a, in_block)),
+    }))
+}
+
+fn told(a: Ahead, in_block: Option<usize>) -> GraphAhead {
+    GraphAhead {
+        environment: a.environment.map(Into::into),
+        release: a.release.map(|r| GraphRelease { tag: r.tag_name, name: r.name, released_at: r.released_at, commit: a.commit }),
+        since: a.since,
+        commits: a.commits.len(),
+        breaking: a.breaking,
+        in_block,
+    }
+}
+
+/// What one types, as git takes it: on one line, not too long.
+fn words(q: &str) -> String {
+    let clean: String = q.chars().map(|c| if c.is_control() { ' ' } else { c }).take(WORDS).collect();
+    clean.trim().to_string()
+}
+
+/// The releases whose tag is on one of these commits.
+async fn releases_on(state: &AppState, p: &Project, commits: &[String]) -> ApiResult<Vec<GraphRelease>> {
+    // tags move: git is asked each time, but where nothing was released
+    if forgust_db::releases::count(&state.db, p.id).await? == 0 {
+        return Ok(Vec::new());
+    }
+    let tags: HashMap<String, String> = state.storage.tags_on(p.id, commits).await?.into_iter().collect();
+    if tags.is_empty() {
+        return Ok(Vec::new());
+    }
+    let releases = forgust_db::releases::for_tags(&state.db, p.id, &tags.keys().cloned().collect::<Vec<_>>()).await?;
+    let on = |r: forgust_db::releases::Release| {
+        Some(GraphRelease { commit: tags.get(&r.tag_name)?.clone(), tag: r.tag_name, name: r.name, released_at: r.released_at })
+    };
+    Ok(releases.into_iter().filter_map(on).collect())
+}
+
+// ------------------------------------------------------------------ its blocks
+
+/// The files and folders of a block of the Smart View, without those of the blocks inside it. None:
+/// no such block, or one without files of its own (a service).
+fn paths_of(shown: &ShownMap, block: &str) -> Option<TrunkFilter> {
+    let b = shown.map.blocks.iter().find(|b| b.id == block && !b.roots.is_empty())?;
+    let whole = b.roots.iter().any(|r| r.path == ".");
+    let only: Vec<String> = if whole { Vec::new() } else { b.roots.iter().map(|r| r.path.clone()).collect() };
+    let inside = |path: &str| whole || only.iter().any(|o| path.strip_prefix(o.as_str()).is_some_and(|rest| rest.starts_with('/')));
+    let others = shown.map.blocks.iter().filter(|o| o.id != b.id).flat_map(|o| &o.roots);
+    let except = others.map(|r| r.path.clone()).filter(|path| path != "." && inside(path)).collect();
+    Some(TrunkFilter { only, except, words: None })
+}
+
+#[derive(Deserialize)]
+pub struct BlocksQuery {
+    #[serde(default)]
+    commits: String,
+}
+
+/// The blocks of the Smart View a branch's commits change.
+#[derive(Serialize, ToSchema, Default)]
+pub struct GraphBlocks {
+    /// Those the history can be read for (`block`), by name: a project of one block has none.
+    pub all: Vec<BlockChoice>,
+    /// Those the commits asked about change.
+    pub changed: Vec<ChangedBlock>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BlockChoice {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ChangedBlock {
+    pub block: MapBlock,
+    pub commits: Vec<BlockCommit>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BlockCommit {
+    pub sha: String,
+    /// How many files of the block it changes.
+    pub files: usize,
+}
+
+/// The blocks of the Smart View these commits change (a merge as one change), and those there are
+/// to choose from. By the default branch's map; nothing while the Smart View is off or has no map.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/blocks", params(("commits" = Option<String>, Query, description = "Whole SHAs, `,` between them: 200 at most")), responses((status = 200, body = GraphBlocks)), tag = "repository")]
+pub async fn blocks(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    Query(q): Query<BlocksQuery>,
+) -> ApiResult<Json<GraphBlocks>> {
+    heavy_read_allowed(&state, &v, ip)?;
+    let p = readable(&state, &v, &id).await?;
+    let Some(shown) = kept_if_on(&state, &p, None).await? else { return Ok(Json(GraphBlocks::default())) };
+    let mut all: Vec<BlockChoice> = shown
+        .map
+        .blocks
+        .iter()
+        .filter(|b| !b.roots.is_empty())
+        // one whose name is only its path is called by its id, as on its own page
+        .map(|b| BlockChoice { id: b.id.clone(), name: if b.name == b.roots[0].path { b.id.clone() } else { b.name.clone() } })
+        .collect();
+    if all.len() < 2 {
+        return Ok(Json(GraphBlocks::default()));
+    }
+    all.sort_by_key(|b| b.name.to_lowercase());
+    let commits: Vec<String> = q.commits.split(',').filter(|c| forgust_storage::is_valid_oid(c)).take(200).map(str::to_string).collect();
+    let key = ResponseCache::key(p.id, "files-changed", &[&commits.join(",")]);
+    let files: Vec<(String, Vec<String>)> = kept(&state, key, async { Ok(state.storage.files_changed(p.id, &commits).await?) }).await?;
+    let mut changed: Vec<ChangedBlock> = Vec::new();
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    for (sha, paths) in &files {
+        let mut counts: Vec<(&MapBlock, usize)> = Vec::new();
+        for b in of_files(&shown, &paths.iter().map(String::as_str).collect::<Vec<_>>()).into_iter().flatten() {
+            match counts.iter_mut().find(|(x, _)| x.id == b.id) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((b, 1)),
+            }
+        }
+        for (b, files) in counts {
+            let at = *places.entry(b.id.as_str()).or_insert_with(|| {
+                changed.push(ChangedBlock { block: b.clone(), commits: Vec::new() });
+                changed.len() - 1
+            });
+            changed[at].commits.push(BlockCommit { sha: sha.clone(), files });
+        }
+    }
+    Ok(Json(GraphBlocks { all, changed }))
+}
+
+// ------------------------------------------------------------------ what is coming
+
+#[derive(Deserialize)]
+pub struct OpenQuery {
+    #[serde(rename = "ref")]
+    git_ref: Option<String>,
+    #[serde(default)]
+    also: String,
+}
+
+/// What is coming into a branch.
+#[derive(Serialize, ToSchema)]
+pub struct GraphOpen {
+    /// The commit the branch is at.
+    pub head: String,
+    /// The open merge requests into it.
+    pub total: i64,
+    /// Those of them updated last (five), those asked for (`also`), and the ones stacked on them.
+    pub merge_requests: Vec<ComingMergeRequest>,
+    /// The branches pushed lately without a merge request.
+    pub branches: Vec<ComingBranch>,
+}
+
+/// An open merge request, as the tree draws it.
+#[derive(Serialize, ToSchema)]
+pub struct ComingMergeRequest {
+    pub iid: i64,
+    pub title: String,
+    pub draft: bool,
+    pub author_username: Option<String>,
+    pub author_name: Option<String>,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub breaking: bool,
+    /// The open merge request it is on: its line leaves that one's.
+    pub on: Option<i64>,
+    /// The commit of the branch its line leaves, else the one the merge request it is on leaves.
+    pub base: Option<String>,
+    /// When that commit was made: its place among commits it is not one of (`q`, `block`).
+    pub base_at: Option<DateTime<Utc>>,
+    /// How many commits of the branch it does not have.
+    pub behind: usize,
+    /// Its own commits, newest first: neither merges nor those of the one it is on (1,000 at most).
+    pub commits: Vec<GraphCommit>,
+    /// How many people approved it.
+    pub approvals: usize,
+    /// What its merge waits for; none when it could not be told.
+    pub status: Option<MergeStatus>,
+}
+
+/// A branch somebody works on, without a merge request yet.
+#[derive(Serialize, ToSchema)]
+pub struct ComingBranch {
+    pub name: String,
+    /// The commit of the branch asked about that it left.
+    pub base: Option<String>,
+    /// When that commit was made.
+    pub base_at: Option<DateTime<Utc>>,
+    /// Its own commits, newest first, merges left out.
+    pub commits: Vec<GraphCommit>,
+}
+
+/// What is coming into a branch: the open merge requests updated last, the ones stacked on them,
+/// with where each leaves the branch, its own commits and what its merge waits for; and the
+/// branches pushed in the last week without a merge request.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/open", params(("ref" = Option<String>, Query, description = "A branch; the default one without it"), ("also" = Option<String>, Query, description = "Merge requests to add, by number: `7,12`, ten at most")), responses((status = 200, body = GraphOpen)), tag = "repository")]
+pub async fn open(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    Query(q): Query<OpenQuery>,
+) -> ApiResult<Json<GraphOpen>> {
+    heavy_read_allowed(&state, &v, ip)?;
+    let p = readable(&state, &v, &id).await?;
+    let (name, head) = branch_of(&state, &p, q.git_ref).await?;
+    let branch = Branch { state: &state, project: p.id, name: &name, head: &head };
+    let into = [name.clone()];
+    let also: Vec<i64> = q.also.split(',').filter_map(|x| x.trim().parse().ok()).take(10).collect();
+    let (mut mrs, total, asked) = tokio::try_join!(
+        mrdb::open_into(&state.db, p.id, &into, SHOWN),
+        mrdb::count_open_into(&state.db, p.id, &name),
+        mrdb::opened_by_iids(&state.db, p.id, &also)
+    )?;
+    let known = |mrs: &[MergeRequest], m: &MergeRequest| mrs.iter().any(|x| x.id == m.id);
+    for m in asked {
+        if m.target_branch == name && !known(&mrs, &m) {
+            mrs.push(m);
+        }
+    }
+    // the layers of a stack, each on the branch of the one below
+    let mut under = 0;
+    while under < mrs.len() && mrs.len() < LANES {
+        let sources: Vec<String> = mrs[under..].iter().map(|m| m.source_branch.clone()).filter(|b| *b != name).collect();
+        under = mrs.len();
+        for m in mrdb::open_into(&state.db, p.id, &sources, LANES as i64).await? {
+            if mrs.len() < LANES && !known(&mrs, &m) {
+                mrs.push(m);
+            }
+        }
+    }
+    let (merge_requests, branches) = tokio::join!(coming(&branch, &v, &p, mrs), working(&branch, &p));
+    // beside the merge requests, never in their place
+    let branches = branches.unwrap_or_else(|e| {
+        tracing::warn!(project_id = p.id, error = ?e, "the branches without a merge request not read");
+        Vec::new()
+    });
+    Ok(Json(GraphOpen { merge_requests: merge_requests?, branches, head: head.clone(), total }))
+}
+
+/// A branch of the project (never a tag or a commit: nothing comes into them), and where it is.
+async fn branch_of(state: &AppState, p: &Project, name: Option<String>) -> ApiResult<(String, String)> {
+    let name = name.filter(|n| !n.is_empty()).or_else(|| p.default_branch.clone()).ok_or(ApiError::NotFound)?;
+    if !forgust_storage::validate_rev(&name) {
+        return Err(ApiError::NotFound);
+    }
+    let head = state.storage.resolve(p.id, &format!("refs/heads/{name}")).await?.ok_or(ApiError::NotFound)?;
+    Ok((name, head))
+}
+
+fn made_at(c: &CommitInfo) -> Option<DateTime<Utc>> {
+    DateTime::from_timestamp(c.committer.time, 0)
+}
+
+/// The commits `tip` has that the branch does not, newest first.
+async fn own_commits(branch: &Branch<'_>, tip: &str) -> ApiResult<Vec<CommitInfo>> {
+    let key = ResponseCache::key(branch.project, "between", &[branch.head, tip]);
+    kept(branch.state, key, async { Ok(branch.state.storage.log_between(branch.project, branch.head, tip, MANY).await?) }).await
+}
+
+async fn coming(branch: &Branch<'_>, v: &Principal, p: &Project, mrs: Vec<MergeRequest>) -> ApiResult<Vec<ComingMergeRequest>> {
+    let state = branch.state;
+    let ids: Vec<i64> = mrs.iter().map(|m| m.id).collect();
+    let versions: HashMap<i64, mrdb::MrDiff> = mrdb::latest_diffs(&state.db, &ids).await?.into_iter().collect();
+    let mut approvals: HashMap<i64, usize> = HashMap::new();
+    for (id, _) in mrdb::approvers(&state.db, &ids).await? {
+        *approvals.entry(id).or_default() += 1;
+    }
+    // where each is, and all it has that the branch does not: nothing for one whose commits are gone
+    let reads: Vec<_> = mrs
+        .iter()
+        .map(|m| {
+            let version = versions.get(&m.id).map(|d| d.head_sha.clone());
+            async move {
+                let tip = state.storage.resolve(p.id, &format!("refs/heads/{}", m.source_branch)).await.ok().flatten().or(version);
+                let commits = match &tip {
+                    Some(tip) => own_commits(branch, tip).await.unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                (tip, commits)
+            }
+        })
+        .collect();
+    let read: Vec<(Option<String>, Vec<CommitInfo>)> = stream::iter(reads).buffered(AT_ONCE).collect().await;
+    let mut out = Vec::with_capacity(mrs.len());
+    for (i, m) in mrs.iter().enumerate() {
+        let (tip, commits) = &read[i];
+        // on another: its head is among these commits, else it is meant to go into that one's branch
+        let head_of = |c: &CommitInfo| (0..mrs.len()).find(|j| *j != i && read[*j].0.as_ref() == Some(&c.id));
+        let on = commits
+            .iter()
+            .skip(1)
+            .find_map(head_of)
+            .or_else(|| mrs.iter().position(|x| x.id != m.id && x.source_branch == m.target_branch));
+        let theirs: HashSet<&str> = on.iter().flat_map(|j| &read[*j].1).map(|c| c.id.as_str()).collect();
+        // its layer's commits start above what the one below was then, whatever became of it since
+        let start = m.stack_base_sha.as_ref().filter(|_| on.is_some()).and_then(|b| commits.iter().position(|c| c.id == *b));
+        let own: Vec<CommitInfo> = commits[..start.unwrap_or(commits.len())]
+            .iter()
+            .filter(|c| c.parents.len() < 2 && !theirs.contains(c.id.as_str()))
+            .cloned()
+            .collect();
+        let oldest = own.last().map(|c| c.id.clone()).or_else(|| tip.clone());
+        out.push((m, on.map(|j| mrs[j].iid), own, oldest, tip.clone()));
+    }
+    let reads: Vec<_> = out
+        .into_iter()
+        .map(|(m, on, mut own, oldest, tip)| {
+            let approvals = approvals.get(&m.id).copied().unwrap_or(0);
+            async move {
+                let beside = async |c: Option<String>| match c {
+                    Some(c) => branch.beside(&c).await.unwrap_or((0, None)),
+                    None => (0, None),
+                };
+                let (status, (behind, _), (_, base), ()) = tokio::join!(
+                    merge_status(state, v, p, m),
+                    beside(tip),
+                    beside(oldest),
+                    crate::services::people::link_commits(state, &mut own)
+                );
+                let status = status
+                    .inspect_err(|e| tracing::warn!(project_id = p.id, mr = m.iid, error = ?e, "what its merge waits for not read"))
+                    .ok();
+                ComingMergeRequest {
+                    iid: m.iid,
+                    title: m.title.clone(),
+                    draft: m.draft,
+                    author_username: m.author_username.clone(),
+                    author_name: m.imported_author.clone(),
+                    source_branch: m.source_branch.clone(),
+                    target_branch: m.target_branch.clone(),
+                    created_at: m.created_at,
+                    updated_at: m.updated_at,
+                    breaking: is_breaking(&m.title, "") || own.iter().any(|c| is_breaking(&c.subject, &c.body)),
+                    on,
+                    base_at: base.as_ref().and_then(made_at),
+                    base: base.map(|c| c.id),
+                    behind,
+                    commits: own.into_iter().map(GraphCommit::new).collect(),
+                    approvals,
+                    status,
+                }
+            }
+        })
+        .collect();
+    Ok(stream::iter(reads).buffered(AT_ONCE).collect().await)
+}
+
+/// The branches pushed lately without a merge request, the newest first: a push is not dated, its
+/// last commit is.
+async fn working(branch: &Branch<'_>, p: &Project) -> ApiResult<Vec<ComingBranch>> {
+    let state = branch.state;
+    let since = Utc::now().timestamp() - RECENT_DAYS * 24 * 3600;
+    let refs = state.storage.refs(p.id, "refs/heads/").await?;
+    let recent: Vec<(String, String)> = refs
+        .into_iter()
+        .take_while(|r| r.commit.as_ref().is_some_and(|c| c.committed_at > since))
+        .filter_map(|r| Some((r.name.strip_prefix("refs/heads/")?.to_string(), r.target)))
+        .filter(|(name, sha)| name != branch.name && sha != branch.head && p.default_branch.as_deref() != Some(name))
+        .take(50)
+        .collect();
+    let names: Vec<String> = recent.iter().map(|(name, _)| name.clone()).collect();
+    let (theirs, rules) =
+        tokio::try_join!(mrdb::from_branches(&state.db, p.id, &names), forgust_db::protected_branches::list(&state.db, p.id))?;
+    let mut out = Vec::new();
+    for (name, sha) in recent {
+        // one with a merge request, open or that took it as it is, and one kept for good (a release's)
+        let told = theirs.iter().any(|(b, open, head)| *b == name && (*open || head.as_ref() == Some(&sha)));
+        if told || !forgust_db::protected_branches::matching(&rules, &name).is_empty() {
+            continue;
+        }
+        let mut own = own_commits(branch, &sha).await?;
+        own.retain(|c| c.parents.len() < 2);
+        let Some(oldest) = own.last().map(|c| c.id.clone()) else { continue };
+        let (_, base) = branch.beside(&oldest).await?;
+        crate::services::people::link_commits(state, &mut own).await;
+        let base_at = base.as_ref().and_then(made_at);
+        out.push(ComingBranch { name, base_at, base: base.map(|c| c.id), commits: own.into_iter().map(GraphCommit::new).collect() });
+        if out.len() == BRANCHES {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+// ------------------------------------------------------------------ what clashes
+
+#[derive(Deserialize)]
+pub struct ConflictsQuery {
+    #[serde(rename = "ref")]
+    git_ref: Option<String>,
+}
+
+/// Two open merge requests of which only one can merge as it is.
+#[derive(Serialize, ToSchema)]
+pub struct GraphConflict {
+    pub iids: [i64; 2],
+    /// The files where they conflict.
+    pub files: Vec<String>,
+}
+
+/// The open merge requests into a branch that conflict with one another, though each merges alone:
+/// among the 20 updated last, two that change a same file and are not stacked.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/conflicts", params(("ref" = Option<String>, Query, description = "A branch; the default one without it")), responses((status = 200, body = [GraphConflict])), tag = "repository")]
+pub async fn conflicts(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    Query(q): Query<ConflictsQuery>,
+) -> ApiResult<Json<Vec<GraphConflict>>> {
+    heavy_read_allowed(&state, &v, ip)?;
+    let p = readable(&state, &v, &id).await?;
+    let (name, head) = branch_of(&state, &p, q.git_ref).await?;
+    let branch = Branch { state: &state, project: p.id, name: &name, head: &head };
+    let mrs = mrdb::open_into(&state.db, p.id, std::slice::from_ref(&name), COMPARED).await?;
+    let versions: HashMap<i64, mrdb::MrDiff> =
+        mrdb::latest_diffs(&state.db, &mrs.iter().map(|m| m.id).collect::<Vec<_>>()).await?.into_iter().collect();
+    // each alone: the files it changes, and its commits, unless it conflicts with the branch already
+    let alone = async |m: &MergeRequest| {
+        let d = versions.get(&m.id)?;
+        let read = async {
+            if !conflicts_between(&state, p.id, &head, &d.head_sha).await?.is_empty() {
+                return Ok(None);
+            }
+            let key = ResponseCache::key(p.id, "paths-between", &[&d.base_sha, &d.head_sha]);
+            let paths: Vec<String> =
+                kept(&state, key, async { Ok(state.storage.changed_paths(p.id, None, &d.base_sha, &d.head_sha).await?) }).await?;
+            let commits: HashSet<String> = own_commits(&branch, &d.head_sha).await?.into_iter().map(|c| c.id).collect();
+            Ok::<_, ApiError>(Some((m.iid, d.head_sha.clone(), paths.into_iter().collect::<HashSet<_>>(), commits)))
+        };
+        // one whose commits are gone conflicts with nothing
+        read.await.ok().flatten()
+    };
+    let alone: Vec<_> = stream::iter(mrs.iter().map(alone)).buffered(AT_ONCE).filter_map(async |m| m).collect().await;
+    let mut pairs = Vec::new();
+    for (i, a) in alone.iter().enumerate() {
+        for b in &alone[i + 1..] {
+            let stacked = a.3.contains(&b.1) || b.3.contains(&a.1);
+            if !stacked && !a.2.is_disjoint(&b.2) {
+                let (a, b) = if a.0 < b.0 { (a, b) } else { (b, a) };
+                pairs.push(([a.0, b.0], a.1.clone(), b.1.clone()));
+            }
+        }
+    }
+    pairs.truncate(PAIRS);
+    let (state, project) = (&state, p.id);
+    let together = pairs.into_iter().map(|(iids, a, b)| async move {
+        let files = conflicts_between(state, project, &a, &b).await.unwrap_or_default();
+        (!files.is_empty()).then_some(GraphConflict { iids, files })
+    });
+    Ok(Json(stream::iter(together).buffered(AT_ONCE).filter_map(async |c| c).collect().await))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words;
+
+    #[test]
+    fn what_one_types_is_one_line() {
+        assert_eq!(words("  sign\nwebhooks\0 "), "sign webhooks");
+        assert_eq!(words(&"é".repeat(300)).chars().count(), 200);
+    }
+}

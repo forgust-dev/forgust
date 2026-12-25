@@ -1,0 +1,139 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.iid, m.title, u.username AS \"author_username?\", coalesce(u.name, m.imported_author) AS author_name,\n                  m.source_branch, m.target_branch, m.merge_commit_sha AS \"merge_commit_sha!\", m.merged_at,\n                  d.base_sha AS \"base_sha?\", d.head_sha AS \"head_sha?\", coalesce(d.commits_count, 0) AS \"commits_count!\"\n             FROM merge_requests m\n             LEFT JOIN users u ON u.id = m.author_id\n             LEFT JOIN LATERAL (SELECT base_sha, head_sha, commits_count FROM merge_request_diffs\n                                 WHERE merge_request_id = m.id ORDER BY version DESC LIMIT 1) d ON true\n            WHERE m.project_id = $1 AND m.state = 'merged' AND m.merge_commit_sha = ANY($2)\n            ORDER BY m.iid",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "iid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "author_username?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "author_name",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "source_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "source_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "target_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "target_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "merge_commit_sha!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "merge_commit_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "merged_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "merged_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "base_sha?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_request_diffs",
+            "name": "base_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "head_sha?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_request_diffs",
+            "name": "head_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "commits_count!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "6deba5b5f5ec720540d4553c9ae9deea80986b793cb6b87cbf2985c4afe67e23"
+}

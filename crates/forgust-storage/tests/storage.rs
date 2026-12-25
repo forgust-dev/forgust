@@ -296,6 +296,12 @@ async fn a_branch_s_own_line_of_commits() {
     let held = st.tags_in(1, &ids[2], &asked).await.unwrap();
     assert_eq!(held, [("v1".to_string(), ids[2].clone())], "`v2` is no tag, `v2/rc` was not asked for");
 
+    // the files each changed, a merge's as one change
+    let files = st.files_changed(1, &[ids[1].clone(), ids[4].clone(), ids[0].clone()]).await.unwrap();
+    let paths = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let expected = [(&ids[1], paths(&["a/[deep]/x", "a/one"])), (&ids[4], paths(&["a/one"])), (&ids[0], paths(&["b/x"]))];
+    assert_eq!(files, expected.map(|(id, p)| (id.clone(), p)));
+
     for bad in ["../x", "", "/a"] {
         let refused = st.trunk(1, "main", &filter(&[bad], &[], None), 10, long).await;
         assert!(matches!(refused, Err(StorageError::Invalid(_))), "{bad:?}");

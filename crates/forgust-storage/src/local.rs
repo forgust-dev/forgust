@@ -1084,6 +1084,27 @@ impl Storage for LocalStorage {
         Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
     }
 
+    async fn files_changed(&self, repo: i64, commits: &[String]) -> Result<Vec<(String, Vec<String>)>> {
+        self.ensure(repo).await?;
+        if commits.iter().any(|c| !is_valid_oid(c)) {
+            return Err(StorageError::Invalid("bad commit".into()));
+        }
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut c = self.git(repo);
+        c.args(["log", "--no-walk=unsorted", "--stdin", "--first-parent", "--no-renames", "--name-only", "-z", "--format=%x1e%H"]);
+        let out = cli::run_input(c, (commits.join("\n") + "\n").into_bytes(), 64 << 20, LONG).await?;
+        // `\x1e<commit>\0\n<path>\0<path>\0`
+        let text = String::from_utf8_lossy(&out.stdout);
+        let one = |rec: &str| {
+            let mut f = rec.split('\0');
+            let id = f.next().filter(|id| is_valid_oid(id))?.to_string();
+            Some((id, f.map(|p| p.trim_start_matches('\n')).filter(|p| !p.is_empty()).map(str::to_string).collect()))
+        };
+        Ok(text.split('\x1e').filter_map(one).collect())
+    }
+
     async fn last_commits(
         &self,
         repo: i64,

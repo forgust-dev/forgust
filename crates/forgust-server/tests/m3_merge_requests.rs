@@ -971,3 +971,287 @@ async fn sha256_merge_requests_merge_and_rebase(pool: sqlx::PgPool) {
     assert_eq!(log[0]["subject"], "topic 2");
     assert_eq!(log[0]["parents"].as_array().unwrap().len(), 1);
 }
+
+// ------------------------------------------------------------------ the commits page
+
+/// A branch of `work` from `from` with these commits, each a file of its own, pushed; opened as a
+/// merge request into `into`, its number.
+#[allow(clippy::too_many_arguments)]
+async fn opened(
+    srv: &TestServer,
+    who: &Client,
+    proj: i64,
+    work: &std::path::Path,
+    branch: &str,
+    from: &str,
+    commits: &[&str],
+    into: &str,
+) -> i64 {
+    must(git(work, &["checkout", "-q", "-b", branch, from]).await);
+    for (i, c) in commits.iter().enumerate() {
+        commit_file(work, &format!("{branch}/{i}.txt"), c, c).await;
+    }
+    must(git(work, &["push", "-q", &srv.http_url("olivia", REPO), branch]).await);
+    let title = format!("Title of {branch}");
+    let mr = json!({ "source_branch": branch, "target_branch": into, "title": title });
+    let iid = who.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), mr).await["iid"].as_i64().unwrap();
+    wait_jobs(&srv.state).await;
+    iid
+}
+
+/// Commits put on `main` without a merge request.
+async fn push_main(srv: &TestServer, work: &std::path::Path, make: impl AsyncFn()) {
+    must(git(work, &["fetch", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    must(git(work, &["checkout", "-q", "-B", "main", "FETCH_HEAD"]).await);
+    make().await;
+    must(git(work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    wait_jobs(&srv.state).await;
+}
+
+async fn deployed(srv: &TestServer, proj: i64, env: &str, tier: &str, iid: i64, sha: &str, status: &str) {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO environments (project_id, name, slug, tier) VALUES ($1, $2, $2, $3) ON CONFLICT (project_id, name) DO UPDATE SET tier = $3 RETURNING id",
+    )
+    .bind(proj)
+    .bind(env)
+    .bind(tier)
+    .fetch_one(&srv.state.db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO deployments (project_id, iid, environment_id, ref, sha, status, finished_at) VALUES ($1, $2, $3, 'main', $4, $5, now())")
+        .bind(proj)
+        .bind(iid)
+        .bind(id)
+        .bind(sha)
+        .bind(status)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+}
+
+/// Its commits as (title, its merge request, how many commits it brought).
+fn rows(graph: &Value) -> Vec<(String, Option<i64>, Option<i64>)> {
+    let row = |c: &Value| (c["subject"].as_str().unwrap().to_string(), c["merge_request"].as_i64(), c["brought"].as_i64());
+    graph["commits"].as_array().unwrap().iter().map(row).collect()
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    let graph = format!("/api/v1/projects/{proj}/repository/graph");
+    let merge = async |iid: i64, method: &str| {
+        let m = owner.ok_post(&format!("{}/merge", mr_path(proj, iid)), json!({ "method": method })).await;
+        wait_jobs(&srv.state).await;
+        m["merge_commit_sha"].as_str().unwrap().to_string()
+    };
+    let one = opened(&srv, &owner, proj, &work, "one", "main", &["one a", "one b"], "main").await;
+    let two = opened(&srv, &owner, proj, &work, "two", "main", &["two a", "two b"], "main").await;
+    let three = opened(&srv, &owner, proj, &work, "three", "main", &["feat: three a", "feat!: three b", "feat: three c"], "main").await;
+    let merged = merge(one, "merge").await;
+    let squashed = merge(two, "squash").await;
+    let rebased = merge(three, "rebase").await;
+    // without a merge request: a commit, and a merge
+    push_main(&srv, &work, async || {
+        commit_file(&work, "typo.md", "x", "docs: typo\n\nBREAKING CHANGE: not at all").await;
+        must(git(&work, &["checkout", "-q", "-b", "side"]).await);
+        commit_file(&work, "side.md", "x", "on the side").await;
+        must(git(&work, &["checkout", "-q", "main"]).await);
+        must(git(&work, &["merge", "-q", "--no-ff", "side", "-m", "Merge the side"]).await);
+    })
+    .await;
+    // a fast-forward: the commits of the merge request themselves
+    let four = opened(&srv, &owner, proj, &work, "four", "main", &["four a", "four b"], "main").await;
+    let ahead = merge(four, "fast_forward").await;
+
+    let all = owner.ok_get(&graph).await;
+    let row = |title: &str, mr: Option<i64>, brought: Option<i64>| (title.to_string(), mr, brought);
+    let expected = vec![
+        row("four b", Some(four), None),
+        row("four a", Some(four), None),
+        row("Merge the side", None, Some(1)),
+        row("docs: typo", None, None),
+        row("feat: three c", Some(three), None),
+        row("feat!: three b", Some(three), None),
+        row("feat: three a", Some(three), None),
+        row("Title of two", Some(two), None),
+        row("Merge branch 'one' into 'main'", Some(one), Some(2)),
+        row("greet the world", None, None),
+        row("initial commit", None, None),
+    ];
+    assert_eq!(rows(&all), expected);
+    assert_eq!((&all["head"], &all["next"], &all["ahead"]), (&json!(ahead), &json!(null), &json!(null)));
+    assert_eq!((&all["branch"], &owner.ok_get(&format!("{graph}?ref={merged}")).await["branch"]), (&json!(true), &json!(false)));
+    let told = all["merge_requests"].as_array().unwrap().iter().find(|m| m["iid"] == one).unwrap();
+    assert_eq!(
+        (&told["title"], &told["author_username"], &told["source_branch"]),
+        (&json!("Title of one"), &json!("olivia"), &json!("one"))
+    );
+    let breaking = |g: &Value| {
+        g["commits"].as_array().unwrap().iter().filter(|c| c["breaking"] == true).map(|c| c["subject"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(breaking(&all), ["docs: typo", "feat!: three b"]);
+    // what a merge brought, without the merges in it
+    let side = &all["commits"][2]["parents"];
+    let url = format!("/api/v1/projects/{proj}/repository/commits?ref={}&not={}", side[1].as_str().unwrap(), side[0].as_str().unwrap());
+    let brought = owner.ok_get(&url).await;
+    assert_eq!(brought.as_array().unwrap().iter().map(|c| &c["subject"]).collect::<Vec<_>>(), ["on the side"]);
+
+    // no production: since the last release the branch has
+    owner.ok_post(&format!("/api/v1/projects/{proj}/releases"), json!({ "tag_name": "v1", "ref": merged, "name": "First" })).await;
+    let g = owner.ok_get(&graph).await;
+    assert_eq!((&g["releases"][0]["tag"], &g["releases"][0]["commit"]), (&json!("v1"), &json!(merged)));
+    assert_eq!(
+        (&g["ahead"]["environment"], &g["ahead"]["release"]["name"], &g["ahead"]["commits"]),
+        (&json!(null), &json!("First"), &json!(8))
+    );
+    assert!(g["commits"].as_array().unwrap().iter().all(|c| c["in_production"].is_null()));
+
+    // production has the squash; its last deployment failed, and says nothing. Another one is further behind
+    deployed(&srv, proj, "staging", "staging", 1, &rebased, "success").await;
+    deployed(&srv, proj, "eu", "production", 2, &squashed, "success").await;
+    deployed(&srv, proj, "eu", "production", 3, &ahead, "failed").await;
+    deployed(&srv, proj, "us", "production", 4, &merged, "success").await;
+    let g = owner.ok_get(&graph).await;
+    let behind = &g["ahead"];
+    assert_eq!((&behind["environment"]["name"], &behind["commits"], &behind["breaking"]), (&json!("us"), &json!(8), &json!(2)));
+    assert!(behind["since"].is_string() && behind["release"].is_null());
+    let here = |g: &Value| g["commits"].as_array().unwrap().iter().filter(|c| c["in_production"] == true).count();
+    assert_eq!(here(&g), 3);
+    let mut envs: Vec<_> = g["environments"].as_array().unwrap().iter().map(|e| (e["name"].clone(), e["commit"].clone())).collect();
+    envs.sort_by_key(|e| e.0.to_string());
+    assert_eq!(envs, [(json!("eu"), json!(squashed)), (json!("staging"), json!(rebased)), (json!("us"), json!(merged))]);
+    // deployed from beside the branch: what the branch has since it left
+    let side = side[1].as_str().unwrap();
+    deployed(&srv, proj, "us", "production", 5, side, "success").await;
+    let g = owner.ok_get(&graph).await;
+    assert_eq!((&g["ahead"]["environment"]["name"], &g["ahead"]["commits"], here(&g)), (&json!("eu"), &json!(7), 4));
+    deployed(&srv, proj, "eu", "production", 6, side, "success").await;
+    let g = owner.ok_get(&graph).await;
+    assert_eq!((&g["ahead"]["commits"], here(&g)), (&json!(3), 8), "the merge of the side is not there yet");
+    deployed(&srv, proj, "eu", "production", 7, &ahead, "success").await;
+    deployed(&srv, proj, "us", "production", 8, &ahead, "success").await;
+    assert_eq!(owner.ok_get(&graph).await["ahead"]["commits"], 0);
+
+    // by words, in the whole message; each still told by its merge request, whose last commit may not say them
+    let found = async |q: &str| {
+        let g = owner.ok_get(&format!("{graph}?q={q}")).await;
+        assert_eq!(g["named"], q.starts_with('!') || q.len() >= 8 && q.chars().all(|c| c.is_ascii_hexdigit()), "{q}");
+        rows(&g).into_iter().map(|(title, mr, _)| (title, mr)).collect::<Vec<_>>()
+    };
+    let one_row = |title: &str, mr: Option<i64>| vec![(title.to_string(), mr)];
+    assert_eq!(found("THREE%20A").await, one_row("feat: three a", Some(three)));
+    assert_eq!(found("not%20at%20all").await, one_row("docs: typo", None));
+    assert_eq!(found("nowhere").await, []);
+    assert_eq!(found("!2").await, one_row("Title of two", Some(two)));
+    assert_eq!(found("!3").await.len(), 3);
+    assert_eq!(found("!99").await, []);
+    assert_eq!(found(&squashed[..8]).await, one_row("Title of two", Some(two)));
+    // a commit beside the branch: the merge that brought it
+    assert_eq!(found(&side[..10]).await, one_row("Merge the side", None));
+
+    // a page never ends in the middle of a rebase
+    push_main(&srv, &work, async || {
+        for i in 0..33 {
+            must(git(&work, &["commit", "-q", "--allow-empty", "-m", &format!("chore: {i}")]).await);
+        }
+    })
+    .await;
+    let first = owner.ok_get(&graph).await;
+    let (commits, next) = (first["commits"].as_array().unwrap(), first["next"].as_str().unwrap());
+    assert_eq!((commits.len(), &commits[39]["subject"], next), (40, &json!("feat: three a"), squashed.as_str()));
+    push_main(&srv, &work, async || {
+        must(git(&work, &["commit", "-q", "--allow-empty", "-m", "chore: one more"]).await);
+    })
+    .await;
+    let first = owner.ok_get(&graph).await;
+    assert_eq!((first["commits"].as_array().unwrap().len(), first["next"].as_str().unwrap()), (41, squashed.as_str()));
+    let second = owner.ok_get(&format!("{graph}?from={squashed}")).await;
+    assert_eq!((rows(&second).len(), &second["next"]), (4, &json!(null)));
+    assert_eq!(owner.get(&format!("{graph}?from=main")).await.0, 400);
+
+    // a private project is not there for the others
+    let stranger = srv.user("sam", false).await;
+    for path in ["", "/open", "/conflicts", "/blocks"] {
+        assert_eq!(stranger.get(&format!("{graph}{path}")).await.0, 404, "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_is_coming_into_a_branch(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    let url = srv.http_url("olivia", REPO);
+    let graph = format!("/api/v1/projects/{proj}/repository/graph");
+    let start = must(git(&work, &["rev-parse", "main"]).await);
+
+    // `base` starts here, takes main back once, and main moves again
+    let base = opened(&srv, &owner, proj, &work, "base", "main", &["base a", "base b"], "main").await;
+    push_main(&srv, &work, async || commit_file(&work, "main.md", "1", "main moves").await).await;
+    must(git(&work, &["checkout", "-q", "base"]).await);
+    must(git(&work, &["merge", "-q", "--no-ff", "main", "-m", "Merge main into base"]).await);
+    commit_file(&work, "base/2.txt", "x", "feat!: base c").await;
+    must(git(&work, &["push", "-q", &url, "base"]).await);
+    push_main(&srv, &work, async || commit_file(&work, "main.md", "2", "main moves again").await).await;
+    // on it: a layer of a stack, and one that goes into main as if it were not
+    let layer = opened(&srv, &owner, proj, &work, "layer", "base", &["layer a"], "base").await;
+    let by_hand = opened(&srv, &owner, proj, &work, "by-hand", "base", &["by hand a", "by hand b"], "main").await;
+    // two that change the same line, each alone fine with main
+    let clash = async |branch: &str| {
+        must(git(&work, &["checkout", "-q", "-b", branch, "main"]).await);
+        commit_file(&work, "main.md", branch, &format!("{branch} says so")).await;
+        must(git(&work, &["push", "-q", &url, branch]).await);
+        let mr = json!({ "source_branch": branch, "title": format!("Draft: {branch}") });
+        owner.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), mr).await["iid"].as_i64().unwrap()
+    };
+    let (left, right) = (clash("left").await, clash("right").await);
+    // without a merge request: work, a branch main already has, and one kept for good
+    must(git(&work, &["checkout", "-q", "-b", "idea", "main"]).await);
+    commit_file(&work, "idea.md", "x", "an idea").await;
+    must(git(&work, &["push", "-q", &url, "idea", "idea~1:refs/heads/nothing-new", "idea:refs/heads/release/1"]).await);
+    owner.ok_post(&format!("/api/v1/projects/{proj}/protected_branches"), json!({ "name": "release/*" })).await;
+    wait_jobs(&srv.state).await;
+
+    let open = owner.ok_get(&format!("{graph}/open")).await;
+    assert_eq!(open["total"], 4);
+    let of =
+        |iid: i64| open["merge_requests"].as_array().unwrap().iter().find(|m| m["iid"] == iid).unwrap_or_else(|| panic!("!{iid}: {open}"));
+    let own = |m: &Value| m["commits"].as_array().unwrap().iter().map(|c| c["subject"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // where its oldest commit left main, not where it took it back last; its own commits alone
+    let m = of(base);
+    assert_eq!(
+        (own(m), &m["base"], &m["behind"]),
+        (vec!["feat!: base c".into(), "base b".into(), "base a".into()], &json!(start), &json!(1))
+    );
+    assert_eq!((&m["breaking"], &m["on"], &m["status"]["can_merge"]), (&json!(true), &json!(null), &json!(true)));
+    for (iid, commits) in [(layer, vec!["layer a"]), (by_hand, vec!["by hand b", "by hand a"])] {
+        let m = of(iid);
+        assert_eq!((own(m), &m["on"]), (commits.into_iter().map(String::from).collect(), &json!(base)), "!{iid}");
+    }
+    assert_eq!((&of(left)["draft"], &of(left)["behind"]), (&json!(true), &json!(0)));
+    let branches = open["branches"].as_array().unwrap();
+    assert_eq!(branches.iter().map(|b| (&b["name"], own(b))).collect::<Vec<_>>(), [(&json!("idea"), vec!["an idea".to_string()])]);
+
+    let clashes = owner.ok_get(&format!("{graph}/conflicts")).await;
+    assert_eq!(clashes, json!([{ "iids": [left, right], "files": ["main.md"] }]));
+
+    // the five updated last, and one asked for by its number
+    for i in 0..5 {
+        opened(&srv, &owner, proj, &work, &format!("more-{i}"), "main", &["more"], "main").await;
+    }
+    let shown = async |also: &str| {
+        let open = owner.ok_get(&format!("{graph}/open{also}")).await;
+        let mut iids: Vec<i64> = open["merge_requests"].as_array().unwrap().iter().map(|m| m["iid"].as_i64().unwrap()).collect();
+        iids.sort();
+        (open["total"].as_i64().unwrap(), iids)
+    };
+    let (total, five) = shown("").await;
+    assert_eq!((total, five.len(), five.contains(&base)), (9, 5, false));
+    let with = shown(&format!("?also={base}")).await.1;
+    assert!(with.contains(&base) && with.contains(&layer), "the one asked for, and what is stacked on it: {with:?}");
+    // when that commit was made: where the line goes among commits it is not one of
+    let made = chrono::DateTime::parse_from_rfc3339(m["base_at"].as_str().unwrap()).unwrap().timestamp();
+    assert_eq!(must(git(&work, &["show", "-s", "--format=%ct", &start]).await), made.to_string());
+    // only branches have something coming
+    assert_eq!(owner.get(&format!("{graph}/open?ref={start}")).await.0, 404);
+}

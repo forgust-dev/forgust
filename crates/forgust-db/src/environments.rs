@@ -97,6 +97,34 @@ pub async fn list(e: &mut PgConnection, project_id: i64, state: Option<&str>) ->
     Ok(envs.into_iter().map(|env| EnvironmentSummary { last_deployment: last.remove(&env.id), environment: env }).collect())
 }
 
+/// What an environment runs: the commit of its last deployment that succeeded.
+#[derive(Debug, Clone)]
+pub struct Running {
+    pub id: i64,
+    pub name: String,
+    pub tier: String,
+    pub sha: String,
+    pub deployed_at: DateTime<Utc>,
+}
+
+/// What the available environments run: those of the `production` tier, and those that run one of
+/// these commits.
+pub async fn running(e: impl PgExecutor<'_>, project_id: i64, commits: &[String]) -> Result<Vec<Running>> {
+    sqlx::query_as!(
+        Running,
+        r#"SELECT e.id, e.name, e.tier, d.sha, d.at AS "deployed_at!"
+             FROM environments e
+            CROSS JOIN LATERAL (SELECT sha, coalesce(finished_at, created_at) AS at FROM deployments
+                                 WHERE environment_id = e.id AND status = 'success' ORDER BY id DESC LIMIT 1) d
+            WHERE e.project_id = $1 AND e.state = 'available' AND (e.tier = 'production' OR d.sha = ANY($2))
+            ORDER BY e.name"#,
+        project_id,
+        commits
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// After a successful deployment: where it is, how to stop it, when.
 pub async fn deployed(
     e: impl PgExecutor<'_>,
