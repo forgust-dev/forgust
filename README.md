@@ -125,7 +125,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Schedules, environments and deployments
 - `[skip ci]` in a commit message: no pipeline for its push or merge request
 - Pages
-- A container registry: what is in each tag, the job and commit it came from, and a cleanup that shows what it would remove
+- A container registry, for images and Helm charts: each image with all its tags, what is in it, the job and commit it came from, and a cleanup that shows what it would remove
 - Built-in dependency updates (Renovate), scanners, SBOMs and AI review, run on the instance's Forgust runners; the Smart View's maps are made by the server itself
 
 ### 🔐 Security

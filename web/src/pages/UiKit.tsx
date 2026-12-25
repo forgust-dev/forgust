@@ -1,13 +1,14 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Container, Copy, GitBranch, GitMerge, HardDrive, Loader2, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Container, Copy, GitBranch, GitMerge, HardDrive, Loader2, Milestone, Package, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
-import { Avatar, Badge, Card, Commands, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, StateBadge, Stat, WaysBack, type Copied, type Tone } from "../components/ui";
+import { Avatar, Badge, Card, Commands, CopyCommand, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, StateBadge, Stat, WaysBack, type Copied, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { DetailHead } from "../components/DetailHead";
 import { LabelChip, LabelLine } from "../components/labels";
-import { Choices, RowActions, Segmented, Select, Suggest } from "../components/controls";
+import { Choices, Menu, RowActions, Segmented, Select, Suggest } from "../components/controls";
+import { TagChips } from "../components/registry";
 import { DecideCard, Ring } from "../components/decide";
 import { Visibility, VisibilityBadge } from "../components/visibility";
 import { ProjectRow } from "./Dashboard";
@@ -365,7 +366,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="References" description="A branch, a tag, a commit, a milestone: a grey chip in mono, clickable, the same on every page (.ref-chip, .sha, .milestone-chip).">
+      <Section title="References" description="A branch, a tag, a commit, a milestone: a grey chip in mono, clickable, the same on every page (.ref-chip, .sha, .milestone-chip). An image's tags, in its row: five, latest among them, then how many more, which shows the others in place (TagChips).">
         <div className="ui-kit-row">
           <a className="ref-chip" href="#references">
             <GitBranch size={12} /> main
@@ -382,6 +383,7 @@ export function UiKit() {
           <a className="milestone-chip" href="#references">
             <Milestone size={12} /> v1.1
           </a>
+          <TagChips to={() => "/-/ui"} tags={["1.4.2", "1.4", "1", "stable", "main", "nightly", "latest"]} />
         </div>
       </Section>
 
@@ -479,6 +481,23 @@ export function UiKit() {
           </div>
           <div style={{ maxWidth: 480 }}>
             <Commands text={"git clone https://forge.example.com/acme/shop.git\ncd shop"} />
+          </div>
+          <div className="ui-kit-row">
+            <CopyCommand text="docker pull forge.example.com/acme/shop:1.4.2" of="shop:1.4.2" />
+            <span className="muted small">A row's own command, to pull its image or to install its chart, is a Copy at its end, the command its tip (CopyCommand).</span>
+          </div>
+          <div className="ui-kit-row">
+            <Menu
+              align="start"
+              title="Push to a registry"
+              items={[{ label: "Containers", icon: <Container size={15} />, to: "/-/ui" }, "separator", { label: "Cargo", icon: <Package size={15} />, soon: "Soon" }]}
+              trigger={
+                <button type="button" className="icon-btn bordered" title="Push to a registry" aria-label="Push to a registry">
+                  <Plus size={15} />
+                </button>
+              }
+            />
+            <span className="muted small">A menu has a title where its entries alone don't say what they do (Menu); what is to come is greyed, "Soon" at its end.</span>
           </div>
           <div className="ui-kit-row">
             <RowActions name="acme/shop" items={[{ label: "Repack", onSelect: () => {} }, { label: "Settings", to: "/-/ui" }]} />
