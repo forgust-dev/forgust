@@ -13,7 +13,7 @@ import { useConfirm } from "../shell/dialog";
 import { Boxes, Segmented, Select } from "./controls";
 import { DateField } from "./DateField";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
-import { NONE, boxesOf, pick, shown, tied, turn, within, type Line, type Rights } from "./machineRights";
+import { NONE, boxesOf, pick, readsSettings, shown, tied, turn, within, type Line, type Rights } from "./machineRights";
 import { EmptyRow } from "./settings";
 import { AS_TYPED, Badge, Commands, ErrorBox, Field, NewSecret, Q, Section, StateBadge, levelMark } from "./ui";
 
@@ -253,6 +253,7 @@ function AccessRow({ r, group, className, children }: { r: Row; group: boolean; 
   const idle = r.live && !soon && known && now - Date.parse(r.used ?? r.created) > LONG;
   const overlap = overlapOf(r);
   const more = beside(r);
+  const settings = r.rights.project === 1 && readsSettings(r) ? "_settings" : "";
   return (
     <div className={`item wrap access-row${className}`}>
       <div className="grow">
@@ -282,7 +283,7 @@ function AccessRow({ r, group, className, children }: { r: Row; group: boolean; 
               r.rights[line] > 0 && (
                 <span key={line} className="access-does">
                   <Icon size={13} aria-hidden />
-                  {t(`machine_access.does.${group && line === "project" ? "projects" : line}_${r.rights[line]}` as "machine_access.does.code_1")}
+                  {t(`machine_access.does.${group && line === "project" ? "projects" : line}_${r.rights[line]}${line === "project" ? settings : ""}` as "machine_access.does.code_1")}
                 </span>
               ),
           )}
@@ -386,6 +387,7 @@ function GiveForm({ place, first, onMade, onCancel, onKey }: { place: Place; fir
   };
   const group = !place.sshUrl;
   const open = shown(rights);
+  const settings = !!wanted && readsSettings(wanted);
   const whole = t(group ? "machine_access.lines.project.names" : "machine_access.lines.project.name");
   const label = (line: Line, n: number) => t(`machine_access.boxes.${line}_${n}.name` as "machine_access.boxes.code_1.name");
   const box = (line: Line, n: number) => {
@@ -394,7 +396,7 @@ function GiveForm({ place, first, onMade, onCancel, onKey }: { place: Place; fir
     const contained = !pair && n <= within(rights, line);
     return {
       label: label(line, n),
-      hint: t(`machine_access.boxes.${line}_${n}.for` as "machine_access.boxes.code_1.for"),
+      hint: line === "project" && n === 1 && settings ? t("machine_access.settings_too") : t(`machine_access.boxes.${line}_${n}.for` as "machine_access.boxes.code_1.for"),
       checked: n <= open[line],
       disabled: contained,
       onChange: (on: boolean) => setRights((r) => turn(r, line, on ? n : n - 1)),

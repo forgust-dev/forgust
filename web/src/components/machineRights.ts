@@ -3,7 +3,8 @@
 import { LEVELS } from "../api/client";
 
 /** How far on each line, counting its boxes from the left, 0 for none: the code (pull, push, protected
- *  branches), the registries (pull, push and delete), the whole project (read, change, its settings). */
+ *  branches), the registries (pull, push and delete), the whole project (read, change, its settings).
+ *  A protected branch whose own rule lets Developers push lets in a bot that pushes too: it is one. */
 export type Rights = { code: number; images: number; project: number };
 export type Line = keyof Rights;
 export const NONE: Rights = { code: 0, images: 0, project: 0 };
@@ -37,6 +38,11 @@ export function opens({ kind, scopes, role }: Credential): Rights {
     project: far(any("read_api"), any("api"), 3),
   };
 }
+
+/** Reading the whole project as a Maintainer, the role protected branches take, is reading its settings
+ *  too: CI/CD variables (the values that are not masked), tokens' names, the audit log. */
+export const readsSettings = ({ scopes, role }: Pick<Credential, "scopes" | "role">): boolean =>
+  scopes.includes("read_api") && LEVELS.findIndex((l) => l === role) >= LEVELS.indexOf("maintainer");
 
 /** The boxes that show ticked: those someone ticked, and what comes with them. */
 export function shown(r: Rights): Rights {
