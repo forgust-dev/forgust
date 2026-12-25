@@ -137,22 +137,35 @@ pub async fn of_pipeline(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Opt
     .map(|r| (r.project_id, r.target_branch)))
 }
 
-/// The pipelines a car's train commit started, one per workflow (the newest):
-/// id and status.
-pub async fn car_pipelines(e: impl PgExecutor<'_>, car: &Car) -> Result<Vec<(i64, String)>> {
+/// The pipelines a car's train commit started, one per workflow (the newest),
+/// by its name.
+pub async fn car_pipelines(e: impl PgExecutor<'_>, car: &Car) -> Result<Vec<crate::ci::WorkflowPipeline>> {
     let (Some(_), Some(sha)) = (car.pipeline_id, &car.train_sha) else { return Ok(vec![]) };
-    Ok(sqlx::query!(
-        r#"SELECT DISTINCT ON (coalesce(workflow_file, '')) id, status FROM ci_pipelines
+    let pipelines = sqlx::query_as!(
+        crate::ci::WorkflowPipeline,
+        r#"SELECT DISTINCT ON (coalesce(workflow_file, '')) id, iid, workflow, merge_status_of(status, follow_ups_due) AS "status!" FROM ci_pipelines
             WHERE merge_request_id = $1 AND sha = $2 AND source IN ('merge_request_event', 'workflow')
             ORDER BY coalesce(workflow_file, ''), id DESC"#,
         car.merge_request_id,
         sha
     )
     .fetch_all(e)
-    .await?
-    .into_iter()
-    .map(|r| (r.id, r.status))
-    .collect())
+    .await?;
+    Ok(crate::ci::by_name(pipelines))
+}
+
+/// The pipelines of a car's train commit that still run.
+pub async fn unfinished(e: impl PgExecutor<'_>, car: &Car) -> Result<Vec<i64>> {
+    let (Some(_), Some(sha)) = (car.pipeline_id, &car.train_sha) else { return Ok(vec![]) };
+    sqlx::query_scalar!(
+        "SELECT id FROM ci_pipelines
+          WHERE merge_request_id = $1 AND sha = $2 AND source IN ('merge_request_event', 'workflow')
+            AND status NOT IN ('success', 'failed', 'canceled', 'skipped') ORDER BY id",
+        car.merge_request_id,
+        sha
+    )
+    .fetch_all(e)
+    .await
 }
 
 /// Join a train (at the end); false when the MR already is on one.

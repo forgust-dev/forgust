@@ -194,6 +194,7 @@
     "variables": "Variables CI/CD",
     "protected_environments": "Environnements protégés",
     "pages": "Pages",
+    "pipeline_badge": "Badge de pipeline",
     "coverage_badge": "Badge de couverture",
     "job_token_access": "Accès par jeton de job",
     "security_scanning": "Analyse de sécurité",

@@ -730,7 +730,7 @@ impl Ctx<'_> {
                 };
                 // the failed jobs of every workflow's pipeline of the head
                 let mut retried = 0;
-                for id in ci.pipeline_ids {
+                for id in ci.pipelines.into_iter().map(|p| p.id) {
                     let pipeline = forgust_db::ci::pipeline(&state.db, id).await?.ok_or(ApiError::NotFound)?;
                     if !crate::ci::may_run(state, principal, p, &pipeline.git_ref, pipeline.tag).await? {
                         return refused("you cannot run pipelines for this ref");

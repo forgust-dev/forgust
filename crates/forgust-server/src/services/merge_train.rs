@@ -120,15 +120,9 @@ async fn note(state: &AppState, mr_id: i64, user_id: Option<i64>, body: &str) {
     }
 }
 
-/// The pipelines of a car's train commit that still run (one per workflow).
-async fn unfinished(state: &AppState, car: &Car) -> anyhow::Result<Vec<i64>> {
-    let pipelines = tdb::car_pipelines(&state.db, car).await?;
-    Ok(pipelines.into_iter().filter(|(_, s)| !crate::ci::pipeline::is_complete(s)).map(|(id, _)| id).collect())
-}
-
 /// A car leaves: its pipelines stop, and the train behind it is rebuilt.
 async fn leave(state: &AppState, p: &Project, car: &Car, user_id: Option<i64>, why: &str) -> anyhow::Result<()> {
-    let running = unfinished(state, car).await?;
+    let running = tdb::unfinished(&state.db, car).await?;
     tdb::remove(&state.db, car.merge_request_id).await?;
     for pid in running {
         crate::ci::pipeline::cancel(state, pid).await?;
@@ -190,7 +184,7 @@ async fn rebuild(state: &AppState, p: &Project, target: &str, last: bool) -> any
             if m.state != "opened" {
                 tdb::remove(&mut *tx, m.id).await?;
                 // what it tested will not merge
-                stale_pipelines.extend(unfinished(state, &car).await?);
+                stale_pipelines.extend(tdb::unfinished(&state.db, &car).await?);
                 continue;
             }
             // on the target already, by a merge that failed before it was recorded:
@@ -303,7 +297,7 @@ async fn start_car_pipeline(
     commit: &str,
 ) -> anyhow::Result<Option<i64>> {
     state.storage.update_ref(p.id, &train_ref(m.iid), commit, None).await?;
-    stale_pipelines.extend(unfinished(state, car).await?);
+    stale_pipelines.extend(tdb::unfinished(&state.db, car).await?);
     let created = crate::ci::pipeline::create(
         state,
         crate::ci::pipeline::Trigger {

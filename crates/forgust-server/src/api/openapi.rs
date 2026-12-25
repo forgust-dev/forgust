@@ -82,7 +82,7 @@ use super::{
         super::ServerVersion,
         ci::RunnerDto, ci::MachineDto, crate::ci::forgust_runner::RunnerRelease, forgust_db::ci::RunnerJob, ci::RunningJobDto, ci::NewRunnerToken, ci::RunnerBody, ci::JobDto, ci::PipelineDetail,
         ci::PhaseDto, ci::ActionPin, ci::PipelineSummary, ci::KeyValue,
-        ci::RunPipeline, ci::CommitStatus, ci::JobDetail, ci::TraceChunk, ci::CiSettingsBody, ci::VariableDto, ci::VariableBody,
+        ci::RunPipeline, forgust_db::ci::CommitStatus, ci::JobDetail, ci::TraceChunk, ci::CiSettingsBody, ci::VariableDto, ci::VariableBody,
         forgust_db::ci::Runner, forgust_db::ci::RunnerMachine, forgust_db::ci::Pipeline, forgust_db::ci::Artifact,
         forgust_db::ci::ProjectCiSettings, forgust_db::ci::AllowedProject, ci::AllowProject,
         forgust_db::ci::Schedule, ci::ScheduleDto, ci::ScheduleBody, ci::KeyValueOut,

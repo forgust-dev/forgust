@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM ci_pipelines\n          WHERE merge_request_id = $1 AND sha = $2 AND source IN ('merge_request_event', 'workflow')\n            AND status NOT IN ('success', 'failed', 'canceled', 'skipped') ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "327206afb3e40c5597bb78ed21e108736e1b234fb91467deb71577a0cbb1179c"
+}

@@ -360,6 +360,7 @@
     "others": "Other projects: {{size}}."
   },
   "image": "Image",
+  "markdown": "Markdown",
   "secret_storage": "Secret storage",
   "var": {
     "hint": "Values given to jobs as environment variables.",
@@ -419,11 +420,15 @@
     "remove": "Remove",
     "remove_label": "Remove {{path}}"
   },
-  "badge": {
+  "pipeline_badge": {
+    "title": "Pipeline badge",
+    "hint": "For a README: what the pipelines of a branch's latest commit say together, or one workflow's latest with <workflow/>.",
+    "alt": "Pipelines of {{branch}}"
+  },
+  "coverage_badge": {
     "title": "Coverage badge",
     "hint": "For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the <code>coverage</code> keyword (or one job's, with <job/>).",
-    "alt": "Coverage of {{branch}}",
-    "markdown": "Markdown"
+    "alt": "Coverage of {{branch}}"
   },
   "protected_envs": {
     "title": "Protected environments",

@@ -92,9 +92,9 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
     // each part on its own: asked together, the answer waits for the slowest, not their sum
     let default_branch_failed = async {
         let Some(branch) = p.default_branch.as_deref().filter(|_| code) else { return Ok(false) };
-        // that ref's own latest pipeline: a child that passed after it does not hide its failure
-        let latest = forgust_db::ci::list_pipelines(&state.db, p.id, Some(branch), None, None, 1, 0).await?;
-        Ok::<_, ApiError>(latest.first().is_some_and(|x| x.status == "failed"))
+        // what its workflows say together, as its badge: one that passed does not hide another's failure
+        let status = forgust_db::ci::badge_status(&state.db, p.id, branch, None).await?;
+        Ok::<_, ApiError>(status.as_deref() == Some("failed"))
     };
     let production = async {
         if !code {

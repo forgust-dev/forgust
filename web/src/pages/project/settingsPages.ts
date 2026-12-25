@@ -78,6 +78,7 @@ export const SETTINGS_SECTIONS = named<{ slug: SettingsSlug; id: SectionId; word
   { slug: "ci_cd", id: "variables", words: "variables secrets environment" },
   { slug: "ci_cd", id: "protected-environments", words: "deploy production" },
   { slug: "ci_cd", id: "pages", words: "static site website" },
+  { slug: "ci_cd", id: "pipeline-badge", words: "badge readme status svg" },
   { slug: "ci_cd", id: "coverage-badge", words: "badge readme coverage svg" },
   { slug: "ci_cd", id: "job-token-access", words: "ci_job_token allowlist" },
   { slug: "automation", id: "security-scanning", words: "sast secrets dependencies sbom trivy semgrep" },

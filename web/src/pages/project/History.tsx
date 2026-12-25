@@ -248,11 +248,11 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
                     ))}
                   </span>
                 )}
-                {status && (
-                  <Link to={`${ctx.web}/-/pipelines/${status.pipeline_iid}`} className="commit-pipeline">
-                    <StatusIcon status={status.status} size={16} /> {t("commit.pipeline", { iid: status.pipeline_iid })}
+                {status?.pipelines.map((p) => (
+                  <Link key={p.iid} to={`${ctx.web}/-/pipelines/${p.iid}`} className="commit-pipeline" title={t("commit.pipeline", { iid: p.iid })}>
+                    <StatusIcon status={p.status} size={16} /> {status.pipelines.length > 1 ? p.workflow : t("commit.pipeline", { iid: p.iid })}
                   </Link>
-                )}
+                ))}
                 <span className="grow" />
                 <Link to={`${ctx.web}/-/tree/${commit.id}`} className="btn">
                   <FolderCode size={15} /> {t("commit.browse")}
