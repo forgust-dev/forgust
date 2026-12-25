@@ -89,6 +89,11 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         }
         return Ok(p);
     }
+    // a token that doesn't sign in here, or no longer (a job that ended; GitLab's,
+    // in a script from before an import): no one's password, nor a guess at one
+    if [crypto::prefix::JOB, crypto::prefix::LFS_SSH, "glpat-"].iter().any(|p| password.starts_with(p)) {
+        return Err(ApiError::Unauthorized);
+    }
     // username + password; refused once 2FA is on (use a token instead), or
     // with password sign-in off
     if !login_allowed(state, ip, username) || !forgust_db::settings::local_sign_in(&state.db).await? {
@@ -100,6 +105,7 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         return Err(ApiError::Unauthorized);
     };
     if !account_open(state, ip, id).await? {
+        crate::auth::sign_in_refused(ip.0, "http");
         return Err(ApiError::Unauthorized);
     }
     let ok = crypto::check_password(password, Some(hash)).await;
