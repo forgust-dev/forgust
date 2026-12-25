@@ -5,6 +5,7 @@ use forgust_db::audit::AuditEvent;
 use forgust_db::ssh_keys::DeployKey;
 use forgust_db::tokens::DeployToken;
 use forgust_storage::{ObjectFormat, RefFormat};
+use russh::keys::ssh_key::LineEnding;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -18,7 +19,7 @@ use super::groups::{
 };
 use super::{Paging, load_namespace, load_project, project_for};
 use crate::auth::authz::{ProjectAction, project_role};
-use crate::auth::{SignedIn, Viewer};
+use crate::auth::{Principal, SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::services::{self, members, projects};
 use crate::state::AppState;
@@ -498,14 +499,14 @@ pub struct AddDeployKey {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
-/// Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session).
-#[utoipa::path(post, path = "/api/v1/projects/{id}/deploy_keys", request_body = AddDeployKey, responses((status = 200, body = [DeployKey])), tag = "projects")]
+/// Add a deploy key, or attach one another project uses; one this project has takes the new rights and expiry, and keeps its title (Maintainers; needs a signed-in browser session).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/deploy_keys", request_body = AddDeployKey, responses((status = 200, body = DeployKey)), tag = "projects")]
 pub async fn add_deploy_key(
     State(state): State<AppState>,
     SignedIn(u, p): SignedIn,
     Path(id): Path<String>,
     Json(req): Json<AddDeployKey>,
-) -> ApiResult<Json<Vec<DeployKey>>> {
+) -> ApiResult<Json<DeployKey>> {
     p.may_mint_credentials()?;
     super::user::require_confirmed(&state, &u)?;
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
@@ -522,16 +523,66 @@ pub async fn add_deploy_key(
         }
     };
     forgust_db::ssh_keys::link_deploy_key(&state.db, key_id, proj.id, req.can_push, req.expires_at, p.id()).await?;
-    services::audit(
-        &state,
-        &p,
-        "deploy_key_added",
-        Some(("project", proj.id)),
-        json!({ "fingerprint": fp, "can_push": req.can_push }),
+    audit_key_added(&state, &p, proj.id, &fp, req.can_push).await;
+    let keys = forgust_db::ssh_keys::deploy_keys_for_project(&state.db, proj.id).await?;
+    Ok(Json(keys.into_iter().find(|k| k.id == key_id).ok_or(ApiError::NotFound)?))
+}
+
+async fn audit_key_added(state: &AppState, p: &Principal, project_id: i64, fingerprint: &str, can_push: bool) {
+    let details = json!({ "fingerprint": fingerprint, "can_push": can_push });
+    services::audit(state, p, "deploy_key_added", Some(("project", project_id)), details, None).await;
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct GenerateDeployKey {
+    pub title: String,
+    #[serde(default)]
+    pub can_push: bool,
+    /// Until when it reaches this project; no end when left out.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GeneratedDeployKey {
+    pub id: i64,
+    pub fingerprint: String,
+    /// The private half, as OpenSSH keeps it in a file: in this answer alone, kept nowhere here.
+    pub private_key: String,
+}
+
+/// Make a key pair for a machine and add it as a deploy key: only this answer holds its private half (Maintainers; needs a signed-in browser session).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/deploy_keys/generate", request_body = GenerateDeployKey, responses((status = 200, body = GeneratedDeployKey)), tag = "projects")]
+pub async fn generate_deploy_key(
+    State(state): State<AppState>,
+    SignedIn(u, p): SignedIn,
+    Path(id): Path<String>,
+    Json(req): Json<GenerateDeployKey>,
+) -> ApiResult<Json<GeneratedDeployKey>> {
+    p.may_mint_credentials()?;
+    super::user::require_confirmed(&state, &u)?;
+    let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
+    check_expiry(req.expires_at)?;
+    let mut key = crate::ssh::new_key()?;
+    // what `ssh-keygen -l` says of the file, found on a machine later: where it leads
+    key.set_comment(proj.full_path.as_str());
+    let (public, fingerprint) = super::user::parse_public_key(&key.public_key().to_openssh().map_err(anyhow::Error::from)?)?;
+    let private_key = key.to_openssh(LineEnding::LF).map_err(anyhow::Error::from)?.to_string();
+    let mut tx = state.db.begin().await?;
+    let id = forgust_db::ssh_keys::insert(
+        &mut *tx,
+        "deploy",
         None,
+        &req.title,
+        &public,
+        &fingerprint,
+        None,
+        forgust_db::ssh_keys::KeyUsage::Auth,
     )
-    .await;
-    Ok(Json(forgust_db::ssh_keys::deploy_keys_for_project(&state.db, proj.id).await?))
+    .await?;
+    forgust_db::ssh_keys::link_deploy_key(&mut *tx, id, proj.id, req.can_push, req.expires_at, p.id()).await?;
+    tx.commit().await?;
+    audit_key_added(&state, &p, proj.id, &fingerprint, req.can_push).await;
+    Ok(Json(GeneratedDeployKey { id, fingerprint, private_key }))
 }
 
 /// Detach a deploy key from the project (Maintainers); a key no project uses any more is deleted.

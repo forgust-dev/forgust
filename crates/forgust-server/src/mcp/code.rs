@@ -672,6 +672,7 @@ mod tests {
         ("PUT", "/api/v1/projects/{id}/bot"),
         ("PUT", "/api/v1/projects/{id}/ci/settings"),
         ("POST", "/api/v1/projects/{id}/deploy_keys"),
+        ("POST", "/api/v1/projects/{id}/deploy_keys/generate"),
         ("DELETE", "/api/v1/projects/{id}/deploy_keys/{key_id}"),
         ("POST", "/api/v1/projects/{id}/deploy_tokens"),
         ("DELETE", "/api/v1/projects/{id}/deploy_tokens/{token_id}"),

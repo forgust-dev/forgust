@@ -397,4 +397,7 @@ pub struct AccessTokenDto {
     pub last_used_at: Option<DateTime<Utc>>,
     /// Until when the secret before the last rotation still works.
     pub previous_expires_at: Option<DateTime<Utc>>,
+    /// When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+    /// too. None until then, and for a use from before Forgust noted it.
+    pub secret_used_at: Option<DateTime<Utc>>,
 }

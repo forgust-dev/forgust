@@ -2509,8 +2509,25 @@ export interface paths {
         /** The project's deploy keys (Maintainers). */
         get: operations["deploy_keys"];
         put?: never;
-        /** Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session). */
+        /** Add a deploy key, or attach one another project uses; one this project has takes the new rights and expiry, and keeps its title (Maintainers; needs a signed-in browser session). */
         post: operations["add_deploy_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/deploy_keys/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a key pair for a machine and add it as a deploy key: only this answer holds its private half (Maintainers; needs a signed-in browser session). */
+        post: operations["generate_deploy_key"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6660,6 +6677,12 @@ export interface components {
             revoked_at?: string | null;
             scopes: string[];
             /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
+            /**
              * @description The secret's first characters (`fgpat-` and 8 more), to tell tokens
              *     apart; None for tokens made before it was kept.
              */
@@ -6691,6 +6714,12 @@ export interface components {
             previous_expires_at?: string | null;
             revoked: boolean;
             scopes: string[];
+            /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
         };
         ActionInUse: {
             /**
@@ -8184,6 +8213,10 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             name: string;
+            /**
+             * @description `api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the
+             *     registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads).
+             */
             scopes: string[];
         };
         CreateDeployToken: {
@@ -8293,6 +8326,11 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             name: string;
+            /**
+             * @description `api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the
+             *     registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only
+             *     reads); `admin_mode`, for an administrator's.
+             */
             scopes: string[];
         };
         CreateUser: {
@@ -8441,6 +8479,12 @@ export interface components {
             project_id?: number | null;
             revoked: boolean;
             scopes: string[];
+            /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
             /** @description The secret's first characters; None for tokens made before it was kept. */
             token_prefix?: string | null;
             username: string;
@@ -8791,6 +8835,22 @@ export interface components {
         ForgotPassword: {
             /** @description Username or email. */
             login: string;
+        };
+        GenerateDeployKey: {
+            can_push?: boolean;
+            /**
+             * Format: date-time
+             * @description Until when it reaches this project; no end when left out.
+             */
+            expires_at?: string | null;
+            title: string;
+        };
+        GeneratedDeployKey: {
+            fingerprint: string;
+            /** Format: int64 */
+            id: number;
+            /** @description The private half, as OpenSSH keeps it in a file: in this answer alone, kept nowhere here. */
+            private_key: string;
         };
         GpgKey: {
             /** @description The armored public key, as uploaded. */
@@ -17349,7 +17409,30 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeployKey"][];
+                    "application/json": components["schemas"]["DeployKey"];
+                };
+            };
+        };
+    };
+    generate_deploy_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateDeployKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneratedDeployKey"];
                 };
             };
         };

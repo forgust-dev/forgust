@@ -413,6 +413,8 @@ pub async fn unshare(
 pub struct CreateAccessToken {
     pub name: String,
     pub access_level: String,
+    /// `api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the
+    /// registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads).
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }
@@ -490,6 +492,7 @@ pub async fn list_bot_tokens(state: &AppState, source_type: &str, source_id: i64
                 created_at: t.created_at,
                 last_used_at: t.last_used_at,
                 previous_expires_at: t.previous_expires_at,
+                secret_used_at: t.secret_used_at,
             });
         }
     }

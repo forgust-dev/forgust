@@ -89,6 +89,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
       adding={adding}
       onClose={close}
       onAdd={() => setAdding(true)}
+      keep={add.isPending}
       result={added && <NewSecret token={generated} note={t("webhooks.copy_secret")} />}
       resultTitle={t("webhooks.added")}
       form={
@@ -138,7 +139,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
             </label>
           ))}
         </div>
-        <FormActions label={t("webhooks.add_webhook")} disabled={!url || events.length === 0} busy={add.isPending} onCancel={close} />
+        <FormActions label={t("webhooks.add_webhook")} disabled={!url || events.length === 0} busy={add.isPending} keep onCancel={close} />
       </form>
       }
     >

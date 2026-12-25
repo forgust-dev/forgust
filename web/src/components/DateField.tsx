@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover } from "./controls";
@@ -37,8 +37,8 @@ function parse(s: string): Ymd | null {
   return x.m >= 1 && x.m <= 12 && x.d >= 1 && x.d <= daysIn(x.y, x.m) ? x : null;
 }
 
-/** A month to pick a day in. Arrows move a day or a week, Page Up and Down a month. */
-function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => void }) {
+/** A month to pick a day in, none before `min`. Arrows move a day or a week, Page Up and Down a month. */
+function Calendar({ value, onPick, min = "" }: { value: Ymd | null; onPick: (d: Ymd) => void; min?: string }) {
   const { t } = useTranslation();
   const [focus, setFocus] = useState<Ymd>(value ?? ymd(new Date()));
   // the keyboard moves focus with the day; the month buttons leave it where it is
@@ -109,7 +109,9 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
                   className={`calendar-day${d.m !== focus.m ? " out" : ""}${same(today, d) ? " today" : ""}${same(value, d) ? " on" : ""}`}
                   aria-current={same(today, d) ? "date" : undefined}
                   aria-label={inLocale(local(d), { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
-                  onClick={() => onPick(d)}
+                  // not `disabled`: the arrows still go through it
+                  aria-disabled={iso(d) < min || undefined}
+                  onClick={() => iso(d) >= min && onPick(d)}
                 >
                   {d.d}
                 </button>
@@ -126,49 +128,62 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
  * A date: typed (YYYY-MM-DD) or picked on a calendar. `value` and `onChange` speak the API's
  * "YYYY-MM-DD", "" for none. A typed date counts once it is whole; an emptied field clears the
  * date when you leave it or press Enter, so retyping a date does not clear it on the way.
+ * `min`: the first day it takes. What is not a date (or comes before it, or is missing though
+ * `required`) stays as typed, and the browser refuses to send the form with it; a field that is in
+ * no form, which saves by itself, shows its date again.
  */
-export function DateField({ value, onChange, label, required }: { value: string; onChange: (v: string) => void; label?: string; required?: boolean }) {
+export function DateField({ value, onChange, label, required, disabled, min = "" }: { value: string; onChange: (v: string) => void; label?: string; required?: boolean; disabled?: boolean; min?: string }) {
   const { t } = useTranslation();
   const [text, setText] = useState(value);
   const [open, setOpen] = useState(false);
   // a date set from elsewhere (picked, saved) shows as it is
   useEffect(() => setText(value), [value]);
+  const day = (s: string) => {
+    const d = parse(s);
+    return d && iso(d) >= min ? d : null;
+  };
+  const input = useRef<HTMLInputElement>(null);
+  const first = parse(min);
+  const wrong =
+    text === "" || day(text) ? "" : parse(text) && first ? t("date.too_early", { day: inLocale(local(first), { day: "numeric", month: "long", year: "numeric" }) }) : t("date.not_one");
+  useEffect(() => input.current?.setCustomValidity(wrong), [wrong]);
   const type = (t: string) => {
-    setText(t);
-    const d = parse(t);
+    // spaces alone are an empty field, for the browser too
+    setText(t.trim() && t);
+    const d = day(t);
     if (d && iso(d) !== value) onChange(iso(d));
   };
-  const leave = () => {
-    if (text.trim() === "") {
+  const leave = (e: FocusEvent<HTMLInputElement>) => {
+    if (text === "" && !required) {
       if (value) onChange("");
-    } else if (!parse(text)) setText(value);
+    } else if (!day(text) && !e.currentTarget.form) setText(value);
   };
   // Enter sends the form with what the field shows: an emptied date first cleared, the form
-  // sent once that is rendered, by its button (a disabled one sends nothing, as Enter would);
-  // a date that is not one yet sends nothing
+  // sent once that is rendered, by its button (a disabled one sends nothing, as Enter would)
   const enter = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== "Enter" || composing(e)) return;
-    if (text.trim() === "") {
-      if (!value) return;
-      e.preventDefault();
-      onChange("");
-      const submit = e.currentTarget.form?.querySelector<HTMLElement>('button:not([type]), button[type="submit"], input[type="submit"]');
-      window.setTimeout(() => submit?.click());
-    } else if (!parse(text)) e.preventDefault();
+    if (e.key !== "Enter" || composing(e) || text !== "" || !value || required) return;
+    e.preventDefault();
+    onChange("");
+    const submit = e.currentTarget.form?.querySelector<HTMLElement>('button:not([type]), button[type="submit"], input[type="submit"]');
+    window.setTimeout(() => submit?.click());
   };
   const pick = (v: string) => {
+    // the day it had already takes the place of what was typed over it
+    setText(v);
     onChange(v);
     setOpen(false);
   };
   return (
     <span className="date-field">
       <input
+        ref={input}
         type="text"
         autoComplete="off"
         placeholder={t("date.format")}
         aria-label={label}
         required={required}
-        aria-invalid={text.trim() !== "" && !parse(text) ? true : undefined}
+        disabled={disabled}
+        aria-invalid={wrong ? true : undefined}
         value={text}
         onChange={(e) => type(e.target.value)}
         onBlur={leave}
@@ -179,13 +194,13 @@ export function DateField({ value, onChange, label, required }: { value: string;
         onOpenChange={setOpen}
         label={t("date.calendar")}
         trigger={
-          <button type="button" className="icon-btn" aria-label={t("date.calendar")} title={t("date.pick")}>
+          <button type="button" className="icon-btn" aria-label={t("date.calendar")} title={t("date.pick")} disabled={disabled}>
             <CalendarDays size={15} />
           </button>
         }
       >
-        <Calendar value={parse(value)} onPick={(d) => pick(iso(d))} />
-        {value && (
+        <Calendar value={parse(value)} onPick={(d) => pick(iso(d))} min={min} />
+        {value && !required && (
           <div className="calendar-foot">
             <button type="button" className="link-btn small" onClick={() => pick("")}>
               {t("date.clear")}

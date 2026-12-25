@@ -511,6 +511,21 @@ textarea.mono {
   font-size: 12px;
   font-weight: 400;
 }
+/* a text of several lines where there is room for one: its first line, as in a field */
+textarea.one-line {
+  height: var(--control-h);
+  min-height: 0;
+  padding-block: 0;
+  overflow: hidden;
+  line-height: calc(var(--control-h) - 2px);
+  resize: none;
+}
+/* what cannot be typed now: its ground grey, and its label below */
+:is(input, select, textarea):disabled {
+  border-color: var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
 /* what the browser draws by itself, in the site's colors: a field it filled (a saved password)
    keeps its ground, not a pale blue */
 input:autofill {
@@ -886,30 +901,150 @@ a.dropdown-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* what it is about, before its name and its detail; once chosen, as the menu's current entry */
-.choice:has(> svg) {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-content: start;
-  column-gap: 10px;
-}
-.choice > svg {
-  grid-row: span 2;
-  margin-top: 3px;
-  color: var(--text-muted);
-}
-.choice[data-checked] > svg {
-  color: var(--accent);
-}
-.choices.pairs {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
 .choice-label {
   font-weight: 600;
 }
 .choice-hint {
   color: var(--text-muted);
   font-size: 12px;
+}
+/* boxes to tick, as cards (Boxes, components/controls.tsx): three to a line, under what the line is about */
+.boxes {
+  container: boxes / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.boxes > fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.boxes legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 0;
+  font-weight: 600;
+}
+.boxes legend > svg {
+  align-self: center;
+  color: var(--text-muted);
+}
+.boxes legend > small {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+/* two texts at one place, one of them away: as tall with either */
+.either {
+  display: grid;
+}
+.either > * {
+  grid-area: 1 / 1;
+}
+.either > .away {
+  visibility: hidden;
+}
+.choice-hint > .either {
+  align-items: center;
+}
+.box-line {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.choice.box {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 0 9px;
+  padding: 9px 10px 9px 11px;
+  font-size: 13px;
+}
+.box > input {
+  margin: 3px 0 0;
+  cursor: inherit;
+}
+.box > .choice-hint {
+  grid-column: 2;
+}
+.box:has(> :checked) {
+  border-color: var(--accent);
+  background: var(--bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* it came with another: ticked in grey, that one says it in orange */
+.box:has(> :disabled) {
+  border-color: var(--border-strong);
+  box-shadow: none;
+  cursor: default;
+}
+/* it cannot be ticked now: its words grey with it */
+.box:has(> :disabled:not(:checked)) {
+  border-color: var(--border);
+  color: var(--text-faint);
+}
+.box:has(> :disabled:not(:checked)) > .choice-hint {
+  color: inherit;
+}
+.box:has(> :focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.box > input:focus-visible {
+  outline: none;
+}
+/* what it came with: a tip where there is a pointer, and for a screen reader */
+.box-why {
+  position: absolute;
+  visibility: hidden;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.box.came > .box-why {
+  visibility: visible;
+}
+/* where three have no room (a phone), one to a line, at its end whom it is for or what it came with: both
+   at one place, the other hidden, so that it is as tall with either */
+@container boxes (width < 460px) {
+  .box-line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .choice.box {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center;
+    align-content: center;
+    min-height: 38px;
+    padding-block: 6px;
+  }
+  .box > input {
+    margin: 0;
+  }
+  .box > .choice-hint,
+  .box > .box-why {
+    grid-area: 1 / 3;
+    text-align: right;
+  }
+  .box.came > .choice-hint {
+    visibility: hidden;
+  }
+  .box-why {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
 }
 label.field,
 div.field {
@@ -940,7 +1075,13 @@ label.check {
 label.check > input {
   margin: 3px 0 0;
 }
-/* a choice that cannot be made now: its words grey with its box */
+label.check .hint {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+/* what cannot be chosen or typed now: its words grey with it */
+label.field:has(> :disabled),
 label.check:has(> input:disabled) {
   color: var(--text-muted);
 }
@@ -1166,7 +1307,8 @@ a.milestone-chip:hover {
   }
 }
 @supports (animation-timeline: scroll()) {
-  .tabs {
+  .tabs,
+  .recipe-tabs {
     mask-image: linear-gradient(to right, transparent, #000 var(--tabs-fade-start), #000 calc(100% - var(--tabs-fade-end)), transparent);
     animation: tabs-fade linear both;
     animation-timeline: scroll(self inline);
@@ -1304,10 +1446,17 @@ ul.mcp-calls {
 }
 .commands pre {
   margin: 0;
-  padding: 9px 78px 9px 12px;
+  padding: 9px 12px;
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Copy's corner: the lines beside it stop before it, those under it have the whole width (a key's fit) */
+.commands pre::before {
+  content: "";
+  float: right;
+  width: 66px;
+  height: 24px;
 }
 .commands code {
   font-size: 12.5px;
@@ -1323,8 +1472,8 @@ ul.mcp-calls {
     display: flex;
     flex-direction: column;
   }
-  .commands pre {
-    padding: 9px 12px;
+  .commands pre::before {
+    content: none;
   }
   .commands .btn {
     position: static;
@@ -1343,13 +1492,25 @@ ul.mcp-calls {
   }
 }
 
+/* two short fields that go together: side by side on a phone too, but for one too narrow to show both whole */
+.two-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 16px;
+}
+@media (max-width: 600px) {
+  .two-fields {
+    column-gap: 10px;
+  }
+}
+
 /* ---------------------------------------------------------------- code */
 
 .clone {
   display: flex;
   gap: 6px;
 }
-.clone input {
+.clone :is(input, textarea) {
   font-family: var(--mono);
   font-size: 12px;
   font-variant-ligatures: none;
@@ -2319,6 +2480,11 @@ kbd {
   font-size: 13px;
   font-weight: 600;
 }
+/* not done yet, and nothing waits for it */
+.saved-mark.to-come {
+  color: var(--text-muted);
+  font-weight: 400;
+}
 /* the danger zone of a settings page: one row per action, what it does beside it */
 .danger-rows {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
@@ -2381,6 +2547,14 @@ details[open] > summary:not(.markdown *)::before {
 .date-field input {
   padding-right: 38px;
   font-variant-numeric: tabular-nums;
+}
+/* what is not a date or a time, once left: the browser refuses to send the form with it */
+:is(.date-field, .datetime-field) > input:user-invalid {
+  border-color: var(--danger);
+}
+/* it fills a column beside another field (until when an access lasts) */
+.two-fields .date-field {
+  width: auto;
 }
 .date-field > .icon-btn {
   position: absolute;
@@ -2452,8 +2626,13 @@ details[open] > summary:not(.markdown *)::before {
 .calendar-day:hover {
   background: var(--bg-hover);
 }
-.calendar-day.out {
+.calendar-day.out,
+.calendar-day[aria-disabled] {
   color: var(--text-faint);
+}
+.calendar-day[aria-disabled] {
+  text-decoration: line-through;
+  cursor: default;
 }
 /* today, a ring; the chosen day, orange (what is selected) */
 .calendar-day.today {
@@ -3587,8 +3766,23 @@ details[open] > summary:not(.markdown *)::before {
   overscroll-behavior: contain;
   padding: 20px 22px 0;
 }
+.modal.form-modal.wide {
+  width: min(640px, calc(100vw - 32px));
+}
 .form-modal .modal-title {
   margin-bottom: 14px;
+}
+/* another way in, before the buttons; on a phone, on a line of its own */
+.modal-aside {
+  margin-right: auto;
+  align-self: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+@media (max-width: 600px) {
+  .modal-aside {
+    flex-basis: 100%;
+  }
 }
 .form-modal .modal-actions {
   position: sticky;
@@ -9822,6 +10016,9 @@ a.row-title:hover,
   }
 }
 .settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 12px;
 }
 .settings-body {
@@ -10014,6 +10211,22 @@ a.row-title:hover,
 .access-does > svg {
   margin-right: 5px;
   vertical-align: -2px;
+}
+/* what to paste for each thing a machine does: more than a phone's width holds scroll sideways, as tabs
+   do; one over the other under them, all as tall as the tallest: nothing moves from one to the next */
+.recipe-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.recipes {
+  display: grid;
+}
+.recipes > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.recipes > [inert] {
+  visibility: hidden;
 }
 /* a token's scopes, two to a row, reading and writing the same thing side by side; one where a
    name has no room for two */

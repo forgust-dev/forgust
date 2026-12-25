@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at, t.previous_expires_at,\n                  t.mcp_used_at, coalesce(t.expires_at <= now(), false) AS \"expired!\", u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,\n                  u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at\n             FROM personal_access_tokens t JOIN users u ON u.id = t.user_id\n            WHERE t.token_hash = $1 OR (t.previous_token_hash = $1 AND t.previous_expires_at > now())",
+  "query": "SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at, t.previous_expires_at,\n                  t.secret_used_at, t.mcp_used_at, coalesce(t.expires_at <= now(), false) AS \"expired!\", u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,\n                  u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at\n             FROM personal_access_tokens t JOIN users u ON u.id = t.user_id\n            WHERE t.token_hash = $1 OR (t.previous_token_hash = $1 AND t.previous_expires_at > now())",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,17 @@
       },
       {
         "ordinal": 11,
+        "name": "secret_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "personal_access_tokens",
+            "name": "secret_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "mcp_used_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -136,13 +147,13 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "expired!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "id",
         "type_info": "Int8",
         "origin": {
@@ -153,7 +164,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "username",
         "type_info": "Text",
         "origin": {
@@ -164,7 +175,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "email",
         "type_info": "Text",
         "origin": {
@@ -175,7 +186,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -186,7 +197,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "user_type",
         "type_info": "Text",
         "origin": {
@@ -197,7 +208,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "is_admin",
         "type_info": "Bool",
         "origin": {
@@ -208,7 +219,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "is_external",
         "type_info": "Bool",
         "origin": {
@@ -219,7 +230,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "state",
         "type_info": "Text",
         "origin": {
@@ -230,7 +241,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "namespace_id",
         "type_info": "Int8",
         "origin": {
@@ -241,7 +252,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "totp_enabled",
         "type_info": "Bool",
         "origin": {
@@ -252,7 +263,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "security_keys_enabled",
         "type_info": "Bool",
         "origin": {
@@ -263,7 +274,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -274,7 +285,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "email_verified_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -285,7 +296,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "unconfirmed_email",
         "type_info": "Text",
         "origin": {
@@ -296,7 +307,7 @@
         }
       },
       {
-        "ordinal": 27,
+        "ordinal": 28,
         "name": "avatar_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -325,6 +336,7 @@
       false,
       true,
       true,
+      true,
       null,
       false,
       false,
@@ -343,5 +355,5 @@
       true
     ]
   },
-  "hash": "4975baa5f434032a2543009234b1b2516437ff4c90ce50c5a1ea6a4b2a318877"
+  "hash": "84dc77aea3614c9ed48630fa8005b6fe4720629b03bebd7a8156f128f29aaecd"
 }

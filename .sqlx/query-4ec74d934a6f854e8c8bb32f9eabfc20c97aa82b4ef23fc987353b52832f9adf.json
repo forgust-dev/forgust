@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, username, project_id, namespace_id, scopes, expires_at, coalesce(expires_at <= now(), false) AS \"expired!\",\n                  revoked, created_at, last_used_at, token_prefix, previous_expires_at FROM deploy_tokens\n         WHERE project_id IS NOT DISTINCT FROM $1 AND namespace_id IS NOT DISTINCT FROM $2 ORDER BY created_at DESC",
+  "query": "SELECT id, name, username, project_id, namespace_id, scopes, expires_at, coalesce(expires_at <= now(), false) AS \"expired!\",\n                  revoked, created_at, last_used_at, token_prefix, previous_expires_at, secret_used_at FROM deploy_tokens\n         WHERE (token_hash = $1 OR (previous_token_hash = $1 AND previous_expires_at > now()))\n           AND NOT revoked AND (expires_at IS NULL OR expires_at > now())",
   "describe": {
     "columns": [
       {
@@ -140,12 +140,22 @@
             "name": "previous_expires_at"
           }
         }
+      },
+      {
+        "ordinal": 13,
+        "name": "secret_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "deploy_tokens",
+            "name": "secret_used_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int8",
-        "Int8"
+        "Bytea"
       ]
     },
     "nullable": [
@@ -161,8 +171,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "23e83ba00639ff2af96f8b574ac5ed5210fa43a4937902d41bfdc869dcf1a45f"
+  "hash": "4ec74d934a6f854e8c8bb32f9eabfc20c97aa82b4ef23fc987353b52832f9adf"
 }

@@ -114,7 +114,7 @@ const namedNew = (key: keyof typeof en.new) => ({ name: en.new[key], label: t(`n
 const namedSettings = (p: { slug: SettingsSlug | GroupSettingsSlug; label: string }) => ({ name: p.label, label: t(`settings.${p.slug || "general"}`) });
 
 /** What gives a machine access is searched for by the credential's name, or by what it is for. */
-const MACHINE_WORDS = "deploy keys deploy tokens access tokens api bot server script docker kubernetes clone credentials"; // not words: what the palette finds it by
+const MACHINE_WORDS = "deploy keys deploy tokens access tokens api bot server script docker helm kubernetes terraform clone credentials"; // not words: what the palette finds it by
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
 const SETTINGS_WORDS: Partial<Record<SettingsSlug, string>> = {

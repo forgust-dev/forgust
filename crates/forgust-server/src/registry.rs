@@ -209,30 +209,10 @@ fn valid_name(name: &str) -> bool {
 /// What a principal may do on a project's images.
 async fn actions_for(state: &AppState, principal: &Principal, p: &Project) -> RegResult<Vec<String>> {
     let mut actions = Vec::new();
-    let (pull, push) = match principal {
-        Principal::DeployToken { token } => {
-            let applies = token.project_id == Some(p.id) || token.namespace_id.is_some_and(|ns| p.traversal_ids.contains(&ns));
-            let has = |s: &str| applies && token.scopes.iter().any(|x| x == s);
-            (has("read_registry") || has("write_registry"), has("write_registry"))
-        }
-        Principal::Job { project_id, user, .. } => {
-            let pull = can_project(state, principal, ProjectAction::ReadCode, p).await?;
-            // a job pushes to its own project's images when its user may push
-            let push = *project_id == p.id
-                && (user.is_admin
-                    || forgust_db::authz::project_level(&state.db, user.id, p.id).await?.unwrap_or(0) >= forgust_db::access::DEVELOPER);
-            (pull, push)
-        }
-        _ => {
-            let pull = can_project(state, principal, ProjectAction::ReadCode, p).await?;
-            (pull, pull && can_project(state, principal, ProjectAction::Push, p).await?)
-        }
-    };
-    if pull {
+    if can_project(state, principal, ProjectAction::PullImages, p).await? {
         actions.push("pull".to_string());
     }
-    // archived: images stay readable, nothing is pushed or deleted
-    if push && !p.archived() {
+    if can_project(state, principal, ProjectAction::PushImages, p).await? {
         actions.extend(["push".to_string(), "delete".to_string()]);
     }
     Ok(actions)
@@ -412,9 +392,12 @@ async fn authorize(state: &AppState, headers: &HeaderMap, name: &str, action: &s
     let Some(claims) = bearer(headers).and_then(|t| verify(state, t)) else { return Err(challenge("authentication required")) };
     let granted = claims.access.iter().any(|a| a.kind == "repository" && a.name == name && a.actions.iter().any(|x| x == action));
     if !granted {
-        // nothing to say about repositories one cannot read
         return Err(if claims.access.iter().any(|a| a.name == name && !a.actions.is_empty()) {
-            RegError::new(StatusCode::FORBIDDEN, "DENIED", format!("requested access to the resource is denied ({action})"))
+            let needs = "it takes the Developer role, and with a token its write_registry scope";
+            RegError::new(StatusCode::FORBIDDEN, "DENIED", format!("requested access to the resource is denied ({action}): {needs}"))
+        } else if claims.by.id.is_some() {
+            // the same for one that does not exist and one they cannot read
+            challenge("no such repository, or not for this sign-in: a token needs the read_registry scope")
         } else {
             challenge("authentication required")
         });
@@ -1084,7 +1067,7 @@ async fn catalog(state: &AppState, uri: &Uri, headers: &HeaderMap) -> RegResult<
             Some(may) => *may,
             None => {
                 let may = match forgust_db::projects::find(&state.db, project_id).await? {
-                    Some(p) => can_project(state, &principal, ProjectAction::ReadCode, &p).await?,
+                    Some(p) => can_project(state, &principal, ProjectAction::PullImages, &p).await?,
                     None => false,
                 };
                 readable.insert(project_id, may);
@@ -1154,7 +1137,7 @@ pub async fn pinned_digest(
         Some(u) => Principal::member(u.clone()),
         None => Principal::Anonymous,
     };
-    if !can_project(state, &principal, ProjectAction::ReadCode, &project).await? {
+    if !can_project(state, &principal, ProjectAction::PullImages, &project).await? {
         return Ok(None);
     }
     let Some(repo) = rdb::repository(&state.db, project.id, &name).await? else { return Ok(None) };

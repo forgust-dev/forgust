@@ -237,6 +237,7 @@ pub async fn decode_principal(state: &AppState, encoded: &str) -> ApiResult<Prin
                     last_used_at: None,
                     token_prefix: None,
                     previous_expires_at: None,
+                    secret_used_at: None,
                 },
             }
         }

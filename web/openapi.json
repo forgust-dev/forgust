@@ -4498,7 +4498,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session).",
+        "summary": "Add a deploy key, or attach one another project uses; one this project has takes the new rights and expiry, and keeps its title (Maintainers; needs a signed-in browser session).",
         "operationId": "add_deploy_key",
         "requestBody": {
           "content": {
@@ -4515,10 +4515,37 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DeployKey"
-                  }
+                  "$ref": "#/components/schemas/DeployKey"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/deploy_keys/generate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Make a key pair for a machine and add it as a deploy key: only this answer holds its private half (Maintainers; needs a signed-in browser session).",
+        "operationId": "generate_deploy_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateDeployKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedDeployKey"
                 }
               }
             }
@@ -11422,6 +11449,14 @@
               "type": "string"
             }
           },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
+          },
           "token_prefix": {
             "type": [
               "string",
@@ -11500,6 +11535,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
           }
         }
       },
@@ -15564,7 +15607,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "`api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the\nregistry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads)."
           }
         }
       },
@@ -15938,7 +15982,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "`api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the\nregistry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only\nreads); `admin_mode`, for an administrator's."
           }
         }
       },
@@ -16350,6 +16395,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
           },
           "token_prefix": {
             "type": [
@@ -17563,6 +17616,49 @@
           "login": {
             "type": "string",
             "description": "Username or email."
+          }
+        }
+      },
+      "GenerateDeployKey": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "can_push": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it reaches this project; no end when left out."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "GeneratedDeployKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "fingerprint",
+          "private_key"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "private_key": {
+            "type": "string",
+            "description": "The private half, as OpenSSH keeps it in a file: in this answer alone, kept nowhere here."
           }
         }
       },
