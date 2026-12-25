@@ -354,35 +354,52 @@ export function Choices<T extends string>({ value, onChange, options, label, pai
   );
 }
 
-/** An entry of a `Menu`: an action, a page to open (`to`: a link, which opens in a new tab too), or a rule. */
+/** An entry of a `Menu`: an action, a page to open (`to`: a link, which opens in a new tab too), one to
+ *  come (`soon`: what it says at its end; greyed, and read as unavailable), or a rule. */
 export type MenuItem =
   | { label: ReactNode; icon?: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean }
   | { label: ReactNode; icon?: ReactNode; to: string }
+  | { label: ReactNode; icon?: ReactNode; soon: string }
   | "separator";
 
-/** A dropdown menu opened by `trigger` (a button, or a component that passes its props and ref to one). */
-export function Menu({ trigger, items, align = "end" }: { trigger: ReactElement; items: MenuItem[]; align?: "start" | "end" }) {
+/** A dropdown menu opened by `trigger` (a button, or a component that passes its props and ref to one),
+ *  under a `title` where its entries alone don't say what they do. */
+export function Menu({ trigger, items, align = "end", title }: { trigger: ReactElement; items: MenuItem[]; align?: "start" | "end"; title?: string }) {
   const layer = usePositioner();
+  const entries = items.map((it, i) =>
+    it === "separator" ? (
+      <BMenu.Separator key={i} className="dropdown-sep" />
+    ) : "to" in it ? (
+      <BMenu.LinkItem key={i} className="dropdown-item" closeOnClick render={<Link to={it.to} />}>
+        {it.icon}
+        {it.label}
+      </BMenu.LinkItem>
+    ) : "soon" in it ? (
+      <BMenu.Item key={i} className="dropdown-item" disabled>
+        {it.icon}
+        <span className="grow">{it.label}</span>
+        <span className="small">{it.soon}</span>
+      </BMenu.Item>
+    ) : (
+      <BMenu.Item key={i} className={`dropdown-item ${it.danger ? "danger" : ""}`} onClick={() => it.onSelect()} disabled={it.disabled}>
+        {it.icon}
+        {it.label}
+      </BMenu.Item>
+    ),
+  );
   return (
     <BMenu.Root modal={false}>
       <BMenu.Trigger render={trigger} />
       <BMenu.Portal>
         <BMenu.Positioner className={layer} align={align} sideOffset={6}>
           <BMenu.Popup className="dropdown">
-            {items.map((it, i) =>
-              it === "separator" ? (
-                <BMenu.Separator key={i} className="dropdown-sep" />
-              ) : "to" in it ? (
-                <BMenu.LinkItem key={i} className="dropdown-item" closeOnClick render={<Link to={it.to} />}>
-                  {it.icon}
-                  {it.label}
-                </BMenu.LinkItem>
-              ) : (
-                <BMenu.Item key={i} className={`dropdown-item ${it.danger ? "danger" : ""}`} onClick={() => it.onSelect()} disabled={it.disabled}>
-                  {it.icon}
-                  {it.label}
-                </BMenu.Item>
-              ),
+            {title ? (
+              <BMenu.Group>
+                <BMenu.GroupLabel className="select-label">{title}</BMenu.GroupLabel>
+                {entries}
+              </BMenu.Group>
+            ) : (
+              entries
             )}
           </BMenu.Popup>
         </BMenu.Positioner>

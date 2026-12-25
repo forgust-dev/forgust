@@ -44,6 +44,7 @@ import { openPalette } from "./palette";
 import { useNav, useSettleNav, useSideView, type Area, type Nav } from "./nav";
 import { useHeading } from "./heading";
 import { HoverCards } from "../components/HoverCards";
+import { Menu as DropMenu, type MenuItem } from "../components/controls";
 import { Avatar, FrameNames, Spinner, Tile } from "../components/ui";
 import { ResendLink } from "../components/ResendLink";
 import { Logo } from "../components/Logo";
@@ -135,14 +136,33 @@ const SideEntry = memo(function SideEntry({ item, collapsed, onNavigate, note: a
 
 /** A titled run of entries under the main ones (recent projects, organizations);
  *  folded, its title becomes a short rule above its tiles. */
-function SideGroup({ label, children }: { label: string; children: ReactNode }) {
+function SideGroup({ label, children, ruled, action }: { label: string; children?: ReactNode; ruled?: boolean; action?: ReactNode }) {
   return (
-    <div className="side-group" role="group" aria-label={label}>
+    <div className={ruled ? "side-group ruled" : "side-group"} role="group" aria-label={label}>
       <div className="side-heading" aria-hidden="true">
         <span className="side-label">{label}</span>
       </div>
+      {action}
       {children}
     </div>
+  );
+}
+
+/** The "+" of a group one adds to, at the end of its heading (which assistive tech does not read: it
+ *  says what it does). Out of reach while the menu is folded, out of sight. */
+function AddTo({ label, items, hidden }: { label: string; items: MenuItem[]; hidden: boolean }) {
+  return (
+    <span className="side-add" inert={hidden}>
+      <DropMenu
+        title={label}
+        items={items}
+        trigger={
+          <button type="button" className="icon-btn small-icon" title={label} aria-label={label}>
+            <Plus size={15} />
+          </button>
+        }
+      />
+    </span>
   );
 }
 
@@ -806,7 +826,8 @@ function Sidebar({
   // what you are in is named by the card in the top bar (TopContext); a section's pages
   // under its name
   if (nav.kind === "project" && open) {
-    items = (sections.find((it) => nameOf(it) === nameOf(open))?.children ?? []).map((c) => ({ ...c, group: open.label }));
+    // under the section's name, but for those with a heading of their own (its registries)
+    items = (sections.find((it) => nameOf(it) === nameOf(open))?.children ?? []).map((c) => ({ ...c, group: c.group ?? open.label }));
   } else if (nav.kind === "project") {
     items = sections;
   } else if (nav.kind === "group") {
@@ -841,6 +862,16 @@ function Sidebar({
         ? groupItems(nav.group).filter((it) => !it.end && nameOf(it) !== nameOf(open))
         : [];
   const high = nav.kind === "project" && !open ? items.filter((it) => !it.bottom) : items;
+  // the entries in runs under their heading (a section's pages, the admin area's), as they come
+  const runs = high.reduce<{ label?: string; items: Item[] }[]>((runs, it) => {
+    const last = runs.at(-1);
+    if (last && last.label === it.group) last.items.push(it);
+    else runs.push({ label: it.group, items: [it] });
+    return runs;
+  }, []);
+  // the group one adds to, there with its "+" before it has an entry
+  const adds = open ? sections.find((it) => nameOf(it) === nameOf(open))?.adds : undefined;
+  if (adds && !runs.some((run) => run.label === adds.group)) runs.push({ label: adds.group, items: [] });
 
   // `top`: one of the project's sections (its menu's, or the bottom of a section's)
   const link = (it: Item, top = !open) => {
@@ -894,23 +925,16 @@ function Sidebar({
         <div key={level.key} className={`side-level${shown.key === level.key && shown.enter ? ` ${shown.enter}` : ""}`}>
           {backLink}
           <nav className="side-items">
-            {/* the entries in runs under their heading (a section's pages, the admin area's), as they come */}
-            {high
-              .reduce<{ label?: string; items: Item[] }[]>((runs, it) => {
-                const last = runs.at(-1);
-                if (last && last.label === it.group) last.items.push(it);
-                else runs.push({ label: it.group, items: [it] });
-                return runs;
-              }, [])
-              .map((run) =>
-                run.label ? (
-                  <SideGroup key={run.label} label={run.label}>
-                    {run.items.map((it) => link(it))}
-                  </SideGroup>
-                ) : (
-                  run.items.map((it) => link(it))
-                ),
-              )}
+            {runs.map((run, i) =>
+              run.label ? (
+                // a section's second heading (its registries) after a rule
+                <SideGroup key={run.label} label={run.label} ruled={!!open && i > 0} action={adds?.group === run.label && <AddTo {...adds} hidden={c} />}>
+                  {run.items.map((it) => link(it))}
+                </SideGroup>
+              ) : (
+                run.items.map((it) => link(it))
+              ),
+            )}
             {recents.length > 0 && (
               <SideGroup label={t("lists.recent")}>
                 {recents.map((it) => (

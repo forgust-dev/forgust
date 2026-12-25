@@ -22,7 +22,9 @@
     "schedules": "Planifications",
     "deploy": "Déploiement",
     "releases": "Versions",
-    "container_registry": "Registre de conteneurs",
+    "registries": "Registres",
+    "containers": "Conteneurs",
+    "helm": "Helm",
     "environments": "Environnements",
     "security": "Sécurité",
     "findings": "Alertes",
@@ -30,6 +32,11 @@
     "analytics": "Statistiques",
     "members": "Membres",
     "settings": "Paramètres"
+  },
+  "push": {
+    "title": "Pousser vers un registre",
+    "files": "Fichiers simples",
+    "soon": "Bientôt"
   },
   "settings": {
     "general": "Général",

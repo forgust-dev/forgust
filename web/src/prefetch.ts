@@ -57,9 +57,13 @@ const workQuery = queryOptions({ queryKey: ["work"], queryFn: () => api.get<S["W
 /** Home: review requests, assignments, to-dos (the page and the sidebar badge). */
 export const useWork = (enabled = true) => useQuery({ ...workQuery, enabled });
 
-/** A project's container image: its page, its tags' and their crumbs. */
-export const imageQuery = (projectId: number, id: number) =>
-  queryOptions({ queryKey: ["registry", projectId, id], queryFn: () => api.get<S["ImageRepository"]>(`/projects/${projectId}/registry/repositories/${id}`) });
+/** A container image of a project, or a chart: its page, its tags' and their crumbs; told by what is of
+ *  its kind alone, where the two share a name. */
+export const imageQuery = (projectId: number, id: number, part: S["RegistryPart"]) =>
+  queryOptions({
+    queryKey: ["registry", projectId, id, part],
+    queryFn: () => api.get<S["ImageRepository"]>(`/projects/${projectId}/registry/repositories/${id}${qs({ charts: part === "helm" })}`),
+  });
 
 /** An image goes by the last part of its address: the project's own by the project's. */
 export const imageName = (image: S["ImageRepository"]) => image.name || nameOf(image.location);
