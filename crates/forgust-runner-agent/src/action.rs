@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use forgust_expr::{EvalError, Expr, Part, Scope, Val};
 use forgust_func::action::Runs;
+use forgust_func::refs::ActionRef;
 use forgust_func::{Body, Call, FuncRef, Function, Outputs};
 use forgust_runner_protocol::agent::{FetchKind, FromAgent};
 use forgust_runner_protocol::job::{Action, ActionSource, Shell};
@@ -41,6 +42,8 @@ pub(crate) struct Found {
     pub(crate) root: PathBuf,
     pub(crate) def: Def,
     pub(crate) origin: Origin,
+    /// `actions/github-script`: see [`crate::composite::NO_TOKEN`].
+    pub(crate) github_script: bool,
 }
 
 /// Where a function or an action came from.
@@ -387,7 +390,8 @@ impl Agent {
         if !dir.is_dir() {
             return Err(Ran::Invalid(format!("`{reference}`: no folder `{}` in the repository", path.unwrap_or("."))));
         }
-        self.read_def(&repo, &dir, None, Prefer::Action, Origin::Git(commit))
+        let found = self.read_def(&repo, &dir, None, Prefer::Action, Origin::Git(commit))?;
+        Ok(Found { github_script: ActionRef::parse(reference).is_ok_and(|r| r.is_github_script()), ..found })
     }
 
     /// A function or an action on this file system, inside `root`: a folder
@@ -464,7 +468,7 @@ impl Agent {
             Def::Function(forgust_func::parse(&source).map_err(|e| Ran::Invalid(format!("{}: {e}", path.display())))?)
         };
         let dir = path.parent().map_or_else(|| dir.to_path_buf(), Path::to_path_buf);
-        Ok(Found { dir, root: root.to_path_buf(), def, origin })
+        Ok(Found { dir, root: root.to_path_buf(), def, origin, github_script: false })
     }
 
     /// A function's folder from an OCI image, or an action's repository at a

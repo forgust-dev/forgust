@@ -131,7 +131,8 @@ pub fn parse(source: &str) -> Result<Action, String> {
     let docs = crate::documents(source)?;
     let [doc] = docs.as_slice() else { return Err("an action is one YAML document".into()) };
     let m = object(doc, "")?;
-    known(m, "", &["name", "author", "description", "inputs", "outputs", "runs", "branding"])?;
+    // keys it doesn't know are left alone, here and in an input or an output, as
+    // GitHub's runner does: published actions have some (`env:`, an input's `type:`)
     let inputs = match m.get("inputs") {
         None | Some(Value::Null) => vec![],
         Some(v) => object(v, "inputs")?.iter().map(|(k, v)| input(k, v)).collect::<Result<_, _>>()?,
@@ -239,7 +240,6 @@ fn outputs(m: &Map<String, Value>, composite: bool) -> Result<Vec<(String, Strin
             Value::Null => &Map::new(),
             o => object(o, &at)?,
         };
-        known(o, &at, &["description", "value"])?;
         match o.get("value") {
             Some(v) if composite => out.push((k.clone(), scalar_text(v).ok_or_else(|| format!("`{at}.value` must be a string"))?)),
             None if composite => return Err(format!("`{at}` needs a `value:` in a composite action")),
@@ -258,7 +258,6 @@ fn input(name: &str, v: &Value) -> Result<Input, String> {
         Value::Null => &Map::new(),
         v => object(v, &at)?,
     };
-    known(m, &at, &["description", "required", "default", "deprecationMessage"])?;
     let required = match m.get("required") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
@@ -474,7 +473,9 @@ runs:
         assert!(parse("runs: {using: composite, steps: [{run: x}]}").unwrap_err().contains("needs a `shell:`"));
         assert!(parse("runs: {using: composite, steps: [{run: x, uses: y, shell: sh}]}").unwrap_err().contains("not both"));
         assert!(parse("runs: {using: rust}").unwrap_err().contains("`runs.using: rust`"));
-        assert!(parse("runz: {}").unwrap_err().contains("not a key here"));
+        assert!(parse("runz: {}").unwrap_err().contains("needs `runs:`"));
+        let more = "env: {TOKEN: x}\ninputs: {a: {type: boolean, default: 'true'}}\noutputs: {o: {type: string}}\nruns: {using: node24, main: x.js}";
+        assert_eq!(parse(more).unwrap().inputs[0].default.as_deref(), Some("true"));
         assert!(parse("outputs: {x: {description: d}}\nruns: {using: composite, steps: []}").unwrap_err().contains("needs a `value:`"));
         assert!(
             parse("runs: {using: composite, steps: [{id: a, run: x, shell: sh}, {id: a, run: y, shell: sh}]}")

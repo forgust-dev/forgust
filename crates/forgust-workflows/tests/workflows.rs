@@ -401,7 +401,7 @@ jobs:
     assert!(e.contains("no earlier step of this job has the id `later`"), "{e}");
     assert!(bad("      - id: a\n        run: 'true'\n      - run: echo ${{ steps.a.result }}\n").contains("a step has `outputs.NAME`"));
     assert!(bad("      - run: echo ${{ failure() }}\n").contains("`failure()` is for `if:`"));
-    assert!(bad("      - run: echo ${{ runner.name }}\n").contains("`runner` has `os`, `arch` and `temp`"));
+    assert!(bad("      - run: echo ${{ runner.name }}\n").contains("`runner` has `os`, `arch`, `temp`"));
     let e = bad("      - id: a\n        run: 'true'\n      - name: ${{ steps.a.outputs.x }}\n        run: 'true'\n");
     assert!(e.contains("is only known while the job runs, and this value is decided when the pipeline is created"), "{e}");
     let wf = ok(

@@ -81,6 +81,60 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     gz.finish().unwrap()
 }
 
+/// GitHub's `GET /repos/{owner}/{repo}`, all there is of its API: what an
+/// action asks with the job's token, or none.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_job_reads_its_repository_as_github_describes_it(pool: sqlx::PgPool) {
+    let f = fixture(pool, &one_job("build"), |_, _| async {}).await;
+    let mut runner = project_runner_of(&f.srv, &f.owner, f.project, &[], true).await;
+    let job = runner.next().await;
+    let http = reqwest::Client::new();
+    let ask = async |path: &str, auth: Option<String>| {
+        let mut r = http.get(format!("{}/api/{path}", f.srv.base));
+        if let Some(a) = auth {
+            r = r.header("authorization", a);
+        }
+        let r = r.send().await.unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap())
+    };
+    let token = Some(format!("token {}", job.job.token));
+
+    // GitHub's clients cut a subgroup's path after two levels: the job's own project
+    for path in ["v1/repos/acme/platform", "v3/repos/acme/platform"] {
+        let (s, v) = ask(path, token.clone()).await;
+        assert_eq!((s, &v["full_name"], &v["default_branch"]), (200, &json!("acme/platform/api"), &json!("main")), "{v}");
+        assert_eq!((&v["name"], &v["private"], &v["license"]), (&json!("api"), &json!(true), &Value::Null), "{v}");
+        assert_eq!(v["html_url"], format!("{}/acme/platform/api", f.srv.base));
+    }
+    // private: not said to exist without a token, nor to another project's job
+    let (s, v) = ask("v1/repos/acme/platform", None).await;
+    assert_eq!(s, 404, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("give the action the job's token"), "{v}");
+    let secret = f.owner.ok_post("/api/v1/projects", json!({ "name": "secret", "visibility": "private" })).await;
+    let stranger = f.srv.user("mallory", false).await;
+    let pat = async |c: &Client, scope: &str| {
+        let t = c.ok_post("/api/v1/user/tokens", json!({ "name": scope, "scopes": [scope] })).await;
+        Some(format!("bearer {}", t["token"].as_str().unwrap()))
+    };
+    let path = format!("v1/repos/{}", secret["full_path"].as_str().unwrap());
+    assert_eq!(ask(&path, token.clone()).await.0, 404);
+    assert_eq!(ask(&path, pat(&stranger, "read_api").await).await.0, 404);
+    assert_eq!(ask(&path, pat(&f.owner, "read_api").await).await.0, 200);
+    assert_eq!(ask(&path, pat(&f.owner, "read_repository").await).await.0, 403);
+    assert_eq!(ask(&path, Some("token not-given".into())).await.0, 401);
+    // a public one is anyone's to read
+    f.owner
+        .ok_put(&format!("/api/v1/projects/{}", secret["id"]), json!({ "name": "secret", "description": "Open", "visibility": "public" }))
+        .await;
+    let (s, v) = ask(&path, None).await;
+    assert_eq!((s, &v["description"], &v["private"]), (200, &json!("Open"), &json!(false)), "{v}");
+    // nothing else is there, a change to it included
+    assert_eq!(ask(&format!("{path}/issues"), token.clone()).await.0, 501);
+    let r = http.patch(format!("{}/api/{path}", f.srv.base)).send().await.unwrap();
+    assert_eq!(r.status(), 501);
+    job.complete(&f.srv, &[], Outcome::Success).await;
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn pipeline_and_job_webhooks(pool: sqlx::PgPool) {
     let (url, got) = listener().await;

@@ -1,0 +1,170 @@
+# The most used actions of the GitHub marketplace, one job each, from
+# github.com: run by `marketplace_actions` (m29_docker_executor.rs), which
+# lists those that can't work here and what their log must say. The table of
+# crates/forgust-workflows/README.md is what this shows: change both.
+# not the branches its actions push
+on: { push: { branches: [main] } }
+jobs:
+  setup-node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: node --version | grep '^v22\.'
+  setup-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: python --version | grep ' 3\.13\.' && pip --version
+  setup-java:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - run: java -version 2>&1 | grep '"21\.'
+  setup-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.25" }
+      - run: go version | grep 'go1\.25'
+  setup-uv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: astral-sh/setup-uv@v7
+      - run: uv --version
+  setup-ruby:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ruby/setup-ruby@v1
+        with: { ruby-version: "3.4" }
+      - run: ruby --version | grep 'ruby 3\.4'
+  setup-pnpm:
+    runs-on: ubuntu-latest
+    steps:
+      # installs pnpm with the job's npm: Node first
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@v6
+        with: { version: 10 }
+      - run: pnpm --version | grep '^10\.'
+  setup-terraform:
+    runs-on: ubuntu-latest
+    steps:
+      # its wrapper is a script for the job's Node
+      - uses: hashicorp/setup-terraform@v4
+        with: { terraform_wrapper: false }
+      - run: terraform version
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo --version && cargo clippy --version
+  golangci-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.25" }
+      - uses: golangci/golangci-lint-action@v9
+  paths-filter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: f
+        with:
+          base: main
+          filters: |
+            go: ['**/*.go']
+      - run: echo "go=${{ steps.f.outputs.go }}"
+  github-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            console.log(`script ran on ${context.ref}`)
+  codecov:
+    runs-on: ubuntu-latest
+    steps:
+      - run: "printf 'mode: set\nexample.com/app/main.go:3.13,3.14 0 1\n' > coverage.out"
+      - uses: codecov/codecov-action@v7
+        with: { dry_run: true, files: coverage.out, disable_search: true, token: none, fail_ci_if_error: true }
+  docker-login:
+    image: docker:29-cli
+    steps:
+      # this server's own registry, over its own TLS
+      - id: r
+        run: echo "host=${CI_SERVER_URL#https://}" >> "$GITHUB_OUTPUT"; echo "SSL_CERT_FILE=$CI_SERVER_TLS_CA_FILE" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v4
+        with: { registry: "${{ steps.r.outputs.host }}", username: gitlab-ci-token, password: "${{ github.token }}" }
+  docker-metadata:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/metadata-action@v6
+        id: m
+        with: { images: example.com/app, github-token: "${{ github.token }}" }
+      - run: test "${{ steps.m.outputs.tags }}" = example.com/app:main
+  docker-qemu:
+    image: docker:29-cli
+    steps:
+      - uses: docker/setup-qemu-action@v4
+  docker-buildx:
+    image: docker:29-cli
+    steps:
+      - uses: docker/setup-buildx-action@v4
+  docker-build-push:
+    image: docker:29-cli
+    steps:
+      - uses: docker/build-push-action@v7
+        with: { context: ., push: false }
+  aws-credentials:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with: { aws-region: eu-west-1, disable-retry: true, aws-access-key-id: AKIAIOSFODNN7EXAMPLE, aws-secret-access-key: wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY }
+  gh-pages:
+    runs-on: ubuntu-latest
+    steps:
+      - run: mkdir public && echo hi > public/index.html
+      - uses: peaceiris/actions-gh-pages@v4
+        with: { personal_token: "${{ secrets.PUSH_TOKEN }}", publish_dir: public }
+        env: { GIT_SSL_CAINFO: "${{ env.CI_SERVER_TLS_CA_FILE }}" }
+  gh-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: softprops/action-gh-release@v3
+        with: { tag_name: v1, token: "${{ github.token }}" }
+  script-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          github-token: "${{ github.token }}"
+          script: await github.rest.issues.listForRepo(context.repo)
+  script-graphql:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          github-token: "${{ github.token }}"
+          script: await github.graphql('{viewer{login}}')
+  create-pull-request:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo x > new
+      - uses: peter-evans/create-pull-request@v8
+        with: { token: "${{ secrets.PUSH_TOKEN }}", base: main }
+        env: { GIT_SSL_CAINFO: "${{ env.CI_SERVER_TLS_CA_FILE }}" }
+  labeler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@v7
+        with: { repo-token: "${{ github.token }}", pr-number: 1 }
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v11
+        with: { repo-token: "${{ github.token }}" }

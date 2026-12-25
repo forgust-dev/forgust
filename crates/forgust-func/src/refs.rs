@@ -52,6 +52,15 @@ impl ActionRef {
         SHIMS.iter().copied().find(|s| *s == name)
     }
 
+    /// Whether it is `actions/github-script`, from the default source or by its URL.
+    pub fn is_github_script(&self) -> bool {
+        match self {
+            Self::GitHub { owner, repo, path: None, .. } => owner == "actions" && repo == "github-script",
+            Self::Git { url, path: None, .. } => url.strip_suffix(".git").unwrap_or(url).ends_with("/actions/github-script"),
+            _ => false,
+        }
+    }
+
     pub fn parse(s: &str) -> Result<Self, String> {
         let bad = || format!("`{s}` is not an action reference: use {FORMS}");
         if let Some((image, file)) = s.split_once(' ') {
@@ -172,6 +181,13 @@ mod tests {
             ActionRef::parse("registry.example.com/f/tools:1 lint/func.yml").unwrap(),
             ActionRef::Oci { reference: "registry.example.com/f/tools:1".into(), file: Some("lint/func.yml".into()) }
         );
+    }
+
+    #[test]
+    fn github_script() {
+        let is = |s: &str| ActionRef::parse(s).unwrap().is_github_script();
+        assert!(is("actions/github-script@v9") && is("https://github.com/actions/github-script@v9"));
+        assert!(!is("acme/github-script@v9") && !is("actions/github-script/sub@v9") && !is("./github-script"));
     }
 
     #[test]

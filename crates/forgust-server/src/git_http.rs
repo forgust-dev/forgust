@@ -57,11 +57,18 @@ pub async fn find_project(state: &AppState, full_path: &str) -> ApiResult<Option
     Ok(Some((p, hit.redirected.then_some(hit.path))))
 }
 
+/// What follows `scheme` in an `Authorization` header, in any case (RFC 9110,
+/// 11.1): GitHub's actions set git's header to `basic …`.
+pub(crate) fn credentials<'a>(header: &'a str, scheme: &str) -> Option<&'a str> {
+    let (given, rest) = header.split_once(' ')?;
+    given.eq_ignore_ascii_case(scheme).then_some(rest)
+}
+
 /// Principal from HTTP Basic credentials, as git and git-lfs send them.
 /// Passwords are rate limited like the web login.
 pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp) -> ApiResult<Principal> {
     let Some(raw) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else { return Ok(Principal::Anonymous) };
-    if let Some(bearer) = raw.strip_prefix("Bearer ") {
+    if let Some(bearer) = credentials(raw, "Bearer") {
         let bearer = bearer.trim();
         // job tokens over git HTTP are a switch, whichever way they are sent
         if bearer.starts_with(crypto::prefix::JOB) && !state.cfg.features.ci_job_token_git_http {
@@ -69,7 +76,7 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         }
         return principal_from_token(state, bearer).await?.ok_or(ApiError::Unauthorized);
     }
-    let Some(b64) = raw.strip_prefix("Basic ") else { return Err(ApiError::Unauthorized) };
+    let Some(b64) = credentials(raw, "Basic") else { return Err(ApiError::Unauthorized) };
     let decoded = STANDARD.decode(b64.trim()).map_err(|_| ApiError::Unauthorized)?;
     let decoded = String::from_utf8(decoded).map_err(|_| ApiError::Unauthorized)?;
     let (username, password) = decoded.split_once(':').ok_or(ApiError::Unauthorized)?;
@@ -298,6 +305,14 @@ async fn handle_inner(state: AppState, full_path: String, route: GitRoute, req: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scheme_is_read_in_any_case() {
+        assert_eq!(credentials("Basic YTpi", "Basic"), Some("YTpi"));
+        assert_eq!(credentials("basic YTpi", "Basic"), Some("YTpi"));
+        assert_eq!(credentials("Bearer x", "Basic"), None);
+        assert_eq!(credentials("Basic", "Basic"), None);
+    }
 
     #[test]
     fn parses_git_urls() {

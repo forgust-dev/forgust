@@ -1389,6 +1389,15 @@ async fn actions_are_pinned_to_a_commit_and_served(pool: sqlx::PgPool) {
     assert_eq!(env("GITHUB_EVENT_NAME"), Some(("push".into(), false)));
     assert_eq!(env("GITHUB_JOB"), Some(("greet".into(), false)));
     assert_eq!(env("GITHUB_SERVER_URL"), Some((srv.base.clone(), false)));
+    // both of GitHub's APIs are this server, which says it has neither: never github.com
+    for (var, path) in [("GITHUB_API_URL", "/repos/alice/app/issues"), ("GITHUB_GRAPHQL_URL", ""), ("GITHUB_SERVER_URL", "/api/v3/user")] {
+        let api = env(var).unwrap().0;
+        assert!(api.starts_with(&srv.base), "{var}: {api}");
+        let answer = reqwest::Client::new().post(format!("{api}{path}")).json(&json!({})).send().await.unwrap();
+        assert_eq!(answer.status(), 501);
+        let said: serde_json::Value = answer.json().await.unwrap();
+        assert!(said["message"].as_str().unwrap().contains("doesn't have GitHub's API"), "{said}");
+    }
     let (event, file) = env("GITHUB_EVENT_PATH").unwrap();
     assert!(file, "the event is a file");
     let event: serde_json::Value = serde_json::from_str(&event).unwrap();

@@ -297,6 +297,8 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(metrics_endpoint))
         .nest("/api/v1", api)
         .nest("/api/v4", crate::v4::router())
+        // the little of GitHub's API that jobs' actions find here
+        .merge(crate::github_api::router())
         // Forgust runners: their own protocol
         .nest("/api/runner/v1", crate::ci::forgust_runner::router())
         // container registry: /v2/ and its token endpoint (ADR-0022)

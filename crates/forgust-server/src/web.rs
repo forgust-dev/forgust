@@ -78,6 +78,9 @@ pub async fn fallback(State(state): State<AppState>, req: Request) -> Response {
     }
     // an API address no route knows: an error a script or a GitLab client reads, as GitLab's,
     // not the app's page (`api` is a reserved path: no group or user has it)
+    if crate::github_api::is_call(&path) {
+        return crate::github_api::not_here();
+    }
     if path == "/api" || path.starts_with("/api/") {
         return (StatusCode::NOT_FOUND, axum::Json(serde_json::json!({ "message": "404 Not Found" }))).into_response();
     }
