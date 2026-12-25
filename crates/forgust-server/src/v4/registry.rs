@@ -45,7 +45,7 @@ pub async fn repositories(
     Query(pg): Query<PageQuery>,
 ) -> ApiResult<Response> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let all = rdb::repositories(&state.db, p.id, None).await?;
+    let all = rdb::repositories(&state.db, p.id, None, None).await?;
     let total = all.len() as i64;
     let mut items = Vec::new();
     for r in all.iter().skip(pg.offset() as usize).take(pg.per_page() as usize) {

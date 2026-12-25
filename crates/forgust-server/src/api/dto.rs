@@ -248,6 +248,8 @@ pub struct ProjectDetail {
     pub starred: bool,
     /// Where its images are; none while the registry is off.
     pub registry: Option<RegistryAddress>,
+    /// What its registry holds: nothing for who can't read its code.
+    pub registry_parts: Vec<forgust_db::registry::RegistryPart>,
 }
 
 /// A quota and what it holds.

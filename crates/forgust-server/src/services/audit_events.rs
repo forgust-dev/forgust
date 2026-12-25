@@ -406,6 +406,7 @@ pub const EVENTS: &[EventType] = &[
     e("environment_stopped", BUILTIN, P, &["environment"], "An environment was stopped."),
     e("registry_tag_deleted", BUILTIN, P, &["repository", "tag"], "A container image tag was deleted."),
     e("registry_repository_deleted", BUILTIN, P, &["repository"], "A container image repository was deleted."),
+    e("registry_chart_deleted", BUILTIN, P, &["repository"], "A Helm chart was deleted, with all its versions."),
     e(
         "registry_manifest_deleted",
         BUILTIN,

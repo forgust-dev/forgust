@@ -7285,6 +7285,20 @@
         ],
         "summary": "Container registry of the project: whether it is on, the host and image to push to, its image repositories.",
         "operationId": "info",
+        "parameters": [
+          {
+            "name": "charts",
+            "in": "path",
+            "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7388,6 +7402,33 @@
         }
       }
     },
+    "/api/v1/projects/{id}/registry/newest": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "The container image the project pushed last, under its most precise tag, else its last Helm chart; null when it has none.",
+        "operationId": "newest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NewestPush"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/registry/repositories/{repository_id}": {
       "get": {
         "tags": [
@@ -7395,6 +7436,20 @@
         ],
         "summary": "One of the project's image repositories: its size, how many tags it has and the newest.",
         "operationId": "repository",
+        "parameters": [
+          {
+            "name": "charts",
+            "in": "path",
+            "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7413,8 +7468,97 @@
         ],
         "summary": "Delete an image repository with all its tags (its layers go with the next sweep).",
         "operationId": "delete_repository",
+        "parameters": [
+          {
+            "name": "charts",
+            "in": "path",
+            "description": "Only its Helm charts (true), or all but them (false), where it holds both; all of it by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/registry/repositories/{repository_id}/images": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "Images of one of the project's image repositories, the last pushed first, a page at a time, each with all its tags: what it runs on, who pushed it last and from which job; `x-total` counts those a tag of which matches.",
+        "operationId": "images",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "path",
+            "description": "Part of the name of one of its tags.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "description": "Page, from 1.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "path",
+            "description": "At most 100; 50 by default.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "charts",
+            "in": "path",
+            "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "headers": {
+              "x-total": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "description": "Images a tag of which matches the search"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaggedImage"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -13509,6 +13653,55 @@
           }
         }
       },
+      "BuiltImage": {
+        "type": "object",
+        "description": "An image, or a chart, that a CI job pushed.",
+        "required": [
+          "repository_id",
+          "repository",
+          "digest",
+          "kind",
+          "total_size",
+          "tags"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ManifestKind"
+          },
+          "platforms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "`linux/amd64`…, null when unknown."
+          },
+          "repository": {
+            "type": "string",
+            "description": "Below the project's path: `\"\"` for the project's own image."
+          },
+          "repository_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its tags that nothing pushed since that job, the most precise first; a hundred at most."
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "BusyProject": {
         "type": "object",
         "required": [
@@ -14165,15 +14358,15 @@
               "null"
             ],
             "format": "int32",
-            "description": "Keep the newest N tags of each image."
+            "description": "Of each image repository, keep the newest N images, each with all its tags; as many Helm charts,\nand as many build caches, counted apart. What is attached to an image (a signature, an SBOM)\nstays and goes with it."
           },
           "name_regex": {
             "type": "string",
-            "description": "Tags that may be removed (regex, whole name)."
+            "description": "Tags that may be removed (regex, whole name): an image goes when all of its may."
           },
           "name_regex_keep": {
             "type": "string",
-            "description": "Tags that are always kept (regex, whole name)."
+            "description": "Tags that are always kept (regex, whole name), as `latest` is, and their image with them."
           },
           "older_than_days": {
             "type": [
@@ -14181,7 +14374,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Remove tags older than this many days."
+            "description": "Remove those not pushed for this many days."
           }
         }
       },
@@ -14203,7 +14396,7 @@
             "items": {
               "$ref": "#/components/schemas/CleanupPreviewTag"
             },
-            "description": "The first hundred that would go, the last pushed first."
+            "description": "The first hundred that would go: those of an image together, the last pushed first, then its signatures."
           },
           "tags_count": {
             "type": "integer",
@@ -18019,15 +18212,11 @@
           "media_type",
           "total_size",
           "updated_at",
-          "is_image"
+          "kind"
         ],
         "properties": {
           "digest": {
             "type": "string"
-          },
-          "is_image": {
-            "type": "boolean",
-            "description": "A container image, as far as is known: not a chart or a signature."
           },
           "job_id": {
             "type": [
@@ -18042,6 +18231,9 @@
               "string",
               "null"
             ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ManifestKind"
           },
           "media_type": {
             "type": "string"
@@ -19295,6 +19487,7 @@
               "artifacts",
               "attempts",
               "can_run",
+              "pushed_images",
               "workflow_file",
               "builtin",
               "phases",
@@ -19344,7 +19537,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "The one it runs in."
               },
               "pending_reason": {
                 "oneOf": [
@@ -19367,6 +19561,13 @@
               "pipeline_iid": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "pushed_images": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PushedImage"
+                },
+                "description": "What it pushed to the project's registry and still leads somewhere: a tag pushed again since is\nthe other job's."
               },
               "ref": {
                 "type": "string"
@@ -20312,6 +20513,16 @@
             ]
           }
         }
+      },
+      "ManifestKind": {
+        "type": "string",
+        "description": "What a manifest holds: a container image, as long as it is not known to be something else.",
+        "enum": [
+          "image",
+          "chart",
+          "cache",
+          "other"
+        ]
       },
       "ManualInput": {
         "type": "object",
@@ -23221,6 +23432,63 @@
           }
         }
       },
+      "NewestImage": {
+        "type": "object",
+        "description": "The image, or the chart, a project pushed last.",
+        "required": [
+          "repository_id",
+          "repository",
+          "kind",
+          "tag",
+          "updated_at",
+          "others"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ManifestKind"
+          },
+          "others": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many more of the project's image repositories hold an image (a chart, for a chart)."
+          },
+          "repository": {
+            "type": "string",
+            "description": "Below the project's path: `\"\"` for the project's own image."
+          },
+          "repository_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tag": {
+            "type": "string",
+            "description": "Its most precise tag (`1.3.0` rather than `latest`)."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewestPush": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NewestImage"
+          },
+          {
+            "type": "object",
+            "required": [
+              "location"
+            ],
+            "properties": {
+              "location": {
+                "type": "string",
+                "description": "What to pull, but for its tag: `host/group/project[/name]`."
+              }
+            }
+          }
+        ]
+      },
       "Note": {
         "type": "object",
         "required": [
@@ -24551,7 +24819,8 @@
               "can_own",
               "empty_repo",
               "redirects",
-              "starred"
+              "starred",
+              "registry_parts"
             ],
             "properties": {
               "access_level": {
@@ -24606,6 +24875,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "registry_parts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RegistryPart"
+                },
+                "description": "What its registry holds: nothing for who can't read its code."
               },
               "starred": {
                 "type": "boolean",
@@ -25263,6 +25539,26 @@
           }
         }
       },
+      "PushedImage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BuiltImage"
+          },
+          {
+            "type": "object",
+            "required": [
+              "location"
+            ],
+            "properties": {
+              "location": {
+                "type": "string",
+                "description": "What to pull, but for its tag: `host/group/project[/name]`."
+              }
+            }
+          }
+        ],
+        "description": "An image, or a chart, a job pushed."
+      },
       "QueueTime": {
         "type": "object",
         "description": "How long jobs waited for a runner (from pending to picked up), by the tags they asked for.",
@@ -25613,6 +25909,14 @@
             }
           }
         }
+      },
+      "RegistryPart": {
+        "type": "string",
+        "description": "Of a project's registry, what it holds something of.",
+        "enum": [
+          "containers",
+          "helm"
+        ]
       },
       "RelatedMr": {
         "type": "object",
@@ -26226,7 +26530,7 @@
           "size",
           "created_at",
           "newest_tags",
-          "newest_is_image"
+          "newest_kind"
         ],
         "properties": {
           "created_at": {
@@ -26240,16 +26544,16 @@
           "name": {
             "type": "string"
           },
-          "newest_is_image": {
-            "type": "boolean",
-            "description": "What was pushed last is a container image, as far as is known: not a chart or a signature."
+          "newest_kind": {
+            "$ref": "#/components/schemas/ManifestKind",
+            "description": "What those tags are on."
           },
           "newest_tags": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a\nhundred at most. A build cache, a signature or a chart only where there is no image."
+            "description": "The tags on the image pushed last, the most precise first (`1.3.0`, `1.3`, `latest`); a\nhundred at most. A chart only where there is no image, a build cache or a signature where there is neither."
           },
           "size": {
             "type": "integer",
@@ -28675,6 +28979,91 @@
           },
           "target": {
             "type": "string"
+          }
+        }
+      },
+      "TaggedImage": {
+        "type": "object",
+        "description": "An image with all its tags, as its page lists them: or a chart, a build cache, a signature.",
+        "required": [
+          "digest",
+          "kind",
+          "total_size",
+          "tags",
+          "tags_count",
+          "updated_at"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The CI job that did."
+          },
+          "job_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ManifestKind"
+          },
+          "pipeline_iid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "platforms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "`linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown."
+          },
+          "pushed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The username of who did, or of who their job ran for."
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit that job ran on."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those the search found first, then the most precise first (`1.3.0`, `1.3`, `latest`); a hundred at most."
+          },
+          "tags_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was pushed last, under any of its tags."
           }
         }
       },

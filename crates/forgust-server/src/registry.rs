@@ -1,6 +1,9 @@
 //! The container registry (ADR-0022): the OCI Distribution API at `/v2/`, with
 //! GitLab's token flow at `/jwt/auth`.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Query, State};
@@ -11,7 +14,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use forgust_db::projects::Project;
-use forgust_db::registry::{self as rdb, CleanupPolicy, RepositoryTags, Tag};
+use forgust_db::registry::{self as rdb, CleanupPolicy, TaggedManifest};
 use forgust_oci::valid_digest;
 use futures::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
@@ -21,6 +24,7 @@ use sha2::{Digest, Sha256};
 use crate::auth::authz::{ProjectAction, can_project};
 use crate::auth::{ClientIp, Principal};
 use crate::error::ApiError;
+use crate::services::images;
 use crate::state::AppState;
 
 pub const SERVICE: &str = "container_registry";
@@ -911,7 +915,7 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
         (blobs, Vec::new(), size, Vec::new())
     };
     let subject = doc["subject"]["digest"].as_str().map(str::to_string);
-    let platforms = crate::services::images::platforms(state, repo.id, &doc, &listed).await;
+    let platforms = images::platforms(state, repo.id, &doc, &listed).await;
     let mut tx = state.db.begin().await?;
     // checked above, held now: a garbage collection between the check and this
     // commit would otherwise leave the manifest naming deleted layers
@@ -933,6 +937,7 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
             total_size,
             subject: subject.as_deref(),
             platforms: platforms.as_deref(),
+            kind: images::kind(&doc, platforms.as_deref()),
         },
     )
     .await?;
@@ -1166,6 +1171,12 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
         remove_parts(state, id, parts).await;
         rdb::delete_upload(&state.db, id).await?;
     }
+    // after an upgrade, some at each turn
+    for _ in 0..20 {
+        if !images::look(state, None).await? {
+            break;
+        }
+    }
     for project_id in rdb::due_cleanups(&state.db).await? {
         if let Err(e) = cleanup(state, project_id, None).await {
             tracing::warn!(project_id, error = %e, "registry cleanup policy");
@@ -1195,10 +1206,29 @@ pub fn tag_pattern(r: &str) -> Result<regex::Regex, String> {
     regex::RegexBuilder::new(&format!("^(?:{r})$")).size_limit(1 << 20).build().map_err(|e| e.to_string())
 }
 
-/// A cleanup policy ready to be applied, GitLab's way: of an image's tags take
-/// the ones `name_regex` matches, minus `latest` and those `name_regex_keep`
-/// matches; keep the newest `keep_n` of them; remove the rest that are older
-/// than `older_than_days`.
+/// The manifest a tag is about, when it is what an image's signature is found by: `sha256-<digest>`, with or
+/// without what it is after (`.sig`, `.att`), as cosign and the OCI referrers name them.
+fn signed_digest(tag: &str) -> Option<String> {
+    let rest = tag.strip_prefix("sha256-")?;
+    let (hex, after) = rest.split_at_checked(64)?;
+    let is_hex = hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (is_hex && (after.is_empty() || after.starts_with('.'))).then(|| format!("sha256:{hex}"))
+}
+
+/// What a signature, an SBOM… is attached to: the manifest it names, else those all its tags do. None for
+/// what stands by itself.
+fn attached_to(m: &TaggedManifest) -> Vec<String> {
+    let named = match &m.subject {
+        Some(subject) => vec![subject.clone()],
+        None => m.tags.iter().map(|t| signed_digest(&t.name)).collect::<Option<Vec<_>>>().unwrap_or_default(),
+    };
+    named.into_iter().filter(|d| *d != m.digest).collect()
+}
+
+/// A cleanup policy ready to be applied. An image goes or stays with all its tags: it goes when
+/// `name_regex` matches them all, but for `latest` and those `name_regex_keep` matches, when none was
+/// pushed since `older_than_days`, and when it is not among the newest `keep_n` of its repository.
+/// Charts and build caches count apart: they are no images to keep in their place.
 struct CleanupRules {
     remove: regex::Regex,
     keep: Option<regex::Regex>,
@@ -1221,11 +1251,62 @@ impl CleanupRules {
         })
     }
 
-    fn to_remove(&self, mut tags: Vec<Tag>) -> Vec<Tag> {
-        let Some(cutoff) = self.cutoff else { return Vec::new() };
-        tags.retain(|t| t.name != "latest" && self.remove.is_match(&t.name) && !self.keep.as_ref().is_some_and(|k| k.is_match(&t.name)));
-        tags.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
-        tags.into_iter().skip(self.keep_n).filter(|t| t.updated_at <= cutoff).collect()
+    fn keeps(&self, tag: &str) -> bool {
+        tag == "latest" || self.keep.as_ref().is_some_and(|k| k.is_match(tag))
+    }
+
+    fn may_go(&self, tag: &str) -> bool {
+        !self.keeps(tag) && self.remove.is_match(tag)
+    }
+
+    /// Of all a project has tagged, what goes, then what goes with it.
+    fn to_remove(&self, all: Vec<TaggedManifest>) -> (Vec<TaggedManifest>, Vec<TaggedManifest>) {
+        let Some(cutoff) = self.cutoff else { return Default::default() };
+        // where each manifest is: tagged itself, or listed by a tagged index
+        let mut holders: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, m) in all.iter().enumerate() {
+            for d in std::iter::once(&m.digest).chain(&m.manifest_digests) {
+                holders.entry(d).or_default().push(i);
+            }
+        }
+        let attached: Vec<Vec<String>> = all.iter().map(attached_to).collect();
+        // what holds the images of a signature, in whichever repository: nothing once they are gone
+        let images: Vec<Vec<usize>> = attached
+            .iter()
+            .enumerate()
+            .map(|(i, to)| to.iter().filter_map(|d| holders.get(d.as_str())).flatten().copied().filter(|h| *h != i).collect())
+            .collect();
+
+        let mut ranked: HashMap<_, Vec<_>> = HashMap::new();
+        for (i, m) in all.iter().enumerate().filter(|(i, _)| images[*i].is_empty()) {
+            // one no tag of which may go takes the place of none
+            if let Some(newest) = m.tags.iter().filter(|t| self.may_go(&t.name)).map(|t| t.updated_at).max() {
+                ranked.entry((m.repository_id, m.kind, attached[i].is_empty())).or_default().push((Reverse(newest), i));
+            }
+        }
+        // None: not known yet
+        let mut goes: Vec<Option<bool>> = images.iter().map(|i| i.is_empty().then_some(false)).collect();
+        for mut group in ranked.into_values() {
+            group.sort();
+            for (_, i) in group.into_iter().skip(self.keep_n) {
+                goes[i] = Some(all[i].tags.iter().all(|t| self.may_go(&t.name) && t.updated_at <= cutoff));
+            }
+        }
+        // what is attached goes once its images do, then what is attached to that (a signed SBOM); what
+        // is left after a few turns names itself in a circle, and stays
+        for _ in 0..5 {
+            for i in 0..all.len() {
+                if goes[i].is_none() {
+                    let gone: Option<Vec<bool>> = images[i].iter().map(|h| goes[*h]).collect();
+                    goes[i] = gone.map(|gone| gone.iter().all(|g| *g) && !all[i].tags.iter().any(|t| self.keeps(&t.name)));
+                }
+            }
+        }
+        let (mut remove, mut with_them) = (Vec::new(), Vec::new());
+        for (i, m) in all.into_iter().enumerate().filter(|(i, _)| goes[*i] == Some(true)) {
+            if images[i].is_empty() { &mut remove } else { &mut with_them }.push(m);
+        }
+        (remove, with_them)
     }
 }
 
@@ -1233,18 +1314,20 @@ impl CleanupRules {
 pub struct CleanupPlan {
     /// All their tags.
     pub tags_count: usize,
-    /// Of each image, the tags that go.
-    pub remove: Vec<RepositoryTags>,
+    /// What goes, each with all its tags.
+    pub remove: Vec<TaggedManifest>,
+    /// What is attached to those (signatures), and goes with them.
+    pub with_them: Vec<TaggedManifest>,
 }
 
 pub async fn cleanup_plan(state: &AppState, project_id: i64, policy: &CleanupPolicy) -> anyhow::Result<CleanupPlan> {
     let rules = CleanupRules::of(policy, Utc::now()).map_err(anyhow::Error::msg)?;
-    let mut remove = rdb::project_tags(&state.db, project_id).await?;
-    let tags_count = remove.iter().map(|r| r.tags.len()).sum();
-    for r in &mut remove {
-        r.tags = rules.to_remove(std::mem::take(&mut r.tags));
-    }
-    Ok(CleanupPlan { tags_count, remove })
+    // a chart, or a cache, not told from an image yet would take the place of one
+    images::look_at_all(state, project_id).await?;
+    let all = rdb::tagged_manifests(&state.db, project_id).await?;
+    let tags_count = all.iter().map(|m| m.tags.len()).sum();
+    let (remove, with_them) = rules.to_remove(all);
+    Ok(CleanupPlan { tags_count, remove, with_them })
 }
 
 /// Apply a project's cleanup policy, for `by` or on its own (the sweep): how
@@ -1252,14 +1335,21 @@ pub async fn cleanup_plan(state: &AppState, project_id: i64, policy: &CleanupPol
 pub async fn cleanup(state: &AppState, project_id: i64, by: Option<&Principal>) -> anyhow::Result<usize> {
     let policy = rdb::cleanup_policy(&state.db, project_id).await?;
     let plan = cleanup_plan(state, project_id, &policy).await?;
+    let names: HashMap<i64, &str> = plan.remove.iter().chain(&plan.with_them).map(|m| (m.repository_id, m.repository.as_str())).collect();
     // `image:tag`, `:tag` for the project's own image
     let mut removed = Vec::new();
     // all or nothing
     let mut tx = state.db.begin().await?;
-    for r in plan.remove {
-        for batch in r.tags.chunks(1000) {
-            let gone = rdb::delete_unmoved_tags(&mut *tx, r.repository_id, batch).await?;
-            removed.extend(gone.into_iter().map(|t| format!("{}:{t}", r.repository)));
+    for part in [&plan.remove, &plan.with_them] {
+        let mut left: usize = part.iter().map(|m| m.tags.len()).sum();
+        for batch in part.iter().collect::<Vec<_>>().chunks(500) {
+            let gone = rdb::delete_unmoved(&mut *tx, batch).await?;
+            left -= gone.len();
+            removed.extend(gone.into_iter().map(|(repository, tag)| format!("{}:{tag}", names[&repository])));
+        }
+        // an image pushed again meanwhile stays: so do the signatures, until the next cleanup
+        if left > 0 {
+            break;
         }
     }
     tx.commit().await?;
@@ -1279,6 +1369,10 @@ pub async fn cleanup(state: &AppState, project_id: i64, by: Option<&Principal>) 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
+    use forgust_db::registry::{ManifestKind, Tag};
+
     use super::*;
 
     #[test]
@@ -1314,29 +1408,151 @@ mod tests {
         assert_eq!(range("lines=1-2"), Ok(None));
     }
 
+    /// What a cleanup counts: a manifest, by its number, with its tags and how many days ago each was pushed.
+    fn tagged(n: u64, kind: ManifestKind, tags: &[(&str, i64)]) -> TaggedManifest {
+        TaggedManifest {
+            id: n as i64,
+            repository_id: 1,
+            repository: String::new(),
+            digest: digest_of(n),
+            kind,
+            subject: None,
+            manifest_digests: vec![],
+            tags: tags.iter().map(|(name, days)| Tag { name: name.to_string(), updated_at: at(*days) }).collect(),
+        }
+    }
+    fn digest_of(n: u64) -> String {
+        format!("sha256:{n:064x}")
+    }
+    fn at(days: i64) -> DateTime<Utc> {
+        DateTime::UNIX_EPOCH + chrono::Duration::days(1000 - days)
+    }
+    /// The tags that go, what is attached to an image after a `+`.
+    fn gone(p: &CleanupPolicy, all: &[TaggedManifest]) -> Vec<String> {
+        let names = |m: Vec<TaggedManifest>| m.into_iter().flat_map(|m| m.tags).map(|t| t.name);
+        let (remove, with_them) = CleanupRules::of(p, at(0)).unwrap().to_remove(all.to_vec());
+        names(remove).chain(names(with_them).map(|t| format!("+{t}"))).collect()
+    }
+    fn policy(keep_n: Option<i32>, older_than_days: Option<i32>, keep: &str) -> CleanupPolicy {
+        CleanupPolicy { enabled: true, keep_n, older_than_days, name_regex: ".*".into(), name_regex_keep: keep.into() }
+    }
+
     #[test]
     fn what_a_cleanup_removes() {
-        let now = chrono::Utc::now();
-        // v1 is 40 days old, v2 30, v3 20, v4 10; latest and stable are older
-        let tags = || {
-            [("v1", 40), ("v2", 30), ("v3", 20), ("v4", 10), ("latest", 90), ("stable", 90)]
-                .map(|(name, days)| Tag { name: name.into(), updated_at: now - chrono::Duration::days(days) })
-                .to_vec()
-        };
-        let policy = |keep_n, older_than_days, keep: &str| CleanupPolicy {
-            enabled: true,
-            keep_n,
-            older_than_days,
-            name_regex: ".*".into(),
-            name_regex_keep: keep.into(),
-        };
-        let gone =
-            |p: &CleanupPolicy| CleanupRules::of(p, now).map(|r| r.to_remove(tags()).into_iter().map(|t| t.name).collect::<Vec<_>>());
-        assert_eq!(gone(&policy(Some(1), Some(25), "stable")).unwrap(), ["v2", "v1"]);
-        assert_eq!(gone(&policy(Some(3), Some(25), "stable")).unwrap(), ["v1"]);
-        assert_eq!(gone(&policy(None, None, "")).unwrap(), ["v4", "v3", "v2", "v1", "stable"], "latest always stays");
-        assert!(gone(&policy(None, Some(i32::MAX), "")).unwrap().is_empty());
+        use ManifestKind::*;
+        let versions = [
+            tagged(1, Image, &[("v1", 40)]),
+            tagged(2, Image, &[("v2", 30)]),
+            tagged(3, Image, &[("v3", 20)]),
+            tagged(4, Image, &[("v4", 10)]),
+            tagged(5, Image, &[("latest", 90)]),
+            tagged(6, Image, &[("stable", 90)]),
+        ];
+        assert_eq!(gone(&policy(Some(1), Some(25), "stable"), &versions), ["v1", "v2"]);
+        assert_eq!(gone(&policy(Some(3), Some(25), "stable"), &versions), ["v1"]);
+        assert_eq!(gone(&policy(None, None, ""), &versions), ["v1", "v2", "v3", "v4", "stable"], "latest always stays");
+        assert!(gone(&policy(None, Some(i32::MAX), ""), &versions).is_empty());
         // a pattern of what to keep that can't be read must not count as "keep nothing"
-        assert!(gone(&policy(None, None, "(")).is_err());
+        assert!(CleanupRules::of(&policy(None, None, "("), at(0)).is_err());
+
+        // an image counts once, whatever its tags, and keeps them all; what is no image takes no image's place
+        let release = [
+            tagged(1, Image, &[("1.10.0", 40), ("1.10", 40)]),
+            tagged(2, Image, &[("1.11.0", 30), ("1.11", 30), ("latest", 30)]),
+            tagged(3, Cache, &[("buildcache", 1)]),
+        ];
+        assert_eq!(gone(&policy(Some(1), None, ""), &release), ["1.10.0", "1.10"]);
+        assert_eq!(gone(&policy(Some(0), None, ""), &release), ["1.10.0", "1.10", "buildcache"], "latest holds its image's other tags");
+        assert_eq!(gone(&policy(Some(0), None, "1\\.10"), &release), ["buildcache"]);
+        assert_eq!(gone(&policy(Some(0), Some(35), ""), &[tagged(1, Image, &[("a", 40), ("b", 30)])]), [""; 0], "b is recent");
+        let charts: Vec<_> = (1..=12)
+            .map(|n| tagged(n, Image, &[(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"][n as usize - 1], n as i64)]))
+            .chain([tagged(21, Chart, &[("0.1.0", 90)]), tagged(22, Chart, &[("0.2.0", 91)]), tagged(23, Chart, &[("0.3.0", 92)])])
+            .collect();
+        assert_eq!(gone(&policy(Some(10), None, ""), &charts), ["k", "l"]);
+    }
+
+    #[test]
+    fn a_signature_follows_its_image() {
+        use ManifestKind::*;
+        let sig = |n: u64, of: u64, days| tagged(n, Other, &[(&format!("sha256-{of:064x}.sig"), days)]);
+        let name = |of: u64| format!("+sha256-{of:064x}.sig");
+        let mut index = tagged(3, Image, &[("v3", 10)]);
+        index.manifest_digests = vec![digest_of(30)];
+        let mut elsewhere = sig(13, 1, 90);
+        elsewhere.repository_id = 2;
+        let mut sbom = tagged(14, Other, &[("sbom", 5)]);
+        sbom.subject = Some(digest_of(1));
+        let all = [
+            tagged(1, Image, &[("v1", 40)]),
+            tagged(2, Image, &[("v2", 20)]),
+            index,
+            sig(11, 1, 1),
+            sig(12, 2, 90),
+            elsewhere,
+            sbom,
+            // of the SBOM, itself attached to v1; of what the index lists
+            sig(15, 14, 1),
+            sig(16, 30, 90),
+            // tagged by its own digest: an image as any other
+            tagged(17, Image, &[(&format!("sha256-{:064x}", 17), 15)]),
+        ];
+        // v3, 17 and v2 are the newest; what is attached to v1 goes with it, however recent
+        assert_eq!(gone(&policy(Some(3), None, ""), &all), ["v1".to_string(), name(1), name(1), "+sbom".into(), name(14)]);
+        let mut only_versions = policy(Some(3), None, "");
+        only_versions.name_regex = "v.*".into();
+        assert_eq!(gone(&only_versions, &all).len(), 0, "v1, v2 and v3 are the three newest");
+        only_versions.keep_n = Some(2);
+        assert_eq!(gone(&only_versions, &all).len(), 5, "whatever a signature is called");
+        assert_eq!(gone(&policy(Some(3), None, ".*\\.sig"), &all), ["v1", "+sbom"], "but for those to keep");
+
+        // its image is gone already: as many of those stay as of images, in the place of none
+        let orphans = [tagged(1, Image, &[("v1", 40)]), sig(11, 91, 3), sig(12, 92, 2), sig(13, 93, 1)];
+        assert_eq!(gone(&policy(Some(2), None, ""), &orphans), [format!("sha256-{:064x}.sig", 91)]);
+        // two that name each other are nobody's: they stay
+        assert!(gone(&policy(Some(0), None, ""), &[sig(1, 2, 90), sig(2, 1, 90)]).is_empty());
+        assert_eq!(signed_digest("sha256-abc.sig"), None);
+        assert_eq!(signed_digest(&format!("sha256-{}x", "a".repeat(64))), None);
+        assert_eq!(signed_digest(&format!("sha256-{}é", "a".repeat(63))), None);
+    }
+
+    /// Until 0.15 a cleanup counted tags, not images: whatever it kept of an image still stays.
+    #[test]
+    fn a_cleanup_keeps_what_it_kept_when_it_counted_tags() {
+        use rand::rngs::StdRng;
+        use rand::{RngExt, SeedableRng};
+        let by_tags = |r: &CleanupRules, all: &[TaggedManifest]| -> HashSet<String> {
+            let mut tags: Vec<&Tag> = all.iter().flat_map(|m| &m.tags).filter(|t| r.may_go(&t.name)).collect();
+            tags.sort_by_key(|t| Reverse(t.updated_at));
+            tags.into_iter().skip(r.keep_n).filter(|t| r.cutoff.is_some_and(|c| t.updated_at <= c)).map(|t| t.name.clone()).collect()
+        };
+        let mut rng = StdRng::seed_from_u64(301);
+        let mut went = 0;
+        for _ in 0..2000 {
+            // no two tags pushed at once: which came first would be anyone's guess
+            let mut days: Vec<i64> = (0..200).collect();
+            let all: Vec<TaggedManifest> = (0..rng.random_range(1..12))
+                .map(|n| {
+                    let kind = [ManifestKind::Image, ManifestKind::Image, ManifestKind::Chart, ManifestKind::Cache][rng.random_range(0..4)];
+                    let names: Vec<(String, i64)> = (0..rng.random_range(1..4))
+                        .map(|t| {
+                            let name = if n == 0 && t == 0 {
+                                "latest".into()
+                            } else {
+                                format!("{}{n}-{t}", ["v", "stable", "x"][rng.random_range(0..3)])
+                            };
+                            (name, days.swap_remove(rng.random_range(0..days.len())))
+                        })
+                        .collect();
+                    tagged(n, kind, &names.iter().map(|(n, d)| (n.as_str(), *d)).collect::<Vec<_>>())
+                })
+                .collect();
+            let mut p = policy(Some(rng.random_range(0..5)), Some(rng.random_range(0..200)), ["", "stable.*"][rng.random_range(0..2)]);
+            p.name_regex = [".*", "v.*"][rng.random_range(0..2)].into();
+            let (now, before) = (gone(&p, &all), by_tags(&CleanupRules::of(&p, at(0)).unwrap(), &all));
+            assert!(now.iter().all(|t| before.contains(t)), "{p:?} {all:?}: {now:?}, {before:?} before");
+            went += now.len();
+        }
+        assert!(went > 1000, "{went}: it says something of what goes");
     }
 }

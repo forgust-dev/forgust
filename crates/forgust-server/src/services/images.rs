@@ -2,10 +2,10 @@
 //! starts, its layers and the step that made each. Read from its manifest and
 //! its configuration, which whoever pushed them wrote: all of it is bounded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use forgust_db::registry::{self as rdb, ImageTag, ListedManifest, Manifest, RepositorySummary};
+use forgust_db::registry::{self as rdb, ImageTag, ListedManifest, Manifest, ManifestKind, NewestImage, RepositorySummary};
 use futures::TryStreamExt;
 use futures::future::join_all;
 use serde::Serialize;
@@ -178,31 +178,74 @@ async fn config_of(state: &AppState, repository_id: i64, manifest: &Value) -> Op
     serde_json::from_slice(&bytes).ok()
 }
 
-/// What a manifest runs on; None when its configuration can't be read, or when
-/// an index leaves it to an image not known yet. `listed`: the manifests an
-/// index lists, those the repository has.
-pub async fn platforms(state: &AppState, repository_id: i64, manifest: &Value, listed: &[ListedManifest]) -> Option<Vec<String>> {
+/// What a manifest says by itself of what it runs on: nothing, for what is no image; None when its
+/// configuration has to be read, or when an index leaves it to an image not known yet. `listed`: the
+/// manifests an index lists, those the repository has.
+fn stated_platforms(manifest: &Value, listed: &[ListedManifest]) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
-    if let Some(entries) = manifest["manifests"].as_array() {
-        for e in entries {
-            let named = match &e["platform"] {
-                Value::Object(_) => platform(&e["platform"]).into_iter().collect(),
-                // an index may leave its images to say it themselves
-                _ => listed.iter().find(|m| Some(m.digest.as_str()) == e["digest"].as_str())?.platforms.clone()?,
-            };
-            for p in named {
-                if !out.contains(&p) && out.len() < MAX_IMAGES {
-                    out.push(p);
-                }
+    let Some(entries) = manifest["manifests"].as_array() else {
+        return (!manifest["config"]["mediaType"].as_str().is_some_and(is_image_config)).then_some(out);
+    };
+    for e in entries {
+        let named = match &e["platform"] {
+            Value::Object(_) => platform(&e["platform"]).into_iter().collect(),
+            // an index may leave its images to say it themselves
+            _ => listed.iter().find(|m| Some(m.digest.as_str()) == e["digest"].as_str())?.platforms.clone()?,
+        };
+        for p in named {
+            if !out.contains(&p) && out.len() < MAX_IMAGES {
+                out.push(p);
             }
         }
-        return Some(out);
     }
-    if !manifest["config"]["mediaType"].as_str().is_some_and(is_image_config) {
-        return Some(out);
-    }
-    out.extend(platform(&config_of(state, repository_id, manifest).await?));
     Some(out)
+}
+
+/// What a manifest runs on; None when that can't be read.
+pub async fn platforms(state: &AppState, repository_id: i64, manifest: &Value, listed: &[ListedManifest]) -> Option<Vec<String>> {
+    match stated_platforms(manifest, listed) {
+        Some(stated) => Some(stated),
+        None => Some(platform(&config_of(state, repository_id, manifest).await?).into_iter().collect()),
+    }
+}
+
+/// What a manifest holds, by the type of its configuration, and by what it runs on where that is known: a
+/// signature may take an image's configuration, empty.
+pub fn kind(manifest: &Value, platforms: Option<&[String]>) -> ManifestKind {
+    match manifest["config"]["mediaType"].as_str() {
+        Some("application/vnd.cncf.helm.config.v1+json") => ManifestKind::Chart,
+        Some("application/vnd.buildkit.cacheconfig.v0") => ManifestKind::Cache,
+        _ if platforms.is_some_and(<[String]>::is_empty) => ManifestKind::Other,
+        _ => ManifestKind::Image,
+    }
+}
+
+/// Manifests looked at in one go: up to 4 MB each, a few kB most often.
+const LOOKED: i64 = 100;
+
+/// Keep what some of the manifests pushed before that was kept hold, a project's or any; whether there may
+/// be more. The manifest alone tells it: a signature that takes an image's configuration counts as an image
+/// until that is read, with its platforms.
+pub async fn look(state: &AppState, project_id: Option<i64>) -> anyhow::Result<bool> {
+    let found = rdb::unlooked(&state.db, project_id, LOOKED).await?;
+    let kinds: Vec<(i64, ManifestKind)> = found
+        .iter()
+        .map(|m| {
+            let doc = json(&m.payload);
+            let known = m.platforms.clone().or_else(|| stated_platforms(&doc, &[]));
+            (m.id, kind(&doc, known.as_deref()))
+        })
+        .collect();
+    if !kinds.is_empty() {
+        rdb::set_kinds(&state.db, &kinds).await?;
+    }
+    Ok(found.len() as i64 == LOOKED)
+}
+
+/// [`look`] at all of a project's: nothing to do, soon after the upgrade.
+pub async fn look_at_all(state: &AppState, project_id: i64) -> anyhow::Result<()> {
+    while look(state, Some(project_id)).await? {}
+    Ok(())
 }
 
 /// The images an index names without their platform, with what they run on: read,
@@ -222,40 +265,46 @@ async fn unnamed(state: &AppState, repository_id: i64, index: &Value) -> anyhow:
     let mut listed = rdb::manifests_of(&state.db, repository_id, &digests).await?;
     for l in listed.iter_mut().filter(|l| l.platforms.is_none()) {
         let Some(m) = rdb::manifest(&state.db, repository_id, &l.digest).await? else { continue };
-        l.platforms = platforms(state, repository_id, &json(&m.payload), &[]).await;
+        let doc = json(&m.payload);
+        l.platforms = platforms(state, repository_id, &doc, &[]).await;
         if let Some(found) = &l.platforms {
-            rdb::set_platforms(&state.db, repository_id, &l.digest, found).await?;
+            rdb::set_platforms(&state.db, repository_id, &l.digest, found, kind(&doc, Some(found))).await?;
         }
     }
     Ok(listed)
 }
 
-/// Read what a stored manifest runs on, and keep it for the next time.
-async fn read_platforms(state: &AppState, repository_id: i64, m: &Manifest) -> anyhow::Result<Option<Vec<String>>> {
+/// Read what a stored manifest runs on, and so what it holds, and keep it for the next time.
+async fn read_platforms(state: &AppState, repository_id: i64, m: &Manifest) -> anyhow::Result<Option<(Vec<String>, ManifestKind)>> {
     let doc = json(&m.payload);
     let listed = unnamed(state, repository_id, &doc).await?;
-    let found = platforms(state, repository_id, &doc, &listed).await;
-    if let Some(found) = &found {
-        rdb::set_platforms(&state.db, repository_id, &m.digest, found).await?;
-    }
-    Ok(found)
+    let Some(found) = platforms(state, repository_id, &doc, &listed).await else { return Ok(None) };
+    let kind = kind(&doc, Some(&found));
+    rdb::set_platforms(&state.db, repository_id, &m.digest, &found, kind).await?;
+    Ok(Some((found, kind)))
 }
 
-/// Fill in what the tags' images run on where it was never read (pushed before
-/// it was kept).
-pub async fn fill_platforms(state: &AppState, repository_id: i64, tags: &mut [ImageTag]) -> anyhow::Result<()> {
-    let mut unknown: Vec<String> = tags.iter().filter(|t| t.platforms.is_none()).map(|t| t.digest.clone()).collect();
-    unknown.sort();
-    unknown.dedup();
-    for chunk in unknown.chunks(AT_ONCE) {
+/// Of what a page lists: its digest, what it runs on, None where that was never read (pushed before it was
+/// kept), and what it holds.
+pub type Listed<'a> = (&'a str, &'a mut Option<Vec<String>>, &'a mut ManifestKind);
+
+/// Fill in what these run on where it was never read.
+pub async fn fill_platforms<'a>(state: &AppState, repository_id: i64, listed: impl Iterator<Item = Listed<'a>>) -> anyhow::Result<()> {
+    let unread: Vec<Listed> = listed.filter(|(_, platforms, _)| platforms.is_none()).collect();
+    let mut digests: Vec<String> = unread.iter().map(|(digest, ..)| digest.to_string()).collect();
+    digests.sort();
+    digests.dedup();
+    let mut found = HashMap::new();
+    for chunk in digests.chunks(AT_ONCE) {
         let manifests = rdb::manifests(&state.db, repository_id, chunk).await?;
-        let found = join_all(manifests.iter().map(|m| read_platforms(state, repository_id, m))).await;
-        for (m, found) in manifests.iter().zip(found) {
-            let Some(found) = found? else { continue };
-            for t in tags.iter_mut().filter(|t| t.digest == m.digest) {
-                t.is_image = !found.is_empty();
-                t.platforms = Some(found.clone());
-            }
+        let read = join_all(manifests.iter().map(|m| read_platforms(state, repository_id, m))).await;
+        for (m, read) in manifests.into_iter().zip(read) {
+            found.extend(read?.map(|read| (m.digest, read)));
+        }
+    }
+    for (digest, platforms, kind) in unread {
+        if let Some((read, holds)) = found.get(digest) {
+            (*platforms, *kind) = (Some(read.clone()), *holds);
         }
     }
     Ok(())
@@ -267,7 +316,7 @@ const MAX_AFTER: usize = 10;
 /// Know a project's newest images from what is pushed beside them (a build cache, a signature), where
 /// that was never read.
 async fn settle_newest(state: &AppState, project_id: i64, id: Option<i64>) -> anyhow::Result<()> {
-    let mut tried = std::collections::HashSet::new();
+    let mut tried = HashSet::new();
     for _ in 0..MAX_AFTER {
         // one that can't be read stays so: it counts as an image
         let unread: Vec<_> = rdb::unread_newest(&state.db, project_id, id).await?.into_iter().filter(|u| tried.insert(u.clone())).collect();
@@ -288,15 +337,31 @@ async fn settle_newest(state: &AppState, project_id: i64, id: Option<i64>) -> an
 }
 
 /// [`rdb::repositories`], sure of which image is the newest of each.
-pub async fn repositories(state: &AppState, project_id: i64, id: Option<i64>) -> anyhow::Result<Vec<RepositorySummary>> {
+pub async fn repositories(
+    state: &AppState,
+    project_id: i64,
+    id: Option<i64>,
+    charts: Option<bool>,
+) -> anyhow::Result<Vec<RepositorySummary>> {
+    look_at_all(state, project_id).await?;
     settle_newest(state, project_id, id).await?;
-    Ok(rdb::repositories(&state.db, project_id, id).await?)
+    Ok(rdb::repositories(&state.db, project_id, id, charts).await?)
 }
 
 /// [`rdb::newest_tags`], sure of which image is the newest of each.
 pub async fn newest_tags(state: &AppState, project_id: i64) -> anyhow::Result<Vec<(String, String)>> {
     settle_newest(state, project_id, None).await?;
     Ok(rdb::newest_tags(&state.db, project_id).await?)
+}
+
+/// The image a project pushed last, else its last chart: never a build cache or a signature.
+pub async fn newest(state: &AppState, project_id: i64) -> anyhow::Result<Option<NewestImage>> {
+    look_at_all(state, project_id).await?;
+    settle_newest(state, project_id, None).await?;
+    Ok(match rdb::newest_of(&state.db, project_id, ManifestKind::Image).await? {
+        Some(image) => Some(image),
+        None => rdb::newest_of(&state.db, project_id, ManifestKind::Chart).await?,
+    })
 }
 
 async fn detail(state: &AppState, repository_id: i64, m: &Manifest, listed_as: Option<String>) -> ImageDetail {
@@ -364,8 +429,8 @@ pub async fn describe(state: &AppState, repository_id: i64, tag: ImageTag, locat
     let doc = json(&m.payload);
     let mut images = Vec::new();
     let mut artifact_type = None;
-    // a signature may take an image's configuration, empty: `is_image` knows
-    if !tag.is_image {
+    // a signature may take an image's configuration, empty: its kind knows
+    if tag.kind != ManifestKind::Image {
         let config = doc["config"]["mediaType"].as_str().filter(|t| !is_image_config(t)).map(cut);
         artifact_type = text(&doc["artifactType"]).or(config).or_else(|| text(&doc["layers"][0]["mediaType"]));
     } else if let Some(entries) = doc["manifests"].as_array() {

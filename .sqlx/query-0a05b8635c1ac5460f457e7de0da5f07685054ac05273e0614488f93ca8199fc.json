@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.name, m.digest, m.media_type, m.total_size, t.updated_at, m.platforms,\n                  coalesce(cardinality(m.platforms) > 0, true) AS \"is_image!\", u.username AS \"pushed_by?\",\n                  b.id AS \"job_id?\", b.name AS \"job_name?\", p.iid AS \"pipeline_iid?\", p.sha AS \"sha?\"\n             FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n             LEFT JOIN users u ON u.id = t.pushed_by\n             LEFT JOIN ci_builds b ON b.id = t.build_id\n             LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id\n            WHERE t.repository_id = $1 AND position(lower($2) IN lower(t.name)) > 0 AND ($3::text IS NULL OR t.name = $3)\n            ORDER BY t.updated_at DESC, t.name LIMIT $4 OFFSET $5",
+  "query": "SELECT t.name, m.digest, m.media_type, m.total_size, t.updated_at, m.platforms,\n                  coalesce(m.kind, 'image') AS \"kind!: ManifestKind\", u.username AS \"pushed_by?\",\n                  b.id AS \"job_id?\", b.name AS \"job_name?\", p.iid AS \"pipeline_iid?\", p.sha AS \"sha?\"\n             FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n             LEFT JOIN users u ON u.id = t.pushed_by\n             LEFT JOIN ci_builds b ON b.id = t.build_id\n             LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id\n            WHERE t.repository_id = $1 AND position(lower($2) IN lower(t.name)) > 0 AND ($3::text IS NULL OR t.name = $3)\n            ORDER BY t.updated_at DESC, t.name LIMIT $4 OFFSET $5",
   "describe": {
     "columns": [
       {
@@ -71,8 +71,8 @@
       },
       {
         "ordinal": 6,
-        "name": "is_image!",
-        "type_info": "Bool",
+        "name": "kind!: ManifestKind",
+        "type_info": "Text",
         "origin": "Expression"
       },
       {
@@ -155,5 +155,5 @@
       false
     ]
   },
-  "hash": "b0f12522801f2488ce3bba7e025c62b52da2839480dabf6a1b1f3ae042384b44"
+  "hash": "0a05b8635c1ac5460f457e7de0da5f07685054ac05273e0614488f93ca8199fc"
 }

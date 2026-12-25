@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderValue;
 use axum::response::{IntoResponse, Response};
-use forgust_db::registry::{self as rdb, CleanupPolicy, ImageTag, RepositorySummary};
+use forgust_db::registry::{self as rdb, CleanupPolicy, ImageTag, NewestImage, RepositorySummary, TaggedImage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::{IntoParams, ToSchema};
@@ -43,12 +43,23 @@ impl ImageRepository {
     }
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct ChartsQuery {
+    /// Helm charts alone (true), or everything but them (false); all of it by default.
+    charts: Option<bool>,
+}
+
 /// Container registry of the project: whether it is on, the host and image to push to, its image repositories.
-#[utoipa::path(get, path = "/api/v1/projects/{id}/registry", responses((status = 200, body = RegistryInfo)), tag = "registry")]
-pub async fn info(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<RegistryInfo>> {
+#[utoipa::path(get, path = "/api/v1/projects/{id}/registry", params(ChartsQuery), responses((status = 200, body = RegistryInfo)), tag = "registry")]
+pub async fn info(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<ChartsQuery>,
+) -> ApiResult<Json<RegistryInfo>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let image = crate::registry::image_of(&state, &p.full_path);
-    let repositories = services::images::repositories(&state, p.id, None).await?;
+    let repositories = services::images::repositories(&state, p.id, None, q.charts).await?;
     let repositories = repositories.into_iter().map(|r| ImageRepository::of(&state, &p.full_path, r)).collect();
     Ok(Json(RegistryInfo { enabled: state.cfg.registry.enabled, host: crate::registry::host(&state), image, repositories }))
 }
@@ -58,15 +69,74 @@ pub(crate) async fn repo_of(state: &AppState, project_id: i64, repo_id: i64) -> 
 }
 
 /// One of the project's image repositories: its size, how many tags it has and the newest.
-#[utoipa::path(get, path = "/api/v1/projects/{id}/registry/repositories/{repository_id}", responses((status = 200, body = ImageRepository)), tag = "registry")]
+#[utoipa::path(get, path = "/api/v1/projects/{id}/registry/repositories/{repository_id}", params(ChartsQuery), responses((status = 200, body = ImageRepository)), tag = "registry")]
 pub async fn repository(
     State(state): State<AppState>,
     Viewer(v): Viewer,
     Path((id, repo_id)): Path<(String, i64)>,
+    Query(q): Query<ChartsQuery>,
 ) -> ApiResult<Json<ImageRepository>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let found = services::images::repositories(&state, p.id, Some(repo_id)).await?.pop().ok_or(ApiError::NotFound)?;
+    let found = services::images::repositories(&state, p.id, Some(repo_id), q.charts).await?.pop().ok_or(ApiError::NotFound)?;
     Ok(Json(ImageRepository::of(&state, &p.full_path, found)))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NewestPush {
+    #[serde(flatten)]
+    pub image: NewestImage,
+    /// What to pull, but for its tag: `host/group/project[/name]`.
+    pub location: String,
+}
+
+/// The container image the project pushed last, under its most precise tag, else its last Helm chart; null when it has none.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/registry/newest", responses((status = 200, body = Option<NewestPush>)), tag = "registry")]
+pub async fn newest(State(state): State<AppState>, Viewer(v): Viewer, Path(id): Path<String>) -> ApiResult<Json<Option<NewestPush>>> {
+    let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
+    if !state.cfg.registry.enabled {
+        return Ok(Json(None));
+    }
+    let found = services::images::newest(&state, p.id).await?;
+    Ok(Json(found.map(|image| NewestPush { location: crate::registry::location(&state, &p.full_path, &image.repository), image })))
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct ImagesQuery {
+    /// Part of the name of one of its tags.
+    #[serde(default)]
+    search: String,
+    /// Page, from 1.
+    #[serde(default = "super::default_page")]
+    page: i64,
+    /// At most 100; 50 by default.
+    #[serde(default = "tags_per_page")]
+    per_page: i64,
+    /// Helm charts alone (true), or everything but them (false); all of it by default.
+    charts: Option<bool>,
+}
+
+/// Images of one of the project's image repositories, the last pushed first, a page at a time, each with all its tags: what it runs on, who pushed it last and from which job; `x-total` counts those a tag of which matches.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/registry/repositories/{repository_id}/images", params(ImagesQuery), responses((status = 200, body = [TaggedImage], headers(("x-total" = usize, description = "Images a tag of which matches the search")))), tag = "registry")]
+pub async fn images(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path((id, repo_id)): Path<(String, i64)>,
+    Query(q): Query<ImagesQuery>,
+) -> ApiResult<Response> {
+    let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
+    let repo = repo_of(&state, p.id, repo_id).await?;
+    let (limit, offset) = super::page_window(q.page, q.per_page);
+    let search = q.search.trim();
+    services::images::look_at_all(&state, p.id).await?;
+    let (mut images, total) = tokio::try_join!(
+        rdb::tagged_images(&state.db, repo.id, search, q.charts, limit, offset),
+        rdb::count_images(&state.db, repo.id, search, q.charts)
+    )?;
+    let listed = images.iter_mut().map(|i| (i.digest.as_str(), &mut i.platforms, &mut i.kind));
+    services::images::fill_platforms(&state, repo.id, listed).await?;
+    let mut r = Json(images).into_response();
+    r.headers_mut().insert("x-total", HeaderValue::from(total));
+    Ok(r)
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -99,7 +169,8 @@ pub async fn tags(
     let search = q.search.trim();
     let (mut tags, total) =
         tokio::try_join!(rdb::image_tags(&state.db, repo.id, search, None, limit, offset), rdb::count_tags(&state.db, repo.id, search))?;
-    services::images::fill_platforms(&state, repo.id, &mut tags).await?;
+    let listed = tags.iter_mut().map(|t| (t.digest.as_str(), &mut t.platforms, &mut t.kind));
+    services::images::fill_platforms(&state, repo.id, listed).await?;
     let mut r = Json(tags).into_response();
     r.headers_mut().insert("x-total", HeaderValue::from(total));
     Ok(r)
@@ -115,7 +186,8 @@ pub async fn tag(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let repo = repo_of(&state, p.id, repo_id).await?;
     let mut tag = rdb::image_tag(&state.db, repo.id, &name).await?.ok_or(ApiError::NotFound)?;
-    services::images::fill_platforms(&state, repo.id, std::slice::from_mut(&mut tag)).await?;
+    let listed = std::iter::once((tag.digest.as_str(), &mut tag.platforms, &mut tag.kind));
+    services::images::fill_platforms(&state, repo.id, listed).await?;
     let location = format!("{}:{name}", crate::registry::location(&state, &p.full_path, &repo.name));
     // deleted between the two reads: not found either
     let found = services::images::describe(&state, repo.id, tag, location).await?.ok_or(ApiError::NotFound)?;
@@ -147,18 +219,28 @@ pub async fn delete_tag(
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct DeleteQuery {
+    /// Only its Helm charts (true), or all but them (false), where it holds both; all of it by default.
+    charts: Option<bool>,
+}
+
 /// Delete an image repository with all its tags (its layers go with the next sweep).
-#[utoipa::path(delete, path = "/api/v1/projects/{id}/registry/repositories/{repository_id}", responses((status = 200)), tag = "registry")]
+#[utoipa::path(delete, path = "/api/v1/projects/{id}/registry/repositories/{repository_id}", params(DeleteQuery), responses((status = 200)), tag = "registry")]
 pub async fn delete_repository(
     State(state): State<AppState>,
     SignedIn(_, principal): SignedIn,
     Path((id, repo_id)): Path<(String, i64)>,
+    Query(q): Query<DeleteQuery>,
 ) -> ApiResult<Json<Value>> {
     let p = project_for(&state, &principal, &id, ProjectAction::Admin).await?;
     let repo = repo_of(&state, p.id, repo_id).await?;
-    rdb::delete_repository(&state.db, repo.id).await?;
-    services::audit(&state, &principal, "registry_repository_deleted", Some(("project", p.id)), json!({ "repository": repo.name }), None)
-        .await;
+    services::images::look_at_all(&state, p.id).await?;
+    let mut tx = state.db.begin().await?;
+    rdb::delete_repository(&mut tx, repo.id, q.charts).await?;
+    tx.commit().await?;
+    let event = if q.charts == Some(true) { "registry_chart_deleted" } else { "registry_repository_deleted" };
+    services::audit(&state, &principal, event, Some(("project", p.id)), json!({ "repository": repo.name }), None).await;
     crate::registry::changed(&state, p.id);
     Ok(Json(json!({ "ok": true })))
 }
@@ -214,7 +296,7 @@ pub struct CleanupPreview {
     pub removed: usize,
     /// Of how many.
     pub tags_count: usize,
-    /// The first hundred that would go, the last pushed first.
+    /// The first hundred that would go: those of an image together, the last pushed first, then its signatures.
     pub tags: Vec<CleanupPreviewTag>,
 }
 
@@ -237,23 +319,22 @@ pub async fn preview_cleanup(
 ) -> ApiResult<Json<CleanupPreview>> {
     let p = project_for(&state, &principal, &id, ProjectAction::Admin).await?;
     check_policy(&policy)?;
-    let plan = crate::registry::cleanup_plan(&state, p.id, &policy).await?;
-    let mut tags: Vec<CleanupPreviewTag> = plan
-        .remove
-        .into_iter()
-        .flat_map(|r| {
-            r.tags.into_iter().map(move |t| CleanupPreviewTag {
-                repository_id: r.repository_id,
-                repository: r.repository.clone(),
-                name: t.name,
-                updated_at: t.updated_at,
-            })
+    let mut plan = crate::registry::cleanup_plan(&state, p.id, &policy).await?;
+    plan.remove.sort_by_key(|m| std::cmp::Reverse(m.tags.iter().map(|t| t.updated_at).max()));
+    let gone = || plan.remove.iter().chain(&plan.with_them);
+    let tags = gone().flat_map(|m| {
+        m.tags.iter().map(|t| CleanupPreviewTag {
+            repository_id: m.repository_id,
+            repository: m.repository.clone(),
+            name: t.name.clone(),
+            updated_at: t.updated_at,
         })
-        .collect();
-    let removed = tags.len();
-    tags.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
-    tags.truncate(PREVIEWED);
-    Ok(Json(CleanupPreview { removed, tags_count: plan.tags_count, tags }))
+    });
+    Ok(Json(CleanupPreview {
+        removed: gone().map(|m| m.tags.len()).sum(),
+        tags_count: plan.tags_count,
+        tags: tags.take(PREVIEWED).collect(),
+    }))
 }
 
 /// Run the cleanup policy now (it also runs daily): how many tags went.
