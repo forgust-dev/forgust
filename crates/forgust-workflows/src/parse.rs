@@ -2,7 +2,7 @@
 //! wrong types, bad expressions, unknown or circular `needs`. Every error of
 //! the file is collected, each with its line.
 
-use forgust_runner_protocol::job::{HealthCheck, Shell};
+use forgust_runner_protocol::job::{HealthCheck, PullPolicy, Shell};
 use indexmap::IndexMap;
 
 use crate::error::{Error, Errors, Pos};
@@ -497,9 +497,9 @@ impl Reader {
                 self.keys(
                     m,
                     path,
-                    &["name", "entrypoint"],
+                    &["name", "entrypoint", "pull-policy", "platform"],
                     &[("credentials", "private images use the project's registry credentials")],
-                    &[],
+                    &[("pull_policy", "write `pull-policy`"), ("docker", "use `platform:`")],
                 );
                 let Some(name) = get(m, "name") else {
                     self.err(n.pos, path, "add `name:`, the image to use");
@@ -507,7 +507,18 @@ impl Reader {
                 };
                 let name = self.text(name, &join(path, "name"), true)?;
                 let entrypoint = get(m, "entrypoint").and_then(|e| self.command(e, &join(path, "entrypoint")));
-                Some(ImageSpec { name, entrypoint })
+                let pull_policy = get(m, "pull-policy").and_then(|v| {
+                    let at = join(path, "pull-policy");
+                    let s = self.string(v, &at)?;
+                    let known = [PullPolicy::Always, PullPolicy::IfNotPresent, PullPolicy::Never];
+                    let found = known.into_iter().find(|p| p.name() == s);
+                    if found.is_none() {
+                        self.err(v.pos, &at, format!("`{s}` is not a pull policy: `always`, `if-not-present` or `never`"));
+                    }
+                    found
+                });
+                let platform = get(m, "platform").and_then(|v| self.text(v, &join(path, "platform"), true));
+                Some(ImageSpec { name, entrypoint, pull_policy, platform })
             }
             _ => {
                 let name = self.text(n, path, true)?;
@@ -515,7 +526,7 @@ impl Reader {
                     self.err(n.pos, path, "the image name is empty");
                     return None;
                 }
-                Some(ImageSpec { name, entrypoint: None })
+                Some(ImageSpec { name, entrypoint: None, pull_policy: None, platform: None })
             }
         }
     }

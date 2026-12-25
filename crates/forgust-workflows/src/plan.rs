@@ -499,7 +499,18 @@ impl Planner<'_> {
             self.errs.push(Error::invalid(spec.name.pos, &spec.name.path, "the image name is empty"));
             return None;
         }
-        Some(proto::Image { name, entrypoint: spec.entrypoint.clone(), credentials: None })
+        let platform = match &spec.platform {
+            None => None,
+            Some(t) => {
+                let p = self.render(t, matrix)?;
+                if !PLATFORMS.contains(&p.as_str()) {
+                    self.errs.push(Error::invalid(t.pos, &t.path, format!("`{p}` is not a platform: {}", PLATFORMS.join(", "))));
+                    return None;
+                }
+                Some(p)
+            }
+        };
+        Some(proto::Image { name, entrypoint: spec.entrypoint.clone(), credentials: None, pull_policy: spec.pull_policy, platform })
     }
 
     fn job(&mut self, job: &Job, combo: Option<&[(String, String)]>) -> Option<(PlannedJob, Option<When>, Shimmed)> {
@@ -552,9 +563,7 @@ impl Planner<'_> {
         // executor, which has no services
         let image = match (spec, alias) {
             (Some(s), _) => self.image(s, combo).map(Some),
-            (None, Some(alias)) => {
-                Some(Some(proto::Image { name: self.ctx.runs_on_images[&alias].clone(), entrypoint: None, credentials: None }))
-            }
+            (None, Some(alias)) => Some(Some(proto::Image::new(self.ctx.runs_on_images[&alias].clone()))),
             (None, None) if !job.services.is_empty() => {
                 let known: Vec<&str> = self.ctx.runs_on_images.keys().map(String::as_str).collect();
                 let label = match known.is_empty() {

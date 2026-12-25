@@ -1250,6 +1250,37 @@ jobs:
 }
 
 #[test]
+fn an_image_s_pull_policy_and_platform() {
+    use forgust_runner_protocol::job::PullPolicy;
+    let wf = ok(r#"
+on: push
+defaults: { image: { name: alpine, pull-policy: always } }
+jobs:
+  a: { steps: [{ run: x }] }
+  b:
+    matrix: { arch: [amd64, arm/v7] }
+    image: { name: rust, platform: "linux/${{ matrix.arch }}" }
+    services:
+      db: { image: { name: postgres, platform: linux/arm64, pull-policy: never } }
+      plain: valkey
+    steps: [{ run: x }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let options = |i: &forgust_runner_protocol::job::Image| (i.pull_policy, i.platform.clone());
+    let image = |n: usize| options(jobs[n].image.as_ref().unwrap());
+    assert_eq!(image(0), (Some(PullPolicy::Always), None));
+    assert_eq!((image(1), image(2)), ((None, Some("linux/amd64".into())), (None, Some("linux/arm/v7".into()))));
+    assert_eq!(options(&jobs[1].services[0].image), (Some(PullPolicy::Never), Some("linux/arm64".into())));
+    assert!(!jobs[1].services[1].image.has_options());
+
+    let src = |image: &str| format!("on: push\njobs:\n  a:\n    image: {{ name: x, {image} }}\n    steps: [{{ run: x }}]\n");
+    assert!(errs(&src("pull-policy: sometimes")).to_string().contains("`sometimes` is not a pull policy: `always`"));
+    assert!(errs(&src("pull_policy: always")).to_string().contains("write `pull-policy`"));
+    let e = plan(&ok(&src("platform: arm64")), &push("main")).unwrap_err().to_string();
+    assert!(e.contains(":4:") && e.contains("`arm64` is not a platform: linux/amd64, linux/arm64"), "{e}");
+}
+
+#[test]
 fn matrix_nodes_count_the_planned_jobs() {
     let wf = ok(
         "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    matrix: { shard: [1, 2, 3] }\n    if: ${{ matrix.shard != 2 }}\n    steps: [{ run: x }]\n",

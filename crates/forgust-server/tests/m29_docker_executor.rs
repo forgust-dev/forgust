@@ -1499,6 +1499,55 @@ async fn checkouts_come_from_the_runners_mirror(pool: sqlx::PgPool) {
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }
 
+/// `platform:` runs another build of the image (32-bit x86, which an amd64
+/// machine runs itself), and the tag's own build is still the next job's.
+/// `pull-policy: never` fails without the image.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_image_s_platform_and_pull_policy(pool: sqlx::PgPool) {
+    if !enabled() || std::env::consts::ARCH != "x86_64" {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, false).await;
+
+    let image = env("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
+    let job = |name: &str, needs: &str, image: &str| {
+        format!(
+            "  {name}:\n    checkout: false\n    needs: [{needs}]\n    image: {image}\n    steps: [{{ run: echo \"arch=$(apk --print-arch)\" }}]\n"
+        )
+    };
+    let x86 = format!("{{ name: \"{image}\", platform: linux/386 }}");
+    let workflow = format!(
+        "on: push\njobs:\n{}{}{}{}",
+        job("a-x86", "", &x86),
+        job("b-own", "a-x86", &format!("\"{image}\"")),
+        job("c-x86", "b-own", &format!("{{ name: \"{image}\", platform: linux/386, pull-policy: always }}")),
+        job("d-never", "", "{ name: forgust.invalid/none, pull-policy: never }"),
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let mut builds = pipeline_ended(&srv, project, 1, 4).await;
+    builds.sort_by(|a, b| a.name.cmp(&b.name));
+    for (b, (status, says)) in builds.iter().zip([
+        ("success", "arch=x86\n"),
+        ("success", "arch=x86_64\n"),
+        ("success", "arch=x86\n"),
+        ("failed", "forgust.invalid/none:latest isn't on this runner, and its pull policy is `never`"),
+    ]) {
+        let log = job_log(&owner, project, b.id).await.replace('\r', "");
+        assert!(b.status == status && log.contains(says), "{}: {}\n{log}", b.name, b.status);
+    }
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+    let _ = engine(&["network", "rm", &format!("forgust-runner-{runner_id}-jobs")]).await;
+}
+
 /// Jobs start in a container made ahead for their image, with services too:
 /// the first job of an image starts as before, the next in a warm one,
 /// which goes with it (its volumes too) and is made again; the runner's

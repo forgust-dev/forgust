@@ -165,17 +165,7 @@ impl Default for Docker {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PullPolicy {
-    /// Pull before every job: tags that move are always current.
-    Always,
-    /// Pull only images the engine doesn't have.
-    #[default]
-    IfNotPresent,
-    /// Never pull: images must be there already.
-    Never,
-}
+pub use forgust_runner_protocol::job::PullPolicy;
 
 /// The shell executor: jobs without an image run on this host, as `user`,
 /// each in a directory of its own under `dir`, removed after. No

@@ -718,7 +718,7 @@ fn hello(cfg: &Config, jobs: &Jobs) -> Hello {
         platform: Platform::current(),
         executors,
         host: jobs.host_usage(),
-        features: vec![],
+        features: vec![forgust_runner_protocol::message::FEATURE_IMAGE_OPTIONS.to_owned()],
     }
 }
 

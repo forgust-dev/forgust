@@ -132,8 +132,8 @@ checked, then refused: it comes in a later version.
 | `retry` | A number up to 2, or `{ max, when, exit-codes }` with `when` from `always`, `script_failure`, `runner_system_failure`, `job_execution_timeout`, `image_pull_failure`, `service_unhealthy`, `runner_interrupted`, `unknown_failure`, and `exit-codes: [137]`: the exit codes of a failed script that are retried. |
 | `matrix` | Axes of values; one job per combination, with `include` and `exclude`. Each gets `CI_NODE_INDEX` (from 1) and `CI_NODE_TOTAL`, as GitLab's `parallel:` jobs do. With `fail-fast: true` beside the axes, a job of the matrix that fails (its retries used up, and the failure not allowed by `allow-failure`) cancels the others that have not ended, but manual ones nobody started. Off by default, unlike GitHub. |
 | `runs-on` | Runner tags: the job goes to a runner that has them all. A label the instance maps to an image (`ci.runs_on_images`, e.g. `ubuntu-latest`) is no tag: it gives the image of a job that sets none. |
-| `image` | `rust:1.92`, or `{ name, entrypoint }`. Here or in `defaults`, unless a `runs-on` label stands for one. Without one, a job with `runs-on:` tags runs on a host runner's shell ([Runners](#runners)), and can't have `services`; without tags either, it's an error. |
-| `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`. |
+| `image` | `rust:1.92`, or `{ name, entrypoint, pull-policy, platform }` ([Images](#images)). Here or in `defaults`, unless a `runs-on` label stands for one. Without one, a job with `runs-on:` tags runs on a host runner's shell ([Runners](#runners)), and can't have `services`; without tags either, it's an error. |
+| `services` | Containers next to the job, keyed by host name: an image, or `{ image, env, command, entrypoint, ports, health, options }`, whose `image` takes the same fields as a job's. |
 | `env` | The job's variables. |
 | `checkout` | `true` (default), `false`, or `{ depth: N, lfs: true, submodules: true }` (`depth: 0`: the whole history; `lfs`: the Git LFS files too, with git-lfs in the image; `submodules`: `true`, or `recursive` for theirs too; those on this instance with the job's token). |
 | `steps` | What the job runs, in order (at most 256). |
@@ -182,6 +182,27 @@ While it starts, the runner checks it more often than its `interval`
 (100 ms after the first check, then less and less often), so the steps
 start as soon as it's ready; `retries` still counts one failure an
 interval.
+
+#### Images
+
+```yaml
+    image: { name: "alpine:3", platform: linux/arm64, pull-policy: always }
+```
+
+- `pull-policy`: `always` asks the registry before the job, `if-not-present`
+  pulls only an image the runner doesn't have, `never` pulls nothing and fails
+  without it. By default, the runner's own (`[docker] pull_policy`). A job
+  chooses on a runner set to `if-not-present` (the default); one set to
+  `always` or `never` keeps to it, and a job that asks for another fails.
+- `platform`: another build of the image than the runner's own: `linux/amd64`,
+  `linux/arm64`, `linux/386`, `linux/arm/v7`, `linux/arm/v6`, `linux/riscv64`,
+  `linux/ppc64le`, `linux/s390x`, `linux/loong64` or `linux/mips64le`; it takes
+  `${{ matrix.platform }}`. The runner's machine must be able to run it, itself
+  or through QEMU (`binfmt_misc`), which is slower: `runs-on:` tags choose a
+  runner of that architecture instead. JavaScript actions can't run in an
+  image of another architecture than the runner's.
+
+A runner of an earlier release knows neither: a job that uses them fails there and says so.
 
 ### Artifacts and caches
 

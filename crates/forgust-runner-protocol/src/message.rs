@@ -321,6 +321,10 @@ pub struct Hello {
     pub features: Vec<String>,
 }
 
+/// In `Hello::features`: the runner reads an image's `pull_policy` and
+/// `platform`. An older one would run the job without them.
+pub const FEATURE_IMAGE_OPTIONS: &str = "image-options";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Platform {
     /// `linux`, `macos`…

@@ -45,9 +45,9 @@ use bollard::models::{
 };
 use bollard::query_parameters::{
     AttachContainerOptions, CreateContainerOptions, CreateImageOptions, DownloadFromContainerOptions, InspectContainerOptions,
-    KillContainerOptions, ListContainersOptions, ListImagesOptions, ListNetworksOptions, ListVolumesOptions, LogsOptions,
-    RemoveContainerOptions, RemoveImageOptions, RemoveVolumeOptions, StartContainerOptions, StopContainerOptions, UploadToContainerOptions,
-    WaitContainerOptions,
+    InspectImageOptions, KillContainerOptions, ListContainersOptions, ListImagesOptions, ListNetworksOptions, ListVolumesOptions,
+    LogsOptions, RemoveContainerOptions, RemoveImageOptions, RemoveVolumeOptions, StartContainerOptions, StopContainerOptions,
+    UploadToContainerOptions, WaitContainerOptions,
 };
 use forgust_runner_protocol::agent::{self, AgentJob, ContainerImage, ContainerRun, ToAgent};
 use forgust_runner_protocol::job::{HealthCheck, Image, Job, JobId, Service, StepKind};
@@ -102,6 +102,7 @@ enum EngineHost {
 
 struct Inner {
     docker: Docker,
+    images: Arc<Images>,
     host: EngineHost,
     /// The engine can turn off traffic between a network's containers
     /// (Docker; not Podman), so jobs without services can share one.
@@ -243,9 +244,13 @@ impl DockerExecutor {
             Some(n) => info!(version = %n.version, dir = %n.dir.display(), "Node for JavaScript actions"),
             None => warn!("no Node for JavaScript actions (`node_dir`): jobs that use one fail"),
         }
+        // empty when it doesn't tell
+        let arch = version.arch.clone().unwrap_or_default();
+        let images = Arc::new(Images::new(docker.clone(), arch, d.pull_policy));
         let host = engine_host(&docker, d.host.as_deref(), &shared).await;
         let inner = Inner {
             docker,
+            images,
             host,
             isolates: !podman,
             shared_net: Default::default(),
@@ -562,20 +567,20 @@ impl Inner {
         log.phase(Phase::ImagePull);
         // at once: the job waits for the slowest, not for the sum; the
         // mirror's fetch meanwhile
-        let images = std::iter::once(image).chain(job.services.iter().map(|s| &s.image));
-        let pulls = futures::future::try_join_all(images.map(|i| pull(&self.docker, self.cfg.pull_policy, i, log)));
+        let services = futures::future::try_join_all(job.services.iter().map(|s| self.images.pull(&s.image, log)));
+        let pulls = futures::future::try_join(self.images.pull(image, log), services);
         let seeding = self.shared.seed(job, log);
         let (pulled, seed) = tokio::select! {
             r = async { futures::join!(pulls, seeding) } => r,
             () = cancel.cancelled() => return Ok(JobResult::canceled()),
         };
-        pulled?;
+        let (main_image, service_images) = pulled?;
 
         let prefix = format!("forgust-job-{}", job.id);
         let name = format!("{prefix}-main");
         // what Docker actions see in `/github`: only an action step may run one
         let actions = job.steps.iter().any(|s| matches!(s.kind, StepKind::Action(_)));
-        let (warm, network) = futures::join!(self.take_warm(job, image, &name), self.job_network(job, &prefix));
+        let (warm, network) = futures::join!(self.take_warm(job, image, &main_image, &name), self.job_network(job, &prefix));
         let (network, own_network) = network?;
         // the job's container couldn't be made: its services needn't be healthy
         let gave_up = tokio::sync::Notify::new();
@@ -606,7 +611,7 @@ impl Inner {
                     }))
                     .await?;
                     let main =
-                        self.make_main(&name, &image.name, &network, &volume, github.as_deref(), self.labels(job), Some(log)).await?;
+                        self.make_main(&name, &main_image, &network, &volume, github.as_deref(), self.labels(job), Some(log)).await?;
                     (volume, github, main)
                 }
             };
@@ -621,7 +626,11 @@ impl Inner {
         // whether they're healthy, or not waited for: the job was canceled,
         // or has no container
         let services = async {
-            let start = job.services.iter().map(|s| self.start_service(job, s, &prefix, &network, own_network, log));
+            let start = job
+                .services
+                .iter()
+                .zip(&service_images)
+                .map(|(s, image)| self.start_service(job, s, image, &prefix, &network, own_network, log));
             futures::future::join_all(start).await.into_iter().collect::<Result<(), _>>()?;
             for s in &job.services {
                 if let Some(h) = &s.health {
@@ -715,13 +724,13 @@ impl Inner {
     /// A warm container of the job's image (as pulled for it), renamed
     /// `name`, noted as the job's (it goes with the job, however that
     /// ends); the job counts for the image's demand either way. Those made
-    /// of another build of its tag go.
-    async fn take_warm(self: &Arc<Self>, job: &Job, image: &Image, name: &str) -> Option<Warm> {
-        let pool = self.pool.as_ref()?;
+    /// of another build of its tag go. A job that asks for a platform has
+    /// none, nor counts: they are made for the engine's own.
+    async fn take_warm(self: &Arc<Self>, job: &Job, image: &Image, local: &LocalImage, name: &str) -> Option<Warm> {
+        let pool = self.pool.as_ref().filter(|_| local.platform.is_none())?;
         let image = with_tag(&image.name);
-        let id = self.docker.inspect_image(&image, None::<bollard::query_parameters::InspectImageOptions>).await.ok().and_then(|i| i.id);
         let (taken, stale) =
-            pool.lock().unwrap_or_else(|e| e.into_inner()).start(&image, std::time::Instant::now(), |w| id.as_ref() == Some(&w.image_id));
+            pool.lock().unwrap_or_else(|e| e.into_inner()).start(&image, std::time::Instant::now(), |w| w.image_id == local.id);
         let taken_label = taken.as_ref().map(|w| w.label.clone());
         self.warm_jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.id, WarmJob { image: Some(image), label: taken_label });
         if !stale.is_empty() {
@@ -776,13 +785,8 @@ impl Inner {
             Some(mode) => mode.clone(),
             None => self.shared_network().await?.ok_or_else(|| system("no shared network"))?,
         };
-        let image_id = self
-            .docker
-            .inspect_image(image, None::<bollard::query_parameters::InspectImageOptions>)
-            .await
-            .ok()
-            .and_then(|i| i.id)
-            .ok_or_else(|| system(format!("{image} isn't on this runner")))?;
+        let found = self.images.inspect(image, None).await.ok_or_else(|| system(format!("{image} isn't on this runner")))?;
+        let local = self.images.local(image, None, Some(found)).await;
         let n = self.warm_made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = format!("forgust-warm-{}-{n}", self.runner_id);
         let own = format!("{}-{n}", self.runner_id);
@@ -795,11 +799,11 @@ impl Inner {
                 async move { self.docker.create_volume(request).await.map_err(|e| system(format!("creating volume {v}: {e}"))) }
             }))
             .await?;
-            self.make_main(&name, image, &network, &workspace, Some(&github), labels.clone(), None).await
+            self.make_main(&name, &local, &network, &workspace, Some(&github), labels.clone(), None).await
         }
         .await;
         match made {
-            Ok(main) => Ok(Warm { name, label, workspace, github, image_id, main }),
+            Ok(main) => Ok(Warm { name, label, workspace, github, image_id: local.id, main }),
             Err(f) => {
                 self.remove_labelled(&label).await;
                 Err(f)
@@ -865,10 +869,12 @@ impl Inner {
         format!("forgust-runner-{}-jobs", self.runner_id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn start_service(
         &self,
         job: &Job,
         s: &Service,
+        image: &LocalImage,
         prefix: &str,
         network: &str,
         own_network: bool,
@@ -885,7 +891,7 @@ impl Inner {
             )])),
         });
         let body = ContainerCreateBody {
-            image: Some(with_tag(&s.image.name)),
+            image: Some(image.id.clone()),
             env: Some(s.env.iter().map(|e| format!("{}={}", e.name, e.value)).collect()),
             cmd: s.command.clone(),
             entrypoint: s.image.entrypoint.clone(),
@@ -894,7 +900,7 @@ impl Inner {
             networking_config: networking,
             ..Default::default()
         };
-        let options = CreateContainerOptions { name: Some(name.clone()), ..Default::default() };
+        let options = image.container(&name);
         self.docker.create_container(Some(options), body).await.map_err(|e| system(format!("creating service {}: {e}", s.name)))?;
         self.docker
             .start_container(&name, None::<StartContainerOptions>)
@@ -987,7 +993,7 @@ impl Inner {
     async fn make_main(
         &self,
         name: &str,
-        image: &str,
+        image: &LocalImage,
         network: &str,
         workspace: &str,
         github: Option<&str>,
@@ -995,14 +1001,7 @@ impl Inner {
         log: Option<&Log>,
     ) -> Result<Main, Failure> {
         // the image's user runs the steps; the agent starts as root to hand it the workspace
-        let image_user = self
-            .docker
-            .inspect_image(&with_tag(image), None::<bollard::query_parameters::InspectImageOptions>)
-            .await
-            .ok()
-            .and_then(|i| i.config)
-            .and_then(|c| c.user)
-            .filter(|u| !u.is_empty() && !matches!(u.as_str(), "root" | "0" | "0:0" | "root:root"));
+        let image_user = image.user.clone().filter(|u| !u.is_empty() && !matches!(u.as_str(), "root" | "0" | "0:0" | "root:root"));
         let mut mounts = vec![Mount {
             target: Some(agent::WORKSPACE.to_string()),
             source: Some(workspace.to_string()),
@@ -1010,13 +1009,23 @@ impl Inner {
             ..Default::default()
         }];
         mounts.extend(github.map(|g| volume_mount(g, agent::GITHUB_DIR, false)));
-        let node_volume = self.node_volume(image, log).await;
+        // the runner's Node is the engine's architecture's
+        let foreign = image.platform.as_deref().filter(|p| !self.images.arch.is_empty() && platform_parts(p).1 != self.images.arch);
+        let node_volume = match foreign {
+            None => self.node_volume(image, log).await,
+            Some(p) => {
+                if let (Some(log), true, true) = (log, github.is_some(), self.node.is_some()) {
+                    log.line(&format!("\x1b[33;1mJavaScript actions can't run in this job: the runner's Node isn't built for {p}\x1b[0m"));
+                }
+                None
+            }
+        };
         if let Some(node) = &node_volume {
             mounts.push(node_mount(node, true));
         }
         let body = ContainerCreateBody {
             user: image_user.as_ref().map(|_| "0:0".to_string()),
-            image: Some(with_tag(image)),
+            image: Some(image.id.clone()),
             entrypoint: Some(vec![agent::AGENT_PATH.to_string()]),
             cmd: Some(vec![]),
             working_dir: Some(agent::WORKSPACE.to_string()),
@@ -1030,7 +1039,7 @@ impl Inner {
             host_config: Some(self.host(network, mounts)),
             ..Default::default()
         };
-        let options = CreateContainerOptions { name: Some(name.to_owned()), ..Default::default() };
+        let options = image.container(name);
         if let Err(e) = self.docker.create_container(Some(options.clone()), body.clone()).await {
             // the shared network was removed meanwhile (`docker network prune`): made again, once
             if !(network == self.shared_network_name() && e.to_string().contains("not found")) {
@@ -1128,7 +1137,7 @@ impl Inner {
             };
             let credentials = crate::functions::credentials_for(&job.registry_credentials, image);
             let report = at.is_none().then_some(reference);
-            Want::Pull { image: Image { name: at.unwrap_or_else(|| image.to_owned()), entrypoint: None, credentials }, report }
+            Want::Pull { image: Image { credentials, ..Image::new(at.unwrap_or_else(|| image.to_owned())) }, report }
         };
         match image {
             ContainerImage::Pull { image, digest } => {
@@ -1213,7 +1222,7 @@ impl Inner {
             host_config: Some(self.host(&at.network, mounts)),
             ..Default::default()
         };
-        let (docker, policy) = (self.docker.clone(), self.cfg.pull_policy);
+        let (docker, images) = (self.docker.clone(), self.images.clone());
         // what the runner says in the step goes through the agent, which masks it
         let say = Say { to_agent: to_agent.clone(), id };
         let builder = matches!(want, Ok(Want::Build { .. } | Want::BuildLocal { .. })).then(|| Builder {
@@ -1233,15 +1242,14 @@ impl Inner {
             let ran: Result<Option<i32>, Option<String>> = async {
                 let image = match want? {
                     Want::Pull { image, report } => {
-                        unless_stopped(&mut stopped, pull(&docker, policy, &image, &log)).await.ok_or(None)?.map_err(|f| f.message)?;
-                        let name = with_tag(&image.name);
+                        let local = unless_stopped(&mut stopped, images.pull(&image, &log)).await.ok_or(None)?.map_err(|f| f.message)?;
                         if let Some(reference) = report
-                            && let Some(digest) = repo_digest(&docker, &name).await
+                            && let Some(digest) = repo_digest(&docker, &with_tag(&image.name), &local.id).await
                         {
                             lock(&state).pins.insert(reference.clone(), pinned(&image.name, &digest));
                             log.pinned(&reference, &digest);
                         }
-                        name
+                        local.id
                     }
                     Want::Built(tag) => tag,
                     Want::Build { commit, context, dockerfile, tag } => {
@@ -1345,7 +1353,7 @@ impl Inner {
     /// amendment 9): None when the runner has none, or it couldn't be filled
     /// (said in the job's log; tried again ten minutes later): the job then
     /// runs without it, and only a JavaScript action fails.
-    async fn node_volume(&self, image: &str, log: Option<&Log>) -> Option<String> {
+    async fn node_volume(&self, image: &LocalImage, log: Option<&Log>) -> Option<String> {
         let node = self.node.as_ref()?;
         let volume = format!("forgust-node-{}-{}", self.runner_id, &node.digest[..16]);
         let mut state = self.node_state.lock().await;
@@ -1382,7 +1390,7 @@ impl Inner {
     /// container of the job's image (pulled already) that never starts, the
     /// volume mounted without the image's files ([`node_mount`]): only the
     /// runner writes into it.
-    async fn fill_node_volume(&self, node: &NodeRuntime, volume: &str, image: &str) -> Result<(), String> {
+    async fn fill_node_volume(&self, node: &NodeRuntime, volume: &str, image: &LocalImage) -> Result<(), String> {
         if !self.holds_node(volume, node).await {
             // the engine's empty one, or a copy of other files: made again
             let _ = self.docker.remove_volume(volume, None::<RemoveVolumeOptions>).await;
@@ -1398,7 +1406,7 @@ impl Inner {
         let remove = RemoveContainerOptions { force: true, ..Default::default() };
         let _ = self.docker.remove_container(&filler, Some(remove.clone())).await;
         let body = ContainerCreateBody {
-            image: Some(with_tag(image)),
+            image: Some(image.id.clone()),
             // never started: something to name, whatever the image runs
             entrypoint: Some(vec![format!("{}/none", agent::NODE_PATH)]),
             cmd: Some(vec![]),
@@ -1411,7 +1419,7 @@ impl Inner {
             }),
             ..Default::default()
         };
-        let options = CreateContainerOptions { name: Some(filler.clone()), ..Default::default() };
+        let options = image.container(&filler);
         self.docker.create_container(Some(options), body).await.map_err(|e| format!("filling its volume: {e}"))?;
         let filled = async {
             if self.node_marker_in(&filler).await.as_deref() == Some(node.digest.as_str()) {
@@ -1552,39 +1560,168 @@ impl HealthWait {
     }
 }
 
-/// Pull `image` unless the pull policy says it's there already.
-async fn pull(docker: &Docker, policy: PullPolicy, image: &Image, log: &Log) -> Result<(), Failure> {
-    let name = with_tag(&image.name);
-    let present = docker.inspect_image(&name, None::<bollard::query_parameters::InspectImageOptions>).await.is_ok();
-    match policy {
-        PullPolicy::IfNotPresent if present => {
-            log.line(&format!("Using image {name}"));
-            return Ok(());
-        }
-        PullPolicy::Never if present => return Ok(()),
-        PullPolicy::Never => {
-            return Err(fail(
-                FailureReason::ImagePullFailure,
-                format!("image {name} isn't on this runner, and its pull policy is `never`"),
-            ));
-        }
-        _ => {}
+/// An image as the engine has it, pulled for a job. Containers are made of
+/// its id: another job may move its tag (to another platform's build) meanwhile.
+struct LocalImage {
+    id: String,
+    /// Set when the job asked for one.
+    platform: Option<String>,
+    /// Its user, as its config says.
+    user: Option<String>,
+}
+
+impl LocalImage {
+    /// To make the container `name` of it.
+    fn container(&self, name: &str) -> CreateContainerOptions {
+        CreateContainerOptions { name: Some(name.to_owned()), platform: self.platform.clone().unwrap_or_default() }
     }
-    log.line(&format!("Pulling image {name}"));
-    let credentials = image.credentials.as_ref().map(|c| DockerCredentials {
-        username: Some(c.username.clone()),
-        password: Some(c.password.clone()),
-        serveraddress: Some(c.registry.clone()),
-        ..Default::default()
+}
+
+/// `linux/arm/v7`: its os, architecture and variant.
+fn platform_parts(platform: &str) -> (&str, &str, Option<&str>) {
+    let mut parts = platform.splitn(3, '/');
+    (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next())
+}
+
+/// To inspect the build of an image for `platform`, on engines that hold several under a tag.
+fn inspect_options(platform: Option<&str>) -> InspectImageOptions {
+    let platform = platform.map(|p| {
+        let (os, architecture, variant) = platform_parts(p);
+        let mut p = serde_json::json!({ "os": os, "architecture": architecture });
+        if let Some(v) = variant {
+            p["variant"] = v.into();
+        }
+        p.to_string()
     });
-    let options = CreateImageOptions { from_image: Some(name.clone()), ..Default::default() };
-    let mut stream = docker.create_image(Some(options), None, credentials);
-    while let Some(item) = stream.next().await {
-        if let Err(e) = item {
-            return Err(fail(FailureReason::ImagePullFailure, format!("pulling {name}: {e}")));
+    InspectImageOptions { platform, ..Default::default() }
+}
+
+/// Whether an image is a build for `arch` (and `variant`), as far as it says.
+fn built_for(image: &bollard::models::ImageInspect, arch: &str, variant: Option<&str>) -> bool {
+    let says = |s: &Option<String>, want: &str| s.as_deref().is_none_or(|s| s.is_empty() || want.is_empty() || s == want);
+    says(&image.architecture, arch) && says(&image.variant, variant.unwrap_or_default())
+}
+
+/// The policy a job's image is pulled by: the job's own when this runner's
+/// (`pull_policy`) leaves the choice. `always` checks a private image's
+/// credentials each time, and `never` keeps a runner off the registries:
+/// neither is a job's to change.
+fn policy_of(runner: PullPolicy, job: Option<PullPolicy>) -> Result<PullPolicy, String> {
+    match job {
+        Some(p) if p != runner && runner != PullPolicy::IfNotPresent => {
+            Err(format!("the job's pull policy `{}` isn't allowed on this runner, whose own is `{}`", p.name(), runner.name()))
         }
+        p => Ok(p.unwrap_or(runner)),
     }
-    Ok(())
+}
+
+/// The engine's images, as jobs ask for them.
+struct Images {
+    docker: Docker,
+    /// The engine's, as images say theirs.
+    arch: String,
+    policy: PullPolicy,
+    /// By name: held from its check to its id read, as a pull for another
+    /// platform moves the tag.
+    names: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Settled>>>>,
+}
+
+/// The image under a name that isn't of the engine's architecture though it
+/// was pulled for it (its registry has no other, or none has it), and since
+/// when: not asked for again before [`SETTLED_FOR`].
+type Settled = Option<(String, std::time::Instant)>;
+
+const SETTLED_FOR: Duration = Duration::from_secs(600);
+
+impl Images {
+    fn new(docker: Docker, arch: String, policy: PullPolicy) -> Self {
+        Self { docker, arch, policy, names: Default::default() }
+    }
+
+    fn name(&self, name: &str) -> Arc<tokio::sync::Mutex<Settled>> {
+        let mut names = self.names.lock().unwrap_or_else(|e| e.into_inner());
+        // those nobody uses, with nothing to remember
+        names.retain(|_, n| Arc::strong_count(n) > 1 || n.try_lock().is_ok_and(|s| s.is_some()));
+        names.entry(name.to_owned()).or_default().clone()
+    }
+
+    async fn inspect(&self, name: &str, platform: Option<&str>) -> Option<bollard::models::ImageInspect> {
+        self.docker.inspect_image(name, Some(inspect_options(platform))).await.ok()
+    }
+
+    /// The image `name` that `found` describes.
+    async fn local(&self, name: &str, platform: Option<&str>, found: Option<bollard::models::ImageInspect>) -> LocalImage {
+        let (mut id, user) = found.map_or((None, None), |i| (i.id, i.config.and_then(|c| c.user)));
+        // by its tag's id, whatever the platform: an engine that holds several
+        // builds under a tag makes no container of one build's own id
+        if platform.is_some() {
+            id = self.inspect(name, None).await.and_then(|i| i.id);
+        }
+        LocalImage { id: id.unwrap_or_else(|| name.to_owned()), platform: platform.map(str::to_owned), user }
+    }
+
+    /// Pull `image` unless the pull policy says it's there already.
+    async fn pull(&self, image: &Image, log: &Log) -> Result<LocalImage, Failure> {
+        let name = with_tag(&image.name);
+        let policy =
+            policy_of(self.policy, image.pull_policy).map_err(|e| fail(FailureReason::ImagePullFailure, format!("image {name}: {e}")))?;
+        let platform = image.platform.as_deref();
+        let shown = platform.map_or_else(|| name.clone(), |p| format!("{name} ({p})"));
+        let (_, arch, variant) = platform.map_or(("linux", self.arch.as_str(), None), platform_parts);
+        let lock = self.name(&name);
+        let mut settled = lock.lock().await;
+        let found = self.inspect(&name, platform).await;
+        let settled_on = |i: &bollard::models::ImageInspect| {
+            platform.is_none() && settled.as_ref().is_some_and(|(id, at)| i.id.as_ref() == Some(id) && at.elapsed() < SETTLED_FOR)
+        };
+        // a tag may hold the build another job asked for
+        let right = found.as_ref().is_some_and(|i| built_for(i, arch, variant) || settled_on(i));
+        match policy {
+            PullPolicy::IfNotPresent if right => {
+                log.line(&format!("Using image {shown}"));
+                return Ok(self.local(&name, platform, found).await);
+            }
+            PullPolicy::Never if right || (platform.is_none() && found.is_some()) => return Ok(self.local(&name, platform, found).await),
+            PullPolicy::Never => {
+                return Err(fail(
+                    FailureReason::ImagePullFailure,
+                    format!("image {shown} isn't on this runner, and its pull policy is `never`"),
+                ));
+            }
+            _ => {}
+        }
+        log.line(&format!("Pulling image {shown}"));
+        let credentials = image.credentials.as_ref().map(|c| DockerCredentials {
+            username: Some(c.username.clone()),
+            password: Some(c.password.clone()),
+            serveraddress: Some(c.registry.clone()),
+            ..Default::default()
+        });
+        let options =
+            CreateImageOptions { from_image: Some(name.clone()), platform: platform.unwrap_or_default().to_owned(), ..Default::default() };
+        let mut stream = self.docker.create_image(Some(options), None, credentials);
+        let mut failed = None;
+        while let Some(item) = stream.next().await {
+            if let Err(e) = item {
+                failed = Some(e);
+                break;
+            }
+        }
+        let now = match failed {
+            None => self.inspect(&name, platform).await,
+            // built here for another platform, on no registry: as good as before
+            Some(_) if policy == PullPolicy::IfNotPresent && platform.is_none() && found.is_some() => {
+                log.line(&format!("Using image {shown}, built for another platform than this runner's"));
+                found
+            }
+            Some(e) => return Err(fail(FailureReason::ImagePullFailure, format!("pulling {shown}: {e}"))),
+        };
+        if platform.is_none() {
+            let other = now.as_ref().filter(|i| !built_for(i, arch, variant)).and_then(|i| i.id.clone());
+            *settled = other.map(|id| (id, std::time::Instant::now()));
+        }
+        Ok(self.local(&name, platform, now).await)
+    }
 }
 
 /// What the runner says in a Docker action's step: through the agent, which
@@ -1637,7 +1774,7 @@ impl Builder {
         stopped: &mut tokio::sync::watch::Receiver<bool>,
     ) -> Result<(), Option<String>> {
         let _building = unless_stopped(stopped, self.functions.pulling(&format!("build:{tag}"))).await.ok_or(None)?;
-        let image = self.docker.inspect_image(tag, None::<bollard::query_parameters::InspectImageOptions>).await.ok();
+        let image = self.docker.inspect_image(tag, None::<InspectImageOptions>).await.ok();
         let labels = image.and_then(|i| i.config).and_then(|c| c.labels).unwrap_or_default();
         if labels.get(LABEL_ACTION_RUNNER) == Some(&self.runner_id.to_string()) {
             self.say.line(&format!("Using the action's image {tag}")).await;
@@ -1753,7 +1890,7 @@ impl Builder {
     /// Remove image `id` and its parents, if no tag names it (a layer of a
     /// build, not the image it started `FROM`).
     async fn remove_dangling(&self, id: &str) {
-        let Ok(i) = self.docker.inspect_image(id, None::<bollard::query_parameters::InspectImageOptions>).await else { return };
+        let Ok(i) = self.docker.inspect_image(id, None::<InspectImageOptions>).await else { return };
         if i.repo_tags.is_none_or(|t| t.is_empty())
             && let Err(e) = self.docker.remove_image(id, None::<RemoveImageOptions>, None).await
         {
@@ -1804,11 +1941,11 @@ fn pinned(image: &str, digest: &str) -> String {
     }
 }
 
-/// The digest `name` was pulled at, from the engine: its repository's,
-/// None for an image no registry gave.
-async fn repo_digest(docker: &Docker, name: &str) -> Option<String> {
+/// The digest the image `id` was pulled at as `name`, from the engine: its
+/// repository's, None for an image no registry gave.
+async fn repo_digest(docker: &Docker, name: &str, id: &str) -> Option<String> {
     let repo = forgust_oci::ImageRef::parse(name).ok()?.name();
-    let digests = docker.inspect_image(name, None::<bollard::query_parameters::InspectImageOptions>).await.ok()?.repo_digests?;
+    let digests = docker.inspect_image(id, None::<InspectImageOptions>).await.ok()?.repo_digests?;
     digests.iter().filter_map(|d| forgust_oci::ImageRef::parse(d).ok()).find(|d| d.name() == repo).and_then(|d| d.digest)
 }
 
@@ -1834,6 +1971,35 @@ mod tests {
         assert_eq!(layer_of(" ---> Running in 1a2b3c4d5e6f\n"), None);
         assert!(in_folder("../Dockerfile").is_err() && in_folder("/Dockerfile").is_err());
         assert_eq!(in_folder("docker/Dockerfile").unwrap(), ("docker".into(), "Dockerfile".into()));
+    }
+
+    #[test]
+    fn a_job_may_choose_its_pull_policy_where_the_runner_leaves_it() {
+        use PullPolicy::*;
+        for p in [Always, IfNotPresent, Never] {
+            assert_eq!(policy_of(IfNotPresent, Some(p)), Ok(p));
+            assert_eq!(policy_of(p, None), Ok(p));
+            assert_eq!(policy_of(p, Some(p)), Ok(p));
+        }
+        assert!(policy_of(Never, Some(Always)).unwrap_err().contains("`always` isn't allowed on this runner, whose own is `never`"));
+        assert!(policy_of(Always, Some(IfNotPresent)).is_err() && policy_of(Always, Some(Never)).is_err());
+    }
+
+    #[test]
+    fn an_image_is_known_by_its_platform() {
+        let image = |arch: &str, variant: &str| bollard::models::ImageInspect {
+            architecture: Some(arch.into()),
+            variant: Some(variant.into()),
+            ..Default::default()
+        };
+        assert!(built_for(&image("amd64", ""), "amd64", None));
+        assert!(!built_for(&image("arm64", "v8"), "amd64", None));
+        assert!(built_for(&image("arm64", "v8"), "arm64", None));
+        assert!(!built_for(&image("arm", "v6"), "arm", Some("v7")));
+        assert!(built_for(&Default::default(), "amd64", None), "it doesn't say");
+        let v7 = inspect_options(Some("linux/arm/v7")).platform.unwrap();
+        assert_eq!(v7, r#"{"architecture":"arm","os":"linux","variant":"v7"}"#);
+        assert_eq!(inspect_options(None).platform, None);
     }
 
     #[test]
