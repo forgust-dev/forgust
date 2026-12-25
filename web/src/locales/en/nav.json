@@ -22,7 +22,9 @@
     "schedules": "Schedules",
     "deploy": "Deploy",
     "releases": "Releases",
-    "container_registry": "Container registry",
+    "registries": "Registries",
+    "containers": "Containers",
+    "helm": "Helm",
     "environments": "Environments",
     "security": "Security",
     "findings": "Findings",
@@ -30,6 +32,11 @@
     "analytics": "Analytics",
     "members": "Members",
     "settings": "Settings"
+  },
+  "push": {
+    "title": "Push to a registry",
+    "files": "Generic files",
+    "soon": "Soon"
   },
   "settings": {
     "general": "General",

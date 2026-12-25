@@ -592,6 +592,12 @@
     "artifacts_one": "{{count}} artifact",
     "artifacts_many": "{{count}} artifacts",
     "artifacts_other": "{{count}} artifacts",
+    "images_one": "{{count}} image",
+    "images_many": "{{count}} images",
+    "images_other": "{{count}} images",
+    "charts_one": "{{count}} chart",
+    "charts_many": "{{count}} charts",
+    "charts_other": "{{count}} charts",
     "kept_until": "kept until {{date}}"
   },
   "log": {

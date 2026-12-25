@@ -1032,7 +1032,11 @@ pub struct JobDetail {
     /// Attempts of this job, newest first (ids).
     pub attempts: Vec<i64>,
     pub can_run: bool,
+    /// The one it runs in.
     pub image: Option<String>,
+    /// What it pushed to the project's registry and still leads somewhere: a tag pushed again since is
+    /// the other job's.
+    pub pushed_images: Vec<PushedImage>,
     /// What its coverage report held, once read.
     pub coverage_report: Option<cidb::CoverageReportInfo>,
     /// The `.forgust/workflows` file the job comes from (empty for Forgust's
@@ -1049,6 +1053,15 @@ pub struct JobDetail {
     /// with its tags, none of its kind, none online); null when it waits
     /// for a free slot, or isn't pending.
     pub pending_reason: Option<crate::ci::waiting::PendingReason>,
+}
+
+/// An image, or a chart, a job pushed.
+#[derive(Serialize, ToSchema)]
+pub struct PushedImage {
+    #[serde(flatten)]
+    pub image: forgust_db::registry::BuiltImage,
+    /// What to pull, but for its tag: `host/group/project[/name]`.
+    pub location: String,
 }
 
 /// A function from a registry, an action from a git repository, or a Docker
@@ -1175,6 +1188,13 @@ pub async fn show_job(
     enrich(&state, &mut job, proj.id).await?;
     let [job] = job;
     let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
+    let pushed_images = match state.cfg.registry.enabled {
+        true => forgust_db::registry::images_of_build(&state.db, proj.id, b.id).await?,
+        false => vec![],
+    }
+    .into_iter()
+    .map(|image| PushedImage { location: crate::registry::location(&state, &proj.full_path, &image.repository), image })
+    .collect();
     let phases = phases(cidb::build_phases(&state.db, b.id).await?, b.finished_at);
     let actions = action_pins(&state, &b, planned.as_ref()).await?;
     let pending_reason = match (b.status.as_str(), &planned) {
@@ -1191,6 +1211,7 @@ pub async fn show_job(
         attempts,
         can_run,
         image,
+        pushed_images,
         coverage_report,
         builtin: crate::ci::pipeline::is_system(&pipeline.source),
         workflow_file: pipeline.workflow_file,

@@ -5,7 +5,7 @@ import { keepPreviousData, queryOptions, useAhead, useQueries, useQuery, useQuer
 import { api, ApiError, qs, refLink, type S } from "../../api/client";
 import { ago, moment } from "../../words";
 import { useSession } from "../../session";
-import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed, useSend, useWaiting, Tabs, useListed } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useNamed, useSend, useWaiting, Tabs, useListed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker, templatesOf } from "../../components/templates";
 import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
@@ -41,6 +41,7 @@ import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
 import { SmartLine, StillRead } from "./MrSmartLine";
 import { offered, stillRead } from "./mrSmart";
 import { useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrLines, useMrSmart } from "./mrQueries";
+import { useListAddress } from "../../components/listAddress";
 import { usePageTitle } from "../../shell/title";
 import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
 
@@ -48,20 +49,11 @@ type Listed = "opened" | "merged" | "closed" | "all";
 
 export function MergeRequestList({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation("mergeRequests");
-  const [search, setSearch] = useState("");
-  // a request once typing pauses, not per key
-  const term = useDebounced(search, 250);
-  // the state, the label and the milestone are in the address, as the issues'
-  const [params, setParams] = useSearchParams();
+  // the state, the label, the milestone and the search are in the address, as the issues'
+  const { params, set, search: term, typed, setTyped } = useListAddress();
   const state = (params.get("state") as Listed) || "opened";
   const label = params.get("label") ?? "";
   const milestone = params.get("milestone") ?? "";
-  const set = (k: string, v: string) => {
-    const next = new URLSearchParams(params);
-    if (v) next.set(k, v);
-    else next.delete(k);
-    setParams(next, { replace: true });
-  };
   const labels = useLabels(ctx.p.id);
   const milestones = useMilestones(ctx.p.id, "all");
   const q = useQuery({
@@ -123,7 +115,7 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
               style={{ width: 170 }}
             />
           )}
-          <SearchField value={search} onChange={setSearch} placeholder={t("filter.search")} />
+          <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
           {named && newMr}
         </div>
       </div>

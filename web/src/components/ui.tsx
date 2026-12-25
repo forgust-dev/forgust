@@ -10,7 +10,7 @@ import { usePageTitle } from "../shell/title";
 import { useAvatarVersions } from "../prefetch";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { SPINNER_DELAY } from "../shell/arrive";
+import { SPINNER_DELAY, unlessLeft } from "../shell/arrive";
 import { useGoing } from "../shell/heading";
 import { useNav } from "../shell/nav";
 
@@ -503,6 +503,17 @@ export function Commands({ text }: { text: string }) {
   );
 }
 
+/** Copies a command from a row, for what the row is about (`of`): its tip is the command itself. */
+export function CopyCommand({ text, of }: { text: string; of: string }) {
+  const { t } = useTranslation();
+  const [copied, copy] = useCopy();
+  return (
+    <button type="button" className="btn small" title={text} aria-label={t("copy.command", { name: of })} onClick={() => copy(text)}>
+      <CopyLabel copied={copied} />
+    </button>
+  );
+}
+
 /** "Copy", or for a moment a green check and "Copied" (a red cross and "Failed" when the browser
  *  refused), in one cell: the button keeps its width, nothing beside it moves, and one fades into
  *  the other (`.copy-swap`, as `CopyIcon`). */
@@ -932,9 +943,11 @@ export function InternalToggle({ checked, onChange, grow }: { checked: boolean; 
 /**
  * Newer and Older under a list that comes page by page (`q` asks for `page`); nothing while it fits on
  * one page (`count` items on this page of `perPage`). The page read stays until the next one is here
- * (`keepPreviousData`), its buttons waiting; it then starts at its top.
+ * (`keepPreviousData`), its buttons waiting; it then starts at its top. One that turns out empty (its
+ * last row deleted, a full page that was the last) gives way to the last that had rows, else the first.
+ * `count` is undefined until the page is known.
  */
-export function Pager({ q, page, count, perPage, onPage, labels }: { q: { isPlaceholderData: boolean }; page: number; count: number; perPage: number; onPage: (p: number) => void; labels?: [string, string] }) {
+export function Pager({ q, page, count, perPage, onPage, labels }: { q: { isPlaceholderData: boolean }; page: number; count: number | undefined; perPage: number; onPage: (p: number) => void; labels?: [string, string] }) {
   const { t } = useTranslation();
   const shown = useListed(q, page);
   const read = useRef(shown);
@@ -942,7 +955,15 @@ export function Pager({ q, page, count, perPage, onPage, labels }: { q: { isPlac
     if (read.current !== shown) window.scrollTo(0, 0);
     read.current = shown;
   }, [shown]);
-  if (shown === 1 && count < perPage) return null;
+  const had = useRef(1);
+  const rows = q.isPlaceholderData ? undefined : count;
+  useEffect(() => {
+    if (rows) had.current = page;
+    if (rows === 0 && page > 1) return unlessLeft(() => onPage(Math.min(had.current, page - 1)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, page]);
+  const full = (count ?? 0) >= perPage;
+  if (shown === 1 && !full) return null;
   const waits = shown !== page;
   return (
     <div className="pager">
@@ -950,7 +971,7 @@ export function Pager({ q, page, count, perPage, onPage, labels }: { q: { isPlac
         {labels?.[0] ?? t("pager.previous")}
       </button>
       <span className="faint small">{t("pager.page", { page: shown })}</span>
-      <button className="btn" disabled={waits || count < perPage} onClick={() => onPage(page + 1)}>
+      <button className="btn" disabled={waits || !full} onClick={() => onPage(page + 1)}>
         {labels?.[1] ?? t("pager.next")}
       </button>
     </div>

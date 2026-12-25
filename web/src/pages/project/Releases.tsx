@@ -88,7 +88,7 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
     </div>
   );
   const iconBtn = single ? "icon-btn bordered" : "icon-btn";
-  const actions = ctx.p.can_push && (
+  const actions = r.can_change && (
     <div className="row" style={{ gap: 4 }}>
       <Link className={iconBtn} to={`${page}/edit`} title={t("releases.edit")} aria-label={t("releases.edit_named", { name: r.name })}>
         <Pencil size={15} />
@@ -138,8 +138,8 @@ function ReleaseCard({ ctx, r, single }: { ctx: Ctx; r: S["ReleaseDto"]; single?
             </>
           }
           title={r.name}
-          edit={ctx.p.can_push && { label: t("releases.edit_named", { name: r.name }), title: t("releases.edit"), to: `${page}/edit` }}
-          remove={ctx.p.can_push && { label: t("releases.delete_named", { name: r.name }), title: t("releases.delete"), onClick: remove }}
+          edit={r.can_change && { label: t("releases.edit_named", { name: r.name }), title: t("releases.edit"), to: `${page}/edit` }}
+          remove={r.can_change && { label: t("releases.delete_named", { name: r.name }), title: t("releases.delete"), onClick: remove }}
         />
         <article className="card release" aria-label={t("releases.named", { name: r.name })}>
           {body}
@@ -415,7 +415,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
                 autoFocus
                 value={tag}
                 onChange={setTag}
-                items={known.filter((x) => !x.release && x.name.toLowerCase().includes(named.toLowerCase()))}
+                items={known.filter((x) => !x.release && x.can_release && x.name.toLowerCase().includes(named.toLowerCase()))}
                 itemValue={(x) => x.name}
                 render={(x) => x.name}
                 placeholder="v1.0.0"

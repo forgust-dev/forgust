@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { test, expect, apiCall, isMobile, P } from "./fixtures";
+import { name, push, pushTo } from "./image";
 
 // The translated pages, in the test language (src/pseudo.ts): its words are all in accents, so
 // what shows in plain letters is not in the catalogs. A page goes here once it is translated,
@@ -7,8 +9,8 @@ import { test, expect, apiCall, isMobile, P } from "./fixtures";
 // Code, a log and what people wrote in Markdown are not read. `npm run words` reads the code for
 // the same thing.
 
-/** Plain words that are right: names, each language in its own (the test's is its code), and what `Intl` writes (it has no test language). */
-const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|en-XA|[AP]M)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
+/** Plain words that are right: names, each language in its own (the test's is its code), what an image runs on, and what `Intl` writes (it has no test language). */
+const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|en-XA|[AP]M)\b/g, /\b(amd64|arm64)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
 
 /** The strings the API answered with, longest first: names, titles, what the server says. A state
  *  or a kind among them is a word the page has to say in its own language. */
@@ -216,9 +218,9 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
   }
 });
 
-/** What a machine reads, shown as it is: addresses, paths, scopes, events, variables, keys, commits, and
- *  what the other specs leave behind (`e2e-…`). */
-const TYPED = [/\b[0-9a-f]{8}\b/g, /\be2e-[\w./-]+/g, /SHA256:\S+|sha256=HMAC\(.*?\)|ssh-ed25519 \S+|\bwhsec_/g, /\^\(.*/g, /\S*[a-z0-9][_/@=.:\\|]+[a-z0-9]\S*/gi, /\$\w+/g, /-----[A-Z ]+-----/g, /@\w+\S*/g];
+/** What a machine reads, shown as it is: a command (the tip of the button that copies it), addresses, paths,
+ *  scopes, events, variables, keys, commits, and what the other specs leave behind (`e2e-…`). */
+const TYPED = [/^(docker pull|helm install) .+/g, /\b[0-9a-f]{8}\b/g, /\be2e-[\w./-]+/g, /SHA256:\S+|sha256=HMAC\(.*?\)|ssh-ed25519 \S+|\bwhsec_/g, /\^\(.*/g, /\S*[a-z0-9][_/@=.:\\|]+[a-z0-9]\S*/gi, /\$\w+/g, /-----[A-Z ]+-----/g, /@\w+\S*/g];
 /** Said the same in every language: products, the examples of a form, an event's name. */
 const NAMES = /\b(UTC|SSH|X-Forgust-Signature|docker|linux|login|Claude Code|GitLab|Git|Vim|Web IDE|Playwright|SHA|HMAC|HH|MM|Acme|Marketplace|you|AAAA)\b/g;
 
@@ -276,6 +278,19 @@ for (const [what, under, paths, forms] of PAGES)
     await reads(page, paths.map((x) => under + x), forms);
   });
 
+test("every event of the audit log is a whole sentence, even with none of its details", async ({ page }) => {
+  test.skip(isMobile(page), "the sentences are the same on a phone");
+  const { event } = JSON.parse(readFileSync(new URL("../src/locales/en/audit.json", import.meta.url), "utf8"));
+  const actions = [...new Set(Object.keys(event).map((k) => k.replace(/_(one|many|other)$/, "")))];
+  const of = { details: {}, created_at: ago(1), principal_kind: "user", principal_name: "root", target_type: "project", target_id: 1, target_name: name };
+  await page.route("**/api/v1/admin/audit", (r) => r.fulfill({ json: actions.map((action, i) => ({ id: i + 1, action, ...of })) }));
+  await page.goto("/admin/audit");
+  const rows = page.locator("main .list > .item");
+  await expect(rows).toHaveCount(actions.length);
+  // a value the sentence is not given shows by its name: "{{tag}}"
+  expect((await rows.allTextContents()).filter((x) => x.includes("{{"))).toEqual([]);
+});
+
 test("a job, a commit and Ctrl+K say nothing outside the catalogs", async ({ page }) => {
   const call = await apiCall(page);
   const { id } = await call("get", `/projects/${encodeURIComponent(P.slice(1))}`);
@@ -289,6 +304,19 @@ test("a job, a commit and Ctrl+K say nothing outside the catalogs", async ({ pag
   await page.keyboard.press("Control+k");
   await expect(page.locator(".palette input")).toBeVisible();
   expect.soft((await plain(page, ".palette", await said())).filter((t) => !/^(root|main|e2e|shop|Tab|Web IDE)$/i.test(t))).toEqual([]);
+});
+
+test("what a registry holds says nothing outside the catalogs", async ({ page, request }) => {
+  const id = `e2e-words-${isMobile(page) ? "m" : "d"}`;
+  await push(request, id);
+  await pushTo(request, `${name}/${id}`, ["0.1.0"], { chart: true });
+  await pushTo(request, `${name}/${id}`, ["1.0.0", "main-e37a083f"]);
+  const call = await apiCall(page);
+  const { id: project } = await call("get", `/projects/${encodeURIComponent(name)}`);
+  const at = async (charts: boolean, path: string) => (await call("get", `/projects/${project}/registry?charts=${charts}`)).repositories.find((r: { name: string }) => r.name === path).id;
+  const [image, both, chart] = [await at(false, ""), await at(false, id), await at(true, id)];
+  const images = [`new`, image, `${image}/${id}`, both, `${both}?by=sha`, `${both}/main-e37a083f`].map((x) => `container_registry/${x}`);
+  await reads(page, [...images, `helm_charts`, `helm_charts/new`, `helm_charts/${chart}`, `helm_charts/${chart}/0.1.0`].map((x) => `${P}/-/${x}`));
 });
 
 test.describe("signed out", () => {

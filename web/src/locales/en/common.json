@@ -66,6 +66,7 @@
     "link": "Link copied",
     "link_to": "Link to “{{name}}” copied",
     "value": "Copy value",
+    "command": "Copy the command for {{name}}",
     "sha": "Copy the full SHA"
   },
   "outline": "Outline",
@@ -156,6 +157,11 @@
     "more_one": "{{count}} more label: {{names}}",
     "more_many": "{{count}} more labels: {{names}}",
     "more_other": "{{count}} more labels: {{names}}"
+  },
+  "tags": {
+    "more_one": "Show {{count}} more tag",
+    "more_many": "Show {{count}} more tags",
+    "more_other": "Show {{count}} more tags"
   },
   "template": {
     "label": "Description template",

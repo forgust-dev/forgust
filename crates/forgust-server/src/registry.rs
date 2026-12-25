@@ -1,6 +1,9 @@
 //! The container registry (ADR-0022): the OCI Distribution API at `/v2/`, with
 //! GitLab's token flow at `/jwt/auth`.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Query, State};
@@ -9,8 +12,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{DateTime, Utc};
 use forgust_db::projects::Project;
-use forgust_db::registry::{self as rdb, Tag};
+use forgust_db::registry::{self as rdb, CleanupPolicy, TaggedManifest};
 use forgust_oci::valid_digest;
 use futures::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
@@ -20,6 +24,7 @@ use sha2::{Digest, Sha256};
 use crate::auth::authz::{ProjectAction, can_project};
 use crate::auth::{ClientIp, Principal};
 use crate::error::ApiError;
+use crate::services::images;
 use crate::state::AppState;
 
 pub const SERVICE: &str = "container_registry";
@@ -122,6 +127,17 @@ struct Access {
     actions: Vec<String>,
 }
 
+/// The principal a token was given to: its kind and id as the audit log has
+/// them, and the person it acts for.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Bearer {
+    kind: String,
+    id: Option<i64>,
+    user: Option<i64>,
+    /// The administrator signed in as that person.
+    impersonator: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Claims {
     iss: String,
@@ -134,6 +150,9 @@ struct Claims {
     /// for them): the catalog then lists every project's images.
     #[serde(default)]
     admin: bool,
+    /// Who it was given to, for the audit log and for who pushed a tag.
+    #[serde(default)]
+    by: Bearer,
     iat: i64,
     exp: i64,
     access: Vec<Access>,
@@ -286,7 +305,13 @@ async fn token(State(state): State<AppState>, Query(q): Query<TokenQuery>, ip: C
             _ => None,
         };
         let admin = principal.is_admin();
-        let claims = Claims { iss: "forgust".into(), aud: SERVICE.into(), sub, uid, admin, iat: now, exp: now + ttl, access };
+        let by = Bearer {
+            kind: principal.kind().into(),
+            id: principal.id(),
+            user: principal.user().map(|u| u.id),
+            impersonator: principal.impersonator(),
+        };
+        let claims = Claims { iss: "forgust".into(), aud: SERVICE.into(), sub, uid, admin, by, iat: now, exp: now + ttl, access };
         let t = sign(&state, &claims);
         let issued = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         Ok(axum::Json(json!({ "token": t, "access_token": t, "expires_in": ttl, "issued_at": issued })).into_response())
@@ -346,7 +371,7 @@ fn parse(rest: &str) -> Option<(String, Route)> {
     None
 }
 
-fn blob_key(digest: &str) -> String {
+pub(crate) fn blob_key(digest: &str) -> String {
     format!("registry/blobs/{}", digest.replace(':', "/"))
 }
 
@@ -359,6 +384,22 @@ struct Target {
     project: Project,
     name: String,
     image: String,
+    by: Bearer,
+}
+
+impl Target {
+    /// Record what the token's holder deleted.
+    async fn audit(&self, state: &AppState, action: &str, details: Value) {
+        let details = crate::services::with_field(details, "impersonated_by", self.by.impersonator);
+        // a token from before it said who it was given to
+        let kind = if self.by.kind.is_empty() { "anonymous" } else { &self.by.kind };
+        crate::services::write_audit(state, kind, self.by.id, action, Some(("project", self.project.id)), details, None).await;
+    }
+}
+
+/// The project's images changed: its open pages read them again.
+pub fn changed(state: &AppState, project_id: i64) {
+    state.events.publish(crate::events::Event::Registry { project_id });
 }
 
 async fn authorize(state: &AppState, headers: &HeaderMap, name: &str, action: &str) -> RegResult<Target> {
@@ -383,7 +424,7 @@ async fn authorize(state: &AppState, headers: &HeaderMap, name: &str, action: &s
     if action != "pull" && project.archived() {
         return Err(RegError::new(StatusCode::FORBIDDEN, "DENIED", crate::auth::authz::ARCHIVED));
     }
-    Ok(Target { project, name: name.into(), image })
+    Ok(Target { project, name: name.into(), image, by: claims.by })
 }
 
 async fn dispatch(
@@ -420,7 +461,7 @@ async fn dispatch(
             (Method::GET | Method::HEAD, Route::Manifest(r)) => get_manifest(&state, &t, &r, head).await,
             (Method::PUT, Route::Manifest(r)) => put_manifest(&state, &t, &r, &headers, body).await,
             (Method::DELETE, Route::Manifest(r)) => delete_manifest(&state, &t, &r).await,
-            (Method::GET | Method::HEAD, Route::Blob(d)) => get_blob(&state, &t, &d, head).await,
+            (Method::GET | Method::HEAD, Route::Blob(d)) => get_blob(&state, &t, &d, &headers, head).await,
             (Method::DELETE, Route::Blob(d)) => delete_blob(&state, &t, &d).await,
             (Method::POST, Route::UploadStart) => start_upload(&state, &t, &uri, &headers, body).await,
             (Method::GET, Route::Upload(id)) => upload_status(&state, &t, &id).await,
@@ -428,7 +469,7 @@ async fn dispatch(
             (Method::PUT, Route::Upload(id)) => finish_upload(&state, &t, &id, &uri, body).await,
             (Method::DELETE, Route::Upload(id)) => cancel_upload(&state, &t, &id).await,
             (Method::GET, Route::Tags) => list_tags(&state, &t, &uri).await,
-            (Method::GET, Route::Referrers(d)) => referrers(&state, &t, &d).await,
+            (Method::GET, Route::Referrers(d)) => referrers(&state, &t, &d, &uri).await,
             _ => Err(RegError::unsupported()),
         }
     }
@@ -480,7 +521,24 @@ fn loc(t: &Target, tail: &str) -> HeaderValue {
 
 // ------------------------------------------------------------------ blobs
 
-async fn get_blob(state: &AppState, t: &Target, digest: &str, head: bool) -> RegResult<Response> {
+/// The one range of bytes a `Range` header asks for, of `size`: None to send
+/// the whole (no range, several, or not one we read), Err past the end.
+fn byte_range(headers: &HeaderMap, size: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(asked) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("bytes=")) else {
+        return Ok(None);
+    };
+    let Some((from, to)) = asked.trim().split_once('-') else { return Ok(None) };
+    let (start, end) = match (from.parse::<u64>(), to.parse::<u64>()) {
+        (Ok(a), Ok(b)) if a <= b => (a, b.saturating_add(1).min(size)),
+        (Ok(a), Err(_)) if to.is_empty() => (a, size),
+        // the last n bytes
+        (Err(_), Ok(n)) if from.is_empty() => (size.saturating_sub(n), size),
+        _ => return Ok(None),
+    };
+    if start >= end { Err(()) } else { Ok(Some((start, end))) }
+}
+
+async fn get_blob(state: &AppState, t: &Target, digest: &str, headers: &HeaderMap, head: bool) -> RegResult<Response> {
     if !valid_digest(digest) {
         return Err(RegError::new(StatusCode::BAD_REQUEST, "DIGEST_INVALID", "invalid digest"));
     }
@@ -489,13 +547,34 @@ async fn get_blob(state: &AppState, t: &Target, digest: &str, head: bool) -> Reg
     // a push that finds it here skips uploading it: it must still be here
     // when the push's manifest comes
     rdb::touch_link(&state.db, repo.id, digest).await?;
+    // a pull cut short goes on from where it was
+    if !head {
+        match byte_range(headers, size as u64) {
+            Ok(None) => {}
+            Ok(Some((start, end))) => {
+                let stream = state.blobs.get_range_stream(&blob_key(digest), start, end).await?;
+                let mut r = blob_response(digest, end - start, Body::from_stream(stream));
+                *r.status_mut() = StatusCode::PARTIAL_CONTENT;
+                let range = format!("bytes {start}-{}/{size}", end - 1);
+                r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&range).expect("ascii"));
+                return Ok(r);
+            }
+            Err(()) => {
+                let mut r = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+                r.headers_mut().insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{size}")).expect("ascii"));
+                return Ok(r);
+            }
+        }
+    }
     let body = if head {
         Body::empty()
     } else {
         let Some((_, stream)) = state.blobs.get(&blob_key(digest)).await? else { return Err(RegError::blob_unknown()) };
         Body::from_stream(stream)
     };
-    Ok(blob_response(digest, size as u64, body))
+    let mut r = blob_response(digest, size as u64, body);
+    r.headers_mut().insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    Ok(r)
 }
 
 async fn delete_blob(state: &AppState, t: &Target, digest: &str) -> RegResult<Response> {
@@ -539,18 +618,27 @@ async fn start_upload(state: &AppState, t: &Target, uri: &Uri, headers: &HeaderM
     if let Some(r) = crate::services::quotas::room(state, t.project.id).await?.filter(|r| r.full()) {
         return Err(RegError::new(StatusCode::FORBIDDEN, "DENIED", r.message()));
     }
-    let repo = rdb::ensure_repository(&state.db, t.project.id, &t.image).await?;
-    if let (Some(digest), Some(from)) = (&q.mount, &q.from)
+    let mounted = if let (Some(digest), Some(from)) = (&q.mount, &q.from)
         && valid_digest(digest)
         && let Ok(source) = authorize(state, headers, from, "pull").await
         && let Some(frepo) = rdb::repository(&state.db, source.project.id, &source.image).await?
         && rdb::linked_blob(&state.db, frepo.id, digest).await?.is_some()
     {
-        rdb::link_blob(&state.db, repo.id, digest).await?;
+        Some(digest)
+    } else {
+        None
+    };
+    // the repository with the first thing in it: the sweep deletes empty ones
+    let mut tx = state.db.begin().await?;
+    let repo = rdb::ensure_repository(&mut *tx, t.project.id, &t.image).await?;
+    if let Some(digest) = mounted {
+        rdb::link_blob(&mut *tx, repo.id, digest).await?;
+        tx.commit().await?;
         return Ok(created_blob(t, digest));
     }
     let id = uuid::Uuid::new_v4();
-    rdb::create_upload(&state.db, id, repo.id).await?;
+    rdb::create_upload(&mut *tx, id, repo.id).await?;
+    tx.commit().await?;
     if let Some(digest) = q.digest {
         let upload = rdb::upload(&state.db, id, repo.id).await?.ok_or_else(RegError::upload_unknown)?;
         append(state, t.project.id, &upload, body).await?;
@@ -793,18 +881,17 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
     let digests_of = |v: &Value| -> Vec<String> {
         v.as_array().map(|a| a.iter().filter_map(|x| x["digest"].as_str().map(str::to_string)).collect()).unwrap_or_default()
     };
-    let (blob_digests, manifest_digests, total_size) = if is_index(&media_type) {
+    let missing = |code, what: &str, d: &str| RegError::new(StatusCode::BAD_REQUEST, code, format!("{what} {d} is not in this repository"));
+    let no_blob = |d: &str| missing("MANIFEST_BLOB_UNKNOWN", "blob", d);
+    let no_manifest = |d: &str| missing("MANIFEST_UNKNOWN", "manifest", d);
+    let (blob_digests, manifest_digests, total_size, listed) = if is_index(&media_type) {
         let children = digests_of(&doc["manifests"]);
         let known = rdb::manifests_of(&state.db, repo.id, &children).await?;
-        if let Some(missing) = children.iter().find(|c| !known.iter().any(|(d, _)| d == *c)) {
-            return Err(RegError::new(
-                StatusCode::BAD_REQUEST,
-                "MANIFEST_UNKNOWN",
-                format!("manifest {missing} is not in this repository"),
-            ));
+        if let Some(d) = children.iter().find(|c| !known.iter().any(|m| m.digest == **c)) {
+            return Err(no_manifest(d));
         }
-        let size = body.len() as i64 + known.iter().map(|(_, s)| s).sum::<i64>();
-        (Vec::new(), children, size)
+        let size = body.len() as i64 + known.iter().map(|m| m.total_size).sum::<i64>();
+        (Vec::new(), children, size, known)
     } else {
         let mut blobs = Vec::new();
         if let Some(c) = doc["config"]["digest"].as_str() {
@@ -821,22 +908,23 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
         blobs.sort();
         blobs.dedup();
         let linked = rdb::linked_of(&state.db, repo.id, &blobs).await?;
-        if let Some(missing) = blobs.iter().find(|b| !linked.contains(b)) {
-            return Err(RegError::new(
-                StatusCode::BAD_REQUEST,
-                "MANIFEST_BLOB_UNKNOWN",
-                format!("blob {missing} is not in this repository"),
-            ));
+        if let Some(d) = blobs.iter().find(|b| !linked.contains(b)) {
+            return Err(no_blob(d));
         }
         let size = body.len() as i64 + rdb::blob_sizes(&state.db, &blobs).await?;
-        (blobs, Vec::new(), size)
+        (blobs, Vec::new(), size, Vec::new())
     };
     let subject = doc["subject"]["digest"].as_str().map(str::to_string);
+    let platforms = images::platforms(state, repo.id, &doc, &listed).await;
+    let named = if is_tag { images::commit_named(state, t.project.id, reference).await? } else { None };
     let mut tx = state.db.begin().await?;
     // checked above, held now: a garbage collection between the check and this
     // commit would otherwise leave the manifest naming deleted layers
-    if let Some(missing) = rdb::hold_links(&mut tx, repo.id, &blob_digests).await?.first() {
-        return Err(RegError::new(StatusCode::BAD_REQUEST, "MANIFEST_BLOB_UNKNOWN", format!("blob {missing} is not in this repository")));
+    if let Some(d) = rdb::hold_links(&mut tx, repo.id, &blob_digests).await?.first() {
+        return Err(no_blob(d));
+    }
+    if let Some(d) = rdb::hold_manifests(&mut tx, repo.id, &manifest_digests).await?.first() {
+        return Err(no_manifest(d));
     }
     let id = rdb::put_manifest(
         &mut *tx,
@@ -849,13 +937,19 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
             manifest_digests: &manifest_digests,
             total_size,
             subject: subject.as_deref(),
+            platforms: platforms.as_deref(),
+            kind: images::kind(&doc, platforms.as_deref()),
         },
     )
     .await?;
     if is_tag {
-        rdb::set_tag(&mut *tx, repo.id, reference, id).await?;
+        let by = rdb::Pusher { user_id: t.by.user, job_token_id: t.by.id.filter(|_| t.by.kind == "job") };
+        rdb::set_tag(&mut *tx, repo.id, reference, id, by, named.as_deref()).await?;
     }
     tx.commit().await?;
+    if is_tag {
+        changed(state, t.project.id);
+    }
     let mut r = StatusCode::CREATED.into_response();
     let h = r.headers_mut();
     h.insert(header::LOCATION, loc(t, &format!("manifests/{digest}")));
@@ -870,14 +964,17 @@ async fn put_manifest(state: &AppState, t: &Target, reference: &str, headers: &H
 
 async fn delete_manifest(state: &AppState, t: &Target, reference: &str) -> RegResult<Response> {
     let repo = repository(state, t).await?.ok_or_else(RegError::manifest_unknown)?;
-    let done = if reference.starts_with("sha256:") {
-        rdb::delete_manifest(&state.db, repo.id, reference).await?
+    let by_digest = reference.starts_with("sha256:");
+    let (done, action, what) = if by_digest {
+        (rdb::delete_manifest(&state.db, repo.id, reference).await?, "registry_manifest_deleted", "digest")
     } else {
-        rdb::delete_tag(&state.db, repo.id, reference).await?
+        (rdb::delete_tag(&state.db, repo.id, reference).await?, "registry_tag_deleted", "tag")
     };
     if !done {
         return Err(RegError::manifest_unknown());
     }
+    t.audit(state, action, json!({ "repository": repo.name, what: reference })).await;
+    changed(state, t.project.id);
     Ok(StatusCode::ACCEPTED.into_response())
 }
 
@@ -906,9 +1003,23 @@ async fn list_tags(state: &AppState, t: &Target, uri: &Uri) -> RegResult<Respons
     Ok(r)
 }
 
-async fn referrers(state: &AppState, t: &Target, digest: &str) -> RegResult<Response> {
-    let repo = repository(state, t).await?.ok_or_else(RegError::name_unknown)?;
-    let list = rdb::referrers(&state.db, repo.id, digest).await?;
+#[derive(Deserialize, Default)]
+struct ReferrersQuery {
+    #[serde(rename = "artifactType")]
+    artifact_type: Option<String>,
+}
+
+/// What refers to a manifest (signatures, SBOMs): an empty index when nothing
+/// does, never a 404 (the spec's sign of a registry without this API).
+async fn referrers(state: &AppState, t: &Target, digest: &str, uri: &Uri) -> RegResult<Response> {
+    if !valid_digest(digest) {
+        return Err(RegError::new(StatusCode::BAD_REQUEST, "DIGEST_INVALID", "invalid digest"));
+    }
+    let wanted = Query::<ReferrersQuery>::try_from_uri(uri).map(|q| q.0).unwrap_or_default().artifact_type;
+    let list = match repository(state, t).await? {
+        Some(repo) => rdb::referrers(&state.db, repo.id, digest).await?,
+        None => Vec::new(),
+    };
     let manifests: Vec<Value> = list
         .iter()
         .map(|m| {
@@ -922,10 +1033,14 @@ async fn referrers(state: &AppState, t: &Target, digest: &str) -> RegResult<Resp
             }
             d
         })
+        .filter(|d| wanted.as_ref().is_none_or(|w| d["artifactType"].as_str() == Some(w)))
         .collect();
     let mut r = axum::Json(json!({ "schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": manifests }))
         .into_response();
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/vnd.oci.image.index.v1+json"));
+    if wanted.is_some() {
+        r.headers_mut().insert("OCI-Filters-Applied", HeaderValue::from_static("artifactType"));
+    }
     Ok(r)
 }
 
@@ -950,23 +1065,50 @@ async fn catalog(state: &AppState, uri: &Uri, headers: &HeaderMap) -> RegResult<
     // a token without an administrator's powers lists what its user is a member of
     let scopes = (!claims.admin).then(|| vec!["read_api".to_string()]);
     let principal = user.map(|u| Principal::User { user: u, scopes }).unwrap_or(Principal::Anonymous);
-    let mut names = Vec::new();
     let last = q.last.unwrap_or_default();
-    for (repo, path) in rdb::all_repositories(&state.db, 10_000).await? {
-        let name = if repo.name.is_empty() { path.to_ascii_lowercase() } else { format!("{}/{}", path.to_ascii_lowercase(), repo.name) };
-        if name <= last {
-            continue;
-        }
-        if let Some(p) = forgust_db::projects::find(&state.db, repo.project_id).await?
-            && can_project(state, &principal, ProjectAction::ReadCode, &p).await?
-        {
+    // in the names' own order: a page goes on from the last name of the one before
+    let mut all: Vec<(String, i64)> = rdb::all_repositories(&state.db, 100_000)
+        .await?
+        .into_iter()
+        .map(|(repo, path)| {
+            let path = path.to_ascii_lowercase();
+            (if repo.name.is_empty() { path } else { format!("{path}/{}", repo.name) }, repo.project_id)
+        })
+        .filter(|(name, _)| *name > last)
+        .collect();
+    all.sort();
+    let mut readable = std::collections::HashMap::new();
+    let mut names = Vec::new();
+    for (name, project_id) in all {
+        let may = match readable.get(&project_id) {
+            Some(may) => *may,
+            None => {
+                let may = match forgust_db::projects::find(&state.db, project_id).await? {
+                    Some(p) => can_project(state, &principal, ProjectAction::ReadCode, &p).await?,
+                    None => false,
+                };
+                readable.insert(project_id, may);
+                may
+            }
+        };
+        if may {
             names.push(name);
-            if names.len() >= n {
+            // one more than the page: there is a next one
+            if names.len() > n {
                 break;
             }
         }
     }
-    Ok(axum::Json(json!({ "repositories": names })).into_response())
+    let more = names.len() > n;
+    names.truncate(n);
+    let mut r = axum::Json(json!({ "repositories": names })).into_response();
+    if more
+        && let Some(last) = names.last()
+        && let Ok(v) = HeaderValue::from_str(&format!("</v2/_catalog?n={n}&last={}>; rel=\"next\"", crate::blob::encode_segment(last)))
+    {
+        r.headers_mut().insert(header::LINK, v);
+    }
+    Ok(r)
 }
 
 // ------------------------------------------------------------------ for the rest of Forgust
@@ -984,6 +1126,12 @@ pub fn host(state: &AppState) -> String {
 /// `CI_REGISTRY_IMAGE` of a project.
 pub fn image_of(state: &AppState, full_path: &str) -> String {
     format!("{}/{}", host(state), full_path.to_ascii_lowercase())
+}
+
+/// What to pull of one of a project's images: `host/group/project[/name]`.
+pub fn location(state: &AppState, full_path: &str, name: &str) -> String {
+    let image = image_of(state, full_path);
+    if name.is_empty() { image } else { format!("{image}/{name}") }
 }
 
 /// Where the images of a project are, or start with for a group's; none while the registry is off.
@@ -1024,14 +1172,23 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
         remove_parts(state, id, parts).await;
         rdb::delete_upload(&state.db, id).await?;
     }
+    // after an upgrade, some at each turn
+    for _ in 0..20 {
+        if !images::look(state, None).await? {
+            break;
+        }
+    }
     for project_id in rdb::due_cleanups(&state.db).await? {
-        if let Err(e) = cleanup(state, project_id).await {
+        if let Err(e) = cleanup(state, project_id, None).await {
             tracing::warn!(project_id, error = %e, "registry cleanup policy");
         }
     }
     let manifests = rdb::delete_dangling_manifests(&state.db).await?;
     let mut tx = state.db.begin().await?;
     let blobs = rdb::delete_unreferenced_blobs(&mut tx).await?;
+    tx.commit().await?;
+    let mut tx = state.db.begin().await?;
+    rdb::delete_empty_repositories(&mut tx).await?;
     tx.commit().await?;
     if manifests + blobs > 0 {
         tracing::info!(manifests, blobs, "registry garbage collected");
@@ -1050,42 +1207,173 @@ pub fn tag_pattern(r: &str) -> Result<regex::Regex, String> {
     regex::RegexBuilder::new(&format!("^(?:{r})$")).size_limit(1 << 20).build().map_err(|e| e.to_string())
 }
 
-/// Apply a project's cleanup policy, GitLab's way: per repository, take the
-/// tags `name_regex` matches, minus `latest` and those `name_regex_keep`
-/// matches; keep the newest `keep_n` of them; remove the rest that are older
-/// than `older_than_days`.
-pub async fn cleanup(state: &AppState, project_id: i64) -> anyhow::Result<u64> {
-    let policy = rdb::cleanup_policy(&state.db, project_id).await?;
-    let (Ok(remove), keep) = (
-        tag_pattern(&policy.name_regex),
-        (!policy.name_regex_keep.is_empty()).then(|| tag_pattern(&policy.name_regex_keep).ok()).flatten(),
-    ) else {
-        return Ok(0);
+/// The manifest a tag is about, when it is what an image's signature is found by: `sha256-<digest>`, with or
+/// without what it is after (`.sig`, `.att`), as cosign and the OCI referrers name them.
+fn signed_digest(tag: &str) -> Option<String> {
+    let rest = tag.strip_prefix("sha256-")?;
+    let (hex, after) = rest.split_at_checked(64)?;
+    let is_hex = hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (is_hex && (after.is_empty() || after.starts_with('.'))).then(|| format!("sha256:{hex}"))
+}
+
+/// What a signature, an SBOM… is attached to: the manifest it names, else those all its tags do. None for
+/// what stands by itself.
+fn attached_to(m: &TaggedManifest) -> Vec<String> {
+    let named = match &m.subject {
+        Some(subject) => vec![subject.clone()],
+        None => m.tags.iter().map(|t| signed_digest(&t.name)).collect::<Option<Vec<_>>>().unwrap_or_default(),
     };
-    let cutoff = policy.older_than_days.map(|d| chrono::Utc::now() - chrono::Duration::days(d as i64));
-    let mut removed = 0;
-    for repo in rdb::repositories(&state.db, project_id).await? {
-        let mut tags: Vec<Tag> = rdb::tags(&state.db, repo.id, "", 100_000)
-            .await?
-            .into_iter()
-            .filter(|t| t.name != "latest" && remove.is_match(&t.name) && !keep.as_ref().is_some_and(|k| k.is_match(&t.name)))
-            .collect();
-        tags.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
-        let keep_n = policy.keep_n.unwrap_or(0).max(0) as usize;
-        for tag in tags.iter().skip(keep_n) {
-            if cutoff.is_some_and(|c| tag.updated_at > c) {
-                continue;
-            }
-            if rdb::delete_tag(&state.db, repo.id, &tag.name).await? {
-                removed += 1;
+    named.into_iter().filter(|d| *d != m.digest).collect()
+}
+
+/// A cleanup policy ready to be applied. An image goes or stays with all its tags: it goes when
+/// `name_regex` matches them all, but for `latest` and those `name_regex_keep` matches, when none was
+/// pushed since `older_than_days`, and when it is not among the newest `keep_n` of its repository.
+/// Charts and build caches count apart: they are no images to keep in their place.
+struct CleanupRules {
+    remove: regex::Regex,
+    keep: Option<regex::Regex>,
+    keep_n: usize,
+    /// None: an age no date reaches, nothing is that old.
+    cutoff: Option<DateTime<Utc>>,
+}
+
+impl CleanupRules {
+    /// An error when a pattern can't be read: nothing may then be removed.
+    fn of(policy: &CleanupPolicy, now: DateTime<Utc>) -> Result<Self, String> {
+        Ok(CleanupRules {
+            remove: tag_pattern(&policy.name_regex)?,
+            keep: if policy.name_regex_keep.is_empty() { None } else { Some(tag_pattern(&policy.name_regex_keep)?) },
+            keep_n: policy.keep_n.unwrap_or(0).max(0) as usize,
+            cutoff: match policy.older_than_days {
+                Some(d) => chrono::Duration::try_days(d.into()).and_then(|d| now.checked_sub_signed(d)),
+                None => Some(now),
+            },
+        })
+    }
+
+    fn keeps(&self, tag: &str) -> bool {
+        tag == "latest" || self.keep.as_ref().is_some_and(|k| k.is_match(tag))
+    }
+
+    fn may_go(&self, tag: &str) -> bool {
+        !self.keeps(tag) && self.remove.is_match(tag)
+    }
+
+    /// Of all a project has tagged, what goes, then what goes with it.
+    fn to_remove(&self, all: Vec<TaggedManifest>) -> (Vec<TaggedManifest>, Vec<TaggedManifest>) {
+        let Some(cutoff) = self.cutoff else { return Default::default() };
+        // where each manifest is: tagged itself, or listed by a tagged index
+        let mut holders: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, m) in all.iter().enumerate() {
+            for d in std::iter::once(&m.digest).chain(&m.manifest_digests) {
+                holders.entry(d).or_default().push(i);
             }
         }
+        let attached: Vec<Vec<String>> = all.iter().map(attached_to).collect();
+        // what holds the images of a signature, in whichever repository: nothing once they are gone
+        let images: Vec<Vec<usize>> = attached
+            .iter()
+            .enumerate()
+            .map(|(i, to)| to.iter().filter_map(|d| holders.get(d.as_str())).flatten().copied().filter(|h| *h != i).collect())
+            .collect();
+
+        let mut ranked: HashMap<_, Vec<_>> = HashMap::new();
+        for (i, m) in all.iter().enumerate().filter(|(i, _)| images[*i].is_empty()) {
+            // one no tag of which may go takes the place of none
+            if let Some(newest) = m.tags.iter().filter(|t| self.may_go(&t.name)).map(|t| t.updated_at).max() {
+                ranked.entry((m.repository_id, m.kind, attached[i].is_empty())).or_default().push((Reverse(newest), i));
+            }
+        }
+        // None: not known yet
+        let mut goes: Vec<Option<bool>> = images.iter().map(|i| i.is_empty().then_some(false)).collect();
+        for mut group in ranked.into_values() {
+            group.sort();
+            for (_, i) in group.into_iter().skip(self.keep_n) {
+                goes[i] = Some(all[i].tags.iter().all(|t| self.may_go(&t.name) && t.updated_at <= cutoff));
+            }
+        }
+        // what is attached goes once its images do, then what is attached to that (a signed SBOM); what
+        // is left after a few turns names itself in a circle, and stays
+        for _ in 0..5 {
+            for i in 0..all.len() {
+                if goes[i].is_none() {
+                    let gone: Option<Vec<bool>> = images[i].iter().map(|h| goes[*h]).collect();
+                    goes[i] = gone.map(|gone| gone.iter().all(|g| *g) && !all[i].tags.iter().any(|t| self.keeps(&t.name)));
+                }
+            }
+        }
+        let (mut remove, mut with_them) = (Vec::new(), Vec::new());
+        for (i, m) in all.into_iter().enumerate().filter(|(i, _)| goes[*i] == Some(true)) {
+            if images[i].is_empty() { &mut remove } else { &mut with_them }.push(m);
+        }
+        (remove, with_them)
     }
-    Ok(removed)
+}
+
+/// What a cleanup policy would do now to a project's images.
+pub struct CleanupPlan {
+    /// All their tags.
+    pub tags_count: usize,
+    /// What goes, each with all its tags.
+    pub remove: Vec<TaggedManifest>,
+    /// What is attached to those (signatures), and goes with them.
+    pub with_them: Vec<TaggedManifest>,
+}
+
+pub async fn cleanup_plan(state: &AppState, project_id: i64, policy: &CleanupPolicy) -> anyhow::Result<CleanupPlan> {
+    let rules = CleanupRules::of(policy, Utc::now()).map_err(anyhow::Error::msg)?;
+    // a chart, or a cache, not told from an image yet would take the place of one
+    images::look_at_all(state, project_id).await?;
+    let all = rdb::tagged_manifests(&state.db, project_id).await?;
+    let tags_count = all.iter().map(|m| m.tags.len()).sum();
+    let (remove, with_them) = rules.to_remove(all);
+    Ok(CleanupPlan { tags_count, remove, with_them })
+}
+
+/// Apply a project's cleanup policy, for `by` or on its own (the sweep): how
+/// many tags went. What went is always announced and recorded.
+pub async fn cleanup(state: &AppState, project_id: i64, by: Option<&Principal>) -> anyhow::Result<usize> {
+    let policy = rdb::cleanup_policy(&state.db, project_id).await?;
+    let plan = cleanup_plan(state, project_id, &policy).await?;
+    let names: HashMap<i64, &str> = plan.remove.iter().chain(&plan.with_them).map(|m| (m.repository_id, m.repository.as_str())).collect();
+    // `image:tag`, `:tag` for the project's own image
+    let mut removed = Vec::new();
+    // all or nothing
+    let mut tx = state.db.begin().await?;
+    for part in [&plan.remove, &plan.with_them] {
+        let mut left: usize = part.iter().map(|m| m.tags.len()).sum();
+        for batch in part.iter().collect::<Vec<_>>().chunks(500) {
+            let gone = rdb::delete_unmoved(&mut *tx, batch).await?;
+            left -= gone.len();
+            removed.extend(gone.into_iter().map(|(repository, tag)| format!("{}:{tag}", names[&repository])));
+        }
+        // an image pushed again meanwhile stays: so do the signatures, until the next cleanup
+        if left > 0 {
+            break;
+        }
+    }
+    tx.commit().await?;
+    if removed.is_empty() {
+        return Ok(0);
+    }
+    changed(state, project_id);
+    // how many, and the first hundred
+    let details = json!({ "removed": removed.len(), "tags": removed.iter().take(100).collect::<Vec<_>>() });
+    let target = Some(("project", project_id));
+    match by {
+        Some(p) => crate::services::audit(state, p, "registry_cleanup", target, details, None).await,
+        None => crate::services::write_audit(state, "system", None, "registry_cleanup", target, details, None).await,
+    }
+    Ok(removed.len())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
+    use forgust_db::registry::{ManifestKind, Tag};
+
     use super::*;
 
     #[test]
@@ -1103,5 +1391,169 @@ mod tests {
         assert!(valid_digest(&format!("sha256:{}", "a".repeat(64))));
         assert!(!valid_digest(&format!("sha256:{}", "A".repeat(64))));
         assert!(valid_tag("v1.2.3-rc_1") && !valid_tag(".hidden") && !valid_tag(&"x".repeat(129)));
+    }
+    #[test]
+    fn ranges_of_a_blob() {
+        let range = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::RANGE, HeaderValue::from_str(v).unwrap());
+            byte_range(&h, 10)
+        };
+        assert_eq!(byte_range(&HeaderMap::new(), 10), Ok(None));
+        assert_eq!(range("bytes=0-3"), Ok(Some((0, 4))));
+        assert_eq!(range("bytes=4-"), Ok(Some((4, 10))));
+        assert_eq!(range("bytes=4-99"), Ok(Some((4, 10))));
+        assert_eq!(range("bytes=-3"), Ok(Some((7, 10))));
+        assert_eq!(range("bytes=10-"), Err(()));
+        assert_eq!(range("bytes=0-1,3-4"), Ok(None), "several: the whole");
+        assert_eq!(range("lines=1-2"), Ok(None));
+    }
+
+    /// What a cleanup counts: a manifest, by its number, with its tags and how many days ago each was pushed.
+    fn tagged(n: u64, kind: ManifestKind, tags: &[(&str, i64)]) -> TaggedManifest {
+        TaggedManifest {
+            id: n as i64,
+            repository_id: 1,
+            repository: String::new(),
+            digest: digest_of(n),
+            kind,
+            subject: None,
+            manifest_digests: vec![],
+            tags: tags.iter().map(|(name, days)| Tag { name: name.to_string(), is_sha: false, updated_at: at(*days) }).collect(),
+        }
+    }
+    fn digest_of(n: u64) -> String {
+        format!("sha256:{n:064x}")
+    }
+    fn at(days: i64) -> DateTime<Utc> {
+        DateTime::UNIX_EPOCH + chrono::Duration::days(1000 - days)
+    }
+    /// The tags that go, what is attached to an image after a `+`.
+    fn gone(p: &CleanupPolicy, all: &[TaggedManifest]) -> Vec<String> {
+        let names = |m: Vec<TaggedManifest>| m.into_iter().flat_map(|m| m.tags).map(|t| t.name);
+        let (remove, with_them) = CleanupRules::of(p, at(0)).unwrap().to_remove(all.to_vec());
+        names(remove).chain(names(with_them).map(|t| format!("+{t}"))).collect()
+    }
+    fn policy(keep_n: Option<i32>, older_than_days: Option<i32>, keep: &str) -> CleanupPolicy {
+        CleanupPolicy { enabled: true, keep_n, older_than_days, name_regex: ".*".into(), name_regex_keep: keep.into() }
+    }
+
+    #[test]
+    fn what_a_cleanup_removes() {
+        use ManifestKind::*;
+        let versions = [
+            tagged(1, Image, &[("v1", 40)]),
+            tagged(2, Image, &[("v2", 30)]),
+            tagged(3, Image, &[("v3", 20)]),
+            tagged(4, Image, &[("v4", 10)]),
+            tagged(5, Image, &[("latest", 90)]),
+            tagged(6, Image, &[("stable", 90)]),
+        ];
+        assert_eq!(gone(&policy(Some(1), Some(25), "stable"), &versions), ["v1", "v2"]);
+        assert_eq!(gone(&policy(Some(3), Some(25), "stable"), &versions), ["v1"]);
+        assert_eq!(gone(&policy(None, None, ""), &versions), ["v1", "v2", "v3", "v4", "stable"], "latest always stays");
+        assert!(gone(&policy(None, Some(i32::MAX), ""), &versions).is_empty());
+        // a pattern of what to keep that can't be read must not count as "keep nothing"
+        assert!(CleanupRules::of(&policy(None, None, "("), at(0)).is_err());
+
+        // an image counts once, whatever its tags, and keeps them all; what is no image takes no image's place
+        let release = [
+            tagged(1, Image, &[("1.10.0", 40), ("1.10", 40)]),
+            tagged(2, Image, &[("1.11.0", 30), ("1.11", 30), ("latest", 30)]),
+            tagged(3, Cache, &[("buildcache", 1)]),
+        ];
+        assert_eq!(gone(&policy(Some(1), None, ""), &release), ["1.10.0", "1.10"]);
+        assert_eq!(gone(&policy(Some(0), None, ""), &release), ["1.10.0", "1.10", "buildcache"], "latest holds its image's other tags");
+        assert_eq!(gone(&policy(Some(0), None, "1\\.10"), &release), ["buildcache"]);
+        assert_eq!(gone(&policy(Some(0), Some(35), ""), &[tagged(1, Image, &[("a", 40), ("b", 30)])]), [""; 0], "b is recent");
+        let charts: Vec<_> = (1..=12)
+            .map(|n| tagged(n, Image, &[(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"][n as usize - 1], n as i64)]))
+            .chain([tagged(21, Chart, &[("0.1.0", 90)]), tagged(22, Chart, &[("0.2.0", 91)]), tagged(23, Chart, &[("0.3.0", 92)])])
+            .collect();
+        assert_eq!(gone(&policy(Some(10), None, ""), &charts), ["k", "l"]);
+    }
+
+    #[test]
+    fn a_signature_follows_its_image() {
+        use ManifestKind::*;
+        let sig = |n: u64, of: u64, days| tagged(n, Other, &[(&format!("sha256-{of:064x}.sig"), days)]);
+        let name = |of: u64| format!("+sha256-{of:064x}.sig");
+        let mut index = tagged(3, Image, &[("v3", 10)]);
+        index.manifest_digests = vec![digest_of(30)];
+        let mut elsewhere = sig(13, 1, 90);
+        elsewhere.repository_id = 2;
+        let mut sbom = tagged(14, Other, &[("sbom", 5)]);
+        sbom.subject = Some(digest_of(1));
+        let all = [
+            tagged(1, Image, &[("v1", 40)]),
+            tagged(2, Image, &[("v2", 20)]),
+            index,
+            sig(11, 1, 1),
+            sig(12, 2, 90),
+            elsewhere,
+            sbom,
+            // of the SBOM, itself attached to v1; of what the index lists
+            sig(15, 14, 1),
+            sig(16, 30, 90),
+            // tagged by its own digest: an image as any other
+            tagged(17, Image, &[(&format!("sha256-{:064x}", 17), 15)]),
+        ];
+        // v3, 17 and v2 are the newest; what is attached to v1 goes with it, however recent
+        assert_eq!(gone(&policy(Some(3), None, ""), &all), ["v1".to_string(), name(1), name(1), "+sbom".into(), name(14)]);
+        let mut only_versions = policy(Some(3), None, "");
+        only_versions.name_regex = "v.*".into();
+        assert_eq!(gone(&only_versions, &all).len(), 0, "v1, v2 and v3 are the three newest");
+        only_versions.keep_n = Some(2);
+        assert_eq!(gone(&only_versions, &all).len(), 5, "whatever a signature is called");
+        assert_eq!(gone(&policy(Some(3), None, ".*\\.sig"), &all), ["v1", "+sbom"], "but for those to keep");
+
+        // its image is gone already: as many of those stay as of images, in the place of none
+        let orphans = [tagged(1, Image, &[("v1", 40)]), sig(11, 91, 3), sig(12, 92, 2), sig(13, 93, 1)];
+        assert_eq!(gone(&policy(Some(2), None, ""), &orphans), [format!("sha256-{:064x}.sig", 91)]);
+        // two that name each other are nobody's: they stay
+        assert!(gone(&policy(Some(0), None, ""), &[sig(1, 2, 90), sig(2, 1, 90)]).is_empty());
+        assert_eq!(signed_digest("sha256-abc.sig"), None);
+        assert_eq!(signed_digest(&format!("sha256-{}x", "a".repeat(64))), None);
+        assert_eq!(signed_digest(&format!("sha256-{}é", "a".repeat(63))), None);
+    }
+
+    /// Until 0.15 a cleanup counted tags, not images: whatever it kept of an image still stays.
+    #[test]
+    fn a_cleanup_keeps_what_it_kept_when_it_counted_tags() {
+        use rand::rngs::StdRng;
+        use rand::{RngExt, SeedableRng};
+        let by_tags = |r: &CleanupRules, all: &[TaggedManifest]| -> HashSet<String> {
+            let mut tags: Vec<&Tag> = all.iter().flat_map(|m| &m.tags).filter(|t| r.may_go(&t.name)).collect();
+            tags.sort_by_key(|t| Reverse(t.updated_at));
+            tags.into_iter().skip(r.keep_n).filter(|t| r.cutoff.is_some_and(|c| t.updated_at <= c)).map(|t| t.name.clone()).collect()
+        };
+        let mut rng = StdRng::seed_from_u64(301);
+        let mut went = 0;
+        for _ in 0..2000 {
+            // no two tags pushed at once: which came first would be anyone's guess
+            let mut days: Vec<i64> = (0..200).collect();
+            let all: Vec<TaggedManifest> = (0..rng.random_range(1..12))
+                .map(|n| {
+                    let kind = [ManifestKind::Image, ManifestKind::Image, ManifestKind::Chart, ManifestKind::Cache][rng.random_range(0..4)];
+                    let names: Vec<(String, i64)> = (0..rng.random_range(1..4))
+                        .map(|t| {
+                            let name = if n == 0 && t == 0 {
+                                "latest".into()
+                            } else {
+                                format!("{}{n}-{t}", ["v", "stable", "x"][rng.random_range(0..3)])
+                            };
+                            (name, days.swap_remove(rng.random_range(0..days.len())))
+                        })
+                        .collect();
+                    tagged(n, kind, &names.iter().map(|(n, d)| (n.as_str(), *d)).collect::<Vec<_>>())
+                })
+                .collect();
+            let mut p = policy(Some(rng.random_range(0..5)), Some(rng.random_range(0..200)), ["", "stable.*"][rng.random_range(0..2)]);
+            p.name_regex = [".*", "v.*"][rng.random_range(0..2)].into();
+            let (now, before) = (gone(&p, &all), by_tags(&CleanupRules::of(&p, at(0)).unwrap(), &all));
+            assert!(now.iter().all(|t| before.contains(t)), "{p:?} {all:?}: {now:?}, {before:?} before");
+            went += now.len();
+        }
+        assert!(went > 1000, "{went}: it says something of what goes");
     }
 }

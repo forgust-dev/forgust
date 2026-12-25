@@ -5,7 +5,6 @@
   },
   "list": {
     "none": "No events.",
-    "none_older": "No older events.",
     "when_from": "{{when}} · from {{ip}}"
   },
   "who": {
@@ -377,6 +376,9 @@
     "milestone_created": "<who/> created the milestone “{{title}}”<in> in <about/></in>",
     "milestone_deleted": "<who/> deleted the milestone “{{title}}”<in> in <about/></in>",
     "release_created": "<who/> published the release <ref>{{tag}}</ref><in> in <about/></in>",
+    "release_updated": "<who/> changed the release <ref>{{tag}}</ref><in> in <about/></in>",
+    "release_link_added": "<who/> added the link {{name}} ({{url}}) to the release <ref>{{tag}}</ref><in> in <about/></in>",
+    "release_link_deleted": "<who/> removed the link {{name}} ({{url}}) from the release <ref>{{tag}}</ref><in> in <about/></in>",
     "release_deleted": "<who/> deleted the release <ref>{{tag}}</ref><in> in <about/></in>",
     "push_rejected": "A push by <who/> was refused<in> in <about/></in>: {{reason}}",
     "repository_read": {
@@ -386,6 +388,11 @@
     "environment_stopped": "<who/> stopped the environment {{environment}}<in> in <about/></in>",
     "registry_tag_deleted": "<who/> deleted the image {{repository}}:{{tag}}<in> in <about/></in>",
     "registry_repository_deleted": "<who/> deleted the images of {{repository}}<in> in <about/></in>",
+    "registry_chart_deleted": "<who/> deleted the Helm chart {{repository}}<in> in <about/></in>",
+    "registry_manifest_deleted": "<who/> deleted the image {{repository}}@{{digest}}<in> in <about/></in>",
+    "registry_cleanup_one": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tag removed",
+    "registry_cleanup_many": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tags removed",
+    "registry_cleanup_other": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tags removed",
     "registry_cleanup_policy_changed": "<who/> changed the registry's cleanup<in> in <about/></in>",
     "renovate_enabled": "<who/> turned Renovate on<in> in <about/></in>",
     "renovate_disabled": "<who/> turned Renovate off<in> in <about/></in>",

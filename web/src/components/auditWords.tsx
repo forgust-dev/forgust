@@ -123,6 +123,8 @@ const WAYS: Record<string, (d: Details, self: boolean) => Way> = {
   repository_read: (d) => (d.via === "archive" ? { way: "archive" } : { way: "git", values: { protocol: d.via === "ssh" ? "SSH" : "HTTPS" } }),
 
   // built-in tools
+  registry_manifest_deleted: (d) => ({ values: { digest: s(d.digest).slice(0, 19) } }),
+  registry_cleanup: (d) => ({ count: n(d.removed) }),
   renovate_group_default: byEnabled,
   security_scanning_group_default: byEnabled,
   security_finding_dismissed: (d) => ({

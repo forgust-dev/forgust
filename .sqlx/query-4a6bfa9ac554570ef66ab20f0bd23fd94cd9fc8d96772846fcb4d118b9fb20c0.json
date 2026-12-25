@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO registry_manifests (repository_id, digest, media_type, payload, blob_digests, manifest_digests, total_size, subject, platforms, kind)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n         ON CONFLICT (repository_id, digest) DO UPDATE SET media_type = EXCLUDED.media_type, created_at = now(),\n                platforms = coalesce(EXCLUDED.platforms, registry_manifests.platforms),\n                -- told from the platforms: not known this time, it stays what it was\n                kind = CASE WHEN EXCLUDED.platforms IS NULL THEN coalesce(registry_manifests.kind, EXCLUDED.kind) ELSE EXCLUDED.kind END\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Bytea",
+        "TextArray",
+        "TextArray",
+        "Int8",
+        "Text",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4a6bfa9ac554570ef66ab20f0bd23fd94cd9fc8d96772846fcb4d118b9fb20c0"
+}

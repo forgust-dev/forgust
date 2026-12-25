@@ -52,6 +52,8 @@ pub struct ReleaseDto {
     pub sources: Vec<Source>,
     /// Released in the future.
     pub upcoming_release: bool,
+    /// The viewer may change and delete it (a protected tag's: as its rule says who may create the tag).
+    pub can_change: bool,
 }
 
 pub fn link_dto(state: &AppState, p: &Project, tag: &str, l: ReleaseLink) -> LinkDto {
@@ -77,6 +79,7 @@ pub async fn views(state: &AppState, principal: &Principal, p: &Project, list: V
     };
     let items: Vec<(&str, &str)> = list.iter().map(|r| (r.description.as_str(), r.tag_name.as_str())).collect();
     let mut html = crate::services::refs::render_at(state, p, &items, code, principal.search_viewer()).await.into_iter();
+    let rights = svc::rights(state, principal, p).await?;
     let mut out = Vec::new();
     for r in list {
         let commit =
@@ -92,6 +95,7 @@ pub async fn views(state: &AppState, principal: &Principal, p: &Project, list: V
             .collect();
         out.push(ReleaseDto {
             description_html: html.next().unwrap_or_default(),
+            can_change: rights.on(&r.tag_name),
             upcoming_release: r.released_at > Utc::now(),
             links: mine.into_iter().map(|l| link_dto(state, p, &r.tag_name, l)).collect(),
             commit,

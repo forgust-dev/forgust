@@ -6,6 +6,7 @@ import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal
 import { api, encPath, qs, refName, type S } from "../../api/client";
 import { ago, inLocale } from "../../words";
 import { Avatar, Empty, GitPerson, ListHead, Q, ShaCopy, Pager, StateBadge } from "../../components/ui";
+import { useListAddress } from "../../components/listAddress";
 import { PagedDiff, firstOf } from "./Diff";
 import { iso, PathCrumbs, RefPicker, useResolved } from "./Code";
 import type { Ctx } from "./Project";
@@ -109,7 +110,7 @@ const PER_PAGE = 40;
 export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
   const { t } = useTranslation(["code", "common"]);
   const r = useResolved(ctx, refAndPath);
-  const [page, setPage] = useState(1);
+  const { page, setPage } = useListAddress();
   const q = useQuery({
     queryKey: ["commits", ctx.p.id, r.data?.commit, r.data?.path, page],
     queryFn: () => api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: r.data!.commit, path: r.data!.path, page, per_page: PER_PAGE })}`),
@@ -128,7 +129,7 @@ export function Commits({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
             <CompareButton ctx={ctx} gitRef={res.ref} />
           </div>
           <Q q={q}>{(list) => (list.length === 0 ? <Empty>{t("commits.none")}</Empty> : <CommitList ctx={ctx} list={list} />)}</Q>
-          <Pager q={q} page={page} count={q.data?.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+          <Pager q={q} page={page} count={q.data?.length} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
         </div>
       )}
     </Q>

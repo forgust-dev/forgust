@@ -429,8 +429,7 @@ pub async fn tag_rights(state: &AppState, principal: &Principal, p: &Project, ta
         return Ok(false);
     }
     let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
-    let mut matching = rules.iter().filter(|r| r.matches(tag)).peekable();
-    Ok(matching.peek().is_none() || matching.any(|r| r.allows(role.level)))
+    Ok(forgust_db::protected_branches::tag_refusal(&rules, tag, role.level).is_none())
 }
 
 /// For one who may not merge into `branch`: who may, in the words of the protected branches'

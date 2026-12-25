@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM registry_tags t USING registry_manifests m\n                  WHERE t.repository_id = $1 AND m.id = t.manifest_id AND $2 = (m.kind IS NOT DISTINCT FROM 'chart')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fefff071a5d0e825951de50abafb621c5a32fb77dbc8789164e53ab63a8be8c0"
+}

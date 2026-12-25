@@ -277,7 +277,7 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
   const released = latest ? (tags.data?.find((x) => x.name === latest.tag_name)?.commit?.committed_at ?? 0) : 0;
   // the tags made since the latest release that have none, the newest first
   const fresh = (tags.data ?? [])
-    .filter((x) => !x.release && (!latest || (x.commit?.committed_at ?? 0) > released))
+    .filter((x) => !x.release && x.can_release && (!latest || (x.commit?.committed_at ?? 0) > released))
     .sort((a, b) => (b.commit?.committed_at ?? 0) - (a.commit?.committed_at ?? 0));
   const first = fresh[0];
   // what the card is about: that tag, else the default branch

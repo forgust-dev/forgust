@@ -2901,10 +2901,49 @@ details[open] > summary:not(.markdown *)::before {
 }
 /* a titled run of entries under the main ones: recent projects, organizations */
 .side-group {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin-top: 14px;
+}
+/* a section's second heading (a project's registries): after a rule the menu's width, which folded
+   leaves its place to the heading's short one */
+.side-group.ruled {
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.side-group.ruled::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--border);
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+.sidebar.collapsed .side-group.ruled::before {
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+/* the "+" of a group one adds to, on its heading's line; folded, out of the rail */
+.side-add {
+  position: absolute;
+  top: 7px;
+  right: 0;
+}
+.side-add > .icon-btn:is(:hover, [data-popup-open]) {
+  background: var(--side-hover);
+}
+/* a finger's width in the drawer */
+@media (max-width: 900px) {
+  .side-add {
+    top: 4px;
+  }
+  .side-add > .icon-btn.small-icon {
+    width: 32px;
+    height: 32px;
+  }
 }
 .side-heading {
   position: relative;
@@ -2930,6 +2969,10 @@ details[open] > summary:not(.markdown *)::before {
 .sidebar.collapsed .side-heading::before {
   opacity: 1;
   transition: opacity 180ms var(--ease-out) 60ms;
+}
+/* no rule over nothing: a group that has only its "+" */
+.sidebar.collapsed .side-group:not(:has(.side-link)) > .side-heading::before {
+  opacity: 0;
 }
 /* a project's or an organization's tile, the size of an icon */
 /* as wide as the icons above it: the names line up */
@@ -4372,9 +4415,27 @@ details[open] > summary:not(.markdown *)::before {
 .where-card .broken-ask {
   margin-top: 6px;
 }
-/* an environment's or the Pages site's address: a long one wraps anywhere, inside the card */
-.where-card .where-site {
+/* an environment's or the Pages site's address, an image's name: a long one wraps anywhere, inside the card */
+.where-card :is(.where-site, .where-image) {
   overflow-wrap: anywhere;
+}
+/* an image and the command that pulls it, to copy: on its name's line, which it makes no taller; what
+   follows goes across the card */
+.where-image {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.where-image > a {
+  min-width: 0;
+}
+.where-image > .btn {
+  flex: none;
+  margin-block: -3px;
+}
+.where-more {
+  white-space: nowrap;
 }
 .where-card .ms-bar {
   flex: none;
@@ -7295,11 +7356,12 @@ button.time-part:hover {
   color: var(--emph-link);
   font-family: var(--sans);
 }
-/* in one column, a group's and a person's page show their list first, then the facts
-   (a project's page puts its pipeline card first) */
+/* in one column, a group's and a person's page show their list first, a chart's how to install it,
+   then the facts (a project's page puts its pipeline card first) */
 @media (max-width: 1000px) {
   .group-layout .repo-about,
   .profile-page .repo-about,
+  .chart-layout .repo-about,
   .work-page .repo-about {
     order: 0;
   }
@@ -9179,14 +9241,14 @@ a.row-title:hover,
 }
 /* the dot in the part's padding, out of its flow: a part on two lines has both under its first
    word, and a link's underline leaves the dot out */
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge) {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
   position: relative;
   min-width: 0;
   margin-left: calc(-1 * var(--sep));
   padding-left: var(--sep);
   overflow-wrap: anywhere;
 }
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge)::before {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
   content: "·";
   position: absolute;
   left: 0;
@@ -9195,7 +9257,7 @@ a.row-title:hover,
   font-weight: 400;
   text-align: center;
 }
-:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge)) {
+:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)) {
   margin-right: calc(8px - var(--sep));
 }
 /* what only a phone shows: on a wider screen it stands elsewhere in the row; a badge among the
@@ -12607,24 +12669,205 @@ span.ide-deleted {
   }
 }
 
-/* container registry */
-.registry-howto {
-  padding: 10px 14px;
+/* container registry: how to push to it, in the page while it is empty, else in a window */
+.registry-push {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.registry-howto[open] summary {
-  margin-bottom: 8px;
+.registry-push p,
+.registry-form p {
+  margin: 0;
 }
-.registry-howto summary {
-  font-weight: 600;
+/* all the tags of an image, as many lines as they take */
+.registry-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
-.registry-repo {
-  padding: 10px 14px;
+.registry-tags > button.pill {
+  cursor: pointer;
 }
-.registry-repo > .row > .link-btn {
-  text-align: left;
+.registry-tags > button.pill:hover {
+  background: var(--row-hover);
+  color: var(--text);
 }
-.registry-repo .list {
+/* the name an image listed by its commit also has, and how many more: a chip among its facts */
+.registry-named {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* the cleanup in words, its buttons at the right, under them where there is no room */
+.registry-cleanup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 16px;
+}
+.registry-cleanup > .grow {
+  flex: 1 1 320px;
+}
+.registry-cleanup p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+.registry-cleanup code {
+  overflow-wrap: anywhere;
+}
+/* an image's address: its place quieter than its name, both as a machine reads them */
+.registry-path {
+  min-width: 0;
+  font-family: var(--mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+}
+/* a tag's page, titled with its image, which leads to it: seen without a pointer to hover it */
+.registry-of {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+.registry-of:hover {
+  color: var(--accent);
+}
+.registry-place {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+/* a tag's name may be 128 characters long */
+.registry-tag {
+  min-width: 0;
+  max-width: 100%;
+}
+/* cut at its end alone, not under its letters */
+.registry-tag > .ellipsis {
+  line-height: 1.6;
+}
+.registry-pull {
+  gap: 8px;
+}
+.registry-pull p {
+  margin: 0;
+}
+.registry-same {
+  gap: 6px;
   margin-top: 8px;
+}
+/* an image's layers: its number, the step that made it, its weight in the whole, its size */
+.registry-layers {
+  container: layers / inline-size;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.registry-layers > .item {
+  align-items: flex-start;
+}
+.registry-layers code {
+  min-width: 0;
+  max-height: 6lh;
+  overflow: auto;
+  font-size: 12.5px;
+  font-variant-ligatures: none;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.registry-n {
+  flex: none;
+  min-width: 2ch;
+  color: var(--text-faint);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  text-align: right;
+}
+.registry-layers .storage-bar {
+  flex: none;
+  width: 90px;
+  margin-top: 6px;
+}
+.registry-layers .storage-size {
+  flex: none;
+  min-width: 68px;
+  color: var(--text-muted);
+}
+@container layers (width < 520px) {
+  .registry-layers .storage-bar {
+    display: none;
+  }
+}
+/* what an image says of itself, in the card beside its layers */
+.registry-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 0;
+}
+.registry-facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+.registry-facts dt {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-muted);
+}
+.registry-facts dt > svg {
+  flex: none;
+  height: 1lh;
+}
+.registry-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.registry-facts code {
+  font-size: 12.5px;
+}
+.registry-labels {
+  margin-top: 12px;
+}
+.registry-labels dl {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+}
+.registry-labels dt {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.registry-labels dd {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+/* the images a job pushed, in the panel of its log's bar */
+.pushed-images {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pushed-images > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pushed-images > li > .grow {
+  min-width: 0;
+}
+.pushed-images .row {
+  gap: 6px 10px;
 }
 
 /* request changes: a comment with the verdict */
@@ -13503,6 +13746,11 @@ mark {
 }
 .list > .item.wrap > .grow {
   min-width: 12rem;
+}
+/* an event names what machines read, with no space to break at (an image, an address): on a phone it
+   breaks before it reaches the time */
+.list > .item.audit-row > .grow {
+  overflow-wrap: anywhere;
 }
 /* a machine's access says too much to share its lines with its buttons there */
 @media (max-width: 600px) {

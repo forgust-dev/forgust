@@ -6,9 +6,10 @@ import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "../../
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownToLine, ChevronDown, ChevronRight, Clock, Download, FileText, FolderOpen, Play, RotateCcw, Square, WrapText } from "lucide-react";
 import { SPINNER_DELAY, useArriving } from "../../../shell/arrive";
-import { api, type S, shortPin } from "../../../api/client";
+import { api, nameOf, type S, shortPin } from "../../../api/client";
 import { ago, inLocale, moment, size, until } from "../../../words";
-import { Q, useWaiting } from "../../../components/ui";
+import { CopyCommand, Q, useWaiting } from "../../../components/ui";
+import { partOf, platformsText, registryLink, TagChips, takeCommand, takenBy } from "../../../components/registry";
 import { columns, remeasure, useCharWidth, useWidth } from "../../../components/hscroll";
 import { useProjectEvents } from "../../../shell/live";
 import { useMedia } from "../../../shell/media";
@@ -464,6 +465,38 @@ function Kept({ j }: { j: S["JobDetail"] }) {
   );
 }
 
+/** The images, or the charts, it pushed to the project's registry: those a tag of its own still leads to. */
+function Pushed({ ctx, images }: { ctx: Ctx; images: S["PushedImage"][] }) {
+  return (
+    <ul className="pushed-images">
+      {images.map((i) => {
+        const part = partOf(i.kind);
+        const name = i.repository || nameOf(i.location);
+        const to = (tag: string) => registryLink(ctx.web, part, i.repository_id, tag);
+        const tag = takenBy(i);
+        return (
+          <li key={`${i.repository_id}:${i.digest}`}>
+            <div className="grow">
+              <div className="row wrap">
+                <Link to={registryLink(ctx.web, part, i.repository_id)}>
+                  <strong>{name}</strong>
+                </Link>
+                <TagChips to={to} tags={i.names} />
+                <TagChips to={to} tags={i.shas} sha />
+              </div>
+              <div className="row-meta">
+                <span>{size(i.total_size)}</span>
+                {!!i.platforms?.length && <span title={i.platforms.join(", ")}>{platformsText(i.platforms)}</span>}
+              </div>
+            </div>
+            <CopyCommand text={takeCommand(part, i.location, tag)} of={`${name}:${tag}`} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** A job's state, beside its name: its word, or why it failed. */
 function JobState({ j }: { j: S["JobDetail"] }) {
   const { t } = useTranslation("ci");
@@ -630,6 +663,10 @@ export function JobPage({ ctx, jobId }: { ctx: Ctx; jobId: number }) {
         const more: More[] = [];
         if (j.actions.length > 0) more.push({ key: "pins", label: pinsLabel(t, j), body: <Pins j={j} /> });
         if (j.artifacts.length > 0) more.push({ key: "artifacts", label: t("job.artifacts", { count: j.artifacts.length }), body: <Kept j={j} /> });
+        const images = j.pushed_images.filter((i) => partOf(i.kind) === "containers");
+        const charts = j.pushed_images.filter((i) => partOf(i.kind) === "helm");
+        if (images.length > 0) more.push({ key: "images", label: t("job.images", { count: images.length }), body: <Pushed ctx={ctx} images={images} /> });
+        if (charts.length > 0) more.push({ key: "charts", label: t("job.charts", { count: charts.length }), body: <Pushed ctx={ctx} images={charts} /> });
         return (
           <div className="stack" style={{ gap: 18 }}>
             {pipeline.data && <PipelineHeader ctx={ctx} p={pipeline.data} tab="jobs" />}

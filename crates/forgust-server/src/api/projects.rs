@@ -142,6 +142,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
     let ancestors = forgust_db::namespaces::find_many(&state.db, &proj.traversal_ids).await?;
     let empty = state.storage.is_empty(proj.id).await.unwrap_or(true);
     let pull_mirror = if role.can_read_code { forgust_db::project_mirrors::pulled_from(&state.db, proj.id).await? } else { None };
+    let registry = crate::registry::address(&state, &proj.full_path);
     Ok(Json(ProjectDetail {
         access_level: forgust_db::access::name(if role.bypass { 0 } else { role.level }).into(),
         can_read_code: role.can_read_code,
@@ -163,7 +164,11 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
             Some(u) => forgust_db::stars::starred(&state.db, u.id, proj.id).await?,
             None => false,
         },
-        registry: crate::registry::address(&state, &proj.full_path),
+        registry_parts: match role.can_read_code && registry.is_some() {
+            true => forgust_db::registry::parts(&state.db, proj.id).await?,
+            false => vec![],
+        },
+        registry,
         project: ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?,
     }))
 }

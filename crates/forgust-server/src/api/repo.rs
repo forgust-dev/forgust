@@ -944,6 +944,8 @@ pub struct TagDto {
     pub release: Option<String>,
     /// A protected tag rule matches it.
     pub protected: bool,
+    /// The viewer may give it a release, and change the one it has.
+    pub can_release: bool,
 }
 
 /// The repository's tags, a page at a time, filtered by name; `x-total` gives how many match.
@@ -959,14 +961,15 @@ pub async fn tags(
     let (page, total) = page_refs(refs, "refs/tags/", &q);
     let names: Vec<String> = page.iter().map(|r| r.name.trim_start_matches("refs/tags/").to_string()).collect();
     let releases = forgust_db::releases::for_tags(&state.db, p.id, &names).await?;
-    let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
+    let rights = crate::services::releases::rights(&state, &v, &p).await?;
     let out: Vec<TagDto> = page
         .into_iter()
         .map(|r| {
             let name = r.name.trim_start_matches("refs/tags/").to_string();
             TagDto {
                 release: releases.iter().find(|x| x.tag_name == name).map(|x| x.name.clone()),
-                protected: rules.iter().any(|r| r.matches(&name)),
+                protected: rights.protects(&name),
+                can_release: rights.on(&name),
                 name,
                 annotated: r.peeled.is_some(),
                 target: r.target,

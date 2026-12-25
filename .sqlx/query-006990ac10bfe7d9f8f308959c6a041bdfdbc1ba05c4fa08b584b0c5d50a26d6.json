@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id AS repository_id, r.name AS repository, m.digest, coalesce(m.kind, 'image') AS \"kind!: ManifestKind\",\n                  m.total_size, m.platforms,\n                  coalesce((array_agg(t.name ORDER BY t.updated_at DESC, t.name) FILTER (WHERE t.sha IS NULL))[1:100], '{}') AS \"names!\",\n                  coalesce((array_agg(t.name ORDER BY length(t.name), t.updated_at DESC, t.name) FILTER (WHERE t.sha IS NOT NULL))[1:100], '{}') AS \"shas!\"\n             FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id JOIN registry_repositories r ON r.id = t.repository_id\n            WHERE t.build_id = $2 AND r.project_id = $1 AND coalesce(m.kind, 'image') IN ('image', 'chart')\n            GROUP BY r.id, m.id ORDER BY r.name, max(t.updated_at) DESC LIMIT 50",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repository_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "repository",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kind!: ManifestKind",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "total_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "total_size"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "platforms",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "platforms"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "shas!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "006990ac10bfe7d9f8f308959c6a041bdfdbc1ba05c4fa08b584b0c5d50a26d6"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE registry_manifests m SET kind = f.kind, platforms = CASE WHEN f.kind = 'image' THEN m.platforms ELSE '{}' END\n           FROM unnest($1::bigint[], $2::text[]) AS f (id, kind) WHERE m.id = f.id AND m.kind IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "50cd58c1bb303f3d109829b4e82f47a2abc0c46776b0f421b5c60f25fd5b3478"
+}

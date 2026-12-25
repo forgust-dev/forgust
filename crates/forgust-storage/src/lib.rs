@@ -97,6 +97,9 @@ pub trait Storage: Send + Sync + 'static {
     async fn disk_size(&self, repo: i64) -> Result<u64>;
     async fn blob(&self, repo: i64, commit: &str, path: &str, max_bytes: usize) -> Result<Blob>;
     async fn commit(&self, repo: i64, rev: &str) -> Result<Option<CommitInfo>>;
+    /// The commits these shas name, whole or cut short (7 characters at least); nothing for those the
+    /// repository does not have, or has two of.
+    async fn commits_named(&self, repo: i64, shas: &[String]) -> Result<Vec<CommitInfo>>;
     async fn log(&self, repo: i64, rev: &str, path: Option<&str>, skip: usize, limit: usize) -> Result<Vec<CommitInfo>>;
     /// The last commit of each entry of the directory `dir` at `commit`, by its
     /// path, or of the entries `only` of it (a few: each slows the walk). Those
