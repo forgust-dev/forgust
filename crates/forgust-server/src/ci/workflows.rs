@@ -648,6 +648,17 @@ async fn insert(
             }
         }
     }
+    if let Ok(jobs) = &planned {
+        let used: std::collections::BTreeMap<&str, _> = jobs
+            .iter()
+            .flat_map(|j| &j.steps)
+            .filter_map(|s| s.kind.pin())
+            .map(|(r, digest, kind)| (r, crate::ci::actions::used(state, r, kind, digest)))
+            .collect();
+        if !used.is_empty() {
+            forgust_db::ci_actions::used(&mut *tx, t.project_id, &used.into_values().collect::<Vec<_>>()).await?;
+        }
+    }
     tx.commit().await.context("pipeline not stored")?;
     Ok(pipeline_id)
 }

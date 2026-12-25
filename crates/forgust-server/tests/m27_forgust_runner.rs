@@ -1447,6 +1447,49 @@ async fn actions_are_pinned_to_a_commit_and_served(pool: sqlx::PgPool) {
         ])
     );
 
+    // the admin area lists both, the workflow's and the one pinned as the job ran
+    let root = srv.user("root2", true).await;
+    let list = |search: &'static str| {
+        let root = &root;
+        async move { root.ok_get(&format!("/api/v1/admin/actions?search={search}")).await }
+    };
+    let all = list("").await;
+    assert_eq!((&all["default_source"], &all["allowed_sources"]), (&json!("self:alice"), &json!([])));
+    let mut found: Vec<_> = all["actions"].as_array().unwrap().iter().map(|a| (a["reference"].clone(), a["url"].clone())).collect();
+    found.sort_by_key(|(r, _)| r.to_string());
+    assert_eq!(found, [(json!("actions/hello@v1"), json!(url)), (json!(full), json!(url))]);
+    // found by a project that uses it, every project counted, each with its own pin
+    let blog = owner.ok_post("/api/v1/projects", json!({ "name": "blog" })).await["id"].as_i64().unwrap();
+    let mut old = forgust_db::ci_actions::Use {
+        reference: "actions/hello@v1".into(),
+        kind: "action",
+        url: Some(url.clone()),
+        digest: "0".repeat(40),
+    };
+    forgust_db::ci_actions::used(&srv.state.db, blog, std::slice::from_ref(&old)).await.unwrap();
+    let hello = list("alice/blog").await["actions"].clone();
+    assert_eq!(hello.as_array().unwrap().len(), 1, "{hello}");
+    assert_eq!((&hello[0]["projects"], &hello[0]["allowed"], &hello[0]["kind"]), (&json!(2), &json!(true), &json!("action")));
+    let used_by = |v: &serde_json::Value| -> std::collections::BTreeMap<String, String> {
+        let each = v["used_by"].as_array().unwrap().iter();
+        each.map(|p| (p["full_path"].as_str().unwrap().to_owned(), p["digest"].as_str().unwrap().to_owned())).collect()
+    };
+    assert_eq!(used_by(&hello[0]), [("alice/app".to_owned(), v1.clone()), ("alice/blog".to_owned(), "0".repeat(40))].into());
+    // a new pin replaces the project's old one
+    old.digest = "1".repeat(40);
+    forgust_db::ci_actions::used(&srv.state.db, blog, &[old]).await.unwrap();
+    assert_eq!(used_by(&list("alice/blog").await["actions"][0])["alice/blog"], "1".repeat(40));
+    assert_eq!(list("nothing-like-it").await["actions"], json!([]));
+    // not used for long: gone
+    sqlx::query("UPDATE ci_action_uses SET last_used_at = now() - interval '91 days' WHERE project_id = $1")
+        .bind(blog)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(forgust_db::ci_actions::forget_unused(&srv.state.db).await.unwrap(), 1);
+    assert_eq!(list("alice/blog").await["actions"], json!([]));
+    assert_eq!(owner.get("/api/v1/admin/actions").await.0, 403, "administrators only");
+
     // a commit of a repository alice can't read, which the server knows
     // (another job pinned it): naming it with another URL gets that URL's
     // files, never the other repository's copy

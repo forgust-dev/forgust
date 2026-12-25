@@ -19,6 +19,7 @@ import { AdminUserEmails } from "../components/UserEmails";
 import { AdminUserSessions } from "../components/Sessions";
 import { AdminBackups, AdminHealth, AdminJobs, AdminOverview, AdminProjects, AdminStorage } from "./AdminTools";
 import { ADMIN_SETTINGS_PAGES, AiReviewAdmin, DependencyUpdatesAdmin, InstanceSettings, RunnersAdmin, SecurityScanningAdmin, SmartViewAdmin } from "./AdminSettings";
+import { AdminActions } from "./AdminActions";
 import { SecretStorageAdmin } from "./AdminSecretStorage";
 import { RunnerPage } from "./RunnerPage";
 
@@ -49,6 +50,7 @@ export function Admin() {
         <Route path="jobs" element={<AdminJobs />} />
         <Route path="health" element={<AdminHealth />} />
         <Route path="runners" element={<RunnersAdmin />} />
+        <Route path="actions" element={<AdminActions />} />
         <Route path="settings" element={<InstanceSettings />} />
         <Route path="dependency-updates" element={<DependencyUpdatesAdmin />} />
         <Route path="security-scanning" element={<SecurityScanningAdmin />} />

@@ -12,6 +12,7 @@ const PAGES = [
   { path: "projects", group: "accounts" },
   { path: "storage", group: "accounts" },
   { path: "runners", group: "automation" },
+  { path: "actions", group: "automation" },
   { path: "dependency-updates", group: "automation" },
   { path: "security-scanning", group: "automation" },
   { path: "ai-review", group: "automation" },

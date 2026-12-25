@@ -380,6 +380,10 @@ async fn sweep_locked(state: &AppState) {
     if let Err(e) = forgust_db::ci_caches::drop_unused(&state.db, state.cfg.ci.cache_unused_days as i32).await {
         tracing::warn!(error = %e, "unused caches not dropped");
     }
+    // actions no pipeline used for a while leave the admin area's list
+    if let Err(e) = forgust_db::ci_actions::forget_unused(&state.db).await {
+        tracing::warn!(error = %e, "unused actions not forgotten");
+    }
     // the registry's stale uploads, cleanup policies and garbage
     if let Err(e) = crate::registry::sweep(state).await {
         tracing::warn!(error = %e, "registry sweep failed");

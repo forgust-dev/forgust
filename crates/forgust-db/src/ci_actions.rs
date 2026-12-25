@@ -1,7 +1,10 @@
 //! The functions a job's functions called by tag, pinned by its runner (those
-//! its steps name are pinned in its spec).
+//! its steps name are pinned in its spec), and what each project uses.
 
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use sqlx::PgExecutor;
+use sqlx::types::Json;
 
 use crate::Result;
 
@@ -14,9 +17,9 @@ pub struct PinnedAction {
 }
 
 /// A pin a runner made while the job ran; the first one stays, and a job
-/// keeps at most `max`.
-pub async fn add(e: impl PgExecutor<'_>, build_id: i64, reference: &str, digest: &str, url: Option<&str>, max: i64) -> Result<()> {
-    sqlx::query!(
+/// keeps at most `max`. Whether it is kept.
+pub async fn add(e: impl PgExecutor<'_>, build_id: i64, reference: &str, digest: &str, url: Option<&str>, max: i64) -> Result<bool> {
+    let done = sqlx::query!(
         "INSERT INTO ci_build_actions (build_id, reference, digest, url)
          SELECT $1, $2, $3, $4 WHERE (SELECT count(*) FROM ci_build_actions WHERE build_id = $1) < $5
          ON CONFLICT (build_id, reference) DO NOTHING",
@@ -28,7 +31,7 @@ pub async fn add(e: impl PgExecutor<'_>, build_id: i64, reference: &str, digest:
     )
     .execute(e)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() > 0)
 }
 
 /// The pins the runner made while `build_id` ran, in the order it made them.
@@ -109,4 +112,101 @@ pub async fn evict_repos(e: impl PgExecutor<'_>, max_bytes: i64) -> Result<Vec<(
     .fetch_all(e)
     .await?;
     Ok(rows.into_iter().map(|r| (r.url, r.sha)).collect())
+}
+
+/// A reference a pipeline of a project pinned, for [`used`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Use {
+    pub reference: String,
+    /// `action`, `image` or `function`.
+    pub kind: &'static str,
+    pub url: Option<String>,
+    pub digest: String,
+}
+
+/// How long an action not used any more is still listed.
+pub const USES_KEPT_DAYS: i32 = 90;
+
+/// `project_id`'s pipelines use `used` (a reference once). A row that says so
+/// already is written again only when it is an hour old.
+pub async fn used(e: impl PgExecutor<'_>, project_id: i64, used: &[Use]) -> Result<()> {
+    let references: Vec<&str> = used.iter().map(|u| u.reference.as_str()).collect();
+    let kinds: Vec<&str> = used.iter().map(|u| u.kind).collect();
+    let urls: Vec<Option<&str>> = used.iter().map(|u| u.url.as_deref()).collect();
+    let digests: Vec<&str> = used.iter().map(|u| u.digest.as_str()).collect();
+    // in one order: two pipelines of the project never wait for each other's rows
+    sqlx::query!(
+        "INSERT INTO ci_action_uses AS u (project_id, reference, kind, url, digest)
+         SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) AS n (reference, kind, url, digest) ORDER BY n.reference
+         ON CONFLICT (project_id, reference) DO UPDATE
+            SET kind = excluded.kind, url = excluded.url, digest = excluded.digest, last_used_at = now()
+          WHERE (u.kind, u.url, u.digest) IS DISTINCT FROM (excluded.kind, excluded.url, excluded.digest)
+             OR u.last_used_at < now() - interval '1 hour'",
+        project_id,
+        &references as &[&str],
+        &kinds as &[&str],
+        &urls as &[Option<&str>],
+        &digests as &[&str],
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Drop the uses older than [`USES_KEPT_DAYS`].
+pub async fn forget_unused(e: impl PgExecutor<'_>) -> Result<u64> {
+    let done = sqlx::query!("DELETE FROM ci_action_uses WHERE last_used_at < now() - make_interval(days => $1)", USES_KEPT_DAYS)
+        .execute(e)
+        .await?;
+    Ok(done.rows_affected())
+}
+
+/// An action or a function in use on the instance.
+#[derive(Debug, Clone)]
+pub struct InUse {
+    pub reference: String,
+    pub kind: String,
+    pub url: Option<String>,
+    pub projects: i64,
+    pub last_used_at: DateTime<Utc>,
+    /// The projects that used it last, at most `max_projects`: [`UsedBy`]s.
+    pub used_by: Json<Vec<UsedBy>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct UsedBy {
+    pub id: i64,
+    pub full_path: String,
+    /// The commit or the image's digest its last pipeline took.
+    pub digest: String,
+    pub last_used_at: DateTime<Utc>,
+}
+
+/// What the instance's pipelines use, in the most projects first. `search`: in
+/// the reference, the repository, a commit or digest, or a project's path.
+pub async fn in_use(e: impl PgExecutor<'_>, search: &str, max_projects: i64, limit: i64, offset: i64) -> Result<Vec<InUse>> {
+    sqlx::query_as!(
+        InUse,
+        r#"WITH uses AS (
+             SELECT u.*, r.path,
+                    row_number() OVER (PARTITION BY u.reference, u.kind, u.url ORDER BY u.last_used_at DESC, u.project_id) AS nth
+               FROM ci_action_uses u
+               JOIN routes r ON r.source_type = 'project' AND r.source_id = u.project_id
+           )
+           SELECT reference, kind, url, count(*) AS "projects!", max(last_used_at) AS "last_used_at!",
+                  jsonb_agg(jsonb_build_object('id', project_id, 'full_path', path, 'digest', digest, 'last_used_at', last_used_at)
+                            ORDER BY nth) FILTER (WHERE nth <= $2) AS "used_by!: Json<Vec<UsedBy>>"
+             FROM uses
+            GROUP BY reference, kind, url
+           HAVING $1 = '' OR strpos(lower(reference), lower($1)) > 0 OR strpos(lower(url), lower($1)) > 0
+               OR bool_or(strpos(digest, lower($1)) > 0 OR strpos(lower(path), lower($1)) > 0)
+            ORDER BY count(*) DESC, lower(reference), reference, url
+            LIMIT $3 OFFSET $4"#,
+        search,
+        max_projects,
+        limit,
+        offset
+    )
+    .fetch_all(e)
+    .await
 }

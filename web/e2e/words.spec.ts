@@ -266,7 +266,7 @@ const PAGES: [string, string, string[], boolean?][] = [
   ["a project's settings for its pipelines and beyond", `${P}/-/settings`, ["/ci_cd", "/automation", "/machine_access", "/integrations"], true],
   ["a group", "/e2e", ["", "/-/analytics", "/-/members", "/-/settings", "/-/settings/organization", "/-/settings/ci_cd", "/-/settings/automation", "/-/settings/machine_access", "/-/settings/integrations"], true],
   ["projects, search and what is new", "", ["/dashboard/projects", "/dashboard/groups", "/explore", "/search?q=cart", "/search?q=cart&type=code", "/new/project", "/new/group", "/import", "/root"]],
-  ["the admin area", "/admin", ["", "/health", "/users", "/projects", "/storage", "/runners", "/dependency-updates"], true],
+  ["the admin area", "/admin", ["", "/health", "/users", "/projects", "/storage", "/runners", "/actions", "/dependency-updates"], true],
   ["the admin area's settings", "/admin", ["/security-scanning", "/ai-review", "/smart-view", "/settings", "/secret-storage", "/jobs", "/backups", "/audit"], true],
   ["your settings", "/profile", ["", "/keys", "/gpg_keys", "/tokens", "/assistants", "/security", "/sessions", "/notifications", "/appearance"], true],
 ];

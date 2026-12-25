@@ -10,6 +10,55 @@
     "version": "v1"
   },
   "paths": {
+    "/api/v1/admin/actions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The actions and functions pipelines used lately, and the projects that use them.",
+        "description": "`search` looks in the reference, the repository, the commit or digest, and\nthe projects' paths. Those Forgust runs itself (`actions/checkout`,\n`actions/cache`…) and a repository's own (`./path`) are not listed.",
+        "operationId": "in_use",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionsInUse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/ai_review": {
       "get": {
         "tags": [
@@ -11161,6 +11210,54 @@
           }
         }
       },
+      "ActionInUse": {
+        "type": "object",
+        "required": [
+          "reference",
+          "kind",
+          "allowed",
+          "projects",
+          "last_used_at",
+          "used_by"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Whether `ci.action_sources` allows it now: a new pipeline that uses one it doesn't is refused."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`action` (`action.yml` from a git repository), `image` (a `docker://`\naction) or `function` (`func.yml`, from a registry)."
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "projects": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many projects use it."
+          },
+          "reference": {
+            "type": "string",
+            "description": "As workflows name it (`actions/setup-node@v7`)."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An action's repository."
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsedBy"
+            },
+            "description": "Those that used it last, at most 100."
+          }
+        }
+      },
       "ActionKind": {
         "type": "string",
         "enum": [
@@ -11202,6 +11299,40 @@
               "null"
             ],
             "description": "An action's repository, where its commit was pinned."
+          }
+        }
+      },
+      "ActionsInUse": {
+        "type": "object",
+        "required": [
+          "default_source",
+          "allowed_sources",
+          "kept_days",
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionInUse"
+            },
+            "description": "A page of them, those in the most projects first."
+          },
+          "allowed_sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The only places actions may come from (`ci.action_sources`); empty: any."
+          },
+          "default_source": {
+            "type": "string",
+            "description": "Where `owner/repo@ref` comes from (`ci.actions_default`): a forge's URL,\n`self:<group>`, or empty when actions are named by their full URL only."
+          },
+          "kept_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many days an action no pipeline uses any more stays listed."
           }
         }
       },
@@ -29201,6 +29332,32 @@
           "url": {
             "type": "string",
             "description": "`/uploads/<secret>/<name>` (GitLab's project-relative form)."
+          }
+        }
+      },
+      "UsedBy": {
+        "type": "object",
+        "required": [
+          "id",
+          "full_path",
+          "digest",
+          "last_used_at"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "The commit or the image's digest its last pipeline took."
+          },
+          "full_path": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

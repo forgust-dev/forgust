@@ -83,6 +83,29 @@ pub(crate) fn url_of(state: &AppState, reference: &str) -> Option<String> {
     locate(state, reference).ok().map(|(url, _)| url)
 }
 
+/// `reference`, pinned to `digest`, as the list of what projects use keeps it.
+pub(crate) fn used(state: &AppState, reference: &str, kind: PinKind, digest: &str) -> forgust_db::ci_actions::Use {
+    let (kind, url) = match kind {
+        PinKind::Action => ("action", url_of(state, reference)),
+        PinKind::Image => ("image", None),
+        PinKind::Function => ("function", None),
+    };
+    forgust_db::ci_actions::Use { reference: reference.to_owned(), kind, url, digest: digest.to_owned() }
+}
+
+/// Whether `ci.action_sources` allows `reference` now (`url`: an action's repository).
+pub(crate) fn allowed_now(state: &AppState, reference: &str, url: Option<&str>) -> bool {
+    let sources = &state.cfg.ci.action_sources;
+    match (url, ActionRef::parse(reference)) {
+        (Some(url), _) => action_allowed(sources, without_scheme(url)),
+        // an image is checked under its whole name
+        (None, Ok(ActionRef::Docker { image })) => {
+            forgust_oci::ImageRef::parse(&image).is_ok_and(|i| action_allowed(sources, &i.canonical()))
+        }
+        (None, _) => action_allowed(sources, reference),
+    }
+}
+
 fn external(state: &AppState) -> &str {
     state.cfg.server.external_url.trim_end_matches('/')
 }
@@ -652,7 +675,11 @@ async fn resolve(
             // may have pinned it first, or taken the last place
             let stored = forgust_db::ci_actions::of_build(&state.db, b.id).await.map_err(internal)?;
             match stored.into_iter().find(|s| s.reference == r) {
-                Some(s) => Ok(answer(&s.digest)),
+                Some(s) => {
+                    let u = used(&state, r, PinKind::Action, &s.digest);
+                    forgust_db::ci_actions::used(&state.db, b.project_id, &[u]).await.map_err(internal)?;
+                    Ok(answer(&s.digest))
+                }
                 None => Err(too_many()),
             }
         }
