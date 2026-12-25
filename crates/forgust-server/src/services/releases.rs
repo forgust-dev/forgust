@@ -94,7 +94,11 @@ async fn require_tag(state: &AppState, principal: &Principal, p: &Project, tag: 
     let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
     let level = crate::hooks::push_level(state, principal, p.id).await?;
     match tag_refusal(&rules, tag, level) {
-        None => Ok(()),
+        None => {
+            let enough = |own: i16| own < DEVELOPER || tag_refusal(&rules, tag, own).is_none();
+            crate::auth::authz::past_rule(state, principal, p.id, "Push", enough).await;
+            Ok(())
+        }
         Some(None) => Err(ApiError::forbidden(format!("{tag} is a protected tag: no one may create or change its release"))),
         Some(Some(role)) => {
             Err(ApiError::forbidden(format!("{tag} is a protected tag: its release requires the {} role", forgust_db::access::name(role))))

@@ -254,8 +254,8 @@ async fn related_mrs(state: &AppState, p: &Project, i: &Issue, members: bool) ->
 #[utoipa::path(get, path = "/api/v1/projects/{id}/issues/{iid}", responses((status = 200, body = IssueDetail)), tag = "issues")]
 pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, iid)): Path<(String, i64)>) -> ApiResult<Json<IssueDetail>> {
     let (p, i) = load(&state, &v, &id, iid).await?;
-    let can_edit = v.direct_user().is_some() && issues::may_edit(&state, &v, &p, &i).await.is_ok();
-    let can_label = v.direct_user().is_some() && can_project(&state, &v, ProjectAction::Push, &p).await?;
+    let can_edit = v.direct_user().is_some() && crate::auth::authz::asking(issues::may_edit(&state, &v, &p, &i)).await.is_ok();
+    let can_label = v.direct_user().is_some() && crate::auth::authz::asking(can_project(&state, &v, ProjectAction::Push, &p)).await?;
     let can_comment_internal = can_project(&state, &v, ProjectAction::ReadInternal, &p).await?;
     let can_assign = can_comment_internal || v.direct_user().is_some_and(|u| i.author_id == Some(u.id));
     let can_set_confidential = !p.archived() && issues::may_set_confidential(&state, &v, &i, can_comment_internal).await?;

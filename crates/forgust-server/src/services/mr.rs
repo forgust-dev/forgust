@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 
 use super::audit;
 use crate::auth::Principal;
-use crate::auth::authz::{ProjectAction, can_project, project_role, require_project};
+use crate::auth::authz::{ProjectAction, can_project, past_role, past_rule, project_role, require_project};
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
 use crate::jobs::{PostReceive, RefUpdate};
@@ -415,8 +415,19 @@ pub async fn branch_rights(state: &AppState, principal: &Principal, p: &Project,
     if matching.is_empty() {
         return Ok(true);
     }
-    let allows = |lvl: i16| lvl > 0 && role.level >= lvl.max(DEVELOPER);
-    Ok(matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))
+    let ok = branch_allows(&matching, role.level, or_push);
+    // running on it (merging says it itself, once done): below Developer, `can_project` said it
+    if ok && or_push {
+        past_rule(state, principal, p.id, "Push", |own| own < DEVELOPER || branch_allows(&matching, own, or_push)).await;
+    }
+    Ok(ok)
+}
+
+/// Whether the rules matching a branch let a role merge into it (or, with `or_push`, push to it).
+fn branch_allows(matching: &[&forgust_db::protected_branches::ProtectedBranch], level: i16, or_push: bool) -> bool {
+    let allows = |lvl: i16| lvl > 0 && level >= lvl.max(DEVELOPER);
+    level >= DEVELOPER
+        && (matching.is_empty() || matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))
 }
 
 /// Developer+ and, on a protected tag, a matching rule's level to create it.
@@ -429,7 +440,12 @@ pub async fn tag_rights(state: &AppState, principal: &Principal, p: &Project, ta
         return Ok(false);
     }
     let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
-    Ok(forgust_db::protected_branches::tag_refusal(&rules, tag, role.level).is_none())
+    let allows = |level: i16| forgust_db::protected_branches::tag_refusal(&rules, tag, level).is_none();
+    let ok = allows(role.level);
+    if ok {
+        past_rule(state, principal, p.id, "Push", |own| own < DEVELOPER || allows(own)).await;
+    }
+    Ok(ok)
 }
 
 /// For one who may not merge into `branch`: who may, in the words of the protected branches'
@@ -810,6 +826,13 @@ pub async fn merge(
         // the next layer may have been waiting for this one to auto-merge
         super::auto_merge::poke(state, p.id, n.iid).await;
     }
+    // merged already: rules that can't be read must not fail it
+    if principal.is_admin()
+        && let Ok(rules) = forgust_db::protected_branches::list(&state.db, p.id).await
+    {
+        let matching = forgust_db::protected_branches::matching(&rules, &mr.target_branch);
+        past_rule(state, principal, p.id, "Merge", |own| branch_allows(&matching, own, false)).await;
+    }
     audit(
         state,
         principal,
@@ -1033,6 +1056,7 @@ pub async fn approve(state: &AppState, principal: &Principal, p: &Project, mr: &
     if mr.state != "opened" {
         return Err(ApiError::conflict("only open merge requests can be approved"));
     }
+    past_role(state, principal, p.id, "Review", forgust_db::access::REPORTER).await;
     if approve {
         let new = mrdb::approve(&state.db, mr.id, user.id).await?;
         super::people::reviewed(state, mr, user.id, super::people::ReviewAction::Approved).await;
@@ -1158,6 +1182,9 @@ pub async fn add_note(
     }
     if internal && !members {
         return Err(ApiError::forbidden("internal comments need at least the Reporter role"));
+    }
+    if internal {
+        past_role(state, principal, p.id, "Internal", forgust_db::access::REPORTER).await;
     }
     let id = mrdb::add_note(&state.db, mr.id, Some(user.id), parent_id, body, false, internal, pos).await?;
     mrdb::touch(&state.db, mr.id).await?;

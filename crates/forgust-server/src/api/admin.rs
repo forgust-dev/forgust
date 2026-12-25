@@ -169,8 +169,17 @@ pub async fn set_default_quota(
 ) -> ApiResult<Json<serde_json::Value>> {
     valid_quota(req.bytes)?;
     let bytes = req.bytes.filter(|b| *b > 0);
+    let previous = forgust_db::quotas::default_quota(&state.db).await?;
     forgust_db::quotas::set_default_quota(&state.db, bytes).await?;
-    services::audit(&state, &p, "storage_quota_changed", None, json!({ "scope": "default", "bytes": bytes }), None).await;
+    services::audit(
+        &state,
+        &p,
+        "storage_quota_changed",
+        None,
+        json!({ "scope": "default", "bytes": bytes, "previous_bytes": previous }),
+        None,
+    )
+    .await;
     quotas_changed(&state).await;
     Ok(Json(json!({ "bytes": bytes })))
 }
@@ -188,8 +197,17 @@ pub async fn set_namespace_quota(
     if ns.parent_id.is_some() {
         return Err(ApiError::bad("quotas are set on top-level groups (a subgroup counts for its organization) or on projects"));
     }
+    let previous = forgust_db::quotas::namespace_own_quota(&state.db, ns.id).await?;
     forgust_db::quotas::set_namespace_quota(&state.db, ns.id, req.bytes).await?;
-    services::audit(&state, &p, "storage_quota_changed", Some(("namespace", ns.id)), json!({ "bytes": req.bytes }), None).await;
+    services::audit(
+        &state,
+        &p,
+        "storage_quota_changed",
+        Some(("namespace", ns.id)),
+        json!({ "bytes": req.bytes, "previous_bytes": previous }),
+        None,
+    )
+    .await;
     quotas_changed(&state).await;
     Ok(Json(json!({ "bytes": req.bytes })))
 }
@@ -205,8 +223,17 @@ pub async fn set_project_quota(
     valid_quota(req.bytes)?;
     let proj = forgust_db::projects::find(&state.db, id).await?.ok_or(ApiError::NotFound)?;
     let bytes = req.bytes.filter(|b| *b > 0);
+    let previous = forgust_db::quotas::limits(&state.db, proj.id).await?.and_then(|l| l.project_quota);
     forgust_db::quotas::set_project_quota(&state.db, proj.id, bytes).await?;
-    services::audit(&state, &p, "storage_quota_changed", Some(("project", proj.id)), json!({ "bytes": bytes }), None).await;
+    services::audit(
+        &state,
+        &p,
+        "storage_quota_changed",
+        Some(("project", proj.id)),
+        json!({ "bytes": bytes, "previous_bytes": previous }),
+        None,
+    )
+    .await;
     quotas_changed(&state).await;
     Ok(Json(json!({ "bytes": bytes })))
 }
@@ -547,8 +574,9 @@ pub async fn set_banner(
         return Err(ApiError::bad("tone is info or warn"));
     }
     let b = forgust_db::admin::Banner { text, tone: b.tone, until: b.until };
+    let before = forgust_db::admin::banner(&state.db).await?;
     forgust_db::admin::set_banner(&state.db, &b).await?;
-    services::audit(&state, &p, "banner_set", None, json!({ "text": b.text, "until": b.until }), None).await;
+    services::audit(&state, &p, "banner_set", None, services::settings_change(&before, &b), None).await;
     Ok(Json(b))
 }
 
@@ -1300,7 +1328,7 @@ pub async fn update_settings(
     }
     forgust_db::settings::update(&mut *tx, &after).await?;
     tx.commit().await?;
-    services::audit(&state, &p, "instance_settings_updated", None, serde_json::to_value(&after).unwrap_or_default(), None).await;
+    services::audit(&state, &p, "instance_settings_updated", None, services::settings_change(&before, &after), None).await;
     // turned (back) on: hear of the latest release now, not at the next 6-hourly check
     if after.update_check_enabled
         && !before.update_check_enabled

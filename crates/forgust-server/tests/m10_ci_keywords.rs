@@ -1135,3 +1135,41 @@ async fn a_blocked_users_jobs_are_canceled(pool: sqlx::PgPool) {
     // the runner looks again within its periodic check
     assert_eq!(fx.next().await.job.pipeline_id, pipeline(&fx, 3).await["id"].as_i64().unwrap());
 }
+
+/// What an administrator deploys past an environment's rule is in the audit log once, as the job
+/// starts, and never from the address of whoever made way for it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_administrators_deployment_is_recorded_once(pool: sqlx::PgPool) {
+    let ci = workflow(
+        r#"  hold: { concurrency: prod, steps: [{ run: x }] }
+  deploy: { when: manual, concurrency: prod, environment: { name: production, on-stop: stop }, steps: [{ run: y }] }
+  stop: { when: manual, environment: { name: production, action: stop }, steps: [{ run: z }] }
+"#,
+    );
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    protect_production_and_main(&fx).await;
+    let root = fx.srv.user("root", true).await;
+    fx.owner.ok_post(&format!("/api/v1/projects/{}/members", fx.project), json!({ "username": "root", "access_level": "developer" })).await;
+    let db = fx.srv.state.db.clone();
+    let rows = || async {
+        let sql = "SELECT details ->> 'action', ip IS NOT NULL FROM audit_events WHERE action = 'admin_bypass' ORDER BY id";
+        sqlx::query_as::<_, (String, bool)>(sql).fetch_all(&db).await.unwrap()
+    };
+    let deploy = job_named(&pipeline(&fx, 1).await, "deploy")["id"].as_i64().unwrap();
+    root.ok_post(&format!("/api/v1/projects/{}/jobs/{deploy}/play", fx.project), json!({})).await;
+    assert_eq!(status(&pipeline(&fx, 1).await, "deploy"), "waiting_for_resource");
+    assert_eq!(rows().await, [], "nothing deployed yet");
+    // the owner's request lets it start
+    job_action(&fx, 1, "hold", "cancel").await;
+    assert_eq!(status(&pipeline(&fx, 1).await, "deploy"), "pending");
+    assert_eq!(rows().await, [("Deploy".to_string(), false)]);
+
+    // stopping it runs its job: one more, theirs
+    let job = fx.next().await;
+    assert_eq!(job.job.name, "deploy");
+    job.complete(&fx.srv, &[], Outcome::Success).await;
+    let envs = format!("/api/v1/projects/{}/environments", fx.project);
+    let id = root.ok_get(&envs).await[0]["id"].as_i64().unwrap();
+    root.ok_post(&format!("{envs}/{id}/stop"), json!({})).await;
+    assert_eq!(rows().await[1..], [("Deploy".to_string(), true)]);
+}

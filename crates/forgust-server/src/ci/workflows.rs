@@ -941,13 +941,15 @@ async fn may_follow(state: &AppState, pl: &forgust_db::ci::Pipeline) -> anyhow::
     let Some(user) = pl.user_id else { return Ok(false) };
     let Some(user) = forgust_db::users::find(&state.db, user).await?.filter(|u| u.is_active()) else { return Ok(false) };
     let principal = crate::auth::Principal::User { user, scopes: None };
-    let may = if pl.merge_request_id.is_some() {
-        use crate::auth::authz::{ProjectAction, can_project};
-        can_project(state, &principal, ProjectAction::Push, &project).await
-    } else {
-        crate::ci::may_run(state, &principal, &project, &pl.git_ref, pl.tag).await
-    };
-    may.map_err(|e| anyhow::anyhow!("{e:?}"))
+    let may = crate::auth::authz::asking(async {
+        if pl.merge_request_id.is_some() {
+            use crate::auth::authz::{ProjectAction, can_project};
+            can_project(state, &principal, ProjectAction::Push, &project).await
+        } else {
+            crate::ci::may_run(state, &principal, &project, &pl.git_ref, pl.tag).await
+        }
+    });
+    may.await.map_err(|e| anyhow::anyhow!("{e:?}"))
 }
 
 async fn after_insert(

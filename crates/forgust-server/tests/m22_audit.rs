@@ -268,3 +268,278 @@ async fn older_rows_lose_names_and_addresses(pool: sqlx::PgPool) {
         ]
     );
 }
+
+/// What administrators' rights were used for on a target, in order.
+async fn bypasses(srv: &TestServer, target: i64) -> Vec<String> {
+    let all = srv.audit_events("admin_bypass").await;
+    all.into_iter().filter(|(_, t, _)| *t == Some(target)).map(|(_, _, d)| d["action"].as_str().unwrap().to_string()).collect()
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_administrators_own_role_is_no_bypass(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let admin = srv.user("root", true).await;
+    let (org, _sub, project) = org_project(&owner).await;
+    let members = format!("/api/v1/groups/{org}/members");
+    let path = format!("/api/v1/projects/{project}/milestones");
+    let milestone = |title: &str| admin.ok_post(&path, json!({ "title": title }));
+
+    // a Developer may push, not change the settings
+    owner.ok_post(&members, json!({ "username": "root", "access_level": "developer" })).await;
+    milestone("one").await;
+    assert_eq!(bypasses(&srv, project).await, [""; 0]);
+    admin.ok_get(&format!("/api/v1/projects/{project}/hooks")).await;
+    assert_eq!(bypasses(&srv, project).await, ["Admin"]);
+
+    // a Maintainer may add projects, not subgroups (the default policy)
+    owner.ok_post(&members, json!({ "username": "root", "access_level": "maintainer" })).await;
+    admin.ok_post("/api/v1/projects", json!({ "name": "New", "path": "new", "namespace_id": org })).await;
+    assert_eq!(bypasses(&srv, org).await, [""; 0]);
+    admin.ok_post("/api/v1/groups", json!({ "name": "Sub", "path": "sub", "parent_id": org })).await;
+    assert_eq!(bypasses(&srv, org).await, ["CreateSubgroup"]);
+
+    // no role at all: a use of their rights
+    let (status, _) = owner.delete(&format!("{members}/{}", srv.user_id("root").await)).await;
+    assert_eq!(status, 200);
+    milestone("two").await;
+    assert_eq!(bypasses(&srv, project).await, ["Admin", "Push"]);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn only_a_push_is_a_push(pool: sqlx::PgPool) {
+    if !has("git") {
+        return;
+    }
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    srv.user("root", true).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("seed");
+    seed_repo(&work).await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    let http = reqwest::Client::new();
+    let pw = password("root");
+    let lfs = |path: &str, body: Value| {
+        let url = format!("{}/acme/platform/api.git/info/lfs/{path}", srv.base);
+        let req = http.post(url).basic_auth("root", Some(&pw)).body(body.to_string());
+        async move { req.send().await.unwrap().status().as_u16() }
+    };
+    let token = |actions: &str| {
+        let scope = format!("repository:acme/platform/api:{actions}");
+        let req = http.get(format!("{}/jwt/auth", srv.base)).query(&[("service", "container_registry"), ("scope", &scope)]);
+        let req = req.basic_auth("root", Some(&pw));
+        async move { req.send().await.unwrap().status().as_u16() }
+    };
+
+    // reading: a clone, an LFS download, the locks before a push, an image's pull
+    let dir = srv.work_dir("clone");
+    must(git(&dir, &["clone", "-q", &srv.http_url("root", "acme/platform/api"), "."]).await);
+    assert_eq!(lfs("objects/batch", json!({ "operation": "download", "objects": [] })).await, 200);
+    assert_eq!(lfs("locks/verify", json!({})).await, 200);
+    assert_eq!(token("pull").await, 200);
+    assert_eq!(bypasses(&srv, project).await, [""; 0]);
+
+    // a push, once; a lock; a token to push an image
+    must(git(&dir, &["push", "-q", &srv.http_url("root", "acme/platform/api"), "main:theirs"]).await);
+    assert_eq!(bypasses(&srv, project).await, ["Push"]);
+    assert_eq!(lfs("locks", json!({ "path": "a.bin" })).await, 201);
+    assert_eq!(bypasses(&srv, project).await, ["Push"; 2]);
+    sqlx::query("DELETE FROM audit_events").execute(&srv.state.db).await.unwrap();
+    assert_eq!(token("pull,push").await, 200);
+    assert_eq!(bypasses(&srv, project).await, ["PushImages"]);
+
+    // files uploaded one after the other: one row
+    sqlx::query("DELETE FROM audit_events").execute(&srv.state.db).await.unwrap();
+    for data in ["one", "two"] {
+        use sha2::Digest;
+        let oid = hex::encode(sha2::Sha256::digest(data));
+        let url = format!("{}/acme/platform/api.git/info/lfs/objects/{oid}", srv.base);
+        assert_eq!(http.put(url).basic_auth("root", Some(&pw)).body(data).send().await.unwrap().status(), 200);
+    }
+    assert_eq!(bypasses(&srv, project).await, ["Push"]);
+}
+
+/// Only the last event of `action`: its target and details.
+async fn last(srv: &TestServer, action: &str) -> (Option<i64>, Value) {
+    let (_, target, details) = srv.audit_events(action).await.pop().unwrap_or_else(|| panic!("no {action}"));
+    (target, details)
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn ci_changes_are_recorded_never_a_value(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let admin = srv.user("root", true).await;
+    let (org, _sub, project) = org_project(&owner).await;
+    let other = owner.ok_post("/api/v1/projects", json!({ "name": "Other", "path": "other" })).await["id"].as_i64().unwrap();
+    let at = |path: &str| format!("/api/v1/projects/{project}/{path}");
+
+    // variables
+    owner.ok_post(&at("variables"), json!({ "key": "TOKEN", "value": "hunter2hunter2", "masked": true })).await;
+    let (target, d) = last(&srv, "ci_variable_set").await;
+    assert_eq!((target, &d["key"], &d["masked"], &d["previous"]), (Some(project), &json!("TOKEN"), &json!(true), &Value::Null));
+    owner.ok_post(&at("variables"), json!({ "key": "TOKEN", "protected": true })).await;
+    let (_, d) = last(&srv, "ci_variable_set").await;
+    assert_eq!((&d["protected"], &d["previous"]["protected"], &d["value_entered"]), (&json!(true), &json!(false), &json!(false)));
+    assert_eq!(owner.delete(&at("variables/TOKEN")).await.0, 200);
+    assert_eq!(last(&srv, "ci_variable_removed").await, (Some(project), json!({ "key": "TOKEN" })));
+    owner.ok_post(&format!("/api/v1/groups/{org}/variables"), json!({ "key": "G", "value": "hunter2hunter2" })).await;
+    assert_eq!(last(&srv, "ci_variable_set").await.0, Some(org));
+    assert_eq!(owner.delete(&format!("/api/v1/groups/{org}/variables/G")).await.0, 200);
+    assert_eq!(last(&srv, "ci_variable_removed").await.0, Some(org));
+
+    // runners
+    let r = owner.ok_post(&at("runners"), json!({ "description": "box" })).await["id"].as_i64().unwrap();
+    assert_eq!(last(&srv, "runner_added").await, (Some(project), json!({ "runner": r, "name": "box", "kind": "project" })));
+    owner.ok_put(&format!("/api/v1/runners/{r}"), json!({ "description": "box", "paused": true })).await;
+    assert_eq!(last(&srv, "runner_changed").await.1["previous"], json!({ "paused": false }));
+    owner.ok_post(&format!("/api/v1/runners/{r}/reset_token"), json!({})).await;
+    assert_eq!(last(&srv, "runner_token_reset").await.0, Some(project));
+    assert_eq!(owner.delete(&format!("/api/v1/runners/{r}")).await.0, 200);
+    assert_eq!(last(&srv, "runner_removed").await.0, Some(project));
+    admin.ok_post("/api/v1/admin/runners", json!({ "description": "shared" })).await;
+    assert_eq!(last(&srv, "runner_added").await.0, None);
+
+    // job tokens and settings
+    owner.ok_post(&at("job_token_allowlist"), json!({ "project": "olivia/other" })).await;
+    let source = json!({ "project": "olivia/other", "project_id": other });
+    assert_eq!(last(&srv, "job_token_access_added").await, (Some(project), source.clone()));
+    assert_eq!(owner.delete(&at(&format!("job_token_allowlist/{other}"))).await.0, 200);
+    assert_eq!(last(&srv, "job_token_access_removed").await, (Some(project), source));
+    let mut settings = owner.ok_get(&at("ci/settings")).await;
+    settings["only_merge_if_pipeline_succeeds"] = json!(true);
+    owner.ok_put(&at("ci/settings"), settings).await;
+    assert_eq!(last(&srv, "ci_settings_changed").await.1["previous"], json!({ "only_merge_if_pipeline_succeeds": false }));
+
+    // webhooks: their site alone, added and removed
+    let secret = "https://8.8.8.8/services/T000/B000/hunter2hunter2";
+    owner.ok_post(&at("hooks"), json!({ "url": secret, "events": ["push"] })).await;
+    let hook: i64 = sqlx::query_scalar("SELECT max(id) FROM webhooks").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(last(&srv, "webhook_added").await.1["url"], "https://8.8.8.8");
+    assert_eq!(owner.delete(&at(&format!("hooks/{hook}"))).await.0, 200);
+    assert_eq!(last(&srv, "webhook_removed").await, (Some(project), json!({ "url": "https://8.8.8.8", "events": ["push"] })));
+
+    let leaked: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE details::text LIKE '%hunter2%'")
+        .fetch_one(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(leaked, 0);
+    // each with the address it came from
+    let without: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit_events WHERE ip IS NULL AND action ~ '^(ci_|runner_|webhook_)'")
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+    assert_eq!(without, [""; 0]);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn rules_only_an_administrator_gets_past(pool: sqlx::PgPool) {
+    if !has("git") {
+        return;
+    }
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let admin = srv.user("root", true).await;
+    let (org, _sub, project) = org_project(&owner).await;
+    let work = srv.work_dir("seed");
+    seed_repo(&work).await;
+    let url = srv.http_url("olivia", "acme/platform/api");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "topic"]).await);
+    commit_file(&work, "topic.txt", "topic\n", "topic").await;
+    must(git(&work, &["push", "-q", &url, "topic"]).await);
+    wait_jobs(&srv.state).await;
+    let at = |path: &str| format!("/api/v1/projects/{project}/{path}");
+    owner
+        .ok_post(
+            &at("protected_branches"),
+            json!({ "name": "main", "push_access_level": "maintainer", "merge_access_level": "maintainer" }),
+        )
+        .await;
+    let mr = json!({ "title": "Topic", "source_branch": "topic", "target_branch": "main" });
+    let iid = owner.ok_post(&at("merge_requests"), mr).await["iid"].as_i64().unwrap();
+    let note = owner.ok_post(&at(&format!("merge_requests/{iid}/notes")), json!({ "body": "hm" })).await["id"].as_i64().unwrap();
+
+    // looking at it uses nothing; approving and deleting a comment take a role they lack
+    admin.ok_get(&at(&format!("merge_requests/{iid}/merge_status"))).await;
+    assert_eq!(bypasses(&srv, project).await, [""; 0]);
+    admin.ok_post(&at(&format!("merge_requests/{iid}/approve")), json!({})).await;
+    assert_eq!(bypasses(&srv, project).await, ["Review"]);
+    assert_eq!(admin.delete(&at(&format!("merge_requests/{iid}/notes/{note}"))).await.0, 200);
+    assert_eq!(bypasses(&srv, project).await, ["Review", "Comments"]);
+
+    // nor may they say something internal, or show a confidential issue to everyone
+    let issue = json!({ "title": "Leak", "confidential": true });
+    let issue = at(&format!("issues/{}", owner.ok_post(&at("issues"), issue).await["iid"]));
+    admin.ok_post(&format!("{issue}/notes"), json!({ "body": "here" })).await;
+    assert_eq!(bypasses(&srv, project).await.len(), 2);
+    admin.ok_post(&format!("{issue}/notes"), json!({ "body": "between us", "internal": true })).await;
+    admin.ok_put(&issue, json!({ "confidential": false })).await;
+    assert_eq!(bypasses(&srv, project).await[2..], ["Internal", "Internal"]);
+
+    // a Developer merges, but not into a branch kept for Maintainers
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "root", "access_level": "developer" })).await;
+    sqlx::query("DELETE FROM audit_events").execute(&srv.state.db).await.unwrap();
+    admin.ok_post(&at(&format!("merge_requests/{iid}/merge")), json!({})).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(bypasses(&srv, project).await, ["Merge"]);
+
+    // nor pushes to it; to another branch they do
+    let dir = srv.work_dir("clone");
+    let theirs = srv.http_url("root", "acme/platform/api");
+    must(git(&dir, &["clone", "-q", &theirs, "."]).await);
+    commit_file(&dir, "more.txt", "more\n", "more").await;
+    sqlx::query("DELETE FROM audit_events").execute(&srv.state.db).await.unwrap();
+    must(git(&dir, &["push", "-q", &theirs, "HEAD:other"]).await);
+    assert_eq!(bypasses(&srv, project).await, [""; 0]);
+    must(git(&dir, &["push", "-q", &theirs, "HEAD:main"]).await);
+    assert_eq!(bypasses(&srv, project).await, ["Push"]);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn settings_record_what_they_replaced(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let admin = srv.user("root", true).await;
+    let (org, _sub, project) = org_project(&owner).await;
+    for (path, about) in [
+        ("storage/quota".to_string(), None),
+        (format!("namespaces/{org}/quota"), Some(org)),
+        (format!("projects/{project}/quota"), Some(project)),
+    ] {
+        for (bytes, previous) in [(1_i64 << 30, Value::Null), (2_i64 << 30, json!(1_i64 << 30))] {
+            admin.ok_put(&format!("/api/v1/admin/{path}"), json!({ "bytes": bytes })).await;
+            let (target, d) = last(&srv, "storage_quota_changed").await;
+            assert_eq!((target, &d["previous_bytes"]), (about, &previous), "{path}");
+        }
+    }
+    let mut settings = admin.ok_get("/api/v1/admin/settings").await;
+    settings["default_branch_name"] = json!("trunk");
+    admin.ok_put("/api/v1/admin/settings", settings).await;
+    let (_, d) = last(&srv, "instance_settings_updated").await;
+    assert_eq!((&d["default_branch_name"], &d["previous"]), (&json!("trunk"), &json!({ "default_branch_name": "main" })));
+}
+
+/// The migration that took the addresses of webhooks out of rows written before.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn older_rows_keep_a_webhooks_site_alone(pool: sqlx::PgPool) {
+    let urls = [
+        "https://hooks.slack.com/services/T0/B0/s",
+        "http://bob:pw@ci.example.com:8080?token=s",
+        "https://[2001:db8::1]:8443/x@y",
+        " https:/hooks.slack.com\\s",
+    ];
+    for url in urls {
+        sqlx::query("INSERT INTO audit_events (principal_kind, action, details) VALUES ('user', 'webhook_added', $1)")
+            .bind(json!({ "url": url, "format": "slack" }))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::raw_sql(include_str!("../../forgust-db/migrations/20261225220000_audit_webhook_sites.sql")).execute(&pool).await.unwrap();
+    let left: Vec<Value> = sqlx::query_scalar("SELECT details FROM audit_events ORDER BY id").fetch_all(&pool).await.unwrap();
+    let sites = ["https://hooks.slack.com", "http://ci.example.com:8080", "https://[2001:db8::1]:8443", "https://hooks.slack.com"];
+    assert_eq!(left, sites.map(|url| json!({ "url": url, "format": "slack" })));
+}

@@ -346,7 +346,8 @@ impl Conn {
     ) -> anyhow::Result<()> {
         let write = op == "upload";
         let action = if write { ProjectAction::Push } else { ProjectAction::ReadCode };
-        let ok = match can_project(&self.state, principal, action, project).await {
+        // the token is asked for before a push, whatever it sends: its use is what is audited (`lfs`)
+        let ok = match crate::auth::authz::asking(can_project(&self.state, principal, action, project)).await {
             Ok(ok) => ok,
             Err(crate::error::ApiError::TwoFactorRequired) => {
                 self.send_error(handle, channel, "two-factor authentication is required by this organization").await;

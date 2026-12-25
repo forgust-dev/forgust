@@ -181,6 +181,7 @@ pub async fn dismiss(
     sdb::set_dismissed(&state.db, f.id, Some((&req.reason, comment, user.id))).await?;
     let note = if comment.is_empty() { req.reason.clone() } else { format!("{}: {comment}", req.reason) };
     sdb::event(&state.db, f.id, "dismissed", Some(user.id), None, Some(&note)).await?;
+    crate::auth::authz::past_role(&state, &v, p.id, "Findings", forgust_db::access::DEVELOPER).await;
     services::audit(
         &state,
         &v,
@@ -209,6 +210,7 @@ pub async fn reopen(
     }
     sdb::set_dismissed(&state.db, f.id, None).await?;
     sdb::event(&state.db, f.id, "reopened", Some(user.id), None, None).await?;
+    crate::auth::authz::past_role(&state, &v, p.id, "Findings", forgust_db::access::DEVELOPER).await;
     services::audit(&state, &v, "security_finding_reopened", Some(("project", p.id)), json!({ "finding": f.id }), None).await;
     finding(State(state), Viewer(v), Path((id, fid))).await
 }

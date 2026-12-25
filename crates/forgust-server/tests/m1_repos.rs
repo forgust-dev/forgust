@@ -529,6 +529,12 @@ async fn setup_and_admin(pool: sqlx::PgPool) {
     c.ok_get(&format!("/api/v1/projects/{}/mirrors", bp["id"])).await;
     c.ok_get(&format!("/api/v1/projects/{}/mirrors", bp["id"])).await;
     assert_eq!(bypasses().await, before + 1);
+    // what a page says they could do (`can_stop`, `can_edit`...) is no use of their rights
+    let issue = bob.ok_post(&format!("/api/v1/projects/{}/issues", bp["id"]), json!({ "title": "Bug" })).await;
+    c.ok_get(&format!("/api/v1/projects/{}/environments", bp["id"])).await;
+    assert_eq!(c.ok_get(&format!("/api/v1/projects/{}/issues/{}", bp["id"], issue["iid"])).await["can_edit"], true);
+    assert_eq!(c.ok_get(&format!("/api/v1/groups/{}", g["id"])).await["can_admin"], true);
+    assert_eq!(bypasses().await, before + 1);
     // what they change, every time
     let settings = json!({ "name": "App", "description": "theirs", "visibility": "private" });
     c.ok_put(&format!("/api/v1/projects/{}", bp["id"]), settings.clone()).await;
