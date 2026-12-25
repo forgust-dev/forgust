@@ -10,10 +10,7 @@ use crate::state::AppState;
 
 /// Parse and check a cron expression and time zone.
 pub fn validate(cron: &str, tz: &str) -> Result<(), String> {
-    if cron.split_whitespace().count() != 5 {
-        return Err("use a 5-field cron expression (minute hour day month weekday)".into());
-    }
-    Cron::from_str(cron).map_err(|e| format!("invalid cron expression: {e}"))?;
+    forgust_workflows::trigger::check_cron(cron)?;
     chrono_tz::Tz::from_str(tz).map_err(|_| format!("unknown time zone `{tz}`"))?;
     Ok(())
 }

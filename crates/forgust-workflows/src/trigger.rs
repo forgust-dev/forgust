@@ -3,6 +3,8 @@
 //! the list excludes again, and a path filter passes when one changed file
 //! passes (`paths`) or when one changed file isn't ignored (`paths-ignore`).
 
+use std::str::FromStr as _;
+
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use serde::{Deserialize, Serialize};
 
@@ -198,52 +200,18 @@ pub(crate) fn exists_ok(patterns: &[String], files: &[String]) -> bool {
     files.iter().any(|f| patterns.is_match(f))
 }
 
-/// Five cron fields (minute, hour, day of month, month, day of week).
+/// Whether `cron` is a line schedules run by: five fields (minute, hour, day
+/// of month, month, day of week), as `croner` reads them, that some date matches.
 pub fn check_cron(cron: &str) -> Result<(), String> {
-    const FIELDS: [(&str, u32, u32); 5] =
-        [("minute", 0, 59), ("hour", 0, 23), ("day of month", 1, 31), ("month", 1, 12), ("day of week", 0, 7)];
-    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-    const DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    let fields: Vec<&str> = cron.split_whitespace().collect();
-    if fields.len() != 5 {
+    if cron.split_whitespace().count() != 5 {
         return Err(format!("`{cron}`: a cron line has 5 fields (minute hour day month weekday), e.g. `0 3 * * *`"));
     }
-    for (i, (field, (what, min, max))) in fields.iter().zip(FIELDS).enumerate() {
-        let num = |s: &str| -> Result<u32, String> {
-            let lower = s.to_ascii_lowercase();
-            let named = match i {
-                3 => MONTHS.iter().position(|m| *m == lower).map(|p| p as u32 + 1),
-                4 => DAYS.iter().position(|d| *d == lower).map(|p| p as u32),
-                _ => None,
-            };
-            let n = named.or_else(|| s.parse().ok()).ok_or_else(|| format!("`{cron}`: `{s}` is not a valid {what}"))?;
-            if (min..=max).contains(&n) { Ok(n) } else { Err(format!("`{cron}`: the {what} goes from {min} to {max}")) }
-        };
-        for item in field.split(',') {
-            let (range, step) = match item.split_once('/') {
-                Some((r, s)) => (r, Some(s)),
-                None => (item, None),
-            };
-            if let Some(s) = step
-                && !s.parse::<u32>().is_ok_and(|s| s > 0)
-            {
-                return Err(format!("`{cron}`: `/{s}` is not a valid step"));
-            }
-            if range != "*" {
-                match range.split_once('-') {
-                    Some((a, b)) => {
-                        if num(a)? > num(b)? {
-                            return Err(format!("`{cron}`: the range `{range}` goes backwards"));
-                        }
-                    }
-                    None => {
-                        num(range)?;
-                    }
-                }
-            }
-        }
+    let line = croner::Cron::from_str(cron).map_err(|e| format!("`{cron}`: {e}"))?;
+    // from a fixed date: the same line is always as good
+    match line.find_next_occurrence(&chrono::DateTime::UNIX_EPOCH, false) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(format!("`{cron}`: no date matches it, it would never run")),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -283,5 +251,11 @@ mod tests {
         assert!(check_cron("0 3 * * 8").is_err());
         assert!(check_cron("5-1 * * * *").is_err());
         assert!(check_cron("*/0 * * * *").is_err());
+        // what the schedules' own reader refuses, or finds no date for
+        assert!(check_cron("5/10 * * * *").is_err());
+        assert!(check_cron("+5 * * * *").is_err());
+        assert!(check_cron("0 0 31 2 *").unwrap_err().contains("no date matches it"));
+        assert!(check_cron("0 0 29 2 *").is_ok());
+        assert!(check_cron("0 0 L * *").is_ok());
     }
 }
