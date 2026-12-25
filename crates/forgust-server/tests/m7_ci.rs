@@ -100,14 +100,12 @@ async fn a_job_reads_its_repository_as_github_describes_it(pool: sqlx::PgPool) {
     let token = Some(format!("token {}", job.job.token));
 
     // GitHub's clients cut a subgroup's path after two levels: the job's own project
-    for path in ["v1/repos/acme/platform", "v3/repos/acme/platform"] {
-        let (s, v) = ask(path, token.clone()).await;
-        assert_eq!((s, &v["full_name"], &v["default_branch"]), (200, &json!("acme/platform/api"), &json!("main")), "{v}");
-        assert_eq!((&v["name"], &v["private"], &v["license"]), (&json!("api"), &json!(true), &Value::Null), "{v}");
-        assert_eq!(v["html_url"], format!("{}/acme/platform/api", f.srv.base));
-    }
+    let (s, v) = ask("v3/repos/acme/platform", token.clone()).await;
+    assert_eq!((s, &v["full_name"], &v["default_branch"]), (200, &json!("acme/platform/api"), &json!("main")), "{v}");
+    assert_eq!((&v["name"], &v["private"], &v["license"]), (&json!("api"), &json!(true), &Value::Null), "{v}");
+    assert_eq!(v["html_url"], format!("{}/acme/platform/api", f.srv.base));
     // private: not said to exist without a token, nor to another project's job
-    let (s, v) = ask("v1/repos/acme/platform", None).await;
+    let (s, v) = ask("v3/repos/acme/platform", None).await;
     assert_eq!(s, 404, "{v}");
     assert!(v["message"].as_str().unwrap().contains("give the action the job's token"), "{v}");
     let secret = f.owner.ok_post("/api/v1/projects", json!({ "name": "secret", "visibility": "private" })).await;
@@ -116,7 +114,7 @@ async fn a_job_reads_its_repository_as_github_describes_it(pool: sqlx::PgPool) {
         let t = c.ok_post("/api/v1/user/tokens", json!({ "name": scope, "scopes": [scope] })).await;
         Some(format!("bearer {}", t["token"].as_str().unwrap()))
     };
-    let path = format!("v1/repos/{}", secret["full_path"].as_str().unwrap());
+    let path = format!("v3/repos/{}", secret["full_path"].as_str().unwrap());
     assert_eq!(ask(&path, token.clone()).await.0, 404);
     assert_eq!(ask(&path, pat(&stranger, "read_api").await).await.0, 404);
     assert_eq!(ask(&path, pat(&f.owner, "read_api").await).await.0, 200);
@@ -132,13 +130,13 @@ async fn a_job_reads_its_repository_as_github_describes_it(pool: sqlx::PgPool) {
     assert_eq!(ask(&format!("{path}/issues"), token.clone()).await.0, 501);
     let r = http.patch(format!("{}/api/{path}", f.srv.base)).send().await.unwrap();
     assert_eq!(r.status(), 501);
-    // GitHub's clients say what they are; anyone else's mistake is a 404
+    // GraphQL's address is GitLab's too: only GitHub's clients, which say what they are, are told
     for (accept, status) in [("application/vnd.github.v3+json", 501), ("*/*", 404)] {
-        for path in ["v1/search/issues?q=x", "graphql"] {
-            let r = http.get(format!("{}/api/{path}", f.srv.base)).header("accept", accept).send().await.unwrap();
-            assert_eq!(r.status(), status, "{path}, {accept}");
-        }
+        let r = http.post(format!("{}/api/graphql", f.srv.base)).header("accept", accept).send().await.unwrap();
+        assert_eq!(r.status(), status, "{accept}");
     }
+    // our own API is apart
+    assert_eq!(ask("v1/repos/acme/platform", token.clone()).await.0, 404);
     job.complete(&f.srv, &[], Outcome::Success).await;
 }
 

@@ -7,7 +7,7 @@
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use axum::{Json, Router};
 use forgust_db::projects::Project;
 use forgust_db::visibility;
@@ -19,28 +19,27 @@ use crate::config::Config;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
+/// Where it is, as on a GitHub Enterprise server: apart from our own API, so
+/// that whatever is asked there is known to be meant for GitHub.
+pub const PATH: &str = "/api/v3";
+
 pub fn router() -> Router<AppState> {
+    let not_here = || async { not_here() };
     // a change to a repository isn't here either
-    let repo = || get(repository).fallback(|| async { not_here() });
-    Router::new().route("/api/v1/repos/{owner}/{repo}", repo()).route("/api/v3/repos/{owner}/{repo}", repo())
+    let v3 = Router::new().route("/repos/{owner}/{repo}", get(repository).fallback(not_here)).fallback(not_here);
+    Router::new().nest(PATH, v3).route("/api/graphql", any(graphql))
 }
 
-/// Whether `path`, which no route knows, is one of GitHub's API: under
-/// `GITHUB_API_URL` (`/api/v1`) and `GITHUB_GRAPHQL_URL`, or `/api/v3`, where
-/// some actions look for it on any server but github.com. GitHub's own clients
-/// say what they are, at `/api/graphql` too, which is GitLab's address as well.
-pub fn is_call(path: &str, headers: &HeaderMap) -> bool {
+/// Where GitHub's own client looks for GraphQL when REST is at [`PATH`]. It is
+/// GitLab's address too, so only a client that says it is GitHub's is told more
+/// than that nothing is there.
+async fn graphql(headers: HeaderMap) -> Response {
     let accept = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let github = accept.contains("application/vnd.github");
-    let Some(rest) = path.strip_prefix("/api/v1/") else {
-        return path.starts_with("/api/v3/") || github && path == "/api/graphql";
-    };
-    let first = rest.split('/').next().unwrap_or_default();
-    github || matches!(first, "repos" | "orgs" | "rate_limit" | "gists" | "app" | "installation" | "graphql")
+    if accept.contains("application/vnd.github") { not_here() } else { crate::web::no_such_api() }
 }
 
 /// The answer to any other call; GitHub's clients show its message.
-pub fn not_here() -> Response {
+fn not_here() -> Response {
     let message = "Forgust doesn't have GitHub's API: an action or a script that calls it doesn't work here";
     (StatusCode::NOT_IMPLEMENTED, Json(json!({ "message": message }))).into_response()
 }
