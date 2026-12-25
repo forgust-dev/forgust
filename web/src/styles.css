@@ -2901,10 +2901,49 @@ details[open] > summary:not(.markdown *)::before {
 }
 /* a titled run of entries under the main ones: recent projects, organizations */
 .side-group {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin-top: 14px;
+}
+/* a section's second heading (a project's registries): after a rule the menu's width, which folded
+   leaves its place to the heading's short one */
+.side-group.ruled {
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.side-group.ruled::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--border);
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+.sidebar.collapsed .side-group.ruled::before {
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+/* the "+" of a group one adds to, on its heading's line; folded, out of the rail */
+.side-add {
+  position: absolute;
+  top: 7px;
+  right: 0;
+}
+.side-add > .icon-btn:is(:hover, [data-popup-open]) {
+  background: var(--side-hover);
+}
+/* a finger's width in the drawer */
+@media (max-width: 900px) {
+  .side-add {
+    top: 4px;
+  }
+  .side-add > .icon-btn.small-icon {
+    width: 32px;
+    height: 32px;
+  }
 }
 .side-heading {
   position: relative;
@@ -2930,6 +2969,10 @@ details[open] > summary:not(.markdown *)::before {
 .sidebar.collapsed .side-heading::before {
   opacity: 1;
   transition: opacity 180ms var(--ease-out) 60ms;
+}
+/* no rule over nothing: a group that has only its "+" */
+.sidebar.collapsed .side-group:not(:has(.side-link)) > .side-heading::before {
+  opacity: 0;
 }
 /* a project's or an organization's tile, the size of an icon */
 /* as wide as the icons above it: the names line up */
@@ -4372,9 +4415,27 @@ details[open] > summary:not(.markdown *)::before {
 .where-card .broken-ask {
   margin-top: 6px;
 }
-/* an environment's or the Pages site's address: a long one wraps anywhere, inside the card */
-.where-card .where-site {
+/* an environment's or the Pages site's address, an image's name: a long one wraps anywhere, inside the card */
+.where-card :is(.where-site, .where-image) {
   overflow-wrap: anywhere;
+}
+/* an image and the command that pulls it, to copy: on its name's line, which it makes no taller; what
+   follows goes across the card */
+.where-image {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.where-image > a {
+  min-width: 0;
+}
+.where-image > .btn {
+  flex: none;
+  margin-block: -3px;
+}
+.where-more {
+  white-space: nowrap;
 }
 .where-card .ms-bar {
   flex: none;
@@ -7295,11 +7356,12 @@ button.time-part:hover {
   color: var(--emph-link);
   font-family: var(--sans);
 }
-/* in one column, a group's and a person's page show their list first, then the facts
-   (a project's page puts its pipeline card first) */
+/* in one column, a group's and a person's page show their list first, a chart's how to install it,
+   then the facts (a project's page puts its pipeline card first) */
 @media (max-width: 1000px) {
   .group-layout .repo-about,
   .profile-page .repo-about,
+  .chart-layout .repo-about,
   .work-page .repo-about {
     order: 0;
   }
@@ -12580,15 +12642,49 @@ span.ide-deleted {
   }
 }
 
-/* container registry */
-.registry-howto {
-  padding: 10px 14px;
+/* container registry: how to push to it, in the page while it is empty, else in a window */
+.registry-push {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.registry-howto[open] summary {
-  margin-bottom: 8px;
+.registry-push p,
+.registry-form p {
+  margin: 0;
 }
-.registry-howto summary {
-  font-weight: 600;
+/* all the tags of an image, as many lines as they take */
+.registry-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.registry-tags > button.pill {
+  cursor: pointer;
+}
+.registry-tags > button.pill:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+/* the cleanup in words, its buttons at the right, under them where there is no room */
+.registry-cleanup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 16px;
+}
+.registry-cleanup > .grow {
+  flex: 1 1 320px;
+}
+.registry-cleanup p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+.registry-cleanup code {
+  overflow-wrap: anywhere;
 }
 /* an image's address: its place quieter than its name, both as a machine reads them */
 .registry-path {
@@ -12719,8 +12815,25 @@ span.ide-deleted {
   margin: 0 0 8px;
   overflow-wrap: anywhere;
 }
-.registry-preview p {
+/* the images a job pushed, in the panel of its log's bar */
+.pushed-images {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pushed-images > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pushed-images > li > .grow {
+  min-width: 0;
+}
+.pushed-images .row {
+  gap: 6px 10px;
 }
 
 /* request changes: a comment with the verdict */

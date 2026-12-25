@@ -66,6 +66,7 @@
     "link": "Lien copié",
     "link_to": "Lien vers « {{name}} » copié",
     "value": "Copier la valeur",
+    "command": "Copier la commande pour {{name}}",
     "sha": "Copier le SHA complet"
   },
   "outline": "Sommaire",
@@ -156,6 +157,11 @@
     "more_one": "{{count}} autre label : {{names}}",
     "more_many": "{{count}} autres labels : {{names}}",
     "more_other": "{{count}} autres labels : {{names}}"
+  },
+  "tags": {
+    "more_one": "Afficher {{count}} autre tag",
+    "more_many": "Afficher {{count}} d’autres tags",
+    "more_other": "Afficher {{count}} autres tags"
   },
   "template": {
     "label": "Modèle de description",

@@ -1,58 +1,85 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { keepPreviousData, queryOptions, useAhead, useMutation, useQuery, useQueryClient } from "../../api/query";
-import { CalendarDays, Container, Copy, Cpu, FolderOpen, Hash, KeyRound, Network, Package, Tag, Terminal, Trash2, UserRound, Weight, type LucideIcon } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { CalendarDays, Cpu, FolderOpen, Hash, KeyRound, Network, Package, Plus, Tag, Terminal, UserRound, Weight, type LucideIcon } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { api, enc, qs, type S } from "../../api/client";
 import { ago, moment, size } from "../../words";
-import { AS_TYPED, Commands, CopyIcon, Empty, ErrorBox, Field, ListHead, NotFound, Pager, Q, SearchField, Section, useCopy, useDebounced, useListed, UserLink } from "../../components/ui";
+import { AS_TYPED, Commands, CopyCommand, CopyIcon, Empty, ErrorBox, Field, ListHead, NotFound, Pager, Q, SearchField, useCopy, useDebounced, useListed, UserLink } from "../../components/ui";
 import { DetailHead } from "../../components/DetailHead";
+import { FormActions, FormDialog } from "../../components/FormDialog";
+import { KindIcon, partOf, platformsText, registryLink, TagChip, TagChips, takeCommand, type RegistryPart } from "../../components/registry";
 import type { Ctx } from "./Project";
 import { useListAddress } from "../../components/listAddress";
 import { giveAccessLink } from "../../machineAccessLink";
 import { imageName, imageQuery } from "../../prefetch";
 import { useConfirm } from "../../shell/dialog";
 import { useToast } from "../../shell/toast";
-import { useProjectEvents } from "../../shell/live";
 import { usePageTitle } from "../../shell/title";
 import { Segmented, Select, Switch } from "../../components/controls";
-import { SaveRow, useSaved } from "../../components/settings";
 
 type Repo = S["ImageRepository"];
-type ImageTag = S["ImageTag"];
+type Policy = S["CleanupPolicy"];
 
-/** Everything read of a project's images is under this key: a push or a deletion reads it again. */
+/** Everything read of a project's registry is under this key: a push or a deletion reads it again
+ *  (`useRegistryLive`). */
 const images = (ctx: Ctx) => ["registry", ctx.p.id];
-const at = (ctx: Ctx, repo?: number, tag?: string) => `${ctx.web}/-/container_registry${repo ? `/${repo}` : ""}${tag ? `/${enc(tag)}` : ""}`;
 
-const pullOf = (reference: string) => `docker pull ${reference}`; // not words: a command
-/** The commands that pull it, whole: only a public project's images are pulled without signing in. */
-const pullLines = (ctx: Ctx, reference: string) => (ctx.p.visibility === "public" ? "" : `docker login ${reference.split("/")[0]}\n`) + pullOf(reference); // not words: commands
+/** The commands that take it, whole: only what a public project holds is taken without signing in. */
+const takeLines = (ctx: Ctx, part: RegistryPart, location: string, command: string) =>
+  // not words: commands
+  (ctx.p.visibility === "public" ? "" : `${part === "helm" ? "helm registry" : "docker"} login ${location.split("/")[0]}\n`) + command;
 
-/** `container_registry`, `container_registry/<image>` and `container_registry/<image>/<tag>`. */
-export function RegistryRoute({ ctx, more }: { ctx: Ctx; more: string[] }) {
-  const qc = useQueryClient();
-  useProjectEvents(ctx.p.id, (ev) => {
-    if (ev.type === "registry") qc.invalidateQueries({ queryKey: images(ctx) });
-  });
-  if (more.length === 0) return <Images ctx={ctx} />;
+/** One of a project's registries (`container_registry`, `helm_charts`): what it holds, how to push to it
+ *  (`/new`, over the list), an image or a chart (`/<image>`), one of its tags (`/<image>/<tag>`). */
+export function RegistryRoute({ ctx, part, more }: { ctx: Ctx; part: RegistryPart; more: string[] }) {
+  const push = more.length === 1 && more[0] === "new";
+  if (more.length === 0 || push) return <Images key={part} ctx={ctx} part={part} push={push} />;
   if (!/^\d+$/.test(more[0]) || more.length > 2) return <NotFound />;
   const id = Number(more[0]);
-  return more[1] ? <TagPage key={more[1]} ctx={ctx} id={id} name={more[1]} /> : <ImagePage key={id} ctx={ctx} id={id} />;
+  const at = { ctx, part, id };
+  return more[1] ? <TagPage key={`${part}:${id}:${more[1]}`} {...at} name={more[1]} /> : <ImagePage key={`${part}:${id}`} {...at} />;
 }
 
-/** The project's container images (ADR-0022): how to push one, the images, cleanup. */
-function Images({ ctx }: { ctx: Ctx }) {
-  const { t } = useTranslation(["project", "nav"]);
-  const q = useQuery({ queryKey: images(ctx), queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry`) });
-  useAhead(ctx.p.can_admin && cleanupOf(ctx));
+const listOf = (ctx: Ctx, part: RegistryPart) =>
+  queryOptions({ queryKey: [...images(ctx), part], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry${qs({ charts: part === "helm" })}`) });
+
+/** The history entry of the window opened from the list itself: closing it goes back to that one. */
+const OVER_LIST = "over-list";
+
+/** The project's container images (ADR-0022), or its Helm charts: each and its newest tag, how to push
+ *  one, the cleanup. */
+function Images({ ctx, part, push }: { ctx: Ctx; part: RegistryPart; push: boolean }) {
+  const { t } = useTranslation(["project", "nav", "common"]);
+  const q = useQuery(listOf(ctx, part));
+  const can = ctx.p.can_push && !ctx.p.archived;
+  useAhead(can && cleanupOf(ctx));
+  const nav = useNavigate();
+  const overList = useLocation().state === OVER_LIST;
+  const list = registryLink(ctx.web, part);
+  // closed, the list is as it was: its own address again, not once more in the history
+  const close = () => (overList ? nav(-1) : nav(list, { replace: true }));
+  const holds = q.data && q.data.repositories.length > 0;
+  // while there is none, the page itself says how to push one: no window over it, then or once one comes;
+  // nor for who may not push
+  const instead = push && holds !== undefined && !(can && holds);
+  useEffect(() => {
+    if (instead) nav(list, { replace: true });
+  }, [instead, list, nav]);
   return (
     <div className="stack list-page">
-      <ListHead title={t("nav:menu.container_registry")} sub={t("registry.sub")}>
-        {ctx.p.can_admin && !ctx.p.archived && q.data?.enabled && (
-          <Link className="btn" to={giveAccessLink(ctx.web, "pull_images")}>
-            <KeyRound size={14} /> {t("registry.from_server")}
-          </Link>
+      <ListHead title={t(`nav:menu.${part}`)} sub={t(`registry.${part}.sub`)}>
+        {can && holds && (
+          <>
+            {ctx.p.can_admin && part === "containers" && (
+              <Link className="btn" to={giveAccessLink(ctx.web, "pull_images")}>
+                <KeyRound size={14} /> {t("registry.from_server")}
+              </Link>
+            )}
+            <Link className="btn primary" to={`${list}/new`} state={OVER_LIST}>
+              <Plus size={14} /> {t(`registry.${part}.push`)}
+            </Link>
+          </>
         )}
       </ListHead>
       <Q q={q}>
@@ -61,20 +88,34 @@ function Images({ ctx }: { ctx: Ctx }) {
             <Empty>{t("registry.off")}</Empty>
           ) : (
             <>
-              {info.repositories.length === 0 ? (
-                <Empty>
-                  <Container size={28} />
-                  <p>{ctx.p.archived ? t("registry.empty_archived") : t("registry.empty", { image: "$CI_REGISTRY_IMAGE" })}</p>
-                </Empty>
-              ) : (
+              {info.repositories.length > 0 ? (
                 <div className="list rows">
                   {info.repositories.map((r) => (
-                    <ImageRow key={r.id} ctx={ctx} repo={r} host={info.host} />
+                    <ImageRow key={r.id} ctx={ctx} part={part} repo={r} />
                   ))}
                 </div>
+              ) : (
+                <Empty>
+                  <KindIcon kind={part === "helm" ? "chart" : "image"} size={28} />
+                  <p>{can ? t(`registry.${part}.empty`, { image: `${part === "helm" ? "oci://" : ""}$CI_REGISTRY_IMAGE` }) : t(`registry.${part}.none`)}</p>
+                </Empty>
               )}
-              {!ctx.p.archived && <HowTo info={info} />}
-              {ctx.p.can_admin && <CleanupPolicy ctx={ctx} />}
+              {can && !holds && (
+                <section className="registry-push" aria-label={t(`registry.${part}.push`)}>
+                  <HowToPush part={part} info={info} />
+                </section>
+              )}
+              {can && <Cleanup ctx={ctx} part={part} />}
+              <FormDialog open={push && can && !!holds} onClose={close} title={t(`registry.${part}.push`)}>
+                <div className="registry-push">
+                  <HowToPush part={part} info={info} />
+                  <div className="modal-actions">
+                    <button type="button" className="btn primary" onClick={close}>
+                      {t("common:form_dialog.done")}
+                    </button>
+                  </div>
+                </div>
+              </FormDialog>
             </>
           )
         }
@@ -83,277 +124,241 @@ function Images({ ctx }: { ctx: Ctx }) {
   );
 }
 
-/** How to push an image: open while there is none, which the page then says to push. */
-function HowTo({ info }: { info: S["RegistryInfo"] }) {
+/** The commands that push one, and who they sign in as. */
+function HowToPush({ part, info }: { part: RegistryPart; info: S["RegistryInfo"] }) {
   const { t } = useTranslation("project");
-  // not words: commands
-  const lines = [`docker login ${info.host}`, `docker build -t ${info.image} .`, `docker push ${info.image}`];
+  const lines =
+    part === "helm"
+      ? [`helm registry login ${info.host}`, "helm package .", `helm push *.tgz oci://${info.image}`] // not words: commands
+      : [`docker login ${info.host}`, `docker build -t ${info.image} .`, `docker push ${info.image}`]; // not words: commands
   return (
-    <details className="card registry-howto" open={info.repositories.length === 0}>
-      <summary>{t("registry.push")}</summary>
-      <p className="small muted">{t("registry.how", { user: "$CI_REGISTRY_USER", password: "$CI_REGISTRY_PASSWORD" })}</p>
+    <>
       <Commands text={lines.join("\n")} />
-    </details>
+      <p className="small muted">{t("registry.how", { user: "$CI_REGISTRY_USER", password: "$CI_REGISTRY_PASSWORD" })}</p>
+    </>
   );
 }
 
-/** A tag, leading to its page. */
-function TagChip({ to, name, title, small }: { to: string; name: string; title?: string; small?: boolean }) {
-  return (
-    <Link className={small ? "ref-chip small registry-tag" : "ref-chip registry-tag"} to={to} title={title}>
-      <Tag size={small ? 11 : 12} />
-      <span className="ellipsis">{name}</span>
-    </Link>
-  );
-}
+/** What was pushed last, and when: the date at the row's end, or among its facts on a phone. */
+const RowTime = ({ at }: { at: string }) => (
+  <span className="row-time" title={moment(at)}>
+    {ago(at)}
+  </span>
+);
 
-/** Of the tags on the image pushed last, those a row names, before how many more. */
-const CHIPS = 3;
-
-function ImageRow({ ctx, repo, host }: { ctx: Ctx; repo: Repo; host: string }) {
+function ImageRow({ ctx, part, repo }: { ctx: Ctx; part: RegistryPart; repo: Repo }) {
   const { t } = useTranslation("project");
-  const path = repo.location.slice(host.length + 1);
-  const cut = path.lastIndexOf("/") + 1;
+  const name = imageName(repo);
+  const cut = name.lastIndexOf("/") + 1;
+  const tag = repo.newest_tags.at(0);
   return (
-    <section className="item" aria-label={t("registry.image", { name: path })}>
-      <span className="row-icon faint">{repo.newest_is_image ? <Container size={16} /> : <Package size={16} />}</span>
+    <section className="item" aria-label={t(`registry.${part}.one`, { name })}>
+      <span className="row-icon faint">
+        <KindIcon kind={repo.newest_kind} size={16} />
+      </span>
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="row-title">
-          <Link to={at(ctx, repo.id)} className="registry-path">
-            <span className="registry-place">{path.slice(0, cut)}</span>
-            {path.slice(cut)}
+          <Link to={registryLink(ctx.web, part, repo.id)} className="registry-path">
+            <span className="registry-place">{name.slice(0, cut)}</span>
+            {name.slice(cut)}
           </Link>
         </div>
         <div className="row-meta">
-          {repo.newest_tags.slice(0, CHIPS).map((name) => (
-            <TagChip key={name} to={at(ctx, repo.id, name)} name={name} small />
-          ))}
-          {repo.newest_tags.length > CHIPS && (
-            <Link className="pill" to={at(ctx, repo.id)} title={repo.newest_tags.slice(CHIPS).join(", ")}>
-              +{repo.newest_tags.length - CHIPS}
-            </Link>
-          )}
-          <span>{t("registry.tags", { count: repo.tags_count })}</span>
-          <span>{size(repo.size)}</span>
-          {repo.updated_at && <span className="row-when">{t("registry.pushed", { when: ago(repo.updated_at) })}</span>}
+          {tag && <TagChip to={registryLink(ctx.web, part, repo.id, tag)} name={tag} small />}
+          <span>{t(`registry.${part}.count`, { count: repo.tags_count })}</span>
+          {repo.updated_at && <span className="row-when">{ago(repo.updated_at)}</span>}
         </div>
       </div>
-      {repo.updated_at && (
-        <span className="row-time" title={moment(repo.updated_at)}>
-          {ago(repo.updated_at)}
-        </span>
-      )}
+      {repo.updated_at && <RowTime at={repo.updated_at} />}
+      {tag && isTaken(repo.newest_kind) && <CopyCommand text={takeCommand(part, repo.location, tag)} of={`${name}:${tag}`} />}
     </section>
   );
 }
 
-const TAGS_PER_PAGE = 50;
+/** Whether one pulls it, or installs it: not a build cache, nor a signature. */
+const isTaken = (kind: S["ManifestKind"]) => kind === "image" || kind === "chart";
 
-/** An image: how to pull it, and its tags, the last pushed first. */
-function ImagePage({ ctx, id }: { ctx: Ctx; id: number }) {
-  const { t } = useTranslation(["project", "common"]);
-  const q = useQuery(imageQuery(ctx.p.id, id));
-  usePageTitle(q.data && t("registry.image", { name: imageName(q.data) }));
-  // asked with the image, not after it
-  const { search, typed, setTyped, page: n, setPage } = useListAddress();
-  const tags = useQuery({
-    queryKey: [...images(ctx), id, "tags", search, n],
-    queryFn: () => api.get<ImageTag[]>(`/projects/${ctx.p.id}/registry/repositories/${id}/tags${qs({ search, page: n, per_page: TAGS_PER_PAGE })}`),
-    placeholderData: keepPreviousData,
-  });
-  const listed = useListed(tags, search);
-  return (
-    <Q q={q}>
-      {(repo) => (
-        <div className="stack list-page">
-          <ImageHead ctx={ctx} repo={repo} />
-          {repo.tags_count === 0 ? (
-            <Empty>
-              <Tag size={28} />
-              <p>{t("registry.no_tags")}</p>
-            </Empty>
-          ) : (
-            <>
-              {repo.newest_tags.length > 0 && repo.newest_is_image && <Commands text={pullLines(ctx, `${repo.location}:${repo.newest_tags[0]}`)} />}
-              <div className="list-toolbar plain">
-                <SearchField value={typed} onChange={setTyped} placeholder={t("registry.find")} />
-              </div>
-              <Q q={tags}>
-                {(list) =>
-                  list.length === 0 ? (
-                    <Empty>{t("registry.none_match", { search: listed })}</Empty>
-                  ) : (
-                    <div className="list rows">
-                      {list.map((tag) => (
-                        <TagRow key={tag.name} ctx={ctx} repo={repo} tag={tag} />
-                      ))}
-                    </div>
-                  )
-                }
-              </Q>
-              <Pager q={tags} page={n} count={tags.data?.length} perPage={TAGS_PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
-            </>
-          )}
-        </div>
-      )}
-    </Q>
-  );
-}
-
-function ImageHead({ ctx, repo }: { ctx: Ctx; repo: Repo }) {
-  const { t } = useTranslation("project");
+/** Deletes what a page shows, once asked, then leaves for `to`. From then on (`going`) the page asks no
+ *  more for what is gone. */
+function useRemove(ctx: Ctx, to: string) {
   const nav = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
   const qc = useQueryClient();
-  const remove = async () => {
-    const ok = await confirm({
-      title: t("registry.delete_image_title", { name: repo.location }),
-      body: repo.tags_count === 0 ? t("registry.delete_image_empty") : t("registry.delete_image_body", { count: repo.tags_count }),
-      action: t("registry.delete_image"),
-      danger: true,
-    });
-    if (!ok) return;
+  const [going, setGoing] = useState(false);
+  const remove = async (what: string, asks: Parameters<typeof confirm>[0], done: string) => {
+    if (!(await confirm({ ...asks, danger: true }))) return;
+    setGoing(true);
     try {
-      await api.del(`/projects/${ctx.p.id}/registry/repositories/${repo.id}`);
-      toast.ok(t("registry.image_deleted", { name: imageName(repo) }));
-      nav(at(ctx));
-      qc.invalidateQueries({ queryKey: images(ctx), exact: true });
+      await api.del(`/projects/${ctx.p.id}/registry/repositories/${what}`);
+      toast.ok(done);
+      nav(to);
+      qc.invalidateQueries({ queryKey: images(ctx) });
     } catch (e) {
+      setGoing(false);
       toast.error(e);
     }
   };
+  return { going, remove };
+}
+
+const PER_PAGE = 50;
+
+/** An image, or a chart: how to take it, and all that was pushed under its name, the last first, each
+ *  with all its tags. */
+function ImagePage({ ctx, part, id }: { ctx: Ctx; part: RegistryPart; id: number }) {
+  const { t } = useTranslation(["project", "common"]);
+  const { going, remove } = useRemove(ctx, registryLink(ctx.web, part));
+  const q = useQuery({ ...imageQuery(ctx.p.id, id, part), enabled: !going });
+  usePageTitle(q.data && t(`registry.${part}.one`, { name: imageName(q.data) }));
+  // asked with the image, not after it
+  const { search, typed, setTyped, page: n, setPage } = useListAddress();
+  const builds = useQuery({
+    queryKey: [...images(ctx), id, part, "images", search, n],
+    queryFn: () => api.get<S["TaggedImage"][]>(`/projects/${ctx.p.id}/registry/repositories/${id}/images${qs({ charts: part === "helm", search, page: n, per_page: PER_PAGE })}`),
+    placeholderData: keepPreviousData,
+    enabled: !going,
+  });
+  const listed = useListed(builds, search);
   return (
-    <DetailHead
-      state={
-        <>
-          <span>{t("registry.tags", { count: repo.tags_count })}</span>
-          <span>{size(repo.size)}</span>
-          {repo.updated_at && <span title={moment(repo.updated_at)}>{t("registry.pushed", { when: ago(repo.updated_at) })}</span>}
-        </>
-      }
-      title={imageName(repo)}
-      remove={ctx.p.can_admin && !ctx.p.archived && { label: t("registry.delete_image_name", { name: repo.location }), title: t("registry.delete_image"), onClick: remove }}
-    />
+    <Q q={q}>
+      {(repo) => {
+        const newest = repo.newest_tags.at(0);
+        return (
+          <div className="stack list-page">
+            <DetailHead
+              state={
+                <>
+                  <span>{t(`registry.${part}.count`, { count: repo.tags_count })}</span>
+                  <span>{size(repo.size)}</span>
+                  {repo.updated_at && <span title={moment(repo.updated_at)}>{t("registry.pushed", { when: ago(repo.updated_at) })}</span>}
+                </>
+              }
+              title={imageName(repo)}
+              remove={
+                ctx.p.can_admin &&
+                !ctx.p.archived && {
+                  label: t(`registry.${part}.delete_name`, { name: repo.location }),
+                  title: t(`registry.${part}.delete`),
+                  onClick: () =>
+                    remove(
+                      `${id}${qs({ charts: part === "helm" })}`,
+                      {
+                        title: t(`registry.${part}.delete_title`, { name: repo.location }),
+                        body: repo.tags_count === 0 ? t(`registry.${part}.delete_empty`) : t(`registry.${part}.delete_body`, { count: repo.tags_count }),
+                        action: t(`registry.${part}.delete`),
+                      },
+                      t(`registry.${part}.deleted`, { name: imageName(repo) }),
+                    ),
+                }
+              }
+            />
+            {repo.tags_count === 0 ? (
+              <Empty>
+                <Tag size={28} />
+                <p>{t(`registry.${part}.no_tags`)}</p>
+              </Empty>
+            ) : (
+              <>
+                {newest && isTaken(repo.newest_kind) && <Commands text={takeLines(ctx, part, repo.location, takeCommand(part, repo.location, newest))} />}
+                <div className="list-toolbar plain">
+                  <SearchField value={typed} onChange={setTyped} placeholder={t(`registry.${part}.find`)} />
+                </div>
+                <Q q={builds}>
+                  {(list) =>
+                    list.length === 0 ? (
+                      <Empty>{t(`registry.${part}.none_match`, { search: listed })}</Empty>
+                    ) : (
+                      <div className="list rows">
+                        {list.map((image) => (
+                          <BuildRow key={image.digest} ctx={ctx} part={part} repo={repo} image={image} />
+                        ))}
+                      </div>
+                    )
+                  }
+                </Q>
+                <Pager q={builds} page={n} count={builds.data?.length} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+              </>
+            )}
+          </div>
+        );
+      }}
+    </Q>
   );
 }
 
-/** Deleting a tag, asked first; `then` once it is gone. */
-function useDeleteTag(ctx: Ctx) {
+/** One image with all its tags: what it runs on, its size, where it comes from. A tag is deleted from its
+ *  own page. */
+function BuildRow({ ctx, part, repo, image }: { ctx: Ctx; part: RegistryPart; repo: Repo; image: S["TaggedImage"] }) {
   const { t } = useTranslation("project");
-  const confirm = useConfirm();
-  const toast = useToast();
-  const qc = useQueryClient();
-  return async (repoId: number, location: string, name: string, then?: () => void) => {
-    const ok = await confirm({
-      title: t("registry.delete_tag_title", { name }),
-      body: t("registry.delete_tag_body", { image: location }),
-      action: t("registry.delete_tag"),
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api.del(`/projects/${ctx.p.id}/registry/repositories/${repoId}/tags/${enc(name)}`);
-      toast.ok(t("registry.tag_deleted", { name }));
-      then?.();
-      qc.removeQueries({ queryKey: [...images(ctx), repoId, "tag", name] });
-      qc.invalidateQueries({ queryKey: images(ctx) });
-    } catch (e) {
-      toast.error(e);
-    }
-  };
-}
-
-function TagRow({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: ImageTag }) {
-  const { t } = useTranslation(["project", "common"]);
-  const remove = useDeleteTag(ctx);
-  const [copied, copy] = useCopy();
-  const location = `${repo.location}:${tag.name}`;
+  const [tag] = image.tags;
   return (
-    <section className="item" aria-label={t("registry.tag", { name: tag.name })}>
-      <span className="row-icon faint">{tag.is_image ? <Tag size={16} /> : <Package size={16} />}</span>
+    <section className="item" aria-label={tag}>
+      <span className="row-icon faint">
+        <KindIcon kind={image.kind} size={16} />
+      </span>
       <div className="grow" style={{ minWidth: 0 }}>
-        <div className="row-title">
-          <Link to={at(ctx, repo.id, tag.name)} className="registry-path">
-            {tag.name}
-          </Link>
-        </div>
+        <TagChips to={(name) => registryLink(ctx.web, part, repo.id, name)} tags={image.tags} count={image.tags_count} />
         <div className="row-meta">
-          <Platforms of={tag} />
+          <Platforms of={image} />
           {/* its page gives each platform's own */}
-          <span>{(tag.platforms?.length ?? 0) > 1 ? t("registry.size_all", { size: size(tag.total_size) }) : size(tag.total_size)}</span>
-          <PushedFrom ctx={ctx} tag={tag} />
-          <span className="row-when">{ago(tag.updated_at)}</span>
+          <span>{(image.platforms?.length ?? 0) > 1 ? t("registry.size_all", { size: size(image.total_size) }) : size(image.total_size)}</span>
+          <PushedFrom ctx={ctx} image={image} />
+          <span className="row-when">{ago(image.updated_at)}</span>
         </div>
       </div>
-      <span className="row-time" title={moment(tag.updated_at)}>
-        {ago(tag.updated_at)}
-      </span>
-      {tag.is_image && (
-        <button type="button" className="icon-btn" title={t("registry.copy_pull")} aria-label={t("registry.copy_pull_name", { name: tag.name })} onClick={() => copy(pullOf(location))}>
-          <CopyIcon copied={copied} size={15} icon={Copy} />
-        </button>
-      )}
-      {ctx.p.can_push && !ctx.p.archived && (
-        <button type="button" className="icon-btn" title={t("common:actions.delete")} aria-label={t("registry.delete_tag_name", { name: tag.name })} onClick={() => remove(repo.id, location, tag.name)}>
-          <Trash2 size={15} />
-        </button>
-      )}
+      <RowTime at={image.updated_at} />
+      {isTaken(image.kind) && <CopyCommand text={takeCommand(partOf(image.kind), repo.location, tag)} of={`${imageName(repo)}:${tag}`} />}
     </section>
   );
 }
 
-/** What an image runs on: two platforms at most, then how many more. */
-function Platforms({ of }: { of: ImageTag }) {
+/** What an image runs on, or what it is when it is none. */
+function Platforms({ of }: { of: S["TaggedImage"] }) {
   const { t } = useTranslation("project");
-  if (!of.is_image) return <span>{t("registry.not_image")}</span>;
-  if (!of.platforms) return null;
-  const more = of.platforms.length - 2;
-  return (
-    <span title={of.platforms.join(", ")}>
-      {of.platforms.slice(0, 2).join(", ")}
-      {more > 0 && <span className="more-count"> +{more}</span>}
-    </span>
-  );
+  if (of.kind === "cache") return <span>{t("registry.build_cache")}</span>;
+  if (of.kind === "other") return <span>{t("registry.not_image")}</span>;
+  if (!of.platforms?.length) return null;
+  return <span title={of.platforms.join(", ")}>{platformsText(of.platforms)}</span>;
 }
 
-/** Who pushed a tag, or the job that did, and the commit it ran on. Facts of a line, each its own. */
-function PushedFrom({ ctx, tag }: { ctx: Ctx; tag: ImageTag }) {
+/** Who pushed it, or the job that did, and the commit it ran on. Facts of a line, each its own. */
+function PushedFrom({ ctx, image }: { ctx: Ctx; image: Pick<S["TaggedImage"], "job_id" | "job_name" | "pushed_by" | "sha"> }) {
   const { t } = useTranslation("project");
   return (
     <>
-      {tag.job_id != null ? (
+      {image.job_id != null ? (
         <span>
-          <Trans t={t} i18nKey="registry.by_job" values={{ job: tag.job_name }} components={{ to: <Link to={`${ctx.web}/-/jobs/${tag.job_id}`} /> }} />
+          <Trans t={t} i18nKey="registry.by_job" values={{ job: image.job_name }} components={{ to: <Link to={`${ctx.web}/-/jobs/${image.job_id}`} /> }} />
         </span>
       ) : (
-        tag.pushed_by && (
+        image.pushed_by && (
           <span>
-            <Trans t={t} i18nKey="registry.by" values={{ name: tag.pushed_by }} components={{ to: <UserLink username={tag.pushed_by} /> }} />
+            <Trans t={t} i18nKey="registry.by" values={{ name: image.pushed_by }} components={{ to: <UserLink username={image.pushed_by} /> }} />
           </span>
         )
       )}
-      {tag.sha && (
-        <Link className="sha" to={`${ctx.web}/-/commit/${tag.sha}`}>
-          {tag.sha.slice(0, 8)}
+      {image.sha && (
+        <Link className="sha" to={`${ctx.web}/-/commit/${image.sha}`}>
+          {image.sha.slice(0, 8)}
         </Link>
       )}
     </>
   );
 }
 
-/** A tag: how to pull it, what is in it for each platform, where it comes from. */
-function TagPage({ ctx, id, name }: { ctx: Ctx; id: number; name: string }) {
+/** A tag: how to take it, what is in it for each platform, where it comes from. */
+function TagPage({ ctx, part, id, name }: { ctx: Ctx; part: RegistryPart; id: number; name: string }) {
   const { t } = useTranslation("project");
-  const nav = useNavigate();
-  const remove = useDeleteTag(ctx);
+  const { going, remove } = useRemove(ctx, registryLink(ctx.web, part, id));
   // its name, for the head and the crumbs
-  const repo = useQuery(imageQuery(ctx.p.id, id));
+  const repo = useQuery(imageQuery(ctx.p.id, id, part));
   const q = useQuery({
     queryKey: [...images(ctx), id, "tag", name],
     queryFn: () => api.get<S["ImageTagDetail"]>(`/projects/${ctx.p.id}/registry/repositories/${id}/tags/${enc(name)}`),
+    enabled: !going,
   });
-  usePageTitle(repo.data && t("registry.image", { name: `${imageName(repo.data)}:${name}` }));
+  usePageTitle(repo.data && t(`registry.${part}.one`, { name: `${imageName(repo.data)}:${name}` }));
   return (
     <Q q={repo}>
       {(repo) => (
@@ -364,12 +369,12 @@ function TagPage({ ctx, id, name }: { ctx: Ctx; id: number; name: string }) {
                 state={
                   <>
                     <span title={moment(tag.updated_at)}>{t("registry.pushed", { when: ago(tag.updated_at) })}</span>
-                    <PushedFrom ctx={ctx} tag={tag} />
+                    <PushedFrom ctx={ctx} image={tag} />
                   </>
                 }
                 title={
                   <>
-                    <Link className="registry-of" to={at(ctx, id)}>
+                    <Link className="registry-of" to={registryLink(ctx.web, part, id)}>
                       {imageName(repo)}
                     </Link>
                     :{name}
@@ -378,18 +383,63 @@ function TagPage({ ctx, id, name }: { ctx: Ctx; id: number; name: string }) {
                 remove={
                   ctx.p.can_push &&
                   !ctx.p.archived && {
-                    label: t("registry.delete_tag_name", { name }),
-                    title: t("registry.delete_tag"),
-                    onClick: () => remove(id, tag.location, name, () => nav(at(ctx, id))),
+                    label: t(`registry.${part}.delete_tag_name`, { name }),
+                    title: t(`registry.${part}.delete_tag`),
+                    onClick: () =>
+                      remove(
+                        `${id}/tags/${enc(name)}`,
+                        {
+                          title: t(`registry.${part}.delete_tag_title`, { name }),
+                          body: t(`registry.${part}.delete_tag_body`, { image: tag.location }),
+                          action: t(`registry.${part}.delete_tag`),
+                        },
+                        t(`registry.${part}.tag_deleted`, { name }),
+                      ),
                   }
                 }
               />
-              <TagView ctx={ctx} repo={repo} tag={tag} />
+              {tag.kind === "chart" ? <ChartView ctx={ctx} repo={repo} tag={tag} /> : <TagView ctx={ctx} repo={repo} tag={tag} />}
             </div>
           )}
         </Q>
       )}
     </Q>
+  );
+}
+
+/** A chart's version: how to install it, and what it weighs. */
+function ChartView({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: S["ImageTagDetail"] }) {
+  const { t } = useTranslation("project");
+  return (
+    <div className="repo-layout chart-layout">
+      <section className="repo-main stack registry-pull" aria-label={t("registry.install")}>
+        <h2 className="section-title">{t("registry.install")}</h2>
+        <Commands text={takeLines(ctx, "helm", repo.location, takeCommand("helm", repo.location, tag.name))} />
+        <p className="small muted">
+          <Trans t={t} i18nKey="registry.install_says" components={{ code: <code /> }} />
+        </p>
+      </section>
+      <aside className="repo-about" aria-label={t("registry.about")}>
+        <About tag={tag} />
+        <SameAs ctx={ctx} part="helm" repo={repo} tag={tag} />
+      </aside>
+    </div>
+  );
+}
+
+/** The other tags on the same image. */
+function SameAs({ ctx, part, repo, tag }: { ctx: Ctx; part: RegistryPart; repo: Repo; tag: S["ImageTagDetail"] }) {
+  const { t } = useTranslation("project");
+  if (tag.same_as.length === 0) return null;
+  return (
+    <section className="side-card">
+      <h2>{t(part === "helm" ? "registry.same_chart" : "registry.same")}</h2>
+      <div className="row wrap registry-same">
+        {tag.same_as.map((n) => (
+          <TagChip key={n} to={registryLink(ctx.web, part, repo.id, n)} name={n} />
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -399,12 +449,14 @@ function TagView({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: S["ImageTagDet
   const [platform, setPlatform] = useState(tag.images[0]?.digest);
   const image = tag.images.find((i) => i.digest === platform) ?? tag.images[0];
   const options = tag.images.map((i) => ({ value: i.digest, label: i.platform ?? i.digest.slice(7, 19) }));
+  const isImage = tag.kind === "image";
   const reference = by === "tag" ? tag.location : `${repo.location}@${tag.digest}`;
+  const pull = `docker pull ${reference}`; // not words: a command
   return (
     <>
       <section className="stack registry-pull" aria-label={t("registry.pull")}>
         <div className="row wrap">
-          <h2 className="section-title">{t(tag.is_image ? "registry.pull" : "registry.address")}</h2>
+          <h2 className="section-title">{t(isImage ? "registry.pull" : "registry.address")}</h2>
           <span className="grow" />
           <Segmented
             value={by}
@@ -416,7 +468,7 @@ function TagView({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: S["ImageTagDet
             ]}
           />
         </div>
-        <Commands text={tag.is_image ? pullLines(ctx, reference) : reference} />
+        <Commands text={isImage ? takeLines(ctx, "containers", repo.location, pull) : reference} />
         <p className="small muted">{t(by === "tag" ? "registry.by_tag_says" : "registry.by_digest_says")}</p>
       </section>
       {/* over all it changes: the layers and the card, whichever comes first */}
@@ -443,23 +495,14 @@ function TagView({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: S["ImageTagDet
           ) : (
             <Empty>
               <Package size={28} />
-              <p>{t(tag.is_image ? "registry.images_gone" : "registry.not_image_says")}</p>
+              <p>{t(isImage ? "registry.images_gone" : "registry.not_image_says")}</p>
               {tag.artifact_type && <code>{tag.artifact_type}</code>}
             </Empty>
           )}
         </section>
         <aside className="repo-about" aria-label={t("registry.about")}>
           <About tag={tag} image={image} />
-          {tag.same_as.length > 0 && (
-            <section className="side-card">
-              <h2>{t("registry.same")}</h2>
-              <div className="row wrap registry-same">
-                {tag.same_as.map((n) => (
-                  <TagChip key={n} to={at(ctx, repo.id, n)} name={n} />
-                ))}
-              </div>
-            </section>
-          )}
+          <SameAs ctx={ctx} part="containers" repo={repo} tag={tag} />
         </aside>
       </div>
     </>
@@ -579,53 +622,91 @@ function About({ tag, image }: { tag: S["ImageTagDetail"]; image?: S["ImageDetai
   );
 }
 
-const cleanupOf = (ctx: Ctx) =>
-  queryOptions({ queryKey: ["registry-cleanup", ctx.p.id], queryFn: () => api.get<S["CleanupPolicy"]>(`/projects/${ctx.p.id}/registry/cleanup_policy`) });
+const cleanupOf = (ctx: Ctx) => queryOptions({ queryKey: ["registry-cleanup", ctx.p.id], queryFn: () => api.get<Policy>(`/projects/${ctx.p.id}/registry/cleanup_policy`) });
 
-function CleanupPolicy({ ctx }: { ctx: Ctx }) {
-  const { t } = useTranslation("project");
-  const qc = useQueryClient();
-  const key = cleanupOf(ctx).queryKey;
-  const q = useQuery(cleanupOf(ctx));
-  return (
-    <Section title={t("cleanup.title")} description={t("cleanup.description")}>
-      <Q q={q}>{(p) => <CleanupForm ctx={ctx} initial={p} onSaved={() => qc.invalidateQueries({ queryKey: key })} />}</Q>
-    </Section>
-  );
-}
-
-function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupPolicy"]; onSaved: () => void }) {
-  const { t } = useTranslation("project");
-  const qc = useQueryClient();
-  // one Save for the switch and its options: once on it removes tags every day, so what it keeps
-  // is seen before it is saved (not saved on the flip)
-  const form = useSaved(initial);
-  const p = form.value;
-  const setP = form.set;
-  const [error, setError] = useState<unknown>(null);
-  const toast = useToast();
-  const confirm = useConfirm();
-  // what it would remove now, as it is typed: before it is saved
-  const asked = useDebounced(p, 400);
-  const preview = useQuery({
-    queryKey: [...images(ctx), "preview", asked],
-    queryFn: () => api.post<S["CleanupPreview"]>(`/projects/${ctx.p.id}/registry/cleanup/preview`, asked),
-    enabled: p.enabled,
-    placeholderData: keepPreviousData,
+/** What a policy would remove if it ran now: read again as images come and go. */
+const previewOf = (ctx: Ctx, policy: Policy) =>
+  queryOptions({
+    queryKey: [...images(ctx), "preview", policy],
+    queryFn: () => api.post<S["CleanupPreview"]>(`/projects/${ctx.p.id}/registry/cleanup/preview`, policy),
+    enabled: policy.enabled,
     retry: false,
     meta: { later: true },
   });
-  // what the preview on screen counts is what the form says
-  const counted = asked === p && !preview.isPlaceholderData && !preview.isFetching;
-  const save = useMutation({
-    mutationFn: () => api.put(`/projects/${ctx.p.id}/registry/cleanup_policy`, p),
-    onSuccess: () => {
-      setError(null);
-      form.done();
-      onSaved();
-    },
-    onError: setError,
-  });
+
+/** What the cleanup does each day, in words, for whoever pushes here; a Maintainer changes it in a window. */
+function Cleanup({ ctx, part }: { ctx: Ctx; part: RegistryPart }) {
+  const { t } = useTranslation("project");
+  const q = useQuery(cleanupOf(ctx));
+  return (
+    <Q q={q}>
+      {(policy) => (
+        <section className="card registry-cleanup" aria-label={t("cleanup.title_off")}>
+          <div className="grow">
+            <h2 className="section-title">{t(policy.enabled ? "cleanup.title_on" : "cleanup.title_off")}</h2>
+            <p>
+              {policy.enabled ? <PolicySays ctx={ctx} part={part} policy={policy} /> : t("cleanup.off")}
+              {policy.enabled && ctx.p.can_admin && <Today ctx={ctx} policy={policy} />}
+            </p>
+          </div>
+          {ctx.p.can_admin && <CleanupActions ctx={ctx} policy={policy} />}
+        </section>
+      )}
+    </Q>
+  );
+}
+
+/** Tags that may go, when all may: the policy's own words for it. */
+const ANY = ".*";
+
+/** What a policy keeps and removes, a sentence each; its patterns only when it has some. */
+function PolicySays({ ctx, part, policy: p }: { ctx: Ctx; part: RegistryPart; policy: Policy }) {
+  const { t } = useTranslation("project");
+  if (!p.name_regex) return <>{t("cleanup.no_names")}</>;
+  // one policy for both: what the project has, or is about to
+  const of = ctx.p.registry_parts.length > 1 ? "both" : (ctx.p.registry_parts.at(0) ?? part);
+  const [keep, days] = [p.keep_n ?? 0, p.older_than_days ?? 0];
+  return (
+    <>
+      {keep > 0
+        ? `${t(`cleanup.keeps.${of}`, { count: keep })} ${days > 0 ? t("cleanup.others_after", { count: days }) : t("cleanup.others")}`
+        : days > 0
+          ? t("cleanup.after", { count: days })
+          : t("cleanup.all")}
+      {p.name_regex !== ANY && (
+        <>
+          {" "}
+          <Trans t={t} i18nKey="cleanup.only" values={{ pattern: p.name_regex }} components={{ code: <code /> }} />
+        </>
+      )}
+      {p.name_regex_keep && (
+        <>
+          {" "}
+          <Trans t={t} i18nKey="cleanup.never" values={{ pattern: p.name_regex_keep }} components={{ code: <code /> }} />
+        </>
+      )}
+    </>
+  );
+}
+
+/** What it would remove if it ran now. */
+function Today({ ctx, policy }: { ctx: Ctx; policy: Policy }) {
+  const { t } = useTranslation("project");
+  const { data } = useQuery(previewOf(ctx, policy));
+  if (!data) return null;
+  return <> {data.removed === 0 ? t("cleanup.today_nothing") : t("cleanup.today", { count: data.removed })}</>;
+}
+
+/** Tags a confirmation names, before how many more. */
+const TOLD = 6;
+
+function CleanupActions({ ctx, policy }: { ctx: Ctx; policy: Policy }) {
+  const { t } = useTranslation("project");
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [changing, setChanging] = useState(false);
+  const { data: today } = useQuery(previewOf(ctx, policy));
   const run = useMutation({
     mutationFn: () => api.post<{ removed: number }>(`/projects/${ctx.p.id}/registry/cleanup`),
     onSuccess: (r) => {
@@ -634,54 +715,92 @@ function CleanupForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["CleanupP
     },
     onError: toast.error,
   });
+  const ask = async ({ removed, tags }: S["CleanupPreview"]) => {
+    const names = tags.slice(0, TOLD).map((tag) => taggedName(ctx, tag)).join(", ");
+    const more = removed - Math.min(tags.length, TOLD);
+    const ok = await confirm({
+      title: t("cleanup.run_title", { count: removed }),
+      body: more > 0 ? t("cleanup.run_names_more", { names, count: more }) : t("cleanup.run_names", { names, count: removed }),
+      action: t("cleanup.run_action"),
+      danger: true,
+    });
+    if (ok) run.mutate();
+  };
+  return (
+    <div className="row">
+      {!!today?.removed && (
+        <button type="button" className="btn" aria-busy={run.isPending} disabled={run.isPending} onClick={() => ask(today)}>
+          {t("cleanup.run")}
+        </button>
+      )}
+      <button type="button" className="btn" onClick={() => setChanging(true)}>
+        {t("cleanup.change")}
+      </button>
+      <FormDialog open={changing} onClose={() => setChanging(false)} title={t("cleanup.change_title")}>
+        <CleanupForm ctx={ctx} initial={policy} onClose={() => setChanging(false)} />
+      </FormDialog>
+    </div>
+  );
+}
+
+/** A tag of a preview, with the image it is on. */
+const taggedName = (ctx: Ctx, tag: S["CleanupPreviewTag"]) => `${tag.repository || ctx.p.full_path.split("/").at(-1)}:${tag.name}`;
+
+function CleanupForm({ ctx, initial, onClose }: { ctx: Ctx; initial: Policy; onClose: () => void }) {
+  const { t } = useTranslation(["project", "common"]);
+  const qc = useQueryClient();
+  const [p, setP] = useState(initial);
+  // what it would remove now, as it is typed: before it is saved
+  const asked = useDebounced(p, 400);
+  const preview = useQuery({ ...previewOf(ctx, asked), placeholderData: keepPreviousData });
+  const save = useMutation({
+    mutationFn: () => api.put<Policy>(`/projects/${ctx.p.id}/registry/cleanup_policy`, p),
+    onSuccess: (now) => {
+      qc.setQueryData(cleanupOf(ctx).queryKey, now);
+      onClose();
+    },
+  });
   const num = (v: string) => (v === "" ? null : Math.max(0, Number(v) || 0));
   return (
     <form
-      className="stack"
-      onSubmit={(e) => {
+      className="stack registry-form"
+      onSubmit={(e: FormEvent) => {
         e.preventDefault();
         save.mutate();
       }}
     >
-      <ErrorBox error={error} />
+      <ErrorBox error={save.error} />
       <Switch checked={p.enabled} onChange={(on) => setP({ ...p, enabled: on })}>
         {t("cleanup.enable")}
       </Switch>
       {/* its options once it is on */}
       {p.enabled && (
-        <div className="grid2">
-          <Field label={t("cleanup.keep")} hint={t("cleanup.keep_hint")}>
-            <input type="number" min={0} value={p.keep_n ?? ""} onChange={(e) => setP({ ...p, keep_n: num(e.target.value) })} />
-          </Field>
-          <Field label={t("cleanup.older")} hint={t("cleanup.older_hint")}>
-            <input type="number" min={0} value={p.older_than_days ?? ""} onChange={(e) => setP({ ...p, older_than_days: num(e.target.value) })} />
-          </Field>
-          <Field label={t("cleanup.names")} hint={t("cleanup.names_hint")}>
-            <input className="mono" value={p.name_regex} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex: e.target.value })} />
-          </Field>
-          <Field label={t("cleanup.kept")} hint={t("cleanup.kept_hint")}>
-            <input className="mono" value={p.name_regex_keep} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex_keep: e.target.value })} />
-          </Field>
-        </div>
+        <>
+          <div className="grid2">
+            <Field label={t("cleanup.keep")} hint={t("cleanup.keep_images")}>
+              <input type="number" min={0} value={p.keep_n ?? ""} onChange={(e) => setP({ ...p, keep_n: num(e.target.value) })} />
+            </Field>
+            <Field label={t("cleanup.older")} hint={t("cleanup.older_hint")}>
+              <input type="number" min={0} value={p.older_than_days ?? ""} onChange={(e) => setP({ ...p, older_than_days: num(e.target.value) })} />
+            </Field>
+          </div>
+          {/* folded until needed; open when it already chooses by names */}
+          <details className="more-rules" open={initial.name_regex !== ANY || !!initial.name_regex_keep}>
+            <summary>{t("cleanup.by_name")}</summary>
+            <div className="grid2">
+              <Field label={t("cleanup.names")} hint={t("cleanup.names_hint")}>
+                <input className="mono" value={p.name_regex} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex: e.target.value })} />
+              </Field>
+              <Field label={t("cleanup.kept")} hint={t("cleanup.kept_hint")}>
+                <input className="mono" value={p.name_regex_keep} {...AS_TYPED} onChange={(e) => setP({ ...p, name_regex_keep: e.target.value })} />
+              </Field>
+            </div>
+          </details>
+          <p className="small muted">{t("cleanup.latest")}</p>
+          {preview.error ? <ErrorBox error={preview.error} /> : preview.data && <WouldRemove ctx={ctx} preview={preview.data} />}
+        </>
       )}
-      {p.enabled && (preview.error ? <ErrorBox error={preview.error} /> : preview.data && <WouldRemove ctx={ctx} preview={preview.data} />)}
-      <SaveRow dirty={form.dirty} busy={save.isPending} saved={form.saved}>
-        {p.enabled && (
-          // what is saved is what runs: not while the form says something else
-          <button
-            type="button"
-            className="btn"
-            aria-busy={run.isPending}
-            disabled={run.isPending || form.dirty || !counted || !preview.data?.removed}
-            onClick={async () => {
-              const count = preview.data?.removed ?? 0;
-              if (await confirm({ title: t("cleanup.run_title", { count }), body: t("cleanup.run_body"), action: t("cleanup.run_action"), danger: true })) run.mutate();
-            }}
-          >
-            {t("cleanup.run")}
-          </button>
-        )}
-      </SaveRow>
+      <FormActions label={t("common:actions.save")} busy={save.isPending} onCancel={onClose} />
     </form>
   );
 }
@@ -691,25 +810,17 @@ const NAMED = 12;
 
 function WouldRemove({ ctx, preview }: { ctx: Ctx; preview: S["CleanupPreview"] }) {
   const { t } = useTranslation("project");
-  if (preview.removed === 0)
-    return (
-      <div className="registry-preview">
-        <p className="small muted">{t("cleanup.nothing")}</p>
-      </div>
-    );
-  const more = preview.removed - NAMED;
+  if (preview.removed === 0) return <p className="small">{t("cleanup.nothing")}</p>;
+  const more = preview.removed - Math.min(preview.tags.length, NAMED);
   return (
-    <div className="registry-preview" role="group" aria-label={t("cleanup.preview")}>
+    <div role="group" aria-label={t("cleanup.preview")}>
       <p className="small">{t("cleanup.would", { count: preview.removed, total: preview.tags_count })}</p>
       <div className="row wrap registry-same">
         {preview.tags.slice(0, NAMED).map((tag) => (
-          <TagChip
-            key={`${tag.repository_id}:${tag.name}`}
-            to={at(ctx, tag.repository_id, tag.name)}
-            name={tag.repository ? `${tag.repository}:${tag.name}` : tag.name}
-            title={moment(tag.updated_at)}
-            small
-          />
+          <span key={`${tag.repository_id}:${tag.name}`} className="ref-chip small registry-tag" title={moment(tag.updated_at)}>
+            <Tag size={11} />
+            <span className="ellipsis">{taggedName(ctx, tag)}</span>
+          </span>
         ))}
         {more > 0 && <span className="more-count">+{more}</span>}
       </div>

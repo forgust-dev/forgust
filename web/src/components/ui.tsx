@@ -503,6 +503,17 @@ export function Commands({ text }: { text: string }) {
   );
 }
 
+/** Copies a command from a row, for what the row is about (`of`): its tip is the command itself. */
+export function CopyCommand({ text, of }: { text: string; of: string }) {
+  const { t } = useTranslation();
+  const [copied, copy] = useCopy();
+  return (
+    <button type="button" className="btn small" title={text} aria-label={t("copy.command", { name: of })} onClick={() => copy(text)}>
+      <CopyLabel copied={copied} />
+    </button>
+  );
+}
+
 /** "Copy", or for a moment a green check and "Copied" (a red cross and "Failed" when the browser
  *  refused), in one cell: the button keeps its width, nothing beside it moves, and one fades into
  *  the other (`.copy-swap`, as `CopyIcon`). */
