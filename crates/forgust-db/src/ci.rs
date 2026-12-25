@@ -662,7 +662,7 @@ pub struct Pipeline {
     pub tag: bool,
     pub sha: String,
     pub before_sha: String,
-    /// `push`, `web`, `api`, `schedule`, `merge_request_event`.
+    /// `push`, `web`, `api`, `schedule`, `merge_request_event`, `workflow`.
     pub source: String,
     pub status: String,
     pub protected: bool,
@@ -726,6 +726,123 @@ pub struct NewPipeline<'a> {
     /// The workflow's name and file (empty for a workflow Forgust writes
     /// itself).
     pub workflow: (&'a str, &'a str),
+    /// The pipeline whose end started it, and how that one ended.
+    pub upstream: Option<(i64, &'a str)>,
+    /// Whether another workflow starts when it ends.
+    pub followed: bool,
+    /// Whether it tests a merge train's commit.
+    pub merge_train: bool,
+}
+
+/// Whether the pipeline tests a merge train's commit.
+pub async fn is_merge_train(e: impl PgExecutor<'_>, id: i64) -> Result<bool> {
+    sqlx::query_scalar!("SELECT merge_train FROM ci_pipelines WHERE id = $1", id).fetch_one(e).await
+}
+
+/// `id` ended: whether workflows start then, which it now owes ([`follow_ups_done`]).
+pub async fn follow_ups_due(e: impl PgExecutor<'_>, id: i64) -> Result<bool> {
+    let n = sqlx::query!("UPDATE ci_pipelines SET follow_ups_due = follow_ups_due + 1 WHERE id = $1 AND followed", id).execute(e).await?;
+    Ok(n.rows_affected() > 0)
+}
+
+/// The workflows one end of `id` starts were started.
+pub async fn follow_ups_done(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
+    // what [`follow_ups_failed`] said is over; a file that doesn't read keeps its errors
+    sqlx::query!(
+        "UPDATE ci_pipelines p SET follow_ups_due = greatest(follow_ups_due - 1, 0),
+                yaml_errors = CASE WHEN EXISTS (SELECT 1 FROM ci_builds b WHERE b.pipeline_id = p.id) THEN NULL ELSE yaml_errors END
+          WHERE id = $1",
+        id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// The workflows of a pipeline that passed can't be started: why, for its page. It then fails
+/// ([`set_pipeline_status`]): what waits for them would wait for ever, or go on without them.
+pub async fn follow_ups_failed(e: impl PgExecutor<'_>, id: i64, why: &str) -> Result<()> {
+    sqlx::query!("UPDATE ci_pipelines SET yaml_errors = $2, follow_ups_due = greatest(follow_ups_due - 1, 0) WHERE id = $1", id, why)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
+/// Whether the workflow `file` started already, after another one, for a later commit of the
+/// ref (and merge request) of `upstream`: one whose first pipeline is newer than its own.
+pub async fn followed_by_newer(e: impl PgExecutor<'_>, upstream: &Pipeline, file: &str) -> Result<bool> {
+    sqlx::query_scalar!(
+        r#"WITH RECURSIVE up AS (
+             SELECT q.id AS of, q.id FROM ci_pipelines q
+              WHERE q.project_id = $1 AND q.id >= $2 AND q.ref = $3 AND q.tag = $4 AND q.merge_request_id IS NOT DISTINCT FROM $5
+                AND (q.id = $2 OR (q.source = 'workflow' AND q.workflow_file = $6 AND q.sha <> $7))
+             UNION ALL
+             SELECT up.of, p.upstream_pipeline_id FROM up JOIN ci_pipelines p ON p.id = up.id WHERE p.upstream_pipeline_id IS NOT NULL
+           ), first AS (SELECT of, min(id) AS id FROM up GROUP BY of)
+           SELECT EXISTS (SELECT 1 FROM first WHERE id > (SELECT id FROM first WHERE of = $2)) AS "newer!""#,
+        upstream.project_id,
+        upstream.id,
+        upstream.git_ref,
+        upstream.tag,
+        upstream.merge_request_id,
+        file,
+        upstream.sha
+    )
+    .fetch_one(e)
+    .await
+}
+
+/// A pipeline another one's end started.
+#[derive(Debug, Clone)]
+pub struct FollowUp {
+    pub id: i64,
+    pub workflow_file: String,
+    pub status: String,
+}
+
+/// The pipelines `id` started already, when it ended with `conclusion`.
+pub async fn follow_ups(e: impl PgExecutor<'_>, id: i64, conclusion: &str) -> Result<Vec<FollowUp>> {
+    sqlx::query_as!(
+        FollowUp,
+        "SELECT id, workflow_file, status FROM ci_pipelines WHERE upstream_pipeline_id = $1 AND upstream_conclusion = $2",
+        id,
+        conclusion
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// How many pipelines before `id` started one another, up to it.
+pub async fn upstream_depth(e: impl PgExecutor<'_>, id: i64) -> Result<i64> {
+    sqlx::query_scalar!(
+        r#"WITH RECURSIVE up AS (
+             SELECT upstream_pipeline_id AS id FROM ci_pipelines WHERE id = $1
+             UNION ALL
+             SELECT p.upstream_pipeline_id FROM up JOIN ci_pipelines p ON p.id = up.id
+           ) SELECT count(id) AS "n!" FROM up"#,
+        id
+    )
+    .fetch_one(e)
+    .await
+}
+
+/// A pipeline as another one names it.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct PipelineRef {
+    pub iid: i64,
+    pub workflow: String,
+    pub status: String,
+}
+
+/// The pipeline whose end started `id`.
+pub async fn upstream_of(e: impl PgExecutor<'_>, id: i64) -> Result<Option<PipelineRef>> {
+    sqlx::query_as!(
+        PipelineRef,
+        "SELECT u.iid, u.workflow, u.status FROM ci_pipelines p JOIN ci_pipelines u ON u.id = p.upstream_pipeline_id WHERE p.id = $1",
+        id
+    )
+    .fetch_optional(e)
+    .await
 }
 
 /// Older unfinished pipelines a new one makes redundant: same branch, same kind
@@ -756,9 +873,10 @@ pub async fn redundant_pipelines(e: impl PgExecutor<'_>, newer: &Pipeline) -> Re
 pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Result<i64> {
     sqlx::query_scalar!(
         "INSERT INTO ci_pipelines (project_id, iid, ref, tag, sha, before_sha, source, protected, merge_request_id, schedule_id,
-                                   user_id, yaml_errors, variables_enc, commit_title, status, workflow, workflow_file)
+                                   user_id, yaml_errors, variables_enc, commit_title, status, workflow, workflow_file,
+                                   upstream_pipeline_id, upstream_conclusion, followed, merge_train)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 CASE WHEN $12::text IS NULL THEN 'created' ELSE 'failed' END, $15, $16)
+                 CASE WHEN $12::text IS NULL THEN 'created' ELSE 'failed' END, $15, $16, $17, $18, $19, $20)
          RETURNING id",
         p.project_id,
         p.iid,
@@ -775,7 +893,11 @@ pub async fn insert_pipeline(e: impl PgExecutor<'_>, p: NewPipeline<'_>) -> Resu
         p.variables_enc,
         p.commit_title,
         p.workflow.0,
-        p.workflow.1
+        p.workflow.1,
+        p.upstream.map(|(id, _)| id),
+        p.upstream.map(|(_, conclusion)| conclusion),
+        p.followed,
+        p.merge_train
     )
     .fetch_one(e)
     .await
@@ -793,20 +915,21 @@ pub async fn mr_has_pipeline(e: impl PgExecutor<'_>, mr_id: i64) -> Result<bool>
 
 /// How the pipeline before this one ended (`success` or `failed`; canceled,
 /// skipped ones are not counted, nor the instance's own:
-/// dependency updates and security scans): the one before on the same ref
-/// and for the same merge request (a branch's pipelines and its merge
+/// dependency updates and security scans): the one before of the same
+/// workflow, on the same ref and for the same merge request (a branch's pipelines and its merge
 /// request's are two series).
 pub async fn previous_status(e: impl PgExecutor<'_>, p: &Pipeline) -> Result<Option<String>> {
     sqlx::query_scalar!(
         "SELECT status FROM ci_pipelines
           WHERE project_id = $1 AND ref = $2 AND tag = $3 AND merge_request_id IS NOT DISTINCT FROM $4 AND id < $5
-            AND status IN ('success', 'failed') AND NOT is_system_source(source)
+            AND status IN ('success', 'failed') AND NOT is_system_source(source) AND workflow_file = $6
           ORDER BY id DESC LIMIT 1",
         p.project_id,
         p.git_ref,
         p.tag,
         p.merge_request_id,
-        p.id
+        p.id,
+        p.workflow_file
     )
     .fetch_optional(e)
     .await
@@ -893,6 +1016,25 @@ pub async fn list_pipelines(
     .await
 }
 
+/// The newest pipeline of a ref, for who reads one alone: not one that follows
+/// another, whose success would hide the failure that started it.
+pub async fn latest_pipeline(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str) -> Result<Option<Pipeline>> {
+    sqlx::query_as!(
+        Pipeline,
+        "SELECT p.id, p.project_id, p.iid, p.ref AS git_ref, p.tag, p.sha, p.before_sha, p.source, p.status, p.protected,
+                p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
+                p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file
+           FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id
+          WHERE p.project_id = $1 AND p.ref = $2
+            AND starts_commit(p.source)
+          ORDER BY p.id DESC LIMIT 1",
+        project_id,
+        git_ref
+    )
+    .fetch_optional(e)
+    .await
+}
+
 /// The pipelines a schedule started, newest first (whatever its branch is now).
 pub async fn schedule_pipelines(
     e: impl PgExecutor<'_>,
@@ -927,7 +1069,7 @@ pub async fn newest_pipelines_of(e: impl PgExecutor<'_>, project_id: i64, shas: 
                 p.merge_request_id, p.schedule_id, p.user_id, u.username AS \"username?\", p.commit_title, p.yaml_errors, p.created_at,
                 p.started_at, p.finished_at, p.ran_secs, p.running_since, p.updated_at, p.workflow, p.workflow_file
          FROM ci_pipelines p LEFT JOIN users u ON u.id = p.user_id
-         WHERE p.project_id = $1 AND p.sha = ANY($2) AND NOT is_system_source(p.source)
+         WHERE p.project_id = $1 AND p.sha = ANY($2) AND starts_commit(p.source)
          ORDER BY p.sha, p.id DESC",
         project_id,
         shas
@@ -1047,7 +1189,7 @@ pub async fn branch_pipelines(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<Vec
              FROM projects pr
              CROSS JOIN LATERAL (
                SELECT q.sha FROM ci_pipelines q
-                WHERE q.project_id = pr.id AND q.ref = coalesce(pr.default_branch, 'main') AND NOT q.tag AND NOT is_system_source(q.source)
+                WHERE q.project_id = pr.id AND q.ref = coalesce(pr.default_branch, 'main') AND NOT q.tag AND starts_commit(q.source)
                 ORDER BY q.id DESC LIMIT 1
              ) n
              JOIN ci_pipelines p ON p.project_id = pr.id AND p.sha = n.sha AND p.ref = coalesce(pr.default_branch, 'main')
@@ -1180,7 +1322,7 @@ pub async fn failed_jobs(e: impl PgExecutor<'_>, pipeline_id: i64) -> Result<Vec
 /// The commit a branch (or a tag) last had a pipeline for, Forgust's own apart, and when.
 pub async fn newest_commit(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, tag: bool) -> Result<Option<(String, DateTime<Utc>)>> {
     let row = sqlx::query!(
-        "SELECT sha, created_at FROM ci_pipelines WHERE project_id = $1 AND ref = $2 AND tag = $3 AND NOT is_system_source(source) ORDER BY id DESC LIMIT 1",
+        "SELECT sha, created_at FROM ci_pipelines WHERE project_id = $1 AND ref = $2 AND tag = $3 AND starts_commit(source) ORDER BY id DESC LIMIT 1",
         project_id,
         git_ref,
         tag
@@ -1199,7 +1341,7 @@ pub async fn may_fail_on_default_branch(e: impl PgExecutor<'_>, ids: &[i64]) -> 
              FROM projects pr
              CROSS JOIN LATERAL (
                SELECT p.sha FROM ci_pipelines p
-                WHERE p.project_id = pr.id AND p.ref = coalesce(pr.default_branch, 'main') AND NOT p.tag AND NOT is_system_source(p.source)
+                WHERE p.project_id = pr.id AND p.ref = coalesce(pr.default_branch, 'main') AND NOT p.tag AND starts_commit(p.source)
                 ORDER BY p.id DESC LIMIT 1
              ) n
             WHERE pr.id = ANY($1) AND EXISTS (
@@ -1235,7 +1377,9 @@ pub async fn has_mr_pipeline(e: impl PgExecutor<'_>, mr_id: i64, sha: &str) -> R
 /// branch's), combined: every workflow's newest must pass.
 pub async fn ci_for_merge_request(e: impl PgExecutor<'_>, project_id: i64, sha: &str, mr_id: i64) -> Result<Option<CommitCi>> {
     let rows = sqlx::query!(
-        r#"SELECT DISTINCT ON (coalesce(workflow_file, '')) id, iid, status FROM ci_pipelines
+        r#"SELECT DISTINCT ON (coalesce(workflow_file, '')) id, iid,
+                  CASE WHEN status = 'success' AND follow_ups_due > 0 THEN 'running' ELSE status END AS "status!"
+             FROM ci_pipelines
             WHERE project_id = $1 AND sha = $2 AND (merge_request_id = $3 OR (merge_request_id IS NULL AND NOT tag)) AND NOT is_system_source(source)
             ORDER BY coalesce(workflow_file, ''), id DESC"#,
         project_id,
@@ -2911,15 +3055,18 @@ pub async fn branch_coverage(e: impl PgExecutor<'_>, project_id: i64, branch: &s
 }
 
 /// The coverage a badge shows: the newest successful pipeline of a ref (a
-/// branch or a tag), and the average of its latest jobs' coverage (of `job`
+/// branch or a tag) that has one, among its 100 last, and the average of its latest jobs' coverage (of `job`
 /// only, when named); none when it has none.
 pub async fn badge_coverage(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, job: Option<&str>) -> Result<Option<f64>> {
     Ok(sqlx::query!(
-        r#"SELECT (SELECT AVG(b.coverage) FROM ci_builds b
-                    WHERE b.pipeline_id = p.id AND NOT b.retried AND ($3::text IS NULL OR b.name = $3)) AS coverage
-             FROM ci_pipelines p
-            WHERE p.project_id = $1 AND p.ref = $2 AND p.status = 'success'
-              AND NOT is_system_source(p.source) AND p.source <> 'merge_request_event'
+        r#"SELECT c.coverage
+             FROM (SELECT p.id FROM ci_pipelines p
+                    WHERE p.project_id = $1 AND p.ref = $2 AND p.status = 'success'
+                      AND NOT is_system_source(p.source) AND is_ref_pipeline(p.source, p.merge_request_id)
+                    ORDER BY p.id DESC LIMIT 100) p
+             CROSS JOIN LATERAL (SELECT AVG(b.coverage) AS coverage FROM ci_builds b
+                                  WHERE b.pipeline_id = p.id AND NOT b.retried AND ($3::text IS NULL OR b.name = $3)) c
+            WHERE c.coverage IS NOT NULL
             ORDER BY p.id DESC LIMIT 1"#,
         project_id,
         git_ref,
@@ -3406,15 +3553,14 @@ pub async fn put_instance_key(e: impl PgExecutor<'_>, name: &str, value_enc: &st
     .await
 }
 
-/// The latest pipeline of each of these branches: (branch, iid, status), never one Forgust
-/// runs itself (an SBOM,
-/// Renovate, a scan), as a ref's list leaves them out. Checked at run time.
+/// The latest pipeline of each of these branches: (branch, iid, status), as [`latest_pipeline`].
+/// Checked at run time.
 /// One look into `ci_pipelines_ref_idx` per branch, not every pipeline of each.
 pub async fn latest_per_branch(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<(String, i64, String)>> {
     let rows = sqlx::query(
         "SELECT b.ref, p.iid, p.status FROM unnest($2::text[]) AS b(ref)
           CROSS JOIN LATERAL (SELECT iid, status FROM ci_pipelines
-            WHERE project_id = $1 AND ref = b.ref AND NOT tag AND NOT is_system_source(source)
+            WHERE project_id = $1 AND ref = b.ref AND NOT tag AND starts_commit(source)
             ORDER BY id DESC LIMIT 1) p",
     )
     .bind(project_id)

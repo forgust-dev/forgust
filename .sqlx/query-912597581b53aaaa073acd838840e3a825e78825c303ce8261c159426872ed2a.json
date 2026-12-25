@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (coalesce(workflow_file, '')) id, iid, status FROM ci_pipelines\n            WHERE project_id = $1 AND sha = $2 AND (merge_request_id = $3 OR (merge_request_id IS NULL AND NOT tag)) AND NOT is_system_source(source)\n            ORDER BY coalesce(workflow_file, ''), id DESC",
+  "query": "SELECT DISTINCT ON (coalesce(workflow_file, '')) id, iid,\n                  CASE WHEN status = 'success' AND follow_ups_due > 0 THEN 'running' ELSE status END AS \"status!\"\n             FROM ci_pipelines\n            WHERE project_id = $1 AND sha = $2 AND (merge_request_id = $3 OR (merge_request_id IS NULL AND NOT tag)) AND NOT is_system_source(source)\n            ORDER BY coalesce(workflow_file, ''), id DESC",
   "describe": {
     "columns": [
       {
@@ -27,14 +27,9 @@
       },
       {
         "ordinal": 2,
-        "name": "status",
+        "name": "status!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "ci_pipelines",
-            "name": "status"
-          }
-        }
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -47,8 +42,8 @@
     "nullable": [
       false,
       false,
-      false
+      null
     ]
   },
-  "hash": "2a2dd5313be4a0a99fce00f67b412725bd3a48654e296199d96dccf8e64c7472"
+  "hash": "912597581b53aaaa073acd838840e3a825e78825c303ce8261c159426872ed2a"
 }

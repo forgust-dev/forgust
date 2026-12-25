@@ -466,6 +466,14 @@ export function PipelineHeader({ ctx, p, tab }: { ctx: Ctx; p: S["PipelineDetail
               )}
             </dd>
           </div>
+          {p.upstream && (
+            <div>
+              <dt>{t("header.upstream")}</dt>
+              <dd>
+                <Link to={`${ctx.web}/-/pipelines/${p.upstream.iid}`}>{t("header.upstream_n", { ...p.upstream })}</Link>
+              </dd>
+            </div>
+          )}
           <div>
             <dt>{t("header.ref")}</dt>
             <dd className="row wrap" style={{ gap: 6 }}>

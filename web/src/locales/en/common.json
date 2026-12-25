@@ -265,6 +265,7 @@
     "api": "API",
     "schedule": "scheduled",
     "merge_request_event": "merge request",
+    "workflow": "after another workflow",
     "renovate": "dependency updates",
     "security": "security scanning",
     "ai_review": "AI review",

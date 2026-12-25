@@ -134,6 +134,8 @@
     "mr": "Merge request !{{iid}}",
     "mr_label": "Merge request !{{iid}}: {{title}}",
     "workflow": "Workflow",
+    "upstream": "Started after",
+    "upstream_n": "{{workflow}} #{{iid}}",
     "ref": "Ref",
     "could_not_run": "This pipeline could not run.",
     "graph": "Graph"

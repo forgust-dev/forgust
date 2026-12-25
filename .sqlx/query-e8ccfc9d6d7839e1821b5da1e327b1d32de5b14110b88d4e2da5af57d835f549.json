@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT ON (pr.id, coalesce(p.workflow_file, '')) pr.id AS \"project_id!\", p.id, p.iid, p.status, p.ref AS git_ref, p.created_at\n             FROM projects pr\n             CROSS JOIN LATERAL (\n               SELECT q.sha FROM ci_pipelines q\n                WHERE q.project_id = pr.id AND q.ref = coalesce(pr.default_branch, 'main') AND NOT q.tag AND NOT is_system_source(q.source)\n                ORDER BY q.id DESC LIMIT 1\n             ) n\n             JOIN ci_pipelines p ON p.project_id = pr.id AND p.sha = n.sha AND p.ref = coalesce(pr.default_branch, 'main')\n              AND NOT p.tag AND NOT is_system_source(p.source)\n            WHERE pr.id = ANY($1)\n            ORDER BY pr.id, coalesce(p.workflow_file, ''), p.id DESC",
+  "query": "SELECT DISTINCT ON (pr.id, coalesce(p.workflow_file, '')) pr.id AS \"project_id!\", p.id, p.iid, p.status, p.ref AS git_ref, p.created_at\n             FROM projects pr\n             CROSS JOIN LATERAL (\n               SELECT q.sha FROM ci_pipelines q\n                WHERE q.project_id = pr.id AND q.ref = coalesce(pr.default_branch, 'main') AND NOT q.tag AND starts_commit(q.source)\n                ORDER BY q.id DESC LIMIT 1\n             ) n\n             JOIN ci_pipelines p ON p.project_id = pr.id AND p.sha = n.sha AND p.ref = coalesce(pr.default_branch, 'main')\n              AND NOT p.tag AND NOT is_system_source(p.source)\n            WHERE pr.id = ANY($1)\n            ORDER BY pr.id, coalesce(p.workflow_file, ''), p.id DESC",
   "describe": {
     "columns": [
       {
@@ -84,5 +84,5 @@
       false
     ]
   },
-  "hash": "6acfa2d95566b685f33a0bf6489501a1506dc28a67042f18319987abea6cc75c"
+  "hash": "e8ccfc9d6d7839e1821b5da1e327b1d32de5b14110b88d4e2da5af57d835f549"
 }

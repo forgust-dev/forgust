@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipelines p SET follow_ups_due = greatest(follow_ups_due - 1, 0),\n                yaml_errors = CASE WHEN EXISTS (SELECT 1 FROM ci_builds b WHERE b.pipeline_id = p.id) THEN NULL ELSE yaml_errors END\n          WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2493b2123524eb19ec6ecbe3338a7128a17270c2ded13ff1cd0dea8ec99d6a3"
+}
