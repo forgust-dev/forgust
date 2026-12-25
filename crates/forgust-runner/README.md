@@ -360,7 +360,7 @@ command to paste, on a Linux machine with systemd, `curl` and `git`, is:
 
 ```sh
 d=$(mktemp -d) && curl -fsSL \
-  https://github.com/forgust-dev/forgust/releases/download/v0.15.0/forgust-runner-0.15.0-linux-$(uname -m).tar.gz \
+  https://github.com/forgust-dev/forgust/releases/download/v0.16.0/forgust-runner-0.16.0-linux-$(uname -m).tar.gz \
   | tar -xz -C "$d" &&
 sudo "$d/bin/forgust-runner" install \
   --url https://git.example.com \
@@ -393,7 +393,7 @@ and a signed build provenance, as the images have. To check the archive
 before it is unpacked, put this in place of the command's first three lines:
 
 ```sh
-v=0.15.0; archive=forgust-runner-$v-linux-$(uname -m).tar.gz
+v=0.16.0; archive=forgust-runner-$v-linux-$(uname -m).tar.gz
 base=https://github.com/forgust-dev/forgust/releases/download/v$v
 curl -fsSLO $base/$archive
 curl -fsSL $base/forgust-runner-$v.sha256 | sha256sum -c --ignore-missing
@@ -402,12 +402,13 @@ d=$(mktemp -d) && tar -xzf $archive -C "$d" &&
 ```
 
 To **upgrade** it, once the server is (it takes runners of its own minor
-version and of the one before), with the server's version in the address.
+version and of the one before, but 0.16 refuses those of 0.15: upgrade them
+right after it), with the server's version in the address.
 The old Node goes first: unpacking over it would keep the files the new one
 no longer has.
 
 ```sh
-v=0.15.0
+v=0.16.0
 sudo systemctl stop forgust-runner    # its jobs finish first
 sudo rm -r /usr/local/lib/forgust-runner
 curl -fsSL https://github.com/forgust-dev/forgust/releases/download/v$v/forgust-runner-$v-linux-$(uname -m).tar.gz \
