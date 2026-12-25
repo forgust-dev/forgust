@@ -4,6 +4,28 @@
  */
 
 export interface paths {
+    "/api/v1/admin/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The actions and functions pipelines used lately, and the projects that use them.
+         * @description `search` looks in the reference, the repository, the commit or digest, and
+         *     the projects' paths. Those Forgust runs itself (`actions/checkout`,
+         *     `actions/cache`…) and a repository's own (`./path`) are not listed.
+         */
+        get: operations["in_use"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/ai_review": {
         parameters: {
             query?: never;
@@ -6600,6 +6622,28 @@ export interface components {
             revoked: boolean;
             scopes: string[];
         };
+        ActionInUse: {
+            /**
+             * @description Whether a new pipeline may use it, by `ci.actions_default` and
+             *     `ci.action_sources` as they are now. Always for an `action_image`:
+             *     they don't apply to it.
+             */
+            allowed: boolean;
+            kind: components["schemas"]["UseKind"];
+            /** Format: date-time */
+            last_used_at: string;
+            /**
+             * Format: int64
+             * @description How many projects use it.
+             */
+            projects: number;
+            /** @description As workflows name it (`actions/setup-node@v7`). */
+            reference: string;
+            /** @description An action's repository, when it was last used. */
+            url?: string | null;
+            /** @description Those that used it last, at most 100. */
+            used_by: components["schemas"]["UsedBy"][];
+        };
         /** @enum {string} */
         ActionKind: "create" | "update" | "delete" | "move";
         /**
@@ -6623,6 +6667,22 @@ export interface components {
             reference: string;
             /** @description An action's repository, where its commit was pinned. */
             url?: string | null;
+        };
+        ActionsInUse: {
+            /** @description A page of them, those in the most projects first. */
+            actions: components["schemas"]["ActionInUse"][];
+            /** @description The only places actions may come from (`ci.action_sources`); empty: any. */
+            allowed_sources: string[];
+            /**
+             * @description Where `owner/repo@ref` comes from (`ci.actions_default`): a forge's URL,
+             *     `self:<group>`, or empty when actions are named by their full URL only.
+             */
+            default_source: string;
+            /**
+             * Format: int32
+             * @description How many days an action no pipeline uses any more stays listed.
+             */
+            kept_days: number;
         };
         /** @description A live session, as its user (or an administrator) sees it in a list. */
         ActiveSession: {
@@ -12967,6 +13027,20 @@ export interface components {
             /** @description `/uploads/<secret>/<name>` (GitLab's project-relative form). */
             url: string;
         };
+        /**
+         * @description What a listed reference is.
+         * @enum {string}
+         */
+        UseKind: "action" | "image" | "action_image" | "function";
+        UsedBy: {
+            /** @description The commit or the image's digest its last pipeline took. */
+            digest: string;
+            full_path: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            last_used_at: string;
+        };
         /** @description A user as lists show them. */
         UserBrief: {
             /** Format: int64 */
@@ -13205,6 +13279,29 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    in_use: {
+        parameters: {
+            query?: {
+                page?: number;
+                per_page?: number;
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionsInUse"];
+                };
+            };
+        };
+    };
     admin_get: {
         parameters: {
             query?: never;

@@ -653,20 +653,18 @@ impl Session {
             }
             RunnerMsg::ActionPinned { job, reference, digest } => {
                 // what a runner says is shown on the job page: kept within reason
-                let sane = reference.len() <= 1024 && !reference.contains(char::is_control) && forgust_oci::valid_digest(&digest);
-                if sane
-                    && self.holds(job).await.is_some()
-                    && let Err(e) = forgust_db::ci_actions::add(
-                        db,
-                        job.0,
-                        &reference,
-                        &digest,
-                        None,
-                        forgust_runner_protocol::job::MAX_FUNCTIONS as i64,
-                    )
-                    .await
-                {
-                    tracing::warn!(job = job.0, "recording a function's pin: {e}");
+                let sane = reference.len() <= crate::ci::actions::MAX_REFERENCE
+                    && !reference.contains(char::is_control)
+                    && forgust_oci::valid_digest(&digest);
+                if sane && let Some(b) = self.holds(job).await {
+                    let max = forgust_runner_protocol::job::MAX_FUNCTIONS as i64;
+                    match forgust_db::ci_actions::add(db, job.0, &reference, &digest, None, max).await {
+                        Ok(true) => {
+                            crate::ci::actions::record_uses(&self.state, b.project_id, true, [(&*reference, &*digest)]).await;
+                        }
+                        Ok(false) => {}
+                        Err(e) => tracing::warn!(job = job.0, "recording a function's pin: {e}"),
+                    }
                 }
                 vec![]
             }

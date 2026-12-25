@@ -176,7 +176,7 @@ export function AdminOverview() {
                     <Fact label={t("overview.open_issues")} value={c.issues_open} hint={t("overview.closed", { count: c.issues_closed })} />
                     <Fact
                       label={t("overview.updates")}
-                      value={t("overview.updates_projects", { count: o.renovate_projects })}
+                      value={t("words.projects_count", { count: o.renovate_projects })}
                       hint={t("overview.updates_runs", { count: o.renovate_runs })}
                       to="/admin/dependency-updates"
                     />

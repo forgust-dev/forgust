@@ -48,6 +48,7 @@
     "projects": "Projects",
     "storage": "Storage",
     "runners": "Runners",
+    "actions": "Actions",
     "dependency-updates": "Dependency updates",
     "security-scanning": "Security scanning",
     "ai-review": "AI review",

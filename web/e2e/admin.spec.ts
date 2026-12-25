@@ -283,3 +283,36 @@ test("admin: the secret storage, not set up, then with a key it can't use", asyn
   await expect(page.getByText("Re-encrypting stored secrets")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test("admin: the actions pipelines use, and one no longer allowed", async ({ page }) => {
+  const used = (id: number, full_path: string, digest: string) => ({ id, full_path, digest, last_used_at: "2026-12-20T10:00:00Z" });
+  const actions = [
+    {
+      reference: "actions/setup-node@v7",
+      kind: "action",
+      url: "https://github.com/actions/setup-node",
+      allowed: true,
+      projects: 3,
+      last_used_at: "2026-12-20T10:00:00Z",
+      used_by: [used(1, "e2e/shop", "a".repeat(40)), used(2, "e2e/blog", "b".repeat(40))],
+    },
+    { reference: "docker://ghcr.io/acme/a-rather-long-name-of-an-image/lint:1", kind: "image", url: null, allowed: false, projects: 1, last_used_at: "2026-12-20T10:00:00Z", used_by: [used(1, "e2e/shop", `sha256:${"c".repeat(64)}`)] },
+  ];
+  await page.route("**/api/v1/admin/actions*", (route) => {
+    const search = new URL(route.request().url()).searchParams.get("search") ?? "";
+    return route.fulfill({ json: { default_source: "https://github.com", allowed_sources: ["github.com/actions"], kept_days: 90, actions: actions.filter((a) => a.reference.includes(search)) } });
+  });
+  await page.goto("/admin");
+  await adminNav(page, "Actions");
+  await expect(page.getByText("github.com/actions", { exact: true })).toBeVisible();
+  const row = (name: string) => page.locator("tbody tr", { hasText: name });
+  await expect(row("setup-node").getByText("Not allowed")).toHaveCount(0);
+  await expect(row("ghcr.io").getByText("Not allowed")).toBeVisible();
+  await row("setup-node").getByText("3 projects").click();
+  await expect(row("setup-node").getByRole("link", { name: "e2e/blog" })).toBeVisible();
+  await expect(row("setup-node")).toContainText("bbbbbbbb");
+  await expect(row("setup-node")).toContainText("and 1 more");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByPlaceholder("Action, commit or project").fill("nothing-like-it");
+  await expect(page.getByText("No action matches “nothing-like-it”.")).toBeVisible();
+});

@@ -7,6 +7,7 @@ mod common;
 use std::time::Duration;
 
 use common::*;
+use forgust_db::ci_actions::UseKind;
 use forgust_runner::config::Config as RunnerConfig;
 use forgust_runner::key::RunnerKey;
 use forgust_server::events::Event;
@@ -1447,6 +1448,60 @@ async fn actions_are_pinned_to_a_commit_and_served(pool: sqlx::PgPool) {
         ])
     );
 
+    // the admin area lists both, the workflow's and the one pinned as the job ran
+    let root = srv.user("root2", true).await;
+    let list = |search: &'static str| {
+        let root = &root;
+        async move { root.ok_get(&format!("/api/v1/admin/actions?search={search}")).await }
+    };
+    let all = list("").await;
+    assert_eq!((&all["default_source"], &all["allowed_sources"]), (&json!("self:alice"), &json!([])));
+    let mut found: Vec<_> = all["actions"].as_array().unwrap().iter().map(|a| (a["reference"].clone(), a["url"].clone())).collect();
+    found.sort_by_key(|(r, _)| r.to_string());
+    assert_eq!(found, [(json!("actions/hello@v1"), json!(url)), (json!(full), json!(url))]);
+    // found by a project that uses it, every project counted, each with its own pin
+    let blog = owner.ok_post("/api/v1/projects", json!({ "name": "blog" })).await["id"].as_i64().unwrap();
+    let mut old = forgust_db::ci_actions::Use {
+        reference: "actions/hello@v1".into(),
+        kind: UseKind::Action,
+        url: Some(url.clone()),
+        digest: "0".repeat(40),
+    };
+    forgust_db::ci_actions::used(&srv.state.db, blog, std::slice::from_ref(&old)).await.unwrap();
+    let hello = list("alice/blog").await["actions"].clone();
+    assert_eq!(hello.as_array().unwrap().len(), 1, "{hello}");
+    assert_eq!((&hello[0]["projects"], &hello[0]["allowed"], &hello[0]["kind"]), (&json!(2), &json!(true), &json!("action")));
+    let used_by = |v: &serde_json::Value| -> std::collections::BTreeMap<String, String> {
+        let each = v["used_by"].as_array().unwrap().iter();
+        each.map(|p| (p["full_path"].as_str().unwrap().to_owned(), p["digest"].as_str().unwrap().to_owned())).collect()
+    };
+    assert_eq!(used_by(&hello[0]), [("alice/app".to_owned(), v1.clone()), ("alice/blog".to_owned(), "0".repeat(40))].into());
+    // a new pin replaces the project's old one
+    old.digest = "1".repeat(40);
+    forgust_db::ci_actions::used(&srv.state.db, blog, &[old]).await.unwrap();
+    assert_eq!(used_by(&list("alice/blog").await["actions"][0])["alice/blog"], "1".repeat(40));
+    assert_eq!(list("nothing-like-it").await["actions"], json!([]));
+    // not used for long: gone
+    sqlx::query("UPDATE ci_action_uses SET last_used_at = now() - interval '91 days' WHERE project_id = $1")
+        .bind(blog)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(forgust_db::ci_actions::forget_unused(&srv.state.db).await.unwrap(), 1);
+    assert_eq!(list("alice/blog").await["actions"], json!([]));
+    assert_eq!(owner.get("/api/v1/admin/actions").await.0, 403, "administrators only");
+
+    // a reference too long to be listed is still a pipeline's
+    let long: String = (1u64..260).map(|i| format!("{:016x}", i.wrapping_mul(0x9e37_79b9_7f4a_7c15))).collect();
+    let ci = format!("on: push\njobs:\n  x:\n    runs-on: no-such-runner\n    steps:\n      - uses: actions/hello/{long}@v1\n");
+    commit_file(&work, ".forgust/workflows/ci.yml", &ci, "long").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "HEAD:refs/heads/long"]).await);
+    let errors: Option<String> = eventually("the long reference's pipeline", Duration::from_secs(20), || async {
+        sqlx::query_scalar("SELECT yaml_errors FROM ci_pipelines WHERE ref LIKE '%long'").fetch_optional(&srv.state.db).await.unwrap()
+    })
+    .await;
+    assert_eq!(errors, None);
+
     // a commit of a repository alice can't read, which the server knows
     // (another job pinned it): naming it with another URL gets that URL's
     // files, never the other repository's copy
@@ -1467,6 +1522,52 @@ async fn actions_are_pinned_to_a_commit_and_served(pool: sqlx::PgPool) {
     release.notify_one();
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// The admin area marks what a new pipeline would be refused by the sources set
+/// now, wherever it came from when it was used.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn actions_no_longer_allowed_are_marked(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| {
+        c.ci.actions_default = "https://github.com".into();
+        c.ci.action_sources = vec!["forge.example.com/mirrors".into(), "registry.example.com".into()];
+    })
+    .await;
+    let root = srv.user("root2", true).await;
+    let project = root.ok_post("/api/v1/projects", json!({ "name": "app" })).await["id"].as_i64().unwrap();
+    let was = |reference: &str, kind: UseKind, url: Option<&str>| forgust_db::ci_actions::Use {
+        reference: reference.into(),
+        kind,
+        url: url.map(Into::into),
+        digest: "0".repeat(40),
+    };
+    let uses = [
+        // from the mirror then, from github.com now
+        was("actions/hello@v1", UseKind::Action, Some("https://forge.example.com/mirrors/actions-hello")),
+        was("https://forge.example.com/mirrors/x@v1", UseKind::Action, Some("https://forge.example.com/mirrors/x")),
+        was("docker://alpine:3", UseKind::Image, None),
+        // the same image, run by an action: its choice isn't checked
+        was("docker://alpine:3", UseKind::ActionImage, None),
+        was("registry.example.com/lint:1", UseKind::Function, None),
+        was("ghcr.io/acme/lint:1", UseKind::Function, None),
+    ];
+    forgust_db::ci_actions::used(&srv.state.db, project, &uses).await.unwrap();
+    let list = root.ok_get("/api/v1/admin/actions").await;
+    let allowed: std::collections::BTreeMap<_, _> = list["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (format!("{} {}", a["kind"].as_str().unwrap(), a["reference"].as_str().unwrap()), a["allowed"].as_bool().unwrap()))
+        .collect();
+    let expected = [
+        ("action actions/hello@v1", false),
+        ("action https://forge.example.com/mirrors/x@v1", true),
+        ("image docker://alpine:3", false),
+        ("action_image docker://alpine:3", true),
+        ("function registry.example.com/lint:1", true),
+        ("function ghcr.io/acme/lint:1", false),
+    ];
+    assert_eq!(allowed, expected.map(|(k, v)| (k.to_owned(), v)).into());
 }
 
 /// Where actions can't come from fails the pipeline at once, saying why.

@@ -503,11 +503,9 @@ impl<'a> Pinner<'a> {
                 _ => return (r.clone(), Ok(Err(format!("`uses: {r}` isn't an image")))),
             },
         };
-        // an image is checked under its whole name: `alpine` is `docker.io/library/alpine:latest`
-        let source = match (kind, forgust_oci::ImageRef::parse(&name)) {
-            (PinKind::Image, Ok(i)) => i.canonical(),
-            (PinKind::Image, Err(e)) => return (r.clone(), Ok(Err(format!("`uses: {r}`: {e}")))),
-            _ => name.clone(),
+        let source = match crate::ci::actions::source_of(self.state, r) {
+            Ok(s) => s,
+            Err(e) => return (r.clone(), Ok(Err(format!("`uses: {r}`: {e}")))),
         };
         let sources = &self.state.cfg.ci.action_sources;
         let got = if forgust_runner_protocol::job::action_allowed(sources, &source) {
@@ -649,6 +647,10 @@ async fn insert(
         }
     }
     tx.commit().await.context("pipeline not stored")?;
+    if let Ok(jobs) = &planned {
+        let pins = jobs.iter().flat_map(|j| &j.steps).filter_map(|s| s.kind.pin()).map(|(r, digest, _)| (r, digest));
+        crate::ci::actions::record_uses(state, t.project_id, false, pins).await;
+    }
     Ok(pipeline_id)
 }
 

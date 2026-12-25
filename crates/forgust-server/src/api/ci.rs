@@ -1020,8 +1020,7 @@ async fn action_pins(state: &AppState, b: &Build, planned: Option<&forgust_workf
     for s in &planned.steps {
         let Some((reference, digest, kind)) = s.kind.pin() else { continue };
         if !found.iter().any(|(r, ..)| r == reference) {
-            let url = if kind == PinKind::Action { crate::ci::actions::url_of(state, reference) } else { None };
-            found.push((reference.to_owned(), digest.to_owned(), kind, url));
+            found.push((reference.to_owned(), digest.to_owned(), kind, crate::ci::actions::url_of(state, reference)));
         }
     }
     let own = found.len();
