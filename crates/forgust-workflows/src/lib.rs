@@ -21,6 +21,11 @@ pub use trigger::{Event, GitRef};
 /// Where workflows live in a repository.
 pub const DIR: &str = ".forgust/workflows";
 
+/// The format as a JSON schema (draft 7), for editors: what [`parse`] takes
+/// but for what no schema says, such as the jobs `needs:` names. A key or a
+/// value the parser learns goes there too: tests compare the two.
+pub const SCHEMA: &str = include_str!("../workflow.schema.json");
+
 /// Whether `path` (from the repository's root) is a workflow file: directly
 /// in [`DIR`], ending in `.yml` or `.yaml`. Anything else there is ignored.
 pub fn is_workflow_path(path: &str) -> bool {
@@ -66,7 +71,7 @@ mod tests {
     #[test]
     fn the_readme_example_plans() {
         let readme = include_str!("../README.md");
-        let yaml = readme.split("```yaml\n").nth(1).and_then(|r| r.split("```").next()).unwrap();
+        let yaml = readme.split("```yaml\n").find(|r| r.starts_with("name: ci\n")).and_then(|r| r.split("```").next()).unwrap();
         let wf = parse(yaml, ".forgust/workflows/ci.yml").unwrap_or_else(|e| panic!("{e}"));
         let main = GitRef::Branch("main".into());
         assert!(wf.triggered_by(&Event::Push { git_ref: main.clone(), changed: None }));

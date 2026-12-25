@@ -30,6 +30,17 @@ To try a job before pushing, run it on your machine:
 `forgust-runner exec .forgust/workflows/ci.yml --job test`
 ([forgust-runner](../forgust-runner/README.md#run-a-job-here)).
 
+## Checking a workflow
+
+A Forgust server gives the format's JSON schema at
+`/-/schemas/workflow.json`. Editors that read it complete the keys, explain
+them and mark mistakes; the ones that use yaml-language-server (VS Code's
+YAML extension, Neovim, Zed…) take it from a line at the top of the file:
+
+```yaml
+# yaml-language-server: $schema=https://forgust.example.com/-/schemas/workflow.json
+```
+
 ## Files
 
 Each `.yml` or `.yaml` file directly in `.forgust/workflows/` is one

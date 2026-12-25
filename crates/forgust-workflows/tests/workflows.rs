@@ -1,5 +1,7 @@
 //! Whole workflow files: what's read, what's refused (and where), what's planned.
 
+mod common;
+
 use forgust_runner_protocol::job::{Piece, Shell, StepKind, StepVar, Text, When};
 use forgust_workflows::model::{AllowFailure, JobWhen, MergeRequestAction};
 use forgust_workflows::{Context, ErrorKind, Errors, Event, GitRef, PlannedJob, Workflow, parse, plan};
@@ -7,8 +9,11 @@ use indexmap::IndexMap;
 
 const FILE: &str = ".forgust/workflows/ci.yml";
 
+/// It reads, and editors say so too.
 fn ok(src: &str) -> Workflow {
-    parse(src, FILE).unwrap_or_else(|e| panic!("{e}"))
+    let wf = parse(src, FILE).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(common::refused(src), Vec::<String>::new(), "the JSON schema refuses it:\n{src}");
+    wf
 }
 
 fn errs(src: &str) -> Errors {
@@ -1277,7 +1282,7 @@ jobs:
     let src = |image: &str| format!("on: push\njobs:\n  a:\n    image: {{ name: x, {image} }}\n    steps: [{{ run: x }}]\n");
     assert!(errs(&src("pull-policy: sometimes")).to_string().contains("`sometimes` is not a pull policy: `always`"));
     assert!(errs(&src("pull_policy: always")).to_string().contains("write `pull-policy`"));
-    let e = plan(&ok(&src("platform: arm64")), &push("main")).unwrap_err().to_string();
+    let e = errs(&src("platform: arm64")).to_string();
     assert!(e.contains(":4:") && e.contains("`arm64` is not a platform: linux/amd64, linux/arm64"), "{e}");
 }
 
