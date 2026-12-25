@@ -7,8 +7,8 @@ use std::sync::{Arc, LazyLock};
 
 use ammonia::UrlRelative;
 use syntect::highlighting::{Color, FontStyle, Theme, ThemeSet};
-use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
-use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
+use syntect::html::{ClassStyle, css_for_theme_with_class_style, line_tokens_to_classed_spans};
+use syntect::parsing::{ParseState, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
 
 const CLASS_STYLE: ClassStyle = ClassStyle::SpacedPrefixed { prefix: "hl-" };
 /// Files longer than this are shown without highlighting.
@@ -272,11 +272,27 @@ fn classed_html(syntax: &SyntaxReference, set: &SyntaxSet, text: &str) -> Option
     if text.lines().count() > MAX_HIGHLIGHT_LINES {
         return None;
     }
-    let mut generator = ClassedHTMLGenerator::new_with_class_style(syntax, set, CLASS_STYLE);
+    // Parsed whole, then written: a line can change how the ones before it read (TSX's generics and tags),
+    // which syntect's own ClassedHTMLGenerator leaves out, to fail further down.
+    let mut state = ParseState::new(syntax);
+    let mut parsed = Vec::new();
     for line in syntect::util::LinesWithEndings::from(text) {
-        generator.parse_html_for_line_which_includes_newline(line).ok()?;
+        let output = state.parse_line(line, set).ok()?;
+        parsed.push((line, output.ops));
+        for (number, ops) in output.replayed {
+            parsed.get_mut(number.checked_sub(1)?)?.1 = ops;
+        }
     }
-    Some(generator.finalize())
+    let (mut html, mut stack, mut open) = (String::with_capacity(text.len() * 4), ScopeStack::new(), 0);
+    for (line, ops) in parsed {
+        let (spans, opened) = line_tokens_to_classed_spans(line, &ops, CLASS_STYLE, &mut stack).ok()?;
+        html.push_str(&spans);
+        open += opened;
+    }
+    for _ in 0..open {
+        html.push_str("</span>");
+    }
+    Some(html)
 }
 
 /// Split highlighted HTML into self-contained lines, closing spans at the end of
@@ -1014,6 +1030,15 @@ mod tests {
         assert!(lines[3].contains("hl-constant hl-numeric"), "{}", lines[3]);
         // and in Markdown's fenced blocks
         assert!(h.highlight_block("toml", "a = true\n").is_some_and(|b| b.contains("hl-boolean")));
+    }
+
+    #[test]
+    fn a_line_that_changes_the_ones_before_it_keeps_the_colors() {
+        let h = Highlighter::new();
+        let code = "const a = b ? (\n  c\n) : (\n  <Trans\n    t={t}\n  />\n);\n";
+        let lines = h.highlight_lines("a.tsx", code);
+        assert_eq!(lines.iter().map(|l| strip_tags(l)).collect::<Vec<_>>(), code.lines().map(escape_html).collect::<Vec<_>>());
+        assert!(lines[0].contains("hl-keyword") && lines[3].contains("hl-tag") && lines[4].contains("hl-attribute-name"), "{lines:#?}");
     }
 
     /// syntect 5.3.0 never finished this one's last line. In a process of its own: a thread that loops
