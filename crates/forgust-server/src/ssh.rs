@@ -95,6 +95,7 @@ impl russh::server::Server for SshServer {
             over_limit: n > self.state.cfg.limits.ssh_max_connections,
             peer,
             offers: 0,
+            sign_in: SignIn::Untried,
             principal: None,
             key: None,
             channels: HashMap::new(),
@@ -107,6 +108,19 @@ struct ChannelState {
     stdin: Option<mpsc::Sender<Vec<u8>>>,
 }
 
+/// How a connection's attempts to sign in went, for the log when it ends: a
+/// client tries its keys in turn, so only then is one refused.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignIn {
+    /// It never tried (a port scan, a health check).
+    Untried,
+    Refused,
+    /// It signed in, or was turned down for no guess of its own: with a key
+    /// known here that no longer signs in (expired, too weak), or by a server
+    /// that is full or failing.
+    Fine,
+}
+
 pub struct Conn {
     state: AppState,
     active: Arc<AtomicUsize>,
@@ -114,6 +128,7 @@ pub struct Conn {
     peer: Option<std::net::SocketAddr>,
     /// Keys offered so far.
     offers: usize,
+    sign_in: SignIn,
     principal: Option<Principal>,
     /// The key that signed in (its fingerprint), looked up again for each command.
     key: Option<String>,
@@ -123,6 +138,9 @@ pub struct Conn {
 impl Drop for Conn {
     fn drop(&mut self) {
         self.active.fetch_sub(1, Ordering::SeqCst);
+        if self.sign_in == SignIn::Refused {
+            crate::auth::sign_in_refused(self.peer.map(|p| p.ip()), "ssh");
+        }
     }
 }
 
@@ -152,6 +170,15 @@ pub fn parse_command(cmd: &str) -> Option<(String, String)> {
 }
 
 impl Conn {
+    /// An attempt to sign in, before it is looked at.
+    fn tried(&mut self) {
+        self.sign_in = match self.sign_in {
+            _ if self.over_limit => SignIn::Fine,
+            SignIn::Untried => SignIn::Refused,
+            other => other,
+        };
+    }
+
     async fn send_error(&self, handle: &Handle, channel: ChannelId, msg: &str) {
         let _ = handle.extended_data(channel, 1, Bytes::from(format!("Forgust: {msg}\n"))).await;
         let _ = handle.exit_status_request(channel, 1).await;
@@ -357,7 +384,19 @@ impl Conn {
 impl russh::server::Handler for Conn {
     type Error = anyhow::Error;
 
+    // what OpenSSH starts with, to hear which methods there are
+    async fn auth_none(&mut self, _user: &str) -> Result<Auth, Self::Error> {
+        self.tried();
+        Ok(reject())
+    }
+
+    async fn auth_password(&mut self, _user: &str, _password: &str) -> Result<Auth, Self::Error> {
+        self.tried();
+        Ok(reject())
+    }
+
     async fn auth_publickey_offered(&mut self, user: &str, offer: PublicKeyOffer<'_>) -> Result<Auth, Self::Error> {
+        self.tried();
         if user != "git" || self.over_limit {
             return Ok(reject());
         }
@@ -365,6 +404,11 @@ impl russh::server::Handler for Conn {
         self.offers += 1;
         if self.offers > MAX_AUTH_ATTEMPTS {
             return Ok(reject());
+        }
+        let fp = offer.public_key.fingerprint(HashAlg::Sha256).to_string();
+        let known = forgust_db::ssh_keys::find_including_expired(&self.state.db, &fp).await.inspect_err(|_| self.sign_in = SignIn::Fine)?;
+        if known.is_some() {
+            self.sign_in = SignIn::Fine;
         }
         if is_sha1_rsa(offer.algorithm) {
             tracing::debug!(peer = ?self.peer, "SSH key offered with ssh-rsa (SHA-1)");
@@ -377,8 +421,7 @@ impl russh::server::Handler for Conn {
         }
         // a key for signing only is turned down before the client signs with it
         // (a security key would ask for a touch for nothing); any other goes on
-        let fp = offer.public_key.fingerprint(HashAlg::Sha256).to_string();
-        if forgust_db::ssh_keys::find_by_fingerprint(&self.state.db, &fp).await?.is_some_and(|k| !k.for_auth()) {
+        if known.is_some_and(|k| !k.for_auth()) {
             tracing::debug!(peer = ?self.peer, %fp, "SSH key is for signing only");
             return Ok(reject());
         }
@@ -391,7 +434,8 @@ impl russh::server::Handler for Conn {
             return Ok(reject());
         }
         let fp = key.fingerprint(HashAlg::Sha256).to_string();
-        let Some(k) = forgust_db::ssh_keys::find_by_fingerprint(&self.state.db, &fp).await? else {
+        let found = forgust_db::ssh_keys::find_by_fingerprint(&self.state.db, &fp).await.inspect_err(|_| self.sign_in = SignIn::Fine)?;
+        let Some(k) = found else {
             tracing::debug!(peer = ?self.peer, %fp, "unknown SSH key");
             return Ok(reject());
         };

@@ -572,12 +572,31 @@ pub fn heavy_read_allowed(state: &AppState, p: &Principal, ip: ClientIp) -> crat
     }
 }
 
+/// A refused sign-in, in the log: what `deploy/fail2ban` bans addresses by, so
+/// these words are a format (`forgust.conf` there reads them). Only for what a
+/// guess looks like: not a token or a key that was real once, whose owner may
+/// have forgotten it somewhere. Never what the client sent: a username could
+/// spell this line with someone else's address.
+pub fn sign_in_refused(ip: Option<std::net::IpAddr>, over: &'static str) {
+    if let Some(ip) = ip {
+        tracing::info!(target: "forgust::sign_in", "sign-in refused from {} over {over}", ip.to_canonical());
+    }
+}
+
 /// Password guessing limits, shared by the web login and git over HTTP: 10
 /// tries a minute per client and login, and 100 failures per 10 minutes per
 /// client whatever the account. Longer logins than any username or address
 /// are refused outright. The account's own limit is [`account_open`], once
 /// the login names one.
 pub fn login_allowed(state: &AppState, ip: ClientIp, login: &str) -> bool {
+    let allowed = within_login_limits(state, ip, login);
+    if !allowed {
+        sign_in_refused(ip.0, "http");
+    }
+    allowed
+}
+
+fn within_login_limits(state: &AppState, ip: ClientIp, login: &str) -> bool {
     if login.len() > 255 {
         return false;
     }
@@ -608,6 +627,7 @@ pub fn login_checked(state: &AppState, ip: ClientIp, login: &str, user_id: Optio
     if ok {
         state.login_limiter.forget(&format!("{}|{login}", ip.client().unwrap_or_default()));
     } else {
+        sign_in_refused(ip.0, "http");
         if let Some(id) = user_id {
             state.login_failures.allow(&format!("acct|{id}"));
         }
