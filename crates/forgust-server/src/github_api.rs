@@ -27,16 +27,16 @@ pub fn router() -> Router<AppState> {
 
 /// Whether `path`, which no route knows, is one of GitHub's API: under
 /// `GITHUB_API_URL` (`/api/v1`) and `GITHUB_GRAPHQL_URL`, or `/api/v3`, where
-/// some actions look for it on any server but github.com (its GraphQL is then
-/// at `/api/graphql`). GitHub's own clients say what they are at any path.
+/// some actions look for it on any server but github.com. GitHub's own clients
+/// say what they are, at `/api/graphql` too, which is GitLab's address as well.
 pub fn is_call(path: &str, headers: &HeaderMap) -> bool {
-    let Some(rest) = path.strip_prefix("/api/v1/") else {
-        return path.starts_with("/api/v3/") || path == "/api/graphql";
-    };
     let accept = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let github = accept.contains("application/vnd.github");
+    let Some(rest) = path.strip_prefix("/api/v1/") else {
+        return path.starts_with("/api/v3/") || github && path == "/api/graphql";
+    };
     let first = rest.split('/').next().unwrap_or_default();
-    accept.contains("application/vnd.github")
-        || matches!(first, "repos" | "orgs" | "rate_limit" | "gists" | "app" | "installation" | "graphql")
+    github || matches!(first, "repos" | "orgs" | "rate_limit" | "gists" | "app" | "installation" | "graphql")
 }
 
 /// The answer to any other call; GitHub's clients show its message.
