@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { api } from "../api/client";
 
+const SCOPES = ["api", "read_api", "read_repository", "write_repository", "mcp"];
+
 /**
  * A list behind `url`, with its create (POST `url`) and delete (DELETE
  * `url/id`): both refresh the list (`refresh`, for other writes), and either one's error shows in `error`.
@@ -23,7 +25,7 @@ export function useCrudList<T, N = unknown>(queryKey: unknown[], url: string, on
   return { list, add, remove, refresh, error, setError };
 }
 
-export function ScopePicker({ scopes, onChange, options }: { scopes: string[]; onChange: (s: string[]) => void; options: string[] }) {
+export function ScopePicker({ scopes, onChange, options = SCOPES }: { scopes: string[]; onChange: (s: string[]) => void; options?: string[] }) {
   return (
     <div className="scopes">
       {options.map((s) => (

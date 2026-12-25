@@ -446,7 +446,6 @@
     "project_sub": "Let a server, a script or another service in, each with its own access.",
     "group_sub": "Let a server, a script or another service into every project of the group, each with its own access.",
     "give": "Give access",
-    "add_key": "Add an SSH key",
     "given": "Access given",
     "empty": "No machine has access.",
     "show_ended_one": "Show {{count}} that no longer works",
@@ -460,19 +459,10 @@
       "access_token": "Access token"
     },
     "does": {
-      "code_1": "Pulls code",
-      "code_2": "Pulls and pushes code",
-      "code_3": "Pulls and pushes code, protected branches too",
-      "images_1": "Pulls images and charts",
-      "images_2": "Pulls, pushes and deletes images and charts",
-      "project_1": "Reads the whole project",
-      "project_1_settings": "Reads the whole project and its settings",
-      "project_2": "Changes the whole project",
-      "project_3": "Changes the whole project and its settings",
-      "projects_1": "Reads whole projects",
-      "projects_1_settings": "Reads whole projects and their settings",
-      "projects_2": "Changes whole projects",
-      "projects_3": "Changes whole projects and their settings",
+      "pull_code": "Pulls code",
+      "push_code": "Pulls and pushes code",
+      "pull_images": "Pulls images",
+      "push_images": "Pulls and pushes images",
       "read_api": "Reads the API",
       "api": "Reads and changes through the API",
       "mcp": "Reads over MCP"
@@ -486,93 +476,72 @@
     "expires": "expires {{when}}",
     "no_expiry": "never expires",
     "overlap": "old secret stops {{when}}",
-    "lines": {
-      "code": {
-        "name": "Repository",
-        "names": "Repositories",
-        "about": "the code"
+    "purpose": "What does it need to do?",
+    "purposes": {
+      "pull_code": {
+        "name": "Pull code",
+        "hint": "A server that clones or updates"
       },
-      "images": {
-        "name": "Registries",
-        "about": "container images, Helm charts"
+      "push_code": {
+        "name": "Push code",
+        "hint": "A script that commits"
       },
-      "project": {
-        "name": "Whole project",
-        "names": "Whole projects",
-        "about": "the two above, issues, merge requests, pipelines",
-        "about_code": "the code, issues, merge requests, pipelines"
+      "pull_images": {
+        "name": "Pull images",
+        "hint": "Docker, Compose, Kubernetes"
+      },
+      "push_images": {
+        "name": "Push images",
+        "hint": "A build outside Forgust"
+      },
+      "api": {
+        "name": "Call the API",
+        "hint": "A script or another service"
+      },
+      "other": {
+        "name": "Something else",
+        "hint": "Choose the token and its scopes"
       }
     },
-    "boxes": {
-      "code_1": {
-        "name": "Clone and pull",
-        "for": "A server that deploys"
-      },
-      "code_2": {
-        "name": "Push",
-        "for": "A script that commits"
-      },
-      "code_3": {
-        "name": "Protected branches",
-        "for": "A release bot"
-      },
-      "images_1": {
-        "name": "Pull",
-        "for": "Docker, Kubernetes"
-      },
-      "images_2": {
-        "name": "Push and delete",
-        "for": "A build outside Forgust"
-      },
-      "project_1": {
-        "name": "Read",
-        "for": "An AI assistant"
-      },
-      "project_2": {
-        "name": "Make changes",
-        "for": "A bot, a script"
-      },
-      "project_3": {
-        "name": "Change settings",
-        "for": "Terraform"
-      }
-    },
-    "with": "With {{name}}",
-    "settings_too": "Settings included",
     "name_example": "prod-server",
     "name_hint": "The machine or service it is for. One each: you can then stop one without the others.",
-    "ssh_instead": "Over SSH? <a>Add an SSH key</a>",
+    "over": "Connects with",
+    "over_https": "A token (HTTPS)",
+    "over_ssh": "An SSH key",
     "keygen": "Made on the machine with <code>ssh-keygen -t ed25519</code>; paste the <code>.pub</code> file.",
-    "key_pushes": "It may push too",
     "key_protected": "A protected branch takes its pushes once that branch's rule allows deploy keys.",
-    "add_key_submit": "Add SSH key",
+    "guarded": "It pushes to protected branches",
+    "guarded_off": "Without this, protected branches refuse its pushes.",
+    "guarded_on": "It acts as a bot, with the role below: choose one that the branch's rule lets push.",
+    "api_access": "It may",
+    "api_read": "Read",
+    "api_write": "Read and change",
+    "type": "Type",
+    "scopes": "Scopes",
+    "role": "Role",
+    "role_hint": "It acts as a bot with this role: the lowest that does the work.",
     "expiry": "Expires",
     "last_day": "Last day",
-    "term": {
-      "days_one": "In {{count}} day",
-      "days_many": "In {{count}} days",
-      "days_other": "In {{count}} days",
-      "date": "On a date",
-      "never": "Never"
+    "terms": {
+      "days_one": "In {{count}} day ({{date}})",
+      "days_many": "In {{count}} days ({{date}})",
+      "days_other": "In {{count}} days ({{date}})",
+      "never": "Never",
+      "date": "On a date…"
     },
     "on_machine": "On the machine",
     "key_added": "The key can be used now.",
     "recipe": {
       "git": "Git",
       "docker": "Docker",
-      "helm": "Helm",
       "kubernetes": "Kubernetes",
-      "api": "API",
-      "assistant": "Assistant"
+      "api": "API"
     },
     "recipe_note": {
       "git": "Git keeps this address in the clone: later pulls need nothing more.",
       "docker": "Docker Compose uses the same sign-in.",
-      "helm_push": "<code>helm package .</code> makes the file to push.",
-      "helm_pull": "Replace <code>CHART</code> with the chart's name.",
       "kubernetes": "Then name <code>{{secret}}</code> under <code>imagePullSecrets</code> in the pod.",
-      "api": "The same header works on every address of the API.",
-      "assistant": "Other assistants take the same address and the same header."
+      "api": "The same header works on every address of the API."
     },
     "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
     "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",

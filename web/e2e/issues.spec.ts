@@ -62,10 +62,6 @@ test("milestones: create, plan an issue with a due date, follow progress, close"
   else expect(facts.x).toBeGreaterThan(says.x + says.width);
   await aside.getByLabel("Due date").fill("2031-06-01");
   await expect(page.locator(".tl-body", { hasText: "changed due date to June 1, 2031" })).toBeVisible();
-  // it saves by itself: what is not a date gives way to the one it has
-  await aside.getByLabel("Due date").fill("2031-6-2");
-  await aside.getByLabel("Due date").blur();
-  await expect(aside.getByLabel("Due date")).toHaveValue("2031-06-01");
 
   // the list filters by it and shows it
   await page.goto(`${P}/-/issues`);

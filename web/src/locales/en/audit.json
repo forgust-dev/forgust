@@ -29,7 +29,6 @@
   },
   "right": {
     "Push": "push",
-    "PushImages": "push images",
     "Admin": "settings",
     "Own": "rename, move or delete",
     "CreateProject": "create projects",

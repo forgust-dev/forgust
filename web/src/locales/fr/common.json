@@ -99,8 +99,6 @@
     "date": "Date",
     "time": "Heure",
     "time_hint": "Une heure de la journée, HH:MM",
-    "not_one": "Une date qui existe, écrite AAAA-MM-JJ",
-    "too_early": "Pas avant le {{day}}",
     "today": "Aujourd’hui",
     "yesterday": "Hier"
   },

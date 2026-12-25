@@ -99,8 +99,6 @@
     "date": "Date",
     "time": "Time",
     "time_hint": "A time of day, HH:MM",
-    "not_one": "A date that exists, written YYYY-MM-DD",
-    "too_early": "{{day}} at the earliest",
     "today": "Today",
     "yesterday": "Yesterday"
   },

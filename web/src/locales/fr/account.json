@@ -307,7 +307,7 @@
     "add": "Créer un jeton",
     "created": "Jeton créé",
     "expiry": "Expiration",
-    "how": "Utilisez le jeton comme mot de passe pour git via HTTPS et <code>docker login</code> une fois la double authentification activée. Pour un assistant IA, un jeton <code>mcp</code> lit, un jeton <code>api</code> modifie aussi : <a>Assistants IA</a> montre comment en connecter un.",
+    "note": "Utilisez le jeton comme mot de passe pour git via HTTPS une fois la double authentification activée. Pour un assistant IA, un jeton <code>mcp</code> lit, un jeton <code>api</code> modifie aussi : <a>Assistants IA</a> montre comment en connecter un.",
     "submit": "Créer le jeton",
     "used_mcp": "utilisé par un assistant IA (MCP) {{when}}",
     "revoked_on": "révoqué le {{date}}",

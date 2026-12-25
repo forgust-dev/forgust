@@ -446,7 +446,6 @@
     "project_sub": "Donnez accès à un serveur, à un script ou à un autre service, chacun avec le sien.",
     "group_sub": "Donnez accès à tous les projets du groupe à un serveur, à un script ou à un autre service, chacun avec le sien.",
     "give": "Donner accès",
-    "add_key": "Ajouter une clé SSH",
     "given": "Accès donné",
     "empty": "Aucune machine n’a accès.",
     "show_ended_one": "Afficher {{count}} accès qui ne fonctionne plus",
@@ -460,19 +459,10 @@
       "access_token": "Jeton d’accès"
     },
     "does": {
-      "code_1": "Récupère le code",
-      "code_2": "Récupère et pousse le code",
-      "code_3": "Récupère et pousse le code, branches protégées comprises",
-      "images_1": "Récupère les images et les charts",
-      "images_2": "Récupère, pousse et supprime les images et les charts",
-      "project_1": "Lit le projet entier",
-      "project_1_settings": "Lit le projet entier et ses paramètres",
-      "project_2": "Modifie le projet entier",
-      "project_3": "Modifie le projet entier et ses paramètres",
-      "projects_1": "Lit les projets entiers",
-      "projects_1_settings": "Lit les projets entiers et leurs paramètres",
-      "projects_2": "Modifie les projets entiers",
-      "projects_3": "Modifie les projets entiers et leurs paramètres",
+      "pull_code": "Récupère le code",
+      "push_code": "Récupère et pousse le code",
+      "pull_images": "Récupère les images",
+      "push_images": "Récupère et pousse les images",
       "read_api": "Lit l’API",
       "api": "Lit et modifie par l’API",
       "mcp": "Lit par MCP"
@@ -486,93 +476,72 @@
     "expires": "expire {{when}}",
     "no_expiry": "n’expire jamais",
     "overlap": "l’ancien secret s’arrête {{when}}",
-    "lines": {
-      "code": {
-        "name": "Dépôt",
-        "names": "Dépôts",
-        "about": "le code"
+    "purpose": "Que doit faire la machine ?",
+    "purposes": {
+      "pull_code": {
+        "name": "Récupérer le code",
+        "hint": "Un serveur qui clone ou met à jour"
       },
-      "images": {
-        "name": "Registres",
-        "about": "images de conteneurs, charts Helm"
+      "push_code": {
+        "name": "Pousser du code",
+        "hint": "Un script qui fait des commits"
       },
-      "project": {
-        "name": "Projet entier",
-        "names": "Projets entiers",
-        "about": "les deux ci-dessus, tickets, merge requests, pipelines",
-        "about_code": "le code, tickets, merge requests, pipelines"
+      "pull_images": {
+        "name": "Récupérer des images",
+        "hint": "Docker, Compose, Kubernetes"
+      },
+      "push_images": {
+        "name": "Pousser des images",
+        "hint": "Un build hors de Forgust"
+      },
+      "api": {
+        "name": "Appeler l’API",
+        "hint": "Un script ou un autre service"
+      },
+      "other": {
+        "name": "Autre chose",
+        "hint": "Choisir le jeton et ses portées"
       }
     },
-    "boxes": {
-      "code_1": {
-        "name": "Cloner et récupérer",
-        "for": "Un serveur qui déploie"
-      },
-      "code_2": {
-        "name": "Pousser",
-        "for": "Un script qui commite"
-      },
-      "code_3": {
-        "name": "Branches protégées",
-        "for": "Un bot de publication"
-      },
-      "images_1": {
-        "name": "Récupérer",
-        "for": "Docker, Kubernetes"
-      },
-      "images_2": {
-        "name": "Pousser et supprimer",
-        "for": "Un build externe"
-      },
-      "project_1": {
-        "name": "Lire",
-        "for": "Un assistant IA"
-      },
-      "project_2": {
-        "name": "Modifier",
-        "for": "Un bot, un script"
-      },
-      "project_3": {
-        "name": "Paramètres",
-        "for": "Terraform"
-      }
-    },
-    "with": "Avec {{name}}",
-    "settings_too": "Paramètres compris",
     "name_example": "serveur-prod",
-    "name_hint": "La machine ou le service. Un accès chacun : vous pourrez en arrêter un sans toucher aux autres.",
-    "ssh_instead": "Par SSH ? <a>Ajouter une clé SSH</a>",
+    "name_hint": "La machine ou le service concerné. Donnez un accès à chacun : vous pourrez en arrêter un sans toucher aux autres.",
+    "over": "Se connecte avec",
+    "over_https": "Un jeton (HTTPS)",
+    "over_ssh": "Une clé SSH",
     "keygen": "Créée sur la machine avec <code>ssh-keygen -t ed25519</code> ; collez le fichier <code>.pub</code>.",
-    "key_pushes": "Elle peut aussi pousser",
     "key_protected": "Une branche protégée accepte ses pushs dès que sa règle autorise les clés de déploiement.",
-    "add_key_submit": "Ajouter la clé SSH",
+    "guarded": "Elle pousse sur des branches protégées",
+    "guarded_off": "Sans cela, les branches protégées refusent ses pushs.",
+    "guarded_on": "Elle agit en tant que bot, avec le rôle ci-dessous : choisissez-en un que la règle de la branche autorise à pousser.",
+    "api_access": "La machine peut",
+    "api_read": "Lire",
+    "api_write": "Lire et modifier",
+    "type": "Type",
+    "scopes": "Portées",
+    "role": "Rôle",
+    "role_hint": "Elle agit en tant que bot avec ce rôle : prenez le plus bas qui suffit.",
     "expiry": "Expire",
     "last_day": "Dernier jour",
-    "term": {
-      "days_one": "Dans {{count}} jour",
-      "days_many": "Dans {{count}} de jours",
-      "days_other": "Dans {{count}} jours",
-      "date": "À une date",
-      "never": "Jamais"
+    "terms": {
+      "days_one": "Dans {{count}} jour ({{date}})",
+      "days_many": "Dans {{count}} de jours ({{date}})",
+      "days_other": "Dans {{count}} jours ({{date}})",
+      "never": "Jamais",
+      "date": "À une date…"
     },
     "on_machine": "Sur la machine",
     "key_added": "La clé est utilisable dès maintenant.",
     "recipe": {
       "git": "Git",
       "docker": "Docker",
-      "helm": "Helm",
       "kubernetes": "Kubernetes",
-      "api": "API",
-      "assistant": "Assistant"
+      "api": "API"
     },
     "recipe_note": {
       "git": "Git garde cette adresse dans le clone : les mises à jour suivantes n’ont besoin de rien d’autre.",
       "docker": "Docker Compose utilise la même connexion.",
-      "helm_push": "<code>helm package .</code> crée le fichier à pousser.",
-      "helm_pull": "Remplacez <code>CHART</code> par le nom du chart.",
       "kubernetes": "Indiquez ensuite <code>{{secret}}</code> sous <code>imagePullSecrets</code> dans le pod.",
-      "api": "Le même en-tête fonctionne sur toutes les adresses de l’API.",
-      "assistant": "Les autres assistants prennent la même adresse et le même en-tête."
+      "api": "Le même en-tête fonctionne sur toutes les adresses de l’API."
     },
     "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
     "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",

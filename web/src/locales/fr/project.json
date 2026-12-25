@@ -70,7 +70,7 @@
   },
   "registry": {
     "off": "Le registre de conteneurs est désactivé sur ce serveur.",
-    "sign_in": "Connectez-vous avec votre nom d’utilisateur et un jeton d’accès personnel qui a la portée {{scope}} (ou votre mot de passe, sans double authentification). Les jobs CI utilisent {{user}} et {{password}}.",
+    "how": "Connectez-vous avec votre nom d’utilisateur et un jeton d’accès personnel (ou votre mot de passe, sans double authentification). Les jobs CI utilisent {{user}} et {{password}}.",
     "from_server": "Récupérer depuis un serveur",
     "pushed": "poussé {{when}}",
     "by": "par <to>{{name}}</to>",

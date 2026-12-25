@@ -413,8 +413,6 @@ pub async fn unshare(
 pub struct CreateAccessToken {
     pub name: String,
     pub access_level: String,
-    /// `api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the
-    /// registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads).
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }

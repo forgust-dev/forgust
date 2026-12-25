@@ -70,7 +70,7 @@
   },
   "registry": {
     "off": "The container registry is off on this server.",
-    "sign_in": "Sign in with your username and a personal access token with the {{scope}} scope (or your password without two-factor authentication). CI jobs use {{user}} and {{password}}.",
+    "how": "Sign in with your username and a personal access token (or your password without two-factor authentication). CI jobs use {{user}} and {{password}}.",
     "from_server": "Pull from a server",
     "pushed": "pushed {{when}}",
     "by": "by <to>{{name}}</to>",

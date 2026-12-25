@@ -18,15 +18,6 @@ export async function signIn(request: APIRequestContext, image: string, user = A
   return { authorization: `Bearer ${token}` };
 }
 
-/** What `docker login` opens of an image, to whoever signs in so, with nothing else: `pull`, `push`, `delete`. */
-export async function granted(origin: string, image: string, user: string, password: string): Promise<string[]> {
-  const auth = `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
-  const r = await fetch(`${origin}/jwt/auth?service=container_registry&scope=repository:${image}:pull,push,delete`, { headers: { authorization: auth } });
-  if (!r.ok) return [];
-  const [, claims] = ((await r.json()) as { token: string }).token.split(".");
-  return JSON.parse(Buffer.from(claims, "base64url").toString()).access[0]?.actions ?? [];
-}
-
 /** Pushes a one-layer image as `docker push` does, under each of `tags`, the first one making it another
  *  image; one for each of `archs` under an index where there are several; or a chart, as `helm push`
  *  does. Gives the token it used, and the digest of each platform's. */

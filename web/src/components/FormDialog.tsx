@@ -7,10 +7,10 @@ import { InWindow } from "./controls";
 
 /** The field a window starts on: its first one that can be typed in or chosen. */
 const FIRST = 'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [role="combobox"]:not([disabled])';
-/** Among choices, the one chosen: its ring on another would show two. Among boxes, the one that came ticked. */
+/** Among choices, the one chosen: its ring on another would show two. */
 const first = (popup: HTMLElement | null) => {
   const field = popup?.querySelector<HTMLElement>(FIRST);
-  return field?.closest('[role="radiogroup"], .boxes')?.querySelector<HTMLElement>('[role="radio"][data-checked], input:checked:enabled') ?? field;
+  return field?.closest('[role="radiogroup"]')?.querySelector<HTMLElement>('[role="radio"][data-checked]') ?? field;
 };
 
 /**
@@ -20,10 +20,9 @@ const first = (popup: HTMLElement | null) => {
  * through `onClose`; a click outside does nothing once something was typed. A result, which
  * cannot be shown again, closes only with Done. One that takes several `steps` names them under
  * its title, the caller drawing the one it is at with its own buttons; `keep`: only those close it.
- * `wide`: for what holds three cards to a line (Boxes).
  * The confirmation's look and entry, wider; its buttons stay in view while a long form scrolls.
  */
-export function FormDialog({ open, onClose, title, result, steps, keep, wide, children }: FormDialogProps) {
+export function FormDialog({ open, onClose, title, result, steps, keep, children }: FormDialogProps) {
   const { t } = useTranslation();
   const popup = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLButtonElement>(null);
@@ -58,7 +57,7 @@ export function FormDialog({ open, onClose, title, result, steps, keep, wide, ch
     >
       <Dialog.Portal>
         <Dialog.Backdrop className="modal-backdrop" />
-        <Dialog.Popup ref={popup} className={`modal form-modal${wide ? " wide" : ""}`} initialFocus={() => first(popup.current) ?? true} onInput={() => setTyped(true)}>
+        <Dialog.Popup ref={popup} className="modal form-modal" initialFocus={() => first(popup.current) ?? true} onInput={() => setTyped(true)}>
           <InWindow.Provider value>
             <Dialog.Title className="modal-title">{view.title}</Dialog.Title>
             {view.steps && <Steps {...view.steps} />}
@@ -88,7 +87,6 @@ type FormDialogProps = {
   result?: ReactNode;
   steps?: { names: string[]; at: number };
   keep?: boolean;
-  wide?: boolean;
   children: ReactNode;
 };
 
@@ -109,13 +107,11 @@ export function Steps({ names, at }: { names: string[]; at: number }) {
   );
 }
 
-/** A window's buttons, at the bottom of its form: Cancel, then what it does. `children`: the other way in,
- *  before them. */
-export function FormActions({ label, disabled, busy, onCancel, children }: { label: string; disabled?: boolean; busy?: boolean; onCancel: () => void; children?: ReactNode }) {
+/** A window's buttons, at the bottom of its form: Cancel, then what it does. */
+export function FormActions({ label, disabled, busy, onCancel }: { label: string; disabled?: boolean; busy?: boolean; onCancel: () => void }) {
   const { t } = useTranslation();
   return (
     <div className="modal-actions">
-      {children && <span className="modal-aside">{children}</span>}
       <button type="button" className="btn" onClick={onCancel}>
         {t("actions.cancel")}
       </button>

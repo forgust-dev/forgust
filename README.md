@@ -132,7 +132,6 @@ Then open **http://localhost:8080**. To run it on a server:
 - Built-in scanners: code, secrets, dependencies, containers, IaC
 - An SBOM for each tag
 - OIDC (alone if you want: no passwords), passkeys, two-factor authentication and access tokens
-- A server, a script or an AI assistant gets an access of its own, by boxes to tick: the code, the registries or the whole project, to read or to change, until the day you choose
 - Personal tokens describe themselves at `/api/v1/user/tokens/self`; the REST API and MCP identify revoked or expired personal tokens
 - An optional secret storage, [OpenBao](https://openbao.org) or HashiCorp Vault: it wraps the key stored secrets are sealed with (which can then be rotated), holds the configuration's secrets, the CI jobs' and tokens in settings, gives jobs temporary credentials, and signs CI ID tokens and the commits Forgust makes
 - Session policy, strict CSP, rate limits
