@@ -4,11 +4,11 @@
   "repository": {
     "about": "Protected branches and tags, push rules, locked files and mirrors."
   },
-  "automation": {
-    "sub": "Built-in security scanning, dependency updates, AI review and the Forgust bot."
-  },
   "integrations": {
     "about": "Webhooks for other services, and this project's analytics in the Prometheus metrics."
+  },
+  "automation": {
+    "sub": "Built-in security scanning, dependency updates, AI review and the Forgust bot."
   },
   "webhooks": {
     "project_description": "Call a URL when something happens in this project.",
@@ -23,38 +23,38 @@
       "pipeline": "pipelines",
       "build": "jobs"
     },
+    "secret_signs": "Signs each delivery: {{header}}. A generated secret ({{prefix}}…) also signs it as Standard Webhooks says.",
+    "generate_secret": "Generate a secret",
+    "copy_secret": "Copy this secret to the receiver now. It will not be shown again.",
+    "added": "Webhook added",
     "json": "JSON payload (GitLab's shapes)",
+    "json_signed": "The event's JSON payload, as GitLab sends it. Also signed with this server's own keys (HTTP Message Signatures), published at {{keys}}.",
+    "check_hook_id": "A receiver that relies on this server's keys must also check {{header}}: every project here is signed with the same keys.",
     "add": "Add a webhook",
     "new": "New webhook",
     "add_webhook": "Add webhook",
     "url": "URL",
     "url_hint": "Private and loopback addresses are refused",
     "secret": "Secret",
-    "secret_signs": "Signs each delivery: {{header}}. A generated secret ({{prefix}}…) also signs it as Standard Webhooks says.",
-    "generate_secret": "Generate a secret",
-    "copy_secret": "Copy this secret to the receiver now. It will not be shown again.",
-    "added": "Webhook added",
     "posts": "Posts",
-    "json_signed": "The event's JSON payload, as GitLab sends it. Also signed with this server's own keys (HTTP Message Signatures), published at {{keys}}.",
-    "check_hook_id": "A receiver that relies on this server's keys must also check {{header}}: every project here is signed with the same keys.",
     "chat_hint": "One short message per event, in the shape of the app's incoming webhook. Not sent: pipelines starting, jobs passing, merge request updates.",
     "empty": "No webhooks.",
     "called_on": "Called on {{events}}",
     "posts_on": "Posts to {{app}} on {{events}}",
     "deliveries": "Deliveries",
     "no_deliveries": "No deliveries yet.",
+    "attempts_one": "{{count}} attempt · {{ms}} ms · {{when}}",
+    "attempts_many": "{{count}} attempts · {{ms}} ms · {{when}}",
     "delete_url": "Delete webhook {{url}}",
     "delete_title": "Delete the webhook {{url}}?",
+    "attempts_other": "{{count}} attempts · {{ms}} ms · {{when}}",
     "delete_body": "Nothing is sent there any more, and the list of its deliveries goes with it.",
     "delete": "Delete webhook",
     "delivered": "Delivered",
     "failed": "Failed",
     "status": {
       "pending": "Pending"
-    },
-    "attempts_one": "{{count}} attempt · {{ms}} ms · {{when}}",
-    "attempts_many": "{{count}} attempts · {{ms}} ms · {{when}}",
-    "attempts_other": "{{count}} attempts · {{ms}} ms · {{when}}"
+    }
   },
   "protect": {
     "levels": {
@@ -112,6 +112,20 @@
     "unprotect_pattern": "Unprotect the branches {{name}}?",
     "unprotect_body": "Its rule goes: whoever can push to the project can push to it and force push."
   },
+  "push_rules": {
+    "max_size": "Largest file (MB)",
+    "description": "Checks every push (and every commit made in the browser) must pass.",
+    "secrets": "Refuse files that look like secrets (private keys, credentials)",
+    "signed": "Accept only verified signed commits",
+    "max_size_hint": "0: no limit (Git LFS files do not count)",
+    "advanced": "Advanced rules: patterns for commit messages, author emails and branch names",
+    "message": "Commit messages must match",
+    "not_message": "Commit messages must not match",
+    "email": "Author emails must match",
+    "branch": "New branch names must match",
+    "regex_example": "A regular expression, e.g. {{example}}",
+    "save": "Save push rules"
+  },
   "tags": {
     "description": "Who can create matching tags and run their pipelines, which get the protected CI variables. Nobody can move or delete them by pushing; Maintainers can delete them here.",
     "add": "Protect a tag",
@@ -123,20 +137,6 @@
     "unprotect": "Unprotect the tag {{name}}?",
     "unprotect_pattern": "Unprotect the tags {{name}}?",
     "unprotect_body": "Its rule goes: whoever can push to the project can create and delete matching tags."
-  },
-  "push_rules": {
-    "description": "Checks every push (and every commit made in the browser) must pass.",
-    "secrets": "Refuse files that look like secrets (private keys, credentials)",
-    "signed": "Accept only verified signed commits",
-    "max_size": "Largest file (MB)",
-    "max_size_hint": "0: no limit (Git LFS files do not count)",
-    "advanced": "Advanced rules: patterns for commit messages, author emails and branch names",
-    "message": "Commit messages must match",
-    "not_message": "Commit messages must not match",
-    "email": "Author emails must match",
-    "branch": "New branch names must match",
-    "regex_example": "A regular expression, e.g. {{example}}",
-    "save": "Save push rules"
   },
   "merge_checks": {
     "sub": "What a merge request needs before it can be merged.",
@@ -271,7 +271,7 @@
       "sast": "Code (Semgrep, GitLab's rules)",
       "secret_detection": "Secrets (gitleaks; the whole history the first time)",
       "dependency_scanning": "Dependencies (Trivy, lockfiles)",
-      "iac": "Infrastructure files (Trivy: Dockerfiles, Terraform, Kubernetes...)",
+      "iac": "Infrastructure files (Trivy: Dockerfiles, Terraform, Kubernetes…)",
       "container_scanning": "Container images (Trivy, the newest tag of each image in this project's registry)"
     },
     "interval": "Default branch scans",
@@ -398,47 +398,6 @@
     "delete_push_body": "Changes here stop going there.",
     "delete": "Delete mirror"
   },
-  "tokens": {
-    "revoked": "Revoked",
-    "revoke": "Revoke"
-  },
-  "registries": {
-    "title": "Private registries",
-    "any_type": "any type",
-    "delete_name": "Delete {{name}}",
-    "delete_title": "Delete the registry {{name}}?",
-    "delete_body": "Dependency updates no longer sign in to it: what it holds privately is no longer updated.",
-    "delete": "Delete registry",
-    "host": "Host",
-    "type": "Type",
-    "type_hint": "docker, npm, maven, pypi… (empty: any)",
-    "password": "Password or token",
-    "password_hint": "Stored encrypted, never shown again.",
-    "add_registry": "Add registry",
-    "add": "Add a registry"
-  },
-  "approvals": {
-    "title": "Merge request approvals",
-    "description": "How many approvals a merge request needs, and from whom, before it can be merged.",
-    "add": "Add a rule",
-    "new": "New approval rule",
-    "name": "Rule name",
-    "required": "Approvals required",
-    "from": "approvals from",
-    "role": "Minimum role",
-    "and_above": "{{role}}s and above",
-    "add_rule": "Add rule",
-    "empty": "No approval rules: merge requests can be merged without approvals.",
-    "needs_one": "{{count}} approval from {{role}}s and above",
-    "needs_many": "{{count}} approvals from {{role}}s and above",
-    "needs_other": "{{count}} approvals from {{role}}s and above",
-    "delete_name": "Delete approval rule {{name}}",
-    "delete_title": "Delete the approval rule “{{name}}”?",
-    "delete_body_one": "Merge requests no longer wait for its {{count}} approval.",
-    "delete_body_many": "Merge requests no longer wait for its {{count}} approvals.",
-    "delete_body_other": "Merge requests no longer wait for its {{count}} approvals.",
-    "delete": "Delete rule"
-  },
   "machine_access": {
     "title": "What has access",
     "project_description": "Servers, scripts and services that reach this project without a person's account: what each one does, when it was last used, and until when.",
@@ -459,7 +418,10 @@
       "access_token": "Access token"
     },
     "does": {
+      "read_api": "Reads the API",
+      "api": "Reads and changes through the API",
       "code_1": "Pulls code",
+      "mcp": "Reads over MCP",
       "code_2": "Pulls and pushes code",
       "code_3": "Pulls and pushes code, protected branches too",
       "images_1": "Pulls images and charts",
@@ -471,10 +433,7 @@
       "projects_1": "Reads whole projects",
       "projects_1_settings": "Reads whole projects and their settings",
       "projects_2": "Changes whole projects",
-      "projects_3": "Changes whole projects and their settings",
-      "read_api": "Reads the API",
-      "api": "Reads and changes through the API",
-      "mcp": "Reads over MCP"
+      "projects_3": "Changes whole projects and their settings"
     },
     "soon": "Expires soon",
     "idle": "Not used for 3 months",
@@ -485,6 +444,8 @@
     "expires": "expires {{when}}",
     "no_expiry": "never expires",
     "overlap": "old secret stops {{when}}",
+    "name_example": "prod-server",
+    "name_hint": "The machine or service it is for. One each: you can then stop one without the others.",
     "lines": {
       "code": {
         "name": "Repository",
@@ -536,6 +497,18 @@
         "for": "Terraform"
       }
     },
+    "expiry": "Expires",
+    "last_day": "Last day",
+    "on_machine": "On the machine",
+    "key_added": "The key can be used now.",
+    "recipe": {
+      "git": "Git",
+      "docker": "Docker",
+      "kubernetes": "Kubernetes",
+      "api": "API",
+      "helm": "Helm",
+      "assistant": "Assistant"
+    },
     "ways": {
       "name": "Connects with",
       "about": "an SSH key opens the repository only",
@@ -552,15 +525,31 @@
         "for": "Paste its public key"
       }
     },
+    "recipe_note": {
+      "git": "Git keeps this address in the clone: later pulls need nothing more.",
+      "docker": "Docker Compose uses the same sign-in.",
+      "kubernetes": "Then name <code>{{secret}}</code> under <code>imagePullSecrets</code> in the pod.",
+      "api": "The same header works on every address of the API.",
+      "new_key": "The key is saved in <code>{{file}}</code> and the clone keeps using it: later pulls need nothing more.",
+      "helm_push": "<code>helm package .</code> makes the file to push.",
+      "helm_pull": "Replace <code>CHART</code> with the chart's name.",
+      "assistant": "Other assistants take the same address and the same header."
+    },
+    "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
     "not_ssh": "not with an SSH key",
+    "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",
     "by_rule": "Depends on their rule",
+    "rotate": "Rotate",
     "with": "With {{name}}",
+    "rotate_name": "Rotate {{name}}",
     "settings_too": "Settings included",
-    "name_example": "prod-server",
-    "name_hint": "The machine or service it is for. One each: you can then stop one without the others.",
+    "rotate_title": "Rotate “{{name}}”",
+    "rotate_it": "Create the new secret",
+    "rotate_about": "It keeps its name and its rights, and gets a new secret to put on the machine.",
+    "rotate_again": "A machine may still use the secret before this one, due to stop {{when}}. Rotating again stops that one now.",
     "public_key": "The line in its <code>.pub</code> file.",
-    "expiry": "Expires",
-    "last_day": "Last day",
+    "old_secret": "The old secret",
+    "old_secret_hint": "If it may have leaked, stop it now.",
     "term": {
       "days_one": "In {{count}} day",
       "days_many": "In {{count}} days",
@@ -568,47 +557,6 @@
       "date": "On a date",
       "never": "Never"
     },
-    "on_machine": "On the machine",
-    "key_added": "The key can be used now.",
-    "copy_key": "Copy this private key now. It will not be shown again.",
-    "not_served": {
-      "given": "Not used yet",
-      "rotated": "New secret not used yet",
-      "key": "Key not used yet"
-    },
-    "served": {
-      "given": "Used {{when}}",
-      "rotated": "New secret used {{when}}",
-      "key": "Key used {{when}}"
-    },
-    "recipe": {
-      "git": "Git",
-      "docker": "Docker",
-      "helm": "Helm",
-      "kubernetes": "Kubernetes",
-      "api": "API",
-      "assistant": "Assistant"
-    },
-    "recipe_note": {
-      "git": "Git keeps this address in the clone: later pulls need nothing more.",
-      "new_key": "The key is saved in <code>{{file}}</code> and the clone keeps using it: later pulls need nothing more.",
-      "docker": "Docker Compose uses the same sign-in.",
-      "helm_push": "<code>helm package .</code> makes the file to push.",
-      "helm_pull": "Replace <code>CHART</code> with the chart's name.",
-      "kubernetes": "Then name <code>{{secret}}</code> under <code>imagePullSecrets</code> in the pod.",
-      "api": "The same header works on every address of the API.",
-      "assistant": "Other assistants take the same address and the same header."
-    },
-    "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
-    "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",
-    "rotate": "Rotate",
-    "rotate_name": "Rotate {{name}}",
-    "rotate_title": "Rotate “{{name}}”",
-    "rotate_it": "Create the new secret",
-    "rotate_about": "It keeps its name and its rights, and gets a new secret to put on the machine.",
-    "rotate_again": "A machine may still use the secret before this one, due to stop {{when}}. Rotating again stops that one now.",
-    "old_secret": "The old secret",
-    "old_secret_hint": "If it may have leaked, stop it now.",
     "overlaps": {
       "24": "Works for 24 more hours",
       "168": "Works for 7 more days",
@@ -621,7 +569,59 @@
     },
     "revoke_name": "Revoke {{name}}",
     "revoke_title": "Revoke the access “{{name}}”?",
+    "copy_key": "Copy this private key now. It will not be shown again.",
     "revoke_body": "Whatever uses it loses access at once.",
-    "revoke_access": "Revoke access"
+    "not_served": {
+      "given": "Not used yet",
+      "rotated": "New secret not used yet",
+      "key": "Key not used yet"
+    },
+    "revoke_access": "Revoke access",
+    "served": {
+      "given": "Used {{when}}",
+      "rotated": "New secret used {{when}}",
+      "key": "Key used {{when}}"
+    }
+  },
+  "tokens": {
+    "revoked": "Revoked",
+    "revoke": "Revoke"
+  },
+  "registries": {
+    "title": "Private registries",
+    "any_type": "any type",
+    "delete_name": "Delete {{name}}",
+    "delete_title": "Delete the registry {{name}}?",
+    "delete_body": "Dependency updates no longer sign in to it: what it holds privately is no longer updated.",
+    "delete": "Delete registry",
+    "host": "Host",
+    "type": "Type",
+    "type_hint": "docker, npm, maven, pypi… (empty: any)",
+    "password": "Password or token",
+    "password_hint": "Stored encrypted, never shown again.",
+    "add_registry": "Add registry",
+    "add": "Add a registry"
+  },
+  "approvals": {
+    "title": "Merge request approvals",
+    "description": "How many approvals a merge request needs, and from whom, before it can be merged.",
+    "add": "Add a rule",
+    "new": "New approval rule",
+    "name": "Rule name",
+    "required": "Approvals required",
+    "from": "approvals from",
+    "role": "Minimum role",
+    "and_above": "{{role}}s and above",
+    "add_rule": "Add rule",
+    "empty": "No approval rules: merge requests can be merged without approvals.",
+    "needs_one": "{{count}} approval from {{role}}s and above",
+    "needs_many": "{{count}} approvals from {{role}}s and above",
+    "needs_other": "{{count}} approvals from {{role}}s and above",
+    "delete_name": "Delete approval rule {{name}}",
+    "delete_title": "Delete the approval rule “{{name}}”?",
+    "delete_body_one": "Merge requests no longer wait for its {{count}} approval.",
+    "delete_body_many": "Merge requests no longer wait for its {{count}} approvals.",
+    "delete_body_other": "Merge requests no longer wait for its {{count}} approvals.",
+    "delete": "Delete rule"
   }
 }

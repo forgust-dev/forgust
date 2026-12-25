@@ -126,18 +126,18 @@
     "assets_one": "{{count, number}} asset",
     "assets_many": "{{count, number}} assets",
     "assets_other": "{{count, number}} assets",
+    "done": "{{done}} of {{total}} done",
     "pushed_image": "Image pushed {{when}}",
     "pushed_chart": "Chart pushed {{when}}",
+    "empty": "Nothing in it yet",
+    "closable": "can be closed",
     "more_images_one": "{{count, number}} more image",
     "more_images_many": "{{count, number}} more images",
+    "progress": "{{title}} progress",
     "more_images_other": "{{count, number}} more images",
     "more_charts_one": "{{count, number}} more chart",
     "more_charts_many": "{{count, number}} more charts",
-    "more_charts_other": "{{count, number}} more charts",
-    "done": "{{done}} of {{total}} done",
-    "empty": "Nothing in it yet",
-    "closable": "can be closed",
-    "progress": "{{title}} progress"
+    "more_charts_other": "{{count, number}} more charts"
   },
   "deploy": {
     "running": "Deployment #{{iid}} running",

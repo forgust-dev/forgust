@@ -1,11 +1,11 @@
 {
   "words": {
+    "projects": "Projects",
     "projects_count_one": "{{count}} project",
     "projects_count_many": "{{count}} projects",
-    "projects_count_other": "{{count}} projects",
-    "projects": "Projects",
     "groups": "Groups",
     "users": "Users",
+    "projects_count_other": "{{count}} projects",
     "bots": "Bots",
     "jobs": "Jobs",
     "project": "Project",
@@ -343,13 +343,13 @@
     "by_size": "Largest first",
     "by_name": "Name, A to Z",
     "search": "Path or name",
+    "open_mrs": "Open MRs",
     "no_project": "No project matches “{{term}}”.",
     "none_projects": "No projects yet.",
-    "no_group": "No group matches “{{term}}”.",
-    "none_groups": "No groups yet.",
-    "open_mrs": "Open MRs",
     "pipelines": "Pipelines (30 d)",
     "last_activity": "Last activity",
+    "no_group": "No group matches “{{term}}”.",
+    "none_groups": "No groups yet.",
     "repository_size": "repository {{size}}",
     "repack": "Repack",
     "created": "Created"
@@ -568,32 +568,6 @@
     "memory": "Memory (MiB)",
     "memory_hint": "256 to 65536"
   },
-  "actions": {
-    "search": "Action, commit or project",
-    "sources": "Where actions may come from",
-    "default": "<code>owner/repo@v1</code> comes from",
-    "no_default": "nowhere: workflows give an action's full URL",
-    "allowed": "Allowed sources",
-    "any": "any",
-    "set_in": "Set in the config file (<code>ci.actions_default</code>, <code>ci.action_sources</code>).",
-    "action": "Action",
-    "projects": "Used by",
-    "last_used": "Last used",
-    "kinds": {
-      "action": "Git repository",
-      "image": "Docker image",
-      "action_image": "Image of an action",
-      "function": "Function"
-    },
-    "not_allowed": "Not allowed",
-    "not_allowed_about": "The sources set now don't have it: a new pipeline that uses it fails.",
-    "more_one": "and {{count}} more",
-    "more_many": "and {{count}} more",
-    "more_other": "and {{count}} more",
-    "none": "No action used yet. The list fills as pipelines run; one not used for {{days}} days leaves it.",
-    "none_found": "No action matches “{{term}}”.",
-    "about": "What pipelines used in the last {{days}} days, and the commit or digest each project's last one took. Actions built into Forgust and a repository's own are not listed."
-  },
   "secrets": {
     "about": "Keeps keys and secrets outside Forgust, in OpenBao or HashiCorp Vault. Set it up in the config file's <code>[secret_storage]</code>, then restart Forgust. <a>How to set it up</a>",
     "none": "No secret storage is set up",
@@ -663,5 +637,31 @@
       "folder": "folder <code>{{name}}</code>",
       "role": "role <code>{{name}}</code>"
     }
+  },
+  "actions": {
+    "search": "Action, commit or project",
+    "sources": "Where actions may come from",
+    "default": "<code>owner/repo@v1</code> comes from",
+    "no_default": "nowhere: workflows give an action's full URL",
+    "allowed": "Allowed sources",
+    "any": "any",
+    "set_in": "Set in the config file (<code>ci.actions_default</code>, <code>ci.action_sources</code>).",
+    "action": "Action",
+    "projects": "Used by",
+    "last_used": "Last used",
+    "kinds": {
+      "action": "Git repository",
+      "image": "Docker image",
+      "action_image": "Image of an action",
+      "function": "Function"
+    },
+    "not_allowed": "Not allowed",
+    "not_allowed_about": "The sources set now don't have it: a new pipeline that uses it fails.",
+    "more_one": "and {{count}} more",
+    "more_many": "and {{count}} more",
+    "more_other": "and {{count}} more",
+    "none": "No action used yet. The list fills as pipelines run; one not used for {{days}} days leaves it.",
+    "none_found": "No action matches “{{term}}”.",
+    "about": "What pipelines used in the last {{days}} days, and the commit or digest each project's last one took. Actions built into Forgust and a repository's own are not listed."
   }
 }

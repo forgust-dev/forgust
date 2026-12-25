@@ -1,0 +1,421 @@
+{
+  "language": "Idioma",
+  "password": {
+    "hide": "Ocultar la contraseña",
+    "show": "Mostrar la contraseña",
+    "show_label": "Mostrar"
+  },
+  "loading": "Cargando…",
+  "dismiss": "Descartar",
+  "undo": "Deshacer",
+  "just_now": "ahora mismo",
+  "not_found": {
+    "title": "No encontrado",
+    "text": "Esta página no existe o no tienes acceso a ella."
+  },
+  "back_to_home": "Volver al inicio",
+  "page_failed": "No se pudo mostrar esta página",
+  "page_not_loaded": "It could not be loaded. Check your connection, then reload the page.",
+  "visibility": {
+    "private": "Privado",
+    "internal": "Interno",
+    "public": "Público"
+  },
+  "unreachable": "The server could not be reached. Check your connection.",
+  "state": {
+    "opened": "Abierta",
+    "draft": "Borrador",
+    "merged": "Fusionada",
+    "closed": "Cerrada"
+  },
+  "status": {
+    "success": "correcto",
+    "failed": "fallido",
+    "failed_allowed": "fallido (permitido)",
+    "running": "en ejecución",
+    "canceling": "cancelando",
+    "canceled": "cancelado",
+    "pending": "pendiente",
+    "preparing": "en preparación",
+    "waiting_for_resource": "en espera",
+    "skipped": "omitido",
+    "manual": "manual",
+    "created": "creado",
+    "scheduled": "programado"
+  },
+  "size": {
+    "B": "{{n}} B",
+    "KB": "{{n}} KB",
+    "MB": "{{n}} MB",
+    "GB": "{{n}} GB",
+    "TB": "{{n}} TB"
+  },
+  "actions": {
+    "cancel": "Cancelar",
+    "save": "Guardar",
+    "edit": "Editar",
+    "delete": "Eliminar",
+    "choose": "Elegir"
+  },
+  "copy": {
+    "copy": "Copiar",
+    "code": "Copiar el código",
+    "copied": "Copiado",
+    "code_failed": "No se pudo copiar",
+    "failed": "Error<more> al copiar</more>",
+    "link": "Enlace copiado",
+    "link_to": "Enlace a «{{name}}» copiado",
+    "value": "Copiar valor",
+    "sha": "Copiar el SHA completo",
+    "command": "Copy the command for {{name}}"
+  },
+  "outline": "Índice",
+  "bad_diagram": "El diagrama no es válido: {{error}}",
+  "editor": {
+    "write": "Escribir",
+    "preview": "Vista previa",
+    "hint": "Markdown · @ # ! para hacer referencia",
+    "hint_commands": "Markdown · @ # ! para hacer referencia · / para comandos",
+    "attach_hint": "Adjunta archivos (o pégalos o arrástralos)",
+    "attach": "Adjuntar un archivo",
+    "files": "Archivos que adjuntar",
+    "uploading_one": "Subiendo {{count}} archivo…",
+    "uploading_many": "Subiendo {{count}} de archivos…",
+    "uploading_other": "Subiendo {{count}} archivos…",
+    "upload_failed": "no se pudo subir",
+    "suggestions": "Sugerencias",
+    "ai": "IA",
+    "empty": "No hay nada que previsualizar.",
+    "rendering": "Generando…",
+    "unavailable": "Vista previa no disponible."
+  },
+  "date": {
+    "format": "YYYY-MM-DD",
+    "previous_month": "Mes anterior",
+    "next_month": "Mes siguiente",
+    "calendar": "Calendario",
+    "pick": "Elegir una fecha",
+    "clear": "Borrar",
+    "date": "Fecha",
+    "time": "Hora",
+    "time_hint": "Una hora del día, HH:MM",
+    "today": "Hoy",
+    "yesterday": "Ayer",
+    "not_one": "A date that exists, written YYYY-MM-DD",
+    "too_early": "{{day}} at the earliest"
+  },
+  "select": {
+    "filter": "Filtrar…",
+    "filter_label": "Filtrar: {{name}}",
+    "empty": "Sin coincidencias",
+    "searching": "Buscando…",
+    "actions_for": "Acciones para {{name}}",
+    "actions": "Acciones"
+  },
+  "pager": {
+    "previous": "Anterior",
+    "next": "Siguiente",
+    "newer": "Más recientes",
+    "older": "Más antiguos",
+    "page": "Página {{page}}"
+  },
+  "ring": {
+    "of": "{{done}} de {{total}}",
+    "done": "hecho",
+    "blocks": "bloquea",
+    "care": "requiere atención"
+  },
+  "marks": {
+    "imported": "importado",
+    "imported_hint": "Importado: esta persona no tiene cuenta aquí",
+    "confidential": "Confidencial",
+    "confidential_hint": "Confidencial: solo pueden verla quienes tienen el rol Reporter o superior, su autor y las personas asignadas",
+    "internal": "Interno",
+    "internal_hint": "Interno: solo quienes tienen el rol Reporter o superior pueden ver este comentario",
+    "internal_comment": "Comentario interno",
+    "internal_comment_hint": "Solo lo ven quienes tienen el rol Reporter o superior"
+  },
+  "people": {
+    "none": "Nadie",
+    "review_requested": "Revisión solicitada",
+    "commented": "Comentó",
+    "approved": "Aprobó",
+    "requested_changes": "Solicitó cambios",
+    "changes_hint": "@{{name}} solicitó cambios: ver el comentario",
+    "see_comment": "{{state}}: ver el comentario",
+    "ask_again": "Pedir otra revisión a {{name}}",
+    "rerequest": "Volver a solicitar la revisión de {{name}}",
+    "search": "Buscar personas",
+    "search_label": "Buscar: {{list}}",
+    "nobody": "Nadie coincide."
+  },
+  "labels": {
+    "title": "Etiquetas",
+    "filter": "Filtrar etiquetas",
+    "no_match": "Ninguna etiqueta coincide.",
+    "none_yet": "Aún no hay etiquetas.",
+    "manage": "Gestionar etiquetas",
+    "milestone": "Hito {{title}}",
+    "more_one": "{{count}} more label: {{names}}",
+    "more_many": "{{count}} more labels: {{names}}",
+    "more_other": "{{count}} more labels: {{names}}"
+  },
+  "template": {
+    "label": "Plantilla de descripción",
+    "none": "Sin plantilla",
+    "replace_title": "¿Reemplazar la descripción?",
+    "replace_body": "Esta plantilla reemplaza lo que escribiste.",
+    "replace": "Reemplazar"
+  },
+  "reactions": {
+    "title": "Reacciones",
+    "add": "Añadir una reacción",
+    "who": "{{who}}: reacción :{{name}}:",
+    "who_more_one": "{{who}} y {{count}} persona más: reacción :{{name}}:",
+    "who_more_many": "{{who}} y {{count}} de personas más: reacción :{{name}}:",
+    "who_more_other": "{{who}} y {{count}} personas más: reacción :{{name}}:"
+  },
+  "tags": {
+    "more_one": "Show {{count}} more tag",
+    "more_many": "Show {{count}} more tags",
+    "more_other": "Show {{count}} more tags"
+  },
+  "create": {
+    "details": "Detalles",
+    "visibility": "Visibilidad",
+    "description": "Descripción"
+  },
+  "activity": {
+    "title": "Actividad",
+    "show": "Mostrar",
+    "all": "Todo",
+    "comments": "Comentarios",
+    "history": "Historial",
+    "empty": "Aún no hay nada."
+  },
+  "note": {
+    "closed": "cerró",
+    "closed_via": "cerró mediante la merge request {{ref}}",
+    "reopened": "reabrió",
+    "assigned": "asignó a {{on}}",
+    "unassigned": "quitó la asignación de {{off}}",
+    "assigned_both": "asignó a {{on}} y quitó la asignación de {{off}}",
+    "assigned_back": "asignó a {{on}} y luego quitó la asignación",
+    "review": "solicitó la revisión de {{on}}",
+    "unreview": "retiró la solicitud de revisión a {{off}}",
+    "review_both": "solicitó la revisión de {{on}} y retiró la solicitud a {{off}}",
+    "review_back": "solicitó la revisión de {{on}} y luego la retiró",
+    "labeled": "añadió {{on}}",
+    "unlabeled": "quitó {{off}}",
+    "labeled_both": "añadió {{on}} y quitó {{off}}",
+    "labeled_back": "añadió y luego quitó {{on}}",
+    "milestone": "cambió el hito a {{to}}",
+    "no_milestone": "quitó el hito {{to}}",
+    "due": "cambió la fecha límite al {{to}}",
+    "no_due": "quitó la fecha límite",
+    "confidential": "hizo confidencial la incidencia",
+    "visible": "hizo visible la incidencia para todo el mundo",
+    "approved": "aprobó",
+    "unapproved": "revocó su aprobación",
+    "mentioned_mr": "mentioned in merge request {{ref}}",
+    "requested_changes": "solicitó cambios",
+    "mentioned_issue": "mentioned in issue {{ref}}",
+    "merged": "fusionó en {{target}} ({{sha}})",
+    "version_one": "añadió la versión {{n}} ({{count}} commit)",
+    "version_many": "añadió la versión {{n}} ({{count}} de commits)",
+    "version_other": "añadió la versión {{n}} ({{count}} commits)",
+    "suggestion": "aplicó una sugerencia a {{path}} ({{sha}})",
+    "auto": "activó la fusión automática: se fusiona cuando todas las comprobaciones sean correctas",
+    "auto_off": "canceló la fusión automática",
+    "auto_off_why": "canceló la fusión automática: {{why}}",
+    "stacked": "apiló esta merge request sobre {{ref}}",
+    "stacked_on_top": "apiló {{ref}} encima",
+    "unstacked": "quitó esta merge request de su pila",
+    "retargeted": "cambió la rama de destino a {{target}} tras la fusión de {{ref}}",
+    "not_rebased": "no pudo hacer el rebase tras la fusión de {{ref}} ({{why}}): usa «Hacer rebase de la pila»",
+    "train": "añadió esta merge request al merge train",
+    "train_squashed": "añadió esta merge request al merge train (con squash)",
+    "train_rebased": "añadió esta merge request al merge train (con rebase)",
+    "train_off": "quitó esta merge request del merge train",
+    "train_off_why": "quitó esta merge request del merge train: {{why}}",
+    "hold": "puso esta merge request en espera",
+    "unhold": "quitó la espera de esta merge request",
+    "unhold_off": "quitó la espera de esta merge request: se desactivó el bot de Forgust",
+    "why": {
+      "target": "la rama de destino cambió",
+      "setter": "quien la activó ya no puede fusionar",
+      "pushed": "se subieron nuevos commits",
+      "conflicts": "hay conflictos de fusión",
+      "pipeline_failed": "el pipeline falló",
+      "pipeline_canceled": "el pipeline se canceló",
+      "merge_failed": "la fusión falló ({{why}})",
+      "train_target": "su rama de destino cambió",
+      "closed": "se cerró",
+      "hold": "está en espera",
+      "source_gone": "su rama de origen ya no existe",
+      "source_updated": "su rama de origen se actualizó; vuelve a añadirla",
+      "not_rebase": "no se puede hacer su rebase sobre las merge requests que tiene delante ({{why}})",
+      "no_history": "no tiene historial en común con su destino",
+      "ahead": "tiene conflictos con las merge requests que tiene delante ({{files}})",
+      "not_open": "ya no está abierta",
+      "adder_gone": "quien la añadió ya no está",
+      "skip_ci": "su último commit pide omitir la CI, así que ningún pipeline la prueba",
+      "not_merged": "no se pudo fusionar ({{why}})",
+      "train_failed": "su pipeline falló",
+      "train_canceled": "su pipeline se canceló",
+      "train_skipped": "su pipeline se omitió"
+    }
+  },
+  "and": "{{list}} y {{last}}",
+  "source": {
+    "push": "push",
+    "web": "ejecutado a mano",
+    "api": "API",
+    "schedule": "programado",
+    "merge_request_event": "merge request",
+    "renovate": "actualizaciones de dependencias",
+    "security": "análisis de seguridad",
+    "ai_review": "revisión por IA",
+    "sbom": "SBOM",
+    "workflow": "after another workflow"
+  },
+  "webauthn": {
+    "none_made": "No se creó ninguna credencial.",
+    "none_chosen": "No se eligió ninguna credencial."
+  },
+  "numbers": {
+    "ms": "{{n}} ms",
+    "under_ms": "<1 ms",
+    "seconds": "{{n, number}} s",
+    "minutes": "{{n, number}} min",
+    "hours": "{{n, number}} h",
+    "minutes_seconds": "{{m}} min {{s}} s",
+    "hours_minutes": "{{h}} h {{m}} min",
+    "days_one": "{{count, number}} día",
+    "days_many": "{{count, number}} de días",
+    "days_other": "{{count, number}} días",
+    "weeks_one": "{{count}} semana",
+    "weeks_many": "{{count}} de semanas",
+    "weeks_other": "{{count}} semanas",
+    "months_one": "{{count}} mes",
+    "months_many": "{{count}} de meses",
+    "months_other": "{{count}} meses",
+    "percent": "{{n, number}} %",
+    "up": "+{{n, number}} pts",
+    "down": "−{{n, number}} pts",
+    "no_change": "sin cambios"
+  },
+  "charts": {
+    "empty": "Nada en este periodo",
+    "chart": "Gráfico",
+    "week_of": "Semana del {{day}}",
+    "weeks_one": "{{count}} semana",
+    "weeks_many": "{{count}} de semanas",
+    "weeks_other": "{{count}} semanas",
+    "keys": "Los valores, con las teclas de flecha",
+    "said": "{{title}}: {{values}}",
+    "no_data": "{{title}}: sin datos",
+    "none": "Ninguno",
+    "none_in": "Ninguno: {{list}}",
+    "untagged": "sin tags",
+    "queue_one": "{{count, number}} job · la mitad en menos de {{p50}}, el 95 % en menos de {{p95}}",
+    "queue_many": "{{count, number}} de jobs · la mitad en menos de {{p50}}, el 95 % en menos de {{p95}}",
+    "queue_other": "{{count, number}} jobs · la mitad en menos de {{p50}}, el 95 % en menos de {{p95}}"
+  },
+  "signature": {
+    "verified": "Verificado",
+    "unverified": "Sin verificar",
+    "kind": "Firma {{type}}.",
+    "key_of": "Clave de @{{name}}.",
+    "by_forgust": "Forgust hizo este commit y lo firmó.",
+    "text": {
+      "verified": "Este commit se firmó con una clave verificada de quien lo hizo.",
+      "unverified": "Firmado, pero el correo electrónico de quien hizo el commit no es la dirección confirmada del titular de la clave.",
+      "unknown_key": "Firmado con una clave que nadie ha añadido aquí como clave de firma.",
+      "bad_signature": "La firma no corresponde al commit.",
+      "unsupported": "Firmado con un certificado X.509, que Forgust no comprueba."
+    }
+  },
+  "settings": {
+    "leave_title": "¿Salir sin guardar?",
+    "leave_body": "Los cambios de esta página aún no se han guardado.",
+    "leave": "Salir de la página",
+    "saved": "Guardado"
+  },
+  "secret_field": {
+    "reference": "O en el almacén de secretos: {{reference}}"
+  },
+  "visibility_hint": {
+    "private": "Solo sus miembros",
+    "internal": "Cualquiera que haya iniciado sesión",
+    "public": "Cualquiera en la web"
+  },
+  "new_secret": {
+    "copy_now": "Copia este token ahora. No se volverá a mostrar.",
+    "username": "Nombre de usuario: <code>{{username}}</code>"
+  },
+  "titles": {
+    "pipeline_schedules": "Programaciones de pipelines"
+  },
+  "quota": {
+    "used": "{{used}} de {{quota}} ({{percent}} %)",
+    "percent": "{{percent}} %",
+    "tiny": "<1 %",
+    "share": "{{size}}, {{share}} de {{total}}"
+  },
+  "form_dialog": {
+    "done": "Listo",
+    "step_done": "{{name}}<more>, listo</more>"
+  },
+  "markdown": {
+    "closed": "(cerrada)",
+    "merged": "(fusionada)",
+    "suggestion": "Cambio sugerido"
+  },
+  "file_failed": "No se pudo cargar el archivo ({{status}})",
+  "failure": {
+    "script_failure": "fallo del script",
+    "runner_system_failure": "fallo del sistema del runner",
+    "job_execution_timeout": "tiempo de ejecución del job agotado",
+    "image_pull_failure": "fallo al descargar la imagen",
+    "service_unhealthy": "servicio en mal estado",
+    "runner_configuration_error": "error de configuración del runner",
+    "runner_interrupted": "runner interrumpido",
+    "unknown_failure": "fallo desconocido",
+    "stuck_or_timeout_failure": "job bloqueado o tiempo agotado",
+    "trace_size_exceeded": "tamaño máximo del registro superado",
+    "protected_environment_failure": "fallo por entorno protegido"
+  },
+  "until": {
+    "soon": "en cualquier momento",
+    "due": "en cualquier momento (previsto {{when}})"
+  },
+  "severity": {
+    "critical": "Crítica",
+    "high": "Alta",
+    "medium": "Media",
+    "low": "Baja",
+    "info": "Informativa",
+    "unknown": "Desconocida"
+  },
+  "mr_state": {
+    "opened": "Abierta",
+    "draft": "Borrador",
+    "merged": "Fusionada",
+    "closed": "Cerrada"
+  },
+  "role": {
+    "guest": "Guest",
+    "reporter": "Reporter",
+    "developer": "Developer",
+    "maintainer": "Maintainer",
+    "owner": "Owner"
+  },
+  "role_mark": {
+    "guest": "guest",
+    "reporter": "reporter",
+    "developer": "developer",
+    "maintainer": "maintainer",
+    "owner": "owner"
+  }
+}

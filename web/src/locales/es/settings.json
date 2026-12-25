@@ -1,0 +1,627 @@
+{
+  "run_now": "Ejecutar ahora",
+  "example": "p. ej., {{example}}",
+  "repository": {
+    "about": "Protected branches and tags, push rules, locked files and mirrors."
+  },
+  "integrations": {
+    "about": "Webhooks for other services, and this project's analytics in the Prometheus metrics."
+  },
+  "automation": {
+    "sub": "Análisis de seguridad integrado, actualizaciones de dependencias, revisión por IA y el bot de Forgust."
+  },
+  "webhooks": {
+    "project_description": "Llama a una URL cuando ocurre algo en este proyecto.",
+    "event": {
+      "push": "pushes",
+      "merge_request": "merge requests",
+      "issue": "incidencias",
+      "confidential_issue": "incidencias confidenciales",
+      "note": "comentarios",
+      "confidential_note": "comentarios confidenciales",
+      "release": "versiones",
+      "pipeline": "pipelines",
+      "build": "jobs"
+    },
+    "secret_signs": "Signs each delivery: {{header}}. A generated secret ({{prefix}}…) also signs it as Standard Webhooks says.",
+    "generate_secret": "Generate a secret",
+    "copy_secret": "Copy this secret to the receiver now. It will not be shown again.",
+    "added": "Webhook added",
+    "json_signed": "The event's JSON payload, as GitLab sends it. Also signed with this server's own keys (HTTP Message Signatures), published at {{keys}}.",
+    "json": "Contenido JSON (con el formato de GitLab)",
+    "check_hook_id": "A receiver that relies on this server's keys must also check {{header}}: every project here is signed with the same keys.",
+    "add": "Añadir un webhook",
+    "new": "Nuevo webhook",
+    "add_webhook": "Añadir webhook",
+    "url": "URL",
+    "url_hint": "Se rechazan las direcciones privadas y de loopback",
+    "secret": "Secreto",
+    "posts": "Formato",
+    "chat_hint": "Un mensaje corto por evento, con el formato del webhook entrante de la aplicación. No se envían: inicios de pipelines, jobs correctos ni actualizaciones de merge requests.",
+    "empty": "No hay webhooks.",
+    "called_on": "Se llama para: {{events}}",
+    "posts_on": "Publica en {{app}} para: {{events}}",
+    "deliveries": "Entregas",
+    "no_deliveries": "Aún no hay entregas.",
+    "attempts_one": "{{count}} attempt · {{ms}} ms · {{when}}",
+    "attempts_many": "{{count}} attempts · {{ms}} ms · {{when}}",
+    "delete_url": "Eliminar el webhook {{url}}",
+    "delete_title": "¿Eliminar el webhook {{url}}?",
+    "attempts_other": "{{count}} attempts · {{ms}} ms · {{when}}",
+    "delete_body": "Ya no se envía nada ahí, y la lista de sus entregas se elimina con él.",
+    "delete": "Eliminar webhook",
+    "delivered": "Entregada",
+    "failed": "Fallida",
+    "status": {
+      "pending": "Pendiente"
+    }
+  },
+  "protect": {
+    "levels": {
+      "no_one": "Nadie",
+      "developer": "Developers + Maintainers",
+      "maintainer": "Maintainers"
+    },
+    "push": {
+      "no_one": "Nadie puede hacer push",
+      "developer": "Los Developers y Maintainers pueden hacer push",
+      "maintainer": "Los Maintainers pueden hacer push",
+      "owner": "Los Owners pueden hacer push",
+      "any": "A partir del rol {{level}} se puede hacer push"
+    },
+    "then_merge": {
+      "no_one": "nadie puede fusionar",
+      "developer": "los Developers y Maintainers pueden fusionar",
+      "maintainer": "los Maintainers pueden fusionar",
+      "owner": "los Owners pueden fusionar",
+      "any": "a partir del rol {{level}} se puede fusionar"
+    },
+    "push_and_merge": {
+      "no_one": "Nadie puede hacer push ni fusionar",
+      "developer": "Los Developers y Maintainers pueden hacer push y fusionar",
+      "maintainer": "Los Maintainers pueden hacer push y fusionar",
+      "owner": "Los Owners pueden hacer push y fusionar",
+      "any": "A partir del rol {{level}} se puede hacer push y fusionar"
+    },
+    "create_tags": {
+      "no_one": "Nadie puede crear los tags que coincidan",
+      "developer": "Los Developers y Maintainers pueden crear los tags que coincidan",
+      "maintainer": "Los Maintainers pueden crear los tags que coincidan",
+      "owner": "Los Owners pueden crear los tags que coincidan",
+      "any": "A partir del rol {{level}} se pueden crear los tags que coincidan"
+    },
+    "protect": "Proteger",
+    "unprotect": "Desproteger",
+    "unprotect_name": "Desproteger {{name}}"
+  },
+  "branches": {
+    "description": "Quién puede hacer push y push forzado a las ramas que coincidan.",
+    "add": "Proteger una rama",
+    "name": "Rama o patrón",
+    "name_hint": "<code>main</code>, o <code>release/*</code> para todas las ramas que coincidan",
+    "allowed": "Quién puede hacer push",
+    "allow_force": "Permitir el push forzado",
+    "allow_keys": "Permitir push con claves de despliegue",
+    "require_owners": "Exigir la aprobación de los propietarios del código",
+    "empty": "No hay ramas protegidas.",
+    "force": "push forzado permitido",
+    "no_force": "sin push forzado",
+    "keys_push": "las claves de despliegue pueden hacer push",
+    "owners_approve": "los propietarios del código deben aprobar",
+    "unprotect": "¿Desproteger la rama {{name}}?",
+    "unprotect_pattern": "¿Desproteger las ramas {{name}}?",
+    "unprotect_body": "Su regla desaparece: quien pueda hacer push al proyecto podrá hacerlo ahí, incluso forzado."
+  },
+  "tags": {
+    "description": "Quién puede crear los tags que coincidan y ejecutar sus pipelines, que reciben las variables de CI protegidas. Nadie puede moverlos ni eliminarlos con un push; los Maintainers pueden eliminarlos aquí.",
+    "add": "Proteger un tag",
+    "name": "Tag o patrón",
+    "name_hint": "p. ej., v1.0 o v*",
+    "allowed": "Quién puede crearlos",
+    "protect": "Proteger tags",
+    "empty": "No hay tags protegidos.",
+    "unprotect": "¿Desproteger el tag {{name}}?",
+    "unprotect_pattern": "¿Desproteger los tags {{name}}?",
+    "unprotect_body": "Su regla desaparece: quien pueda hacer push al proyecto podrá crear y eliminar los tags que coincidan."
+  },
+  "push_rules": {
+    "description": "Comprobaciones que debe superar cada push (y cada commit hecho en el navegador).",
+    "secrets": "Rechazar los archivos que parezcan secretos (claves privadas, credenciales)",
+    "signed": "Aceptar solo commits firmados y verificados",
+    "max_size": "Tamaño máximo de archivo, en MB",
+    "max_size_hint": "0: sin límite (los archivos de Git LFS no cuentan)",
+    "advanced": "Reglas avanzadas: patrones para los mensajes de commit, los correos electrónicos de los autores y los nombres de rama",
+    "message": "Los mensajes de commit deben coincidir con",
+    "not_message": "Los mensajes de commit no deben coincidir con",
+    "email": "Los correos electrónicos de los autores deben coincidir con",
+    "branch": "Los nombres de las ramas nuevas deben coincidir con",
+    "regex_example": "Una expresión regular, p. ej., {{example}}",
+    "save": "Guardar reglas de push"
+  },
+  "merge_checks": {
+    "sub": "Qué necesita una merge request para poder fusionarse.",
+    "description": "Qué necesita una merge request, además de las aprobaciones, para poder fusionarse.",
+    "pipeline": "Las merge requests solo se pueden fusionar si el pipeline es correcto",
+    "trains": "Fusionar mediante merge trains: cada merge request se prueba sobre las que tiene delante en la cola y luego se fusionan en orden",
+    "needs_pipeline": "(necesita la regla anterior)",
+    "findings": "Las merge requests cuyo pipeline detecta nuevos hallazgos de seguridad críticos o altos solo se pueden fusionar cuando estos se corrigen o se descartan"
+  },
+  "smart_view": {
+    "description": "Las partes de este código, qué necesita cada una y a quién preguntar; el servidor traza el mapa con cada nuevo commit de la rama predeterminada y de las merge requests abiertas.",
+    "unavailable": "Esta instancia no ofrece la Smart View.",
+    "enable": "Trazar el mapa de este proyecto para Smart View",
+    "off_title": "¿Desactivar Smart View?",
+    "off_body": "Se eliminan sus mapas de este proyecto; al volver a activarla, se traza de nuevo el mapa de la rama predeterminada.",
+    "off": "Desactivar",
+    "how": "El servidor traza el mapa por sí mismo y nada sale de la instancia. Solo se conserva el último mapa de la rama predeterminada y de cada merge request abierta. Un archivo <code>assay.toml</code> en la raíz del repositorio corrige lo que se detecta."
+  },
+  "bot": {
+    "description": "Comandos escritos en los comentarios, como /label ~bug, /assign @alice o /merge, que ejecuta un bot que se une al proyecto como Developer. Activado salvo que el proyecto lo desactive.",
+    "unavailable": "Esta instancia no ofrece el bot de Forgust.",
+    "enable": "Ejecutar los comandos escritos en los comentarios",
+    "config_error": "No se ejecuta ningún comando: <config/> en la rama predeterminada no se puede usar (<error/>).",
+    "commands": "<bot/> se une al proyecto la primera vez que ejecuta uno. Un comando es una línea de un comentario en una incidencia o una merge request: <commands/>. Cada persona puede ejecutar los comandos para lo que podría hacer desde la página; <config/> en la rama de destino permite que más personas ejecuten algunos, o los desactiva.",
+    "by_paths_one": "las rutas que cambian ({{count}} etiqueta)",
+    "by_paths_many": "las rutas que cambian ({{count}} de etiquetas)",
+    "by_paths_other": "las rutas que cambian ({{count}} etiquetas)",
+    "by_size": "su tamaño",
+    "by_title_one": "el tipo de su título ({{count}} tipo)",
+    "by_title_many": "el tipo de su título ({{count}} de tipos)",
+    "by_title_other": "el tipo de su título ({{count}} tipos)",
+    "no_labels": "Aún no etiqueta ninguna merge request.",
+    "labels": "Etiqueta las merge requests según {{list}}.",
+    "label_rules": "Las reglas de <code>[labels]</code> en <config/> etiquetan las merge requests según las rutas que cambian, su tamaño y el tipo de su título (<code>fix: …</code>).",
+    "reviews": "Solicita la revisión de las merge requests.",
+    "no_reviews": "Aún no solicita la revisión de nadie.",
+    "reviewer_rules": "Con reglas en <code>[reviewers]</code>, la solicita a los propietarios del código de los archivos cambiados y luego a personas o grupos por turnos, cuando una merge request está lista."
+  },
+  "ai_review": {
+    "description": "Quienes pueden hacer push piden a un modelo que revise una merge request; un bot del proyecto publica sus comentarios y nunca aprueba.",
+    "unavailable": "Esta instancia no ofrece la revisión por IA.",
+    "enable": "Ofrecer la revisión por IA en las merge requests",
+    "sends": "Una revisión envía los cambios, el título y la descripción de la merge request a <endpoint/>.",
+    "sends_model": "Una revisión envía los cambios, el título y la descripción de la merge request a <endpoint/> (modelo <model/>).",
+    "sends_instance": "Una revisión envía los cambios, el título y la descripción de la merge request al endpoint del modelo de la instancia.",
+    "sends_instance_model": "Una revisión envía los cambios, el título y la descripción de la merge request al endpoint del modelo de la instancia (modelo <model/>).",
+    "config": "Un archivo <code>.forgust/ai.toml</code> en la rama de destino define las instrucciones y el idioma del proyecto para <code>/review</code>, <code>/describe</code> y <code>/ask</code>."
+  },
+  "metrics": {
+    "description": "Las estadísticas de este proyecto en /metrics de la instancia, como indicadores (gauges) etiquetados con su ruta: tiempos de respuesta, revisión y fusión, trabajo abierto, pipelines, cobertura y contribuidores de los últimos 30 días.",
+    "enable": "Mostrar las estadísticas de este proyecto en las métricas de la instancia",
+    "how": "Quien pueda leer <code>/metrics</code> ve cuánta actividad tiene este proyecto, aunque sea privado. Las cifras se calculan cada 15 minutos.",
+    "off": "Esta instancia no sirve /metrics: un administrador lo activa con [telemetry] metrics."
+  },
+  "general": {
+    "sub": "Nombre, imagen y almacenamiento de este proyecto.",
+    "sub_archived": "Este proyecto está archivado: desarchívalo para cambiar sus ajustes o ver su almacenamiento. Aún se puede cambiar de nombre, mover o eliminar.",
+    "picture": "La imagen del proyecto en las listas, en su página y en la barra lateral.",
+    "picture_where": "en las listas y en la página del proyecto",
+    "description": "Nombre, descripción, quién puede ver el proyecto y la rama en la que se abre.",
+    "name": "Nombre",
+    "default_branch": "Rama predeterminada"
+  },
+  "place": {
+    "description": "Dónde está el proyecto: su dirección y el grupo o espacio de nombres al que pertenece.",
+    "path": "Ruta",
+    "path_hint": "Las direcciones antiguas y los remotos de los clones siguen funcionando: llevan aquí.",
+    "path_hint_redirects": "Las direcciones antiguas y los remotos de los clones siguen funcionando: llevan aquí. Ya llevan aquí: {{list}}",
+    "change_path": "Cambiar ruta",
+    "path_changed": "Ruta cambiada. Las URL y los remotos antiguos siguen funcionando.",
+    "move_to": "Mover a otro grupo",
+    "move_hint": "Una organización, un subgrupo o tu espacio de nombres personal",
+    "move": "Mover",
+    "moved": "Proyecto movido."
+  },
+  "danger": {
+    "description": "Lo que afecta a todo el proyecto de una vez.",
+    "unarchive_title": "Desarchivar este proyecto",
+    "unarchive_body": "Sus miembros pueden volver a modificarlo, como antes de archivarlo.",
+    "unarchive": "Desarchivar proyecto",
+    "unarchived": "Desarchivado: el proyecto se puede volver a modificar.",
+    "archive_title": "Archivar este proyecto",
+    "archive_text": "Solo lectura para todo el mundo (código, incidencias, merge requests, CI, ajustes); se conserva y se puede leer hasta que se desarchive.",
+    "archive_ask": "¿Archivar {{path}}?",
+    "archive_body": "Pasa a ser de solo lectura para todo el mundo (código, incidencias, merge requests, CI, ajustes) hasta que lo desarchives.",
+    "archive": "Archivar proyecto",
+    "archived": "Archivado: el proyecto es de solo lectura.",
+    "delete_this": "Eliminar este proyecto",
+    "delete_text": "Su repositorio, incidencias, merge requests, pipelines y todo lo demás se eliminan con él, para siempre.",
+    "delete_title": "¿Eliminar {{path}}?",
+    "delete_body": "Su repositorio, incidencias, merge requests, pipelines y todo lo demás se eliminan con él. No se puede deshacer.",
+    "delete": "Eliminar proyecto",
+    "type_path": "Escribe {{path}} para confirmar",
+    "deleted": "Eliminado."
+  },
+  "interval": {
+    "hour": "Cada hora",
+    "hours": "Cada {{hours}} horas",
+    "day": "Cada día",
+    "week": "Cada semana",
+    "minutes": "Cada {{minutes}} minutos"
+  },
+  "updates": {
+    "description": "Renovate abre merge requests que actualizan las dependencias de este proyecto, como un bot miembro del proyecto. Sin tokens ni pipelines que configurar.",
+    "unavailable": "Esta instancia no ofrece actualizaciones de dependencias.",
+    "enable": "Abrir merge requests que actualicen las dependencias",
+    "on": "Las actualizaciones de dependencias están activadas: la primera ejecución empieza en menos de un minuto.",
+    "off": "Las actualizaciones de dependencias están desactivadas.",
+    "started": "Pipeline #{{pipeline}} iniciado.",
+    "nothing": "No hay nada que ejecutar: el repositorio está vacío.",
+    "runs": "Frecuencia",
+    "config": "Configuración",
+    "onboarding": "Primero, una merge request que añade renovate.json",
+    "defaults": "Los valores predeterminados de Renovate, sin archivo de configuración",
+    "status": "Estado de las actualizaciones de dependencias",
+    "runs_as": "Se ejecuta como <user/> con <image/>",
+    "last_run": "Última ejecución {{when}}",
+    "no_run": "Aún no se ha ejecutado",
+    "next_run": "próxima ejecución {{when}}",
+    "no_registry": "Ninguno. El registro de contenedores de esta instancia no lo necesita."
+  },
+  "scanning": {
+    "description": "Analizadores integrados de código, secretos, dependencias, archivos de infraestructura e imágenes de contenedor, que se ejecutan en los runners de la instancia. Los hallazgos aparecen en la pestaña Seguridad.",
+    "unavailable": "Esta instancia no ejecuta analizadores de seguridad.",
+    "enable": "Analizar la rama predeterminada y las merge requests",
+    "on": "El análisis de seguridad está activado: el primero empieza en menos de un minuto, en tu nombre.",
+    "off": "El análisis de seguridad está desactivado; los hallazgos se conservan.",
+    "started": "Análisis iniciado.",
+    "scanners": "Analizadores",
+    "scanners_hint": "Los que ejecuta esta instancia.",
+    "scanner": {
+      "sast": "Código (Semgrep, reglas de GitLab)",
+      "secret_detection": "Secretos (gitleaks; todo el historial la primera vez)",
+      "dependency_scanning": "Dependencias (Trivy, archivos de bloqueo)",
+      "iac": "Archivos de infraestructura (Trivy: Dockerfiles, Terraform, Kubernetes…)",
+      "container_scanning": "Imágenes de contenedor (Trivy, el tag más reciente de cada imagen del registro de este proyecto)"
+    },
+    "interval": "Análisis de la rama predeterminada",
+    "interval_hint": "También tras cada push a la rama predeterminada (como máximo cada 10 minutos) y con cada nuevo commit de una merge request. Los análisis se ejecutan sin las variables de CI/CD del proyecto.",
+    "sbom": "Crear un SBOM (CycloneDX y SPDX) de cada tag nuevo, adjunto a su versión (para quienes pueden leer el código)",
+    "status": "Estado del análisis de seguridad",
+    "runs_as": "Se ejecuta como <user/>",
+    "last_scan": "Último análisis",
+    "no_scan": "Aún no hay análisis",
+    "next": "próximo {{when}}"
+  },
+  "locks": {
+    "description": "Archivos bloqueados con <code>git lfs lock</code>: en la rama predeterminada, solo quien los bloqueó puede cambiarlos.",
+    "empty": "No hay archivos bloqueados. Bloquea uno con <command/>.",
+    "unlock": "Desbloquear",
+    "unlock_file": "Desbloquear {{path}}",
+    "unlock_title": "¿Desbloquear el archivo {{path}}?",
+    "unlock_body": "El bloqueo de @{{name}} desaparece: los demás pueden volver a hacer push de cambios en él."
+  },
+  "storage": {
+    "description": "Lo que guarda este proyecto: su repositorio, archivos subidos, artefactos y registros de CI, objetos de Git LFS e imágenes de contenedor; y sus cuotas de almacenamiento, si las hay.",
+    "kind": {
+      "repository": "Repositorio",
+      "uploads": "Archivos subidos",
+      "artifacts": "Artefactos y registros de CI",
+      "lfs": "Git LFS",
+      "images": "Imágenes de contenedor"
+    },
+    "in": {
+      "repository": "el repositorio",
+      "uploads": "archivos subidos",
+      "artifacts": "artefactos y registros de CI",
+      "lfs": "Git LFS",
+      "images": "imágenes de contenedor"
+    },
+    "files_one": "{{count}} archivo",
+    "files_many": "{{count}} de archivos",
+    "files_other": "{{count}} archivos",
+    "quota": "Cuota de este proyecto",
+    "shared_quota": "Cuota de {{name}}, compartida por todos sus proyectos",
+    "empty": "Aún no hay nada almacenado.",
+    "stored": "<strong>{{size}}</strong> <muted>en uso</muted>",
+    "nothing_in": "Nada en {{what}}.",
+    "or": "{{list}} o {{last}}",
+    "when_full": "Cuando una cuota se llena, se rechazan los nuevos pushes, commits, fusiones, archivos LFS, artefactos de CI, imágenes y subidas de archivos; la lectura, la eliminación y los jobs de CI continúan. Los administradores fijan las cuotas."
+  },
+  "keys": {
+    "key": "Clave pública"
+  },
+  "mirrors": {
+    "description": "Mantén este repositorio sincronizado con otro, en cualquier forja: trae sus ramas y tags de ahí (este repositorio pasa a ser de solo lectura) o envíalos ahí tras cada cambio. Solo se replica el repositorio: no las incidencias, las merge requests ni los archivos LFS.",
+    "add": "Añadir una réplica",
+    "new": "Nueva réplica",
+    "empty": "No hay réplicas.",
+    "every": {
+      "15": "cada 15 minutos",
+      "60": "cada hora",
+      "360": "cada 6 horas",
+      "1440": "cada día",
+      "minutes": "cada {{minutes}} minutos"
+    },
+    "token_refused": "<host/> rechazó el token o no tiene ese repositorio.",
+    "token_asked": "<host/> pide un token o no tiene ese repositorio.",
+    "first_failed": "La primera actualización falló: {{error}}",
+    "pulled": "Este repositorio ya tiene todas las ramas y tags de <there/>.",
+    "pulling": "Trayendo todas las ramas y tags de <there/>…",
+    "pushing": "Enviando todas las ramas y tags a <there/>…",
+    "pushing_protected": "Enviando las ramas protegidas y todos los tags a <there/>…",
+    "pushed": "<there/> ya tiene todas las ramas y tags.",
+    "pushed_protected": "<there/> ya tiene las ramas protegidas y todos los tags.",
+    "nothing": "Aún no hay nada que enviar: este repositorio está vacío.",
+    "check_token_read": "Comprueba la dirección y que el token pueda leer ahí.",
+    "check_token_write": "Comprueba la dirección y que el token pueda escribir ahí.",
+    "give_token_read": "Comprueba la dirección o indica un token que pueda leer ahí.",
+    "give_token_write": "Comprueba la dirección o indica un token que pueda escribir ahí.",
+    "takes_time": "Un repositorio grande tarda unos minutos. Puedes cerrar esta ventana: el proceso continúa.",
+    "looks": "Busca cambios ahí {{every}}.",
+    "follows": "A partir de ahora, cada cambio hecho aquí también se envía ahí.",
+    "again": "Reintentar",
+    "back": "Atrás",
+    "done": "Listo",
+    "close": "Cerrar",
+    "pull_ask": "¿Convertir este repositorio en una réplica de pull?",
+    "push_ask": "¿Enviar este repositorio ahí?",
+    "pull_body": "Sus ramas y tags pasan a ser los del origen: las ramas y tags que solo existen aquí se eliminan, y nadie puede hacer push, commits ni fusiones aquí hasta que se quite la réplica.",
+    "push_protected_body": "Las ramas protegidas y todos los tags se envían ahí tras cada cambio y sobrescriben lo que haya.",
+    "push_body": "Todas las ramas y tags se envían ahí tras cada cambio y sobrescriben lo que haya; las ramas y tags que se eliminan aquí también se eliminan ahí.",
+    "pull_do": "Crear réplica de pull",
+    "push_do": "Crear réplica de push",
+    "step_settings": "Ajustes",
+    "step_update": "Primera actualización",
+    "direction": "Dirección",
+    "push_to": "Enviar a (push)",
+    "pull_from": "Traer de (pull)",
+    "already_pull": "Este repositorio ya es una réplica de pull",
+    "address": "Dirección del repositorio",
+    "address_hint": "Su dirección de clonación http(s), sin nombre ni contraseña.",
+    "sha256_hint": "Este proyecto es SHA-256: el otro repositorio también debe serlo (GitHub no tiene ninguno).",
+    "username": "Nombre de usuario",
+    "username_hint": "Opcional: GitLab, GitHub, Gitea y Forgejo aceptan cualquier nombre con un token.",
+    "token": "Token o contraseña",
+    "token_push_hint": "Con acceso de escritura al repositorio. Se guarda cifrado.",
+    "token_pull_hint": "Opcional para un repositorio público. Se guarda cifrado.",
+    "how_often": "Frecuencia",
+    "run_pipelines": "Ejecutar pipelines para lo que llega (en tu nombre)",
+    "only_protected": "Solo ramas protegidas",
+    "nothing_deleted": "y no se elimina nada ahí",
+    "pull": "Pull",
+    "push": "Push",
+    "paused": "En pausa",
+    "failed": "Falló {{when}}: {{error}}",
+    "updated": "Actualizada {{when}}",
+    "waiting": "Esperando su primera actualización…",
+    "protected": "ramas protegidas",
+    "pipelines": "ejecuta pipelines",
+    "no_token": "sin token",
+    "update_now": "Actualizar ahora",
+    "pause": "Pausar",
+    "resume": "Reanudar",
+    "delete_url": "Eliminar la réplica {{url}}",
+    "delete_pull_title": "¿Eliminar la réplica de pull {{url}}?",
+    "delete_push_title": "¿Eliminar la réplica de push {{url}}?",
+    "delete_pull_body": "El repositorio deja de seguir a su origen y se puede volver a hacer push en él (en pausa, sigue siendo de solo lectura).",
+    "delete_push_body": "Los cambios hechos aquí dejan de enviarse ahí.",
+    "delete": "Eliminar réplica"
+  },
+  "machine_access": {
+    "title": "What has access",
+    "project_description": "Servers, scripts and services that reach this project without a person's account: what each one does, when it was last used, and until when.",
+    "group_description": "Servers, scripts and services that reach every project of the group without a person's account: what each one does, when it was last used, and until when.",
+    "project_sub": "Let a server, a script or another service in, each with its own access.",
+    "group_sub": "Let a server, a script or another service into every project of the group, each with its own access.",
+    "give": "Give access",
+    "given": "Access given",
+    "empty": "No machine has access.",
+    "show_ended_one": "Show {{count}} that no longer works",
+    "show_ended_many": "Show {{count}} that no longer work",
+    "show_ended_other": "Show {{count}} that no longer work",
+    "hide_ended": "Hide those that no longer work",
+    "jobs": "A CI job of another project needs no secret: allow its project in <a>Job token access</a>.",
+    "kind": {
+      "deploy_key": "Deploy key",
+      "deploy_token": "Deploy token",
+      "access_token": "Access token"
+    },
+    "does": {
+      "read_api": "Reads the API",
+      "api": "Reads and changes through the API",
+      "mcp": "Reads over MCP",
+      "code_1": "Pulls code",
+      "code_2": "Pulls and pushes code",
+      "code_3": "Pulls and pushes code, protected branches too",
+      "images_1": "Pulls images and charts",
+      "images_2": "Pulls, pushes and deletes images and charts",
+      "project_1": "Reads the whole project",
+      "project_1_settings": "Reads the whole project and its settings",
+      "project_2": "Changes the whole project",
+      "project_3": "Changes the whole project and its settings",
+      "projects_1": "Reads whole projects",
+      "projects_1_settings": "Reads whole projects and their settings",
+      "projects_2": "Changes whole projects",
+      "projects_3": "Changes whole projects and their settings"
+    },
+    "soon": "Expires soon",
+    "idle": "Not used for 3 months",
+    "expired": "Expired",
+    "used": "used {{when}}",
+    "never_used": "never used",
+    "use_unknown": "no use recorded",
+    "expires": "expires {{when}}",
+    "no_expiry": "never expires",
+    "overlap": "old secret stops {{when}}",
+    "name_example": "prod-server",
+    "name_hint": "The machine or service it is for. One each: you can then stop one without the others.",
+    "lines": {
+      "code": {
+        "name": "Repository",
+        "names": "Repositories",
+        "about": "the code"
+      },
+      "images": {
+        "name": "Registries",
+        "about": "container images, Helm charts"
+      },
+      "project": {
+        "name": "Whole project",
+        "names": "Whole projects",
+        "about": "the two above, issues, merge requests, pipelines",
+        "about_code": "the code, issues, merge requests, pipelines"
+      }
+    },
+    "boxes": {
+      "code_1": {
+        "name": "Clone and pull",
+        "for": "A server that deploys"
+      },
+      "code_2": {
+        "name": "Push",
+        "for": "A script that commits"
+      },
+      "code_3": {
+        "name": "Protected branches",
+        "for": "A release bot"
+      },
+      "images_1": {
+        "name": "Pull",
+        "for": "Docker, Kubernetes"
+      },
+      "images_2": {
+        "name": "Push and delete",
+        "for": "A build outside Forgust"
+      },
+      "project_1": {
+        "name": "Read",
+        "for": "An AI assistant"
+      },
+      "project_2": {
+        "name": "Make changes",
+        "for": "A bot, a script"
+      },
+      "project_3": {
+        "name": "Change settings",
+        "for": "Terraform"
+      }
+    },
+    "expiry": "Expires",
+    "last_day": "Last day",
+    "on_machine": "On the machine",
+    "key_added": "The key can be used now.",
+    "recipe": {
+      "git": "Git",
+      "docker": "Docker",
+      "kubernetes": "Kubernetes",
+      "api": "API",
+      "helm": "Helm",
+      "assistant": "Assistant"
+    },
+    "ways": {
+      "name": "Connects with",
+      "about": "an SSH key opens the repository only",
+      "token": {
+        "name": "Token",
+        "for": "Over HTTPS"
+      },
+      "new_key": {
+        "name": "New SSH key",
+        "for": "Made by Forgust"
+      },
+      "own_key": {
+        "name": "Existing SSH key",
+        "for": "Paste its public key"
+      }
+    },
+    "recipe_note": {
+      "git": "Git keeps this address in the clone: later pulls need nothing more.",
+      "docker": "Docker Compose uses the same sign-in.",
+      "kubernetes": "Then name <code>{{secret}}</code> under <code>imagePullSecrets</code> in the pod.",
+      "api": "The same header works on every address of the API.",
+      "new_key": "The key is saved in <code>{{file}}</code> and the clone keeps using it: later pulls need nothing more.",
+      "helm_push": "<code>helm package .</code> makes the file to push.",
+      "helm_pull": "Replace <code>CHART</code> with the chart's name.",
+      "assistant": "Other assistants take the same address and the same header."
+    },
+    "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
+    "not_ssh": "not with an SSH key",
+    "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",
+    "by_rule": "Depends on their rule",
+    "rotate": "Rotate",
+    "rotate_name": "Rotate {{name}}",
+    "with": "With {{name}}",
+    "rotate_title": "Rotate “{{name}}”",
+    "settings_too": "Settings included",
+    "rotate_it": "Create the new secret",
+    "rotate_about": "It keeps its name and its rights, and gets a new secret to put on the machine.",
+    "public_key": "The line in its <code>.pub</code> file.",
+    "rotate_again": "A machine may still use the secret before this one, due to stop {{when}}. Rotating again stops that one now.",
+    "old_secret": "The old secret",
+    "old_secret_hint": "If it may have leaked, stop it now.",
+    "term": {
+      "days_one": "In {{count}} day",
+      "days_many": "In {{count}} days",
+      "days_other": "In {{count}} days",
+      "date": "On a date",
+      "never": "Never"
+    },
+    "overlaps": {
+      "24": "Works for 24 more hours",
+      "168": "Works for 7 more days",
+      "0": "Stops now"
+    },
+    "rotated": {
+      "24": "The old secret works for 24 more hours, or less if it was due to expire sooner.",
+      "168": "The old secret works for 7 more days, or less if it was due to expire sooner.",
+      "0": "The old secret no longer works."
+    },
+    "revoke_name": "Revoke {{name}}",
+    "copy_key": "Copy this private key now. It will not be shown again.",
+    "revoke_title": "Revoke the access “{{name}}”?",
+    "revoke_body": "Whatever uses it loses access at once.",
+    "not_served": {
+      "given": "Not used yet",
+      "rotated": "New secret not used yet",
+      "key": "Key not used yet"
+    },
+    "revoke_access": "Revoke access",
+    "served": {
+      "given": "Used {{when}}",
+      "rotated": "New secret used {{when}}",
+      "key": "Key used {{when}}"
+    }
+  },
+  "tokens": {
+    "revoked": "Revocado",
+    "revoke": "Revocar"
+  },
+  "registries": {
+    "title": "Registros privados",
+    "any_type": "cualquier tipo",
+    "delete_name": "Eliminar {{name}}",
+    "delete_title": "¿Eliminar el registro {{name}}?",
+    "delete_body": "Las actualizaciones de dependencias dejan de iniciar sesión en él: lo que contiene de forma privada ya no se actualiza.",
+    "delete": "Eliminar registro",
+    "host": "Host",
+    "type": "Tipo",
+    "type_hint": "docker, npm, maven, pypi… (vacío: cualquiera)",
+    "password": "Contraseña o token",
+    "password_hint": "Se guarda cifrado y no se vuelve a mostrar.",
+    "add_registry": "Añadir registro",
+    "add": "Añadir un registro"
+  },
+  "approvals": {
+    "title": "Aprobaciones de merge requests",
+    "description": "Cuántas aprobaciones necesita una merge request, y de quién, para poder fusionarse.",
+    "add": "Añadir una regla",
+    "new": "Nueva regla de aprobación",
+    "name": "Nombre de la regla",
+    "required": "Aprobaciones necesarias",
+    "from": "aprobaciones de",
+    "role": "Rol mínimo",
+    "and_above": "{{role}} o superior",
+    "add_rule": "Añadir regla",
+    "empty": "No hay reglas de aprobación: las merge requests se pueden fusionar sin aprobaciones.",
+    "needs_one": "{{count}} aprobación de {{role}} o superior",
+    "needs_many": "{{count}} de aprobaciones de {{role}} o superior",
+    "needs_other": "{{count}} aprobaciones de {{role}} o superior",
+    "delete_name": "Eliminar la regla de aprobación {{name}}",
+    "delete_title": "¿Eliminar la regla de aprobación «{{name}}»?",
+    "delete_body_one": "Las merge requests dejan de esperar su {{count}} aprobación.",
+    "delete_body_many": "Las merge requests dejan de esperar sus {{count}} de aprobaciones.",
+    "delete_body_other": "Las merge requests dejan de esperar sus {{count}} aprobaciones.",
+    "delete": "Eliminar regla"
+  }
+}

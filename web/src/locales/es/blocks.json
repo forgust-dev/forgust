@@ -1,0 +1,90 @@
+{
+  "kind": {
+    "rust": "Crate de Rust",
+    "node": "Paquete npm",
+    "python": "Proyecto de Python",
+    "go": "Módulo de Go",
+    "code": "Código",
+    "migrations": "Esquema",
+    "docker": "Imagen",
+    "service": "Servicio",
+    "helm": "Chart de Helm",
+    "kubernetes": "Kubernetes",
+    "ansible": "Ansible",
+    "ansible_collection": "Colección de Ansible",
+    "ansible_role": "Rol de Ansible",
+    "terraform": "Módulo de Terraform",
+    "pulumi": "Proyecto de Pulumi",
+    "ci": "CI",
+    "docs": "Documentación",
+    "other": "Bloque"
+  },
+  "role": {
+    "web": "web",
+    "api": "API",
+    "cli": "CLI",
+    "library": "biblioteca",
+    "database": "base de datos",
+    "cache": "caché",
+    "queue": "cola",
+    "search": "búsqueda",
+    "storage": "almacenamiento",
+    "mail": "correo"
+  },
+  "for": {
+    "database": "Base de datos",
+    "cache": "Caché",
+    "queue": "Cola",
+    "search": "Búsqueda",
+    "storage": "Almacenamiento",
+    "mail": "Correo"
+  },
+  "verb": {
+    "uses": "usa",
+    "builds": "construye",
+    "runs": "ejecuta",
+    "depends_on": "depende de",
+    "connects": "se conecta a",
+    "calls": "llama a"
+  },
+  "verb_now": {
+    "uses": "ahora usa",
+    "builds": "ahora construye",
+    "runs": "ahora ejecuta",
+    "depends_on": "ahora depende de",
+    "connects": "ahora se conecta a",
+    "calls": "ahora llama a"
+  },
+  "verb_gone": {
+    "uses": "ya no usa",
+    "builds": "ya no construye",
+    "runs": "ya no ejecuta",
+    "depends_on": "ya no depende de",
+    "connects": "ya no se conecta a",
+    "calls": "ya no llama a"
+  },
+  "known_by": "Quién lo conoce: {{people}}",
+  "see": "Ver en la Smart View",
+  "broken": {
+    "title": "Qué no funciona",
+    "is_broken": "<a>{{name}}</a> <bad>no funciona</bad>",
+    "tests_one": "{{count, number}} prueba falla",
+    "tests_many": "{{count, number}} de pruebas fallan",
+    "tests_other": "{{count, number}} pruebas fallan",
+    "job": "{{job}} falló",
+    "its_job": "Su job <a>{{job}}</a> falló",
+    "tests_in_one": "{{count, number}} prueba falló en el pipeline #{{pipeline}}, su última ejecución",
+    "tests_in_many": "{{count, number}} de pruebas fallaron en el pipeline #{{pipeline}}, su última ejecución",
+    "tests_in_other": "{{count, number}} pruebas fallaron en el pipeline #{{pipeline}}, su última ejecución",
+    "job_in": "{{job}} falló en el pipeline #{{pipeline}}, su última ejecución",
+    "more_tests_one": "y {{count, number}} más",
+    "more_tests_many": "y {{count, number}} más",
+    "more_tests_other": "y {{count, number}} más",
+    "ask": "Preguntar a {{name}}",
+    "ask_title": "Abrir una incidencia para {{name}} (@{{username}})",
+    "more_one": "Y {{count, number}} parte más.",
+    "more_many": "Y {{count, number}} de partes más.",
+    "more_other": "Y {{count, number}} partes más.",
+    "see_job": "Ver el job"
+  }
+}

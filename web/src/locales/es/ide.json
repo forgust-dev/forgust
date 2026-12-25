@@ -1,0 +1,131 @@
+{
+  "title": "Web IDE",
+  "intro": "Elige un archivo de la lista o crea uno. Tus cambios se quedan en este navegador hasta que hagas commit.",
+  "status": {
+    "added": "nuevo",
+    "modified": "modificado",
+    "deleted": "eliminado",
+    "renamed": "renombrado"
+  },
+  "side": {
+    "label": "Archivos y cambios",
+    "panel": "Panel lateral",
+    "files": "Archivos",
+    "changes": "Cambios",
+    "go_to": "Ir a un archivo",
+    "go_to_keys": "Ir a un archivo ({{keys}}+P)"
+  },
+  "tabs": {
+    "label": "Archivos abiertos",
+    "close": "Cerrar",
+    "close_named": "Cerrar {{path}}",
+    "preview": "Vista previa",
+    "preview_hint": "Mostrar los archivos Markdown como se leerán",
+    "diff": "Mostrar cambios",
+    "diff_hint": "Mostrar qué ha cambiado en los archivos"
+  },
+  "path": {
+    "label": "Ruta del archivo",
+    "missing": "Indica una ruta para el archivo",
+    "no_name": "Indica un nombre para el archivo después de la carpeta",
+    "slashes": "Una ruta se compone de nombres separados por una sola barra",
+    "git": "Nada puede llamarse .git",
+    "control": "Una ruta no puede contener caracteres de control",
+    "exists": "{{path}} ya existe",
+    "same_name": "Un archivo y una carpeta no pueden tener el mismo nombre",
+    "under_file": "{{path}} es un archivo: no puede contener nada",
+    "renamed_here": "{{path}} se ha renombrado aquí y sigue en el commit: haz primero commit del cambio de nombre",
+    "in_commit": "{{path}} está en el commit: ningún archivo puede tomar ese nombre"
+  },
+  "new": {
+    "title": "Nuevo archivo",
+    "action": "Crear",
+    "here": "Nuevo archivo aquí",
+    "in": "Nuevo archivo en {{path}}"
+  },
+  "rename": {
+    "named": "Renombrar {{name}}",
+    "action": "Renombrar",
+    "hint": "Renombrar o mover (F2)",
+    "body": "Una carpeta nueva en la ruta mueve el archivo a ella."
+  },
+  "delete": {
+    "title": "¿Eliminar {{name}}?",
+    "named": "Eliminar {{path}}",
+    "hint": "Eliminar (Supr)"
+  },
+  "discard": {
+    "title": "¿Descartar los cambios de {{name}}?",
+    "action": "Descartar",
+    "one": "Descartar los cambios",
+    "named": "Descartar los cambios de {{path}}",
+    "lost_new": "Nunca se hizo commit del archivo: se perderá definitivamente.",
+    "lost_text": "Lo que escribiste se perderá definitivamente.",
+    "all": "Descartar todo",
+    "all_title": "¿Descartar todos los cambios?",
+    "all_body_one": "{{count, number}} archivo vuelve a lo que tiene el commit. Lo que escribiste se perderá definitivamente.",
+    "all_body_many": "{{count, number}} de archivos vuelven a lo que tiene el commit. Lo que escribiste se perderá definitivamente.",
+    "all_body_other": "{{count, number}} archivos vuelven a lo que tiene el commit. Lo que escribiste se perderá definitivamente."
+  },
+  "restore": {
+    "action": "Restaurar",
+    "named": "Restaurar {{path}}",
+    "it": "Restaurarlo"
+  },
+  "tree": {
+    "failed": "No se pudo listar esta carpeta",
+    "empty": "Aún no hay archivos",
+    "has_changes": "Tiene cambios"
+  },
+  "changes": {
+    "empty": "Aún no hay cambios. Edita, añade, renombra o elimina archivos: se reúnen aquí para hacer un solo commit.",
+    "label": "Archivos cambiados",
+    "too_many": "Un commit admite {{max}} archivos como máximo: aquí hay {{n}}. Haz commit por partes desde un clon.",
+    "blocked": "tiene commits nuevos",
+    "moved": "<code>{{ref}}</code> tiene commits nuevos desde que empezaste. Lleva tus cambios sobre ellos, o haz commit en una rama nueva.",
+    "moved_empty": "<code>{{ref}}</code> tiene commits nuevos desde que empezaste. Actualiza para leer sus archivos como están ahora.",
+    "updating": "Actualizando…",
+    "update": "Actualizar a {{sha}}",
+    "message": "Mensaje del commit",
+    "committing": "Haciendo commit…",
+    "commit_one": "Hacer commit de {{count, number}} archivo",
+    "commit_many": "Hacer commit de {{count, number}} de archivos",
+    "commit_other": "Hacer commit de {{count, number}} archivos",
+    "committed": "Commit hecho en {{branch}}"
+  },
+  "update": {
+    "title_one": "{{count, number}} archivo también ha cambiado en {{ref}}",
+    "title_many": "{{count, number}} de archivos también han cambiado en {{ref}}",
+    "title_other": "{{count, number}} archivos también han cambiado en {{ref}}",
+    "drops_one": "Al actualizar se descartan los cambios que le hiciste: <code>{{files}}</code>.",
+    "drops_many": "Al actualizar se descartan los cambios que les hiciste: <code>{{files}}</code>.",
+    "drops_other": "Al actualizar se descartan los cambios que les hiciste: <code>{{files}}</code>.",
+    "keep": "Para conservarlo todo, cancela y haz commit en una rama nueva: la merge request muestra el conflicto.",
+    "action_one": "Descartarlos y actualizar",
+    "action_many": "Descartarlos y actualizar",
+    "action_other": "Descartarlos y actualizar",
+    "done": "Actualizado a {{sha}}"
+  },
+  "bar": {
+    "commit": "El commit del que se leen estos archivos",
+    "now_at": "{{ref}} está ahora en {{sha}}",
+    "moved": "{{ref}} ha avanzado desde que se empezaron estos cambios",
+    "vim": "Los modos y las teclas de Vim en el editor",
+    "none": "Sin cambios",
+    "kept": "Se guardan en este navegador hasta que hagas commit",
+    "changed_one": "{{count, number}} archivo cambiado",
+    "changed_many": "{{count, number}} de archivos cambiados",
+    "changed_other": "{{count, number}} archivos cambiados"
+  },
+  "pane": {
+    "content": "Contenido de {{path}}",
+    "deleted": "Tus cambios eliminan <code>{{path}}</code>.",
+    "renamed": "Tus cambios renombran <code>{{path}}</code>.",
+    "open": "Abrir {{path}}",
+    "absent": "No hay ningún <code>{{path}}</code> en este commit.",
+    "binary": "Este archivo no es de texto: no se puede editar aquí.",
+    "lfs": "Este archivo está guardado en Git LFS: no se puede editar aquí.",
+    "large": "Este archivo es demasiado grande para editarlo aquí ({{size}}).",
+    "view": "Verlo en el repositorio"
+  }
+}

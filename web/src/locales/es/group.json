@@ -1,0 +1,98 @@
+{
+  "head": {
+    "organization": "Organización",
+    "members_sub": "Quién puede acceder a {{group}} y a sus proyectos, y qué puede hacer."
+  },
+  "about": {
+    "label": "Acerca de {{group}}",
+    "title": "Acerca de",
+    "members_one": "{{count, number}} miembro",
+    "members_many": "{{count, number}} de miembros",
+    "members_other": "{{count, number}} miembros",
+    "projects_one": "{{count, number}} proyecto",
+    "projects_many": "{{count, number}} de proyectos",
+    "projects_other": "{{count, number}} proyectos",
+    "subgroups_one": "{{count, number}} subgrupo",
+    "subgroups_many": "{{count, number}} de subgrupos",
+    "subgroups_other": "{{count, number}} subgrupos",
+    "created": "Creado {{when}}",
+    "all_members_one": "Todos los miembros ({{count}})",
+    "all_members_many": "Todos los miembros ({{count}})",
+    "all_members_other": "Todos los miembros ({{count}})"
+  },
+  "list": {
+    "filter": "Filtrar subgrupos y proyectos",
+    "no_match": "Nada coincide con «{{term}}».",
+    "empty_group": "Este grupo está vacío.",
+    "empty_namespace": "Este espacio de nombres está vacío."
+  },
+  "ci_cd": {
+    "sub": "Runners y variables de este grupo, para sus proyectos y subgrupos.",
+    "runners_note": "Runners compartidos por todos los proyectos de este grupo y de sus subgrupos."
+  },
+  "automation": {
+    "sub": "Actualizaciones de dependencias y análisis de seguridad para los proyectos del grupo.",
+    "updates_description": "Activa Renovate para los proyectos del grupo: todos los que nunca eligieron y todos los nuevos. Cada proyecto puede desactivarlo.",
+    "updates_switch": "Actualizaciones de dependencias para los proyectos del grupo",
+    "scanning_description": "Activa los analizadores integrados para los proyectos del grupo: todos los que nunca eligieron y todos los nuevos. Cada proyecto puede desactivarlos.",
+    "scanning_switch": "Análisis de seguridad para los proyectos del grupo",
+    "turned_on_one": "On for new projects; turned on for {{count}} project.",
+    "updates_off": "Los proyectos nuevos ya no reciben actualizaciones de dependencias.",
+    "turned_on_many": "On for new projects; turned on for {{count}} projects.",
+    "turned_on_other": "On for new projects; turned on for {{count}} projects.",
+    "scanning_off": "Los proyectos nuevos ya no tienen análisis de seguridad.",
+    "updates_unavailable": "Esta instancia no ofrece actualizaciones de dependencias."
+  },
+  "integrations": {
+    "about": "Webhooks for other services, across the group's projects.",
+    "webhooks": "Llama a una URL cuando ocurre algo en cualquier proyecto del grupo."
+  },
+  "general": {
+    "sub": "Nombre, imagen y ubicación del grupo {{group}}.",
+    "picture": "La imagen del grupo en las listas y en su página.",
+    "picture_where": "en las listas y en la página del grupo",
+    "title": "General",
+    "description": "Nombre, descripción y quién puede ver el grupo.",
+    "name": "Nombre",
+    "visibility_hint": "No puede ser más amplia que la del grupo superior ni más restringida que la de su contenido."
+  },
+  "place": {
+    "description": "Dónde está el grupo: su dirección y el grupo que lo contiene.",
+    "path": "Ruta",
+    "path_hint": "Las direcciones antiguas y los remotos de los clones siguen funcionando: llevan aquí.",
+    "change": "Cambiar ruta",
+    "changed": "Ruta cambiada. Las URL antiguas siguen redirigiendo.",
+    "move_to": "Mover a otro grupo",
+    "move_hint": "Si se deja vacío, el grupo pasa a ser una organización de nivel superior.",
+    "move": "Mover",
+    "make_organization": "Convertirlo en organización",
+    "moved": "Grupo movido."
+  },
+  "danger": {
+    "description": "Lo que afecta a todo el grupo a la vez.",
+    "title": "Eliminar este grupo",
+    "text": "Solo se puede eliminar un grupo vacío: primero mueve o elimina sus proyectos y subgrupos.",
+    "delete": "Eliminar grupo",
+    "ask": "¿Eliminar {{group}}?",
+    "ask_body": "Solo se puede eliminar un grupo vacío: primero mueve o elimina sus proyectos y subgrupos. Esta acción no se puede deshacer.",
+    "confirm": "Escribe {{group}} para confirmar",
+    "deleted": "Eliminado."
+  },
+  "policy": {
+    "sub": "La política de todos los subgrupos y proyectos de la organización, y el almacenamiento que comparten.",
+    "description": "Reglas para todos los subgrupos y proyectos de la organización.",
+    "max_visibility": "Visibilidad máxima",
+    "max_visibility_hint": "Se aplica a todos los subgrupos y proyectos de la organización.",
+    "no_limit": "Sin límite",
+    "two_factor": "Exigir la autenticación en dos pasos a todos los miembros",
+    "create_projects": "Quién puede crear proyectos",
+    "create_subgroups": "Quién puede crear subgrupos",
+    "save": "Guardar política"
+  },
+  "storage": {
+    "description": "Lo que guardan los proyectos de la organización (repositorios, LFS, artefactos y registros de CI, imágenes, archivos subidos), frente a su cuota de almacenamiento.",
+    "quota": "Cuota de {{group}}, compartida por todos sus proyectos",
+    "full": "Cuando se llena, se rechazan los nuevos pushes, commits, fusiones, archivos LFS, artefactos de CI, imágenes y archivos subidos en todos los proyectos de {{group}}. Los administradores fijan las cuotas.",
+    "no_quota": "{{group}} guarda <strong>{{size}}</strong>. Sin cuota de almacenamiento."
+  }
+}
