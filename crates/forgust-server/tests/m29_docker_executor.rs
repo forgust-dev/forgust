@@ -1086,7 +1086,7 @@ async fn start_runner(
     }
     let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
     // over the server's own TLS when the test asks for it
-    let url = if srv.state.cfg.server.runner_tls_url.is_empty() { srv.base.clone() } else { srv.state.cfg.runner_tls_url() };
+    let (url, _) = srv.state.cfg.runner_url();
     let cfg_path = dir.join("config.toml");
     let mut cfg = forgust_runner::register::register(&cfg_path, &url, token, None).await.unwrap();
     // more for the marketplace's many jobs

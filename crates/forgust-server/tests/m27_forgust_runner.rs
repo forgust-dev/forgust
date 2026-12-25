@@ -1390,7 +1390,12 @@ async fn actions_are_pinned_to_a_commit_and_served(pool: sqlx::PgPool) {
     assert_eq!(env("GITHUB_JOB"), Some(("greet".into(), false)));
     assert_eq!(env("GITHUB_SERVER_URL"), Some((srv.base.clone(), false)));
     // both of GitHub's APIs are this server, which says it has neither: never github.com
-    for (var, path) in [("GITHUB_API_URL", "/repos/alice/app/issues"), ("GITHUB_GRAPHQL_URL", ""), ("GITHUB_SERVER_URL", "/api/v3/user")] {
+    for (var, path) in [
+        ("GITHUB_API_URL", "/repos/alice/app/issues"),
+        ("GITHUB_GRAPHQL_URL", ""),
+        ("GITHUB_SERVER_URL", "/api/v3/user"),
+        ("GITHUB_SERVER_URL", "/api/graphql"),
+    ] {
         let api = env(var).unwrap().0;
         assert!(api.starts_with(&srv.base), "{var}: {api}");
         let answer = reqwest::Client::new().post(format!("{api}{path}")).json(&json!({})).send().await.unwrap();
@@ -1852,6 +1857,12 @@ async fn a_runner_knows_the_tls_listener_by_its_token(pool: sqlx::PgPool) {
     let r = http.get(format!("{url}/v2/")).send().await.unwrap();
     let asked = r.headers()["www-authenticate"].to_str().unwrap();
     assert!(asked.starts_with(&format!("Bearer realm=\"{url}/jwt/auth\"")), "{asked}");
+    // so is a repository's clone URL, which an action's git sends its token to
+    owner.ok_post("/api/v1/projects", json!({ "name": "open", "visibility": "public" })).await;
+    let r = http.get(format!("{url}/api/v1/repos/alice/open")).send().await.unwrap();
+    let repo: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(repo["clone_url"], format!("{url}/alice/open.git"), "{repo}");
+    assert_eq!(repo["html_url"], "http://forge.invalid:8080/alice/open");
 }
 
 /// Connections that say nothing hold up nobody, on the port http and TLS share.

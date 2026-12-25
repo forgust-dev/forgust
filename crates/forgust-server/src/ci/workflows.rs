@@ -1084,7 +1084,6 @@ impl GitHubVars<'_> {
         let (p, pl) = (self.project, self.pipeline);
         let git_ref = if pl.tag { GitRef::Tag(pl.git_ref.clone()) } else { GitRef::Branch(pl.git_ref.clone()) };
         let server = state.cfg.server.external_url.trim_end_matches('/');
-        let owner = p.full_path.rsplit_once('/').map_or("", |(o, _)| o);
         let actor = self.user.map(|u| u.username.as_str()).unwrap_or_default();
         let github = forgust_workflows::GitHub {
             event_name: event_name(&pl.source, pl.tag).unwrap_or_default(),
@@ -1099,13 +1098,7 @@ impl GitHubVars<'_> {
         let mut ev = serde_json::json!({
             "ref": git_ref.full(),
             "after": pl.sha,
-            "repository": {
-                "full_name": p.full_path,
-                "name": p.full_path.rsplit('/').next().unwrap_or(&p.full_path),
-                "owner": { "login": owner },
-                "html_url": format!("{server}/{}", p.full_path),
-                "default_branch": p.default_branch.clone().unwrap_or_default(),
-            },
+            "repository": crate::github_api::repository_json(&state.cfg, p),
             "sender": { "login": actor },
         });
         if !pl.before_sha.is_empty() && pl.before_sha.bytes().any(|b| b != b'0') {

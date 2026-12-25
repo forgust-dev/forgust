@@ -132,6 +132,11 @@ async fn a_job_reads_its_repository_as_github_describes_it(pool: sqlx::PgPool) {
     assert_eq!(ask(&format!("{path}/issues"), token.clone()).await.0, 501);
     let r = http.patch(format!("{}/api/{path}", f.srv.base)).send().await.unwrap();
     assert_eq!(r.status(), 501);
+    // GitHub's clients say what they are; anyone else's mistake is a 404
+    for (accept, status) in [("application/vnd.github.v3+json", 501), ("*/*", 404)] {
+        let r = http.get(format!("{}/api/v1/search/issues?q=x", f.srv.base)).header("accept", accept).send().await.unwrap();
+        assert_eq!(r.status(), status, "{accept}");
+    }
     job.complete(&f.srv, &[], Outcome::Success).await;
 }
 
