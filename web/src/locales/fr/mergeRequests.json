@@ -144,7 +144,6 @@
   },
   "ready": {
     "title": "État avant la fusion",
-    "pipeline": "Pipeline {{status}}",
     "pipeline_n": "Pipeline #{{iid}} {{status}}",
     "workflows_one": "{{count}} workflow : {{status}}",
     "workflows_many": "{{count}} de workflows : {{status}}",

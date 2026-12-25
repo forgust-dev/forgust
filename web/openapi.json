@@ -24011,7 +24011,8 @@
             "required": [
               "columns",
               "jobs",
-              "can_run"
+              "can_run",
+              "could_not_follow"
             ],
             "properties": {
               "can_run": {
@@ -24024,6 +24025,10 @@
                   "format": "int32"
                 },
                 "description": "The graph's columns in order: the `depth`s its jobs have."
+              },
+              "could_not_follow": {
+                "type": "boolean",
+                "description": "Its jobs passed, but the workflows that follow it could not be started: Retry starts them."
               },
               "counts_from": {
                 "type": [
@@ -24070,7 +24075,7 @@
               "upstream": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/PipelineRef",
+                    "$ref": "#/components/schemas/WorkflowPipeline",
                     "description": "The pipeline whose end started it (`on: workflow`)."
                   },
                   {
@@ -24081,27 +24086,6 @@
             }
           }
         ]
-      },
-      "PipelineRef": {
-        "type": "object",
-        "description": "A pipeline as another one names it.",
-        "required": [
-          "iid",
-          "workflow",
-          "status"
-        ],
-        "properties": {
-          "iid": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "status": {
-            "type": "string"
-          },
-          "workflow": {
-            "type": "string"
-          }
-        }
       },
       "PipelineSummary": {
         "allOf": [
@@ -30188,7 +30172,7 @@
       },
       "WorkflowPipeline": {
         "type": "object",
-        "description": "The newest pipeline of a workflow for a commit.",
+        "description": "A workflow's pipeline: its newest for a commit, or the one another followed.",
         "required": [
           "iid",
           "workflow",

@@ -130,6 +130,7 @@
     "retry_both": "Retry failed and canceled jobs",
     "retry_failed": "Retry failed jobs",
     "retry_canceled": "Retry canceled jobs",
+    "retry_followers": "Start the next workflows",
     "source_by": "{{source}} by {{name}}",
     "mr": "Merge request !{{iid}}",
     "mr_label": "Merge request !{{iid}}: {{title}}",

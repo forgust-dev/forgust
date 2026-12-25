@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.project_id, c.target_branch FROM merge_train_cars c\n           JOIN ci_pipelines p ON p.merge_request_id = c.merge_request_id AND p.sha = c.train_sha\n          WHERE p.id = $1 AND p.source IN ('merge_request_event', 'workflow') AND c.pipeline_id IS NOT NULL",
+  "query": "SELECT c.project_id, c.target_branch FROM merge_train_cars c\n           JOIN ci_pipelines p ON p.merge_request_id = c.merge_request_id AND p.sha = c.train_sha\n          WHERE p.id = $1 AND NOT is_system_source(p.source) AND c.pipeline_id IS NOT NULL",
   "describe": {
     "columns": [
       {
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "5f5d513d58f54eea7547bb9be7e981d6716eb05da89cfbe571159236b406786b"
+  "hash": "375befd7be8479724bd313eecd17ecfc54577d697a2d813fb884be743c645a42"
 }

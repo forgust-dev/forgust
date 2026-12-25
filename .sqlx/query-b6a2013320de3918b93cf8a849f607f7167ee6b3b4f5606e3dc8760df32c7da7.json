@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipelines SET follow_ups_failed = true, yaml_errors = $2, follow_ups_due = greatest(follow_ups_due - 1, 0) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b6a2013320de3918b93cf8a849f607f7167ee6b3b4f5606e3dc8760df32c7da7"
+}

@@ -410,7 +410,7 @@ pub async fn instance_queue_times(e: impl PgExecutor<'_>, since: DateTime<Utc>) 
 pub async fn latest_default_pipeline(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<i64>> {
     sqlx::query_scalar!(
         r#"SELECT p.iid FROM ci_pipelines p JOIN projects pr ON pr.id = p.project_id
-            WHERE p.project_id = $1 AND p.status = 'success'
+            WHERE p.project_id = $1 AND p.status = 'success' AND starts_commit(p.source)
               AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, 'default')
             ORDER BY p.id DESC LIMIT 1"#,
         project_id

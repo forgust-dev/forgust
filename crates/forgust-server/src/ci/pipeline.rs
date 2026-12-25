@@ -179,7 +179,7 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
     }
     // Forgust's own pipelines are workflows it writes
     let workflow_files = match &t.config {
-        Some(c) => vec![crate::ci::workflows::File { path: t.source.to_owned(), source: Ok(c.clone()) }],
+        Some(c) => vec![crate::ci::workflows::File { path: t.source.to_owned(), source: Ok(c.clone()), lost: false }],
         None => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
     };
     // a schedule's own that is gone fails, it is not left out (`workflows::create`)
@@ -886,7 +886,8 @@ pub async fn finish_job(state: &AppState, id: i64, status: &str, reason: Option<
     Ok(status.to_string())
 }
 
-/// Run a pipeline's failed and canceled jobs again: how many.
+/// Run a pipeline's failed and canceled jobs again, or else start the workflows that follow it
+/// and could not be: how many (1 for those).
 pub async fn retry_failed(state: &AppState, pipeline_id: i64, user_id: Option<i64>) -> anyhow::Result<usize> {
     let mut retried = 0;
     let mut result = Ok(());
@@ -904,6 +905,8 @@ pub async fn retry_failed(state: &AppState, pipeline_id: i64, user_id: Option<i6
     // those made run, even when one could not be
     if retried > 0 {
         run_again(state, pipeline_id, Turn::Wait).await?;
+    } else if result.is_ok() && crate::ci::workflows::follow_up_again(state, pipeline_id).await? {
+        retried = 1;
     }
     result.map(|()| retried)
 }

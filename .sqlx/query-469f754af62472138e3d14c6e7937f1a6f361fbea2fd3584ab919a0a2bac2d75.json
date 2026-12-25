@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id, c.project_id, c.target_branch, c.merge_request_id, m.iid, m.title, c.user_id, c.base_sha, c.head_sha,\n                  c.train_sha, c.pipeline_id, c.squash, c.rebase, c.remove_source_branch, c.created_at, c.updated_at,\n                  ARRAY(SELECT DISTINCT ON (coalesce(q.workflow_file, ''))\n                               merge_status_of(q.status, q.follow_ups_due)\n                          FROM ci_pipelines q\n                         WHERE c.pipeline_id IS NOT NULL AND q.merge_request_id = c.merge_request_id AND q.sha = c.train_sha\n                           AND q.source IN ('merge_request_event', 'workflow')\n                         ORDER BY coalesce(q.workflow_file, ''), q.id DESC) AS \"pipeline_statuses!\"\n             FROM merge_train_cars c JOIN merge_requests m ON m.id = c.merge_request_id\n            WHERE c.merge_request_id = $1",
+  "query": "SELECT c.id, c.project_id, c.target_branch, c.merge_request_id, m.iid, m.title, c.user_id, c.base_sha, c.head_sha,\n                  c.train_sha, c.pipeline_id, c.squash, c.rebase, c.remove_source_branch, c.created_at, c.updated_at,\n                  ARRAY(SELECT DISTINCT ON (coalesce(q.workflow_file, ''))\n                               merge_status_of(q.status, q.follow_ups_due)\n                          FROM ci_pipelines q\n                         WHERE c.pipeline_id IS NOT NULL AND q.merge_request_id = c.merge_request_id AND q.sha = c.train_sha\n                           AND NOT is_system_source(q.source)\n                         ORDER BY coalesce(q.workflow_file, ''), q.id DESC) AS \"pipeline_statuses!\"\n             FROM merge_train_cars c JOIN merge_requests m ON m.id = c.merge_request_id\n            WHERE c.project_id = $1 AND ($2::text IS NULL OR c.target_branch = $2) ORDER BY c.target_branch, c.id",
   "describe": {
     "columns": [
       {
@@ -188,7 +188,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
@@ -211,5 +212,5 @@
       null
     ]
   },
-  "hash": "1adb225b3a786ceb9f682a0bb0b4b92aa275a528641dae4b5b3e4d812eb6fd07"
+  "hash": "469f754af62472138e3d14c6e7937f1a6f361fbea2fd3584ab919a0a2bac2d75"
 }

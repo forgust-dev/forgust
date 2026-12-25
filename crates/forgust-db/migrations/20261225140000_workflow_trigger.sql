@@ -10,11 +10,16 @@ ALTER TABLE ci_pipelines ADD CONSTRAINT ci_pipelines_source_check
 -- `failure`, `cancelled`): a workflow starts once for each.
 ALTER TABLE ci_pipelines ADD COLUMN upstream_pipeline_id bigint REFERENCES ci_pipelines (id) ON DELETE SET NULL;
 ALTER TABLE ci_pipelines ADD COLUMN upstream_conclusion text;
+-- The first of the pipelines that started one another up to this one; null for
+-- one that nothing started. Kept when that one is deleted: it is an order.
+ALTER TABLE ci_pipelines ADD COLUMN first_pipeline_id bigint;
 -- Whether a workflow of its commit starts when this one ends.
 ALTER TABLE ci_pipelines ADD COLUMN followed boolean NOT NULL DEFAULT false;
 -- How many of its ends still have to start those workflows: until then, a
 -- merge request it passed for isn't ready to merge.
 ALTER TABLE ci_pipelines ADD COLUMN follow_ups_due integer NOT NULL DEFAULT 0;
+-- Whether it passed, and failed as they could not be started (`yaml_errors` says so).
+ALTER TABLE ci_pipelines ADD COLUMN follow_ups_failed boolean NOT NULL DEFAULT false;
 -- Whether it tests a merge train's commit (one from before: false, nothing
 -- follows it).
 ALTER TABLE ci_pipelines ADD COLUMN merge_train boolean NOT NULL DEFAULT false;
@@ -27,6 +32,11 @@ ALTER TABLE ci_pipelines ADD COLUMN merge_train boolean NOT NULL DEFAULT false;
 -- newer commit's, and whose success would hide the failure that started it.
 CREATE FUNCTION starts_commit(source text) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ SELECT NOT is_system_source(source) AND source <> 'workflow' $$;
+
+-- Where a pipeline stands among its ref's, by commit: one that follows an older
+-- commit's slow pipeline has a newer id than a newer commit's, not a newer place.
+CREATE FUNCTION commit_order(id bigint, first_pipeline_id bigint) RETURNS bigint
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ SELECT coalesce(first_pipeline_id, id) $$;
 
 -- Whether a pipeline is its branch's or tag's own, not a merge request's (a
 -- deleted one's keep their source, not its id).

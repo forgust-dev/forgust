@@ -26,6 +26,7 @@ test("the workflows of a branch are checked, and a change as it is typed", async
     await expect(result.getByText("Valid", { exact: true })).toBeVisible();
     await expect(result.getByText("no workflow is named `Tests` here")).toBeVisible();
 
+    await page.clock.install();
     await page.goto(`${P}/-/pipelines/lint?ref=${branch}&file=.forgust/workflows/lint-ci.yml`);
     await expect(result.getByText("Valid", { exact: true })).toBeVisible();
     const text = page.getByRole("textbox", { name: "The workflow's text" });
@@ -36,6 +37,18 @@ test("the workflows of a branch are checked, and a change as it is typed", async
     // the place leads there
     await result.getByRole("button", { name: "6:5" }).click();
     await expect(page.locator(".cm-activeLine")).toContainText("stepz");
+    // someone pushes meanwhile, and the page asks again (the network is back): what is typed stays
+    await call("post", `/projects/${project.id}/repository/commits`, {
+      branch,
+      commit_message: "Something else [skip ci]",
+      actions: [{ action: "create", file_path: "lint-other.txt", content: "x" }],
+    });
+    const again = page.waitForResponse((r) => r.url().endsWith("/workflow_lint") && !r.request().postDataJSON().content);
+    await page.clock.fastForward(31_000); // an answer is asked for again after 30 s
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+    await again;
+    await expect(text).toContainText("stepz");
     await expect(page.getByText(`$schema=${new URL(page.url()).origin}/-/schemas/workflow.json`)).toBeVisible();
   } finally {
     await call("delete", `/projects/${project.id}/repository/branches/${encodeURIComponent(branch)}`);
