@@ -739,6 +739,52 @@ runs:
     assert!(!ran.log.contains("Input `elsewhere`"), "{}", ran.log);
 }
 
+/// `github-script` refuses an empty token: it gets one that opens nothing,
+/// from the workflow and inside another action, never the job's.
+#[test]
+fn github_script_runs_without_the_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = r#"
+inputs:
+  github-token: { default: "${{ github.token }}" }
+runs:
+  using: composite
+  steps: [{ shell: sh, run: 'echo "$GITHUB_ACTION got=${{ inputs.github-token }} length=${#INPUT_WHO}"', env: { INPUT_WHO: "${{ inputs.github-token }}" } }]
+"#;
+    let outer = tar(&[(
+        "action.yml",
+        "runs:\n  using: composite\n  steps:\n    - { id: nested, uses: actions/github-script@v9 }\n    - { id: passed, uses: actions/github-script@v9, with: { github-token: \"${{ github.token }}\" } }\n",
+        false,
+    )]);
+    let script = tar(&[("action.yml", script, false)]);
+    // a commit each: the files of one are unpacked once
+    let at = |reference: &str, c: &str| ActionSource::Git { reference: reference.into(), sha: c.repeat(40), path: None };
+    let mut setup = Setup::new(vec![
+        action("alone", at("actions/github-script@v9", "a"), &[]),
+        action("outer", at("acme/outer@v1", "b"), &[]),
+        action("given", at("actions/github-script@v9", "a"), &[("github-token", "${{ github.token }}")]),
+        action("another", at("acme/script@v1", "c"), &[]),
+    ]);
+    setup.fetch = Box::new(move |r, _, _| match r {
+        "acme/outer@v1" => Reply::Now(outer.clone(), "b".repeat(40)),
+        "acme/script@v1" => Reply::Now(script.clone(), "c".repeat(40)),
+        _ => Reply::Now(script.clone(), "a".repeat(40)),
+    });
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    let len = "fgjt-test-token".len();
+    for line in [
+        "alone got=not-given".to_owned(),
+        "nested got=not-given".into(),
+        "passed got=not-given".into(),
+        format!("length={len}"),
+        "another got= length=0".into(),
+    ] {
+        assert!(ran.log.contains(&line), "{line}: {}", ran.log);
+    }
+    assert_eq!(ran.log.matches("The script runs without this job's token").count(), 3, "{}", ran.log);
+}
+
 #[test]
 fn an_action_names_a_folder_of_a_repository_by_its_url() {
     let dir = tempfile::tempdir().unwrap();
@@ -782,6 +828,34 @@ fn a_local_action_reads_the_github_context_and_writes_a_summary() {
     assert!(ran.log.contains("_summary[collapsed=true]"), "{}", ran.log);
     assert!(ran.log.contains("## From the action") && ran.log.contains("| a | b |"), "{}", ran.log);
     assert!(ran.log.contains("tools in ") && ran.log.contains("forgust-tool-cache"), "{}", ran.log);
+}
+
+/// As `dtolnay/rust-toolchain` does: the image's `PATH` stays behind the
+/// directory added, for the action's own steps too.
+#[test]
+fn a_directory_an_action_adds_to_path_leaves_the_image_s() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        &dir.path().join("ws/a/action.yml"),
+        r#"inputs:
+  debug: { default: "${{ runner.debug == '1' }}" }
+env: { TOKEN: a hint for its readers }
+runs:
+  using: composite
+  steps:
+    - { shell: sh, run: 'mkdir -p "$RUNNER_TEMP/mine"; echo "$RUNNER_TEMP/mine" >> "$GITHUB_PATH"' }
+    - shell: sh
+      run: |
+        case "$PATH" in "$RUNNER_TEMP/mine:"?*) echo "added in front, debug=${{ inputs.debug }}";; esac
+        test "${{ runner.tool_cache }}" = "$RUNNER_TOOL_CACHE" && ls / > /dev/null && echo tools found
+"#,
+    );
+    let steps = vec![action("a", ActionSource::Local { path: "a".into() }, &[]), run_step("after", "ls / > /dev/null && echo and after")];
+    let ran = run(dir.path(), steps, |_, _| None);
+    assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
+    for has in ["added in front, debug=false", "tools found", "and after"] {
+        assert!(ran.log.contains(has), "{has}: {}", ran.log);
+    }
 }
 
 #[test]

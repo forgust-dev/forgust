@@ -309,6 +309,15 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         }
     }
 
+    // what the jobs' `exists:` look through
+    let looks = |wf: &Workflow| wf.triggered_by(&event) && wf.jobs.values().any(|j| j.exists.is_some());
+    let files = if read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(looks)) {
+        let (paths, more) = state.storage.list_paths(s.project.id, t.sha, crate::ci::MAX_REPO_PATHS).await?;
+        if more { Err(format!("the commit has more than {} files", crate::ci::MAX_REPO_PATHS)) } else { Ok(paths.into()) }
+    } else {
+        Err("the commit's files were not listed".into())
+    };
+
     // built-in Renovate and scanners (ADR-0023, ADR-0024): none of the
     // project's, groups' or instance's variables
     let settings_vars = if builtin { Default::default() } else { crate::ci::settings_variables(state, &s.project, s.protected).await? };
@@ -339,6 +348,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         base_ref: s.mr.as_ref().map(|m| m.target_branch.clone()),
         head_ref: s.mr.as_ref().map(|m| m.source_branch.clone()),
         runs_on_images: state.cfg.ci.runs_on_images.clone(),
+        files,
     };
 
     let mut ids = Vec::new();
@@ -493,11 +503,9 @@ impl<'a> Pinner<'a> {
                 _ => return (r.clone(), Ok(Err(format!("`uses: {r}` isn't an image")))),
             },
         };
-        // an image is checked under its whole name: `alpine` is `docker.io/library/alpine:latest`
-        let source = match (kind, forgust_oci::ImageRef::parse(&name)) {
-            (PinKind::Image, Ok(i)) => i.canonical(),
-            (PinKind::Image, Err(e)) => return (r.clone(), Ok(Err(format!("`uses: {r}`: {e}")))),
-            _ => name.clone(),
+        let source = match crate::ci::actions::source_of(self.state, r) {
+            Ok(s) => s,
+            Err(e) => return (r.clone(), Ok(Err(format!("`uses: {r}`: {e}")))),
         };
         let sources = &self.state.cfg.ci.action_sources;
         let got = if forgust_runner_protocol::job::action_allowed(sources, &source) {
@@ -639,6 +647,10 @@ async fn insert(
         }
     }
     tx.commit().await.context("pipeline not stored")?;
+    if let Ok(jobs) = &planned {
+        let pins = jobs.iter().flat_map(|j| &j.steps).filter_map(|s| s.kind.pin()).map(|(r, digest, _)| (r, digest));
+        crate::ci::actions::record_uses(state, t.project_id, false, pins).await;
+    }
     Ok(pipeline_id)
 }
 
@@ -970,7 +982,7 @@ fn over_tls(env: &mut Vec<forgust_runner_protocol::job::EnvVar>, external: &str,
     let (from, to) = (external.trim_start_matches("http://"), via.trim_start_matches("https://"));
     for e in env.iter_mut() {
         match e.name.as_str() {
-            "CI_SERVER_URL" | "CI_API_V4_URL" | "GITHUB_SERVER_URL" | "GITHUB_API_URL" => {
+            "CI_SERVER_URL" | "CI_API_V4_URL" | "GITHUB_SERVER_URL" | "GITHUB_API_URL" | "GITHUB_GRAPHQL_URL" => {
                 if let Some(rest) = e.value.strip_prefix(external) {
                     e.value = format!("{via}{rest}");
                 }
@@ -1074,7 +1086,6 @@ impl GitHubVars<'_> {
         let (p, pl) = (self.project, self.pipeline);
         let git_ref = if pl.tag { GitRef::Tag(pl.git_ref.clone()) } else { GitRef::Branch(pl.git_ref.clone()) };
         let server = state.cfg.server.external_url.trim_end_matches('/');
-        let owner = p.full_path.rsplit_once('/').map_or("", |(o, _)| o);
         let actor = self.user.map(|u| u.username.as_str()).unwrap_or_default();
         let github = forgust_workflows::GitHub {
             event_name: event_name(&pl.source, pl.tag).unwrap_or_default(),
@@ -1089,13 +1100,7 @@ impl GitHubVars<'_> {
         let mut ev = serde_json::json!({
             "ref": git_ref.full(),
             "after": pl.sha,
-            "repository": {
-                "full_name": p.full_path,
-                "name": p.full_path.rsplit('/').next().unwrap_or(&p.full_path),
-                "owner": { "login": owner },
-                "html_url": format!("{server}/{}", p.full_path),
-                "default_branch": p.default_branch.clone().unwrap_or_default(),
-            },
+            "repository": crate::github_api::repository_json(&state.cfg, p),
             "sender": { "login": actor },
         });
         if !pl.before_sha.is_empty() && pl.before_sha.bytes().any(|b| b != b'0') {
@@ -1117,7 +1122,10 @@ impl GitHubVars<'_> {
         let mut out = vec![plain("GITHUB_ACTIONS", "true".into()), plain("CI", "true".into())];
         out.extend(github.fields().into_iter().map(|(k, v)| plain(&format!("GITHUB_{}", k.to_ascii_uppercase()), v)));
         out.extend([
-            plain("GITHUB_API_URL", format!("{server}/api/v1")),
+            plain("GITHUB_API_URL", format!("{server}{}", crate::github_api::PATH)),
+            // no such API here (`github_api` says so), but without it GitHub's
+            // toolkit takes github.com's, and an action sends it the token it was given
+            plain("GITHUB_GRAPHQL_URL", format!("{server}{}/graphql", crate::github_api::PATH)),
             plain("GITHUB_RUN_ID", pl.id.to_string()),
             plain("GITHUB_RUN_NUMBER", pl.iid.to_string()),
             plain("GITHUB_RUN_ATTEMPT", self.build.attempt.to_string()),

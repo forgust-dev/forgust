@@ -4,23 +4,19 @@
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
-use croner::Cron;
 
 use crate::state::AppState;
 
 /// Parse and check a cron expression and time zone.
 pub fn validate(cron: &str, tz: &str) -> Result<(), String> {
-    if cron.split_whitespace().count() != 5 {
-        return Err("use a 5-field cron expression (minute hour day month weekday)".into());
-    }
-    Cron::from_str(cron).map_err(|e| format!("invalid cron expression: {e}"))?;
+    forgust_workflows::trigger::check_cron(cron)?;
     chrono_tz::Tz::from_str(tz).map_err(|_| format!("unknown time zone `{tz}`"))?;
     Ok(())
 }
 
 /// The first slot strictly after `after`.
 pub fn next_run(cron: &str, tz: &str, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    let c = Cron::from_str(cron).ok()?;
+    let c = forgust_workflows::trigger::read_cron(cron).ok()?;
     let zone = chrono_tz::Tz::from_str(tz).ok()?;
     let local = after.with_timezone(&zone);
     c.find_next_occurrence(&local, false).ok().map(|t| t.with_timezone(&Utc))
@@ -105,5 +101,8 @@ mod tests {
         let after = DateTime::parse_from_rfc3339("2026-11-09T12:00:00Z").unwrap().with_timezone(&Utc);
         let next = next_run("0 3 * * *", "Europe/Paris", after).unwrap();
         assert_eq!(next.to_rfc3339(), "2026-11-10T02:00:00+00:00");
+        // what is accepted has a next time too
+        assert!(validate("5/10 * * * *", "UTC").is_ok());
+        assert_eq!(next_run("5/10 * * * *", "UTC", after).unwrap().to_rfc3339(), "2026-11-09T12:05:00+00:00");
     }
 }

@@ -30,6 +30,7 @@ fn ctx(event: Event, git_ref: GitRef) -> Context {
         base_ref: None,
         head_ref: None,
         runs_on_images: Default::default(),
+        files: Err("not listed".into()),
     }
 }
 
@@ -400,7 +401,7 @@ jobs:
     assert!(e.contains("no earlier step of this job has the id `later`"), "{e}");
     assert!(bad("      - id: a\n        run: 'true'\n      - run: echo ${{ steps.a.result }}\n").contains("a step has `outputs.NAME`"));
     assert!(bad("      - run: echo ${{ failure() }}\n").contains("`failure()` is for `if:`"));
-    assert!(bad("      - run: echo ${{ runner.name }}\n").contains("`runner` has `os`, `arch` and `temp`"));
+    assert!(bad("      - run: echo ${{ runner.name }}\n").contains("`runner` has `os`, `arch`, `temp`"));
     let e = bad("      - id: a\n        run: 'true'\n      - name: ${{ steps.a.outputs.x }}\n        run: 'true'\n");
     assert!(e.contains("is only known while the job runs, and this value is decided when the pipeline is created"), "{e}");
     let wf = ok(
@@ -1199,6 +1200,84 @@ fn a_workflow_s_if_decides_whether_it_makes_a_pipeline() {
     };
     assert!(e.to_string().contains("matrix"), "{e}");
     assert!(errs("on: push\nrules: []\njobs: {}\n").to_string().contains("`if:`"));
+}
+
+#[test]
+fn a_job_s_exists_looks_through_the_commit_s_files() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  image: { exists: Dockerfile, steps: [{ run: x }] }
+  docs: { exists: ["docs/**", "!docs/old/**"], steps: [{ run: x }] }
+  push: { needs: image, steps: [{ run: x }] }
+  report: { needs: [{ job: image, optional: true }], steps: [{ run: x }] }
+  main: { exists: Dockerfile, if: "github.ref_name == 'main'", steps: [{ run: x }] }
+  any: { steps: [{ run: x }] }
+"#);
+    let of = |branch: &str, files: &[&str]| {
+        let mut c = push(branch);
+        c.files = Ok(files.iter().map(|f| f.to_string()).collect());
+        let mut n: Vec<String> = plan(&wf, &c).unwrap().into_iter().map(|j| j.name).collect();
+        n.sort();
+        n.join(" ")
+    };
+    assert_eq!(of("main", &["src/main.rs", "sub/Dockerfile", "docs/old/a.md"]), "any report", "from the root; `!` leaves out");
+    assert_eq!(of("main", &["Dockerfile", "docs/a.md"]), "any docs image main push report");
+    assert_eq!(of("dev", &["Dockerfile"]), "any image push report", "its `if:` too");
+    // files that can't be listed are no reason to leave a job out in silence
+    let mut c = push("main");
+    c.files = Err("the commit has more than 5 files".into());
+    assert!(plan(&wf, &c).unwrap_err().to_string().contains("jobs.image.exists: the commit has more than 5 files"));
+    assert!(plan(&wf, &push("main")).is_err());
+
+    for (exists, says) in [
+        ("[]", "name a file"),
+        ("['!a']", "name a file"),
+        ("''", "an empty pattern"),
+        ("['a[']", "not a valid pattern"),
+        ("./Dockerfile", "from the repository's root"),
+        ("/Dockerfile", "from the repository's root"),
+        ("docker/", "write `docker/**`"),
+        ("'${{ ref }}.txt'", "written out"),
+    ] {
+        let src = format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  a:\n    exists: {exists}\n    steps: [{{ run: x }}]\n");
+        let e = errs(&src).to_string();
+        assert!(e.contains(says), "{exists}: {e}");
+    }
+    // dotfiles are files like others
+    ok("on: push\ndefaults: { image: alpine }\njobs:\n  a: { exists: .eslintrc, steps: [{ run: x }] }\n");
+}
+
+#[test]
+fn an_image_s_pull_policy_and_platform() {
+    use forgust_runner_protocol::job::PullPolicy;
+    let wf = ok(r#"
+on: push
+defaults: { image: { name: alpine, pull-policy: always } }
+jobs:
+  a: { steps: [{ run: x }] }
+  b:
+    matrix: { arch: [amd64, arm/v7] }
+    image: { name: rust, platform: "linux/${{ matrix.arch }}" }
+    services:
+      db: { image: { name: postgres, platform: linux/arm64, pull-policy: never } }
+      plain: valkey
+    steps: [{ run: x }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let options = |i: &forgust_runner_protocol::job::Image| (i.pull_policy, i.platform.clone());
+    let image = |n: usize| options(jobs[n].image.as_ref().unwrap());
+    assert_eq!(image(0), (Some(PullPolicy::Always), None));
+    assert_eq!((image(1), image(2)), ((None, Some("linux/amd64".into())), (None, Some("linux/arm/v7".into()))));
+    assert_eq!(options(&jobs[1].services[0].image), (Some(PullPolicy::Never), Some("linux/arm64".into())));
+    assert!(!jobs[1].services[1].image.has_options());
+
+    let src = |image: &str| format!("on: push\njobs:\n  a:\n    image: {{ name: x, {image} }}\n    steps: [{{ run: x }}]\n");
+    assert!(errs(&src("pull-policy: sometimes")).to_string().contains("`sometimes` is not a pull policy: `always`"));
+    assert!(errs(&src("pull_policy: always")).to_string().contains("write `pull-policy`"));
+    let e = plan(&ok(&src("platform: arm64")), &push("main")).unwrap_err().to_string();
+    assert!(e.contains(":4:") && e.contains("`arm64` is not a platform: linux/amd64, linux/arm64"), "{e}");
 }
 
 #[test]

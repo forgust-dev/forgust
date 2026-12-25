@@ -655,11 +655,23 @@ pub async fn merge(
             tracing::warn!(mr = mr.id, error = %e, "merge: the source's new commits not recorded");
         }
     }
+    // on the target already: a train's merge that failed before it was
+    // recorded. Only the record is left to make, whatever changed since
+    let landed = match opts.train {
+        Some((train, _)) => match branch_head(state, p.id, &mr.target_branch).await? {
+            Some(target) => state.storage.is_ancestor(p.id, train, &target).await?,
+            None => false,
+        },
+        None => false,
+    };
     let status = merge_status(state, principal, p, mr).await?;
-    if !status.can_merge {
+    if !status.can_merge && !landed {
         return Err(ApiError::conflict(status.blockers.join("; ")));
     }
-    let head = status.head_sha.clone().ok_or(ApiError::NotFound)?;
+    let head = match opts.expected_head {
+        Some(h) if landed => h.to_owned(),
+        _ => status.head_sha.clone().ok_or(ApiError::NotFound)?,
+    };
     if opts.expected_head.is_some_and(|e| e != head) {
         return Err(ApiError::conflict("the source branch changed since you loaded the page; review the new changes first"));
     }
@@ -678,10 +690,10 @@ pub async fn merge(
         return Err(ApiError::conflict("the merge request's branches changed meanwhile: look at it again"));
     }
     // the source may have moved between the status check and the lock
-    if branch_head(state, p.id, &mr.source_branch).await?.as_deref() != Some(head.as_str()) {
+    if !landed && branch_head(state, p.id, &mr.source_branch).await?.as_deref() != Some(head.as_str()) {
         return Err(ApiError::conflict("the source branch changed while merging; review the new changes first"));
     }
-    let target_old = branch_head(state, p.id, &mr.target_branch).await?.ok_or(ApiError::NotFound)?;
+    let mut target_old = branch_head(state, p.id, &mr.target_branch).await?.ok_or(ApiError::NotFound)?;
     let author = identity(&user);
     let bot = committer(state);
     let target_ref = format!("refs/heads/{}", mr.target_branch);
@@ -691,7 +703,10 @@ pub async fn merge(
     // set when a rebase-merge rewrites the source branch
     let mut source_rewrite: Option<RefUpdate> = None;
     let new_target = if let Some((train, base)) = opts.train {
-        if target_old != base {
+        if landed {
+            // the push to follow up is the one that moved it
+            target_old = base.to_string();
+        } else if target_old != base {
             return Err(ApiError::conflict("the target branch moved: the merge train is rebuilt"));
         }
         train.to_string()
@@ -740,63 +755,46 @@ pub async fn merge(
         }
     };
 
-    if let Err(e) = state.storage.update_ref(p.id, &target_ref, &new_target, Some(&target_old)).await {
+    if !landed && let Err(e) = state.storage.update_ref(p.id, &target_ref, &new_target, Some(&target_old)).await {
         // the source was rewritten all the same: it gets a push's follow-up (a
         // version, its pipeline), or the merge request would show the old commits
-        if let Some(u) = source_rewrite {
-            let mut conn = state.db.acquire().await?;
-            let job = PostReceive::pushed(p.id, vec![u], principal.encode());
-            state.jobs.enqueue(&mut conn, job.request()).await?;
-        }
+        follow_up(state, p, principal, source_rewrite.into_iter().collect()).await?;
         return Err(conflict_error(e));
     }
     pin(state, p.id, &head).await;
     // the next layer of a stack now targets the trunk (ADR-0019)
     let next = super::stack::after_merge(state, principal, p, mr, &head, &new_target).await;
-    // in the transaction that holds the state lock (a second one would take
-    // another connection for the whole merge): committed, the next state
-    // change may look
-    let mut tx = guard;
-    mrdb::set_merged(&mut *tx, mr.id, &new_target, user.id).await?;
-    mrdb::add_note(
-        &mut *tx,
-        mr.id,
-        Some(user.id),
-        None,
-        &format!("merged into `{}` ({})", mr.target_branch, &new_target[..8]),
-        true,
-        false,
-        Position::default(),
-    )
-    .await?;
-    let mut updates = vec![RefUpdate { old: target_old.clone(), new: new_target.clone(), name: target_ref.clone() }];
-    // a rebase-merge rewrote the source: that is a push to it too
-    updates.extend(source_rewrite);
+    // a rebase-merge rewrote the source, and a stack's layers moved: those are pushes too
+    let mut moved: Vec<RefUpdate> = source_rewrite.into_iter().collect();
     if let Some((_, ups, _)) = &next {
-        updates.extend(ups.iter().cloned());
+        moved.extend(ups.iter().cloned());
     }
-    // a branch other open MRs still target stays (they would lose their base)
-    let still_used = mrdb::open_with_target(&state.db, p.id, &mr.source_branch)
-        .await?
-        .iter()
-        .any(|o| next.as_ref().is_none_or(|(n, _, _)| n.id != o.id) && o.id != mr.id);
-    // nor is the default branch deleted (a merge request from it into another)
-    let is_default = p.default_branch.as_deref() == Some(mr.source_branch.as_str());
-    if opts.remove_source_branch && !still_used && !is_default {
+    let pushed = RefUpdate { old: target_old, new: new_target.clone(), name: target_ref };
+    let recorded = record_merge(state, principal, p, mr, guard, pushed, &moved, next.as_ref().map(|(n, _, _)| n.id), &opts, &head).await;
+    let delete = match recorded {
+        Ok(d) => d,
+        Err(e) => {
+            // those moved all the same; a merge tried again finds nothing to move
+            if let Err(e) = follow_up(state, p, principal, moved).await {
+                tracing::warn!(mr = mr.id, error = %e, "merge: moved branches not followed up");
+            }
+            return Err(e);
+        }
+    };
+    // once the merge is recorded: one that failed can still be tried again
+    if delete {
         let source_ref = format!("refs/heads/{}", mr.source_branch);
-        let current = branch_head(state, p.id, &mr.source_branch).await?;
-        let protected = forgust_db::protected_branches::list(&state.db, p.id).await?.iter().any(|r| r.matches(&mr.source_branch));
-        if let Some(cur) = current.filter(|_| !protected)
-            && state.storage.delete_ref(p.id, &source_ref, Some(&cur)).await.is_ok()
-        {
-            // gone: a rewrite of it just before is no push to follow up
-            updates.retain(|u| u.name != source_ref);
-            updates.push(RefUpdate { old: cur, new: ZERO_OID.into(), name: source_ref });
+        let deleted = match branch_head(state, p.id, &mr.source_branch).await {
+            Ok(Some(cur)) if state.storage.delete_ref(p.id, &source_ref, Some(&cur)).await.is_ok() => {
+                vec![RefUpdate { old: cur, new: ZERO_OID.into(), name: source_ref }]
+            }
+            // still there: what moved it is followed up after all
+            _ => moved.into_iter().filter(|u| u.name == source_ref).collect(),
+        };
+        if let Err(e) = follow_up(state, p, principal, deleted).await {
+            tracing::warn!(mr = mr.id, error = %e, "merge: the source branch's end not followed up");
         }
     }
-    // same follow-up a push gets (events, default branch, maintenance, webhooks)
-    state.jobs.enqueue(&mut tx, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
-    tx.commit().await?;
 
     let merged = mrdb::find(&state.db, p.id, mr.iid).await?.ok_or(ApiError::NotFound)?;
     if let Some((n, _, n_head)) = &next {
@@ -822,6 +820,57 @@ pub async fn merge(
         super::refs::close_issues(state, p, &user, mr.iid, &mr.description).await;
     }
     Ok(merged)
+}
+
+/// Record that `mr` landed, by the push `pushed` of its target, in the
+/// transaction `tx` that holds the state lock (a second one would take another
+/// connection for the whole merge): committed, the next state change may look.
+/// Whether its source branch is to be deleted.
+#[allow(clippy::too_many_arguments)]
+async fn record_merge(
+    state: &AppState,
+    principal: &Principal,
+    p: &Project,
+    mr: &MergeRequest,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    pushed: RefUpdate,
+    moved: &[RefUpdate],
+    next: Option<i64>,
+    opts: &MergeOptions<'_>,
+    head: &str,
+) -> ApiResult<bool> {
+    let user = principal.direct_user().map(|u| u.id).ok_or(ApiError::Unauthorized)?;
+    let source_ref = format!("refs/heads/{}", mr.source_branch);
+    // a branch other open MRs still target stays (they would lose their base),
+    // so does the default one (a merge request from it into another), and one
+    // with commits that did not land
+    let source = branch_head(state, p.id, &mr.source_branch).await?;
+    let landed = |s: &String| s == head || moved.iter().any(|u| u.name == source_ref && u.new == *s);
+    let delete = opts.remove_source_branch
+        && source.as_ref().is_some_and(landed)
+        && p.default_branch.as_deref() != Some(mr.source_branch.as_str())
+        && !mrdb::open_with_target(&state.db, p.id, &mr.source_branch).await?.iter().any(|o| Some(o.id) != next && o.id != mr.id)
+        && !forgust_db::protected_branches::list(&state.db, p.id).await?.iter().any(|r| r.matches(&mr.source_branch));
+    mrdb::set_merged(&mut *tx, mr.id, &pushed.new, user).await?;
+    let body = format!("merged into `{}` ({})", mr.target_branch, &pushed.new[..8]);
+    mrdb::add_note(&mut *tx, mr.id, Some(user), None, &body, true, false, Position::default()).await?;
+    let mut updates = vec![pushed];
+    // about to go: a rewrite of the source is no push to follow up
+    updates.extend(moved.iter().filter(|u| !(delete && u.name == source_ref)).cloned());
+    // same follow-up a push gets (events, default branch, maintenance, webhooks)
+    state.jobs.enqueue(&mut tx, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
+    tx.commit().await?;
+    Ok(delete)
+}
+
+/// What a push gets (events, versions, pipelines, webhooks), for refs moved here.
+async fn follow_up(state: &AppState, p: &Project, principal: &Principal, updates: Vec<RefUpdate>) -> ApiResult<()> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let mut conn = state.db.acquire().await?;
+    state.jobs.enqueue(&mut conn, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
+    Ok(())
 }
 
 pub(crate) fn conflict_error(e: StorageError) -> ApiError {

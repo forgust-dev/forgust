@@ -147,10 +147,7 @@ struct Holding {
 
 struct Running {
     cancel: watch::Sender<bool>,
-    /// The whole log so far (resent from the server's offset after a reconnect).
-    log: Vec<u8>,
-    /// How much of it went to the server on this connection.
-    sent: usize,
+    log: Backlog,
     result: Option<JobResult>,
     /// Its phases and transfer reports, all sent again once the job is
     /// resumed (one sent as the connection dropped may never have arrived; the
@@ -162,6 +159,47 @@ struct Running {
     /// so that the same job sent again can't run beside it. Nothing more
     /// about it goes to the server.
     abandoned: bool,
+}
+
+/// A job's log, less what the server said it stored: the rest is sent again
+/// from the server's offset after a reconnect. Offsets are the whole log's.
+#[derive(Default)]
+struct Backlog {
+    kept: Vec<u8>,
+    /// Where `kept` starts.
+    start: u64,
+    /// How far the log went to the server on this connection.
+    sent: u64,
+}
+
+impl Backlog {
+    fn push(&mut self, data: &[u8]) {
+        self.kept.extend_from_slice(data);
+    }
+
+    /// The length of the whole log so far.
+    fn end(&self) -> u64 {
+        self.start + self.kept.len() as u64
+    }
+
+    fn unsent(&self) -> &[u8] {
+        &self.kept[(self.sent - self.start) as usize..]
+    }
+
+    /// The server has stored the log up to `offset`: that much is forgotten.
+    fn stored(&mut self, offset: u64) {
+        let offset = offset.clamp(self.start, self.end());
+        self.kept.drain(..(offset - self.start) as usize);
+        self.kept.shrink_to(FRAME_MAX);
+        self.start = offset;
+        self.sent = self.sent.max(offset);
+    }
+
+    /// After a reconnect: the server has the log up to `offset`, and gets the rest again.
+    fn resume(&mut self, offset: u64) {
+        self.stored(offset);
+        self.sent = self.start;
+    }
 }
 
 impl Running {
@@ -245,7 +283,7 @@ impl Jobs {
         match ev {
             JobEvent::Log(job, data) => {
                 if let Some(r) = self.running.get_mut(&job) {
-                    r.log.extend_from_slice(&data);
+                    r.log.push(&data);
                 }
             }
             JobEvent::Phase(job, phase, at_unix_ms) => {
@@ -389,7 +427,7 @@ async fn session(
             .running
             .iter()
             .filter(|(job, _)| resuming.contains(*job))
-            .map(|(job, r)| ResumeJob { job: *job, log_offset: r.log.len() as u64, finished: r.result.is_some() })
+            .map(|(job, r)| ResumeJob { job: *job, log_offset: r.log.end(), finished: r.result.is_some() })
             .collect();
         tx.send(send(RunnerMsg::Resume { jobs: resume })).await.context("resuming jobs")?;
     }
@@ -432,8 +470,8 @@ async fn session(
                     JobEvent::Log(job, data) => {
                         // sent at the next batch tick, or now once a frame is full
                         if let Some(r) = jobs.running.get_mut(&job) {
-                            r.log.extend_from_slice(&data);
-                            if r.log.len() - r.sent >= FRAME_MAX {
+                            r.log.push(&data);
+                            if r.log.unsent().len() >= FRAME_MAX {
                                 flush(&mut tx, job, r).await?;
                             }
                         }
@@ -534,7 +572,7 @@ async fn session(
                                     let _ = done.send(JobEvent::Freed(id, result));
                                 });
                                 jobs.holding.insert(id, Holding { cancel: cancel.clone(), executor: at, slot: true });
-                                jobs.running.insert(id, Running { cancel, log: Vec::new(), sent: 0, result: None, reports: Vec::new(), reports_sent: 0, abandoned: false });
+                                jobs.running.insert(id, Running { cancel, log: Backlog::default(), result: None, reports: Vec::new(), reports_sent: 0, abandoned: false });
                                 tx.send(send(RunnerMsg::Capacity { executors: jobs.executors() })).await.context("sending capacity")?;
                             }
                             (at, _) => {
@@ -575,7 +613,7 @@ async fn session(
                                 }
                                 ResumeAction::Continue => {}
                             }
-                            r.sent = (a.log_offset as usize).min(r.log.len());
+                            r.log.resume(a.log_offset);
                             flush(&mut tx, a.job, r).await?;
                             r.reports_sent = 0;
                             send_reports(&mut tx, r).await?;
@@ -612,7 +650,14 @@ async fn session(
                         }
                     }
                     ServerMsg::Refused { reason, message } => return Err(SessionError::Refused { reason, message }),
-                    ServerMsg::LogAck { .. } | ServerMsg::Hint { .. } => {}
+                    ServerMsg::LogAck { acks } => {
+                        for a in acks {
+                            if let Some(r) = jobs.running.get_mut(&a.job) {
+                                r.log.stored(a.offset);
+                            }
+                        }
+                    }
+                    ServerMsg::Hint { .. } => {}
                     other @ (ServerMsg::Challenge { .. } | ServerMsg::Welcome(_)) => return Err(unexpected(other)),
                 }
             }
@@ -625,11 +670,10 @@ type Sink =
 
 /// Send the part of the job's log the server doesn't have yet.
 async fn flush(tx: &mut Sink, job: JobId, r: &mut Running) -> Result<(), SessionError> {
-    while r.sent < r.log.len() {
-        let end = (r.sent + FRAME_MAX).min(r.log.len());
-        let data = frame::encode(job, r.sent as u64, &r.log[r.sent..end]);
+    while let Some(piece) = r.log.unsent().chunks(FRAME_MAX).next() {
+        let (data, len) = (frame::encode(job, r.log.sent, piece), piece.len() as u64);
         tx.send(Message::binary(data)).await.context("sending the log")?;
-        r.sent = end;
+        r.log.sent += len;
     }
     Ok(())
 }
@@ -652,7 +696,7 @@ async fn report(tx: &mut Sink, job: JobId, r: &Running) -> Result<(), SessionErr
         outcome: result.outcome,
         failure_reason: result.failure_reason,
         exit_code: result.exit_code,
-        log_offset: r.log.len() as u64,
+        log_offset: r.log.end(),
         outputs: result.outputs,
     };
     let text = serde_json::to_string(&RunnerMsg::Finished(finished)).expect("messages serialize");
@@ -718,7 +762,7 @@ fn hello(cfg: &Config, jobs: &Jobs) -> Hello {
         platform: Platform::current(),
         executors,
         host: jobs.host_usage(),
-        features: vec![],
+        features: vec![forgust_runner_protocol::message::FEATURE_IMAGE_OPTIONS.to_owned()],
     }
 }
 
@@ -749,5 +793,29 @@ mod tests {
         assert_eq!(ws_url("https://forge.example/").unwrap(), "wss://forge.example/api/runner/v1/connect");
         assert_eq!(ws_url("http://localhost:8080").unwrap(), "ws://localhost:8080/api/runner/v1/connect");
         assert!(ws_url("forge.example").is_err());
+    }
+
+    #[test]
+    fn a_log_keeps_what_the_server_has_not_stored() {
+        let mut log = Backlog::default();
+        log.push(b"0123456789");
+        log.sent = 8;
+        // an ack behind what was sent is the usual one: nothing goes out again
+        log.stored(5);
+        assert_eq!((log.kept.as_slice(), log.unsent(), log.end()), (&b"56789"[..], &b"89"[..], 10));
+        // an older one changes nothing
+        log.stored(3);
+        assert_eq!((log.start, log.sent), (5, 8));
+        // a new connection: from the server's offset
+        log.resume(6);
+        assert_eq!((log.unsent(), log.end()), (&b"6789"[..], 10));
+        // more than was sent on this connection is there: from an earlier one
+        log.stored(9);
+        assert_eq!(log.unsent(), b"9");
+        // an offset it can't have, on either side
+        log.resume(2);
+        assert_eq!(log.unsent(), b"9");
+        log.stored(99);
+        assert_eq!((log.unsent(), log.end()), (&b""[..], 10));
     }
 }

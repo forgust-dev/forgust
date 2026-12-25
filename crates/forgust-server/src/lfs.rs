@@ -90,7 +90,7 @@ pub(crate) async fn access(state: &AppState, project: &Project, headers: &Header
 
 pub(crate) fn lfs_ssh_token(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let b64 = raw.strip_prefix("Basic ")?;
+    let b64 = crate::auth::credentials(raw, "Basic")?;
     let decoded = String::from_utf8(STANDARD.decode(b64.trim()).ok()?).ok()?;
     let (_, password) = decoded.split_once(':')?;
     password.starts_with(crypto::prefix::LFS_SSH).then(|| password.to_string())

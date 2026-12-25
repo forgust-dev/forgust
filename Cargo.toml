@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "bench"]
 
 [workspace.package]
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/forgust-dev/forgust"
@@ -43,6 +43,11 @@ hex = "0.4"
 base64 = "0.23"
 moka = { version = "0.12", features = ["future"] }
 ipnet = { version = "2", features = ["serde"] }
+
+# 5.3.0 never finishes some lines of TSX (trishume/syntect#656), and no release has the fix yet: back to
+# crates.io with the first one after it (and out of deny.toml's allow-git).
+[patch.crates-io]
+syntect = { git = "https://github.com/trishume/syntect", rev = "8e5b9a72db01a99037efde3e8852e217947d929d" }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -1006,6 +1006,38 @@ impl TaskHandler for MergeTrainPipeline {
     }
 }
 
+/// A merge train that couldn't be rebuilt or merged for a reason of the
+/// server's own (the database, the storage) is tried again, a few times over
+/// some minutes ([`crate::services::merge_train::retry`]).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MergeTrainRetry {
+    pub project_id: i64,
+    pub target_branch: String,
+}
+
+impl MergeTrainRetry {
+    pub fn request(self) -> JobRequest {
+        JobRequest {
+            task: Self::IDENTIFIER,
+            job_key: Some(format!("merge-train-retry:{}:{}", self.project_id, self.target_branch)),
+            queue: Some(format!("merge-train:{}", self.project_id)),
+            payload: serde_json::to_value(&self).unwrap_or_default(),
+            max_attempts: Some(6),
+        }
+    }
+}
+
+impl TaskHandler for MergeTrainRetry {
+    const IDENTIFIER: &'static str = "merge_train_retry";
+
+    async fn run(self, ctx: WorkerContext) -> impl IntoTaskHandlerResult {
+        let state = ctx.get_ext::<AppState>().ok_or("no app state")?;
+        let last = ctx.job().attempts() >= ctx.job().max_attempts();
+        crate::services::merge_train::retry(state, self.project_id, &self.target_branch, last).await.map_err(|e| format!("{e:#}"))?;
+        Ok::<(), String>(())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SendEmail {
     pub email: crate::services::notify::Email,
@@ -1177,6 +1209,7 @@ pub async fn start_worker(state: AppState, concurrency: usize) -> anyhow::Result
         .define_job::<MapCommit>()
         .define_job::<ResolveSecurityFindings>()
         .define_job::<MergeTrainPipeline>()
+        .define_job::<MergeTrainRetry>()
         .define_job::<Backup>()
         .define_job::<Ping>()
         .define_job::<ParseTestReport>()

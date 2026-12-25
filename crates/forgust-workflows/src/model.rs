@@ -1,7 +1,7 @@
 //! A workflow as read from its file: checked, with positions kept so the
 //! planner can point at the line when an expression fails.
 
-use forgust_runner_protocol::job::{HealthCheck, Shell};
+use forgust_runner_protocol::job::{HealthCheck, PullPolicy, Shell};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -167,6 +167,8 @@ pub struct Job {
     /// request changed a file they let through (GitLab's `rules:changes`).
     pub paths: Option<Vec<String>>,
     pub paths_ignore: Option<Vec<String>>,
+    /// `exists:`: planned only when a file of the commit matches.
+    pub exists: Option<Vec<String>>,
     pub when: JobWhen,
     pub allow_failure: AllowFailure,
     pub timeout_secs: Option<u64>,
@@ -382,7 +384,24 @@ pub struct Matrix {
 pub struct ImageSpec {
     pub name: Text,
     pub entrypoint: Option<Vec<String>>,
+    pub pull_policy: Option<PullPolicy>,
+    /// `linux/arm64`, one of [`PLATFORMS`] once rendered.
+    pub platform: Option<Text>,
 }
+
+/// What `platform:` takes, as registries name them.
+pub const PLATFORMS: [&str; 10] = [
+    "linux/amd64",
+    "linux/arm64",
+    "linux/386",
+    "linux/arm/v7",
+    "linux/arm/v6",
+    "linux/riscv64",
+    "linux/ppc64le",
+    "linux/s390x",
+    "linux/loong64",
+    "linux/mips64le",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServiceSpec {

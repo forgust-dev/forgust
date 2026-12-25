@@ -12,7 +12,9 @@ forgust-runner-protocol.workspace = true
 forgust-expr = { workspace = true, features = ["regex"] }
 forgust-func.workspace = true
 regex = "1"
+chrono.workspace = true
 chrono-tz = "0.10"
+croner = "5"
 thiserror.workspace = true
 saphyr = "0.4.1"
 saphyr-parser = "0.4.1"

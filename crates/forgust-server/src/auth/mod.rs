@@ -265,6 +265,13 @@ pub fn is_active(headers: &axum::http::HeaderMap) -> bool {
     headers.contains_key(ACTIVE_HEADER)
 }
 
+/// What follows `scheme` in an `Authorization` header, in any case (RFC 9110,
+/// 11.1): GitHub's actions set git's header to `basic …`.
+pub(crate) fn credentials<'a>(header: &'a str, scheme: &str) -> Option<&'a str> {
+    let (given, rest) = header.split_once(' ')?;
+    given.eq_ignore_ascii_case(scheme).then_some(rest)
+}
+
 fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
         .get("private-token")
@@ -572,12 +579,31 @@ pub fn heavy_read_allowed(state: &AppState, p: &Principal, ip: ClientIp) -> crat
     }
 }
 
+/// A refused sign-in, in the log: what `deploy/fail2ban` bans addresses by, so
+/// these words are a format (`forgust.conf` there reads them). Only for what a
+/// guess looks like: not a token or a key that was real once, whose owner may
+/// have forgotten it somewhere. Never what the client sent: a username could
+/// spell this line with someone else's address.
+pub fn sign_in_refused(ip: Option<std::net::IpAddr>, over: &'static str) {
+    if let Some(ip) = ip {
+        tracing::info!(target: "forgust::sign_in", "sign-in refused from {} over {over}", ip.to_canonical());
+    }
+}
+
 /// Password guessing limits, shared by the web login and git over HTTP: 10
 /// tries a minute per client and login, and 100 failures per 10 minutes per
 /// client whatever the account. Longer logins than any username or address
 /// are refused outright. The account's own limit is [`account_open`], once
 /// the login names one.
 pub fn login_allowed(state: &AppState, ip: ClientIp, login: &str) -> bool {
+    let allowed = within_login_limits(state, ip, login);
+    if !allowed {
+        sign_in_refused(ip.0, "http");
+    }
+    allowed
+}
+
+fn within_login_limits(state: &AppState, ip: ClientIp, login: &str) -> bool {
     if login.len() > 255 {
         return false;
     }
@@ -608,6 +634,7 @@ pub fn login_checked(state: &AppState, ip: ClientIp, login: &str, user_id: Optio
     if ok {
         state.login_limiter.forget(&format!("{}|{login}", ip.client().unwrap_or_default()));
     } else {
+        sign_in_refused(ip.0, "http");
         if let Some(id) = user_id {
             state.login_failures.allow(&format!("acct|{id}"));
         }
@@ -629,7 +656,7 @@ impl FromRequestParts<AppState> for ClientIp {
 mod tests {
     use axum::http::HeaderMap;
 
-    use super::ClientIp;
+    use super::{ClientIp, credentials};
 
     fn resolve(peer: &str, xff: Option<&str>) -> String {
         let mut h = HeaderMap::new();
@@ -638,6 +665,14 @@ mod tests {
         }
         let trusted = ["127.0.0.0/8".parse().unwrap(), "10.0.0.0/8".parse().unwrap()];
         ClientIp::resolve(Some(peer.parse().unwrap()), &h, &trusted).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_scheme_is_read_in_any_case() {
+        assert_eq!(credentials("Basic YTpi", "Basic"), Some("YTpi"));
+        assert_eq!(credentials("basic YTpi", "Basic"), Some("YTpi"));
+        assert_eq!(credentials("Bearer x", "Basic"), None);
+        assert_eq!(credentials("Basic", "Basic"), None);
     }
 
     #[test]

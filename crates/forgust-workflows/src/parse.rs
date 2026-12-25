@@ -2,7 +2,7 @@
 //! wrong types, bad expressions, unknown or circular `needs`. Every error of
 //! the file is collected, each with its line.
 
-use forgust_runner_protocol::job::{HealthCheck, Shell};
+use forgust_runner_protocol::job::{HealthCheck, PullPolicy, Shell};
 use indexmap::IndexMap;
 
 use crate::error::{Error, Errors, Pos};
@@ -497,9 +497,9 @@ impl Reader {
                 self.keys(
                     m,
                     path,
-                    &["name", "entrypoint"],
+                    &["name", "entrypoint", "pull-policy", "platform"],
                     &[("credentials", "private images use the project's registry credentials")],
-                    &[],
+                    &[("pull_policy", "write `pull-policy`"), ("docker", "use `platform:`")],
                 );
                 let Some(name) = get(m, "name") else {
                     self.err(n.pos, path, "add `name:`, the image to use");
@@ -507,7 +507,18 @@ impl Reader {
                 };
                 let name = self.text(name, &join(path, "name"), true)?;
                 let entrypoint = get(m, "entrypoint").and_then(|e| self.command(e, &join(path, "entrypoint")));
-                Some(ImageSpec { name, entrypoint })
+                let pull_policy = get(m, "pull-policy").and_then(|v| {
+                    let at = join(path, "pull-policy");
+                    let s = self.string(v, &at)?;
+                    let known = [PullPolicy::Always, PullPolicy::IfNotPresent, PullPolicy::Never];
+                    let found = known.into_iter().find(|p| p.name() == s);
+                    if found.is_none() {
+                        self.err(v.pos, &at, format!("`{s}` is not a pull policy: `always`, `if-not-present` or `never`"));
+                    }
+                    found
+                });
+                let platform = get(m, "platform").and_then(|v| self.text(v, &join(path, "platform"), true));
+                Some(ImageSpec { name, entrypoint, pull_policy, platform })
             }
             _ => {
                 let name = self.text(n, path, true)?;
@@ -515,7 +526,7 @@ impl Reader {
                     self.err(n.pos, path, "the image name is empty");
                     return None;
                 }
-                Some(ImageSpec { name, entrypoint: None })
+                Some(ImageSpec { name, entrypoint: None, pull_policy: None, platform: None })
             }
         }
     }
@@ -601,6 +612,27 @@ impl Reader {
             if let Err(e) = crate::trigger::check_pattern(p) {
                 self.err(n.pos, &at, e);
             }
+        }
+        Some(list)
+    }
+
+    /// A job's `exists:`: patterns of the repository's files. What could
+    /// match none is refused: the job would never run.
+    fn exists(&mut self, m: &Map, path: &str) -> Option<Vec<String>> {
+        let list = self.patterns(m, "exists", path)?;
+        let (pos, at) = (get(m, "exists")?.pos, join(path, "exists"));
+        for p in &list {
+            let body = p.strip_prefix('!').unwrap_or(p);
+            if body.contains("${{") {
+                self.err(pos, &at, format!("`{p}`: patterns are written out, without `${{{{ }}}}`"));
+            } else if ["/", "./", "../"].iter().any(|s| body.starts_with(s)) {
+                self.err(pos, &at, format!("`{p}`: write the path from the repository's root, e.g. `docker/Dockerfile`"));
+            } else if body.ends_with('/') {
+                self.err(pos, &at, format!("`{p}` is a folder: write `{p}**` for the files in it"));
+            }
+        }
+        if !list.iter().any(|p| !p.starts_with('!')) {
+            self.err(pos, &at, "name a file or a pattern that must be there, e.g. `exists: Dockerfile`");
         }
         Some(list)
     }
@@ -784,6 +816,7 @@ impl Reader {
                 "if",
                 "paths",
                 "paths-ignore",
+                "exists",
                 "when",
                 "start-in",
                 "allow-failure",
@@ -861,6 +894,7 @@ impl Reader {
         self.exclusive(m, path, "paths", "paths-ignore");
         let paths = self.patterns(m, "paths", path);
         let paths_ignore = self.patterns(m, "paths-ignore", path);
+        let exists = self.exists(m, path);
 
         let start_in = get(m, "start-in").and_then(|v| self.duration_secs(v, &join(path, "start-in")));
         let mut when = JobWhen::OnSuccess;
@@ -1026,6 +1060,7 @@ impl Reader {
             needs_optional,
             paths,
             paths_ignore,
+            exists,
             condition,
             when,
             allow_failure,

@@ -6,7 +6,7 @@ import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "../../
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownToLine, ChevronDown, ChevronRight, Clock, Download, FileText, FolderOpen, Play, RotateCcw, Square, WrapText } from "lucide-react";
 import { SPINNER_DELAY, useArriving } from "../../../shell/arrive";
-import { api, nameOf, type S } from "../../../api/client";
+import { api, nameOf, type S, shortPin } from "../../../api/client";
 import { ago, inLocale, moment, size, until } from "../../../words";
 import { CopyCommand, Q, useWaiting } from "../../../components/ui";
 import { partOf, platformsText, registryLink, TagChips, takeCommand, takenBy } from "../../../components/registry";
@@ -433,8 +433,6 @@ function Pins({ j }: { j: S["JobDetail"] }) {
   return (
       <dl className="pins">
         {j.actions.map((a) => {
-          // a commit reads best short, a digest after its `sha256:`
-          const short = a.digest.startsWith("sha256:") ? a.digest.slice(0, 19) : a.digest.slice(0, 12);
           const from = (name: string) => (a.url ? t("pins.from", { name, url: a.url }) : name);
           return (
             <div key={`${a.nested}-${a.reference}`}>
@@ -442,7 +440,7 @@ function Pins({ j }: { j: S["JobDetail"] }) {
                 {a.reference}
               </dt>
               <dd className="mono" title={a.nested ? t("pins.called", { name: from(a.digest) }) : from(a.digest)}>
-                {short}
+                {shortPin(a.digest)}
                 {a.nested && <span className="muted"> · {t("pins.nested")}</span>}
               </dd>
             </div>

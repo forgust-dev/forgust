@@ -79,9 +79,13 @@ pub async fn fallback(State(state): State<AppState>, req: Request) -> Response {
     // an API address no route knows: an error a script or a GitLab client reads, as GitLab's,
     // not the app's page (`api` is a reserved path: no group or user has it)
     if path == "/api" || path.starts_with("/api/") {
-        return (StatusCode::NOT_FOUND, axum::Json(serde_json::json!({ "message": "404 Not Found" }))).into_response();
+        return no_such_api();
     }
     spa(state, req).await
+}
+
+pub(crate) fn no_such_api() -> Response {
+    (StatusCode::NOT_FOUND, axum::Json(serde_json::json!({ "message": "404 Not Found" }))).into_response()
 }
 
 fn percent_decode(s: &str) -> String {

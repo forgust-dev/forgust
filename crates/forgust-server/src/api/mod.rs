@@ -1,5 +1,6 @@
 //! REST API under `/api/v1` (our own API; `/api/v4` compatibility comes in M4/M5).
 
+pub mod actions;
 pub mod admin;
 pub mod ai_review;
 pub mod analytics;
@@ -244,6 +245,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/ai_review", get(ai_review::admin_get).put(ai_review::admin_set))
         .route("/admin/ai_review/models", post(ai_review::admin_models))
         .route("/projects/{id}/smart_view", get(smart_view::get).put(smart_view::set))
+        .route("/admin/actions", get(actions::in_use))
         .route("/admin/secret_storage", get(secret_storage::status))
         .route("/admin/smart_view", get(smart_view::admin_get).put(smart_view::admin_set))
         .route("/admin/renovate/host_rules", get(renovate::admin_host_rules).post(renovate::admin_add_host_rule))

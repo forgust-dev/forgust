@@ -26,8 +26,6 @@ use super::coverage::{ends_with_path, is_absolute, normalize};
 use super::reports::TestSummary;
 use crate::state::AppState;
 
-/// The files of a commit listed to find tests' files in, at most.
-const MAX_REPO_PATHS: usize = 500_000;
 /// The go.mod and Cargo.toml files read, at most each, and the bytes read of each.
 const MAX_MANIFESTS: usize = 500;
 const MAX_MANIFEST_BYTES: usize = 256 << 10;
@@ -297,7 +295,7 @@ pub async fn place_report(state: &AppState, b: &Build, s: &TestSummary) -> anyho
         return Ok(placed);
     }
     let Some(pl) = forgust_db::ci::pipeline(&state.db, b.pipeline_id).await? else { return Ok(placed) };
-    let paths = match state.storage.list_paths(b.project_id, &pl.sha, MAX_REPO_PATHS).await {
+    let paths = match state.storage.list_paths(b.project_id, &pl.sha, crate::ci::MAX_REPO_PATHS).await {
         Ok((paths, false)) => paths,
         // a file left out of the list would make another of its name taken for it
         Ok((_, true)) => {

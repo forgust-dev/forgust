@@ -10,6 +10,7 @@
 //! become the runner's own steps (`shims`).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use forgust_runner_protocol::job::{self as proto, EnvVar, Piece, Shell, StepKind, StepVar, When};
 use indexmap::IndexMap;
@@ -25,6 +26,14 @@ use crate::trigger::{Event, GitRef};
 pub const MAX_MATRIX: usize = 256;
 /// A job's timeout when it sets none.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 3600;
+
+/// The images of the usual GitHub labels, for a job that names none
+/// ([`Context::runs_on_images`]), unless the instance says otherwise.
+pub fn default_runs_on_images() -> BTreeMap<String, String> {
+    [("ubuntu-latest", "buildpack-deps:noble"), ("ubuntu-24.04", "buildpack-deps:noble"), ("ubuntu-22.04", "buildpack-deps:jammy")]
+        .map(|(label, image)| (label.to_owned(), image.to_owned()))
+        .into()
+}
 
 /// What the pipeline is for.
 #[derive(Debug, Clone)]
@@ -53,6 +62,8 @@ pub struct Context {
     /// e.g. `ubuntu-latest`: the image of a job that names none. They are
     /// aliases, never runner tags.
     pub runs_on_images: BTreeMap<String, String>,
+    /// The commit's files, listed when a job has `exists:`; or why they can't be.
+    pub files: Result<Arc<[String]>, String>,
 }
 
 impl Context {
@@ -496,7 +507,18 @@ impl Planner<'_> {
             self.errs.push(Error::invalid(spec.name.pos, &spec.name.path, "the image name is empty"));
             return None;
         }
-        Some(proto::Image { name, entrypoint: spec.entrypoint.clone(), credentials: None })
+        let platform = match &spec.platform {
+            None => None,
+            Some(t) => {
+                let p = self.render(t, matrix)?;
+                if !PLATFORMS.contains(&p.as_str()) {
+                    self.errs.push(Error::invalid(t.pos, &t.path, format!("`{p}` is not a platform: {}", PLATFORMS.join(", "))));
+                    return None;
+                }
+                Some(p)
+            }
+        };
+        Some(proto::Image { name, entrypoint: spec.entrypoint.clone(), credentials: None, pull_policy: spec.pull_policy, platform })
     }
 
     fn job(&mut self, job: &Job, combo: Option<&[(String, String)]>) -> Option<(PlannedJob, Option<When>, Shimmed)> {
@@ -549,9 +571,7 @@ impl Planner<'_> {
         // executor, which has no services
         let image = match (spec, alias) {
             (Some(s), _) => self.image(s, combo).map(Some),
-            (None, Some(alias)) => {
-                Some(Some(proto::Image { name: self.ctx.runs_on_images[&alias].clone(), entrypoint: None, credentials: None }))
-            }
+            (None, Some(alias)) => Some(Some(proto::Image::new(self.ctx.runs_on_images[&alias].clone()))),
             (None, None) if !job.services.is_empty() => {
                 let known: Vec<&str> = self.ctx.runs_on_images.keys().map(String::as_str).collect();
                 let label = match known.is_empty() {
@@ -1027,6 +1047,16 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
         if !crate::trigger::paths_ok(job.paths.as_deref(), job.paths_ignore.as_deref(), ctx.event.changed()) {
             continue;
         }
+        if let Some(patterns) = &job.exists {
+            match &ctx.files {
+                Ok(files) if crate::trigger::exists_ok(patterns, files) => {}
+                Ok(_) => continue,
+                Err(why) => {
+                    p.errs.push(Error::invalid(job.pos, &format!("jobs.{}.exists", job.key), why.as_str()));
+                    continue;
+                }
+            }
+        }
         let combos: Vec<Option<Vec<(String, String)>>> = match &job.matrix {
             None => vec![None],
             Some(m) => match expand(m) {
@@ -1339,6 +1369,7 @@ mod tests {
             base_ref: None,
             head_ref: None,
             runs_on_images: Default::default(),
+            files: Err("not listed".into()),
         }
     }
 

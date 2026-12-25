@@ -448,6 +448,64 @@ async fn every_workflow_must_pass(pool: sqlx::PgPool) {
     assert_eq!(owner.ok_get(&mrp).await["state"], "merged");
 }
 
+/// A merge that fails for a reason of the server's own (here the database,
+/// once the target moved) is tried again: the car stays on the train, isn't
+/// rebuilt by what else refreshes it, and its source branch goes at the end.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_merge_the_server_failed_is_tried_again(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    let mut runner = Runner::start(&srv, &owner, project).await;
+    let work = srv.work_dir("rt");
+    push_ci(&srv, &work, REPO, CI, "sha1").await;
+    let url = srv.http_url("olivia", REPO);
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true,
+                    "merge_trains_enabled": true }),
+        )
+        .await;
+    must(git(&work, &["checkout", "-q", "-b", "a", "main"]).await);
+    commit_file(&work, "a.txt", "a\n", "add a").await;
+    must(git(&work, &["push", "-q", &url, "a"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "a", "title": "Add a" })).await;
+    let mrp = format!("/api/v1/projects/{project}/merge_requests/1");
+    owner.ok_post(&format!("{mrp}/merge_train"), json!({ "remove_source_branch": true })).await;
+    let train = srv.state.storage.resolve(project, "refs/merge-requests/1/train").await.unwrap().unwrap();
+    // the first two merges recorded fail; a sequence counts even when rolled back
+    sqlx::raw_sql(
+        "CREATE SEQUENCE tries;
+         CREATE FUNCTION fail_twice() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN IF nextval('tries') < 3 THEN RAISE 'the database is away'; END IF; RETURN NEW; END $$;
+         CREATE TRIGGER fail_twice BEFORE UPDATE ON merge_requests FOR EACH ROW
+             WHEN (NEW.state = 'merged' AND OLD.state <> 'merged') EXECUTE FUNCTION fail_twice()",
+    )
+    .execute(&srv.state.db)
+    .await
+    .unwrap();
+    train_job(&srv, &mut runner, 1).await.complete(&srv, &[], Outcome::Success).await;
+    must(git(&work, &["push", "-q", &url, "a:refs/heads/other"]).await);
+    let merged = eventually("the merge tried again", std::time::Duration::from_secs(60), || async {
+        let mr = owner.ok_get(&mrp).await;
+        (mr["state"] == "merged").then_some(mr)
+    })
+    .await;
+    let main = srv.state.storage.resolve(project, "refs/heads/main").await.unwrap().unwrap();
+    assert_eq!(merged["merge_commit_sha"], main.as_str(), "{merged}");
+    assert_eq!(main, train, "no second merge");
+    eventually("the source branch to go", std::time::Duration::from_secs(10), || async {
+        srv.state.storage.resolve(project, "refs/heads/a").await.unwrap().is_none().then_some(())
+    })
+    .await;
+    let tries: i64 = sqlx::query_scalar("SELECT last_value FROM tries").fetch_one(&srv.state.db).await.unwrap();
+    assert_eq!(tries, 3);
+    let notes = owner.ok_get(&format!("{mrp}/notes")).await;
+    assert!(!notes.to_string().contains("removed this merge request"), "{notes}");
+}
+
 /// With auto-cancel of redundant pipelines on, a car's train pipeline (same
 /// merge request and branch, another commit) doesn't cancel the merge
 /// request's own pipeline, which would take the car off the train at once.

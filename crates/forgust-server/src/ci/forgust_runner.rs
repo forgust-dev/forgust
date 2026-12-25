@@ -28,7 +28,8 @@ use forgust_runner_protocol::auth::{
 };
 use forgust_runner_protocol::job::JobId;
 use forgust_runner_protocol::message::{
-    FailureReason, Finished, HostUsage, MAX_CACHE_PROJECTS, Outcome, RefuseReason, ResumeAction, ResumeJob, ResumedJob, Welcome,
+    FEATURE_IMAGE_OPTIONS, FailureReason, Finished, HostUsage, MAX_CACHE_PROJECTS, Outcome, RefuseReason, ResumeAction, ResumeJob,
+    ResumedJob, Welcome,
 };
 use forgust_runner_protocol::register::{RegisterError, RegisterRequest, RegisterResponse};
 use forgust_runner_protocol::{PROTOCOL_VERSION, RunnerMsg, ServerMsg, frame};
@@ -85,7 +86,8 @@ impl Connected {
         id
     }
 
-    fn remove(&self, runner: i64, id: u64) {
+    /// Close connection `id` of `runner`, unless a newer one took its place.
+    pub(super) fn remove(&self, runner: i64, id: u64) {
         let mut conns = self.conns.lock().unwrap();
         if conns.get(&runner).is_some_and(|c| c.id == id) {
             conns.remove(&runner);
@@ -207,6 +209,8 @@ struct Admitted {
     resources: Option<serde_json::Value>,
     /// The URL it reached this server at, as it signed it.
     url: Option<String>,
+    /// What it supports beyond the protocol's first version.
+    features: Vec<String>,
 }
 
 /// A runner's answer to `Assign` must come within this.
@@ -246,6 +250,8 @@ struct Session {
     via: Option<String>,
     /// Free slots, as the runner last said, less the jobs sent since.
     free: Free,
+    /// What it supports, as its `Hello` said.
+    features: Vec<String>,
     offered: HashMap<i64, Offered>,
     /// Jobs back in the queue after no answer to their assignment, and
     /// canceled on the runner, until it says it doesn't run them (`Reject`,
@@ -306,12 +312,13 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String, over_tls: b
         }
     };
 
-    let (logs, mut log_answers) = Logs::new(state.clone(), runner);
+    let (logs, mut log_answers) = Logs::new(state.clone(), runner, conn);
     let mut s = Session {
         state: state.clone(),
         runner,
         via: admitted.url.filter(|_| over_tls),
         free: admitted.free,
+        features: admitted.features,
         offered: HashMap::new(),
         revoked: HashSet::new(),
         cancels: HashSet::new(),
@@ -488,7 +495,14 @@ impl Session {
                     return Ok(());
                 }
             };
-            let job = match workflows::runner_job(&self.state, &runner, &build, &token, self.via.as_deref()).await {
+            // refused before its secrets are read
+            let planned = workflows::planned_job(&build);
+            let images = planned.iter().flat_map(|j| j.image.iter().chain(j.services.iter().map(|s| &s.image)));
+            let job = match supported(images, &self.features) {
+                Ok(()) => workflows::runner_job(&self.state, &runner, &build, &token, self.via.as_deref()).await,
+                Err(problem) => Err(problem.into()),
+            };
+            let job = match job {
                 Ok(j) => j,
                 Err(e) => {
                     // never at the head of the queue for good
@@ -639,20 +653,18 @@ impl Session {
             }
             RunnerMsg::ActionPinned { job, reference, digest } => {
                 // what a runner says is shown on the job page: kept within reason
-                let sane = reference.len() <= 1024 && !reference.contains(char::is_control) && forgust_oci::valid_digest(&digest);
-                if sane
-                    && self.holds(job).await.is_some()
-                    && let Err(e) = forgust_db::ci_actions::add(
-                        db,
-                        job.0,
-                        &reference,
-                        &digest,
-                        None,
-                        forgust_runner_protocol::job::MAX_FUNCTIONS as i64,
-                    )
-                    .await
-                {
-                    tracing::warn!(job = job.0, "recording a function's pin: {e}");
+                let sane = reference.len() <= crate::ci::actions::MAX_REFERENCE
+                    && !reference.contains(char::is_control)
+                    && forgust_oci::valid_digest(&digest);
+                if sane && let Some(b) = self.holds(job).await {
+                    let max = forgust_runner_protocol::job::MAX_FUNCTIONS as i64;
+                    match forgust_db::ci_actions::add(db, job.0, &reference, &digest, None, max).await {
+                        Ok(true) => {
+                            crate::ci::actions::record_uses(&self.state, b.project_id, true, [(&*reference, &*digest)]).await;
+                        }
+                        Ok(false) => {}
+                        Err(e) => tracing::warn!(job = job.0, "recording a function's pin: {e}"),
+                    }
                 }
                 vec![]
             }
@@ -853,7 +865,15 @@ async fn handshake(state: &AppState, socket: &mut WebSocket, ip: &str, over_tls:
     send(socket, &ServerMsg::Welcome(welcome)).await.map_err(|_| protocol("send failed"))?;
     let free = Free::of(&hello.executors, std::iter::empty());
     let executors = serde_json::to_value(&hello.executors).unwrap_or_default();
-    Ok(Admitted { runner: hello.runner_id, free, name: hello.name, executors, resources: resources(hello.host), url })
+    Ok(Admitted {
+        runner: hello.runner_id,
+        free,
+        name: hello.name,
+        executors,
+        resources: resources(hello.host),
+        url,
+        features: hello.features,
+    })
 }
 
 /// The URL, of those this server is reached at, whose challenge the signature
@@ -907,6 +927,19 @@ fn check_way(url: &str, external: &str, over_tls: bool) -> Result<(), String> {
     // through a proxy, jobs are given `external_url`
     if url.starts_with("https://") && !over_tls && in_clear(external) {
         return Err(format!("{url} is a proxy's, but server.external_url is plain http, and jobs would use it: set it to the https URL"));
+    }
+    Ok(())
+}
+
+/// Refuses a job that a runner without the feature it needs would run some other way.
+fn supported<'a>(
+    mut images: impl Iterator<Item = &'a forgust_runner_protocol::job::Image>,
+    features: &[String],
+) -> Result<(), workflows::JobProblem> {
+    if images.any(|i| i.has_options()) && !features.iter().any(|f| f == FEATURE_IMAGE_OPTIONS) {
+        return Err(workflows::JobProblem(
+            "this runner is of an earlier release, without an image's `pull-policy` and `platform`: update it".into(),
+        ));
     }
     Ok(())
 }
@@ -1051,6 +1084,17 @@ async fn started(state: &AppState, build: &Build) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runner_without_image_options_gets_no_job_that_uses_them() {
+        use forgust_runner_protocol::job::Image;
+        let plain = Image::new("alpine");
+        let other = Image { platform: Some("linux/arm64".into()), ..Image::new("alpine") };
+        let has = [FEATURE_IMAGE_OPTIONS.to_owned()];
+        assert!(supported([&plain].into_iter(), &[]).is_ok());
+        assert!(supported([&plain, &other].into_iter(), &has).is_ok());
+        assert!(supported([&plain, &other].into_iter(), &[]).unwrap_err().to_string().contains("update it"));
+    }
 
     #[test]
     fn an_offer_does_not_age_while_its_answer_waits_unread() {

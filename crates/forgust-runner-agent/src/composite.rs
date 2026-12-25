@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use crate::action::{Called, Deadline, Found, Origin, Prefer, at, text_of, val_of};
 use crate::step::{Gate, StepState};
-use crate::{Agent, Ran, RunScope, files, step};
+use crate::{Agent, Ran, RunScope, files, path_of, step};
 
 /// What a step of an action names: an action or a function, found and
 /// read, or a Docker image (`docker://`).
@@ -34,6 +34,11 @@ enum Used {
     Action(Box<Found>),
     Image(String),
 }
+
+/// What `actions/github-script` gets for a token it isn't given. It refuses
+/// an empty one before it runs its script, and many never use it (codecov's
+/// action runs one). No secret, and no token anywhere.
+pub(crate) const NO_TOKEN: &str = "not-given";
 
 /// What one run of an action has while its steps run.
 struct Frame<'a> {
@@ -189,7 +194,7 @@ impl Agent {
             }
         }
         for i in &a.inputs {
-            let value = match (given.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(&i.name)), &i.default) {
+            let mut value = match (given.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(&i.name)), &i.default) {
                 (Some((_, v)), _) => v.clone(),
                 (None, Some(d)) => {
                     self.action_text(d, &fr, env).map_err(|e| Ran::Invalid(format!("the default of input `{}`: {e}", i.name)))?
@@ -197,7 +202,12 @@ impl Agent {
                 (None, None) if i.required => return Err(Ran::Invalid(format!("input `{}` is required", i.name))),
                 (None, None) => String::new(),
             };
-            if fr.withheld.take() {
+            let withheld = fr.withheld.take();
+            // withheld here, or from the action around it, which then gave it empty
+            if found.github_script && i.name == "github-token" && value.is_empty() {
+                value = NO_TOKEN.to_owned();
+                self.line("\x1b[33mThe script runs without this job's token: one that needs it is given it by `with: { github-token: \"${{ github.token }}\" }`\x1b[0m");
+            } else if withheld {
                 self.line(&format!(
                     "\x1b[33mInput `{0}` is left empty: its default is this job's token, given only by `with: {{ {0}: \"${{{{ github.token }}}}\" }}`\x1b[0m",
                     i.name
@@ -280,12 +290,13 @@ impl Agent {
     ) -> Vec<(String, String)> {
         let applied = self.apply(written);
         let mut set = applied.env;
-        for d in applied.path {
-            let current = env.iter().chain(&set).rev().find(|(k, _)| k == "PATH").map_or_else(String::new, |(_, v)| v.clone());
-            let path = if current.is_empty() { d } else { format!("{d}:{current}") };
-            set.push(("PATH".into(), path));
-        }
         env.extend(set.iter().cloned());
+        for d in applied.path {
+            // what the step exported (`PATH` too) counts before the directories it adds
+            let path = ("PATH".to_owned(), format!("{d}:{}", path_of(env)));
+            env.push(path.clone());
+            set.push(path);
+        }
         exported.extend(set);
         applied.outputs
     }

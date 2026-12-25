@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import {
   Bell,
+  Blocks,
   Boxes,
   Building2,
   CalendarClock,
@@ -399,6 +400,7 @@ const ADMIN_ICONS: Record<AdminPath, ReactNode> = {
   projects: <FolderGit2 size={16} />,
   storage: <HardDrive size={16} />,
   runners: <Server size={16} />,
+  actions: <Blocks size={16} />,
   jobs: <ListChecks size={16} />,
   health: <HeartPulse size={16} />,
   backups: <DatabaseBackup size={16} />,
@@ -428,6 +430,7 @@ const AREA_WORDS: Record<string, string> = {
   "/admin/dependency-updates": "renovate",
   "/admin/secret-storage": "openbao vault secrets keys signing",
   "/admin/security-scanning": "sast",
+  "/admin/actions": "marketplace github functions uses",
   "/admin/audit": "events",
   "/profile": "name picture",
   "/profile/tokens": "personal api",

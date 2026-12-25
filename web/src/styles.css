@@ -13077,6 +13077,20 @@ button.test-case-row:hover {
     flex-basis: calc(100% - var(--control-h) - 14px);
   }
 }
+/* the admin area's actions: a long reference or URL takes more lines */
+.admin-action-name {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 601px) {
+  .admin-action-used {
+    min-width: 300px;
+  }
+}
+.admin-action-projects {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
 /* the health checks: their names in a column; on a phone, a check's name and time on a line,
    what it found under them */
 .health-row > .health-name {

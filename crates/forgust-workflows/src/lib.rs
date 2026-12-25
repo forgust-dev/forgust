@@ -78,6 +78,7 @@ mod tests {
             base_ref: None,
             head_ref: None,
             runs_on_images: Default::default(),
+            files: Err("not listed".into()),
         };
         let jobs = plan(&wf, &ctx).unwrap_or_else(|e| panic!("{e}"));
         let mut names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();

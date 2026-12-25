@@ -401,13 +401,13 @@ pub fn has(cmd: &str) -> bool {
 pub async fn wait_jobs(state: &AppState) {
     // up to 30 s: a full parallel suite slows the job queue down
     for _ in 0..600 {
-        let n: i64 = sqlx::query_scalar(
+        let left: Result<i64, _> = sqlx::query_scalar(
             "SELECT count(*) FROM graphile_worker._private_jobs WHERE (attempts = 0 AND run_at <= now()) OR locked_at IS NOT NULL",
         )
         .fetch_one(&state.db)
-        .await
-        .unwrap_or(0);
-        if n == 0 {
+        .await;
+        // no answer (the pool is busy) isn't "none left"
+        if matches!(left, Ok(0)) {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

@@ -83,6 +83,71 @@ async fn docker_ps(label: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// `forgust-runner exec`: no server at all.
+#[tokio::test]
+async fn exec_runs_a_job_of_the_working_tree() {
+    if !enabled() {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let (agent, runner) = tokio::task::spawn_blocking(|| (step_agent(), runner_binary())).await.unwrap();
+    let (repo, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        "on: push
+jobs:
+  test:
+    image: {image}
+    cache: [{{ key: deps, paths: [deps] }}]
+    steps:
+      - run: cat committed.txt changed.txt; echo \"key=$KEY region=$REGION\"; git status --porcelain | sed 's/^/dirty /'
+      - run: if [ -f deps/x ]; then echo cache-hit; fi; mkdir -p deps; echo x > deps/x; echo job > changed.txt
+      - run: exit ${{CODE:-0}}
+"
+    );
+    let work = repo.path();
+    must(git(work, &["init", "-q", "-b", "main", "."]).await);
+    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
+    std::fs::write(work.join(".forgust/workflows/ci.yml"), workflow).unwrap();
+    std::fs::write(work.join("changed.txt"), "before\n").unwrap();
+    commit_file(work, "committed.txt", "in-the-commit\n", "one").await;
+    must(git(work, &["add", "."]).await);
+    must(git(work, &["commit", "-qm", "two"]).await);
+    std::fs::write(work.join("changed.txt"), "not-committed\n").unwrap();
+
+    let exec = async |more: &[&str]| {
+        let out = tokio::process::Command::new(&runner)
+            .current_dir(work)
+            .args(["exec", ".forgust/workflows/ci.yml", "--job", "test", "--var", "REGION=eu", "--secret", "KEY", "--agent"])
+            .arg(&agent)
+            .arg("--cache-dir")
+            .arg(cache.path())
+            .args(more)
+            .env("KEY", "s3cr3t-value-123")
+            .output()
+            .await
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        (out.status.code(), text)
+    };
+    let (code, log) = exec(&[]).await;
+    assert_eq!(code, Some(0), "{log}");
+    for has in ["in-the-commit\nnot-committed\n", "key=[MASKED] region=eu", "Job succeeded"] {
+        assert!(log.contains(has), "{has}: {log}");
+    }
+    assert!(!log.contains("\ndirty ") && !log.contains("\ncache-hit") && !log.contains("section_"), "{log}");
+    // the caches stay, the script's exit code is the command's, the user's files are theirs
+    let (code, log) = exec(&["--var", "CODE=7"]).await;
+    assert_eq!(code, Some(7), "{log}");
+    assert!(log.contains("\ncache-hit"), "{log}");
+    assert_eq!(std::fs::read_to_string(work.join("changed.txt")).unwrap(), "not-committed\n");
+    for what in [&["ps", "-a", "--format", "{{.Names}}"][..], &["network", "ls", "--format", "{{.Name}}"], &["volume", "ls", "-q"]] {
+        let left = tokio::process::Command::new(cli()).args(what).output().await.unwrap();
+        let left = String::from_utf8_lossy(&left.stdout);
+        assert!(!left.contains("forgust-job--") && !left.contains("forgust-runner--"), "{left}");
+    }
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn jobs_run_in_docker(pool: sqlx::PgPool) {
     if !enabled() {
@@ -1020,9 +1085,12 @@ async fn start_runner(
         engine(&["volume", "rm", "-f", v]).await;
     }
     let agent = tokio::task::spawn_blocking(step_agent).await.unwrap();
+    // over the server's own TLS when the test asks for it
+    let (url, _) = srv.state.cfg.runner_url();
     let cfg_path = dir.join("config.toml");
-    let mut cfg = forgust_runner::register::register(&cfg_path, &srv.base, token, None).await.unwrap();
-    cfg.docker.slots = 2;
+    let mut cfg = forgust_runner::register::register(&cfg_path, &url, token, None).await.unwrap();
+    // more for the marketplace's many jobs
+    cfg.docker.slots = if std::env::var_os("FORGUST_TEST_MARKETPLACE").is_some() { 4 } else { 2 };
     cfg.docker.agent = Some(agent);
     if host_network {
         cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
@@ -1499,6 +1567,55 @@ async fn checkouts_come_from_the_runners_mirror(pool: sqlx::PgPool) {
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }
 
+/// `platform:` runs another build of the image (32-bit x86, which an amd64
+/// machine runs itself), and the tag's own build is still the next job's.
+/// `pull-policy: never` fails without the image.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_image_s_platform_and_pull_policy(pool: sqlx::PgPool) {
+    if !enabled() || std::env::consts::ARCH != "x86_64" {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, false).await;
+
+    let image = env("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
+    let job = |name: &str, needs: &str, image: &str| {
+        format!(
+            "  {name}:\n    checkout: false\n    needs: [{needs}]\n    image: {image}\n    steps: [{{ run: echo \"arch=$(apk --print-arch)\" }}]\n"
+        )
+    };
+    let x86 = format!("{{ name: \"{image}\", platform: linux/386 }}");
+    let workflow = format!(
+        "on: push\njobs:\n{}{}{}{}",
+        job("a-x86", "", &x86),
+        job("b-own", "a-x86", &format!("\"{image}\"")),
+        job("c-x86", "b-own", &format!("{{ name: \"{image}\", platform: linux/386, pull-policy: always }}")),
+        job("d-never", "", "{ name: forgust.invalid/none, pull-policy: never }"),
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let mut builds = pipeline_ended(&srv, project, 1, 4).await;
+    builds.sort_by(|a, b| a.name.cmp(&b.name));
+    for (b, (status, says)) in builds.iter().zip([
+        ("success", "arch=x86\n"),
+        ("success", "arch=x86_64\n"),
+        ("success", "arch=x86\n"),
+        ("failed", "forgust.invalid/none:latest isn't on this runner, and its pull policy is `never`"),
+    ]) {
+        let log = job_log(&owner, project, b.id).await.replace('\r', "");
+        assert!(b.status == status && log.contains(says), "{}: {}\n{log}", b.name, b.status);
+    }
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+    let _ = engine(&["network", "rm", &format!("forgust-runner-{runner_id}-jobs")]).await;
+}
+
 /// Jobs start in a container made ahead for their image, with services too:
 /// the first job of an image starts as before, the next in a warm one,
 /// which goes with it (its volumes too) and is made again; the runner's
@@ -1850,4 +1967,83 @@ async fn a_machine_becomes_a_runner_in_one_command(pool: sqlx::PgPool) {
     let (_, runner_log) = engine(&["exec", &name, "cat", "/tmp/runner.log"]).await;
     assert_eq!(status, "success", "{log}\n--- runner:\n{runner_log}");
     assert!(log.contains("user=forgust-ci in=/var/lib/forgust-runner/builds/"), "{log}");
+}
+
+/// The marketplace's most used actions, from github.com, one job each
+/// (`fixtures/marketplace.yml`), over the server's own TLS: those that work
+/// here, and what the others say. Opt in with `FORGUST_TEST_MARKETPLACE` too,
+/// a folder for the jobs' logs: it needs github.com, and tells what the
+/// actions do today, so CI doesn't run it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn marketplace_actions(pool: sqlx::PgPool) {
+    const NO_API: &str = "Forgust doesn't have GitHub's API";
+    const NO_ENGINE: &str = "failed to connect to the docker API";
+    /// The jobs that fail, and what their log says.
+    const FAIL: &[(&str, &str)] = &[
+        // the example keys of AWS's documentation, which AWS itself refuses
+        ("aws-credentials", "The security token included in the request is invalid"),
+        ("docker-qemu", NO_ENGINE),
+        ("docker-buildx", NO_ENGINE),
+        ("docker-build-push", NO_ENGINE),
+        ("gh-release", NO_API),
+        ("script-api", NO_API),
+        ("script-graphql", NO_API),
+        ("create-pull-request", NO_API),
+        ("stale", NO_API),
+    ];
+    /// It takes any error of the API for a merge request that isn't there.
+    const DOES_NOTHING: (&str, &str) = ("labeler", "Could not find pull request #1, skipping");
+    let logs = std::env::var_os("FORGUST_TEST_MARKETPLACE").map(std::path::PathBuf::from);
+    let Some(logs) = logs.filter(|_| enabled()) else {
+        eprintln!("skipped: set FORGUST_TEST_MARKETPLACE to a folder for the logs, to run github.com's actions");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let node_dir = test_node_dir(dir.path()).expect("a Node (FORGUST_TEST_NODE_DIR)");
+    let _turn = ENGINE.lock().await;
+    let srv = TestServer::start_with(pool, |c| c.server.runner_tls_url = "https://localhost:{port}".into()).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    // the job's token doesn't push
+    let push = owner.ok_post("/api/v1/user/tokens", json!({ "name": "push", "scopes": ["write_repository"] })).await;
+    owner
+        .ok_post(&format!("/api/v1/projects/{project}/variables"), json!({ "key": "PUSH_TOKEN", "value": push["token"], "masked": true }))
+        .await;
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), Some(&node_dir), true).await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, "go.mod", "module example.com/app\n\ngo 1.25\n", "go").await;
+    commit_file(&work, "main.go", "package main\n\nfunc main() {}\n", "main").await;
+    commit_file(&work, "Dockerfile", "FROM scratch\nCOPY main.go /\n", "image").await;
+    commit_file(&work, ".forgust/workflows/ci.yml", include_str!("fixtures/marketplace.yml"), "ci").await;
+    must(git(&work, &["push", "-q", &srv.http_url("alice", "alice/app"), "main"]).await);
+    let builds = eventually("the jobs to end", Duration::from_secs(1800), || async {
+        let pipeline: Option<(i64, Option<String>)> = sqlx::query_as("SELECT id, yaml_errors FROM ci_pipelines WHERE project_id = $1")
+            .bind(project)
+            .fetch_optional(&srv.state.db)
+            .await
+            .unwrap();
+        let (id, refused) = pipeline?;
+        assert_eq!(refused, None, "the pipeline was refused");
+        let builds = forgust_db::ci::builds_of_pipeline(&srv.state.db, id).await.unwrap();
+        (!builds.is_empty() && builds.iter().all(ended)).then_some(builds)
+    })
+    .await;
+    let mut wrong = vec![];
+    for b in &builds {
+        let log = job_log(&owner, project, b.id).await;
+        std::fs::write(logs.join(format!("{}.log", b.name)), &log).unwrap();
+        println!("{:8} {}", b.status, b.name);
+        let as_said = match FAIL.iter().find(|(name, _)| *name == b.name) {
+            Some((_, why)) => b.status == "failed" && log.contains(why),
+            None => b.status == "success" && (b.name != DOES_NOTHING.0 || log.contains(DOES_NOTHING.1)),
+        };
+        if !as_said {
+            wrong.push(&b.name);
+        }
+    }
+    assert!(wrong.is_empty(), "not as said here and in the README: {wrong:?} (logs in {})", logs.display());
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
 }
