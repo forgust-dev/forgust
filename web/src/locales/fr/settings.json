@@ -4,11 +4,11 @@
   "repository": {
     "about": "Branches et tags protégés, règles de push, fichiers verrouillés et miroirs."
   },
-  "automation": {
-    "sub": "Analyse de sécurité intégrée, mises à jour des dépendances, relecture par IA et bot Forgust."
-  },
   "integrations": {
     "about": "Webhooks pour les autres services, et statistiques de ce projet dans les métriques Prometheus."
+  },
+  "automation": {
+    "sub": "Analyse de sécurité intégrée, mises à jour des dépendances, relecture par IA et bot Forgust."
   },
   "webhooks": {
     "project_description": "Appeler une URL quand quelque chose se passe dans ce projet.",
@@ -23,27 +23,30 @@
       "pipeline": "pipelines",
       "build": "jobs"
     },
+    "secret_signs": "Signe chaque envoi : {{header}}. Un secret généré ({{prefix}}…) le signe aussi selon Standard Webhooks.",
+    "generate_secret": "Générer un secret",
+    "copy_secret": "Copiez ce secret chez le destinataire maintenant. Il ne sera plus affiché.",
+    "added": "Webhook ajouté",
+    "json_signed": "Le contenu JSON de l’événement, tel que GitLab l’envoie. Aussi signé avec les clés de ce serveur (HTTP Message Signatures), publiées à l’adresse {{keys}}.",
     "json": "Contenu JSON (au format de GitLab)",
+    "check_hook_id": "Un destinataire qui se fie aux clés de ce serveur doit aussi vérifier {{header}} : tous les projets d’ici sont signés avec les mêmes clés.",
     "add": "Ajouter un webhook",
     "new": "Nouveau webhook",
     "add_webhook": "Ajouter le webhook",
     "url": "URL",
     "url_hint": "Les adresses privées et locales sont refusées",
     "secret": "Secret",
-    "secret_signs": "Signe chaque envoi : {{header}}. Un secret généré ({{prefix}}…) le signe aussi selon Standard Webhooks.",
-    "generate_secret": "Générer un secret",
-    "copy_secret": "Copiez ce secret chez le destinataire maintenant. Il ne sera plus affiché.",
-    "added": "Webhook ajouté",
     "posts": "Format",
-    "json_signed": "Le contenu JSON de l’événement, tel que GitLab l’envoie. Aussi signé avec les clés de ce serveur (HTTP Message Signatures), publiées à l’adresse {{keys}}.",
-    "check_hook_id": "Un destinataire qui se fie aux clés de ce serveur doit aussi vérifier {{header}} : tous les projets d’ici sont signés avec les mêmes clés.",
     "chat_hint": "Un court message par événement, au format du webhook entrant de l’application. Non envoyés : pipelines qui démarrent, jobs réussis, mises à jour des merge requests.",
     "empty": "Aucun webhook.",
     "called_on": "Appelé pour : {{events}}",
     "posts_on": "Envoie à {{app}} pour : {{events}}",
     "deliveries": "Envois",
+    "attempts_one": "{{count}} tentative · {{ms}} ms · {{when}}",
     "no_deliveries": "Aucun envoi pour l’instant.",
+    "attempts_many": "{{count}} de tentatives · {{ms}} ms · {{when}}",
     "delete_url": "Supprimer le webhook {{url}}",
+    "attempts_other": "{{count}} tentatives · {{ms}} ms · {{when}}",
     "delete_title": "Supprimer le webhook {{url}} ?",
     "delete_body": "Plus rien n’y est envoyé, et la liste de ses envois disparaît avec lui.",
     "delete": "Supprimer le webhook",
@@ -51,10 +54,7 @@
     "failed": "Échoué",
     "status": {
       "pending": "En attente"
-    },
-    "attempts_one": "{{count}} tentative · {{ms}} ms · {{when}}",
-    "attempts_many": "{{count}} de tentatives · {{ms}} ms · {{when}}",
-    "attempts_other": "{{count}} tentatives · {{ms}} ms · {{when}}"
+    }
   },
   "protect": {
     "levels": {
@@ -112,6 +112,20 @@
     "unprotect_pattern": "Ne plus protéger les branches {{name}} ?",
     "unprotect_body": "Sa règle disparaît : toute personne qui peut pousser vers le projet pourra y pousser, même en force."
   },
+  "push_rules": {
+    "max_size": "Taille maximale d’un fichier (Mo)",
+    "description": "Les contrôles que chaque push (et chaque commit fait dans le navigateur) doit passer.",
+    "secrets": "Refuser les fichiers qui ressemblent à des secrets (clés privées, identifiants)",
+    "signed": "N’accepter que les commits signés et vérifiés",
+    "max_size_hint": "0 : sans limite (les fichiers Git LFS ne comptent pas)",
+    "advanced": "Règles avancées : motifs pour les messages de commit, les e-mails des auteurs et les noms de branches",
+    "message": "Les messages de commit doivent correspondre à",
+    "not_message": "Les messages de commit ne doivent pas correspondre à",
+    "email": "Les e-mails des auteurs doivent correspondre à",
+    "branch": "Les noms des nouvelles branches doivent correspondre à",
+    "regex_example": "Une expression régulière, par ex. {{example}}",
+    "save": "Enregistrer les règles de push"
+  },
   "tags": {
     "description": "Qui peut créer les tags correspondants et exécuter leurs pipelines, qui reçoivent les variables CI protégées. Personne ne peut les déplacer ni les supprimer par un push ; les mainteneurs peuvent les supprimer ici.",
     "add": "Protéger un tag",
@@ -123,20 +137,6 @@
     "unprotect": "Ne plus protéger le tag {{name}} ?",
     "unprotect_pattern": "Ne plus protéger les tags {{name}} ?",
     "unprotect_body": "Sa règle disparaît : toute personne qui peut pousser vers le projet pourra créer et supprimer les tags correspondants."
-  },
-  "push_rules": {
-    "description": "Les contrôles que chaque push (et chaque commit fait dans le navigateur) doit passer.",
-    "secrets": "Refuser les fichiers qui ressemblent à des secrets (clés privées, identifiants)",
-    "signed": "N’accepter que les commits signés et vérifiés",
-    "max_size": "Taille maximale d’un fichier (Mo)",
-    "max_size_hint": "0 : sans limite (les fichiers Git LFS ne comptent pas)",
-    "advanced": "Règles avancées : motifs pour les messages de commit, les e-mails des auteurs et les noms de branches",
-    "message": "Les messages de commit doivent correspondre à",
-    "not_message": "Les messages de commit ne doivent pas correspondre à",
-    "email": "Les e-mails des auteurs doivent correspondre à",
-    "branch": "Les noms des nouvelles branches doivent correspondre à",
-    "regex_example": "Une expression régulière, par ex. {{example}}",
-    "save": "Enregistrer les règles de push"
   },
   "merge_checks": {
     "sub": "Ce qu’il faut à une merge request pour être fusionnée.",
@@ -398,47 +398,6 @@
     "delete_push_body": "Les modifications faites ici n’y sont plus envoyées.",
     "delete": "Supprimer le miroir"
   },
-  "tokens": {
-    "revoked": "Révoqué",
-    "revoke": "Révoquer"
-  },
-  "registries": {
-    "title": "Registres privés",
-    "any_type": "tout type",
-    "delete_name": "Supprimer {{name}}",
-    "delete_title": "Supprimer le registre {{name}} ?",
-    "delete_body": "Les mises à jour des dépendances ne s’y connectent plus : ce qu’il contient de privé n’est plus mis à jour.",
-    "delete": "Supprimer le registre",
-    "host": "Hôte",
-    "type": "Type",
-    "type_hint": "docker, npm, maven, pypi… (vide : tous)",
-    "password": "Mot de passe ou jeton",
-    "password_hint": "Stocké chiffré, plus jamais affiché.",
-    "add_registry": "Ajouter le registre",
-    "add": "Ajouter un registre"
-  },
-  "approvals": {
-    "title": "Approbations des merge requests",
-    "description": "Combien d’approbations il faut à une merge request, et de qui, pour être fusionnée.",
-    "add": "Ajouter une règle",
-    "new": "Nouvelle règle d’approbation",
-    "name": "Nom de la règle",
-    "required": "Approbations requises",
-    "from": "approbations",
-    "role": "Rôle minimum",
-    "and_above": "À partir du rôle {{role}}",
-    "add_rule": "Ajouter la règle",
-    "empty": "Aucune règle d’approbation : les merge requests peuvent être fusionnées sans approbation.",
-    "needs_one": "{{count}} approbation à partir du rôle {{role}}",
-    "needs_many": "{{count}} d’approbations à partir du rôle {{role}}",
-    "needs_other": "{{count}} approbations à partir du rôle {{role}}",
-    "delete_name": "Supprimer la règle d’approbation {{name}}",
-    "delete_title": "Supprimer la règle d’approbation « {{name}} » ?",
-    "delete_body_one": "Les merge requests n’ont plus besoin de {{count}} approbation pour cette règle.",
-    "delete_body_many": "Les merge requests n’ont plus besoin de {{count}} d’approbations pour cette règle.",
-    "delete_body_other": "Les merge requests n’ont plus besoin de {{count}} approbations pour cette règle.",
-    "delete": "Supprimer la règle"
-  },
   "machine_access": {
     "title": "Accès donnés",
     "project_description": "Les serveurs, scripts et services qui accèdent à ce projet sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
@@ -459,6 +418,9 @@
       "access_token": "Jeton d’accès"
     },
     "does": {
+      "read_api": "Lit l’API",
+      "api": "Lit et modifie par l’API",
+      "mcp": "Lit par MCP",
       "code_1": "Récupère le code",
       "code_2": "Récupère et pousse le code",
       "code_3": "Récupère et pousse le code, branches protégées comprises",
@@ -471,10 +433,7 @@
       "projects_1": "Lit les projets entiers",
       "projects_1_settings": "Lit les projets entiers et leurs paramètres",
       "projects_2": "Modifie les projets entiers",
-      "projects_3": "Modifie les projets entiers et leurs paramètres",
-      "read_api": "Lit l’API",
-      "api": "Lit et modifie par l’API",
-      "mcp": "Lit par MCP"
+      "projects_3": "Modifie les projets entiers et leurs paramètres"
     },
     "soon": "Expire bientôt",
     "idle": "Inutilisé depuis 3 mois",
@@ -485,6 +444,7 @@
     "expires": "expire {{when}}",
     "no_expiry": "n’expire jamais",
     "overlap": "l’ancien secret s’arrête {{when}}",
+    "name_example": "serveur-prod",
     "lines": {
       "code": {
         "name": "Dépôt",
@@ -536,6 +496,18 @@
         "for": "Terraform"
       }
     },
+    "expiry": "Expire",
+    "last_day": "Dernier jour",
+    "on_machine": "Sur la machine",
+    "key_added": "La clé est utilisable dès maintenant.",
+    "recipe": {
+      "git": "Git",
+      "docker": "Docker",
+      "kubernetes": "Kubernetes",
+      "api": "API",
+      "helm": "Helm",
+      "assistant": "Assistant"
+    },
     "ways": {
       "name": "Se connecte avec",
       "about": "une clé SSH n’ouvre que le dépôt",
@@ -552,15 +524,32 @@
         "for": "Collez sa clé publique"
       }
     },
+    "recipe_note": {
+      "git": "Git garde cette adresse dans le clone : les mises à jour suivantes n’ont besoin de rien d’autre.",
+      "docker": "Docker Compose utilise la même connexion.",
+      "kubernetes": "Indiquez ensuite <code>{{secret}}</code> sous <code>imagePullSecrets</code> dans le pod.",
+      "api": "Le même en-tête fonctionne sur toutes les adresses de l’API.",
+      "new_key": "La clé est enregistrée dans <code>{{file}}</code> et le clone continue de l’utiliser : les mises à jour suivantes n’ont besoin de rien d’autre.",
+      "helm_push": "<code>helm package .</code> crée le fichier à pousser.",
+      "helm_pull": "Remplacez <code>CHART</code> par le nom du chart.",
+      "assistant": "Les autres assistants prennent la même adresse et le même en-tête."
+    },
+    "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
+    "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
     "not_ssh": "pas avec une clé SSH",
+    "rotate": "Renouveler",
     "by_rule": "Selon leur règle",
+    "rotate_name": "Renouveler {{name}}",
     "with": "Avec {{name}}",
+    "rotate_title": "Renouveler « {{name}} »",
     "settings_too": "Paramètres compris",
-    "name_example": "serveur-prod",
+    "rotate_it": "Créer le nouveau secret",
     "name_hint": "La machine ou le service. Un accès chacun : vous pourrez en arrêter un sans les autres.",
+    "rotate_about": "L’accès garde son nom et ses droits, et reçoit un nouveau secret à placer sur la machine.",
+    "rotate_again": "Une machine utilise peut-être encore le secret d’avant, qui doit s’arrêter {{when}}. Si vous renouvelez à nouveau, il s’arrête tout de suite.",
     "public_key": "La ligne de son fichier <code>.pub</code>.",
-    "expiry": "Expire",
-    "last_day": "Dernier jour",
+    "old_secret": "L’ancien secret",
+    "old_secret_hint": "S’il a pu être divulgué, arrêtez-le maintenant.",
     "term": {
       "days_one": "Dans {{count}} jour",
       "days_many": "Dans {{count}} de jours",
@@ -568,47 +557,6 @@
       "date": "À une date",
       "never": "Jamais"
     },
-    "on_machine": "Sur la machine",
-    "key_added": "La clé est utilisable dès maintenant.",
-    "copy_key": "Copiez cette clé privée maintenant. Elle ne sera plus affichée.",
-    "not_served": {
-      "given": "Pas encore utilisé",
-      "rotated": "Nouveau secret pas encore utilisé",
-      "key": "Clé pas encore utilisée"
-    },
-    "served": {
-      "given": "Utilisé {{when}}",
-      "rotated": "Nouveau secret utilisé {{when}}",
-      "key": "Clé utilisée {{when}}"
-    },
-    "recipe": {
-      "git": "Git",
-      "docker": "Docker",
-      "helm": "Helm",
-      "kubernetes": "Kubernetes",
-      "api": "API",
-      "assistant": "Assistant"
-    },
-    "recipe_note": {
-      "git": "Git garde cette adresse dans le clone : les mises à jour suivantes n’ont besoin de rien d’autre.",
-      "new_key": "La clé est enregistrée dans <code>{{file}}</code> et le clone continue de l’utiliser : les mises à jour suivantes n’ont besoin de rien d’autre.",
-      "docker": "Docker Compose utilise la même connexion.",
-      "helm_push": "<code>helm package .</code> crée le fichier à pousser.",
-      "helm_pull": "Remplacez <code>CHART</code> par le nom du chart.",
-      "kubernetes": "Indiquez ensuite <code>{{secret}}</code> sous <code>imagePullSecrets</code> dans le pod.",
-      "api": "Le même en-tête fonctionne sur toutes les adresses de l’API.",
-      "assistant": "Les autres assistants prennent la même adresse et le même en-tête."
-    },
-    "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
-    "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
-    "rotate": "Renouveler",
-    "rotate_name": "Renouveler {{name}}",
-    "rotate_title": "Renouveler « {{name}} »",
-    "rotate_it": "Créer le nouveau secret",
-    "rotate_about": "L’accès garde son nom et ses droits, et reçoit un nouveau secret à placer sur la machine.",
-    "rotate_again": "Une machine utilise peut-être encore le secret d’avant, qui doit s’arrêter {{when}}. Si vous renouvelez à nouveau, il s’arrête tout de suite.",
-    "old_secret": "L’ancien secret",
-    "old_secret_hint": "S’il a pu être divulgué, arrêtez-le maintenant.",
     "overlaps": {
       "24": "Fonctionne encore 24 heures",
       "168": "Fonctionne encore 7 jours",
@@ -620,8 +568,60 @@
       "0": "L’ancien secret ne fonctionne plus."
     },
     "revoke_name": "Révoquer {{name}}",
+    "copy_key": "Copiez cette clé privée maintenant. Elle ne sera plus affichée.",
     "revoke_title": "Révoquer l’accès « {{name}} » ?",
     "revoke_body": "Ce qui l’utilise perd l’accès immédiatement.",
-    "revoke_access": "Révoquer l’accès"
+    "not_served": {
+      "given": "Pas encore utilisé",
+      "rotated": "Nouveau secret pas encore utilisé",
+      "key": "Clé pas encore utilisée"
+    },
+    "revoke_access": "Révoquer l’accès",
+    "served": {
+      "given": "Utilisé {{when}}",
+      "rotated": "Nouveau secret utilisé {{when}}",
+      "key": "Clé utilisée {{when}}"
+    }
+  },
+  "tokens": {
+    "revoked": "Révoqué",
+    "revoke": "Révoquer"
+  },
+  "registries": {
+    "title": "Registres privés",
+    "any_type": "tout type",
+    "delete_name": "Supprimer {{name}}",
+    "delete_title": "Supprimer le registre {{name}} ?",
+    "delete_body": "Les mises à jour des dépendances ne s’y connectent plus : ce qu’il contient de privé n’est plus mis à jour.",
+    "delete": "Supprimer le registre",
+    "host": "Hôte",
+    "type": "Type",
+    "type_hint": "docker, npm, maven, pypi… (vide : tous)",
+    "password": "Mot de passe ou jeton",
+    "password_hint": "Stocké chiffré, plus jamais affiché.",
+    "add_registry": "Ajouter le registre",
+    "add": "Ajouter un registre"
+  },
+  "approvals": {
+    "title": "Approbations des merge requests",
+    "description": "Combien d’approbations il faut à une merge request, et de qui, pour être fusionnée.",
+    "add": "Ajouter une règle",
+    "new": "Nouvelle règle d’approbation",
+    "name": "Nom de la règle",
+    "required": "Approbations requises",
+    "from": "approbations",
+    "role": "Rôle minimum",
+    "and_above": "À partir du rôle {{role}}",
+    "add_rule": "Ajouter la règle",
+    "empty": "Aucune règle d’approbation : les merge requests peuvent être fusionnées sans approbation.",
+    "needs_one": "{{count}} approbation à partir du rôle {{role}}",
+    "needs_many": "{{count}} d’approbations à partir du rôle {{role}}",
+    "needs_other": "{{count}} approbations à partir du rôle {{role}}",
+    "delete_name": "Supprimer la règle d’approbation {{name}}",
+    "delete_title": "Supprimer la règle d’approbation « {{name}} » ?",
+    "delete_body_one": "Les merge requests n’ont plus besoin de {{count}} approbation pour cette règle.",
+    "delete_body_many": "Les merge requests n’ont plus besoin de {{count}} d’approbations pour cette règle.",
+    "delete_body_other": "Les merge requests n’ont plus besoin de {{count}} approbations pour cette règle.",
+    "delete": "Supprimer la règle"
   }
 }

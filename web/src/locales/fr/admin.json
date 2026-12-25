@@ -1,10 +1,10 @@
 {
   "words": {
     "projects_count_one": "{{count}} projet",
-    "projects_count_many": "{{count}} de projets",
-    "projects_count_other": "{{count}} projets",
     "projects": "Projets",
+    "projects_count_many": "{{count}} de projets",
     "groups": "Groupes",
+    "projects_count_other": "{{count}} projets",
     "users": "Utilisateurs",
     "bots": "Bots",
     "jobs": "Jobs",
@@ -344,13 +344,13 @@
     "by_name": "Nom, de A à Z",
     "search": "Chemin ou nom",
     "no_project": "Aucun projet ne correspond à « {{term}} ».",
-    "none_projects": "Aucun projet pour l’instant.",
-    "no_group": "Aucun groupe ne correspond à « {{term}} ».",
-    "none_groups": "Aucun groupe pour l’instant.",
     "open_mrs": "MR ouvertes",
     "pipelines": "Pipelines (30 j)",
+    "none_projects": "Aucun projet pour l’instant.",
     "last_activity": "Dernière activité",
+    "no_group": "Aucun groupe ne correspond à « {{term}} ».",
     "repository_size": "dépôt {{size}}",
+    "none_groups": "Aucun groupe pour l’instant.",
     "repack": "Réempaqueter",
     "created": "Création"
   },
@@ -568,32 +568,6 @@
     "memory": "Mémoire (Mio)",
     "memory_hint": "De 256 à 65 536"
   },
-  "actions": {
-    "search": "Action, commit ou projet",
-    "sources": "D’où peuvent venir les actions",
-    "default": "<code>owner/repo@v1</code> vient de",
-    "no_default": "nulle part : les workflows donnent l’URL complète d’une action",
-    "allowed": "Sources autorisées",
-    "any": "toutes",
-    "set_in": "Se règle dans le fichier de configuration (<code>ci.actions_default</code>, <code>ci.action_sources</code>).",
-    "action": "Action",
-    "projects": "Utilisée par",
-    "last_used": "Dernière utilisation",
-    "kinds": {
-      "action": "Dépôt Git",
-      "image": "Image Docker",
-      "action_image": "Image d’une action",
-      "function": "Fonction"
-    },
-    "not_allowed": "Non autorisée",
-    "not_allowed_about": "Les sources réglées aujourd’hui l’excluent : un nouveau pipeline qui l’utilise échoue.",
-    "more_one": "et {{count}} autre",
-    "more_many": "et {{count}} autres",
-    "more_other": "et {{count}} autres",
-    "none": "Aucune action utilisée pour l’instant. La liste se remplit au fil des pipelines ; une action inutilisée depuis {{days}} jours en sort.",
-    "none_found": "Aucune action ne correspond à « {{term}} ».",
-    "about": "Ce que les pipelines ont utilisé ces {{days}} derniers jours, avec le commit ou l’empreinte pris par le dernier de chaque projet. Les actions intégrées à Forgust et celles du dépôt lui-même ne sont pas listées."
-  },
   "secrets": {
     "about": "Conserve les clés et les secrets hors de Forgust, dans OpenBao ou HashiCorp Vault. Configurez-le dans la section <code>[secret_storage]</code> du fichier de configuration, puis redémarrez Forgust. <a>Comment le configurer</a>",
     "none": "Aucun stockage des secrets n’est configuré",
@@ -663,5 +637,31 @@
       "folder": "dossier <code>{{name}}</code>",
       "role": "rôle <code>{{name}}</code>"
     }
+  },
+  "actions": {
+    "search": "Action, commit ou projet",
+    "sources": "D’où peuvent venir les actions",
+    "default": "<code>owner/repo@v1</code> vient de",
+    "no_default": "nulle part : les workflows donnent l’URL complète d’une action",
+    "allowed": "Sources autorisées",
+    "any": "toutes",
+    "set_in": "Se règle dans le fichier de configuration (<code>ci.actions_default</code>, <code>ci.action_sources</code>).",
+    "action": "Action",
+    "projects": "Utilisée par",
+    "last_used": "Dernière utilisation",
+    "kinds": {
+      "action": "Dépôt Git",
+      "image": "Image Docker",
+      "action_image": "Image d’une action",
+      "function": "Fonction"
+    },
+    "not_allowed": "Non autorisée",
+    "not_allowed_about": "Les sources réglées aujourd’hui l’excluent : un nouveau pipeline qui l’utilise échoue.",
+    "more_one": "et {{count}} autre",
+    "more_many": "et {{count}} autres",
+    "more_other": "et {{count}} autres",
+    "none": "Aucune action utilisée pour l’instant. La liste se remplit au fil des pipelines ; une action inutilisée depuis {{days}} jours en sort.",
+    "none_found": "Aucune action ne correspond à « {{term}} ».",
+    "about": "Ce que les pipelines ont utilisé ces {{days}} derniers jours, avec le commit ou l’empreinte pris par le dernier de chaque projet. Les actions intégrées à Forgust et celles du dépôt lui-même ne sont pas listées."
   }
 }

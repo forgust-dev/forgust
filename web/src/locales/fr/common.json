@@ -16,12 +16,12 @@
   "back_to_home": "Retour à l’accueil",
   "page_failed": "Cette page n’a pas pu s’afficher",
   "page_not_loaded": "Elle n’a pas pu se charger. Vérifiez votre connexion, puis rechargez la page.",
-  "unreachable": "Le serveur est injoignable. Vérifiez votre connexion.",
   "visibility": {
     "private": "Privé",
     "internal": "Interne",
     "public": "Public"
   },
+  "unreachable": "Le serveur est injoignable. Vérifiez votre connexion.",
   "state": {
     "opened": "Ouvert",
     "draft": "Brouillon",
@@ -66,8 +66,8 @@
     "link": "Lien copié",
     "link_to": "Lien vers « {{name}} » copié",
     "value": "Copier la valeur",
-    "command": "Copier la commande pour {{name}}",
-    "sha": "Copier le SHA complet"
+    "sha": "Copier le SHA complet",
+    "command": "Copier la commande pour {{name}}"
   },
   "outline": "Sommaire",
   "bad_diagram": "Diagramme non valide : {{error}}",
@@ -85,8 +85,8 @@
     "suggestions": "Suggestions",
     "upload_failed": "échec du téléversement",
     "empty": "Rien à afficher.",
-    "rendering": "Préparation de l’aperçu…",
     "ai": "IA",
+    "rendering": "Préparation de l’aperçu…",
     "unavailable": "Aperçu indisponible."
   },
   "date": {
@@ -99,10 +99,10 @@
     "date": "Date",
     "time": "Heure",
     "time_hint": "Une heure de la journée, HH:MM",
-    "not_one": "Une date qui existe, écrite AAAA-MM-JJ",
-    "too_early": "Pas avant le {{day}}",
     "today": "Aujourd’hui",
-    "yesterday": "Hier"
+    "yesterday": "Hier",
+    "not_one": "Une date qui existe, écrite AAAA-MM-JJ",
+    "too_early": "Pas avant le {{day}}"
   },
   "select": {
     "filter": "Filtrer…",
@@ -160,11 +160,6 @@
     "more_many": "{{count}} autres labels : {{names}}",
     "more_other": "{{count}} autres labels : {{names}}"
   },
-  "tags": {
-    "more_one": "Afficher {{count}} autre tag",
-    "more_many": "Afficher {{count}} d’autres tags",
-    "more_other": "Afficher {{count}} autres tags"
-  },
   "template": {
     "label": "Modèle de description",
     "none": "Aucun modèle",
@@ -179,6 +174,11 @@
     "who_more_one": "{{who}} et {{count}} autre : réaction :{{name}}:",
     "who_more_many": "{{who}} et {{count}} autres : réaction :{{name}}:",
     "who_more_other": "{{who}} et {{count}} autres : réaction :{{name}}:"
+  },
+  "tags": {
+    "more_one": "Afficher {{count}} autre tag",
+    "more_many": "Afficher {{count}} d’autres tags",
+    "more_other": "Afficher {{count}} autres tags"
   },
   "create": {
     "details": "Détails",
@@ -213,14 +213,14 @@
     "no_milestone": "a retiré le jalon {{to}}",
     "due": "a fixé l’échéance au {{to}}",
     "no_due": "a retiré l’échéance",
-    "mentioned_mr": "a mentionné ceci dans la merge request {{ref}}",
-    "mentioned_issue": "a mentionné ceci dans le ticket {{ref}}",
     "confidential": "a rendu le ticket confidentiel",
     "visible": "a rendu le ticket visible par tous",
     "approved": "a approuvé",
     "unapproved": "a révoqué son approbation",
+    "mentioned_mr": "a mentionné ceci dans la merge request {{ref}}",
     "requested_changes": "a demandé des modifications",
     "merged": "a fusionné dans {{target}} ({{sha}})",
+    "mentioned_issue": "a mentionné ceci dans le ticket {{ref}}",
     "version_one": "a ajouté la version {{n}} ({{count}} commit)",
     "version_many": "a ajouté la version {{n}} ({{count}} de commits)",
     "version_other": "a ajouté la version {{n}} ({{count}} commits)",
@@ -273,11 +273,11 @@
     "api": "API",
     "schedule": "planifié",
     "merge_request_event": "merge request",
-    "workflow": "après un autre workflow",
     "renovate": "mises à jour des dépendances",
     "security": "analyse de sécurité",
     "ai_review": "relecture par IA",
-    "sbom": "SBOM"
+    "sbom": "SBOM",
+    "workflow": "après un autre workflow"
   },
   "webauthn": {
     "none_made": "Aucune clé n’a été créée.",

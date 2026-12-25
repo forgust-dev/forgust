@@ -37,10 +37,10 @@
     "scanning_description": "Turn on the built-in scanners for the group's projects: every project that never chose, and every new one. Each project can still turn them off.",
     "scanning_switch": "Security scanning for the group's projects",
     "turned_on_one": "On for new projects; turned on for {{count}} project.",
-    "turned_on_many": "On for new projects; turned on for {{count}} projects.",
-    "turned_on_other": "On for new projects; turned on for {{count}} projects.",
     "updates_off": "New projects no longer get dependency updates.",
+    "turned_on_many": "On for new projects; turned on for {{count}} projects.",
     "scanning_off": "New projects no longer get security scanning.",
+    "turned_on_other": "On for new projects; turned on for {{count}} projects.",
     "updates_unavailable": "This instance does not offer dependency updates."
   },
   "integrations": {

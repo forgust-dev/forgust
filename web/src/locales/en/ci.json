@@ -130,16 +130,16 @@
     "retry_both": "Retry failed and canceled jobs",
     "retry_failed": "Retry failed jobs",
     "retry_canceled": "Retry canceled jobs",
-    "retry_followers": "Start the next workflows",
     "source_by": "{{source}} by {{name}}",
     "mr": "Merge request !{{iid}}",
     "mr_label": "Merge request !{{iid}}: {{title}}",
     "workflow": "Workflow",
-    "upstream": "Started after",
-    "upstream_n": "{{workflow}} #{{iid}}",
     "ref": "Ref",
     "could_not_run": "This pipeline could not run.",
-    "graph": "Graph"
+    "graph": "Graph",
+    "retry_followers": "Start the next workflows",
+    "upstream": "Started after",
+    "upstream_n": "{{workflow}} #{{iid}}"
   },
   "manual": {
     "waiting": "Waiting for you",
@@ -361,7 +361,6 @@
     "others": "Other projects: {{size}}."
   },
   "image": "Image",
-  "markdown": "Markdown",
   "secret_storage": "Secret storage",
   "var": {
     "hint": "Values given to jobs as environment variables.",
@@ -397,6 +396,7 @@
     "edit_key": "Edit {{key}}",
     "delete_key": "Delete {{key}}"
   },
+  "markdown": "Markdown",
   "settings": {
     "sub": "Pipelines, runners, variables, environments and Pages of this project.",
     "pipelines_hint": "What happens to older pipelines. A job's timeout and clone depth are set in its workflow.",
@@ -421,16 +421,6 @@
     "remove": "Remove",
     "remove_label": "Remove {{path}}"
   },
-  "pipeline_badge": {
-    "title": "Pipeline badge",
-    "hint": "For a README: what the pipelines of a branch's latest commit say together, or one workflow's latest with <workflow/>.",
-    "alt": "Pipelines of {{branch}}"
-  },
-  "coverage_badge": {
-    "title": "Coverage badge",
-    "hint": "For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the <code>coverage</code> keyword (or one job's, with <job/>).",
-    "alt": "Coverage of {{branch}}"
-  },
   "protected_envs": {
     "title": "Protected environments",
     "hint": "Only these roles may deploy to (or stop) matching environments; others' jobs fail.",
@@ -451,6 +441,16 @@
     "only_owners": "Only Owners can deploy to it or stop it",
     "only_maintainers": "Only Maintainers can deploy to it or stop it",
     "only_developers": "Only Developers and Maintainers can deploy to it or stop it"
+  },
+  "pipeline_badge": {
+    "title": "Pipeline badge",
+    "hint": "For a README: what the pipelines of a branch's latest commit say together, or one workflow's latest with <workflow/>.",
+    "alt": "Pipelines of {{branch}}"
+  },
+  "coverage_badge": {
+    "title": "Coverage badge",
+    "hint": "For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the <code>coverage</code> keyword (or one job's, with <job/>).",
+    "alt": "Coverage of {{branch}}"
   },
   "pages": {
     "title": "Pages",
@@ -580,34 +580,34 @@
     "queued": "Queued",
     "finished": "Finished",
     "attempt": "Attempt",
-    "attempt_n": "Attempt {{n}}",
     "stops": "Stops",
+    "attempt_n": "Attempt {{n}}",
     "deploys_to": "Deploys to",
     "newer": "A newer attempt exists",
     "with_code": "{{reason}} (exit code {{code}})",
     "allowed": "{{why}}, allowed to fail",
-    "facts": "Runner, image and times",
     "delayed": "This is a delayed job: it starts {{date}} ({{when}}).",
+    "facts": "Runner, image and times",
     "resource_group": "Waiting for another job of its resource group to finish.",
     "artifacts_one": "{{count}} artifact",
     "artifacts_many": "{{count}} artifacts",
     "artifacts_other": "{{count}} artifacts",
+    "kept_until": "kept until {{date}}",
     "images_one": "{{count}} image",
     "images_many": "{{count}} images",
     "images_other": "{{count}} images",
     "charts_one": "{{count}} chart",
     "charts_many": "{{count}} charts",
-    "charts_other": "{{count}} charts",
-    "kept_until": "kept until {{date}}"
+    "charts_other": "{{count}} charts"
   },
   "log": {
-    "line": "Line {{n}}",
     "timestamps": "Timestamps",
-    "wrap": "Wrap",
-    "wrap_hint": "Wrap long lines",
     "follow": "Follow",
     "loading": "Loading the log…",
+    "wrap": "Wrap",
+    "line": "Line {{n}}",
     "waiting": "Waiting for the runner…",
+    "wrap_hint": "Wrap long lines",
     "none": "This job has no log.",
     "cut": "The log could not be read to its end. Reload the page to try again."
   },

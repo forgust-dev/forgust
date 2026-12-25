@@ -130,16 +130,16 @@
     "retry_both": "Relancer les jobs échoués et annulés",
     "retry_failed": "Relancer les jobs échoués",
     "retry_canceled": "Relancer les jobs annulés",
-    "retry_followers": "Démarrer les workflows suivants",
     "source_by": "{{source}} par {{name}}",
     "mr": "Merge request !{{iid}}",
     "mr_label": "Merge request !{{iid}} : {{title}}",
     "workflow": "Workflow",
-    "upstream": "Lancé après",
-    "upstream_n": "{{workflow}} #{{iid}}",
     "ref": "Réf.",
     "could_not_run": "Ce pipeline n’a pas pu s’exécuter.",
-    "graph": "Graphe"
+    "graph": "Graphe",
+    "retry_followers": "Démarrer les workflows suivants",
+    "upstream": "Lancé après",
+    "upstream_n": "{{workflow}} #{{iid}}"
   },
   "manual": {
     "waiting": "À vous d’agir",
@@ -361,7 +361,6 @@
     "others": "Autres projets : {{size}}."
   },
   "image": "Image",
-  "markdown": "Markdown",
   "secret_storage": "Stockage des secrets",
   "var": {
     "hint": "Valeurs transmises aux jobs comme variables d’environnement.",
@@ -397,6 +396,7 @@
     "edit_key": "Modifier {{key}}",
     "delete_key": "Supprimer {{key}}"
   },
+  "markdown": "Markdown",
   "settings": {
     "sub": "Pipelines, runners, variables, environnements et Pages de ce projet.",
     "pipelines_hint": "Ce que deviennent les anciens pipelines. La durée maximale d’un job et la profondeur de son clone se règlent dans son workflow.",
@@ -421,16 +421,6 @@
     "remove": "Retirer",
     "remove_label": "Retirer {{path}}"
   },
-  "pipeline_badge": {
-    "title": "Badge de pipeline",
-    "hint": "Pour un README : ce que disent ensemble les pipelines du dernier commit d’une branche, ou le dernier d’un seul workflow avec <workflow/>.",
-    "alt": "Pipelines de {{branch}}"
-  },
-  "coverage_badge": {
-    "title": "Badge de couverture",
-    "hint": "Pour un README : la couverture d’une branche dans son dernier pipeline réussi, moyenne de ce que ses jobs lisent dans leurs journaux avec le mot-clé <code>coverage</code> (ou celle d’un seul job, avec <job/>).",
-    "alt": "Couverture de {{branch}}"
-  },
   "protected_envs": {
     "title": "Environnements protégés",
     "hint": "Seuls ces rôles peuvent déployer vers les environnements correspondants (ou les arrêter) ; les jobs des autres échouent.",
@@ -451,6 +441,16 @@
     "only_owners": "Seuls les propriétaires peuvent y déployer ou l’arrêter",
     "only_maintainers": "Seuls les mainteneurs peuvent y déployer ou l’arrêter",
     "only_developers": "Seuls les développeurs et les mainteneurs peuvent y déployer ou l’arrêter"
+  },
+  "pipeline_badge": {
+    "title": "Badge de pipeline",
+    "hint": "Pour un README : ce que disent ensemble les pipelines du dernier commit d’une branche, ou le dernier d’un seul workflow avec <workflow/>.",
+    "alt": "Pipelines de {{branch}}"
+  },
+  "coverage_badge": {
+    "title": "Badge de couverture",
+    "hint": "Pour un README : la couverture d’une branche dans son dernier pipeline réussi, moyenne de ce que ses jobs lisent dans leurs journaux avec le mot-clé <code>coverage</code> (ou celle d’un seul job, avec <job/>).",
+    "alt": "Couverture de {{branch}}"
   },
   "pages": {
     "title": "Pages",
@@ -580,34 +580,34 @@
     "queued": "Attente",
     "finished": "Terminé",
     "attempt": "Tentative",
-    "attempt_n": "Tentative {{n}}",
     "stops": "Arrête",
+    "attempt_n": "Tentative {{n}}",
     "deploys_to": "Déploie vers",
     "newer": "Une tentative plus récente existe",
     "with_code": "{{reason}} (code de sortie {{code}})",
     "allowed": "{{why}}, échec toléré",
-    "facts": "Runner, image et durées",
     "delayed": "Ce job est différé : il démarre le {{date}} ({{when}}).",
+    "facts": "Runner, image et durées",
     "resource_group": "En attente de la fin d’un autre job de son groupe de ressources.",
     "artifacts_one": "{{count}} artefact",
     "artifacts_many": "{{count}} d’artefacts",
     "artifacts_other": "{{count}} artefacts",
+    "kept_until": "conservé jusqu’au {{date}}",
     "images_one": "{{count}} image",
     "images_many": "{{count}} d’images",
     "images_other": "{{count}} images",
     "charts_one": "{{count}} chart",
     "charts_many": "{{count}} de charts",
-    "charts_other": "{{count}} charts",
-    "kept_until": "conservé jusqu’au {{date}}"
+    "charts_other": "{{count}} charts"
   },
   "log": {
-    "line": "Ligne {{n}}",
     "timestamps": "Horodatage",
-    "wrap": "Retour à la ligne",
-    "wrap_hint": "Retour à la ligne automatique",
     "follow": "Suivre",
+    "wrap": "Retour à la ligne",
+    "line": "Ligne {{n}}",
     "loading": "Chargement du journal…",
     "waiting": "En attente du runner…",
+    "wrap_hint": "Retour à la ligne automatique",
     "none": "Ce job n’a pas de journal.",
     "cut": "Le journal n’a pas pu être lu jusqu’au bout. Rechargez la page pour réessayer."
   },

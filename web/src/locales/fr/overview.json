@@ -126,18 +126,18 @@
     "assets_one": "{{count, number}} fichier",
     "assets_many": "{{count, number}} de fichiers",
     "assets_other": "{{count, number}} fichiers",
+    "done": "{{done}} sur {{total}} terminés",
     "pushed_image": "Image poussée {{when}}",
     "pushed_chart": "Chart poussé {{when}}",
+    "empty": "Vide pour l’instant",
+    "closable": "peut être fermé",
     "more_images_one": "{{count, number}} autre image",
     "more_images_many": "{{count, number}} d’autres images",
+    "progress": "Avancement de {{title}}",
     "more_images_other": "{{count, number}} autres images",
     "more_charts_one": "{{count, number}} autre chart",
     "more_charts_many": "{{count, number}} d’autres charts",
-    "more_charts_other": "{{count, number}} autres charts",
-    "done": "{{done}} sur {{total}} terminés",
-    "empty": "Vide pour l’instant",
-    "closable": "peut être fermé",
-    "progress": "Avancement de {{title}}"
+    "more_charts_other": "{{count, number}} autres charts"
   },
   "deploy": {
     "running": "Déploiement #{{iid}} en cours",

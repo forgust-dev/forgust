@@ -23,20 +23,15 @@
     "deploy": "Déploiement",
     "releases": "Versions",
     "registries": "Registres",
+    "environments": "Environnements",
     "containers": "Conteneurs",
     "helm": "Helm",
-    "environments": "Environnements",
     "security": "Sécurité",
     "findings": "Alertes",
     "audit_log": "Journal d’audit",
     "analytics": "Statistiques",
     "members": "Membres",
     "settings": "Paramètres"
-  },
-  "push": {
-    "title": "Pousser vers un registre",
-    "files": "Fichiers simples",
-    "soon": "Bientôt"
   },
   "settings": {
     "general": "Général",
@@ -48,6 +43,11 @@
     "integrations": "Intégrations",
     "organization": "Organisation"
   },
+  "push": {
+    "title": "Pousser vers un registre",
+    "files": "Fichiers simples",
+    "soon": "Bientôt"
+  },
   "admin": {
     "overview": "Vue d’ensemble",
     "health": "Santé",
@@ -55,9 +55,9 @@
     "projects": "Projets",
     "storage": "Stockage",
     "runners": "Runners",
-    "actions": "Actions",
     "dependency-updates": "Dépendances",
     "security-scanning": "Analyse de sécurité",
+    "actions": "Actions",
     "ai-review": "Relecture par IA",
     "smart-view": "Smart View",
     "settings": "Paramètres",
@@ -164,11 +164,6 @@
     "tip": "Forgust {{version}} est disponible",
     "notes": "Voir les notes de version"
   },
-  "missed": {
-    "title": "Cette page n’a pas pu être actualisée",
-    "text": "Ce que vous venez de faire n’y figure peut-être pas encore. Forgust réessaie tout seul.",
-    "again": "Réessayer"
-  },
   "inbox": {
     "title": "Notifications",
     "unread_count_one": "Notifications : {{count}} non lue",
@@ -178,6 +173,11 @@
     "settings": "Paramètres",
     "empty": "Rien pour l’instant. Vos relectures, mentions et pipelines s’afficheront ici.",
     "unread": "Non lue"
+  },
+  "missed": {
+    "title": "Cette page n’a pas pu être actualisée",
+    "text": "Ce que vous venez de faire n’y figure peut-être pas encore. Forgust réessaie tout seul.",
+    "again": "Réessayer"
   },
   "crumb": {
     "new": "Création",
@@ -201,10 +201,10 @@
     "variables": "Variables CI/CD",
     "protected_environments": "Environnements protégés",
     "pages": "Pages",
-    "pipeline_badge": "Badge de pipeline",
     "coverage_badge": "Badge de couverture",
     "job_token_access": "Accès par jeton de job",
     "security_scanning": "Analyse de sécurité",
+    "pipeline_badge": "Badge de pipeline",
     "dependency_updates": "Mises à jour des dépendances",
     "ai_review": "Relecture par IA",
     "bot": "Bot Forgust",
@@ -219,8 +219,8 @@
       "ci_cd": "Paramètres CI/CD",
       "automation": "Paramètres d’automatisation",
       "integrations": "Paramètres des intégrations",
-      "organization": "Paramètres de l’organisation",
-      "machine_access": "Accès des machines"
+      "machine_access": "Accès des machines",
+      "organization": "Paramètres de l’organisation"
     }
   },
   "admin_sections": {

@@ -1,0 +1,82 @@
+{
+  "unsubscribe": {
+    "title": "Dejar de recibir correos",
+    "invalid": "Este enlace ya no es válido.",
+    "done": "Ya no recibirás correos sobre <project/>. Puedes cambiarlo en tus <a>ajustes de notificaciones</a> o con la campana en la página del proyecto.",
+    "ask": "¿Dejar de recibir todos los correos sobre <project/>? Los demás proyectos no se ven afectados.",
+    "submit": "Dejar de recibir correos sobre {{project}}"
+  },
+  "archived": "Archivado",
+  "personal": "Personal",
+  "scope": {
+    "label": "Qué proyectos",
+    "all": "Todos",
+    "owned": "Como Owner",
+    "personal": "Personales",
+    "archived": "Archivados"
+  },
+  "sort": {
+    "label": "Ordenar por",
+    "activity": "Actividad más reciente",
+    "name": "Nombre, de la A a la Z",
+    "created": "Más nuevos primero"
+  },
+  "view": {
+    "label": "Mostrar",
+    "list": "Lista",
+    "namespace": "Por organización"
+  },
+  "filter": {
+    "projects": "Filtrar proyectos",
+    "organizations": "Filtrar organizaciones",
+    "explore": "Buscar proyectos"
+  },
+  "other_projects": "Otros proyectos",
+  "none": {
+    "match": "Ningún proyecto coincide con «{{term}}».",
+    "owned": "Aún no eres Owner de ningún proyecto.",
+    "personal": "No tienes ningún proyecto personal.",
+    "archived": "No hay proyectos archivados.",
+    "all": "Aún no hay proyectos. <new>Crea uno</new>, <import>importa uno</import> o pide que te añadan a una organización.",
+    "organizations": "Aún no hay organizaciones. <new>Crea una</new> para compartir proyectos con un equipo.",
+    "organization_match": "Ninguna organización coincide con «{{term}}».",
+    "explore": "Aún no hay nada que explorar."
+  },
+  "card": {
+    "no_description": "Sin descripción",
+    "none_yours": "Ninguno de tus proyectos",
+    "yours_one": "{{count}} de tus proyectos",
+    "yours_many": "{{count}} de tus proyectos",
+    "yours_other": "{{count}} de tus proyectos"
+  },
+  "sub": {
+    "projects": "Todos los proyectos de los que eres miembro y cómo van.",
+    "groups": "Las organizaciones que puedes ver y tus proyectos en cada una.",
+    "explore": "Lo que comparten los demás: los proyectos internos y públicos.",
+    "explore_public": "Proyectos públicos. Inicia sesión para ver también los internos de la instancia."
+  },
+  "import": "Importar",
+  "tabs": "Proyectos, organizaciones y lo que comparten los demás",
+  "create": {
+    "name": "Nombre",
+    "address": "Dirección",
+    "path": "Ruta",
+    "optional": "Opcional",
+    "subgroup_sub": "Una carpeta dentro de {{group}}: hereda sus miembros, variables de CI y runners.",
+    "subgroup_sub_loading": "Una carpeta dentro del grupo: hereda sus miembros, variables de CI y runners.",
+    "organization_sub": "Contiene proyectos y subgrupos, y sus reglas se aplican a todo su contenido.",
+    "subgroup": "Crear subgrupo",
+    "organization": "Crear organización",
+    "project": "Crear proyecto",
+    "project_sub": "Un repositorio Git con sus merge requests, pipelines y miembros. ¿Vienes de GitLab, GitHub, Gitea o Forgejo? Mejor <a>importa tus proyectos</a>.",
+    "owner": "Propietario",
+    "you": "{{name}} (tú)",
+    "standard_storage": "Almacenamiento estándar, {{hash}}",
+    "reftable_storage": "Almacenamiento reftable, {{hash}}",
+    "ref_storage": "Almacenamiento de referencias",
+    "ref_storage_hint": "Reftable conviene a un repositorio con muchísimas ramas y tags; files es el más rápido de explorar.",
+    "default": "Predeterminado",
+    "object_format": "Formato de objetos",
+    "object_format_hint": "Permanente. Un proyecto <nowrap>SHA-256</nowrap> no se puede replicar hacia ni desde un repositorio <nowrap>SHA-1</nowrap>, como los de GitHub."
+  }
+}

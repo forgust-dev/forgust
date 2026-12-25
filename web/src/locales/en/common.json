@@ -16,12 +16,12 @@
   "back_to_home": "Back to Home",
   "page_failed": "This page could not be shown",
   "page_not_loaded": "It could not be loaded. Check your connection, then reload the page.",
-  "unreachable": "The server could not be reached. Check your connection.",
   "visibility": {
     "private": "Private",
     "internal": "Internal",
     "public": "Public"
   },
+  "unreachable": "The server could not be reached. Check your connection.",
   "state": {
     "opened": "Open",
     "draft": "Draft",
@@ -66,8 +66,8 @@
     "link": "Link copied",
     "link_to": "Link to “{{name}}” copied",
     "value": "Copy value",
-    "command": "Copy the command for {{name}}",
-    "sha": "Copy the full SHA"
+    "sha": "Copy the full SHA",
+    "command": "Copy the command for {{name}}"
   },
   "outline": "Outline",
   "bad_diagram": "Not a valid diagram: {{error}}",
@@ -99,10 +99,10 @@
     "date": "Date",
     "time": "Time",
     "time_hint": "A time of day, HH:MM",
-    "not_one": "A date that exists, written YYYY-MM-DD",
-    "too_early": "{{day}} at the earliest",
     "today": "Today",
-    "yesterday": "Yesterday"
+    "yesterday": "Yesterday",
+    "not_one": "A date that exists, written YYYY-MM-DD",
+    "too_early": "{{day}} at the earliest"
   },
   "select": {
     "filter": "Filter…",
@@ -160,11 +160,6 @@
     "more_many": "{{count}} more labels: {{names}}",
     "more_other": "{{count}} more labels: {{names}}"
   },
-  "tags": {
-    "more_one": "Show {{count}} more tag",
-    "more_many": "Show {{count}} more tags",
-    "more_other": "Show {{count}} more tags"
-  },
   "template": {
     "label": "Description template",
     "none": "No template",
@@ -179,6 +174,11 @@
     "who_more_one": "{{who}} and {{count}} more reacted with :{{name}}:",
     "who_more_many": "{{who}} and {{count}} more reacted with :{{name}}:",
     "who_more_other": "{{who}} and {{count}} more reacted with :{{name}}:"
+  },
+  "tags": {
+    "more_one": "Show {{count}} more tag",
+    "more_many": "Show {{count}} more tags",
+    "more_other": "Show {{count}} more tags"
   },
   "create": {
     "details": "Details",
@@ -213,13 +213,13 @@
     "no_milestone": "removed milestone {{to}}",
     "due": "changed due date to {{to}}",
     "no_due": "removed due date",
-    "mentioned_mr": "mentioned in merge request {{ref}}",
-    "mentioned_issue": "mentioned in issue {{ref}}",
     "confidential": "made the issue confidential",
     "visible": "made the issue visible to everyone",
     "approved": "approved",
     "unapproved": "revoked approval",
+    "mentioned_mr": "mentioned in merge request {{ref}}",
     "requested_changes": "requested changes",
+    "mentioned_issue": "mentioned in issue {{ref}}",
     "merged": "merged into {{target}} ({{sha}})",
     "version_one": "added version {{n}} ({{count}} commit)",
     "version_many": "added version {{n}} ({{count}} commits)",
@@ -273,11 +273,11 @@
     "api": "API",
     "schedule": "scheduled",
     "merge_request_event": "merge request",
-    "workflow": "after another workflow",
     "renovate": "dependency updates",
     "security": "security scanning",
     "ai_review": "AI review",
-    "sbom": "SBOM"
+    "sbom": "SBOM",
+    "workflow": "after another workflow"
   },
   "webauthn": {
     "none_made": "No credential was made.",

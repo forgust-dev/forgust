@@ -144,11 +144,11 @@
   },
   "ready": {
     "title": "Merge readiness",
-    "pipeline_n": "Pipeline #{{iid}} {{status}}",
     "workflows_one": "{{count}} workflow: {{status}}",
+    "pipeline_n": "Pipeline #{{iid}} {{status}}",
+    "no_workflow": "A pipeline must pass, and this branch has no workflow",
     "workflows_many": "{{count}} workflows: {{status}}",
     "workflows_other": "{{count}} workflows: {{status}}",
-    "no_workflow": "A pipeline must pass, and this branch has no workflow",
     "no_pipeline": "No pipeline for the latest commit",
     "checks": "Checks",
     "add_workflow": "Add a workflow",

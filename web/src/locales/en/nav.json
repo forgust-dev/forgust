@@ -23,20 +23,15 @@
     "deploy": "Deploy",
     "releases": "Releases",
     "registries": "Registries",
+    "environments": "Environments",
     "containers": "Containers",
     "helm": "Helm",
-    "environments": "Environments",
     "security": "Security",
     "findings": "Findings",
     "audit_log": "Audit log",
     "analytics": "Analytics",
     "members": "Members",
     "settings": "Settings"
-  },
-  "push": {
-    "title": "Push to a registry",
-    "files": "Generic files",
-    "soon": "Soon"
   },
   "settings": {
     "general": "General",
@@ -48,6 +43,11 @@
     "integrations": "Integrations",
     "organization": "Organization"
   },
+  "push": {
+    "title": "Push to a registry",
+    "files": "Generic files",
+    "soon": "Soon"
+  },
   "admin": {
     "overview": "Overview",
     "health": "Health",
@@ -55,8 +55,8 @@
     "projects": "Projects",
     "storage": "Storage",
     "runners": "Runners",
-    "actions": "Actions",
     "dependency-updates": "Dependency updates",
+    "actions": "Actions",
     "security-scanning": "Security scanning",
     "ai-review": "AI review",
     "smart-view": "Smart View",
@@ -164,11 +164,6 @@
     "tip": "Forgust {{version}} is available",
     "notes": "View release notes"
   },
-  "missed": {
-    "title": "This page could not be refreshed",
-    "text": "What you just did may not show yet. Forgust keeps trying.",
-    "again": "Try again"
-  },
   "inbox": {
     "title": "Notifications",
     "unread_count_one": "Notifications: {{count}} unread",
@@ -178,6 +173,11 @@
     "settings": "Settings",
     "empty": "Nothing yet. Reviews, mentions and pipelines of yours show up here.",
     "unread": "Unread"
+  },
+  "missed": {
+    "title": "This page could not be refreshed",
+    "text": "What you just did may not show yet. Forgust keeps trying.",
+    "again": "Try again"
   },
   "crumb": {
     "new": "New",
@@ -201,10 +201,10 @@
     "variables": "CI/CD variables",
     "protected_environments": "Protected environments",
     "pages": "Pages",
-    "pipeline_badge": "Pipeline badge",
     "coverage_badge": "Coverage badge",
     "job_token_access": "Job token access",
     "security_scanning": "Security scanning",
+    "pipeline_badge": "Pipeline badge",
     "dependency_updates": "Dependency updates",
     "ai_review": "AI review",
     "bot": "Forgust bot",
@@ -219,8 +219,8 @@
       "ci_cd": "CI/CD settings",
       "automation": "Automation settings",
       "integrations": "Integration settings",
-      "organization": "Organization settings",
-      "machine_access": "Machine access"
+      "machine_access": "Machine access",
+      "organization": "Organization settings"
     }
   },
   "admin_sections": {

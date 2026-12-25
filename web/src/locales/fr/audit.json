@@ -28,8 +28,8 @@
     "level": "niveau {{level}}"
   },
   "right": {
-    "Push": "push",
     "PushImages": "pousser des images",
+    "Push": "push",
     "Admin": "paramètres",
     "Own": "renommer, déplacer ou supprimer",
     "CreateProject": "créer des projets",
@@ -376,12 +376,12 @@
     "merge_train_added": "<who/> a ajouté <mr/> au train de fusion<in> dans <about/></in>",
     "milestone_created": "<who/> a créé le jalon « {{title}} »<in> dans <about/></in>",
     "milestone_deleted": "<who/> a supprimé le jalon « {{title}} »<in> dans <about/></in>",
-    "release_created": "<who/> a publié la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "release_updated": "<who/> a modifié la version <ref>{{tag}}</ref><in> dans <about/></in>",
-    "release_link_added": "<who/> a ajouté le lien {{name}} ({{url}}) à la version <ref>{{tag}}</ref><in> dans <about/></in>",
-    "release_link_deleted": "<who/> a retiré le lien {{name}} ({{url}}) de la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "release_created": "<who/> a publié la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "release_deleted": "<who/> a supprimé la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "release_link_added": "<who/> a ajouté le lien {{name}} ({{url}}) à la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "push_rejected": "<who/> a tenté de pousser<in> vers <about/></in>, sans succès : {{reason}}",
+    "release_link_deleted": "<who/> a retiré le lien {{name}} ({{url}}) de la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "repository_read": {
       "archive": "<who/> a téléchargé une archive de <about/>",
       "git": "<who/> a cloné ou récupéré <about/> en {{protocol}}"
@@ -389,20 +389,20 @@
     "environment_stopped": "<who/> a arrêté l’environnement {{environment}}<in> dans <about/></in>",
     "registry_tag_deleted": "<who/> a supprimé l’image {{repository}}:{{tag}}<in> dans <about/></in>",
     "registry_repository_deleted": "<who/> a supprimé les images de {{repository}}<in> dans <about/></in>",
-    "registry_chart_deleted": "<who/> a supprimé le chart Helm {{repository}}<in> dans <about/></in>",
-    "registry_manifest_deleted": "<who/> a supprimé l’image {{repository}}@{{digest}}<in> dans <about/></in>",
-    "registry_cleanup_one": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} tag supprimé",
-    "registry_cleanup_many": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} de tags supprimés",
-    "registry_cleanup_other": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} tags supprimés",
     "registry_cleanup_policy_changed": "<who/> a modifié le nettoyage du registre<in> de <about/></in>",
     "renovate_enabled": "<who/> a activé Renovate<in> dans <about/></in>",
+    "registry_chart_deleted": "<who/> a supprimé le chart Helm {{repository}}<in> dans <about/></in>",
     "renovate_disabled": "<who/> a désactivé Renovate<in> dans <about/></in>",
+    "registry_manifest_deleted": "<who/> a supprimé l’image {{repository}}@{{digest}}<in> dans <about/></in>",
     "renovate_group_default": {
       "on": "<who/> a activé Renovate pour les projets de <about/>",
       "off": "<who/> a désactivé Renovate pour les projets de <about/>"
     },
+    "registry_cleanup_one": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} tag supprimé",
     "renovate_run": "<who/> a lancé Renovate<in> dans <about/></in>",
+    "registry_cleanup_many": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} de tags supprimés",
     "security_scanning_enabled": "<who/> a activé l’analyse de sécurité<in> dans <about/></in>",
+    "registry_cleanup_other": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} tags supprimés",
     "security_scanning_disabled": "<who/> a désactivé l’analyse de sécurité<in> dans <about/></in>",
     "security_scanning_group_default": {
       "on": "<who/> a activé l’analyse de sécurité pour les projets de <about/>",
