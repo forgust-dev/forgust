@@ -2,7 +2,7 @@ import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, 
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
 import { Avatar, Badge, Card, Commands, CopyCommand, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, StateBadge, Stat, WaysBack, type Copied, type Tone } from "../components/ui";
-import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
+import { DoneMark, EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { DetailHead } from "../components/DetailHead";
@@ -1198,7 +1198,7 @@ function SettingsDemo() {
     <>
       <Section
         title="Settings: saving"
-        description="A form of several fields has one Save, grey until something changes, then Saved beside it; the page asks before it is left with changes. A setting that is one switch saves as it is flipped."
+        description="A form of several fields has one Save, grey until something changes, then Saved beside it; the page asks before it is left with changes. A setting that is one switch saves as it is flipped. What comes later by itself (a machine that uses the access it was given) has the same mark beside the window's button, grey until then, and nothing waits for it."
       >
         <form
           className="stack"
@@ -1214,6 +1214,10 @@ function SettingsDemo() {
           <SettingSwitch checked onSave={() => new Promise((done) => setTimeout(done, 300))}>
             Use the instance&apos;s shared runners
           </SettingSwitch>
+          <div className="ui-kit-row">
+            <DoneMark done={false}>Not used yet</DoneMark>
+            <DoneMark>Used just now</DoneMark>
+          </div>
         </form>
       </Section>
       <ListSection

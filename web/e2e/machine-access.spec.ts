@@ -1,5 +1,6 @@
 // Giving a machine access: each box of the window says what the access it gives opens, nothing in it moves
-// as they are ticked, what it hands over works as pasted, and a secret is rotated without a cut.
+// as they are ticked, what it hands over works as pasted, and says once it was used; a secret is rotated
+// without a cut.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -220,6 +221,8 @@ test("ticking a box moves nothing; what comes with it is ticked for all to see",
 });
 
 test("a server pulls code: from the Clone menu to a clone, then a new secret", async ({ page }) => {
+  // whether it was used is asked every two seconds, and waited for five times here
+  test.slow();
   const { web, remove } = await freshProject(page, "machine", { "README.md": "# Machine\n" });
   try {
     await page.goto(web);
@@ -235,7 +238,17 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
     const command = form.locator("pre", { hasText: "git clone" });
     await expect(command).toBeVisible();
     const first = (await command.innerText()).trim();
+    // whether the machine has come is said by itself beside Done: nothing moves, the keyboard stays where it is
+    const said = form.getByRole("status");
+    await expect(said).toHaveText("Not used yet");
+    const copy = form.getByRole("button", { name: /^Copy/ }).last();
+    await copy.focus();
+    await still(form);
+    const before = await places(form);
     expect(pasted(first)).toMatch(/^[0-9a-f]{40}/);
+    await expect(said).toHaveText("Used just now");
+    expect(await places(form)).toEqual(before);
+    await expect(copy).toBeFocused();
     await form.getByRole("button", { name: "Done" }).click();
     await expect(form).toHaveCount(0);
     // the address does not open the form again
@@ -246,8 +259,7 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
     await expect(row).toContainText("Pulls code");
     await expect(row).toContainText("Deploy token");
     await expect(row).toContainText("expires in 3 months");
-    await page.reload();
-    await expect(row).toContainText(/used .*(now|ago)/);
+    await expect(row).toContainText("used just now");
 
     // a new secret; the old one works meanwhile
     await row.getByRole("button", { name: "Rotate prod-1" }).click();
@@ -256,7 +268,13 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
     await expect(form).toContainText("The old secret works for 24 more hours");
     const second = (await command.innerText()).trim();
     expect(second).not.toEqual(first);
+    // a machine that still has the old one says nothing of the new one
+    await expect(said).toHaveText("New secret not used yet");
+    pasted(first);
+    for (let i = 0; i < 2; i++) await page.waitForResponse((r) => r.url().endsWith("/deploy_tokens"));
+    await expect(said).toHaveText("New secret not used yet");
     pasted(second);
+    await expect(said).toHaveText("New secret used just now");
     pasted(first);
     await form.getByRole("button", { name: "Done" }).click();
     await expect(row).toContainText("old secret stops");
@@ -317,7 +335,9 @@ test("what is handed over works as pasted: the images, the API, an assistant", a
     await form.getByRole("button", { name: "Give access" }).click();
     await expect(tabs).toHaveText(["API", "Assistant"]);
     const [, token, url] = /PRIVATE-TOKEN: (\S+)' (\S+)/.exec(await command.innerText())!;
+    await expect(form.getByRole("status")).toHaveText("Not used yet");
     expect((await fetch(url, { headers: { "private-token": token } })).status).toBe(200);
+    await expect(form.getByRole("status")).toHaveText("Used just now");
     const [, mcp, bearer] = /^claude mcp add --transport http forgust (\S+) \\\s+--header "Authorization: (.+)"$/.exec(await tab("Assistant"))!;
     const said = await fetch(mcp, { method: "POST", headers: { authorization: bearer, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_mcp_server_version", arguments: {} } }) });
     expect(said.status).toBe(200);
@@ -398,6 +418,7 @@ test("an SSH key has its own window, from the page or from the other one; old li
     // no secret to copy: the machine holds its own
     await expect(form).toContainText("The key can be used now.");
     await expect(form.locator("pre")).toContainText(/git clone (ssh:\/\/)?git@.*machine-ssh-\d+\.git/);
+    await expect(form.getByRole("status")).toHaveText("Key not used yet");
     await form.getByRole("button", { name: "Done" }).click();
     const row = page.locator("#machine-access .item", { hasText: "backup-host" });
     await expect(row).toHaveClass(/just-added/);

@@ -2436,6 +2436,11 @@ kbd {
   font-size: 13px;
   font-weight: 600;
 }
+/* not done yet, and nothing waits for it */
+.saved-mark.to-come {
+  color: var(--text-muted);
+  font-weight: 400;
+}
 /* the danger zone of a settings page: one row per action, what it does beside it */
 .danger-rows {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));

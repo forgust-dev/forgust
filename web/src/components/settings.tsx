@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Check, Plus } from "lucide-react";
+import { Check, CircleDashed, Plus } from "lucide-react";
 import { useConfirm } from "../shell/dialog";
 import { Switch } from "./controls";
 import { ErrorBox, Section } from "./ui";
@@ -232,14 +232,19 @@ export function EmptyRow({ children }: { children: ReactNode }) {
   );
 }
 
+/** Beside a button, what has just been done ("Saved"), or has not yet and will say so by itself (`done` false). */
+export function DoneMark({ done = true, children }: { done?: boolean; children: ReactNode }) {
+  return (
+    <span className={`saved-mark${done ? "" : " to-come"}`} role="status">
+      {done ? <Check size={14} /> : <CircleDashed size={14} />} {children}
+    </span>
+  );
+}
+
 /** "Saved", beside what was just saved. */
 function SavedMark() {
   const { t } = useTranslation();
-  return (
-    <span className="saved-mark" role="status">
-      <Check size={14} /> {t("settings.saved")}
-    </span>
-  );
+  return <DoneMark>{t("settings.saved")}</DoneMark>;
 }
 
 /**

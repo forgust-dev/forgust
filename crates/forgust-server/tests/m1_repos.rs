@@ -870,14 +870,18 @@ async fn machine_access_rotates_and_warns(pool: sqlx::PgPool) {
     };
     must(git(&work, &["ls-remote", &url(&old)]).await);
     let row = owner.ok_get(&base).await[0].clone();
-    assert!(row["last_used_at"].is_string(), "{row}");
+    assert!(row["last_used_at"].is_string() && row["secret_used_at"].is_string(), "{row}");
     assert!(old["token"].as_str().unwrap().starts_with(row["token_prefix"].as_str().unwrap()));
     assert_eq!(owner.post(&format!("{base}/{id}/rotate"), json!({ "expires_at": soon(-1) })).await.0, 400);
     assert_eq!(owner.post(&format!("{base}/{id}/rotate"), json!({ "overlap_hours": 1000 })).await.0, 400);
     let new = owner.ok_post(&format!("{base}/{id}/rotate"), json!({ "expires_at": soon(90) })).await;
     assert_eq!((&new["id"], &new["username"]), (&old["id"], &old["username"]));
-    must(git(&work, &["ls-remote", &url(&new)]).await);
-    must(git(&work, &["ls-remote", &url(&old)]).await);
+    // the one before says nothing of the new one, whose first use is noted at once, not a minute later
+    for (t, used) in [(&old, false), (&new, true), (&old, true)] {
+        must(git(&work, &["ls-remote", &url(t)]).await);
+        let row = owner.ok_get(&base).await[0].clone();
+        assert!(row["last_used_at"].is_string() && row["secret_used_at"].is_string() == used, "{row}");
+    }
     sqlx::query("UPDATE deploy_tokens SET previous_expires_at = now() - interval '1 second'").execute(&srv.state.db).await.unwrap();
     assert!(!git(&work, &["ls-remote", &url(&old)]).await.ok, "past the overlap");
     // no overlap: the one before stops at once; revoked, both do, and it cannot come back
@@ -901,8 +905,10 @@ async fn machine_access_rotates_and_warns(pool: sqlx::PgPool) {
     let other = owner.ok_post("/api/v1/projects", json!({ "name": "Other", "path": "other", "namespace_id": org })).await;
     assert_eq!(owner.post(&format!("/api/v1/projects/{}/access_tokens/{bot}/rotate", other["id"]), json!({})).await.0, 404);
     let new = owner.ok_post(&format!("{base}/{bot}/rotate"), json!({ "expires_at": soon(5) })).await;
-    for t in [&old, &new] {
+    for (t, used) in [(&old, false), (&new, true), (&old, true)] {
         assert_eq!(by(t).get(&format!("/api/v1/projects/{proj}")).await.0, 200);
+        let row = owner.ok_get(&base).await[0].clone();
+        assert!(row["last_used_at"].is_string() && row["secret_used_at"].is_string() == used, "{row}");
     }
 
     // stopped at once: neither secret before works

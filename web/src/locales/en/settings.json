@@ -557,6 +557,16 @@
     },
     "on_machine": "On the machine",
     "key_added": "The key can be used now.",
+    "not_served": {
+      "given": "Not used yet",
+      "rotated": "New secret not used yet",
+      "key": "Key not used yet"
+    },
+    "served": {
+      "given": "Used {{when}}",
+      "rotated": "New secret used {{when}}",
+      "key": "Key used {{when}}"
+    },
     "recipe": {
       "git": "Git",
       "docker": "Docker",

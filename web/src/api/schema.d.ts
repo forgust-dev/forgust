@@ -6660,6 +6660,12 @@ export interface components {
             revoked_at?: string | null;
             scopes: string[];
             /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
+            /**
              * @description The secret's first characters (`fgpat-` and 8 more), to tell tokens
              *     apart; None for tokens made before it was kept.
              */
@@ -6691,6 +6697,12 @@ export interface components {
             previous_expires_at?: string | null;
             revoked: boolean;
             scopes: string[];
+            /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
         };
         ActionInUse: {
             /**
@@ -8450,6 +8462,12 @@ export interface components {
             project_id?: number | null;
             revoked: boolean;
             scopes: string[];
+            /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
             /** @description The secret's first characters; None for tokens made before it was kept. */
             token_prefix?: string | null;
             username: string;

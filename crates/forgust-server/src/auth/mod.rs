@@ -218,16 +218,15 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resol
             if t.revoked || t.expired {
                 return Ok(Resolved::Refused(Refusal { token_id: t.id, user_id: t.user_id, revoked: t.revoked }));
             }
-            // a write only when the last use is a minute old (as the query checks too)
-            if t.last_used_at.is_none_or(|at| chrono::Utc::now() - at > chrono::Duration::minutes(1)) {
-                forgust_db::tokens::touch_pat(&state.db, t.id).await?;
+            if forgust_db::tokens::unnoted(t.last_used_at, t.secret_used_at) {
+                forgust_db::tokens::touch_pat(&state.db, t.id, &hash).await?;
             }
             return Ok(Resolved::Live(Principal::User { user, scopes: Some(t.scopes.clone()) }, Some(t)));
         }
     } else if token.starts_with(crypto::prefix::DEPLOY) {
         if let Some(t) = forgust_db::tokens::find_deploy_token(&state.db, &hash).await? {
-            if t.last_used_at.is_none_or(|at| chrono::Utc::now() - at > chrono::Duration::minutes(1)) {
-                forgust_db::tokens::touch_deploy_token(&state.db, t.id).await?;
+            if forgust_db::tokens::unnoted(t.last_used_at, t.secret_used_at) {
+                forgust_db::tokens::touch_deploy_token(&state.db, t.id, &hash).await?;
             }
             return Ok(Resolved::Live(Principal::DeployToken { token: t }, None));
         }

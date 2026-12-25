@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE deploy_tokens\n            SET last_used_at = now(), secret_used_at = CASE WHEN token_hash = $2 THEN now() ELSE secret_used_at END\n          WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute' OR (token_hash = $2 AND secret_used_at IS NULL))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba3360b288cdc40888e781fdb2834057baeb23f51399f7c8b2b6b54e6c178b72"
+}

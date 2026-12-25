@@ -16,14 +16,14 @@ const first = (popup: HTMLElement | null) => {
 /**
  * A window that adds a row to a list or changes one: its title, then its form (the fields, then
  * FormActions). Once the row is added, `result` replaces the form when there is something to
- * copy from it (a token shown once), with Done. Esc, Cancel and a click outside close it
- * through `onClose`; a click outside does nothing once something was typed. A result, which
- * cannot be shown again, closes only with Done. One that takes several `steps` names them under
- * its title, the caller drawing the one it is at with its own buttons; `keep`: only those close it.
- * `wide`: for what holds three cards to a line (Boxes).
+ * copy from it (a token shown once), with Done, and `aside` before it. Esc, Cancel and a click
+ * outside close it through `onClose`; a click outside does nothing once something was typed. A
+ * result, which cannot be shown again, closes only with Done. One that takes several `steps` names
+ * them under its title, the caller drawing the one it is at with its own buttons; `keep`: only those
+ * close it. `wide`: for what holds three cards to a line (Boxes).
  * The confirmation's look and entry, wider; its buttons stay in view while a long form scrolls.
  */
-export function FormDialog({ open, onClose, title, result, steps, keep, wide, children }: FormDialogProps) {
+export function FormDialog({ open, onClose, title, result, aside, steps, keep, wide, children }: FormDialogProps) {
   const { t } = useTranslation();
   const popup = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLButtonElement>(null);
@@ -32,13 +32,14 @@ export function FormDialog({ open, onClose, title, result, steps, keep, wide, ch
     if (open) setTyped(false);
   }, [open]);
   // what it showed stays while it fades out: closing does not flash the emptied form
-  const shown = useRef({ title, result, steps, children });
-  if (open) shown.current = { title, result, steps, children };
+  const shown = useRef({ title, result, aside, steps, children });
+  if (open) shown.current = { title, result, aside, steps, children };
   const view = shown.current;
-  // a result replaces the form, and its button with it: Done takes the focus
+  // a result replaces the form, and its button with it: Done takes the focus, once
+  const ended = !!result;
   useEffect(() => {
-    if (open && result) done.current?.focus();
-  }, [open, result]);
+    if (open && ended) done.current?.focus();
+  }, [open, ended]);
   // another step, its buttons too: the keyboard on its first field, else on what it has to press
   const at = view.steps?.at;
   const was = useRef(at);
@@ -66,6 +67,7 @@ export function FormDialog({ open, onClose, title, result, steps, keep, wide, ch
               <div className="stack">
                 {view.result}
                 <div className="modal-actions">
+                  {view.aside && <span className="modal-aside">{view.aside}</span>}
                   <button ref={done} type="button" className="btn primary" onClick={onClose}>
                     {t("form_dialog.done")}
                   </button>
@@ -86,6 +88,7 @@ type FormDialogProps = {
   onClose: () => void;
   title: ReactNode;
   result?: ReactNode;
+  aside?: ReactNode;
   steps?: { names: string[]; at: number };
   keep?: boolean;
   wide?: boolean;

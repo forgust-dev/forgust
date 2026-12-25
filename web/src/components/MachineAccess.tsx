@@ -14,7 +14,7 @@ import { Boxes, Segmented, Select } from "./controls";
 import { DateField } from "./DateField";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
 import { NONE, boxesOf, pick, readsSettings, shown, tied, turn, within, type Line, type Rights } from "./machineRights";
-import { EmptyRow } from "./settings";
+import { DoneMark, EmptyRow } from "./settings";
 import { AS_TYPED, Badge, Commands, ErrorBox, Field, NewSecret, Q, Section, StateBadge, levelMark } from "./ui";
 
 /** Where access is given: a project, or a group (every project in it). */
@@ -48,6 +48,8 @@ type Row = {
   created: string;
   expires?: string | null;
   used?: string | null;
+  /** the same of the secret it has now: the one before a rotation goes on working a while */
+  secretUsed?: string | null;
   /** its uses were not counted from its first day */
   uncounted: boolean;
   previous?: string | null;
@@ -66,13 +68,20 @@ const LINES: { line: Line; icon: LucideIcon; boxes: number }[] = [
 const DAY = 86_400_000;
 const SOON = 14 * DAY;
 const LONG = 90 * DAY;
+/** How often it is asked whether what a window hands over was used, until it was. */
+const USE_REFRESH = 2_000;
 
-function useAccesses(place: Place) {
+/** What has access; and `served`, when what the window on screen just gave (`handed`) was last used, asked
+ *  again until it was. */
+function useAccesses(place: Place, handed: Handed | null) {
   const key = ["machine-access", place.base];
+  const served = (rows?: Row[]) => rows?.find((r) => r.key === handed?.key)?.secretUsed;
   return {
     key,
+    served,
     list: useQuery({
       queryKey: key,
+      refetchInterval: (q) => (handed && !served(q.state.data) ? USE_REFRESH : false),
       queryFn: async (): Promise<Row[]> => {
         const [keys, deploys, bots] = await Promise.all([
           place.sshUrl ? api.get<S["DeployKey"][]>(`${place.base}/deploy_keys`) : [],
@@ -88,12 +97,13 @@ function useAccesses(place: Place) {
           name: k.name,
           scopes: k.scopes,
           rights: boxesOf({ kind, scopes: k.scopes, role }),
+          secretUsed: k.secret_used_at,
           previous: k.previous_expires_at,
           live: !k.expired && !k.revoked,
           revoked: k.revoked,
         });
         const rows: Row[] = [
-          ...keys.map((k): Row => ({ ...dates(k), id: k.id, key: `deploy_key${k.id}`, kind: "deploy_key", name: k.title, rights: { ...NONE, code: k.can_push ? 2 : 1 }, scopes: [], mark: k.fingerprint, uncounted: true, live: !k.expired, revoked: false })),
+          ...keys.map((k): Row => ({ ...dates(k), id: k.id, key: `deploy_key${k.id}`, kind: "deploy_key", name: k.title, rights: { ...NONE, code: k.can_push ? 2 : 1 }, scopes: [], mark: k.fingerprint, secretUsed: k.last_used_at, uncounted: true, live: !k.expired, revoked: false })),
           ...deploys.map((k): Row => ({ ...token(k, "deploy_token"), id: k.id, key: `deploy_token${k.id}`, mark: k.username, uncounted: !k.token_prefix })),
           ...bots.map((k): Row => ({ ...token(k, "access_token", k.access_level), id: k.bot_user_id, key: `@${k.bot_username}`, mark: `@${k.bot_username}`, uncounted: false })),
         ];
@@ -105,7 +115,8 @@ function useAccesses(place: Place) {
 
 const API: Record<Row["kind"], string> = { deploy_key: "deploy_keys", deploy_token: "deploy_tokens", access_token: "access_tokens" };
 
-/** What was made: its secret (an SSH key has none), and what it opens, for the commands. */
+/** What was made: its secret (an SSH key has none), and what it opens, for the commands; `note`, what
+ *  becomes of the secret it replaces. */
 type Handed = { key: string; name: string; rights: Rights; scopes: string[]; token?: string; username?: string | null; note?: string };
 
 /** The box a link comes for. */
@@ -115,12 +126,13 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
   const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { key, list } = useAccesses(place);
   const [params, setParams] = useSearchParams();
   // the boxes to start from; or, for a key, the name typed in the other window, if it comes from there
   const [adding, setAdding] = useState<{ boxes: Rights } | { ssh: string; moved?: boolean } | null>(null);
-  const [handed, setHanded] = useState<Handed | null>(null);
   const [rotating, setRotating] = useState<Row | null>(null);
+  // what either window made
+  const [handed, setHanded] = useState<Handed | null>(null);
+  const { key, list, served } = useAccesses(place, handed);
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const fresh = useJustAdded();
@@ -139,14 +151,19 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
   const revoke = useMutation({ mutationFn: (r: Row) => api.del(`${place.base}/${API[r.kind]}/${r.id}`), onSuccess: refresh, onError: setError });
   const made = (h: Handed) => {
     setHanded(h);
+    // read before, its row says when the secret this one replaces was used
+    qc.setQueryData<Row[]>(key, (rows) => rows?.map((r) => (r.key === h.key ? { ...r, secretUsed: null } : r)));
     refresh();
   };
   const close = () => {
     // the row came in behind the window: highlighted once it is in view
-    if (handed) fresh.mark(handed.key);
+    if (handed && adding) fresh.mark(handed.key);
     setAdding(null);
+    setRotating(null);
     setHanded(null);
   };
+  const result = handed && <HowToUse place={place} h={handed} mcp={mcp} />;
+  const aside = handed && <Served h={handed} at={served(list.data)} />;
   const row = (r: Row) => (
     <AccessRow key={r.key} r={r} group={!place.sshUrl} className={fresh.fresh(r.key)}>
       {r.live && r.kind !== "deploy_key" && (
@@ -220,7 +237,8 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
         onClose={close}
         wide
         title={handed ? t("machine_access.given") : t(adding && "ssh" in adding ? "machine_access.add_key" : "machine_access.give")}
-        result={handed && <HowToUse place={place} h={handed} mcp={mcp} />}
+        result={result}
+        aside={aside}
       >
         {adding &&
           ("ssh" in adding ? (
@@ -229,7 +247,9 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
             <GiveForm place={place} first={adding.boxes} onMade={made} onCancel={close} onKey={(name) => setAdding({ ssh: name, moved: true })} />
           ))}
       </FormDialog>
-      <Rotate place={place} row={rotating} mcp={mcp} onClose={() => setRotating(null)} onDone={refresh} />
+      <FormDialog open={rotating !== null} onClose={close} title={rotating ? t("machine_access.rotate_title", { name: rotating.name }) : ""} result={result} aside={aside}>
+        {rotating && <RotateForm key={rotating.key} place={place} row={rotating} onCancel={close} onMade={made} />}
+      </FormDialog>
     </>
   );
 }
@@ -509,6 +529,13 @@ function recipes(place: Place, h: Handed, mcp: boolean): Recipe[] {
   return out;
 }
 
+/** Beside Done, whether the machine has come with what it was given: said by itself, nothing waits for it. */
+function Served({ h, at }: { h: Handed; at?: string | null }) {
+  const { t } = useTranslation("settings");
+  const what = h.note ? "rotated" : h.token ? "given" : "key";
+  return <DoneMark done={!!at}>{at ? t(`machine_access.served.${what}`, { when: ago(at) }) : t(`machine_access.not_served.${what}`)}</DoneMark>;
+}
+
 function HowToUse({ place, h, mcp }: { place: Place; h: Handed; mcp: boolean }) {
   const { t } = useTranslation("settings");
   const all = recipes(place, h, mcp);
@@ -551,25 +578,6 @@ function HowToUse({ place, h, mcp }: { place: Place; h: Handed; mcp: boolean }) 
 const OVERLAPS = ["24", "168", "0"] as const;
 
 /** A new secret under the same name; the one it replaces works a while longer. */
-function Rotate({ place, row, mcp, onClose, onDone }: { place: Place; row: Row | null; mcp: boolean; onClose: () => void; onDone: () => void }) {
-  const { t } = useTranslation("settings");
-  const [handed, setHanded] = useState<Handed | null>(null);
-  const close = () => {
-    setHanded(null);
-    onClose();
-  };
-  return (
-    <FormDialog
-      open={row !== null}
-      onClose={close}
-      title={row ? t("machine_access.rotate_title", { name: row.name }) : ""}
-      result={handed && <HowToUse place={place} h={handed} mcp={mcp} />}
-    >
-      {row && <RotateForm key={row.key} place={place} row={row} onCancel={close} onMade={(h) => (setHanded(h), onDone())} />}
-    </FormDialog>
-  );
-}
-
 function RotateForm({ place, row, onCancel, onMade }: { place: Place; row: Row; onCancel: () => void; onMade: (h: Handed) => void }) {
   const { t } = useTranslation("settings");
   const last = useUntil();

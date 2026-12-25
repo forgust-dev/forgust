@@ -11422,6 +11422,14 @@
               "type": "string"
             }
           },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
+          },
           "token_prefix": {
             "type": [
               "string",
@@ -11500,6 +11508,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
           }
         }
       },
@@ -16352,6 +16368,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
           },
           "token_prefix": {
             "type": [

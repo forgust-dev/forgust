@@ -492,6 +492,7 @@ pub async fn list_bot_tokens(state: &AppState, source_type: &str, source_id: i64
                 created_at: t.created_at,
                 last_used_at: t.last_used_at,
                 previous_expires_at: t.previous_expires_at,
+                secret_used_at: t.secret_used_at,
             });
         }
     }
