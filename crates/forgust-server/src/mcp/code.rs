@@ -242,6 +242,7 @@ const OAUTH_WRITES: &[(&str, &str)] = &[
     ("DELETE", "/api/v1/projects/{id}/star"),
     ("PUT", "/api/v1/projects/{id}/star"),
     ("POST", "/api/v1/projects/{id}/uploads"),
+    ("POST", "/api/v1/projects/{id}/workflow_lint"),
     ("POST", "/api/v1/user/notifications/read"),
     ("POST", "/api/v1/user/notifications/{id}/read"),
     ("POST", "/api/v1/user/todos/done"),

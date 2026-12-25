@@ -9195,6 +9195,36 @@
         }
       }
     },
+    "/api/v1/projects/{id}/workflow_lint": {
+      "post": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "Check the workflows of a ref, or one that isn't committed yet, without running anything (anyone signed in who can read the code).",
+        "operationId": "lint_workflows",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LintWorkflows"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowLint"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/resolve": {
       "get": {
         "tags": [
@@ -19814,6 +19844,68 @@
           }
         }
       },
+      "LintWorkflows": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text of a workflow that isn't committed: it alone is checked, beside the ref's others."
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where `content` goes, `.forgust/workflows/ci.yml` without it."
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Branch or tag whose workflows are checked; the default branch without it."
+          }
+        }
+      },
+      "LintedWorkflow": {
+        "type": "object",
+        "description": "A workflow file, checked before it runs.",
+        "required": [
+          "file",
+          "errors",
+          "warnings"
+        ],
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowProblem"
+            },
+            "description": "Why its pipelines would fail; none for a valid workflow."
+          },
+          "file": {
+            "type": "string",
+            "description": "Its file, e.g. `.forgust/workflows/ci.yml`."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow's name; null when the file can't be read."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowProblem"
+            },
+            "description": "What is valid, but does not do what it seems to."
+          }
+        }
+      },
       "Listed": {
         "type": "object",
         "required": [
@@ -30072,6 +30164,28 @@
           }
         }
       },
+      "WorkflowLint": {
+        "type": "object",
+        "description": "Workflow files, checked.",
+        "required": [
+          "workflows"
+        ],
+        "properties": {
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit they were read at; null in an empty repository."
+          },
+          "workflows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LintedWorkflow"
+            }
+          }
+        }
+      },
       "WorkflowPipeline": {
         "type": "object",
         "description": "The newest pipeline of a workflow for a commit.",
@@ -30091,6 +30205,34 @@
           "workflow": {
             "type": "string",
             "description": "The workflow's name."
+          }
+        }
+      },
+      "WorkflowProblem": {
+        "type": "object",
+        "required": [
+          "line",
+          "column",
+          "path",
+          "message"
+        ],
+        "properties": {
+          "column": {
+            "type": "integer",
+            "description": "From 1.",
+            "minimum": 0
+          },
+          "line": {
+            "type": "integer",
+            "description": "From 1.",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Where in the document, e.g. `jobs.test.steps[0]`; empty for the whole file."
           }
         }
       },

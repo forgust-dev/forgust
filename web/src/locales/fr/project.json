@@ -107,6 +107,7 @@
     "run": "Lancer maintenant"
   },
   "crumb": {
+    "lint": "Vérifier les workflows",
     "job": "Job #{{id}}",
     "artifacts": "Artefacts",
     "environment": "Environnement",

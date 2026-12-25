@@ -41,6 +41,8 @@ const IssueList = issues.page((m) => m.IssueList);
 const IssuePage = issues.page((m) => m.IssuePage);
 const LabelsPage = issues.page((m) => m.LabelsPage);
 const NewIssue = issues.page((m) => m.NewIssue);
+const lint = chunk(withWords(["ci", "code"], () => import("./ci/Lint")));
+const LintPage = lint.page((m) => m.LintPage);
 const PipelineList = pipelines.page((m) => m.PipelineList);
 const PipelinePage = pipelines.page((m) => m.PipelinePage);
 const ReleaseForm = releases.page((m) => m.ReleaseForm);
@@ -86,7 +88,7 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
     case "labels":
       return issues.preload();
     case "pipelines":
-      return pipelines.preload();
+      return more[0] === "lint" ? lint.preload() : pipelines.preload();
     case "releases":
       return releases.preload();
     case "jobs":
@@ -183,7 +185,7 @@ function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
   if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? t("crumb.new") : `!${more[0]}` });
   if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? t("crumb.new") : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
-  if (section === "pipelines" && more[0] && more[0] !== "new") crumbs.push({ label: `#${more[0]}` });
+  if (section === "pipelines" && more[0] && more[0] !== "new") crumbs.push({ label: more[0] === "lint" ? t("project:crumb.lint") : `#${more[0]}` });
   if (section === "jobs" && more[0]) {
     // under its pipeline, once the job page has read it
     if (job.data) crumbs.push({ label: `#${job.data.pipeline_iid}`, to: `${web}/-/pipelines/${job.data.pipeline_iid}` });
@@ -304,6 +306,7 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                       (more.length > 1 ? <NotFound /> : canOpenSettings(p, more) ? <ProjectSettings ctx={ctx} page={more[0] ?? ""} /> : <NoAccess p={p} needs="maintainer" />)}
                     {/* one list, running a pipeline is a window over it */}
                     {section === "pipelines" && (more.length === 0 || more[0] === "new") && <PipelineList ctx={ctx} run={more[0] === "new"} />}
+                    {section === "pipelines" && more[0] === "lint" && <RequireUser><LintPage ctx={ctx} /></RequireUser>}
                     {section === "pipelines" && /^\d+$/.test(more[0] ?? "") && <PipelinePage ctx={ctx} iid={Number(more[0])} />}
                     {section === "jobs" && /^\d+$/.test(more[0] ?? "") && !more[1] && <JobPage ctx={ctx} jobId={Number(more[0])} />}
                     {section === "jobs" && /^\d+$/.test(more[0] ?? "") && more[1] === "artifacts" && <ArtifactBrowser ctx={ctx} jobId={Number(more[0])} />}

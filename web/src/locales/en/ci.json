@@ -788,5 +788,25 @@
     "longest": ", the longest <names/>",
     "most": ", <names/>",
     "names": "<list/> and <last/>"
+  },
+  "lint": {
+    "title": "Check workflows",
+    "sub": "See what a workflow file gets wrong before it runs. Nothing here is saved.",
+    "file": "Workflow",
+    "see_file": "See the file",
+    "content": "The workflow's text",
+    "result": "What the check found",
+    "valid": "Valid",
+    "errors_one": "{{count}} error",
+    "errors_many": "{{count}} errors",
+    "errors_other": "{{count}} errors",
+    "warnings_one": "{{count}} warning",
+    "warnings_many": "{{count}} warnings",
+    "warnings_other": "{{count}} warnings",
+    "error": "Error",
+    "warning": "Warning",
+    "go_to": "Go to line {{line}}",
+    "editor_title": "In your own editor",
+    "editor_text": "With this line at the top of a workflow, editors that read YAML schemas complete its keys and check it as you type."
   }
 }
