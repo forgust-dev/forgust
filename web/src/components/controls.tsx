@@ -1,6 +1,6 @@
 // Form controls on Base UI primitives (keyboard, focus and ARIA handled there),
 // styled by `styles.css` (`.select`, `.switch`, `.segmented`, `.choices`, `.dropdown`).
-import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Autocomplete as BAutocomplete } from "@base-ui/react/autocomplete";
 import { Combobox as BCombobox } from "@base-ui/react/combobox";
@@ -352,32 +352,54 @@ export function Choices<T extends string>({ value, onChange, options, label }: {
   );
 }
 
-/** A line of `Boxes`: what its boxes are about (its icon, its name, what that covers), then the boxes. `why`:
+/** What it says, or why not now, while it is `shut`: `unless` in its place, both there and one hidden, so
+ *  that nothing moves from one to the other. */
+type Shuts = { unless?: string; shut?: boolean };
+/** A line of `Boxes`: what its boxes are about (its icon, its name, what that covers), then the boxes. `one`:
+ *  one of them is chosen, not as many as one likes. A line is shut with all its boxes, or a box alone. `why`:
  *  what a box may come ticked with; `came`: it did. */
-export type BoxLine = {
+export type BoxLine = Shuts & {
   icon: ReactNode;
   name: string;
   about: string;
-  boxes: { label: string; hint: string; checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; why?: string; came?: boolean }[];
+  one?: boolean;
+  boxes: (Shuts & { label: string; hint: string; checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; why?: string; came?: boolean })[];
 };
+
+const either = (says: string, { unless, shut }: Shuts) =>
+  unless ? (
+    <span className="either">
+      <span className={shut ? "away" : undefined}>{says}</span>
+      <span className={shut ? undefined : "away"}>{unless}</span>
+    </span>
+  ) : (
+    says
+  );
 
 /** Boxes to tick, as cards three to a line, each with whom it is for: all of them always there, at their
  *  place, whatever is ticked. */
 export function Boxes({ lines }: { lines: BoxLine[] }) {
+  const id = useId();
   return (
     <div className="boxes">
       {lines.map((l) => (
-        <fieldset key={l.name}>
+        <fieldset key={l.name} role={l.one ? "radiogroup" : undefined}>
           <legend>
             {l.icon}
-            {l.name} <small>{l.about}</small>
+            {l.name} <small>{either(l.about, l)}</small>
           </legend>
           <div className="box-line">
             {l.boxes.map((b) => (
               <label key={b.label} className={`choice box${b.came ? " came" : ""}`} title={b.came ? b.why : undefined}>
-                <input type="checkbox" checked={b.checked} disabled={b.disabled} onChange={(e) => b.onChange(e.target.checked)} />
+                <input
+                  type={l.one ? "radio" : "checkbox"}
+                  name={l.one ? id : undefined}
+                  checked={b.checked}
+                  disabled={l.shut || b.shut || b.disabled}
+                  onChange={(e) => b.onChange(e.target.checked)}
+                />
                 <span className="choice-label">{b.label}</span>
-                <span className="choice-hint">{b.hint}</span>
+                <span className="choice-hint">{either(b.hint, b)}</span>
                 {b.why && <span className="box-why">{b.why}</span>}
               </label>
             ))}

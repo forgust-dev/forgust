@@ -446,7 +446,6 @@
     "project_sub": "Let a server, a script or another service in, each with its own access.",
     "group_sub": "Let a server, a script or another service into every project of the group, each with its own access.",
     "give": "Give access",
-    "add_key": "Add an SSH key",
     "given": "Access given",
     "empty": "No machine has access.",
     "show_ended_one": "Show {{count}} that no longer works",
@@ -537,15 +536,29 @@
         "for": "Terraform"
       }
     },
+    "ways": {
+      "name": "Connects with",
+      "about": "an SSH key opens the repository only",
+      "token": {
+        "name": "Token",
+        "for": "Over HTTPS"
+      },
+      "new_key": {
+        "name": "New SSH key",
+        "for": "Made by Forgust"
+      },
+      "own_key": {
+        "name": "Existing SSH key",
+        "for": "Paste its public key"
+      }
+    },
+    "not_ssh": "not with an SSH key",
+    "by_rule": "Depends on their rule",
     "with": "With {{name}}",
     "settings_too": "Settings included",
     "name_example": "prod-server",
     "name_hint": "The machine or service it is for. One each: you can then stop one without the others.",
-    "ssh_instead": "Over SSH? <a>Add an SSH key</a>",
-    "keygen": "Made on the machine with <code>ssh-keygen -t ed25519</code>; paste the <code>.pub</code> file.",
-    "key_pushes": "It may push too",
-    "key_protected": "A protected branch takes its pushes once that branch's rule allows deploy keys.",
-    "add_key_submit": "Add SSH key",
+    "public_key": "The line in its <code>.pub</code> file.",
     "expiry": "Expires",
     "last_day": "Last day",
     "term": {
@@ -557,6 +570,7 @@
     },
     "on_machine": "On the machine",
     "key_added": "The key can be used now.",
+    "copy_key": "Copy this private key now. It will not be shown again.",
     "not_served": {
       "given": "Not used yet",
       "rotated": "New secret not used yet",
@@ -577,6 +591,7 @@
     },
     "recipe_note": {
       "git": "Git keeps this address in the clone: later pulls need nothing more.",
+      "new_key": "The key is saved in <code>{{file}}</code> and the clone keeps using it: later pulls need nothing more.",
       "docker": "Docker Compose uses the same sign-in.",
       "helm_push": "<code>helm package .</code> makes the file to push.",
       "helm_pull": "Replace <code>CHART</code> with the chart's name.",

@@ -1,7 +1,7 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Container, Copy, GitBranch, GitMerge, HardDrive, LayoutDashboard, Loader2, Milestone, Package, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Container, Copy, GitBranch, GitMerge, HardDrive, KeyRound, LayoutDashboard, Loader2, Milestone, Package, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
-import { Avatar, Badge, Card, Commands, CopyCommand, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, StateBadge, Stat, WaysBack, type Copied, type Tone } from "../components/ui";
+import { Avatar, Badge, Card, Commands, CopyCommand, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, Stat, StateBadge, WaysBack, type Copied, type Tone } from "../components/ui";
 import { DoneMark, EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
@@ -1026,6 +1026,7 @@ function FieldsDemo() {
   const [jobs, setJobs] = useState("containers");
   const [code, setCode] = useState(0);
   const [whole, setWhole] = useState(false);
+  const [ssh, setSsh] = useState(false);
   const pull = code > 0 || whole;
   return (
     <Section
@@ -1080,7 +1081,19 @@ function FieldsDemo() {
                 icon: <LayoutDashboard size={16} aria-hidden />,
                 name: "Whole project",
                 about: "the code, issues, merge requests, pipelines",
+                unless: "not with an SSH key",
+                shut: ssh,
                 boxes: [{ label: "Read", hint: "An AI assistant", checked: whole, onChange: setWhole }],
+              },
+              {
+                icon: <KeyRound size={16} aria-hidden />,
+                name: "Connects with",
+                about: "an SSH key opens the repository only",
+                one: true,
+                boxes: [
+                  { label: "Token", hint: "Over HTTPS", checked: !ssh, onChange: () => setSsh(false) },
+                  { label: "New SSH key", hint: "Made by Forgust", checked: ssh, disabled: whole, onChange: () => setSsh(true) },
+                ],
               },
             ]}
           />

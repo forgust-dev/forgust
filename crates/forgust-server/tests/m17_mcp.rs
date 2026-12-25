@@ -677,6 +677,7 @@ async fn typed_answers_and_code_mode(pool: sqlx::PgPool) {
     let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl x";
     for (method, path, body) in [
         ("post", format!("/projects/{p}/deploy_keys"), json!({ "title": "k", "key": key })),
+        ("post", format!("/projects/{p}/deploy_keys/generate"), json!({ "title": "k" })),
         ("post", format!("/projects/{p}/access_tokens"), json!({ "name": "t", "scopes": ["api"] })),
         ("post", format!("/projects/{p}/hooks"), json!({ "url": "https://example.com/hook" })),
         ("post", format!("/projects/{p}/members"), json!({ "user_id": 1, "access_level": 50 })),

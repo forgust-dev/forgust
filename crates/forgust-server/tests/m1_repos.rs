@@ -378,6 +378,44 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     let keys = owner.ok_get(&format!("/api/v1/projects/{proj}/deploy_keys")).await;
     assert_eq!(keys[0]["expired"], true);
 
+    // a key made here: its private half is in this answer alone, and lets the machine in as one of its own would
+    let generate = format!("/api/v1/projects/{proj}/deploy_keys/generate");
+    let made = owner.ok_post(&generate, json!({ "title": "prod-server" })).await;
+    let private = made["private_key"].as_str().unwrap();
+    let mpath = work.join("made_key");
+    std::fs::write(&mpath, private).unwrap();
+    std::fs::set_permissions(&mpath, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mcmd = ssh_cmd.replace(key_path.to_str().unwrap(), mpath.to_str().unwrap());
+    let menv = [("GIT_SSH_COMMAND", mcmd.as_str())];
+    must(git_env(&work, &["ls-remote", &url], &menv).await);
+    let push = git_env(&repo, &["push", &url, "main:made"], &menv).await;
+    assert!(!push.ok && push.stderr.contains("not allowed to push"), "{}", push.stderr);
+    let keys = owner.ok_get(&format!("/api/v1/projects/{proj}/deploy_keys")).await;
+    let listed = keys.as_array().unwrap().iter().find(|k| k["id"] == made["id"]).unwrap();
+    assert_eq!((&listed["title"], &listed["fingerprint"]), (&json!("prod-server"), &made["fingerprint"]), "{keys}");
+    assert!(listed["last_used_at"].is_string() && listed["can_push"] == false && listed["expires_at"].is_null(), "{keys}");
+    let read = russh::keys::PrivateKey::from_openssh(private).unwrap();
+    assert_eq!(read.fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string(), made["fingerprint"].as_str().unwrap());
+    // kept nowhere: neither with the key, nor in what is said of it
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT to_jsonb(k)::text FROM ssh_keys k UNION ALL SELECT to_jsonb(e)::text FROM audit_events e WHERE action = 'deploy_key_added'",
+    )
+    .fetch_all(&srv.state.db)
+    .await
+    .unwrap();
+    let secret = private.lines().nth(3).unwrap();
+    assert!(kept.iter().any(|r| r.contains(made["fingerprint"].as_str().unwrap())));
+    assert!(!kept.iter().any(|r| r.contains("PRIVATE KEY") || r.contains(secret)), "the private half is kept");
+    // allowed to push, it pushes; no two are the same; whoever does not administer the project makes none
+    let made = owner.ok_post(&generate, json!({ "title": "release", "can_push": true })).await;
+    assert_ne!(made["private_key"].as_str().unwrap(), private);
+    std::fs::write(&mpath, made["private_key"].as_str().unwrap()).unwrap();
+    must(git_env(&repo, &["push", "-q", &url, "main:made"], &menv).await);
+    let past = json!({ "title": "late", "expires_at": "2020-01-01T00:00:00Z" });
+    assert_eq!(owner.post(&generate, past).await.0, 400);
+    let other = srv.user("dora", false).await;
+    assert_eq!(other.post(&generate, json!({ "title": "x" })).await.0, 404);
+
     // a key added for signing only cannot sign in over SSH; one added for
     // authentication, used the same way, can
     let new_key = |file: &str| {

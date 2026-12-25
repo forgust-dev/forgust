@@ -1,4 +1,4 @@
-import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, X, type LucideIcon } from "lucide-react";
 import { Link, matchPath, useLocation } from "react-router-dom";
 import { ApiError, isRefusal, LEVELS } from "../api/client";
@@ -477,10 +477,12 @@ export function useListed<T>(q: { isPlaceholderData: boolean }, asked: T): T {
 
 export function CopyField({ value }: { value: string }) {
   const { t } = useTranslation();
-  const [copied, copy, shown] = useCopy<HTMLInputElement>();
+  const [copied, copy, shown] = useCopy<HTMLInputElement & HTMLTextAreaElement>();
+  const field = { ref: shown, readOnly: true, value, onFocus: (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => e.currentTarget.select(), "aria-label": t("copy.value") };
   return (
     <div className="clone">
-      <input ref={shown} readOnly value={value} onFocus={(e) => e.currentTarget.select()} aria-label={t("copy.value")} />
+      {/* a private key takes several lines: the first shows, saying what it is, and all are copied */}
+      {value.includes("\n") ? <textarea className="one-line" rows={1} wrap="off" {...field} /> : <input {...field} />}
       <button className="btn" type="button" onClick={() => copy(value)}>
         <CopyLabel copied={copied} />
       </button>

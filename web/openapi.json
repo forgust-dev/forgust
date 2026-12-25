@@ -4526,6 +4526,36 @@
         }
       }
     },
+    "/api/v1/projects/{id}/deploy_keys/generate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Make a key pair for a machine and add it as a deploy key: only this answer holds its private half (Maintainers; needs a signed-in browser session).",
+        "operationId": "generate_deploy_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateDeployKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedDeployKey"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/deploy_keys/{key_id}": {
       "delete": {
         "tags": [
@@ -17589,6 +17619,49 @@
           "login": {
             "type": "string",
             "description": "Username or email."
+          }
+        }
+      },
+      "GenerateDeployKey": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "can_push": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it reaches this project; no end when left out."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "GeneratedDeployKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "fingerprint",
+          "private_key"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "private_key": {
+            "type": "string",
+            "description": "The private half, as OpenSSH keeps it in a file: in this answer alone, kept nowhere here."
           }
         }
       },

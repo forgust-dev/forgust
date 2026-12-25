@@ -511,6 +511,21 @@ textarea.mono {
   font-size: 12px;
   font-weight: 400;
 }
+/* a text of several lines where there is room for one: its first line, as in a field */
+textarea.one-line {
+  height: var(--control-h);
+  min-height: 0;
+  padding-block: 0;
+  overflow: hidden;
+  line-height: calc(var(--control-h) - 2px);
+  resize: none;
+}
+/* what cannot be typed now: its ground grey, and its label below */
+:is(input, select, textarea):disabled {
+  border-color: var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
 /* what the browser draws by itself, in the site's colors: a field it filled (a saved password)
    keeps its ground, not a pale blue */
 input:autofill {
@@ -925,6 +940,19 @@ a.dropdown-item:focus-visible {
   font-size: 12.5px;
   font-weight: 400;
 }
+/* two texts at one place, one of them away: as tall with either */
+.either {
+  display: grid;
+}
+.either > * {
+  grid-area: 1 / 1;
+}
+.either > .away {
+  visibility: hidden;
+}
+.choice-hint > .either {
+  align-items: center;
+}
 .box-line {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -956,6 +984,14 @@ a.dropdown-item:focus-visible {
   border-color: var(--border-strong);
   box-shadow: none;
   cursor: default;
+}
+/* it cannot be ticked now: its words grey with it */
+.box:has(> :disabled:not(:checked)) {
+  border-color: var(--border);
+  color: var(--text-faint);
+}
+.box:has(> :disabled:not(:checked)) > .choice-hint {
+  color: inherit;
 }
 .box:has(> :focus-visible) {
   outline: 2px solid var(--accent);
@@ -1044,7 +1080,8 @@ label.check .hint {
   color: var(--text-muted);
   font-size: 12px;
 }
-/* a choice that cannot be made now: its words grey with its box */
+/* what cannot be chosen or typed now: its words grey with it */
+label.field:has(> :disabled),
 label.check:has(> input:disabled) {
   color: var(--text-muted);
 }
@@ -1409,10 +1446,17 @@ ul.mcp-calls {
 }
 .commands pre {
   margin: 0;
-  padding: 9px 78px 9px 12px;
+  padding: 9px 12px;
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Copy's corner: the lines beside it stop before it, those under it have the whole width (a key's fit) */
+.commands pre::before {
+  content: "";
+  float: right;
+  width: 66px;
+  height: 24px;
 }
 .commands code {
   font-size: 12.5px;
@@ -1428,8 +1472,8 @@ ul.mcp-calls {
     display: flex;
     flex-direction: column;
   }
-  .commands pre {
-    padding: 9px 12px;
+  .commands pre::before {
+    content: none;
   }
   .commands .btn {
     position: static;
@@ -1466,7 +1510,7 @@ ul.mcp-calls {
   display: flex;
   gap: 6px;
 }
-.clone input {
+.clone :is(input, textarea) {
   font-family: var(--mono);
   font-size: 12px;
   font-variant-ligatures: none;
@@ -3723,7 +3767,7 @@ details[open] > summary:not(.markdown *)::before {
   padding: 20px 22px 0;
 }
 .modal.form-modal.wide {
-  width: min(620px, calc(100vw - 32px));
+  width: min(640px, calc(100vw - 32px));
 }
 .form-modal .modal-title {
   margin-bottom: 14px;

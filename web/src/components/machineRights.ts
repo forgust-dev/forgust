@@ -56,6 +56,10 @@ export const within = (r: Rights, line: Line): number => (line === "project" ? 0
 /** Protected branches and Change settings take one role, Maintainer: with Make changes, the two go together. */
 export const tied = (r: Rights): boolean => r.project === 3;
 
+/** Whether an SSH key opens them all: it opens the code alone, and a protected branch takes its pushes by
+ *  that branch's own rule. */
+export const keyOpens = (r: Rights): boolean => r.code < 3 && !r.images && !r.project;
+
 /** A box was ticked or unticked: its line now goes as far as `level`. */
 export function turn(r: Rights, line: Line, level: number): Rights {
   const next = { ...r };

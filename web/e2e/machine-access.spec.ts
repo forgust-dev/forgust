@@ -1,8 +1,9 @@
 // Giving a machine access: each box of the window says what the access it gives opens, nothing in it moves
-// as they are ticked, what it hands over works as pasted, and says once it was used; a secret is rotated
-// without a cut.
+// as they are ticked, nor from a token to an SSH key, what it hands over works as pasted, and says once it
+// was used; a secret is rotated without a cut.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
@@ -37,7 +38,7 @@ const places = (form: Locator) =>
       const r = e.getBoundingClientRect();
       return [r.x, r.y, r.width, r.height].map(Math.round).join(" ");
     };
-    return [`${w.scrollHeight}`, ...[w, ...w.querySelectorAll("legend, label, input, button, pre, strong")].map(at)];
+    return [`${w.scrollHeight}`, ...[w, ...w.querySelectorAll("legend, label, input, textarea, button, pre, strong, .hint")].map(at)];
   });
 
 /** The window, open and still: its fade is over (what follows a scroll is no movement of its own). */
@@ -390,44 +391,108 @@ test("the list says what each access does, with the window's icons, older ones t
   }
 });
 
-test("an SSH key has its own window, from the page or from the other one; old links lead here", async ({ page }) => {
-  const { web, remove } = await freshProject(page, "machine-ssh", { "README.md": "# SSH\n" });
+/** The fingerprint of an OpenSSH private key, by the public half its file holds. */
+function fingerprint(file: string): string {
+  const raw = Buffer.from(file.replace(/-----.*-----/g, ""), "base64");
+  let at = "openssh-key-v1\0".length;
+  const next = () => raw.subarray(at + 4, (at += 4 + raw.readUInt32BE(at)));
+  for (let i = 0; i < 3; i++) next(); // how it is encrypted
+  at += 4; // one key
+  return `SHA256:${createHash("sha256").update(next()).digest("base64").replace(/=+$/, "")}`;
+}
+
+test("a key opens the repository alone: chosen in the same window, made here or pasted; old links lead here", async ({ page }) => {
+  const { web, project, api, remove } = await freshProject(page, "machine-ssh", { "README.md": "# SSH\n" });
+  const home = mkdtempSync(join(tmpdir(), "e2e-home-"));
   try {
     for (const old of ["repository#deploy-keys", "repository#deploy-tokens", "integrations#access-tokens"]) {
       await page.goto(`${web}/-/settings/${old}`);
       await expect(page).toHaveURL(new RegExp(`${web}/-/settings/machine_access$`));
       await expect(page.locator("#machine-access")).toBeVisible();
     }
-    await page.getByRole("button", { name: "Add an SSH key" }).click();
-    const form = page.getByRole("dialog");
-    await expect(form.getByRole("heading", { name: "Add an SSH key" })).toBeVisible();
-    await expect(form.getByLabel("Name")).toBeFocused();
-    await form.getByRole("button", { name: "Cancel" }).click();
-    await expect(form).toHaveCount(0);
-
-    // begun in the other window: what was typed comes along
     await page.getByRole("button", { name: "Give access" }).click();
+    const form = page.getByRole("dialog");
+    const ways = form.getByRole("radiogroup", { name: /^Connects with/ });
+    const way = (name: string) => ways.getByRole("radio", { name: new RegExp(`^${name}`) });
+    const publicKey = form.getByRole("textbox", { name: /^Public key/ });
+    const give = form.getByRole("button", { name: "Give access" });
+    const shut = () => form.getByRole("checkbox").evaluateAll((boxes) => boxes.map((b) => ((b as HTMLInputElement).disabled ? "-" : "+")).join(""));
+    await still(form);
+    const before = await places(form);
+    await expect(way("Token")).toBeChecked();
+    await expect(publicKey).toBeDisabled();
+    // what a key does not open is grey, and says why, all of it where it was; a token opens it all again
+    await way("New SSH key").click();
+    expect(await shut()).toBe("++------");
+    await expect(box(form, "Repository", "Protected branches")).toHaveAccessibleName(/Depends on their rule$/);
+    await expect(form.getByRole("group", { name: "Registries not with an SSH key" })).toBeVisible();
+    await expect(form.getByRole("group", { name: "Whole project not with an SSH key" })).toBeVisible();
+    await expect(publicKey).toBeDisabled();
+    expect(await places(form)).toEqual(before);
+    await way("Existing SSH key").click();
+    expect(await shut()).toBe("++------");
+    await expect(publicKey).toBeEnabled();
+    expect(await places(form)).toEqual(before);
+    await way("Token").click();
+    expect(await shut()).toBe("++++++++");
+    await expect(form.getByRole("group", { name: "Registries container images, Helm charts" })).toBeVisible();
+    // and the other way round
+    for (const [line, name] of [["Registries", "Pull"], ["Whole project", "Read"], ["Repository", "Protected branches"]]) {
+      await box(form, line, name).click();
+      await expect(way("New SSH key"), `${line}: ${name}`).toBeDisabled();
+      await expect(way("Existing SSH key"), `${line}: ${name}`).toBeDisabled();
+      expect(await places(form), `${line}: ${name}`).toEqual(before);
+      await box(form, line, line === "Repository" ? "Clone and pull" : name).click();
+      await expect(way("New SSH key"), `${line}: ${name}`).toBeEnabled();
+    }
+
+    // one made here: it is shown once, and what to paste puts it in its place on the machine
+    await box(form, "Repository", "Push").click();
+    await way("New SSH key").click();
+    await form.getByLabel("Name").fill("id_ed25519");
+    await give.click();
+    await expect(form).toContainText("Copy this private key now. It will not be shown again.");
+    await expect(form.getByRole("status")).toHaveText("Key not used yet");
+    const key = await form.getByLabel("Copy value").inputValue();
+    expect(key).toMatch(/^-----BEGIN OPENSSH PRIVATE KEY-----\n[^]+\n-----END OPENSSH PRIVATE KEY-----\n$/);
+    const [, save, clone] = /^([^]+\nKEY)\n(git clone .+)$/.exec((await form.locator("pre").innerText()).trim())!;
+    execFileSync("sh", ["-euc", save], { stdio: "pipe", env: { ...process.env, HOME: home } });
+    // at the project's address, never under the access's name: a key of the machine's own may have it
+    const file = join(home, ".ssh/forgust", project.full_path);
+    expect(readFileSync(file, "utf8")).toBe(key);
+    expect((statSync(file).mode & 0o777).toString(8)).toBe("600");
+    expect(clone).toMatch(new RegExp(`^git clone -c core\\.sshCommand='ssh -i ~/\\.ssh/forgust/${project.full_path} -o IdentitiesOnly=yes' (ssh://)?git@\\S+${project.full_path}\\.git$`));
+    const [made] = await api("get", `/projects/${project.id}/deploy_keys`);
+    expect(made).toMatchObject({ title: "id_ed25519", fingerprint: fingerprint(key), can_push: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await form.getByRole("button", { name: "Done" }).click();
+    const row = (name: string) => page.locator("#machine-access .item", { hasText: name });
+    await expect(row("id_ed25519")).toHaveClass(/just-added/);
+    await expect(row("id_ed25519")).toContainText("Deploy key");
+    await expect(row("id_ed25519")).toContainText("Pulls and pushes code");
+    await expect(row("id_ed25519")).toContainText("expires in 3 months");
+    // nothing to rotate: another is given, under the same address
+    await expect(row("id_ed25519").getByRole("button", { name: /^Rotate/ })).toHaveCount(0);
+
+    // one the machine has: no secret to copy; several lines are several keys, refused as such
+    await page.getByRole("button", { name: "Give access" }).click();
+    await box(form, "Repository", "Clone and pull").click();
+    await way("Existing SSH key").click();
     await form.getByLabel("Name").fill("backup-host");
-    await form.getByRole("button", { name: "Add an SSH key" }).click();
-    await expect(form.getByRole("heading", { name: "Add an SSH key" })).toBeVisible();
-    await expect(form.getByLabel("Name")).toHaveValue("backup-host");
-    await expect(form.getByLabel("Name")).toBeFocused();
-    await form.getByRole("textbox", { name: /^Public key/ }).fill(sshKey());
-    await form.getByRole("checkbox", { name: /^It may push too/ }).click();
-    await form.getByRole("button", { name: "Add SSH key" }).click();
-    // no secret to copy: the machine holds its own
+    await expect(give).toBeDisabled();
+    await publicKey.fill(`${sshKey()}\n${sshKey()}`);
+    await give.click();
+    await expect(form.locator(".alert.error")).toContainText("one public key, on a single line");
+    await publicKey.fill(sshKey());
+    // Enter sends, from there too
+    await publicKey.press("Enter");
     await expect(form).toContainText("The key can be used now.");
-    await expect(form.locator("pre")).toContainText(/git clone (ssh:\/\/)?git@.*machine-ssh-\d+\.git/);
+    await expect(form.locator("pre")).toHaveText(new RegExp(`^git clone (ssh://)?git@\\S+${project.full_path}\\.git$`));
     await expect(form.getByRole("status")).toHaveText("Key not used yet");
     await form.getByRole("button", { name: "Done" }).click();
-    const row = page.locator("#machine-access .item", { hasText: "backup-host" });
-    await expect(row).toHaveClass(/just-added/);
-    await expect(row).toContainText("Deploy key");
-    await expect(row).toContainText("Pulls and pushes code");
-    await expect(row).toContainText("expires in 3 months");
-    // its secret never leaves the machine: nothing to rotate from here
-    await expect(row.getByRole("button", { name: /^Rotate/ })).toHaveCount(0);
+    await expect(row("backup-host")).toContainText("Pulls code");
   } finally {
+    rmSync(home, { recursive: true, force: true });
     await remove();
   }
 });
@@ -443,8 +508,9 @@ test("a group gives access to all its projects; a person's own space has no bots
     }
     await page.getByRole("button", { name: "Give access" }).click();
     const form = page.getByRole("dialog");
-    // a deploy key is a project's
-    await expect(page.getByText("Add an SSH key")).toHaveCount(0);
+    // a deploy key is a project's: a group gives tokens alone, and says nothing of keys
+    await expect(form.getByRole("radio")).toHaveCount(0);
+    await expect(form).not.toContainText(/SSH|key/);
     await box(form, "Repositories", "Clone and pull").click();
     await box(form, "Whole projects", "Make changes").click();
     expect(await ticks(form)).toBe("oo- oo xx-");

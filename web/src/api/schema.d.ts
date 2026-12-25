@@ -2517,6 +2517,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/deploy_keys/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a key pair for a machine and add it as a deploy key: only this answer holds its private half (Maintainers; needs a signed-in browser session). */
+        post: operations["generate_deploy_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/deploy_keys/{key_id}": {
         parameters: {
             query?: never;
@@ -8818,6 +8835,22 @@ export interface components {
         ForgotPassword: {
             /** @description Username or email. */
             login: string;
+        };
+        GenerateDeployKey: {
+            can_push?: boolean;
+            /**
+             * Format: date-time
+             * @description Until when it reaches this project; no end when left out.
+             */
+            expires_at?: string | null;
+            title: string;
+        };
+        GeneratedDeployKey: {
+            fingerprint: string;
+            /** Format: int64 */
+            id: number;
+            /** @description The private half, as OpenSSH keeps it in a file: in this answer alone, kept nowhere here. */
+            private_key: string;
         };
         GpgKey: {
             /** @description The armored public key, as uploaded. */
@@ -17377,6 +17410,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeployKey"][];
+                };
+            };
+        };
+    };
+    generate_deploy_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateDeployKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneratedDeployKey"];
                 };
             };
         };

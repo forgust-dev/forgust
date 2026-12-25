@@ -4,16 +4,17 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "../api/query";
 import { Trans, useTranslation } from "react-i18next";
-import { Ban, Bot, Braces, Clock, Code2, Container, Hourglass, LayoutDashboard, Plus, type LucideIcon } from "lucide-react";
+import { Ban, Bot, Braces, Clock, Code2, Container, Hourglass, KeyRound, LayoutDashboard, Plus, type LucideIcon } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, moment, slug, until } from "../words";
 import { localIso } from "../dates";
 import type { Give } from "../machineAccessLink";
 import { useConfirm } from "../shell/dialog";
-import { Boxes, Segmented, Select } from "./controls";
+import { composing } from "../shell/platform";
+import { Boxes, Segmented, Select, type BoxLine } from "./controls";
 import { DateField } from "./DateField";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
-import { NONE, boxesOf, pick, readsSettings, shown, tied, turn, within, type Line, type Rights } from "./machineRights";
+import { NONE, boxesOf, keyOpens, pick, readsSettings, shown, tied, turn, within, type Credential, type Line, type Rights } from "./machineRights";
 import { DoneMark, EmptyRow } from "./settings";
 import { AS_TYPED, Badge, Commands, ErrorBox, Field, NewSecret, Q, Section, StateBadge, levelMark } from "./ui";
 
@@ -115,9 +116,9 @@ function useAccesses(place: Place, handed: Handed | null) {
 
 const API: Record<Row["kind"], string> = { deploy_key: "deploy_keys", deploy_token: "deploy_tokens", access_token: "access_tokens" };
 
-/** What was made: its secret (an SSH key has none), and what it opens, for the commands; `note`, what
- *  becomes of the secret it replaces. */
-type Handed = { key: string; name: string; rights: Rights; scopes: string[]; token?: string; username?: string | null; note?: string };
+/** What was made: its secret (a token, or the private half of a key made here; one the machine had gives
+ *  none), and what it opens, for the commands; `note`, what becomes of the secret it replaces. */
+type Handed = { key: string; name: string; rights: Rights; scopes: string[]; token?: string; username?: string | null; privateKey?: string; note?: string };
 
 /** The box a link comes for. */
 const ASKED: Record<Give, Rights> = { pull_code: { ...NONE, code: 1 }, pull_images: { ...NONE, images: 1 } };
@@ -127,8 +128,8 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [params, setParams] = useSearchParams();
-  // the boxes to start from; or, for a key, the name typed in the other window, if it comes from there
-  const [adding, setAdding] = useState<{ boxes: Rights } | { ssh: string; moved?: boolean } | null>(null);
+  // the boxes it starts from
+  const [adding, setAdding] = useState<Rights | null>(null);
   const [rotating, setRotating] = useState<Row | null>(null);
   // what either window made
   const [handed, setHanded] = useState<Handed | null>(null);
@@ -144,7 +145,7 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
   useEffect(() => {
     if (!give) return;
     const boxes = ASKED[give as Give] ?? NONE;
-    setAdding({ boxes: boxes.images && !place.registry ? NONE : boxes });
+    setAdding(boxes.images && !place.registry ? NONE : boxes);
     setParams((p) => (p.delete("give"), p), { replace: true });
   }, [give]);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
@@ -193,14 +194,9 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
         description={description}
         actions={
           <>
-            <button type="button" className="btn small" onClick={() => setAdding({ boxes: NONE })}>
+            <button type="button" className="btn small" onClick={() => setAdding(NONE)}>
               <Plus size={14} /> {t("machine_access.give")}
             </button>
-            {place.sshUrl && (
-              <button type="button" className="btn small" onClick={() => setAdding({ ssh: "" })}>
-                <Plus size={14} /> {t("machine_access.add_key")}
-              </button>
-            )}
           </>
         }
       >
@@ -236,16 +232,11 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
         open={adding !== null}
         onClose={close}
         wide
-        title={handed ? t("machine_access.given") : t(adding && "ssh" in adding ? "machine_access.add_key" : "machine_access.give")}
+        title={t(handed ? "machine_access.given" : "machine_access.give")}
         result={result}
         aside={aside}
       >
-        {adding &&
-          ("ssh" in adding ? (
-            <KeyForm place={place} typed={adding.ssh} moved={adding.moved} onMade={made} onCancel={close} />
-          ) : (
-            <GiveForm place={place} first={adding.boxes} onMade={made} onCancel={close} onKey={(name) => setAdding({ ssh: name, moved: true })} />
-          ))}
+        {adding && <GiveForm place={place} first={adding} onMade={made} onCancel={close} />}
       </FormDialog>
       <FormDialog open={rotating !== null} onClose={close} title={rotating ? t("machine_access.rotate_title", { name: rotating.name }) : ""} result={result} aside={aside}>
         {rotating && <RotateForm key={rotating.key} place={place} row={rotating} onCancel={close} onMade={made} />}
@@ -377,33 +368,43 @@ function useUntil() {
   };
 }
 
-const NameField = ({ value, onChange, moved }: { value: string; onChange: (v: string) => void; moved?: boolean }) => {
-  const { t } = useTranslation("settings");
-  return (
-    <Field label={t("general.name")} hint={t("machine_access.name_hint")}>
-      <input value={value} {...AS_TYPED} autoFocus={moved} placeholder={t("machine_access.name_example")} onChange={(e) => onChange(e.target.value)} />
-    </Field>
-  );
-};
+/** What a machine connects with: a token, over HTTPS, or an SSH key, made here or one it has. */
+const WAYS = ["token", "new_key", "own_key"] as const;
 
-/** Every right is a box, always there: a machine may do what is ticked, and nothing else. */
-function GiveForm({ place, first, onMade, onCancel, onKey }: { place: Place; first: Rights; onMade: (h: Handed) => void; onCancel: () => void; onKey: (name: string) => void }) {
+/** Every right is a box, always there: a machine may do what is ticked, and nothing else. What it connects
+ *  with comes after them; what an SSH key cannot open is grey while one is chosen, and one while it is ticked. */
+function GiveForm({ place, first, onMade, onCancel }: { place: Place; first: Rights; onMade: (h: Handed) => void; onCancel: () => void }) {
   const { t } = useTranslation("settings");
   const [rights, setRights] = useState(first);
+  const [way, setWay] = useState<(typeof WAYS)[number]>("token");
   const [name, setName] = useState("");
+  const [publicKey, setPublicKey] = useState("");
   const last = useUntil();
+  const ssh = way !== "token";
   const wanted = pick(rights);
+  const ready = !!wanted && !!name.trim() && (way !== "own_key" || !!publicKey.trim());
   const give = useMutation({
-    mutationFn: async ({ kind, scopes, role }: NonNullable<typeof wanted>): Promise<Handed> => {
-      const made = await api.post<S["NewToken"]>(`${place.base}/${API[kind]}`, { name, scopes, access_level: role, expires_at: last.at() });
-      // an access token's row goes by its bot, which the answer names but does not number
-      return { key: role ? `@${made.username}` : `deploy_token${made.id}`, name, rights, scopes, token: made.token, username: made.username };
+    mutationFn: async ({ kind, scopes, role }: Credential): Promise<Handed> => {
+      const expires_at = last.at();
+      if (!ssh) {
+        const made = await api.post<S["NewToken"]>(`${place.base}/${API[kind]}`, { name, scopes, access_level: role, expires_at });
+        // an access token's row goes by its bot, which the answer names but does not number
+        return { key: role ? `@${made.username}` : `deploy_token${made.id}`, name, rights, scopes, token: made.token, username: made.username };
+      }
+      const asked = { title: name, can_push: rights.code > 1, expires_at };
+      if (way === "new_key") {
+        const made = await api.post<S["GeneratedDeployKey"]>(`${place.base}/deploy_keys/generate`, asked);
+        return { key: `deploy_key${made.id}`, name, rights, scopes: [], privateKey: made.private_key };
+      }
+      const keys = await api.post<S["DeployKey"][]>(`${place.base}/deploy_keys`, { ...asked, key: publicKey });
+      // newest first; a key it already had is renewed where it was, under its first name
+      return { key: `deploy_key${(keys.find((k) => k.title === name) ?? keys[0])?.id}`, name, rights, scopes: [] };
     },
     onSuccess: onMade,
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (wanted) give.mutate(wanted);
+    if (ready) give.mutate(wanted);
   };
   const group = !place.sshUrl;
   const open = shown(rights);
@@ -414,9 +415,12 @@ function GiveForm({ place, first, onMade, onCancel, onKey }: { place: Place; fir
     // Protected branches and Change settings, the last of their lines, go together: each can be unticked
     const pair = n === 3;
     const contained = !pair && n <= within(rights, line);
+    const ruled = pair && line === "code" && !group;
     return {
       label: label(line, n),
       hint: line === "project" && n === 1 && settings ? t("machine_access.settings_too") : t(`machine_access.boxes.${line}_${n}.for` as "machine_access.boxes.code_1.for"),
+      unless: ruled ? t("machine_access.by_rule") : undefined,
+      shut: ruled && ssh,
       checked: n <= open[line],
       disabled: contained,
       onChange: (on: boolean) => setRights((r) => turn(r, line, on ? n : n - 1)),
@@ -425,70 +429,62 @@ function GiveForm({ place, first, onMade, onCancel, onKey }: { place: Place; fir
     };
   };
   const about = (line: Line) => (line === "project" && !place.registry ? t("machine_access.lines.project.about_code") : t(`machine_access.lines.${line}.about`));
+  const lines: BoxLine[] = LINES.filter(({ line }) => (line === "images" ? place.registry : line === "code" || place.bots)).map(({ line, icon: Icon, boxes }) => ({
+    icon: <Icon size={16} aria-hidden />,
+    name: line === "project" ? whole : t(group && line === "code" ? "machine_access.lines.code.names" : `machine_access.lines.${line}.name`),
+    about: about(line),
+    unless: line === "code" || group ? undefined : t("machine_access.not_ssh"),
+    shut: line !== "code" && ssh,
+    // a branch's rule names roles: only a bot has one
+    boxes: Array.from({ length: line === "code" && !place.bots ? 2 : boxes }, (_, i) => box(line, i + 1)),
+  }));
+  if (place.sshUrl)
+    lines.push({
+      icon: <KeyRound size={16} aria-hidden />,
+      name: t("machine_access.ways.name"),
+      about: t("machine_access.ways.about"),
+      one: true,
+      boxes: WAYS.map((w) => ({
+        label: t(`machine_access.ways.${w}.name`),
+        hint: t(`machine_access.ways.${w}.for`),
+        checked: way === w,
+        disabled: w !== "token" && !keyOpens(rights),
+        onChange: () => setWay(w),
+      })),
+    });
   return (
-    <form className="stack access-form" aria-label={t("machine_access.give")} onSubmit={submit}>
-      <Boxes
-        lines={LINES.filter(({ line }) => (line === "images" ? place.registry : line === "code" || place.bots)).map(({ line, icon: Icon, boxes }) => ({
-          icon: <Icon size={16} aria-hidden />,
-          name: line === "project" ? whole : t(group && line === "code" ? "machine_access.lines.code.names" : `machine_access.lines.${line}.name`),
-          about: about(line),
-          // a branch's rule names roles: only a bot has one
-          boxes: Array.from({ length: line === "code" && !place.bots ? 2 : boxes }, (_, i) => box(line, i + 1)),
-        }))}
-      />
-      <NameField value={name} onChange={setName} />
+    <form className="stack" aria-label={t("machine_access.give")} onSubmit={submit}>
+      <Boxes lines={lines} />
+      <div className={place.sshUrl ? "grid2" : undefined}>
+        <Field label={t("general.name")} hint={t("machine_access.name_hint")}>
+          <input value={name} {...AS_TYPED} placeholder={t("machine_access.name_example")} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        {place.sshUrl && (
+          <Field label={t("keys.key")} hint={<Trans t={t} i18nKey="machine_access.public_key" components={{ code: <code /> }} />}>
+            {/* lines: a file of several keys is refused, not taken for one */}
+            <textarea
+              className="mono one-line"
+              rows={1}
+              wrap="off"
+              placeholder="ssh-ed25519 AAAA…" // not words: an example
+              value={publicKey}
+              disabled={way !== "own_key"}
+              {...AS_TYPED}
+              onChange={(e) => setPublicKey(e.target.value)}
+              // left, it shows its start again, as a field does
+              onBlur={(e) => (e.currentTarget.scrollLeft = 0)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || composing(e)) return;
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }}
+            />
+          </Field>
+        )}
+      </div>
       {last.fields}
       <ErrorBox error={give.error} />
-      <FormActions label={t("machine_access.give")} disabled={!wanted || !name.trim()} busy={give.isPending} onCancel={onCancel}>
-        {place.sshUrl && <Trans t={t} i18nKey="machine_access.ssh_instead" components={{ a: <button type="button" className="link-btn" onClick={() => onKey(name)} /> }} />}
-      </FormActions>
-    </form>
-  );
-}
-
-/** An SSH key opens the code alone, and it is the machine's own: a window of its own. */
-function KeyForm({ place, typed, moved, onMade, onCancel }: { place: Place; typed: string; moved?: boolean; onMade: (h: Handed) => void; onCancel: () => void }) {
-  const { t } = useTranslation("settings");
-  const [name, setName] = useState(typed);
-  const [publicKey, setPublicKey] = useState("");
-  const [pushes, setPushes] = useState(false);
-  const last = useUntil();
-  const add = useMutation({
-    mutationFn: async (): Promise<Handed> => {
-      const keys = await api.post<S["DeployKey"][]>(`${place.base}/deploy_keys`, { title: name, key: publicKey, can_push: pushes, expires_at: last.at() });
-      // newest first; a key it already had is renewed where it was, under its first name
-      return { key: `deploy_key${(keys.find((k) => k.title === name) ?? keys[0])?.id}`, name, rights: NONE, scopes: [] };
-    },
-    onSuccess: onMade,
-  });
-  return (
-    <form
-      className="stack access-form"
-      aria-label={t("machine_access.add_key")}
-      onSubmit={(e) => {
-        e.preventDefault();
-        add.mutate();
-      }}
-    >
-      <NameField value={name} onChange={setName} moved={moved} />
-      <Field label={t("keys.key")} hint={<Trans t={t} i18nKey="machine_access.keygen" components={{ code: <code /> }} />}>
-        <textarea
-          className="mono"
-          placeholder="ssh-ed25519 AAAA…" // not words: an example
-          value={publicKey}
-          {...AS_TYPED}
-          onChange={(e) => setPublicKey(e.target.value)}
-        />
-      </Field>
-      <label className="check">
-        <input type="checkbox" checked={pushes} onChange={(e) => setPushes(e.target.checked)} />
-        <span>
-          {t("machine_access.key_pushes")} <span className="hint">{t("machine_access.key_protected")}</span>
-        </span>
-      </label>
-      {last.fields}
-      <ErrorBox error={add.error} />
-      <FormActions label={t("machine_access.add_key_submit")} disabled={!name.trim() || !publicKey.trim()} busy={add.isPending} onCancel={onCancel} />
+      <FormActions label={t("machine_access.give")} disabled={!ready} busy={give.isPending} onCancel={onCancel} />
     </form>
   );
 }
@@ -498,11 +494,20 @@ const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 /** A Kubernetes object's name out of any other. */
 const secretName = (s: string) => slug(s).replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "") || "forgust";
 
-type Recipe = { id: "git" | "docker" | "helm" | "kubernetes" | "api" | "assistant"; text: string; note: "git" | "docker" | "helm_push" | "helm_pull" | "kubernetes" | "api" | "assistant" };
+/** The file a key made here is kept in on the machine: at the project's address, never under the access's
+ *  name ("id_ed25519" would take the place of a key the machine has). */
+const keyFile = (place: Place) => `~/.ssh/forgust${new URL(place.httpUrl).pathname.replace(/\.git$/, "")}`;
+
+type Recipe = { id: "git" | "docker" | "helm" | "kubernetes" | "api" | "assistant"; text: string; note: "git" | "new_key" | "docker" | "helm_push" | "helm_pull" | "kubernetes" | "api" | "assistant" };
 
 /** What to paste on the machine, for each thing it was given to do. */
 function recipes(place: Place, h: Handed, mcp: boolean): Recipe[] {
-  const { token, username, rights, scopes } = h;
+  const { token, privateKey, username, rights, scopes } = h;
+  if (privateKey) {
+    const file = keyFile(place);
+    const save = `(umask 077; mkdir -p ${file.replace(/\/[^/]*$/, "")}; cat > ${file}) <<'KEY'\n${privateKey.trimEnd()}\nKEY`; // not words: a command
+    return [{ id: "git", text: `${save}\ngit clone -c core.sshCommand='ssh -i ${file} -o IdentitiesOnly=yes' ${place.sshUrl}`, note: "new_key" }]; // not words: a command
+  }
   if (!token) return [{ id: "git", text: `git clone ${place.sshUrl}`, note: "git" }]; // not words: a command
   const user = username ?? "";
   const out: Recipe[] = [];
@@ -544,7 +549,13 @@ function HowToUse({ place, h, mcp }: { place: Place; h: Handed; mcp: boolean }) 
   return (
     <>
       {h.note && <div className="alert ok">{h.note}</div>}
-      {h.token ? <NewSecret token={h.token} username={h.username} /> : <div className="alert ok">{t("machine_access.key_added")}</div>}
+      {h.token ? (
+        <NewSecret token={h.token} username={h.username} />
+      ) : h.privateKey ? (
+        <NewSecret token={h.privateKey} note={t("machine_access.copy_key")} />
+      ) : (
+        <div className="alert ok">{t("machine_access.key_added")}</div>
+      )}
       {all.length > 0 && (
         <div className="stack" style={{ gap: 8 }}>
           <strong>{t("machine_access.on_machine")}</strong>
@@ -558,7 +569,7 @@ function HowToUse({ place, h, mcp }: { place: Place; h: Handed; mcp: boolean }) 
               <div key={r.id} className="stack" style={{ gap: 8 }} inert={r.id !== at}>
                 <Commands text={r.text} />
                 <p className="muted small" style={{ margin: 0 }}>
-                  <Trans t={t} i18nKey={`machine_access.recipe_note.${r.note}`} values={{ secret: secretName(h.name) }} components={code} />
+                  <Trans t={t} i18nKey={`machine_access.recipe_note.${r.note}`} values={{ secret: secretName(h.name), file: keyFile(place) }} components={code} />
                 </p>
                 {/* not words: what a group's addresses hold in place of a project's path */}
                 {r.text.includes("/PROJECT") && (

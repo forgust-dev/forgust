@@ -629,6 +629,10 @@ async fn tokens_need_admin_mode_and_cannot_mint_credentials(pool: sqlx::PgPool) 
         403
     );
     assert_eq!(
+        user_api.post(&format!("/api/v1/projects/{p}/deploy_keys/generate"), json!({ "title": "k", "can_push": true })).await.0,
+        403
+    );
+    assert_eq!(
         user_api.post(&format!("/api/v1/projects/{p}/deploy_tokens"), json!({ "name": "d", "scopes": ["read_repository"] })).await.0,
         403
     );

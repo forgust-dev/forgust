@@ -10,7 +10,7 @@ const FIRST = 'input:not([type="hidden"]):not([disabled]), textarea:not([disable
 /** Among choices, the one chosen: its ring on another would show two. Among boxes, the one that came ticked. */
 const first = (popup: HTMLElement | null) => {
   const field = popup?.querySelector<HTMLElement>(FIRST);
-  return field?.closest('[role="radiogroup"], .boxes')?.querySelector<HTMLElement>('[role="radio"][data-checked], input:checked:enabled') ?? field;
+  return field?.closest('[role="radiogroup"], .boxes')?.querySelector<HTMLElement>('[role="radio"][data-checked], input[type="checkbox"]:checked:enabled') ?? field;
 };
 
 /**
@@ -35,10 +35,13 @@ export function FormDialog({ open, onClose, title, result, aside, steps, keep, w
   const shown = useRef({ title, result, aside, steps, children });
   if (open) shown.current = { title, result, aside, steps, children };
   const view = shown.current;
-  // a result replaces the form, and its button with it: Done takes the focus, once
+  // a result replaces the form, and its button with it: Done takes the focus, once, and what it shows is read
+  // from its top, however far down the form was
   const ended = !!result;
   useEffect(() => {
-    if (open && ended) done.current?.focus();
+    if (!open || !ended) return;
+    done.current?.focus();
+    popup.current?.scrollTo(0, 0);
   }, [open, ended]);
   // another step, its buttons too: the keyboard on its first field, else on what it has to press
   const at = view.steps?.at;
@@ -112,13 +115,11 @@ export function Steps({ names, at }: { names: string[]; at: number }) {
   );
 }
 
-/** A window's buttons, at the bottom of its form: Cancel, then what it does. `children`: the other way in,
- *  before them. */
-export function FormActions({ label, disabled, busy, onCancel, children }: { label: string; disabled?: boolean; busy?: boolean; onCancel: () => void; children?: ReactNode }) {
+/** A window's buttons, at the bottom of its form: Cancel, then what it does. */
+export function FormActions({ label, disabled, busy, onCancel }: { label: string; disabled?: boolean; busy?: boolean; onCancel: () => void }) {
   const { t } = useTranslation();
   return (
     <div className="modal-actions">
-      {children && <span className="modal-aside">{children}</span>}
       <button type="button" className="btn" onClick={onCancel}>
         {t("actions.cancel")}
       </button>

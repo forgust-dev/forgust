@@ -204,6 +204,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/security/scanning", get(security::admin_scanning).put(security::set_admin_scanning))
         .route("/projects/{id}/protected_tags/{pt_id}", delete(projects::unprotect_tag))
         .route("/projects/{id}/deploy_keys", get(projects::deploy_keys).post(projects::add_deploy_key))
+        .route("/projects/{id}/deploy_keys/generate", post(projects::generate_deploy_key))
         .route("/projects/{id}/deploy_keys/{key_id}", delete(projects::remove_deploy_key))
         .route("/projects/{id}/deploy_tokens", get(projects::list_deploy_tokens).post(projects::create_deploy_token))
         .route("/projects/{id}/deploy_tokens/{token_id}", delete(projects::revoke_deploy_token))

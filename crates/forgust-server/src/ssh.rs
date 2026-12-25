@@ -26,13 +26,18 @@ use crate::crypto;
 use crate::state::AppState;
 use forgust_storage::{GitService, ServiceOptions};
 
+/// A new Ed25519 key.
+pub(crate) fn new_key() -> anyhow::Result<PrivateKey> {
+    let mut seed = [0u8; 32];
+    rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut seed)?;
+    Ok(PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&seed)))
+}
+
 pub fn load_or_create_host_key(path: &Path) -> anyhow::Result<PrivateKey> {
     if path.exists() {
         return Ok(PrivateKey::read_openssh_file(path)?);
     }
-    let mut seed = [0u8; 32];
-    rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut seed)?;
-    let key = PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&seed));
+    let key = new_key()?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

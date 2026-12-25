@@ -446,7 +446,6 @@
     "project_sub": "Donnez accès à un serveur, à un script ou à un autre service, chacun avec le sien.",
     "group_sub": "Donnez accès à tous les projets du groupe à un serveur, à un script ou à un autre service, chacun avec le sien.",
     "give": "Donner accès",
-    "add_key": "Ajouter une clé SSH",
     "given": "Accès donné",
     "empty": "Aucune machine n’a accès.",
     "show_ended_one": "Afficher {{count}} accès qui ne fonctionne plus",
@@ -537,15 +536,29 @@
         "for": "Terraform"
       }
     },
+    "ways": {
+      "name": "Se connecte avec",
+      "about": "une clé SSH n’ouvre que le dépôt",
+      "token": {
+        "name": "Jeton",
+        "for": "En HTTPS"
+      },
+      "new_key": {
+        "name": "Nouvelle clé SSH",
+        "for": "Créée par Forgust"
+      },
+      "own_key": {
+        "name": "Clé SSH existante",
+        "for": "Collez sa clé publique"
+      }
+    },
+    "not_ssh": "pas avec une clé SSH",
+    "by_rule": "Selon leur règle",
     "with": "Avec {{name}}",
     "settings_too": "Paramètres compris",
     "name_example": "serveur-prod",
-    "name_hint": "La machine ou le service. Un accès chacun : vous pourrez en arrêter un sans toucher aux autres.",
-    "ssh_instead": "Par SSH ? <a>Ajouter une clé SSH</a>",
-    "keygen": "Créée sur la machine avec <code>ssh-keygen -t ed25519</code> ; collez le fichier <code>.pub</code>.",
-    "key_pushes": "Elle peut aussi pousser",
-    "key_protected": "Une branche protégée accepte ses pushs dès que sa règle autorise les clés de déploiement.",
-    "add_key_submit": "Ajouter la clé SSH",
+    "name_hint": "La machine ou le service. Un accès chacun : vous pourrez en arrêter un sans les autres.",
+    "public_key": "La ligne de son fichier <code>.pub</code>.",
     "expiry": "Expire",
     "last_day": "Dernier jour",
     "term": {
@@ -557,6 +570,7 @@
     },
     "on_machine": "Sur la machine",
     "key_added": "La clé est utilisable dès maintenant.",
+    "copy_key": "Copiez cette clé privée maintenant. Elle ne sera plus affichée.",
     "not_served": {
       "given": "Pas encore utilisé",
       "rotated": "Nouveau secret pas encore utilisé",
@@ -577,6 +591,7 @@
     },
     "recipe_note": {
       "git": "Git garde cette adresse dans le clone : les mises à jour suivantes n’ont besoin de rien d’autre.",
+      "new_key": "La clé est enregistrée dans <code>{{file}}</code> et le clone continue de l’utiliser : les mises à jour suivantes n’ont besoin de rien d’autre.",
       "docker": "Docker Compose utilise la même connexion.",
       "helm_push": "<code>helm package .</code> crée le fichier à pousser.",
       "helm_pull": "Remplacez <code>CHART</code> par le nom du chart.",
