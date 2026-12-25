@@ -200,13 +200,34 @@ pub(crate) fn exists_ok(patterns: &[String], files: &[String]) -> bool {
     files.iter().any(|f| patterns.is_match(f))
 }
 
-/// Whether `cron` is a line schedules run by: five fields (minute, hour, day
-/// of month, month, day of week), as `croner` reads them, that some date matches.
-pub fn check_cron(cron: &str) -> Result<(), String> {
-    if cron.split_whitespace().count() != 5 {
+/// A cron line of five fields (minute, hour, day of month, month, day of
+/// week), as every schedule reads it: `croner`'s way, and `5/10` too, from 5
+/// on, like GitHub.
+pub fn read_cron(cron: &str) -> Result<croner::Cron, String> {
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    if fields.len() != 5 {
         return Err(format!("`{cron}`: a cron line has 5 fields (minute hour day month weekday), e.g. `0 3 * * *`"));
     }
-    let line = croner::Cron::from_str(cron).map_err(|e| format!("`{cron}`: {e}"))?;
+    let line: Vec<String> = fields.iter().zip([59, 23, 31, 12, 6]).map(|(f, last)| steps_to_the_end(f, last)).collect();
+    croner::Cron::from_str(&line.join(" ")).map_err(|e| format!("`{cron}`: {e}"))
+}
+
+/// A field whose steps from one value (`5/10`) go to its `last` (`5-59/10`),
+/// which `croner` wants said.
+fn steps_to_the_end(field: &str, last: u32) -> String {
+    let item = |item: &str| match item.split_once('/') {
+        // Sunday's other number, past the last day
+        Some(("7", step)) if last == 6 => format!("7-7/{step}"),
+        Some((from, step)) if !from.is_empty() && from.chars().all(|c| c.is_ascii_alphanumeric()) => format!("{from}-{last}/{step}"),
+        _ => item.to_owned(),
+    };
+    field.split(',').map(item).collect::<Vec<_>>().join(",")
+}
+
+/// Whether schedules can run by `cron`: it reads ([`read_cron`]), and some
+/// date matches it.
+pub fn check_cron(cron: &str) -> Result<(), String> {
+    let line = read_cron(cron)?;
     // from a fixed date: the same line is always as good
     match line.find_next_occurrence(&chrono::DateTime::UNIX_EPOCH, false) {
         Ok(_) => Ok(()),
@@ -252,10 +273,35 @@ mod tests {
         assert!(check_cron("5-1 * * * *").is_err());
         assert!(check_cron("*/0 * * * *").is_err());
         // what the schedules' own reader refuses, or finds no date for
-        assert!(check_cron("5/10 * * * *").is_err());
         assert!(check_cron("+5 * * * *").is_err());
         assert!(check_cron("0 0 31 2 *").unwrap_err().contains("no date matches it"));
         assert!(check_cron("0 0 29 2 *").is_ok());
         assert!(check_cron("0 0 L * *").is_ok());
+    }
+
+    #[test]
+    fn cron_steps_from_a_value() {
+        // the same times as the line that says where the steps end
+        let times = |cron: &str| {
+            let line = read_cron(cron).unwrap();
+            line.iter_after(chrono::DateTime::UNIX_EPOCH).take(50).collect::<Vec<_>>()
+        };
+        for (short, long) in [
+            ("5/10 * * * *", "5,15,25,35,45,55 * * * *"),
+            ("20/15 * * * *", "20,35,50 * * * *"),
+            ("0 8/6 * * *", "0 8,14,20 * * *"),
+            ("0 0 10/10 * *", "0 0 10,20,30 * *"),
+            ("0 0 1 3/4 *", "0 0 1 3,7,11 *"),
+            ("0 0 1 mar/4 *", "0 0 1 3,7,11 *"),
+            ("0 0 * * 1/2", "0 0 * * 1,3,5"),
+            ("0 0 * * MON/2", "0 0 * * 1,3,5"),
+            ("0 0 * * 7/2", "0 0 * * 0"),
+            ("1,30/20 * * * *", "1,30,50 * * * *"),
+        ] {
+            assert_eq!(times(short), times(long), "{short}");
+        }
+        for bad in ["60/10 * * * *", "5/0 * * * *", "5/ * * * *", "/5 * * * *", "x/5 * * * *", "0 0 * * 8/2"] {
+            assert!(check_cron(bad).unwrap_err().contains(&format!("`{bad}`")), "{bad}");
+        }
     }
 }
