@@ -148,7 +148,28 @@ async fn lock_train(tx: &mut sqlx::PgConnection, project_id: i64, target: &str) 
 /// Make every car of a train match the target and the cars ahead of it:
 /// those still built on the right base and head keep their pipeline, the
 /// others get a new train commit and pipeline. Then merge what is ready.
+/// What fails for a reason of the server's own is tried again by a job.
 pub async fn refresh(state: &AppState, p: &Project, target: &str) -> anyhow::Result<()> {
+    or_retry(state, p, target, rebuild(state, p, target, false).await).await
+}
+
+/// [`refresh`] again, after a failure of the server's; at the `last` try, a
+/// car it still can't merge leaves, or it would hold up those behind it for good.
+pub async fn retry(state: &AppState, project_id: i64, target: &str, last: bool) -> anyhow::Result<()> {
+    let Some(p) = forgust_db::projects::find(&state.db, project_id).await? else { return Ok(()) };
+    rebuild(state, &p, target, last).await
+}
+
+/// `done`, or a job to try the train again.
+async fn or_retry(state: &AppState, p: &Project, target: &str, done: anyhow::Result<()>) -> anyhow::Result<()> {
+    let Err(e) = done else { return Ok(()) };
+    tracing::warn!(project = p.id, target, error = %format!("{e:#}"), "merge train: trying again");
+    let job = crate::jobs::MergeTrainRetry { project_id: p.id, target_branch: target.to_owned() };
+    let mut conn = state.db.acquire().await?;
+    state.jobs.enqueue(&mut conn, job.request()).await
+}
+
+async fn rebuild(state: &AppState, p: &Project, target: &str, last: bool) -> anyhow::Result<()> {
     // an archived project's trains stand still (nothing merges), and a pull
     // mirror's (its branches come from the source)
     if p.archived() || forgust_db::project_mirrors::pulled_from(&state.db, p.id).await?.is_some() {
@@ -163,12 +184,21 @@ pub async fn refresh(state: &AppState, p: &Project, target: &str) -> anyhow::Res
         let mut tx = state.db.begin().await?;
         lock_train(&mut tx, p.id, target).await?;
         let Some(mut base) = state.storage.resolve(p.id, &format!("refs/heads/{target}")).await? else { return Ok(()) };
+        let landed_on = base.clone();
         for car in tdb::cars(&mut *tx, p.id, Some(target)).await? {
             let Some(m) = mrdb::find_by_id(&mut *tx, car.merge_request_id).await? else { continue };
             if m.state != "opened" {
                 tdb::remove(&mut *tx, m.id).await?;
                 // what it tested will not merge
                 stale_pipelines.extend(unfinished(state, &car).await?);
+                continue;
+            }
+            // on the target already, by a merge that failed before it was recorded:
+            // merging it again records it
+            if let Some(t) = &car.train_sha
+                && car.base_sha.as_deref() != Some(base.as_str())
+                && state.storage.is_ancestor(p.id, t, &landed_on).await?
+            {
                 continue;
             }
             let Some(head) = state.storage.resolve(p.id, &format!("refs/heads/{}", m.source_branch)).await? else {
@@ -259,7 +289,7 @@ pub async fn refresh(state: &AppState, p: &Project, target: &str) -> anyhow::Res
     if let Some((car, why)) = to_leave.into_iter().next() {
         return leave(state, p, &car, None, &why).await;
     }
-    try_merge(state, p, target).await
+    merge_or_leave(state, p, target, last).await
 }
 
 /// Point the car's ref at the commit it would land, and start its pipeline
@@ -288,13 +318,18 @@ async fn start_car_pipeline(
     Ok(created.id())
 }
 
-/// Merge the first cars whose pipelines passed (or that have none to run).
+/// Merge the first cars whose pipelines passed (or that have none to run);
+/// tried again as [`refresh`] is.
 pub async fn try_merge(state: &AppState, p: &Project, target: &str) -> anyhow::Result<()> {
+    or_retry(state, p, target, merge_or_leave(state, p, target, false).await).await
+}
+
+async fn merge_or_leave(state: &AppState, p: &Project, target: &str, last: bool) -> anyhow::Result<()> {
     let leaving = {
         // the train's lock: two paths (a pipeline ending, a push) never merge the same car
         let mut tx = state.db.begin().await?;
         lock_train(&mut tx, p.id, target).await?;
-        let l = merge_ready(state, p, target).await?;
+        let l = merge_ready(state, p, target, last).await?;
         tx.commit().await?;
         l
     };
@@ -305,8 +340,9 @@ pub async fn try_merge(state: &AppState, p: &Project, target: &str) -> anyhow::R
 }
 
 /// The merging loop of [`try_merge`], under the train's lock; a car that
-/// must leave is returned (leaving takes the lock again).
-async fn merge_ready(state: &AppState, p: &Project, target: &str) -> anyhow::Result<Option<(Car, String)>> {
+/// must leave is returned (leaving takes the lock again). Err: the server
+/// failed; at the `last` try, a car it can't merge leaves instead.
+async fn merge_ready(state: &AppState, p: &Project, target: &str, last: bool) -> anyhow::Result<Option<(Car, String)>> {
     loop {
         let cars = tdb::cars(&state.db, p.id, Some(target)).await?;
         let Some(car) = cars.into_iter().next() else { return Ok(None) };
@@ -368,6 +404,10 @@ async fn merge_ready(state: &AppState, p: &Project, target: &str) -> anyhow::Res
             Ok(_) => {
                 tdb::remove(&state.db, m.id).await?;
                 let _ = state.storage.delete_ref(p.id, &train_ref(m.iid), None).await;
+            }
+            // the server's own failure, no fault of the car
+            Err(e @ (ApiError::Internal(_) | ApiError::Unavailable(_))) if !last => {
+                return Err(anyhow::Error::from(e).context(format!("merging !{}", m.iid)));
             }
             Err(e) => {
                 return Ok(Some((car, format!("removed this merge request from the merge train: it could not merge ({e})"))));
