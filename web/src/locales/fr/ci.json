@@ -788,5 +788,25 @@
     "longest": ", la plus longue : <names/>",
     "most": ", dont <names/>",
     "names": "<list/> et <last/>"
+  },
+  "lint": {
+    "title": "Vérifier les workflows",
+    "sub": "Voyez ce qui ne va pas dans un fichier de workflow avant de le lancer. Rien n’est enregistré ici.",
+    "file": "Workflow",
+    "see_file": "Voir le fichier",
+    "content": "Le texte du workflow",
+    "result": "Ce que la vérification a trouvé",
+    "valid": "Valide",
+    "errors_one": "{{count}} erreur",
+    "errors_many": "{{count}} erreurs",
+    "errors_other": "{{count}} erreurs",
+    "warnings_one": "{{count}} avertissement",
+    "warnings_many": "{{count}} avertissements",
+    "warnings_other": "{{count}} avertissements",
+    "error": "Erreur",
+    "warning": "Avertissement",
+    "go_to": "Aller à la ligne {{line}}",
+    "editor_title": "Dans votre éditeur",
+    "editor_text": "Avec cette ligne en haut d’un workflow, les éditeurs qui lisent les schémas YAML complètent ses clés et le vérifient pendant la saisie."
   }
 }

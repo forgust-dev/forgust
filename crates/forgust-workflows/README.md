@@ -41,6 +41,14 @@ YAML extension, Neovim, Zed…) take it from a line at the top of the file:
 # yaml-language-server: $schema=https://forgust.example.com/-/schemas/workflow.json
 ```
 
+Pipelines > Check workflows shows what is wrong in a branch's workflows, and
+in a change as it is typed. `POST /api/v1/projects/{id}/workflow_lint` says
+the same to scripts: of a `ref`'s files, or of a `content` that isn't
+committed. Both read a file as a pipeline does, run nothing, and warn when an
+`on: workflow` names a workflow the branch doesn't have. What depends on the
+event, the variables or the commit's files is only known when a pipeline is
+created.
+
 ## Files
 
 Each `.yml` or `.yaml` file directly in `.forgust/workflows/` is one

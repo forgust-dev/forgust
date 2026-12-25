@@ -803,6 +803,72 @@ pub async fn manual_workflows(
     Ok(Json(workflows.collect()))
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct LintWorkflows {
+    /// Branch or tag whose workflows are checked; the default branch without it.
+    #[serde(default, rename = "ref")]
+    pub git_ref: Option<String>,
+    /// The text of a workflow that isn't committed: it alone is checked, beside the ref's others.
+    #[serde(default)]
+    pub content: Option<String>,
+    /// Where `content` goes, `.forgust/workflows/ci.yml` without it.
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+/// Workflow files, checked.
+#[derive(Serialize, ToSchema)]
+pub struct WorkflowLint {
+    /// The commit they were read at; null in an empty repository.
+    pub sha: Option<String>,
+    pub workflows: Vec<crate::ci::workflows::LintedWorkflow>,
+}
+
+/// Check the workflows of a ref, or one that isn't committed yet, without running anything (anyone signed in who can read the code).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/workflow_lint", request_body = LintWorkflows, responses((status = 200, body = WorkflowLint)), tag = "ci")]
+pub async fn lint_workflows(
+    State(state): State<AppState>,
+    SignedIn(_, p): SignedIn,
+    Path(id): Path<String>,
+    Json(req): Json<LintWorkflows>,
+) -> ApiResult<Json<WorkflowLint>> {
+    use crate::ci::workflows as wfs;
+    let proj = project_for(&state, &p, &id, ProjectAction::ReadCode).await?;
+    let sha = match req.git_ref.as_deref().or(proj.default_branch.as_deref()) {
+        Some(r) => crate::ci::resolve_ref(&state, proj.id, r).await?.map(|(sha, _)| sha),
+        None => None,
+    };
+    if sha.is_none() && req.git_ref.is_some() {
+        return Err(ApiError::NotFound);
+    }
+    // up to 50 files of 512 KiB to parse: not on a thread that serves requests
+    let lint =
+        async |files: Vec<wfs::File>| tokio::task::spawn_blocking(move || (wfs::lint(&files), files)).await.map_err(anyhow::Error::from);
+    let committed = async || match &sha {
+        Some(sha) => wfs::files(&state, proj.id, sha).await,
+        None => Ok(vec![]),
+    };
+    let workflows = match (req.content, req.file) {
+        (Some(content), file) => {
+            let file = file.unwrap_or_else(|| format!("{}/ci.yml", forgust_workflows::DIR));
+            if !forgust_workflows::is_workflow_path(&file) {
+                return Err(ApiError::bad(format!("a workflow is a .yml or .yaml file directly in {}", forgust_workflows::DIR)));
+            }
+            let (mut workflows, mut files) = lint(vec![wfs::File::new(file.clone(), content)]).await?;
+            // read as it is typed: the others only when it names one of them
+            if workflows.iter().any(|w| !w.warnings.is_empty()) {
+                files.extend(committed().await?.into_iter().filter(|f| f.path != file));
+                workflows = lint(files).await?.0;
+                workflows.retain(|w| w.file == file);
+            }
+            workflows
+        }
+        (None, Some(_)) => return Err(ApiError::bad("`file` says where `content` goes: give both")),
+        (None, None) => lint(committed().await?).await?.0,
+    };
+    Ok(Json(WorkflowLint { sha, workflows }))
+}
+
 /// Run a pipeline for a branch or tag ("Run pipeline").
 #[utoipa::path(post, path = "/api/v1/projects/{id}/pipelines", request_body = RunPipeline, responses((status = 200, body = PipelineDetail)), tag = "ci")]
 pub async fn run_pipeline(

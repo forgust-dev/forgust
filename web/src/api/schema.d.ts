@@ -5337,6 +5337,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/workflow_lint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check the workflows of a ref, or one that isn't committed yet, without running anything (anyone signed in who can read the code). */
+        post: operations["lint_workflows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/resolve": {
         parameters: {
             query?: never;
@@ -9608,6 +9625,25 @@ export interface components {
             linked_at?: string | null;
             name: string;
         };
+        LintWorkflows: {
+            /** @description The text of a workflow that isn't committed: it alone is checked, beside the ref's others. */
+            content?: string | null;
+            /** @description Where `content` goes, `.forgust/workflows/ci.yml` without it. */
+            file?: string | null;
+            /** @description Branch or tag whose workflows are checked; the default branch without it. */
+            ref?: string | null;
+        };
+        /** @description A workflow file, checked before it runs. */
+        LintedWorkflow: {
+            /** @description Why its pipelines would fail; none for a valid workflow. */
+            errors: components["schemas"]["WorkflowProblem"][];
+            /** @description Its file, e.g. `.forgust/workflows/ci.yml`. */
+            file: string;
+            /** @description The workflow's name; null when the file can't be read. */
+            name?: string | null;
+            /** @description What is valid, but does not do what it seems to. */
+            warnings: components["schemas"]["WorkflowProblem"][];
+        };
         Listed: {
             dir: boolean;
             /** @description The entry's name within the directory (no slash). */
@@ -13290,6 +13326,12 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description Workflow files, checked. */
+        WorkflowLint: {
+            /** @description The commit they were read at; null in an empty repository. */
+            sha?: string | null;
+            workflows: components["schemas"]["LintedWorkflow"][];
+        };
         /** @description The newest pipeline of a workflow for a commit. */
         WorkflowPipeline: {
             /** Format: int64 */
@@ -13297,6 +13339,15 @@ export interface components {
             status: string;
             /** @description The workflow's name. */
             workflow: string;
+        };
+        WorkflowProblem: {
+            /** @description From 1. */
+            column: number;
+            /** @description From 1. */
+            line: number;
+            message: string;
+            /** @description Where in the document, e.g. `jobs.test.steps[0]`; empty for the whole file. */
+            path: string;
         };
         /** @description A part you know that is broken now. */
         YourBrokenBlock: {
@@ -21166,6 +21217,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    lint_workflows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LintWorkflows"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowLint"];
+                };
             };
         };
     };

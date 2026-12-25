@@ -14,6 +14,7 @@ import { useMedia } from "../../../shell/media";
 import { useAct } from "../../../shell/toast";
 import { useConfirmRun } from "../decisions";
 import { BrokenCard, brokenBy } from "../broken";
+import { useSession } from "../../../session";
 import type { Ctx } from "../Project";
 import { RunInputs, useRunInputs } from "./RunInputs";
 import { PipelineTests, testsOf } from "./Tests";
@@ -150,6 +151,7 @@ const OVER_LIST = "over-list";
 /** `run`: the list, and the window that runs one over it (`/-/pipelines/new`). */
 export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean }) {
   const { t } = useTranslation("ci");
+  const { user } = useSession();
   useCiLive(ctx.p.id);
   const nav = useNavigate();
   const { state: from, search: filters } = useLocation();
@@ -176,12 +178,25 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
       <Play size={15} /> {t("run_pipeline")}
     </Link>
   );
+  const check = user && (
+    <Link className="btn" to={`${ctx.web}/-/pipelines/lint`}>
+      {t("lint.title")}
+    </Link>
+  );
+  const actions = (check || run) && (
+    <>
+      {check}
+      {run}
+    </>
+  );
   // closed, the list is as it was: its own address again, not once more in the history
   const close = () => (overList ? nav(-1) : nav(`${ctx.web}/-/pipelines`, { replace: true }));
   return (
     <div className="stack list-page">
       {/* Schedules is beside Pipelines in its menu (shell/navItems.tsx) */}
-      <ListHead title={t("pipelines_title")}>{!named && run}</ListHead>
+      <ListHead title={t("pipelines_title")}>
+        {!named && actions}
+      </ListHead>
       <FormDialog open={!!running && ctx.p.can_push} onClose={close} title={t("run_pipeline")}>
         <RunForm ctx={ctx} onCancel={close} />
       </FormDialog>
@@ -195,7 +210,7 @@ export function PipelineList({ ctx, run: running }: { ctx: Ctx; run?: boolean })
         {/* the search and the button keep together as the row wraps */}
         <div className="toolbar-end">
           <SearchField value={search} onChange={setSearch} placeholder={t("filter.ref")} />
-          {named && run}
+          {named && actions}
         </div>
       </div>
       <Q q={q}>

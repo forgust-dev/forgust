@@ -107,6 +107,7 @@
     "run": "Run now"
   },
   "crumb": {
+    "lint": "Check workflows",
     "job": "Job #{{id}}",
     "artifacts": "Artifacts",
     "environment": "Environment",

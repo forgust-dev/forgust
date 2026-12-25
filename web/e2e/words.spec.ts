@@ -260,7 +260,7 @@ const PAGES: [string, string, string[], boolean?][] = [
   ["a project's code", `${P}`, ["", "/-/tree/main", "/-/tree/main/docs", "/-/blob/main/README.md", "/-/blob/main/src/cart.rs", "/-/blame/main/src/cart.rs", "/-/commits/main", "/-/branches", "/-/tags", "/-/compare", "/-/compare/main...feature%2Fcheckout"]],
   ["writing a project's code", `${P}/-`, ["/edit/main/README.md", "/new/main", "/delete/main/long.txt", "/ide/main", "/releases", "/releases/new", "/container_registry", "/smart_view"]],
   ["merge requests", `${P}/-/merge_requests`, ["", "?state=merged", "/new", "/1", "/1/commits", "/1/pipelines", "/1/diffs", "/2"]],
-  ["pipelines", `${P}/-`, ["/pipelines", "/pipelines/new", "/pipelines/1", "/pipelines/1?view=timeline", "/pipeline_schedules", "/environments", "/environments/stopped"], true],
+  ["pipelines", `${P}/-`, ["/pipelines", "/pipelines/new", "/pipelines/lint", "/pipelines/1", "/pipelines/1?view=timeline", "/pipeline_schedules", "/environments", "/environments/stopped"], true],
   ["a project's security, members and analytics", `${P}/-`, ["/security", "/audit", "/members", "/analytics", "/analytics/ci", "/analytics/coverage"], true],
   ["a project's settings", `${P}/-/settings`, ["", "/repository", "/merge_requests"], true],
   ["a project's settings for its pipelines and beyond", `${P}/-/settings`, ["/ci_cd", "/automation", "/machine_access", "/integrations"], true],

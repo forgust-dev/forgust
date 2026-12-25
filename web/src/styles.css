@@ -11721,6 +11721,33 @@ a.item.import-row:hover {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* a workflow being checked: what is found stays in sight under it */
+.lint-pick {
+  width: 280px;
+  max-width: 100%;
+}
+.editor-form.lint-editor .code-editor {
+  min-height: 240px;
+  height: 45vh;
+}
+/* what the check of a workflow found: an icon, the place, then the words, on their own lines when long */
+.lint-problems {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lint-problems li {
+  display: grid;
+  grid-template-columns: auto minmax(5ch, auto) minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.lint-problems svg {
+  height: 1lh;
+}
 /* what differs from the original, when the editor compares: the theme's own colors, in both schemes */
 .code-editor .cm-editor.cm-merge-b .cm-content :is(.cm-changedLine, .cm-inlineChangedLine) {
   background: color-mix(in srgb, var(--ok) 12%, transparent);

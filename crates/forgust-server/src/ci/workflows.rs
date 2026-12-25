@@ -74,7 +74,15 @@ pub struct File {
     pub source: Result<String, String>,
 }
 
+fn too_large() -> String {
+    format!("larger than {} KiB", MAX_FILE / 1024)
+}
+
 impl File {
+    pub fn new(path: String, text: String) -> Self {
+        Self { path, source: if text.len() > MAX_FILE { Err(too_large()) } else { Ok(text) } }
+    }
+
     /// Its path and its workflow, or why it does not read; `builtin`: one Forgust writes itself.
     fn read(self, builtin: bool) -> (String, Result<Workflow, Unread>) {
         let parse = if builtin { forgust_workflows::parse_builtin } else { forgust_workflows::parse };
@@ -82,7 +90,7 @@ impl File {
             Ok(src) => {
                 parse(&src, &self.path).map_err(|e| Unread { name: forgust_workflows::name_of(&src, &self.path), error: e.to_string() })
             }
-            Err(error) => Err(Unread::new(&self.path, error)),
+            Err(why) => Err(Unread::new(&self.path, format!("{}: {why}", self.path))),
         };
         (self.path, wf)
     }
@@ -120,10 +128,10 @@ pub async fn files(state: &AppState, project_id: i64, sha: &str) -> anyhow::Resu
     let mut out = Vec::with_capacity(paths.len().min(MAX_FILES));
     for path in paths.into_iter().take(MAX_FILES) {
         let source = match state.storage.blob(project_id, sha, &path, MAX_FILE).await {
-            Ok(b) if b.truncated => Err(format!("{path}: larger than {} KiB", MAX_FILE / 1024)),
-            Ok(b) => String::from_utf8(b.data).map_err(|_| format!("{path}: not UTF-8")),
+            Ok(b) if b.truncated => Err(too_large()),
+            Ok(b) => String::from_utf8(b.data).map_err(|_| "not UTF-8".to_owned()),
             // that file's pipeline fails and says why; the others still run
-            Err(e) => Err(format!("{path}: can't be read: {e}")),
+            Err(e) => Err(format!("can't be read: {e}")),
         };
         out.push(File { path, source });
     }
@@ -145,6 +153,69 @@ pub async fn defined(state: &AppState, project_id: i64, sha: &str) -> anyhow::Re
 pub async fn manual(state: &AppState, project_id: i64, sha: &str) -> anyhow::Result<Vec<(String, Result<Workflow, String>)>> {
     let read = files(state, project_id, sha).await?.into_iter().map(|f| f.read(false)).map(|(path, wf)| (path, wf.map_err(|u| u.error)));
     Ok(read.filter(|(_, wf)| wf.as_ref().map_or(true, |wf| wf.on.manual.is_some())).collect())
+}
+
+/// A workflow file, checked before it runs.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct LintedWorkflow {
+    /// Its file, e.g. `.forgust/workflows/ci.yml`.
+    pub file: String,
+    /// The workflow's name; null when the file can't be read.
+    pub name: Option<String>,
+    /// Why its pipelines would fail; none for a valid workflow.
+    pub errors: Vec<WorkflowProblem>,
+    /// What is valid, but does not do what it seems to.
+    pub warnings: Vec<WorkflowProblem>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct WorkflowProblem {
+    /// From 1.
+    pub line: usize,
+    /// From 1.
+    pub column: usize,
+    /// Where in the document, e.g. `jobs.test.steps[0]`; empty for the whole file.
+    pub path: String,
+    pub message: String,
+}
+
+impl WorkflowProblem {
+    fn new(pos: forgust_workflows::Pos, path: impl Into<String>, message: String) -> Self {
+        Self { line: pos.line, column: pos.col, path: path.into(), message }
+    }
+}
+
+/// Checks workflow files as they are read when a pipeline is created, each
+/// beside the others. What depends on the event, the variables or the
+/// commit's files is only known then.
+pub fn lint(files: &[File]) -> Vec<LintedWorkflow> {
+    let read: Vec<(String, Result<Workflow, Vec<WorkflowProblem>>)> = files
+        .iter()
+        .map(|f| {
+            let wf = match &f.source {
+                Err(why) => Err(vec![WorkflowProblem::new(forgust_workflows::Pos::START, "", why.clone())]),
+                Ok(src) => forgust_workflows::parse(src, &f.path)
+                    .map_err(|e| e.0.into_iter().map(|e| WorkflowProblem::new(e.pos, e.path.as_str(), e.said())).collect()),
+            };
+            (f.path.clone(), wf)
+        })
+        .collect();
+    let names: HashSet<String> = read.iter().filter_map(|(_, wf)| Some(wf.as_ref().ok()?.name.clone())).collect();
+    // one that doesn't read may be the one that is named
+    let all_read = read.iter().all(|(_, wf)| wf.is_ok());
+    read.into_iter()
+        .map(|(file, wf)| match wf {
+            Err(errors) => LintedWorkflow { file, name: None, errors, warnings: vec![] },
+            Ok(wf) => {
+                let follows = wf.on.workflow.iter().flat_map(|f| f.workflows.iter().map(|w| (f.pos, w)));
+                let unknown = follows.filter(|(_, w)| all_read && !names.contains(*w)).map(|(pos, w)| {
+                    let message = format!("no workflow is named `{w}` here: its end never starts this one");
+                    WorkflowProblem::new(pos, "on.workflow", message)
+                });
+                LintedWorkflow { file, warnings: unknown.collect(), name: Some(wf.name), errors: vec![] }
+            }
+        })
+        .collect()
 }
 
 /// What [`create`] needs that [`crate::ci::pipeline::create`] already loaded.
