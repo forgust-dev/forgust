@@ -34,6 +34,9 @@ use crate::state::AppState;
 
 use variables::Var;
 
+/// Most paths of a commit read at once: to match reports to its files, or for a job's `exists:`.
+pub(crate) const MAX_REPO_PATHS: usize = 500_000;
+
 /// Create pipelines for pushed branches and tags, and merge request
 /// pipelines for open MRs of pushed branches (when the config has jobs for them).
 pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate], pusher: Option<&Principal>) -> anyhow::Result<()> {

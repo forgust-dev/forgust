@@ -605,6 +605,27 @@ impl Reader {
         Some(list)
     }
 
+    /// A job's `exists:`: patterns of the repository's files. What could
+    /// match none is refused: the job would never run.
+    fn exists(&mut self, m: &Map, path: &str) -> Option<Vec<String>> {
+        let list = self.patterns(m, "exists", path)?;
+        let (pos, at) = (get(m, "exists")?.pos, join(path, "exists"));
+        for p in &list {
+            let body = p.strip_prefix('!').unwrap_or(p);
+            if body.contains("${{") {
+                self.err(pos, &at, format!("`{p}`: patterns are written out, without `${{{{ }}}}`"));
+            } else if ["/", "./", "../"].iter().any(|s| body.starts_with(s)) {
+                self.err(pos, &at, format!("`{p}`: write the path from the repository's root, e.g. `docker/Dockerfile`"));
+            } else if body.ends_with('/') {
+                self.err(pos, &at, format!("`{p}` is a folder: write `{p}**` for the files in it"));
+            }
+        }
+        if !list.iter().any(|p| !p.starts_with('!')) {
+            self.err(pos, &at, "name a file or a pattern that must be there, e.g. `exists: Dockerfile`");
+        }
+        Some(list)
+    }
+
     fn exclusive(&mut self, m: &Map, path: &str, a: &str, b: &str) {
         if let (Some(_), Some(n)) = (get(m, a), get(m, b)) {
             self.err(n.pos, &join(path, b), format!("use `{a}` or `{b}`, not both (`{a}` can exclude with `!pattern`)"));
@@ -784,6 +805,7 @@ impl Reader {
                 "if",
                 "paths",
                 "paths-ignore",
+                "exists",
                 "when",
                 "start-in",
                 "allow-failure",
@@ -861,6 +883,7 @@ impl Reader {
         self.exclusive(m, path, "paths", "paths-ignore");
         let paths = self.patterns(m, "paths", path);
         let paths_ignore = self.patterns(m, "paths-ignore", path);
+        let exists = self.exists(m, path);
 
         let start_in = get(m, "start-in").and_then(|v| self.duration_secs(v, &join(path, "start-in")));
         let mut when = JobWhen::OnSuccess;
@@ -1026,6 +1049,7 @@ impl Reader {
             needs_optional,
             paths,
             paths_ignore,
+            exists,
             condition,
             when,
             allow_failure,

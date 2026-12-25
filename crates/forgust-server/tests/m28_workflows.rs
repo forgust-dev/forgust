@@ -1238,6 +1238,33 @@ async fn manual_confirmation_of_a_workflow_job(pool: sqlx::PgPool) {
     assert_eq!((job["status"].as_str(), job["manual_confirmation"].as_str()), (Some("manual"), Some("Deploy to production?")), "{job}");
 }
 
+/// A job's `exists:` looks at the commit's files, not at what changed, on a
+/// manual run too.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn job_exists_of_a_commit(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, ..) = project_runner(&owner, "forgust").await;
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let ci = "on: [push, manual]\ndefaults: { image: alpine }\njobs:\n  image: { exists: [Dockerfile, 'docker/**'], steps: [{ run: x }] }\n  test: { steps: [{ run: x }] }\n";
+    let url = srv.http_url("alice", "alice/app");
+    for (path, body) in [(".forgust/workflows/ci.yml", ci), ("docker/app/Dockerfile", "FROM alpine\n"), ("README.md", "x\n")] {
+        commit_file(&work, path, body, "change").await;
+        must(git(&work, &["push", "-q", &url, "main"]).await);
+        wait_jobs(&srv.state).await;
+    }
+    owner.ok_post(&format!("/api/v1/projects/{project}/pipelines"), json!({ "ref": "main" })).await;
+    let jobs: Vec<String> = sqlx::query_scalar(
+        "SELECT string_agg(name, ' ' ORDER BY name) FROM ci_builds WHERE project_id = $1 GROUP BY pipeline_id ORDER BY pipeline_id",
+    )
+    .bind(project)
+    .fetch_all(&srv.state.db)
+    .await
+    .unwrap();
+    assert_eq!(jobs, ["test", "image test", "image test", "image test"]);
+}
+
 /// A job's `paths:`: planned only when the push changed a file they let
 /// through; a branch's first push has no changes to compare, so all run.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

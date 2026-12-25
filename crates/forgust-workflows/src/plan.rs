@@ -10,6 +10,7 @@
 //! become the runner's own steps (`shims`).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use forgust_runner_protocol::job::{self as proto, EnvVar, Piece, Shell, StepKind, StepVar, When};
 use indexmap::IndexMap;
@@ -53,6 +54,8 @@ pub struct Context {
     /// e.g. `ubuntu-latest`: the image of a job that names none. They are
     /// aliases, never runner tags.
     pub runs_on_images: BTreeMap<String, String>,
+    /// The commit's files, listed when a job has `exists:`; or why they can't be.
+    pub files: Result<Arc<[String]>, String>,
 }
 
 impl Context {
@@ -1027,6 +1030,16 @@ pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
         if !crate::trigger::paths_ok(job.paths.as_deref(), job.paths_ignore.as_deref(), ctx.event.changed()) {
             continue;
         }
+        if let Some(patterns) = &job.exists {
+            match &ctx.files {
+                Ok(files) if crate::trigger::exists_ok(patterns, files) => {}
+                Ok(_) => continue,
+                Err(why) => {
+                    p.errs.push(Error::invalid(job.pos, &format!("jobs.{}.exists", job.key), why.as_str()));
+                    continue;
+                }
+            }
+        }
         let combos: Vec<Option<Vec<(String, String)>>> = match &job.matrix {
             None => vec![None],
             Some(m) => match expand(m) {
@@ -1339,6 +1352,7 @@ mod tests {
             base_ref: None,
             head_ref: None,
             runs_on_images: Default::default(),
+            files: Err("not listed".into()),
         }
     }
 

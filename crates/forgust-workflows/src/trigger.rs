@@ -192,6 +192,12 @@ pub(crate) fn paths_ok(paths: Option<&[String]>, ignore: Option<&[String]>, chan
     }
 }
 
+/// Whether a job's `exists:` finds one of the commit's `files`.
+pub(crate) fn exists_ok(patterns: &[String], files: &[String]) -> bool {
+    let patterns = Patterns::new(patterns);
+    files.iter().any(|f| patterns.is_match(f))
+}
+
 /// Five cron fields (minute, hour, day of month, month, day of week).
 pub fn check_cron(cron: &str) -> Result<(), String> {
     const FIELDS: [(&str, u32, u32); 5] =

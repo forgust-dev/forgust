@@ -167,6 +167,8 @@ pub struct Job {
     /// request changed a file they let through (GitLab's `rules:changes`).
     pub paths: Option<Vec<String>>,
     pub paths_ignore: Option<Vec<String>>,
+    /// `exists:`: planned only when a file of the commit matches.
+    pub exists: Option<Vec<String>>,
     pub when: JobWhen,
     pub allow_failure: AllowFailure,
     pub timeout_secs: Option<u64>,

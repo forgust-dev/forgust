@@ -309,6 +309,15 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         }
     }
 
+    // what the jobs' `exists:` look through
+    let looks = |wf: &Workflow| wf.triggered_by(&event) && wf.jobs.values().any(|j| j.exists.is_some());
+    let files = if read.iter().any(|(_, wf)| wf.as_ref().is_ok_and(looks)) {
+        let (paths, more) = state.storage.list_paths(s.project.id, t.sha, crate::ci::MAX_REPO_PATHS).await?;
+        if more { Err(format!("the commit has more than {} files", crate::ci::MAX_REPO_PATHS)) } else { Ok(paths.into()) }
+    } else {
+        Err("the commit's files were not listed".into())
+    };
+
     // built-in Renovate and scanners (ADR-0023, ADR-0024): none of the
     // project's, groups' or instance's variables
     let settings_vars = if builtin { Default::default() } else { crate::ci::settings_variables(state, &s.project, s.protected).await? };
@@ -339,6 +348,7 @@ pub async fn create(state: &AppState, t: &Trigger<'_>, files: Vec<File>, s: Setu
         base_ref: s.mr.as_ref().map(|m| m.target_branch.clone()),
         head_ref: s.mr.as_ref().map(|m| m.source_branch.clone()),
         runs_on_images: state.cfg.ci.runs_on_images.clone(),
+        files,
     };
 
     let mut ids = Vec::new();

@@ -161,6 +161,7 @@ pub(crate) fn planned(yaml: &str) -> Vec<forgust_workflows::PlannedJob> {
         base_ref: None,
         head_ref: None,
         runs_on_images: Default::default(),
+        files: Err("Forgust's own workflows have no `exists`".into()),
     };
     forgust_workflows::plan(&wf, &ctx).unwrap_or_else(|e| panic!("{e}\n{yaml}"))
 }
