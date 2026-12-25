@@ -265,6 +265,13 @@ pub fn is_active(headers: &axum::http::HeaderMap) -> bool {
     headers.contains_key(ACTIVE_HEADER)
 }
 
+/// What follows `scheme` in an `Authorization` header, in any case (RFC 9110,
+/// 11.1): GitHub's actions set git's header to `basic …`.
+pub(crate) fn credentials<'a>(header: &'a str, scheme: &str) -> Option<&'a str> {
+    let (given, rest) = header.split_once(' ')?;
+    given.eq_ignore_ascii_case(scheme).then_some(rest)
+}
+
 fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
         .get("private-token")
@@ -649,7 +656,7 @@ impl FromRequestParts<AppState> for ClientIp {
 mod tests {
     use axum::http::HeaderMap;
 
-    use super::ClientIp;
+    use super::{ClientIp, credentials};
 
     fn resolve(peer: &str, xff: Option<&str>) -> String {
         let mut h = HeaderMap::new();
@@ -658,6 +665,14 @@ mod tests {
         }
         let trusted = ["127.0.0.0/8".parse().unwrap(), "10.0.0.0/8".parse().unwrap()];
         ClientIp::resolve(Some(peer.parse().unwrap()), &h, &trusted).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_scheme_is_read_in_any_case() {
+        assert_eq!(credentials("Basic YTpi", "Basic"), Some("YTpi"));
+        assert_eq!(credentials("basic YTpi", "Basic"), Some("YTpi"));
+        assert_eq!(credentials("Bearer x", "Basic"), None);
+        assert_eq!(credentials("Basic", "Basic"), None);
     }
 
     #[test]

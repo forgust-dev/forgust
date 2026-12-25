@@ -751,7 +751,11 @@ runs:
   using: composite
   steps: [{ shell: sh, run: 'echo "$GITHUB_ACTION got=${{ inputs.github-token }} length=${#INPUT_WHO}"', env: { INPUT_WHO: "${{ inputs.github-token }}" } }]
 "#;
-    let outer = tar(&[("action.yml", "runs:\n  using: composite\n  steps: [{ id: nested, uses: actions/github-script@v9 }]\n", false)]);
+    let outer = tar(&[(
+        "action.yml",
+        "runs:\n  using: composite\n  steps:\n    - { id: nested, uses: actions/github-script@v9 }\n    - { id: passed, uses: actions/github-script@v9, with: { github-token: \"${{ github.token }}\" } }\n",
+        false,
+    )]);
     let script = tar(&[("action.yml", script, false)]);
     // a commit each: the files of one are unpacked once
     let at = |reference: &str, c: &str| ActionSource::Git { reference: reference.into(), sha: c.repeat(40), path: None };
@@ -769,10 +773,16 @@ runs:
     let ran = run_with(dir.path(), setup);
     assert_eq!(ran.done(), &FromAgent::success(), "{}", ran.log);
     let len = "fgjt-test-token".len();
-    for line in ["alone got=not-given".to_owned(), "nested got=not-given".into(), format!("length={len}"), "another got= length=0".into()] {
+    for line in [
+        "alone got=not-given".to_owned(),
+        "nested got=not-given".into(),
+        "passed got=not-given".into(),
+        format!("length={len}"),
+        "another got= length=0".into(),
+    ] {
         assert!(ran.log.contains(&line), "{line}: {}", ran.log);
     }
-    assert_eq!(ran.log.matches("The script runs without this job's token").count(), 2, "{}", ran.log);
+    assert_eq!(ran.log.matches("The script runs without this job's token").count(), 3, "{}", ran.log);
 }
 
 #[test]

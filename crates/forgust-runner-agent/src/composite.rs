@@ -203,7 +203,8 @@ impl Agent {
                 (None, None) => String::new(),
             };
             let withheld = fr.withheld.take();
-            if withheld && found.github_script && i.name == "github-token" {
+            // withheld here, or from the action around it, which then gave it empty
+            if found.github_script && i.name == "github-token" && value.is_empty() {
                 value = NO_TOKEN.to_owned();
                 self.line("\x1b[33mThe script runs without this job's token: one that needs it is given it by `with: { github-token: \"${{ github.token }}\" }`\x1b[0m");
             } else if withheld {
@@ -289,12 +290,13 @@ impl Agent {
     ) -> Vec<(String, String)> {
         let applied = self.apply(written);
         let mut set = applied.env;
+        env.extend(set.iter().cloned());
         for d in applied.path {
             // what the step exported (`PATH` too) counts before the directories it adds
-            let current = set.iter().rev().find(|(k, _)| k == "PATH").map_or_else(|| path_of(env), |(_, v)| v.clone());
-            set.push(("PATH".into(), format!("{d}:{current}")));
+            let path = ("PATH".to_owned(), format!("{d}:{}", path_of(env)));
+            env.push(path.clone());
+            set.push(path);
         }
-        env.extend(set.iter().cloned());
         exported.extend(set);
         applied.outputs
     }
