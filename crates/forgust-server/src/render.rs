@@ -1016,6 +1016,50 @@ mod tests {
         assert!(h.highlight_block("toml", "a = true\n").is_some_and(|b| b.contains("hl-boolean")));
     }
 
+    /// syntect 5.3.0 never finished this one's last line. In a process of its own: a thread that loops
+    /// can't be stopped, and this one takes ever more memory.
+    #[test]
+    fn a_line_that_looped_ends() {
+        const CHILD: &str = "FORGUST_TEST_HIGHLIGHT";
+        const CODE: &str = r#"seAct(() => {
+ate(() => {
+  map((id) => {
+urn [rawn.map((e) => {
+     rn line(
+  useEffect(() => {ne(() => {
+function LView({ i={{ tr: `tranx, ${return (
+function Details({ ct= "part" ? history?.since?.get(linkKey({urn (
+ ul     {mt d = by (
+   seMemo(ilter((wners.some((o) => o.toLowerC
+"#;
+        if std::env::var_os(CHILD).is_some() {
+            let h = Highlighter::new();
+            for path in ["a.js", "a.ts", "a.tsx"] {
+                assert_eq!(h.highlight_lines(path, CODE).len(), CODE.lines().count(), "{path}");
+            }
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "render::tests::a_line_that_looped_ends"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if start.elapsed() > std::time::Duration::from_secs(20) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(status.expect("still highlighting after 20 s").success());
+    }
+
     #[test]
     fn only_markdown_emphasis_is_in_italics() {
         // in the light theme as in the dark one: comments are upright in both
