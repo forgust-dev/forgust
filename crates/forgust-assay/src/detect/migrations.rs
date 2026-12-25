@@ -105,7 +105,7 @@ pub(crate) fn sql_file(path: &str) -> bool {
 
 /// Whether a name starts with a migration's version: `0001_`, `20230420222915_`, Flyway's `V2__`.
 fn versioned(name: &str) -> bool {
-    name.strip_prefix(['V', 'v']).unwrap_or(name).starts_with(|c: char| c.is_ascii_digit())
+    name.trim_prefix(['V', 'v']).starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// A migration's name, the one that carries its version: its file's (`0001_init.sql`), else its

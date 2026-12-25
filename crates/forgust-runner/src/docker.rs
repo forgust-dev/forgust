@@ -978,12 +978,12 @@ impl Inner {
         while let Some(Ok(chunk)) = logs.next().await {
             out.extend_from_slice(&chunk.into_bytes());
         }
-        String::from_utf8_lossy(&out).into_owned()
+        String::from_utf8_lossy_owned(out)
     }
 
     /// Container `name` of `image` on `network`, with the workspace and
     /// `/github` volumes, the agent copied in, attached, started.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     async fn make_main(
         &self,
         name: &str,
@@ -1185,7 +1185,7 @@ impl Inner {
     /// removed. The agent hears its exit code, or nothing when it didn't
     /// run (why it says). Stopped (`state`'s receiver), it doesn't start,
     /// or its build stops, or it gets SIGTERM, then SIGKILL.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn action_container(
         &self,
         job: &Job,

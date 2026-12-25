@@ -279,31 +279,6 @@ pub fn lfs_key(oid: &str) -> String {
     format!("lfs/{}/{}/{}", &oid[0..2], &oid[2..4], oid)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn local_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut cfg = Config::default();
-        cfg.blobs.local_dir = Some(dir.path().to_path_buf());
-        let b = ObjectStoreBlobs::from_config(&cfg).unwrap();
-        let body = futures::stream::iter(vec![Ok(Bytes::from_static(b"hello ")), Ok(Bytes::from_static(b"world"))]).boxed();
-        assert_eq!(b.put_stream("tmp/x", body).await.unwrap(), 11);
-        b.rename("tmp/x", "a/b/c").await.unwrap();
-        assert_eq!(b.size("a/b/c").await.unwrap(), Some(11));
-        let (size, s) = b.get("a/b/c").await.unwrap().unwrap();
-        let data: Vec<Bytes> = s.try_collect().await.unwrap();
-        assert_eq!(size, 11);
-        assert_eq!(data.concat(), b"hello world");
-        assert!(b.get("nope").await.unwrap().is_none());
-        assert!(b.presigned_get("a/b/c", Duration::from_secs(60)).await.unwrap().is_none());
-        b.delete("a/b/c").await.unwrap();
-        assert_eq!(b.size("a/b/c").await.unwrap(), None);
-    }
-}
-
 /// Everything but URL-unreserved characters, `/` included: one path segment.
 const SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
@@ -380,5 +355,30 @@ pub async fn stream_field(
             let _ = blobs.delete(key).await;
             Err(p)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn local_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config::default();
+        cfg.blobs.local_dir = Some(dir.path().to_path_buf());
+        let b = ObjectStoreBlobs::from_config(&cfg).unwrap();
+        let body = futures::stream::iter(vec![Ok(Bytes::from_static(b"hello ")), Ok(Bytes::from_static(b"world"))]).boxed();
+        assert_eq!(b.put_stream("tmp/x", body).await.unwrap(), 11);
+        b.rename("tmp/x", "a/b/c").await.unwrap();
+        assert_eq!(b.size("a/b/c").await.unwrap(), Some(11));
+        let (size, s) = b.get("a/b/c").await.unwrap().unwrap();
+        let data: Vec<Bytes> = s.try_collect().await.unwrap();
+        assert_eq!(size, 11);
+        assert_eq!(data.concat(), b"hello world");
+        assert!(b.get("nope").await.unwrap().is_none());
+        assert!(b.presigned_get("a/b/c", Duration::from_secs(60)).await.unwrap().is_none());
+        b.delete("a/b/c").await.unwrap();
+        assert_eq!(b.size("a/b/c").await.unwrap(), None);
     }
 }

@@ -157,7 +157,7 @@ fn unquote(s: &str) -> String {
             i += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8_lossy_owned(out)
 }
 
 fn strip_prefix(p: &str, prefix: &str) -> String {

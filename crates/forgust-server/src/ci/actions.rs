@@ -18,7 +18,6 @@
 //! prefixes match the repository's URL without its scheme, by whole segments:
 //! `github.com/actions` allows `https://github.com/actions/checkout`.
 // handlers return the ready HTTP response to send when a request is refused
-#![allow(clippy::result_large_err)]
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -107,7 +106,7 @@ fn locate(state: &AppState, reference: &str) -> Result<(String, String), String>
         }
         ActionRef::Git { url, git_ref, .. } => {
             let url = url.trim_end_matches('/');
-            Ok((url.strip_suffix(".git").unwrap_or(url).to_owned(), git_ref))
+            Ok((url.trim_suffix(".git").to_owned(), git_ref))
         }
         _ => Err("it isn't an action from a git repository".into()),
     }
@@ -337,7 +336,7 @@ async fn git_remote(state: &AppState, u: &url::Url, args: &[&str], timeout: Dura
         if status.success() {
             return Ok(stdout);
         }
-        let stderr = String::from_utf8_lossy(&stderr.unwrap_or_default()).into_owned();
+        let stderr = String::from_utf8_lossy_owned(stderr.unwrap_or_default());
         let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it failed").trim();
         let last: String = last.trim_start_matches("fatal: ").chars().take(200).collect();
         refused(format!("the repository at {u} answered: {last}"))

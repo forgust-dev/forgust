@@ -1026,7 +1026,7 @@ pub struct NewPosition {
 /// A comment, a reply (`parent_id`) or a comment on a line (`position`); an
 /// `internal` one is for the project's Reporters and up (a reply to an internal
 /// comment is internal too).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn add_note(
     state: &AppState,
     principal: &Principal,

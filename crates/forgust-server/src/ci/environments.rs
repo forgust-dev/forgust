@@ -121,7 +121,7 @@ impl Deploys<'_> {
 
 /// A job with `environment:` was created: the environment exists from now
 /// on, and a deploying job gets its deployment.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn on_job_created(
     tx: &mut PgConnection,
     project: &Project,

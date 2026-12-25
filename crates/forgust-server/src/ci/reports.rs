@@ -60,7 +60,7 @@ pub fn parse_dotenv(data: &[u8]) -> Result<Vec<(String, String)>, String> {
         return Ok(out);
     }
     for (n, line) in text.trim_end_matches(['\n', '\r']).split('\n').enumerate() {
-        let line = line.strip_suffix('\r').unwrap_or(line);
+        let line = line.trim_suffix('\r');
         let Some((k, v)) = line.split_once('=') else { return Err(format!("dotenv line {}: not KEY=value", n + 1)) };
         let k = k.trim();
         if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {

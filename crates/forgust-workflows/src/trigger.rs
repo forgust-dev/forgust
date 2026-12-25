@@ -141,7 +141,7 @@ fn glob(pattern: &str) -> Result<GlobMatcher, globset::Error> {
 
 /// Whether a filter pattern is valid.
 pub fn check_pattern(p: &str) -> Result<(), String> {
-    let body = p.strip_prefix('!').unwrap_or(p);
+    let body = p.trim_prefix('!');
     if body.is_empty() {
         return Err("an empty pattern".into());
     }

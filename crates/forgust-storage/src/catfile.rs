@@ -167,22 +167,14 @@ impl CatFilePool {
 
 /// Parse a raw (binary) tree object into (mode, name, oid hex); ids are
 /// `oid_len` bytes (20 for SHA-1, 32 for SHA-256).
-pub fn parse_raw_tree(data: &[u8], oid_len: usize) -> Vec<(u32, String, String)> {
+pub fn parse_raw_tree(mut data: &[u8], oid_len: usize) -> Vec<(u32, String, String)> {
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < data.len() {
-        let Some(sp) = data[i..].iter().position(|&b| b == b' ') else { break };
-        let mode = std::str::from_utf8(&data[i..i + sp]).ok().and_then(|m| u32::from_str_radix(m, 8).ok()).unwrap_or(0);
-        i += sp + 1;
-        let Some(nul) = data[i..].iter().position(|&b| b == 0) else { break };
-        let name = String::from_utf8_lossy(&data[i..i + nul]).into_owned();
-        i += nul + 1;
-        if i + oid_len > data.len() {
-            break;
-        }
-        let oid = hex::encode(&data[i..i + oid_len]);
-        i += oid_len;
-        out.push((mode, name, oid));
+    while let Some((mode, rest)) = data.split_once(|&b| b == b' ') {
+        let mode = std::str::from_utf8(mode).ok().and_then(|m| u32::from_str_radix(m, 8).ok()).unwrap_or(0);
+        let Some((name, rest)) = rest.split_once(|&b| b == 0) else { break };
+        let Some((oid, rest)) = rest.split_at_checked(oid_len) else { break };
+        out.push((mode, String::from_utf8_lossy(name).into_owned(), hex::encode(oid)));
+        data = rest;
     }
     out
 }

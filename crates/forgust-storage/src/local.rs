@@ -517,7 +517,7 @@ impl LocalStorage {
         Ok(Blob { id: entry.object_id().to_string(), size, kind, data, truncated })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     async fn commit_tree_dated(
         &self,
         repo: i64,
@@ -824,15 +824,15 @@ impl Storage for LocalStorage {
         let mut files = Vec::new();
         // `<mode> SP <type> SP <oid> SP+ <size> TAB <path> NUL`
         for rec in out.stdout.split(|&b| b == 0).filter(|r| !r.is_empty()) {
-            let Some(tab) = rec.iter().position(|&b| b == b'\t') else { continue };
-            let meta = String::from_utf8_lossy(&rec[..tab]);
+            let Some((meta, path)) = rec.split_once(|&b| b == b'\t') else { continue };
+            let meta = String::from_utf8_lossy(meta);
             let mut f = meta.split_whitespace();
             let (Some(mode), Some("blob"), Some(oid), Some(size)) =
                 (f.next().and_then(|m| u32::from_str_radix(m, 8).ok()), f.next(), f.next(), f.next().and_then(|s| s.parse::<u64>().ok()))
             else {
                 continue;
             };
-            files.push(TreeBlob { path: String::from_utf8_lossy(&rec[tab + 1..]).into_owned(), mode, oid: oid.to_string(), size });
+            files.push(TreeBlob { path: String::from_utf8_lossy(path).into_owned(), mode, oid: oid.to_string(), size });
         }
         let truncated = files.len() > max || out.truncated;
         files.truncate(max);
@@ -1379,7 +1379,7 @@ impl Storage for LocalStorage {
         let out =
             tokio::time::timeout(LONG, child.wait_with_output()).await.map_err(|_| StorageError::Git("update-ref timed out".into()))??;
         if !out.status.success() {
-            return Err(StorageError::Git(String::from_utf8_lossy(&out.stderr).into_owned()));
+            return Err(StorageError::Git(String::from_utf8_lossy_owned(out.stderr)));
         }
         Ok(())
     }
@@ -1521,7 +1521,7 @@ impl Storage for LocalStorage {
                             .map_err(|_| StorageError::Git("hash-object timed out".into()))??;
                         let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
                         if !out.status.success() || !is_valid_oid(&oid) {
-                            return Err(StorageError::Git(String::from_utf8_lossy(&out.stderr).into_owned()));
+                            return Err(StorageError::Git(String::from_utf8_lossy_owned(out.stderr)));
                         }
                         let mode = existing.map_or("100644", |m| m.as_str());
                         info.extend_from_slice(format!("{mode} {oid}\t{}\0", ch.path).as_bytes());
@@ -1591,7 +1591,7 @@ impl Storage for LocalStorage {
         let out =
             tokio::time::timeout(SHORT, child.wait_with_output()).await.map_err(|_| StorageError::Git("mktag timed out".into()))??;
         if !out.status.success() {
-            return Err(StorageError::Git(String::from_utf8_lossy(&out.stderr).into_owned()));
+            return Err(StorageError::Git(String::from_utf8_lossy_owned(out.stderr)));
         }
         let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !is_valid_oid(&oid) {

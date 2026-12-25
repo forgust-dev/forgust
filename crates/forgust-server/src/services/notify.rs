@@ -469,7 +469,7 @@ pub async fn deliver(state: &AppState, n: Notice<'_>, people: Vec<(i64, Reason)>
 }
 
 /// [`deliver`] to these people, for one reason.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn tell(
     state: &AppState,
     p: &Project,

@@ -75,7 +75,7 @@ impl SshKey {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn insert(
     e: impl PgExecutor<'_>,
     kind: &str,

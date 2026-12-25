@@ -835,7 +835,7 @@ impl Planner<'_> {
         Some(proto::Artifacts { archive, reports, expire_in: a.expire_in.clone() })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn step(
         &mut self,
         s: &StepSpec,
@@ -1280,7 +1280,7 @@ pub(crate) fn check_fallback_key(key: &str) -> Result<(), String> {
 /// A file or pattern a cache key hashes (`hashFiles`): in the workspace,
 /// and a pattern the server can match.
 pub(crate) fn check_hash_pattern(p: &str) -> Result<(), String> {
-    let path = p.strip_prefix('!').unwrap_or(p);
+    let path = p.trim_prefix('!');
     if path.is_empty() || path.starts_with('/') || path.split('/').any(|c| c == "..") || path.contains('\\') {
         return Err(format!("`{p}`: files to hash are in the workspace: no leading `/`, no `..` or `\\`"));
     }

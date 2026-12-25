@@ -119,7 +119,7 @@ fn badge_candidates(rest: &str) -> Vec<(&str, &str)> {
     rest.match_indices('/')
         .filter(|(at, _)| rest[*at..].starts_with("/badges/"))
         .filter_map(|(at, _)| {
-            let project_path = rest[..at].strip_suffix("/-").unwrap_or(&rest[..at]);
+            let project_path = rest[..at].trim_suffix("/-");
             let git_ref = &rest[at + "/badges/".len()..];
             (!project_path.is_empty() && !git_ref.is_empty() && !project_path.split('/').any(|s| s == "-"))
                 .then_some((project_path, git_ref))

@@ -62,7 +62,7 @@ pub async fn queue_check(state: &AppState) -> anyhow::Result<()> {
 }
 
 fn parse(tag: &str) -> Option<Version> {
-    Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
+    Version::parse(tag.trim_prefix('v')).ok()
 }
 
 /// Whether `latest` is newer than `current` (build metadata, `+…`, does not count).

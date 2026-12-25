@@ -66,7 +66,7 @@ struct Read {
 
 fn host_of(u: &Url) -> Option<String> {
     let host = u.host_str()?;
-    Some(host.strip_prefix("www.").unwrap_or(host).to_ascii_lowercase())
+    Some(host.trim_prefix("www.").to_ascii_lowercase())
 }
 
 /// The parts of an address's path, decoded.

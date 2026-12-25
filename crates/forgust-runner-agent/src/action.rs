@@ -138,7 +138,7 @@ impl Agent {
 
     /// Run a function or an action with the inputs its caller gave: its
     /// outputs, and what it exported. `id`: the step that runs it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn invoke(
         &mut self,
         n: usize,
@@ -169,7 +169,7 @@ impl Agent {
     }
 
     /// Run a function with the inputs its caller gave: its outputs, and what it exported.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn call(
         &mut self,
         n: usize,

@@ -761,7 +761,7 @@ impl<'a> Runner<'a> {
         if self.existing {
             for (aside, real) in [("refs/import/heads/", "refs/heads/"), ("refs/import/tags/", "refs/tags/")] {
                 for r in self.state.storage.refs(p.id, aside).await.map_err(other)? {
-                    let name = format!("{real}{}", r.name.strip_prefix(aside).unwrap_or(&r.name));
+                    let name = format!("{real}{}", r.name.trim_prefix(aside));
                     // only where nothing is: an existing branch or tag stays as it is
                     match self.state.storage.update_ref(p.id, &name, &r.target, Some(forgust_storage::ZERO_OID)).await {
                         Ok(()) | Err(forgust_storage::StorageError::RefChanged(_)) => {}
@@ -1684,6 +1684,50 @@ fn api(e: crate::error::ApiError) -> SourceError {
     SourceError::Refused(e.to_string())
 }
 
+// ------------------------------------------------------------------ LFS batch API
+
+#[derive(Deserialize)]
+struct LfsBatch {
+    #[serde(default)]
+    objects: Vec<LfsObject>,
+}
+
+#[derive(Deserialize)]
+struct LfsObject {
+    oid: String,
+    actions: Option<LfsActions>,
+    error: Option<LfsError>,
+}
+
+#[derive(Deserialize)]
+struct LfsActions {
+    download: Option<LfsAction>,
+}
+
+#[derive(Deserialize)]
+struct LfsAction {
+    href: String,
+    #[serde(default)]
+    header: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct LfsError {
+    message: String,
+}
+
+/// A client pinned to the checked addresses of one host, without redirects.
+fn lfs_client(url: &url::Url, addrs: &[std::net::SocketAddr]) -> Result<reqwest::Client> {
+    crate::tls::http_client()
+        .resolve_to_addrs(url.host_str().unwrap_or_default(), addrs)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(3600))
+        .user_agent("Forgust-importer")
+        .build()
+        .map_err(other)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1732,48 +1776,4 @@ mod tests {
         assert_eq!(super::truncate("héllo", 2), "h");
         assert_eq!(super::truncate("abc", 5), "abc");
     }
-}
-
-// ------------------------------------------------------------------ LFS batch API
-
-#[derive(Deserialize)]
-struct LfsBatch {
-    #[serde(default)]
-    objects: Vec<LfsObject>,
-}
-
-#[derive(Deserialize)]
-struct LfsObject {
-    oid: String,
-    actions: Option<LfsActions>,
-    error: Option<LfsError>,
-}
-
-#[derive(Deserialize)]
-struct LfsActions {
-    download: Option<LfsAction>,
-}
-
-#[derive(Deserialize)]
-struct LfsAction {
-    href: String,
-    #[serde(default)]
-    header: HashMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct LfsError {
-    message: String,
-}
-
-/// A client pinned to the checked addresses of one host, without redirects.
-fn lfs_client(url: &url::Url, addrs: &[std::net::SocketAddr]) -> Result<reqwest::Client> {
-    crate::tls::http_client()
-        .resolve_to_addrs(url.host_str().unwrap_or_default(), addrs)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(3600))
-        .user_agent("Forgust-importer")
-        .build()
-        .map_err(other)
 }
