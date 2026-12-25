@@ -2197,6 +2197,8 @@ pub struct Schedule {
     /// The workflow file that declares it (`on: schedule` on the default
     /// branch), kept in step with it; None for one made here.
     pub workflow_file: Option<String>,
+    /// The workflow file one made here runs; None: every one that runs by hand.
+    pub workflow: Option<String>,
 }
 
 pub struct ScheduleInput<'a> {
@@ -2207,6 +2209,7 @@ pub struct ScheduleInput<'a> {
     pub active: bool,
     pub variables_enc: Option<&'a str>,
     pub next_run_at: Option<DateTime<Utc>>,
+    pub workflow: Option<&'a str>,
 }
 
 pub async fn schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Schedule>> {
@@ -2214,7 +2217,7 @@ pub async fn schedules(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Sc
         Schedule,
         r#"SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,
                   u.username AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,
-                  s.workflow_file
+                  s.workflow_file, s.workflow
            FROM ci_pipeline_schedules s LEFT JOIN users u ON u.id = s.owner_id
            WHERE s.project_id = $1 ORDER BY s.id"#,
         project_id
@@ -2241,7 +2244,7 @@ pub async fn schedule(e: impl PgExecutor<'_>, project_id: i64, id: i64) -> Resul
         Schedule,
         r#"SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,
                   u.username AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,
-                  s.workflow_file
+                  s.workflow_file, s.workflow
            FROM ci_pipeline_schedules s LEFT JOIN users u ON u.id = s.owner_id
            WHERE s.project_id = $1 AND s.id = $2"#,
         project_id,
@@ -2253,8 +2256,9 @@ pub async fn schedule(e: impl PgExecutor<'_>, project_id: i64, id: i64) -> Resul
 
 pub async fn create_schedule(e: impl PgExecutor<'_>, project_id: i64, owner_id: i64, s: ScheduleInput<'_>) -> Result<i64> {
     sqlx::query_scalar!(
-        "INSERT INTO ci_pipeline_schedules (project_id, owner_id, description, ref, cron, cron_timezone, active, variables_enc, next_run_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+        "INSERT INTO ci_pipeline_schedules (project_id, owner_id, description, ref, cron, cron_timezone, active, variables_enc, next_run_at,
+                                            workflow)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
         project_id,
         owner_id,
         s.description,
@@ -2263,7 +2267,8 @@ pub async fn create_schedule(e: impl PgExecutor<'_>, project_id: i64, owner_id: 
         s.cron_timezone,
         s.active,
         s.variables_enc,
-        s.next_run_at
+        s.next_run_at,
+        s.workflow
     )
     .fetch_one(e)
     .await
@@ -2273,7 +2278,7 @@ pub async fn create_schedule(e: impl PgExecutor<'_>, project_id: i64, owner_id: 
 pub async fn update_schedule(e: impl PgExecutor<'_>, id: i64, owner_id: i64, s: ScheduleInput<'_>) -> Result<()> {
     sqlx::query!(
         "UPDATE ci_pipeline_schedules SET owner_id = $2, description = $3, ref = $4, cron = $5, cron_timezone = $6, active = $7,
-             variables_enc = $8, next_run_at = $9
+             variables_enc = $8, next_run_at = $9, workflow = $10
          WHERE id = $1",
         id,
         owner_id,
@@ -2283,7 +2288,8 @@ pub async fn update_schedule(e: impl PgExecutor<'_>, id: i64, owner_id: i64, s: 
         s.cron_timezone,
         s.active,
         s.variables_enc,
-        s.next_run_at
+        s.next_run_at,
+        s.workflow
     )
     .execute(e)
     .await?;
@@ -2304,7 +2310,7 @@ pub async fn due_schedules(c: &mut PgConnection, limit: i64) -> Result<Vec<Sched
         Schedule,
         r#"SELECT s.id, s.project_id, s.description, s.ref AS git_ref, s.cron, s.cron_timezone, s.active, s.owner_id,
                   NULL::text AS "owner_username?", s.variables_enc, s.next_run_at, s.last_pipeline_id, s.created_at,
-                  s.workflow_file
+                  s.workflow_file, s.workflow
            FROM ci_pipeline_schedules s
            WHERE s.active AND s.next_run_at <= now()
              -- an archived project's schedules wait (they stay on)

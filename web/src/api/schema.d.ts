@@ -12022,6 +12022,8 @@ export interface components {
             /** Format: int64 */
             project_id: number;
             ref: string;
+            /** @description The workflow file one made here runs; None: every one that runs by hand. */
+            workflow?: string | null;
             /**
              * @description The workflow file that declares it (`on: schedule` on the default
              *     branch), kept in step with it; None for one made here.
@@ -12034,7 +12036,10 @@ export interface components {
             cron_timezone?: string;
             description?: string;
             ref: string;
+            /** @description The inputs of the workflow it runs, and variables for its jobs. */
             variables?: components["schemas"]["KeyValue"][];
+            /** @description The workflow file to run, one that runs by hand; every such one when missing. */
+            workflow?: string | null;
         };
         ScheduleDto: components["schemas"]["Schedule"] & {
             last_pipeline?: [

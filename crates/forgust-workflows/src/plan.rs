@@ -260,7 +260,7 @@ impl PlannedJob {
 /// GitHub's `workflow_dispatch` inputs, they are the manual run's only: for
 /// any other event, the declared inputs are empty (no default, nothing
 /// required).
-pub(crate) fn resolve_inputs(wf: &Workflow, given: &IndexMap<String, String>, manual: bool) -> Result<IndexMap<String, String>, String> {
+pub fn resolve_inputs(wf: &Workflow, given: &IndexMap<String, String>, manual: bool) -> Result<IndexMap<String, String>, String> {
     let declared = wf.on.manual.as_ref().map(|m| &m.inputs);
     let mut out = IndexMap::new();
     for (name, value) in given {

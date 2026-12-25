@@ -82,6 +82,7 @@ pub async fn run(state: &AppState, s: &forgust_db::ci::Schedule) -> anyhow::Resu
         crate::ci::pipeline::Trigger {
             tag,
             schedule_id: Some(s.id),
+            workflow: s.workflow.as_deref(),
             variables,
             ..crate::ci::pipeline::Trigger::new(project.id, &s.git_ref, &sha, "schedule", Some(user.id))
         },
