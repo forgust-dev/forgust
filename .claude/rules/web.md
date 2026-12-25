@@ -43,7 +43,7 @@ paths:
 - What a browser draws by itself takes the site's look in `styles.css`, once for all: a field it filled, a search's ✕, the grey of what a finger touches, a fold (`<details>`: a chevron, as whatever folds; a README's keeps its triangle, as on GitHub). Nothing to add in a page
 - A diagram (Mermaid) is drawn in the site's colors, light and dark (`components/diagrams.ts`): what a kind of diagram tells apart by color is named there, from the tokens; one more kind is looked at in both themes
 - What an activity's line is about has its icon (`systemEvent`, `components/timeline.tsx`): a note the server begins to write gets one there, never the dot left for what is not known
-- A date is a `DateField`, never `type="date"` (`min`: the first day it takes; `required`: it cannot be emptied); a date with a time of day a `DateTimeField` (in a `FieldGroup`); a password a `PasswordInput`
+- A date is a `DateField`, never `type="date"` (`min`: the first day it takes). What is typed there and is not one ("2031-6-1", a day before `min`) stays as typed in a form, in red, and the browser refuses to send the form, saying why: never another date sent in its place; where each change saves by itself (an issue's due date), the field goes back to the saved date. A date with a time of day a `DateTimeField` (in a `FieldGroup`); a password a `PasswordInput`
 - Until when a machine's access lasts is two fields side by side, both always there, each filling the other: for how long (90 days unless chosen), and its last day (today at the earliest, off while it is "Never") (`useUntil`, `components/MachineAccess.tsx`)
 
 # Sizes and buttons

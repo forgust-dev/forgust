@@ -317,8 +317,11 @@ function useUntil() {
   const { t } = useTranslation("settings");
   const [term, setTerm] = useState<Term>("90");
   const [last, setLast] = useState(() => inDays(90));
+  const [chosen, setChosen] = useState(0);
   const choose = (v: Term) => {
     setTerm(v);
+    // a length of time brings its day, over what was typed there and is not one, the same one again too
+    if (v !== "date") setChosen(chosen + 1);
     setLast(v === "never" ? "" : v === "date" ? last || inDays(90) : inDays(Number(v)));
   };
   const never = term === "never";
@@ -337,6 +340,7 @@ function useUntil() {
         </Field>
         <Field label={t("machine_access.last_day")}>
           <DateField
+            key={chosen}
             value={last}
             onChange={(d) => {
               setTerm("date");

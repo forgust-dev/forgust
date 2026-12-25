@@ -176,12 +176,30 @@ test("ticking a box moves nothing; what comes with it is ticked for all to see",
     expect(await places(form)).toEqual(before);
     await choose("On a date");
     await last.fill(await day(10));
-    // a day gone by is no last day: the one it had comes back
-    await last.fill(await day(-1));
-    await expect(last).toHaveAttribute("aria-invalid", "true");
-    await last.blur();
+    // what is no last day (badly written, or gone by) is never changed for another behind one's back: the
+    // access waits for it, and the field says why
+    await form.getByLabel("Name").fill("until");
+    for (const [typed, why] of [
+      ["2031-6-1", "A date that exists, written YYYY-MM-DD"],
+      [await day(-1), / at the earliest$/],
+      ["", /./],
+    ] as const) {
+      await last.fill(typed);
+      await form.getByRole("button", { name: "Give access", exact: true }).click();
+      await expect(last).toBeFocused();
+      await expect(last).toHaveValue(typed);
+      expect(await last.evaluate((i: HTMLInputElement) => i.validationMessage)).toMatch(why);
+      expect(await places(form)).toEqual(before);
+    }
+    // the day it had is still the calendar's: picked again, it comes back
+    await form.getByRole("button", { name: "Calendar", exact: true }).click();
+    await page.locator(".calendar-day.on").click();
     await expect(last).toHaveValue(await day(10));
     await choose("In 30 days");
+    // so does the length of time it has, chosen again
+    await last.fill("2031-6-1");
+    await choose("In 30 days");
+    await expect(last).toHaveValue(await day(30));
     await last.fill(await day(10));
     await expect(expires).toContainText("On a date");
     expect(await places(form)).toEqual(before);

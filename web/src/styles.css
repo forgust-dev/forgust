@@ -2499,6 +2499,10 @@ details[open] > summary:not(.markdown *)::before {
   padding-right: 38px;
   font-variant-numeric: tabular-nums;
 }
+/* what is not a date or a time, once left: the browser refuses to send the form with it */
+:is(.date-field, .datetime-field) > input:user-invalid {
+  border-color: var(--danger);
+}
 /* it fills a column beside another field (until when an access lasts) */
 .two-fields .date-field {
   width: auto;
