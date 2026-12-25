@@ -28,6 +28,28 @@ test("revoke and delete a personal access token", async ({ page }) => {
   await expect(row).toHaveCount(0);
 });
 
+test("a token whose last day is badly written waits for it: it is not made without one", async ({ page }) => {
+  const name = `e2e-expiry-${Date.now()}`;
+  await page.goto("/profile/tokens");
+  const form = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Create a token" }).click();
+  await form.getByLabel("Name").fill(name);
+  const expires = form.getByRole("textbox", { name: /^Expires/ });
+  const create = form.getByRole("button", { name: "Create token" });
+  await expires.fill("2031-6-1");
+  await create.click();
+  await expect(expires).toBeFocused();
+  await expect(expires).toHaveValue("2031-6-1");
+  const made = async () => ((await (await page.request.get("/api/v1/user/tokens")).json()) as { id: number; name: string; expires_at: string | null }[]).filter((t) => t.name === name);
+  expect(await made()).toEqual([]);
+  await expires.fill("2031-06-01");
+  await create.click();
+  await expect(form.locator(".token-box")).toBeVisible();
+  const [token] = await made();
+  expect(token.expires_at).toContain("2031-06-01");
+  await page.request.delete(`/api/v1/user/tokens/${token.id}`, { headers: await csrfHeaders(page) });
+});
+
 test("a new token opens git and the registry, each by scopes of its own", async ({ page }) => {
   const name = `e2e-scopes-${Date.now()}`;
   await page.goto("/profile/tokens");
