@@ -307,7 +307,7 @@
     "add": "Create a token",
     "created": "Token created",
     "expiry": "Expires",
-    "note": "Use the token as your password for git over HTTPS once two-factor authentication is on. For an AI assistant, a <code>mcp</code> token reads, an <code>api</code> one changes things too: <a>AI assistants</a> shows how to connect one.",
+    "how": "Use the token as your password for git over HTTPS and <code>docker login</code> once two-factor authentication is on. For an AI assistant, a <code>mcp</code> token reads, an <code>api</code> one changes things too: <a>AI assistants</a> shows how to connect one.",
     "submit": "Create token",
     "used_mcp": "used by an AI assistant (MCP) {{when}}",
     "revoked_on": "revoked {{date}}",

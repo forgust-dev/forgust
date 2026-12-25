@@ -8096,6 +8096,10 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             name: string;
+            /**
+             * @description `api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the
+             *     registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads).
+             */
             scopes: string[];
         };
         CreateDeployToken: {
@@ -8205,6 +8209,11 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             name: string;
+            /**
+             * @description `api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the
+             *     registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only
+             *     reads); `admin_mode`, for an administrator's.
+             */
             scopes: string[];
         };
         CreateUser: {

@@ -22,6 +22,10 @@ pub enum ProjectAction {
     ReadInternal,
     /// Push (protected branches are checked again in the pre-receive hook).
     Push,
+    /// Pull its images and charts.
+    PullImages,
+    /// Push them, and delete them.
+    PushImages,
     /// Manage members, protected branches, deploy keys, tokens.
     Admin,
     /// Rename the path, transfer, delete.
@@ -31,7 +35,7 @@ pub enum ProjectAction {
 impl ProjectAction {
     /// Only reads: an administrator's bypass for it is not audited.
     fn reads(self) -> bool {
-        matches!(self, ProjectAction::Read | ProjectAction::ReadCode | ProjectAction::ReadInternal)
+        matches!(self, ProjectAction::Read | ProjectAction::ReadCode | ProjectAction::ReadInternal | ProjectAction::PullImages)
     }
 }
 
@@ -54,6 +58,8 @@ pub struct ProjectRole {
     pub can_read: bool,
     pub can_read_code: bool,
     pub can_push: bool,
+    pub can_pull_images: bool,
+    pub can_push_images: bool,
 }
 
 fn visible_by_visibility(principal: &Principal, visibility: i16) -> bool {
@@ -66,7 +72,15 @@ fn visible_by_visibility(principal: &Principal, visibility: i16) -> bool {
 
 pub async fn project_role(state: &AppState, principal: &Principal, project: &Project) -> ApiResult<ProjectRole> {
     let open = visible_by_visibility(principal, project.visibility);
-    let mut role = ProjectRole { level: 0, bypass: false, can_read: open, can_read_code: open, can_push: false };
+    let mut role = ProjectRole {
+        level: 0,
+        bypass: false,
+        can_read: open,
+        can_read_code: open,
+        can_push: false,
+        can_pull_images: open,
+        can_push_images: false,
+    };
     match principal {
         Principal::Anonymous => {}
         Principal::User { user, scopes } => {
@@ -84,17 +98,23 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
             role.can_read |= role.level >= GUEST;
             role.can_read_code |= role.level >= REPORTER;
             role.can_push = role.level >= DEVELOPER;
+            // the same role for the images; a token's scopes open each apart
+            role.can_pull_images = role.can_read_code;
+            role.can_push_images = role.can_push;
             if let Some(scopes) = scopes {
-                // token scopes narrow what the user could do (said in words by `doesOf`,
-                // web/src/components/MachineAccess.tsx)
-                let read_ok =
-                    scopes.iter().any(|s| matches!(s.as_str(), "api" | "read_api" | "read_repository" | "write_repository" | "mcp"));
+                // token scopes narrow what the user could do (what an access token opens is said by
+                // `opens`, web/src/components/machineRights.ts)
+                let any = |of: &[&str]| scopes.iter().any(|s| of.contains(&s.as_str()));
+                role.can_read_code &= any(&["api", "read_api", "read_repository", "write_repository", "mcp"]);
                 // `mcp_write` (OAuth consent for an MCP client): REST refuses it (see
-                // `Viewer`), so it writes through MCP's tools and git (code mode's
+                // `Viewer`), so it writes through MCP's tools, git and the registry (code mode's
                 // `execute_api` calls REST as `api` instead, see `mcp::Caller::api_principal`)
-                let write_ok = scopes.iter().any(|s| matches!(s.as_str(), "api" | "write_repository" | "mcp_write"));
-                role.can_read_code &= read_ok;
-                role.can_push &= write_ok;
+                role.can_push &= any(&["api", "write_repository", "mcp_write"]);
+                let pulls = any(&["api", "read_api", "read_registry", "write_registry", "mcp"]);
+                // `docker login` is one sign-in for the whole registry: what anyone pulls without
+                // one is not refused to a token for the scope it lacks
+                role.can_pull_images &= pulls || project.visibility == PUBLIC;
+                role.can_push_images &= pulls && any(&["api", "write_registry", "mcp_write"]);
             }
         }
         Principal::DeployKey { key_id } => {
@@ -107,10 +127,13 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
         Principal::DeployToken { token } => {
             let applies = token.project_id == Some(project.id) || token.namespace_id.is_some_and(|ns| project.traversal_ids.contains(&ns));
             if applies {
-                let read = token.scopes.iter().any(|s| s == "read_repository" || s == "write_repository");
+                let any = |of: &[&str]| token.scopes.iter().any(|s| of.contains(&s.as_str()));
+                let read = any(&["read_repository", "write_repository"]);
                 role.can_read |= read;
                 role.can_read_code |= read;
-                role.can_push = token.scopes.iter().any(|s| s == "write_repository");
+                role.can_push = any(&["write_repository"]);
+                role.can_pull_images |= any(&["read_registry", "write_registry"]);
+                role.can_push_images = any(&["write_registry"]);
             }
         }
         Principal::Job { project_id, user, .. } => {
@@ -124,12 +147,16 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
                 let level = forgust_db::authz::project_level(&state.db, user.id, project.id).await?.unwrap_or(0);
                 role.can_read = own || level > 0 || open;
                 role.can_read_code = level >= REPORTER || open || (own && user.is_admin);
+                role.can_pull_images = role.can_read_code;
+                // to its own project's images alone, when its user may push
+                role.can_push_images = own && (level >= DEVELOPER || user.is_admin);
             }
         }
     }
     // archived: read-only for everyone (its Owner may still unarchive, transfer, delete)
     if project.archived() {
         role.can_push = false;
+        role.can_push_images = false;
     }
     Ok(role)
 }
@@ -149,6 +176,8 @@ pub fn allows(principal: &Principal, role: &ProjectRole, action: ProjectAction, 
         ProjectAction::ReadCode => role.can_read_code,
         ProjectAction::ReadInternal => principal.direct_user().is_some() && role.level >= REPORTER,
         ProjectAction::Push => role.can_push,
+        ProjectAction::PullImages => role.can_pull_images,
+        ProjectAction::PushImages => role.can_push_images,
         ProjectAction::Admin => principal.direct_user().is_some() && role.level >= MAINTAINER && !project.archived(),
         ProjectAction::Own => principal.direct_user().is_some() && role.level >= OWNER,
     }
@@ -203,7 +232,7 @@ pub async fn require_project(state: &AppState, principal: &Principal, action: Pr
     if action != ProjectAction::Read && allows(principal, &role, ProjectAction::Read, project) {
         return Err(if matches!(principal, Principal::Anonymous) {
             ApiError::Unauthorized
-        } else if project.archived() && matches!(action, ProjectAction::Push | ProjectAction::Admin) {
+        } else if project.archived() && matches!(action, ProjectAction::Push | ProjectAction::PushImages | ProjectAction::Admin) {
             ApiError::forbidden(ARCHIVED)
         } else {
             ApiError::forbidden("insufficient permissions")

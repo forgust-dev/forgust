@@ -134,7 +134,7 @@ function HowToPush({ part, info }: { part: RegistryPart; info: S["RegistryInfo"]
   return (
     <>
       <Commands text={lines.join("\n")} />
-      <p className="small muted">{t("registry.how", { user: "$CI_REGISTRY_USER", password: "$CI_REGISTRY_PASSWORD" })}</p>
+      <p className="small muted">{t("registry.sign_in", { scope: "write_registry", user: "$CI_REGISTRY_USER", password: "$CI_REGISTRY_PASSWORD" })}</p>
     </>
   );
 }

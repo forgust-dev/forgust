@@ -402,7 +402,7 @@ function Tokens() {
   const { t } = useTranslation(["account", "common"]);
   const { user: me } = useSession();
   const [name, setName] = useState("");
-  const [scopes, setScopes] = useState<string[]>(["read_repository", "write_repository"]);
+  const [scopes, setScopes] = useState<string[]>(["read_repository", "write_repository", "read_registry", "write_registry"]);
   const [expires, setExpires] = useState("");
   const [created, setCreated] = useState<S["NewToken"] | null>(null);
   const [adding, setAdding] = useState(false);
@@ -452,10 +452,10 @@ function Tokens() {
               <ScopePicker
                 scopes={scopes}
                 onChange={setScopes}
-                options={["api", "read_api", "read_repository", "write_repository", "read_user", "mcp", ...(me?.is_admin ? ["admin_mode"] : [])]}
+                options={["api", "read_api", "read_repository", "write_repository", "read_registry", "write_registry", "read_user", "mcp", ...(me?.is_admin ? ["admin_mode"] : [])]}
               />
               <p className="muted small" style={{ margin: 0 }}>
-                <Trans t={t} i18nKey="tokens.note" components={{ code: <code />, a: <Link to="/profile/assistants" /> }} />
+                <Trans t={t} i18nKey="tokens.how" components={{ code: <code />, a: <Link to="/profile/assistants" /> }} />
               </p>
               <FormActions label={t("tokens.submit")} disabled={!name.trim()} busy={create.isPending} onCancel={close} />
             </form>
