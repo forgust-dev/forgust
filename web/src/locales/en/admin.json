@@ -1,5 +1,8 @@
 {
   "words": {
+    "projects_count_one": "{{count}} project",
+    "projects_count_many": "{{count}} projects",
+    "projects_count_other": "{{count}} projects",
     "projects": "Projects",
     "groups": "Groups",
     "users": "Users",
@@ -187,9 +190,6 @@
     "closed_many": "{{count}} closed",
     "closed_other": "{{count}} closed",
     "updates": "Dependency updates",
-    "updates_projects_one": "{{count}} project",
-    "updates_projects_many": "{{count}} projects",
-    "updates_projects_other": "{{count}} projects",
     "updates_runs_one": "{{count}} run going on",
     "updates_runs_many": "{{count}} runs going on",
     "updates_runs_other": "{{count}} runs going on",
@@ -582,13 +582,11 @@
     "kinds": {
       "action": "Git repository",
       "image": "Docker image",
+      "action_image": "Image of an action",
       "function": "Function"
     },
     "not_allowed": "Not allowed",
-    "not_allowed_about": "The allowed sources leave it out: a new pipeline that uses it fails.",
-    "count_one": "{{count}} project",
-    "count_many": "{{count}} projects",
-    "count_other": "{{count}} projects",
+    "not_allowed_about": "The sources set now don't have it: a new pipeline that uses it fails.",
     "more_one": "and {{count}} more",
     "more_many": "and {{count}} more",
     "more_other": "and {{count}} more",

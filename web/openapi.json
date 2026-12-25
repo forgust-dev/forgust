@@ -11223,11 +11223,10 @@
         "properties": {
           "allowed": {
             "type": "boolean",
-            "description": "Whether `ci.action_sources` allows it now: a new pipeline that uses one it doesn't is refused."
+            "description": "Whether a new pipeline may use it, by `ci.actions_default` and\n`ci.action_sources` as they are now. Always for an `action_image`:\nthey don't apply to it."
           },
           "kind": {
-            "type": "string",
-            "description": "`action` (`action.yml` from a git repository), `image` (a `docker://`\naction) or `function` (`func.yml`, from a registry)."
+            "$ref": "#/components/schemas/UseKind"
           },
           "last_used_at": {
             "type": "string",
@@ -11247,7 +11246,7 @@
               "string",
               "null"
             ],
-            "description": "An action's repository."
+            "description": "An action's repository, when it was last used."
           },
           "used_by": {
             "type": "array",
@@ -29334,6 +29333,16 @@
             "description": "`/uploads/<secret>/<name>` (GitLab's project-relative form)."
           }
         }
+      },
+      "UseKind": {
+        "type": "string",
+        "description": "What a listed reference is.",
+        "enum": [
+          "action",
+          "image",
+          "action_image",
+          "function"
+        ]
       },
       "UsedBy": {
         "type": "object",

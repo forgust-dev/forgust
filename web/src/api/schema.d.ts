@@ -6623,13 +6623,13 @@ export interface components {
             scopes: string[];
         };
         ActionInUse: {
-            /** @description Whether `ci.action_sources` allows it now: a new pipeline that uses one it doesn't is refused. */
-            allowed: boolean;
             /**
-             * @description `action` (`action.yml` from a git repository), `image` (a `docker://`
-             *     action) or `function` (`func.yml`, from a registry).
+             * @description Whether a new pipeline may use it, by `ci.actions_default` and
+             *     `ci.action_sources` as they are now. Always for an `action_image`:
+             *     they don't apply to it.
              */
-            kind: string;
+            allowed: boolean;
+            kind: components["schemas"]["UseKind"];
             /** Format: date-time */
             last_used_at: string;
             /**
@@ -6639,7 +6639,7 @@ export interface components {
             projects: number;
             /** @description As workflows name it (`actions/setup-node@v7`). */
             reference: string;
-            /** @description An action's repository. */
+            /** @description An action's repository, when it was last used. */
             url?: string | null;
             /** @description Those that used it last, at most 100. */
             used_by: components["schemas"]["UsedBy"][];
@@ -13027,6 +13027,11 @@ export interface components {
             /** @description `/uploads/<secret>/<name>` (GitLab's project-relative form). */
             url: string;
         };
+        /**
+         * @description What a listed reference is.
+         * @enum {string}
+         */
+        UseKind: "action" | "image" | "action_image" | "function";
         UsedBy: {
             /** @description The commit or the image's digest its last pipeline took. */
             digest: string;

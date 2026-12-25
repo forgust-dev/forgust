@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ci_action_uses AS u (project_id, reference, kind, url, digest)\n         SELECT DISTINCT ON (n.reference, n.kind) $1::bigint, n.* FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) AS n (reference, kind, url, digest) ORDER BY n.reference, n.kind\n         ON CONFLICT (project_id, reference, kind) DO UPDATE\n            SET url = excluded.url, digest = excluded.digest, last_used_at = now()\n          WHERE (u.url, u.digest) IS DISTINCT FROM (excluded.url, excluded.digest)\n             OR u.last_used_at < now() - interval '1 hour'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "53dd3a80ada884b505268f4aaaaaee4d64c1c24551b849230704bcafd462e1f1"
+}

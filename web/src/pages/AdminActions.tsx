@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { TriangleAlert } from "lucide-react";
 import { keepPreviousData, useQuery } from "../api/query";
-import { api, qs, type S } from "../api/client";
+import { api, qs, shortPin, type S } from "../api/client";
 import { ago, moment } from "../words";
 import { Badge, Card, Empty, Pager, Q, SearchField, StateBadge, useDebounced, useListed } from "../components/ui";
 
@@ -11,8 +11,6 @@ import { Badge, Card, Empty, Pager, Q, SearchField, StateBadge, useDebounced, us
 // may come from is in the configuration file.
 
 const PER_PAGE = 50;
-
-const KINDS = ["action", "image", "function"] as const;
 
 export function AdminActions() {
   const { t } = useTranslation("admin");
@@ -95,12 +93,13 @@ function Sources({ r }: { r: S["ActionsInUse"] }) {
 
 function ActionRow({ a }: { a: S["ActionInUse"] }) {
   const { t } = useTranslation("admin");
-  const kind = KINDS.find((k) => k === a.kind);
+  // up to a hundred projects a row: drawn once asked for
+  const [open, setOpen] = useState(false);
   const more = a.projects - a.used_by.length;
   return (
     <tr>
       <td>
-        <span className="mono admin-action-name">{a.reference}</span> {kind && <Badge>{t(`actions.kinds.${kind}`)}</Badge>}{" "}
+        <span className="mono admin-action-name">{a.reference}</span> <Badge>{t(`actions.kinds.${a.kind}`)}</Badge>{" "}
         {!a.allowed && (
           <StateBadge tone="warn" icon={TriangleAlert} title={t("actions.not_allowed_about")}>
             {t("actions.not_allowed")}
@@ -115,22 +114,24 @@ function ActionRow({ a }: { a: S["ActionInUse"] }) {
         )}
       </td>
       <td className="admin-action-used">
-        <details>
-          <summary>{t("actions.count", { count: a.projects })}</summary>
-          <ul className="admin-action-projects">
-            {a.used_by.map((p) => (
-              <li key={p.id}>
-                <Link to={`/${p.full_path}`}>{p.full_path}</Link>{" "}
-                <span className="sha" title={p.digest}>
-                  {p.digest.replace(/^sha256:/, "").slice(0, 8)}
-                </span>{" "}
-                <span className="muted" title={moment(p.last_used_at)}>
-                  {ago(p.last_used_at)}
-                </span>
-              </li>
-            ))}
-            {more > 0 && <li className="muted">{t("actions.more", { count: more })}</li>}
-          </ul>
+        <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+          <summary>{t("words.projects_count", { count: a.projects })}</summary>
+          {open && (
+            <ul className="admin-action-projects">
+              {a.used_by.map((p) => (
+                <li key={p.id}>
+                  <Link to={`/${p.full_path}`}>{p.full_path}</Link>{" "}
+                  <span className="sha" title={p.digest}>
+                    {shortPin(p.digest)}
+                  </span>{" "}
+                  <span className="muted" title={moment(p.last_used_at)}>
+                    {ago(p.last_used_at)}
+                  </span>
+                </li>
+              ))}
+              {more > 0 && <li className="muted">{t("actions.more", { count: more })}</li>}
+            </ul>
+          )}
         </details>
       </td>
       <td className="muted nowrap" data-label={t("actions.last_used")} title={moment(a.last_used_at)}>

@@ -1,5 +1,8 @@
 {
   "words": {
+    "projects_count_one": "{{count}} projet",
+    "projects_count_many": "{{count}} de projets",
+    "projects_count_other": "{{count}} projets",
     "projects": "Projets",
     "groups": "Groupes",
     "users": "Utilisateurs",
@@ -187,9 +190,6 @@
     "closed_many": "{{count}} fermés",
     "closed_other": "{{count}} fermés",
     "updates": "Mises à jour des dépendances",
-    "updates_projects_one": "{{count}} projet",
-    "updates_projects_many": "{{count}} de projets",
-    "updates_projects_other": "{{count}} projets",
     "updates_runs_one": "{{count}} exécution en cours",
     "updates_runs_many": "{{count}} d’exécutions en cours",
     "updates_runs_other": "{{count}} exécutions en cours",
@@ -582,13 +582,11 @@
     "kinds": {
       "action": "Dépôt Git",
       "image": "Image Docker",
+      "action_image": "Image d’une action",
       "function": "Fonction"
     },
     "not_allowed": "Non autorisée",
-    "not_allowed_about": "Les sources autorisées l’excluent : un nouveau pipeline qui l’utilise échoue.",
-    "count_one": "{{count}} projet",
-    "count_many": "{{count}} projets",
-    "count_other": "{{count}} projets",
+    "not_allowed_about": "Les sources réglées aujourd’hui l’excluent : un nouveau pipeline qui l’utilise échoue.",
     "more_one": "et {{count}} autre",
     "more_many": "et {{count}} autres",
     "more_other": "et {{count}} autres",

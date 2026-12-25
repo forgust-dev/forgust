@@ -5,7 +5,7 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, Utc};
-use forgust_db::ci_actions::UsedBy;
+use forgust_db::ci_actions::{UseKind, UsedBy};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -34,12 +34,12 @@ pub struct ActionsInUse {
 pub struct ActionInUse {
     /// As workflows name it (`actions/setup-node@v7`).
     pub reference: String,
-    /// `action` (`action.yml` from a git repository), `image` (a `docker://`
-    /// action) or `function` (`func.yml`, from a registry).
-    pub kind: String,
-    /// An action's repository.
+    pub kind: UseKind,
+    /// An action's repository, when it was last used.
     pub url: Option<String>,
-    /// Whether `ci.action_sources` allows it now: a new pipeline that uses one it doesn't is refused.
+    /// Whether a new pipeline may use it, by `ci.actions_default` and
+    /// `ci.action_sources` as they are now. Always for an `action_image`:
+    /// they don't apply to it.
     pub allowed: bool,
     /// How many projects use it.
     pub projects: i64,
@@ -61,7 +61,7 @@ pub async fn in_use(State(state): State<AppState>, Admin(..): Admin, Query(q): Q
     let actions = found
         .into_iter()
         .map(|a| ActionInUse {
-            allowed: crate::ci::actions::allowed_now(&state, &a.reference, a.url.as_deref()),
+            allowed: crate::ci::actions::allowed_now(&state, &a.reference, a.kind),
             reference: a.reference,
             kind: a.kind,
             url: a.url,
