@@ -16,6 +16,8 @@ pub struct Workflow {
     /// `name:`, or the file's name without extension.
     pub name: String,
     pub on: Triggers,
+    /// `if:`: false makes no pipeline.
+    pub condition: Option<Condition>,
     pub env: Vec<(String, Text)>,
     pub defaults: Defaults,
     /// `concurrency:`: one pipeline of the group runs at a time.

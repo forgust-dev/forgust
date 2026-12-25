@@ -84,6 +84,7 @@ jobs:
 |---|---|
 | `name` | The pipelines' name; the file's name without `.yml` by default. |
 | `on` | The events that start it (below). |
+| `if` | A condition, evaluated when the pipeline is created, from what a job's `if:` reads but `matrix` and the status functions: false makes no pipeline, as when every job's `if:` is false. It comes after `on:` and its filters. |
 | `env` | Variables for every job. |
 | `defaults` | `image`, `runs-on`, and `run: { shell, working-directory }` for every job. |
 | `concurrency` | A group's name, or `{ group, cancel-in-progress }`: one pipeline of the group runs at a time in the project. A new one waits while another runs, and replaces one that was waiting (it's canceled); with `cancel-in-progress: true` it cancels the others and runs. It never cancels a merge train's pipeline, or one its user may not cancel (a protected branch's): it waits for those. A group whose name comes out empty is an error. A pipeline that ended, or was left with only a manual job, takes the group again when a job of it is retried, played or starts after its delay: it waits while another one runs, canceling none (an environment's stop job runs at once). |

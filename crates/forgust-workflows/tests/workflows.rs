@@ -1156,6 +1156,52 @@ jobs:
 }
 
 #[test]
+fn a_workflow_s_if_decides_whether_it_makes_a_pipeline() {
+    let src = |cond: &str| {
+        format!(
+            "on: [push, manual]\nif: {cond}\nconcurrency: '${{{{ github.head_ref }}}}'\ndefaults: {{ image: alpine }}\njobs:\n  a: {{ steps: [{{ run: x }}] }}\n  b: {{ if: always(), steps: [{{ run: x }}] }}\n"
+        )
+    };
+    let wf = ok(&src("github.ref_name == 'main' && vars.DEPLOY == 'yes'").replace("concurrency: '${{ github.head_ref }}'\n", ""));
+    assert_eq!(names(&plan(&wf, &push("main")).unwrap()), ["a", "b"]);
+    assert!(plan(&wf, &push("feature")).unwrap().is_empty(), "a job's `always()` too");
+    assert!(plan(&ok(&src("false")), &push("main")).unwrap().is_empty());
+    // decided first: a group it would have no name for is no error
+    let group = |cond: &str| forgust_workflows::plan::concurrency(&ok(&src(cond)), &push("main"));
+    assert_eq!(group("${{ github.head_ref != '' }}").unwrap(), None);
+    assert!(group("true").is_err());
+
+    // skipped, it isn't asked for its inputs, unless its `if:` reads them
+    let asks = |cond: &str| {
+        let wf = ok(&format!(
+            "on: {{ manual: {{ inputs: {{ v: {{ required: true }} }} }} }}\nif: {cond}\ndefaults: {{ image: alpine }}\njobs:\n  a: {{ steps: [{{ run: x }}] }}\n"
+        ));
+        plan(&wf, &ctx(Event::Manual, GitRef::Branch("feature".into())))
+    };
+    assert!(asks("github.ref_name == 'main'").unwrap().is_empty());
+    for cond in ["github.ref_name == 'feature'", "inputs.v == 'x'"] {
+        assert!(asks(cond).unwrap_err().to_string().contains("input `v` is required"), "{cond}");
+    }
+
+    for (cond, says) in [
+        ("success()", "a workflow's `if:` is decided when the pipeline is created, and `success()`"),
+        ("always()", "a workflow's `if:` is decided"),
+        ("env.X == 'y'", "a workflow's `if:` is decided"),
+        ("secrets.X != ''", "a workflow's `if:` is decided"),
+        ("nope.x == 'y'", "nope"),
+    ] {
+        let e = errs(&src(cond)).to_string();
+        assert!(e.contains(":2:5: if: ") && e.contains(says), "{cond}: {e}");
+    }
+    let e = match parse(&src("matrix.os == 'x'"), FILE) {
+        Ok(wf) => plan(&wf, &push("main")).expect_err("no matrix here"),
+        Err(e) => e,
+    };
+    assert!(e.to_string().contains("matrix"), "{e}");
+    assert!(errs("on: push\nrules: []\njobs: {}\n").to_string().contains("`if:`"));
+}
+
+#[test]
 fn matrix_nodes_count_the_planned_jobs() {
     let wf = ok(
         "on: push\ndefaults: { image: alpine }\njobs:\n  t:\n    matrix: { shard: [1, 2, 3] }\n    if: ${{ matrix.shard != 2 }}\n    steps: [{ run: x }]\n",

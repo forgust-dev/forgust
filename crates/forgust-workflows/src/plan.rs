@@ -460,6 +460,14 @@ impl Planner<'_> {
 
     /// An `if:`: decided now, a lone status call, or (a step's, `steps`
     /// being the ids of the earlier ones) left for the step agent.
+    /// Whether the workflow's `if:` lets it make a pipeline; None: it can't be told (an error).
+    fn runs(&mut self) -> Option<bool> {
+        let wf = self.wf;
+        let Some(c) = &wf.condition else { return Some(true) };
+        // the parser lets through only what is known now
+        self.condition(c, None, None).map(|c| !matches!(c, Cond::Decided(false)))
+    }
+
     fn condition(&mut self, c: &Condition, matrix: Option<&[(String, String)]>, steps: Option<&[String]>) -> Option<Cond> {
         let decided = match (c.expr.as_status(), c.expr.moment()) {
             (Some("success"), _) => Ok(Cond::Status(When::Success)),
@@ -939,10 +947,14 @@ pub(crate) fn fresh_id(base: &str, taken: &mut Vec<String>) -> String {
 
 /// The workflow's `concurrency` group for a pipeline of `ctx`, and whether
 /// a new pipeline cancels the others of the group (`cancel-in-progress`).
+/// None too when its `if:` is false: it makes no pipeline.
 pub fn concurrency(wf: &Workflow, ctx: &Context) -> Result<Option<(String, bool)>, Errors> {
     let Some(c) = &wf.concurrency else { return Ok(None) };
     let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual).unwrap_or_default();
     let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
+    if p.runs() == Some(false) {
+        return Ok(None);
+    }
     match p.render(&c.group, None) {
         // else every pipeline whose group comes out empty would share one
         Some(group) if group.trim().is_empty() => {
@@ -968,14 +980,26 @@ fn with_file(wf: &Workflow, errs: Vec<Error>) -> Errors {
 }
 
 /// The jobs of the pipeline `ctx` creates from `wf`, in an order where every
-/// job comes after its needs. Empty when every job's `if:` is false.
+/// job comes after its needs. Empty when the workflow's `if:` is false, or
+/// every job's.
 /// Doesn't check that `ctx.event` triggers the workflow: see
 /// [`Workflow::triggered_by`].
 pub fn plan(wf: &Workflow, ctx: &Context) -> Result<Vec<PlannedJob>, Errors> {
     let with_file = |errs: Vec<Error>| with_file(wf, errs);
-    let inputs = resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual)
-        .map_err(|e| with_file(vec![Error::invalid(Pos::START, "on.manual.inputs", e)]))?;
+    let (inputs, refused) = match resolve_inputs(wf, &ctx.inputs, ctx.event == Event::Manual) {
+        Ok(inputs) => (inputs, None),
+        Err(e) => (IndexMap::new(), Some(Error::invalid(Pos::START, "on.manual.inputs", e))),
+    };
     let mut p = Planner { wf, ctx, inputs, errs: Vec::new(), needs: Vec::new() };
+    // a workflow that wouldn't run isn't asked for its inputs, unless its `if:` reads them
+    let reads_inputs = wf.condition.as_ref().is_some_and(|c| c.expr.uses("inputs"));
+    let runs = if refused.is_some() && reads_inputs { None } else { p.runs() };
+    match (runs, refused) {
+        (Some(false), _) => return Ok(vec![]),
+        (_, Some(e)) => return Err(with_file(vec![e])),
+        (None, None) => return Err(with_file(p.errs)),
+        (Some(true), None) => {}
+    }
 
     // needs first: the parser refused cycles, so this ends
     let mut order: Vec<&Job> = Vec::with_capacity(wf.jobs.len());
