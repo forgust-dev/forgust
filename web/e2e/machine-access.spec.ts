@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
-import { NONE, boxesOf, pick, shown, turn, type Line, type Rights } from "../src/components/machineRights";
+import { NONE, boxesOf, pick, readsSettings, shown, turn, type Line, type Rights } from "../src/components/machineRights";
 import { ADMIN, test, expect, freshProject, apiCall, isMobile, sshKey } from "./fixtures";
 import { granted } from "./image";
 
@@ -51,8 +51,8 @@ test("what the boxes show is what the access opens, no more and no less", async 
   const dir = mkdtempSync(join(tmpdir(), "e2e-rights-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
 
-  /** How far an access goes on each line, by what the server answers it. */
-  const opened = async ({ username, token }: { username: string; token: string }): Promise<Rights> => {
+  /** How far an access goes on each line, by what the server answers it, and whether it reads the settings. */
+  const opened = async ({ username, token }: { username: string; token: string }): Promise<Rights & { settings: boolean }> => {
     const basic = { authorization: `Basic ${Buffer.from(`${username}:${token}`).toString("base64")}` };
     const ok = async (url: string, init: RequestInit = {}) => (await fetch(new URL(url, origin), init)).ok;
     const call = (method: string, path: string, body?: object) => ok(`/api/v1/projects/${project.id}${path}`, { method, headers: { "private-token": token, "content-type": "application/json" }, body: body && JSON.stringify(body) });
@@ -74,15 +74,16 @@ test("what the boxes show is what the access opens, no more and no less", async 
       expect.soft(boxes.slice(n < 0 ? boxes.length : n), "none after the first refused").not.toContain(true);
       return n < 0 ? boxes.length : n;
     };
-    const [pulls, sends, images, reads, changes, sets] = await Promise.all([
+    const [pulls, sends, images, reads, changes, sets, settings] = await Promise.all([
       ok(`${project.http_url}/info/refs?service=git-upload-pack`, { headers: basic }),
       ok(`${project.http_url}/info/refs?service=git-receive-pack`, { headers: basic }),
       granted(origin, project.full_path, username, token),
       call("GET", "/issues"),
       call("POST", "/repository/branches", { branch: `b-${username.replaceAll("+", "-")}`, ref: "main" }),
       call("POST", "/protected_branches", { name: `rule-${username}`, push_access_level: "maintainer", merge_access_level: "maintainer" }),
+      call("GET", "/variables"),
     ]);
-    return { code: far(pulls, sends, sends && pushes()), images: far(images.includes("pull"), images.includes("push") && images.includes("delete")), project: far(reads, changes, sets) };
+    return { code: far(pulls, sends, sends && pushes()), images: far(images.includes("pull"), images.includes("push") && images.includes("delete")), project: far(reads, changes, sets), settings };
   };
 
   // every way the boxes can be left, by ticking and unticking them one after the other
@@ -108,7 +109,8 @@ test("what the boxes show is what the access opens, no more and no less", async 
       if (seen.has(as)) continue;
       seen.add(as);
       const made = await api("post", `/projects/${project.id}/${access.kind}s`, { name: `e2e-${seen.size}`, scopes: access.scopes, access_level: access.role, expires_at: null });
-      expect.soft(await opened(made), as).toEqual(shown(r));
+      // it reads the settings when it changes them, or when Read says so
+      expect.soft(await opened(made), as).toEqual({ ...shown(r), settings: shown(r).project === 3 || readsSettings(access) });
     }
     expect(seen.size).toBeGreaterThan(15);
   } finally {
@@ -146,13 +148,14 @@ test("ticking a box moves nothing; what comes with it is ticked for all to see",
     ]) {
       await box(form, line, name).click();
       expect(await ticks(form), `${line}: ${name}`).toBe(then);
+      // to push to protected branches takes a Maintainer's role, which reads the settings too: said where one reads
+      await expect(box(form, "Whole project", "Read"), `${line}: ${name}`).toHaveAccessibleName(then === "oxx o- x--" ? "Read Settings included" : "Read An AI assistant");
       expect(await places(form), `${line}: ${name}`).toEqual(before);
     }
     // each says what it came with: its tip, or its line on a phone
     await expect(box(form, "Repository", "Push")).toHaveAccessibleName(/With Whole project$/);
     await expect(box(form, "Repository", "Protected branches")).toHaveAccessibleName(/With Change settings$/);
     await expect(box(form, "Whole project", "Change settings")).toHaveAccessibleName(/With Protected branches$/);
-    await expect(box(form, "Whole project", "Read")).toHaveAccessibleName("Read An AI assistant");
     await expect(form.getByText("With Change settings")).toHaveCSS("visibility", "visible");
     if (isMobile(page)) await expect(form.getByText("A release bot")).toBeHidden();
     else await expect(form.getByText("A release bot")).toBeVisible();
@@ -339,6 +342,7 @@ test("the list says what each access does, with the window's icons, older ones t
     await api("post", `${at}/deploy_tokens`, { name: "build-farm", scopes: ["read_repository", "write_registry"], expires_at: null });
     await api("post", `${at}/access_tokens`, { name: "release-bot", access_level: "maintainer", scopes: ["write_repository"] });
     await api("post", `${at}/access_tokens`, { name: "terraform", access_level: "maintainer", scopes: ["api"] });
+    await api("post", `${at}/access_tokens`, { name: "changelog", access_level: "maintainer", scopes: ["read_api", "write_repository"] });
     // no box says these: they were made elsewhere
     await api("post", `${at}/access_tokens`, { name: "triage", access_level: "reporter", scopes: ["api"] });
     await api("post", `${at}/access_tokens`, { name: "chat", access_level: "reporter", scopes: ["mcp"] });
@@ -348,6 +352,7 @@ test("the list says what each access does, with the window's icons, older ones t
     await expect(does("build-farm")).toHaveText(["Pulls code", "Pulls, pushes and deletes images and charts"]);
     await expect(does("release-bot")).toHaveText(["Pulls and pushes code, protected branches too"]);
     await expect(does("terraform")).toHaveText(["Changes the whole project and its settings"]);
+    await expect(does("changelog")).toHaveText(["Pulls and pushes code, protected branches too", "Reads the whole project and its settings"]);
     await expect(does("triage")).toHaveText(["Reads the whole project", "Reads and changes through the API"]);
     await expect(does("chat")).toHaveText(["Pulls code", "Pulls images and charts", "Reads over MCP"]);
     const listed = [await icon(does("build-farm").first()), await icon(does("build-farm").last()), await icon(does("terraform"))];
