@@ -111,6 +111,45 @@ between its containers turned off: they reach the outside, not each other.
 A job with services gets a network of its own, where they answer to their
 names. On Podman, which can't turn that traffic off, every job gets its own.
 
+## Run a job here
+
+`forgust-runner exec` runs one job of a workflow on your machine, in Docker,
+as a runner would: to try a workflow before pushing it. It needs the two
+binaries (a release's archive, [above](#install-on-a-host)), `git` and an
+engine (`DOCKER_HOST`, else the local socket); no server, no registration.
+
+```sh
+forgust-runner exec .forgust/workflows/ci.yml --job test
+forgust-runner exec .forgust/workflows/ci.yml --job "build (x86_64)"   # one of a matrix
+DEPLOY_KEY=… forgust-runner exec .forgust/workflows/release.yml \
+  --event manual --input level=patch --var REGION=eu --secret DEPLOY_KEY
+```
+
+The job gets the working tree as it is, what isn't committed too, but not
+what git ignores. It works on a copy in its container: your files, index
+and commits don't change. The command leaves with the exit code of the
+script that failed; Ctrl-C cancels the job and removes its containers.
+
+| Option | |
+|---|---|
+| `--job` | The job's key, or its name. Not needed when only one job runs. |
+| `--event` | `push` (the default, of the current branch), `merge-request` (into `--target`, `main` by default) or `manual`. The workflow's `on:` isn't checked; `if:` and `exists:` are. |
+| `--input NAME=VALUE` | An input of a manual run. |
+| `--var NAME=VALUE` | A CI/CD variable: the project's aren't known here. |
+| `--secret NAME` | A masked one, its value read from your environment. Also for what the job's `secrets:` and `id-tokens:` give it. |
+| `--image` | Another image than the job's; needed for a job without one. |
+| `--agent` | The step agent, when it isn't next to `forgust-runner`. |
+| `--cache-dir` | Where caches stay between runs, in a `forgust-runner-exec` folder of their own; `~/.cache` by default. One `exec` at a time uses it. |
+
+What needs a server differs, and the command says so:
+
+- actions of git repositories (`uses: owner/repo@ref`) can't run; functions,
+  local actions and `docker://` images from public registries do;
+- the jobs it `needs` don't run: they count as passed, without outputs, and
+  their artifacts aren't there; the job's own artifacts and reports aren't kept;
+- there is no job token: private images must be on the machine already
+  (`docker pull`), and submodules must be public.
+
 ## Its page
 
 With each heartbeat the runner says how its machine is, for its page in

@@ -17,6 +17,8 @@ test-support = []
 
 [dependencies]
 forgust-runner-protocol.workspace = true
+# `exec`: reads a workflow and plans its jobs, as the server does
+forgust-workflows.workspace = true
 forgust-oci.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true

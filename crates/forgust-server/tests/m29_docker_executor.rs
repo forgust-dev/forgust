@@ -83,6 +83,71 @@ async fn docker_ps(label: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+/// `forgust-runner exec`: no server at all.
+#[tokio::test]
+async fn exec_runs_a_job_of_the_working_tree() {
+    if !enabled() {
+        return;
+    }
+    let _turn = ENGINE.lock().await;
+    let (agent, runner) = tokio::task::spawn_blocking(|| (step_agent(), runner_binary())).await.unwrap();
+    let (repo, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let image = env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm");
+    let workflow = format!(
+        "on: push
+jobs:
+  test:
+    image: {image}
+    cache: [{{ key: deps, paths: [deps] }}]
+    steps:
+      - run: cat committed.txt changed.txt; echo \"key=$KEY region=$REGION\"; git status --porcelain | sed 's/^/dirty /'
+      - run: if [ -f deps/x ]; then echo cache-hit; fi; mkdir -p deps; echo x > deps/x; echo job > changed.txt
+      - run: exit ${{CODE:-0}}
+"
+    );
+    let work = repo.path();
+    must(git(work, &["init", "-q", "-b", "main", "."]).await);
+    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
+    std::fs::write(work.join(".forgust/workflows/ci.yml"), workflow).unwrap();
+    std::fs::write(work.join("changed.txt"), "before\n").unwrap();
+    commit_file(work, "committed.txt", "in-the-commit\n", "one").await;
+    must(git(work, &["add", "."]).await);
+    must(git(work, &["commit", "-qm", "two"]).await);
+    std::fs::write(work.join("changed.txt"), "not-committed\n").unwrap();
+
+    let exec = async |more: &[&str]| {
+        let out = tokio::process::Command::new(&runner)
+            .current_dir(work)
+            .args(["exec", ".forgust/workflows/ci.yml", "--job", "test", "--var", "REGION=eu", "--secret", "KEY", "--agent"])
+            .arg(&agent)
+            .arg("--cache-dir")
+            .arg(cache.path())
+            .args(more)
+            .env("KEY", "s3cr3t-value-123")
+            .output()
+            .await
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        (out.status.code(), text)
+    };
+    let (code, log) = exec(&[]).await;
+    assert_eq!(code, Some(0), "{log}");
+    for has in ["in-the-commit\nnot-committed\n", "key=[MASKED] region=eu", "Job succeeded"] {
+        assert!(log.contains(has), "{has}: {log}");
+    }
+    assert!(!log.contains("\ndirty ") && !log.contains("\ncache-hit") && !log.contains("section_"), "{log}");
+    // the caches stay, the script's exit code is the command's, the user's files are theirs
+    let (code, log) = exec(&["--var", "CODE=7"]).await;
+    assert_eq!(code, Some(7), "{log}");
+    assert!(log.contains("\ncache-hit"), "{log}");
+    assert_eq!(std::fs::read_to_string(work.join("changed.txt")).unwrap(), "not-committed\n");
+    for what in [&["ps", "-a", "--format", "{{.Names}}"][..], &["network", "ls", "--format", "{{.Name}}"], &["volume", "ls", "-q"]] {
+        let left = tokio::process::Command::new(cli()).args(what).output().await.unwrap();
+        let left = String::from_utf8_lossy(&left.stdout);
+        assert!(!left.contains("forgust-job--") && !left.contains("forgust-runner--"), "{left}");
+    }
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn jobs_run_in_docker(pool: sqlx::PgPool) {
     if !enabled() {

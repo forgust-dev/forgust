@@ -280,6 +280,12 @@ impl DockerExecutor {
         }
         Ok(Self { inner })
     }
+
+    /// Remove all this runner has on the engine, the jobs' network too: it
+    /// won't run again soon.
+    pub(crate) async fn clear(&self) {
+        self.inner.remove_labelled(&format!("{LABEL_RUNNER}={}", self.inner.runner_id)).await;
+    }
 }
 
 /// Where the engine's jobs run. On this machine: the disk they fill is

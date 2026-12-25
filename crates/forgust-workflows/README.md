@@ -26,6 +26,10 @@ runners. The Smart View's maps are no pipeline: the server makes them.
 A commit without a workflow file has no CI (a `.gitlab-ci.yml` is an
 ordinary file).
 
+To try a job before pushing, run it on your machine:
+`forgust-runner exec .forgust/workflows/ci.yml --job test`
+([forgust-runner](../forgust-runner/README.md#run-a-job-here)).
+
 ## Files
 
 Each `.yml` or `.yaml` file directly in `.forgust/workflows/` is one

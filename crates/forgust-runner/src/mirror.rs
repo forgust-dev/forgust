@@ -63,7 +63,35 @@ struct MirrorLock {
 /// A repository made from a mirror for one job: its `.git`, in a folder
 /// removed when dropped.
 pub(crate) struct Seed {
-    dir: tempfile::TempDir,
+    pub(crate) dir: tempfile::TempDir,
+}
+
+/// `git`, away from the host's config (its filters, its hooks).
+pub(crate) fn git_command(git: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(git);
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        // not git 3's defaults (SHA-256, reftable): a seed is read by the
+        // git of the job's image, which can be older
+        .env("GIT_DEFAULT_HASH", "sha1")
+        .env("GIT_DEFAULT_REF_FORMAT", "files")
+        .env("LC_ALL", "C");
+    cmd
+}
+
+/// To make an empty repository in the current folder, or `GIT_DIR`.
+pub(crate) fn init_args(sha256: bool, bare: bool) -> Vec<&'static str> {
+    let mut init = vec!["init", "--quiet", "--template="];
+    init.extend(bare.then_some("--bare"));
+    init.extend(sha256.then_some("--object-format=sha256"));
+    init
+}
+
+/// Where a seed has the commit `sha`, for the agent's checkout.
+pub(crate) fn seed_refspec(sha: &str) -> String {
+    format!("+{sha}:refs/forgust/checkout")
 }
 
 impl Mirrors {
@@ -186,15 +214,7 @@ impl Mirrors {
     /// commit `sha` (the flag only for SHA-256, so an older git still makes
     /// SHA-1 ones: [`Mirrors::git`] says so to git 3).
     async fn init(&self, dir: &Path, sha: &str, bare: bool) -> Result<()> {
-        let mut init = vec!["init", "--quiet", "--template="];
-        if bare {
-            init.push("--bare");
-        }
-        if sha.len() == 64 {
-            init.push("--object-format=sha256");
-        }
-        init.push(".");
-        self.git(dir, &init, None).await
+        self.git(dir, &init_args(sha.len() == 64, bare), None).await
     }
 
     /// What the mirror lacks of `c.git_ref`, at the checkout's depth (all of
@@ -243,7 +263,7 @@ impl Mirrors {
         let tmp = tempfile::Builder::new().prefix("seed-").tempdir_in(self.dir.join(".tmp"))?;
         self.init(tmp.path(), &c.sha, false).await?;
         let from = format!("file://{}", mirror.display());
-        let refspec = format!("+{}:refs/forgust/checkout", c.sha);
+        let refspec = seed_refspec(&c.sha);
         let depth = c.depth.map(|d| format!("--depth={d}"));
         let mut fetch = vec!["fetch", "--no-tags", "--quiet", "--no-write-fetch-head"];
         fetch.extend(depth.as_deref());
@@ -256,18 +276,9 @@ impl Mirrors {
     /// in the environment (not the arguments, which `ps` shows), for the
     /// forge's URLs only. Killed if the job goes.
     async fn git(&self, dir: &Path, args: &[&str], auth: Option<&Auth<'_>>) -> Result<()> {
-        let mut cmd = tokio::process::Command::new(&self.git);
+        let mut cmd = tokio::process::Command::from(git_command(&self.git));
         cmd.args(args)
             .current_dir(dir)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_LFS_SKIP_SMUDGE", "1")
-            // not git 3's defaults (SHA-256, reftable): a seed is read by the
-            // git of the job's image, which can be older
-            .env("GIT_DEFAULT_HASH", "sha1")
-            .env("GIT_DEFAULT_REF_FORMAT", "files")
-            .env("LC_ALL", "C")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())

@@ -27,6 +27,14 @@ pub const MAX_MATRIX: usize = 256;
 /// A job's timeout when it sets none.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 3600;
 
+/// The images of the usual GitHub labels, for a job that names none
+/// ([`Context::runs_on_images`]), unless the instance says otherwise.
+pub fn default_runs_on_images() -> BTreeMap<String, String> {
+    [("ubuntu-latest", "buildpack-deps:noble"), ("ubuntu-24.04", "buildpack-deps:noble"), ("ubuntu-22.04", "buildpack-deps:jammy")]
+        .map(|(label, image)| (label.to_owned(), image.to_owned()))
+        .into()
+}
+
 /// What the pipeline is for.
 #[derive(Debug, Clone)]
 pub struct Context {

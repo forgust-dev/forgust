@@ -112,7 +112,10 @@ impl Agent {
         let ws = PathBuf::from(&self.job.workspace);
         let found = match &a.source {
             ActionSource::Local { path } => self.local(&ws, &ws, &format!("./{path}"), Prefer::Function, Origin::Workspace),
-            ActionSource::Oci { reference, digest, file } => self.oci(reference, Some(digest), file.as_deref(), deadline),
+            // not pinned yet: the runner does it (`forgust-runner exec`)
+            ActionSource::Oci { reference, digest, file } => {
+                self.oci(reference, Some(digest.as_str()).filter(|d| !d.is_empty()), file.as_deref(), deadline)
+            }
             ActionSource::Git { reference, sha, path } => self.git(reference, Some(sha), path.as_deref(), deadline),
             ActionSource::Docker { reference, digest } => return self.docker_step(n, section, reference, digest, given, env, deadline),
         };
