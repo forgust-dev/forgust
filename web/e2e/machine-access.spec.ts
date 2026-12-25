@@ -1,11 +1,13 @@
-// Giving a machine access: the form asks what it does and hands over commands that work as pasted,
-// the list says what each one does, and a secret is rotated without a cut.
+// Giving a machine access: each box of the window says what the access it gives opens, nothing in it moves
+// as they are ticked, what it hands over works as pasted, and a secret is rotated without a cut.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
-import { test, expect, freshProject, apiCall, isMobile, sshKey } from "./fixtures";
+import { NONE, boxesOf, pick, shown, turn, type Line, type Rights } from "../src/components/machineRights";
+import { ADMIN, test, expect, freshProject, apiCall, isMobile, sshKey } from "./fixtures";
+import { granted } from "./image";
 
 /** Runs the `git clone …` a window shows, as pasted. */
 function pasted(command: string): string {
@@ -20,6 +22,183 @@ function pasted(command: string): string {
   }
 }
 
+/** A box of the window: of the line `line`, by its name. */
+const box = (form: Locator, line: string, name: string) => form.getByRole("group", { name: new RegExp(`^${line}`) }).getByRole("checkbox", { name: new RegExp(`^${name}`) });
+
+/** What the boxes show, line by line: ticked (x), ticked in grey with another (o), or not (-). */
+const ticks = (form: Locator) =>
+  form.getByRole("group").evaluateAll((lines) => lines.map((l) => [...l.querySelectorAll("input")].map((b) => (b.checked ? (b.disabled ? "o" : "x") : "-")).join("")).join(" "));
+
+/** Where each thing in the window is, and how tall it all is. */
+const places = (form: Locator) =>
+  form.evaluate((w) => {
+    w.scrollTop = 0;
+    const at = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height].map(Math.round).join(" ");
+    };
+    return [`${w.scrollHeight}`, ...[w, ...w.querySelectorAll("legend, label, input, button, pre, strong")].map(at)];
+  });
+
+/** The window, open and still: its fade is over (what follows a scroll is no movement of its own). */
+const still = (form: Locator) => expect.poll(() => form.evaluate((w) => w.getAnimations({ subtree: true }).filter((a) => a.timeline === document.timeline).length)).toBe(0);
+
+test("what the boxes show is what the access opens, no more and no less", async ({ page }) => {
+  test.skip(isMobile(page), "a machine's rights are the same from a phone");
+  test.slow();
+  const { project, api, remove } = await freshProject(page, "machine-rights", { "README.md": "# Rights\n" });
+  const origin = new URL(project.http_url).origin;
+  const dir = mkdtempSync(join(tmpdir(), "e2e-rights-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+
+  /** How far an access goes on each line, by what the server answers it. */
+  const opened = async ({ username, token }: { username: string; token: string }): Promise<Rights> => {
+    const basic = { authorization: `Basic ${Buffer.from(`${username}:${token}`).toString("base64")}` };
+    const ok = async (url: string, init: RequestInit = {}) => (await fetch(new URL(url, origin), init)).ok;
+    const call = (method: string, path: string, body?: object) => ok(`/api/v1/projects/${project.id}${path}`, { method, headers: { "private-token": token, "content-type": "application/json" }, body: body && JSON.stringify(body) });
+    /** main takes the pushes of Maintainers alone, by its rule */
+    const pushes = () => {
+      const url = new URL(project.http_url);
+      Object.assign(url, { username, password: token });
+      git("-c", "user.name=E2E", "-c", "user.email=e2e@example.com", "commit", "-q", "--allow-empty", "-m", username);
+      try {
+        git("push", "-q", url.toString(), "HEAD:main");
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    /** Each of a line's boxes takes those before it. */
+    const far = (...boxes: boolean[]) => {
+      const n = boxes.indexOf(false);
+      expect.soft(boxes.slice(n < 0 ? boxes.length : n), "none after the first refused").not.toContain(true);
+      return n < 0 ? boxes.length : n;
+    };
+    const [pulls, sends, images, reads, changes, sets] = await Promise.all([
+      ok(`${project.http_url}/info/refs?service=git-upload-pack`, { headers: basic }),
+      ok(`${project.http_url}/info/refs?service=git-receive-pack`, { headers: basic }),
+      granted(origin, project.full_path, username, token),
+      call("GET", "/issues"),
+      call("POST", "/repository/branches", { branch: `b-${username.replaceAll("+", "-")}`, ref: "main" }),
+      call("POST", "/protected_branches", { name: `rule-${username}`, push_access_level: "maintainer", merge_access_level: "maintainer" }),
+    ]);
+    return { code: far(pulls, sends, sends && pushes()), images: far(images.includes("pull"), images.includes("push") && images.includes("delete")), project: far(reads, changes, sets) };
+  };
+
+  // every way the boxes can be left, by ticking and unticking them one after the other
+  const BOXES: [Line, number][] = [["code", 1], ["code", 2], ["code", 3], ["images", 1], ["images", 2], ["project", 1], ["project", 2], ["project", 3]];
+  const ways = new Map([[JSON.stringify(NONE), NONE]]);
+  for (const r of ways.values()) {
+    for (const [line, n] of BOXES) {
+      const next = turn(r, line, n <= shown(r)[line] ? n - 1 : n);
+      ways.set(JSON.stringify(next), next);
+    }
+  }
+  try {
+    git("clone", "-q", Object.assign(new URL(project.http_url), { username: ADMIN, password: (await api("post", "/user/tokens", { name: "e2e-rights", scopes: ["read_repository"] })).token }).toString(), ".");
+    const seen = new Set<string>();
+    for (const r of ways.values()) {
+      const access = pick(r);
+      if (!access) {
+        expect(shown(r)).toEqual(NONE);
+        continue;
+      }
+      const as = `${access.role ?? access.kind} ${access.scopes}`;
+      expect.soft(shown(boxesOf(access)), `${as}: the list says as much`).toEqual(shown(r));
+      if (seen.has(as)) continue;
+      seen.add(as);
+      const made = await api("post", `/projects/${project.id}/${access.kind}s`, { name: `e2e-${seen.size}`, scopes: access.scopes, access_level: access.role, expires_at: null });
+      expect.soft(await opened(made), as).toEqual(shown(r));
+    }
+    expect(seen.size).toBeGreaterThan(15);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    await remove();
+  }
+});
+
+test("ticking a box moves nothing; what comes with it is ticked for all to see", async ({ page }) => {
+  const { web, remove } = await freshProject(page, "machine-boxes", { "README.md": "# Boxes\n" });
+  try {
+    await page.goto(`${web}/-/settings/machine_access`);
+    await page.getByRole("button", { name: "Give access" }).click();
+    const form = page.getByRole("dialog");
+    await still(form);
+    const before = await places(form);
+    expect(await ticks(form)).toBe("--- -- ---");
+    await expect(form.getByRole("button", { name: "Give access" })).toBeDisabled();
+    for (const [line, name, then] of [
+      // to push takes to pull
+      ["Repository", "Push", "xx- -- ---"],
+      ["Repository", "Protected branches", "xxx -- ---"],
+      // the whole project holds the two above it: in grey, nothing to tick again
+      ["Whole project", "Read", "oxx o- x--"],
+      // one role pushes to protected branches and changes the settings: the two go together, both ways
+      ["Whole project", "Make changes", "oox oo xxx"],
+      ["Whole project", "Change settings", "oo- oo xx-"],
+      ["Repository", "Protected branches", "oox oo xxx"],
+      // without it, what was ticked before is there again
+      ["Whole project", "Read", "xxx -- ---"],
+      ["Repository", "Clone and pull", "--- -- ---"],
+      ["Registries", "Push and delete", "--- xx ---"],
+      ["Registries", "Pull", "--- -- ---"],
+      ["Whole project", "Change settings", "oox oo xxx"],
+    ]) {
+      await box(form, line, name).click();
+      expect(await ticks(form), `${line}: ${name}`).toBe(then);
+      expect(await places(form), `${line}: ${name}`).toEqual(before);
+    }
+    // each says what it came with: its tip, or its line on a phone
+    await expect(box(form, "Repository", "Push")).toHaveAccessibleName(/With Whole project$/);
+    await expect(box(form, "Repository", "Protected branches")).toHaveAccessibleName(/With Change settings$/);
+    await expect(box(form, "Whole project", "Change settings")).toHaveAccessibleName(/With Protected branches$/);
+    await expect(box(form, "Whole project", "Read")).toHaveAccessibleName("Read An AI assistant");
+    await expect(form.getByText("With Change settings")).toHaveCSS("visibility", "visible");
+    if (isMobile(page)) await expect(form.getByText("A release bot")).toBeHidden();
+    else await expect(form.getByText("A release bot")).toBeVisible();
+
+    // until when: for how long and its last day, each filling the other, both always there
+    const expires = form.getByRole("combobox", { name: "Expires" });
+    const last = form.getByLabel("Last day");
+    const choose = async (name: string) => {
+      await expires.click();
+      await page.getByRole("option", { name }).click();
+      await expect(expires).toContainText(name);
+      await expect(page.getByRole("option")).toHaveCount(0);
+    };
+    const day = (n: number) => page.evaluate((n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString("sv"); }, n);
+    await expect(expires).toContainText("In 90 days");
+    await expect(last).toHaveValue(await day(90));
+    await choose("In 30 days");
+    await expect(last).toHaveValue(await day(30));
+    await choose("Never");
+    await expect(last).toHaveValue("");
+    await expect(last).toBeDisabled();
+    expect(await places(form)).toEqual(before);
+    await choose("On a date");
+    await last.fill(await day(10));
+    // a day gone by is no last day: the one it had comes back
+    await last.fill(await day(-1));
+    await expect(last).toHaveAttribute("aria-invalid", "true");
+    await last.blur();
+    await expect(last).toHaveValue(await day(10));
+    await choose("In 30 days");
+    await last.fill(await day(10));
+    await expect(expires).toContainText("On a date");
+    expect(await places(form)).toEqual(before);
+    // nor in its calendar: today is the first day it takes
+    await last.fill(await day(0));
+    await form.getByRole("button", { name: "Calendar", exact: true }).click();
+    const days = page.locator(".calendar-day");
+    await expect(days.and(page.locator("[aria-current=date]"))).not.toHaveAttribute("aria-disabled");
+    const gone = days.and(page.locator("[aria-disabled]"));
+    if (await gone.count()) await gone.last().click({ force: true });
+    await expect(last).toHaveValue(await day(0));
+  } finally {
+    await remove();
+  }
+});
+
 test("a server pulls code: from the Clone menu to a clone, then a new secret", async ({ page }) => {
   const { web, remove } = await freshProject(page, "machine", { "README.md": "# Machine\n" });
   try {
@@ -27,12 +206,12 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
     await page.getByRole("button", { name: /^(Clone|Code)$/ }).first().click();
     await page.getByRole("link", { name: "Give access" }).click();
     const form = page.getByRole("dialog");
-    await expect(form.getByRole("radio", { name: /^Pull code/ })).toBeChecked();
-    await expect(form.getByRole("radio", { name: /^Pull code/ })).toBeFocused();
-    // 90 days unless chosen otherwise
-    await expect(form.getByRole("combobox", { name: "Expires" })).toContainText("In 90 days");
+    // its box is ticked, and the window starts there
+    await expect(box(form, "Repository", "Clone and pull")).toBeFocused();
+    expect(await ticks(form)).toBe("x-- -- ---");
     await form.getByLabel("Name").fill("prod-1");
-    await form.getByRole("button", { name: "Give access" }).click();
+    // Enter sends, as in any form
+    await page.keyboard.press("Enter");
     const command = form.locator("pre", { hasText: "git clone" });
     await expect(command).toBeVisible();
     const first = (await command.innerText()).trim();
@@ -43,13 +222,16 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
     expect(page.url()).not.toContain("give=");
 
     const row = page.locator("#machine-access .item", { hasText: "prod-1" });
+    await expect(row).toHaveClass(/just-added/);
     await expect(row).toContainText("Pulls code");
     await expect(row).toContainText("Deploy token");
+    await expect(row).toContainText("expires in 3 months");
     await page.reload();
     await expect(row).toContainText(/used .*(now|ago)/);
 
     // a new secret; the old one works meanwhile
     await row.getByRole("button", { name: "Rotate prod-1" }).click();
+    await expect(form.getByLabel("Last day")).toBeVisible();
     await form.getByRole("button", { name: "Create the new secret" }).click();
     await expect(form).toContainText("The old secret works for 24 more hours");
     const second = (await command.innerText()).trim();
@@ -78,108 +260,95 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
   }
 });
 
-test("pushing to protected branches takes a bot with a role; the API too", async ({ page }) => {
-  const { web, remove } = await freshProject(page, "machine-bot", { "README.md": "# Bot\n" });
+test("what is handed over works as pasted: the images, the API, an assistant", async ({ page }) => {
+  const { web, project, remove } = await freshProject(page, "machine-paste", { "README.md": "# Paste\n" });
+  const origin = new URL(project.http_url).origin;
   try {
-    await page.goto(`${web}/-/settings/machine_access`);
+    // from the registry: its box is ticked, and the window starts there
+    await page.goto(`${web}/-/settings/machine_access?give=pull_images`);
     const form = page.getByRole("dialog");
-    await page.getByRole("button", { name: "Give access" }).click();
-    await form.getByRole("radio", { name: /^Push code/ }).click();
-    await expect(form).toContainText("protected branches refuse its pushes");
-    await expect(form.getByRole("combobox", { name: "Role" })).toHaveCount(0);
-    await form.getByRole("switch", { name: "It pushes to protected branches" }).click();
-    await expect(form.getByRole("combobox", { name: "Role" })).toContainText("Maintainer");
-    await form.getByLabel("Name").fill("release-bot");
+    const command = form.locator(".recipes > :not([inert]) pre");
+    const tabs = form.getByRole("radiogroup", { name: "On the machine" }).getByRole("radio").locator("span:not([aria-hidden])");
+    const tab = async (name: string) => {
+      const before = await places(form);
+      await form.getByRole("radio", { name, exact: true }).click();
+      await still(form);
+      expect(await places(form), `${name}: nothing moves`).toEqual(before);
+      return (await command.innerText()).trim();
+    };
+    await expect(box(form, "Registries", "Pull")).toBeFocused();
+    expect(await ticks(form)).toBe("--- x- ---");
+    await form.getByLabel("Name").fill("Cluster 1");
     await form.getByRole("button", { name: "Give access" }).click();
-    pasted((await form.locator("pre", { hasText: "git clone" }).innerText()).trim());
+    await expect(tabs).toHaveText(["Docker", "Helm", "Kubernetes"]);
+    const [, password, host, user, image] = /^echo '(.+)' \| docker login (\S+) -u '(.+)' --password-stdin\s+docker pull (\S+):latest$/.exec((await command.innerText()).trim())!;
+    expect(`${host}/${project.full_path}`).toBe(image);
+    expect(await granted(origin, project.full_path, user, password)).toEqual(["pull"]);
+    expect(await tab("Helm")).toContain(`helm pull oci://${image}/CHART`);
+    expect(await tab("Kubernetes")).toMatch(new RegExp(`^kubectl create secret docker-registry cluster-1 .*--docker-server=${host} .*--docker-password='${password}'$`, "s"));
     await form.getByRole("button", { name: "Done" }).click();
-    const row = page.locator("#machine-access .item", { hasText: "release-bot" });
-    await expect(row).toContainText("Access token");
-    await expect(row).toContainText("maintainer");
-    await expect(row).toContainText("Pulls and pushes code");
 
+    // an assistant that reads the project: by the API, or by MCP
     await page.getByRole("button", { name: "Give access" }).click();
-    // the role is the purpose's, not the one another purpose needed
-    await form.getByRole("radio", { name: /^Push code/ }).click();
-    await form.getByRole("switch", { name: "It pushes to protected branches" }).click();
-    await form.getByRole("radio", { name: /^Call the API/ }).click();
-    await expect(form.getByRole("combobox", { name: "Role" })).toContainText("Reporter");
-    // to change things, only the roles that can
-    await form.getByRole("radio", { name: "Read and change" }).click();
-    await expect(form.getByRole("combobox", { name: "Role" })).toContainText("Developer");
-    await form.getByRole("combobox", { name: "Role" }).click();
-    await expect(page.getByRole("option")).toHaveText(["Developer", "Maintainer"]);
-    await page.keyboard.press("Escape");
-    await form.getByRole("radio", { name: "Read", exact: true }).click();
-    await expect(form.getByRole("combobox", { name: "Role" })).toContainText("Reporter");
-    await form.getByLabel("Name").fill("dashboard");
+    await box(form, "Whole project", "Read").click();
+    await form.getByLabel("Name").fill("helper");
     await form.getByRole("combobox", { name: "Expires" }).click();
     await page.getByRole("option", { name: "Never" }).click();
     await form.getByRole("button", { name: "Give access" }).click();
-    const curl = await form.locator("pre", { hasText: "curl" }).innerText();
-    const [, token, url] = /PRIVATE-TOKEN: (\S+)' (\S+)/.exec(curl)!;
-    const said = await page.request.fetch(url, { headers: { "PRIVATE-TOKEN": token, cookie: "" } });
-    expect(said.status()).toBe(200);
+    await expect(tabs).toHaveText(["API", "Assistant"]);
+    const [, token, url] = /PRIVATE-TOKEN: (\S+)' (\S+)/.exec(await command.innerText())!;
+    expect((await fetch(url, { headers: { "private-token": token } })).status).toBe(200);
+    const [, mcp, bearer] = /^claude mcp add --transport http forgust (\S+) \\\s+--header "Authorization: (.+)"$/.exec(await tab("Assistant"))!;
+    const said = await fetch(mcp, { method: "POST", headers: { authorization: bearer, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_mcp_server_version", arguments: {} } }) });
+    expect(said.status).toBe(200);
+    expect(await said.text()).toContain('"result"');
+    // nothing wider than the screen
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await form.getByRole("button", { name: "Done" }).click();
-    await expect(page.locator("#machine-access .item", { hasText: "dashboard" })).toContainText("never expires");
-    // nothing wider than a phone
-    if (isMobile(page)) expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    // from the registry: what it is for is chosen, and the window starts there
-    await page.goto(`${web}/-/settings/machine_access?give=pull_images`);
-    await expect(form.getByRole("radio", { name: /^Pull images/ })).toBeChecked();
-    await expect(form.getByRole("radio", { name: /^Pull images/ })).toBeFocused();
-    await form.getByLabel("Name").fill("cluster");
-    await form.getByRole("button", { name: "Give access" }).click();
-    await expect(form.locator("pre")).toContainText("docker login");
-    await form.getByRole("radio", { name: "Kubernetes", exact: true }).click();
-    await expect(form.locator("pre")).toContainText("kubectl create secret docker-registry cluster");
+    const row = page.locator("#machine-access .item", { hasText: "helper" });
+    await expect(row).toContainText("Reads the whole project");
+    await expect(row).toContainText("never expires");
   } finally {
     await remove();
   }
 });
 
-test("the code, the images and the API: a row each in the form, an icon each in the list", async ({ page }) => {
-  const { web, project, api, remove } = await freshProject(page, "machine-about", { "README.md": "# About\n" });
+test("the list says what each access does, with the window's icons, older ones too", async ({ page }) => {
+  const { web, project, api, remove } = await freshProject(page, "machine-list", { "README.md": "# List\n" });
   const icon = (at: Locator) => at.locator("svg").getAttribute("class");
+  const at = `/projects/${project.id}`;
   try {
-    await api("post", `/projects/${project.id}/deploy_tokens`, { name: "build-farm", scopes: ["read_repository", "write_registry"], expires_at: null });
-    await page.goto(`${web}/-/settings/machine_access?give=pull_code`);
-    const form = page.getByRole("dialog");
-    const card = (name: string) => form.getByRole("radio", { name: new RegExp(`^${name}`) });
-    const at = async (name: string) => (await card(name).boundingBox())!;
-    for (const [pull, push] of [["Pull code", "Push code"], ["Pull images", "Push images"], ["Call the API", "Something else"]]) {
-      expect((await at(push)).y, `${push} beside ${pull}`).toBeCloseTo((await at(pull)).y, 0);
-      expect((await at(push)).x).toBeGreaterThan((await at(pull)).x);
-    }
-    expect((await at("Pull images")).y).toBeGreaterThan((await at("Pull code")).y);
-    const code = await icon(card("Pull code"));
-    const images = await icon(card("Pull images"));
-    expect(await icon(card("Push code"))).toBe(code);
-    expect(await icon(card("Push images"))).toBe(images);
-    expect(new Set([code, images, await icon(card("Call the API")), await icon(card("Something else"))]).size).toBe(4);
-
-    // a token's scopes, the same way
-    await card("Something else").click();
-    const top = async (scope: string) => (await form.getByRole("checkbox", { name: scope, exact: true }).boundingBox())!.y;
-    expect(await top("write_repository")).toBeCloseTo(await top("read_repository"), 0);
-    expect(await top("read_registry")).toBeGreaterThan(await top("read_repository"));
-    expect(await top("write_registry")).toBeCloseTo(await top("read_registry"), 0);
-    await form.getByRole("button", { name: "Cancel" }).click();
-
-    const row = page.locator("#machine-access .item", { hasText: "build-farm" });
-    expect(await icon(row.getByText("Pulls code", { exact: true }))).toBe(code);
-    expect(await icon(row.getByText("Pulls and pushes images", { exact: true }))).toBe(images);
+    await api("post", `${at}/deploy_tokens`, { name: "build-farm", scopes: ["read_repository", "write_registry"], expires_at: null });
+    await api("post", `${at}/access_tokens`, { name: "release-bot", access_level: "maintainer", scopes: ["write_repository"] });
+    await api("post", `${at}/access_tokens`, { name: "terraform", access_level: "maintainer", scopes: ["api"] });
+    // no box says these: they were made elsewhere
+    await api("post", `${at}/access_tokens`, { name: "triage", access_level: "reporter", scopes: ["api"] });
+    await api("post", `${at}/access_tokens`, { name: "chat", access_level: "reporter", scopes: ["mcp"] });
+    await page.goto(`${web}/-/settings/machine_access`);
+    const row = (name: string) => page.locator("#machine-access .item", { has: page.getByText(name, { exact: true }) });
+    const does = (name: string) => row(name).locator(".access-does");
+    await expect(does("build-farm")).toHaveText(["Pulls code", "Pulls, pushes and deletes images and charts"]);
+    await expect(does("release-bot")).toHaveText(["Pulls and pushes code, protected branches too"]);
+    await expect(does("terraform")).toHaveText(["Changes the whole project and its settings"]);
+    await expect(does("triage")).toHaveText(["Reads the whole project", "Reads and changes through the API"]);
+    await expect(does("chat")).toHaveText(["Pulls code", "Pulls images and charts", "Reads over MCP"]);
+    const listed = [await icon(does("build-farm").first()), await icon(does("build-farm").last()), await icon(does("terraform"))];
     if (isMobile(page)) {
       // what it does has the whole row, its buttons under it
-      const facts = (await row.locator(".row-meta").boundingBox())!;
-      expect((await row.getByRole("button", { name: /^Rotate/ }).boundingBox())!.y).toBeGreaterThanOrEqual(facts.y + facts.height);
+      const facts = (await row("build-farm").locator(".row-meta").boundingBox())!;
+      expect((await row("build-farm").getByRole("button", { name: /^Rotate/ }).boundingBox())!.y).toBeGreaterThanOrEqual(facts.y + facts.height);
     }
+    await page.getByRole("button", { name: "Give access" }).click();
+    const lines = page.getByRole("dialog").getByRole("group");
+    await expect(lines).toHaveCount(3);
+    expect([await icon(lines.nth(0)), await icon(lines.nth(1)), await icon(lines.nth(2))]).toEqual(listed);
+    expect(new Set(listed).size).toBe(3);
   } finally {
     await remove();
   }
 });
 
-test("an SSH key pulls code; a project's old links lead here", async ({ page }) => {
+test("an SSH key has its own window, from the page or from the other one; old links lead here", async ({ page }) => {
   const { web, remove } = await freshProject(page, "machine-ssh", { "README.md": "# SSH\n" });
   try {
     for (const old of ["repository#deploy-keys", "repository#deploy-tokens", "integrations#access-tokens"]) {
@@ -187,12 +356,23 @@ test("an SSH key pulls code; a project's old links lead here", async ({ page }) 
       await expect(page).toHaveURL(new RegExp(`${web}/-/settings/machine_access$`));
       await expect(page.locator("#machine-access")).toBeVisible();
     }
-    await page.getByRole("button", { name: "Give access" }).click();
+    await page.getByRole("button", { name: "Add an SSH key" }).click();
     const form = page.getByRole("dialog");
+    await expect(form.getByRole("heading", { name: "Add an SSH key" })).toBeVisible();
+    await expect(form.getByLabel("Name")).toBeFocused();
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await expect(form).toHaveCount(0);
+
+    // begun in the other window: what was typed comes along
+    await page.getByRole("button", { name: "Give access" }).click();
     await form.getByLabel("Name").fill("backup-host");
-    await form.getByRole("radio", { name: "An SSH key" }).click();
+    await form.getByRole("button", { name: "Add an SSH key" }).click();
+    await expect(form.getByRole("heading", { name: "Add an SSH key" })).toBeVisible();
+    await expect(form.getByLabel("Name")).toHaveValue("backup-host");
+    await expect(form.getByLabel("Name")).toBeFocused();
     await form.getByRole("textbox", { name: /^Public key/ }).fill(sshKey());
-    await form.getByRole("button", { name: "Give access" }).click();
+    await form.getByRole("checkbox", { name: /^It may push too/ }).click();
+    await form.getByRole("button", { name: "Add SSH key" }).click();
     // no secret to copy: the machine holds its own
     await expect(form).toContainText("The key can be used now.");
     await expect(form.locator("pre")).toContainText(/git clone (ssh:\/\/)?git@.*machine-ssh-\d+\.git/);
@@ -200,6 +380,7 @@ test("an SSH key pulls code; a project's old links lead here", async ({ page }) 
     const row = page.locator("#machine-access .item", { hasText: "backup-host" });
     await expect(row).toHaveClass(/just-added/);
     await expect(row).toContainText("Deploy key");
+    await expect(row).toContainText("Pulls and pushes code");
     await expect(row).toContainText("expires in 3 months");
     // its secret never leaves the machine: nothing to rotate from here
     await expect(row.getByRole("button", { name: /^Rotate/ })).toHaveCount(0);
@@ -208,7 +389,7 @@ test("an SSH key pulls code; a project's old links lead here", async ({ page }) 
   }
 });
 
-test("a group gives access to all its projects; old links lead here", async ({ page }) => {
+test("a group gives access to all its projects; a person's own space has no bots; old links lead here", async ({ page }) => {
   const api = await apiCall(page);
   const k = `${Date.now() % 1_000_000}${Math.random().toString(36).slice(2, 5)}`;
   const group = await api("post", "/groups", { name: `Machines ${k}`, path: `machines-${k}` });
@@ -220,12 +401,43 @@ test("a group gives access to all its projects; old links lead here", async ({ p
     await page.getByRole("button", { name: "Give access" }).click();
     const form = page.getByRole("dialog");
     // a deploy key is a project's
-    await expect(form.getByRole("radio", { name: "An SSH key" })).toHaveCount(0);
+    await expect(page.getByText("Add an SSH key")).toHaveCount(0);
+    await box(form, "Repositories", "Clone and pull").click();
+    await box(form, "Whole projects", "Make changes").click();
+    expect(await ticks(form)).toBe("oo- oo xx-");
     await form.getByLabel("Name").fill("backup");
     await form.getByRole("button", { name: "Give access" }).click();
     await expect(form.locator("pre", { hasText: "git clone" })).toContainText(`/machines-${k}/PROJECT.git`);
-    await expect(form).toContainText("Replace PROJECT");
+    await expect(form.locator(".recipes > :not([inert])")).toContainText("Replace PROJECT");
+    await form.getByRole("button", { name: "Done" }).click();
+    await expect(page.locator("#machine-access .item", { hasText: "backup" })).toContainText("Changes whole projects");
+
+    // deploy tokens alone: no role, so nothing that takes one
+    await page.goto(`/${ADMIN}/-/settings/machine_access`);
+    await page.getByRole("button", { name: "Give access" }).click();
+    expect(await ticks(form)).toBe("-- --");
+    await expect(form).not.toContainText(/Protected branches|Whole project/);
   } finally {
     await api("delete", `/groups/${group.id}`);
+  }
+});
+
+test("without a registry, nothing about images", async ({ page }) => {
+  const { web, remove } = await freshProject(page, "machine-code", { "README.md": "# Code\n" });
+  try {
+    await page.route(/\/api\/v1\/projects\/[^/?]+$/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), registry: null } });
+    });
+    // a link kept from when there was one ticks nothing
+    await page.goto(`${web}/-/settings/machine_access?give=pull_images`);
+    const form = page.getByRole("dialog");
+    await expect(form.getByRole("group", { name: "Whole project the code, issues, merge requests, pipelines" })).toBeVisible();
+    expect(await ticks(form)).toBe("--- ---");
+    await box(form, "Whole project", "Make changes").click();
+    expect(await ticks(form)).toBe("oo- xx-");
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await remove();
   }
 });

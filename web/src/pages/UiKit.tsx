@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Container, Copy, GitBranch, GitMerge, HardDrive, Loader2, Milestone, Package, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Container, Copy, GitBranch, GitMerge, HardDrive, LayoutDashboard, Loader2, Milestone, Package, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
 import { Avatar, Badge, Card, Commands, CopyCommand, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, StateBadge, Stat, WaysBack, type Copied, type Tone } from "../components/ui";
@@ -7,7 +7,7 @@ import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { DetailHead } from "../components/DetailHead";
 import { LabelChip, LabelLine } from "../components/labels";
-import { Choices, Menu, RowActions, Segmented, Select, Suggest } from "../components/controls";
+import { Boxes, Choices, Menu, RowActions, Segmented, Select, Suggest } from "../components/controls";
 import { TagChips } from "../components/registry";
 import { DecideCard, Ring } from "../components/decide";
 import { Visibility, VisibilityBadge } from "../components/visibility";
@@ -1022,11 +1022,14 @@ function FieldsDemo() {
   const [text, setText] = useState("Carts keep their items for 30 days.");
   const [scan, setScan] = useState(true);
   const [method, setMethod] = useState("merge");
-  const [does, setDoes] = useState("pull_code");
+  const [jobs, setJobs] = useState("containers");
+  const [code, setCode] = useState(0);
+  const [whole, setWhole] = useState(false);
+  const pull = code > 0 || whole;
   return (
     <Section
       title="Fields"
-      description="What is typed is lighter than its label; a text area takes the fields' font, mono for what a machine reads. A box stands on the first line of its words. A segment too long for its share keeps its own width. Choices that each need a line of detail are cards; about several things, each has the icon of its own, two to a row, those about the same thing side by side. What folds opens by its chevron."
+      description="What is typed is lighter than its label; a text area takes the fields' font, mono for what a machine reads. A box stands on the first line of its words. A segment too long for its share keeps its own width. Choices that each need a line of detail are cards. Rights are cards with a box each, three to a line, under what the line is about: all of them always there, at their place; one that comes with another is ticked in grey, its tip saying which (on a phone, its line). What folds opens by its chevron."
     >
       <div className="stack">
         <Field label="Description">
@@ -1047,21 +1050,39 @@ function FieldsDemo() {
             options={["Merge", "Squash", "Rebase", "Fast-forward"].map((label) => ({ value: label.toLowerCase(), label }))}
           />
         </div>
-        <div style={{ maxWidth: 514 }}>
-          <FieldGroup label="What does it need to do?">
+        <div style={{ maxWidth: 440 }}>
+          <FieldGroup label="Jobs run">
             <Choices
-              label="What does it need to do?"
-              value={does}
-              onChange={setDoes}
-              pairs
+              label="Jobs run"
+              value={jobs}
+              onChange={setJobs}
               options={[
-                { value: "pull_code", icon: <Code2 size={16} aria-hidden />, label: "Pull code", hint: "A server that clones or updates" },
-                { value: "push_code", icon: <Code2 size={16} aria-hidden />, label: "Push code", hint: "A script that commits" },
-                { value: "pull_images", icon: <Container size={16} aria-hidden />, label: "Pull images", hint: "Docker, Compose, Kubernetes" },
-                { value: "push_images", icon: <Container size={16} aria-hidden />, label: "Push images", hint: "A build outside Forgust" },
+                { value: "containers", label: "In containers", hint: "Each job in its own" },
+                { value: "host", label: "On the machine itself", hint: "Where there is no Docker" },
               ]}
             />
           </FieldGroup>
+        </div>
+        <div style={{ maxWidth: 576 }}>
+          <Boxes
+            lines={[
+              {
+                icon: <Code2 size={16} aria-hidden />,
+                name: "Repository",
+                about: "the code",
+                boxes: [
+                  { label: "Clone and pull", hint: "A server that deploys", checked: pull, disabled: whole, why: "With Whole project", came: whole, onChange: (on) => setCode(on ? 1 : 0) },
+                  { label: "Push", hint: "A script that commits", checked: code > 1, onChange: (on) => setCode(on ? 2 : 1) },
+                ],
+              },
+              {
+                icon: <LayoutDashboard size={16} aria-hidden />,
+                name: "Whole project",
+                about: "the code, issues, merge requests, pipelines",
+                boxes: [{ label: "Read", hint: "An AI assistant", checked: whole, onChange: setWhole }],
+              },
+            ]}
+          />
         </div>
         <details className="more-rules">
           <summary>Advanced rules: patterns for commit messages, author emails and branch names</summary>

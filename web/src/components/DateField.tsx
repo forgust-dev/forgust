@@ -37,8 +37,8 @@ function parse(s: string): Ymd | null {
   return x.m >= 1 && x.m <= 12 && x.d >= 1 && x.d <= daysIn(x.y, x.m) ? x : null;
 }
 
-/** A month to pick a day in. Arrows move a day or a week, Page Up and Down a month. */
-function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => void }) {
+/** A month to pick a day in, none before `min`. Arrows move a day or a week, Page Up and Down a month. */
+function Calendar({ value, onPick, min = "" }: { value: Ymd | null; onPick: (d: Ymd) => void; min?: string }) {
   const { t } = useTranslation();
   const [focus, setFocus] = useState<Ymd>(value ?? ymd(new Date()));
   // the keyboard moves focus with the day; the month buttons leave it where it is
@@ -109,7 +109,9 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
                   className={`calendar-day${d.m !== focus.m ? " out" : ""}${same(today, d) ? " today" : ""}${same(value, d) ? " on" : ""}`}
                   aria-current={same(today, d) ? "date" : undefined}
                   aria-label={inLocale(local(d), { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
-                  onClick={() => onPick(d)}
+                  // not `disabled`: the arrows still go through it
+                  aria-disabled={iso(d) < min || undefined}
+                  onClick={() => iso(d) >= min && onPick(d)}
                 >
                   {d.d}
                 </button>
@@ -126,22 +128,28 @@ function Calendar({ value, onPick }: { value: Ymd | null; onPick: (d: Ymd) => vo
  * A date: typed (YYYY-MM-DD) or picked on a calendar. `value` and `onChange` speak the API's
  * "YYYY-MM-DD", "" for none. A typed date counts once it is whole; an emptied field clears the
  * date when you leave it or press Enter, so retyping a date does not clear it on the way.
+ * `min`: the first day it takes; one before it is refused as what is not a date. A `required` one
+ * is not cleared: emptied, it shows its date again.
  */
-export function DateField({ value, onChange, label, required }: { value: string; onChange: (v: string) => void; label?: string; required?: boolean }) {
+export function DateField({ value, onChange, label, required, disabled, min = "" }: { value: string; onChange: (v: string) => void; label?: string; required?: boolean; disabled?: boolean; min?: string }) {
   const { t } = useTranslation();
   const [text, setText] = useState(value);
   const [open, setOpen] = useState(false);
   // a date set from elsewhere (picked, saved) shows as it is
   useEffect(() => setText(value), [value]);
+  const day = (s: string) => {
+    const d = parse(s);
+    return d && iso(d) >= min ? d : null;
+  };
   const type = (t: string) => {
     setText(t);
-    const d = parse(t);
+    const d = day(t);
     if (d && iso(d) !== value) onChange(iso(d));
   };
   const leave = () => {
-    if (text.trim() === "") {
+    if (text.trim() === "" && !required) {
       if (value) onChange("");
-    } else if (!parse(text)) setText(value);
+    } else if (!day(text)) setText(value);
   };
   // Enter sends the form with what the field shows: an emptied date first cleared, the form
   // sent once that is rendered, by its button (a disabled one sends nothing, as Enter would);
@@ -151,10 +159,11 @@ export function DateField({ value, onChange, label, required }: { value: string;
     if (text.trim() === "") {
       if (!value) return;
       e.preventDefault();
+      if (required) return setText(value);
       onChange("");
       const submit = e.currentTarget.form?.querySelector<HTMLElement>('button:not([type]), button[type="submit"], input[type="submit"]');
       window.setTimeout(() => submit?.click());
-    } else if (!parse(text)) e.preventDefault();
+    } else if (!day(text)) e.preventDefault();
   };
   const pick = (v: string) => {
     onChange(v);
@@ -168,7 +177,8 @@ export function DateField({ value, onChange, label, required }: { value: string;
         placeholder={t("date.format")}
         aria-label={label}
         required={required}
-        aria-invalid={text.trim() !== "" && !parse(text) ? true : undefined}
+        disabled={disabled}
+        aria-invalid={text.trim() !== "" && !day(text) ? true : undefined}
         value={text}
         onChange={(e) => type(e.target.value)}
         onBlur={leave}
@@ -179,13 +189,13 @@ export function DateField({ value, onChange, label, required }: { value: string;
         onOpenChange={setOpen}
         label={t("date.calendar")}
         trigger={
-          <button type="button" className="icon-btn" aria-label={t("date.calendar")} title={t("date.pick")}>
+          <button type="button" className="icon-btn" aria-label={t("date.calendar")} title={t("date.pick")} disabled={disabled}>
             <CalendarDays size={15} />
           </button>
         }
       >
-        <Calendar value={parse(value)} onPick={(d) => pick(iso(d))} />
-        {value && (
+        <Calendar value={parse(value)} onPick={(d) => pick(iso(d))} min={min} />
+        {value && !required && (
           <div className="calendar-foot">
             <button type="button" className="link-btn small" onClick={() => pick("")}>
               {t("date.clear")}

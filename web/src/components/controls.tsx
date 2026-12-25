@@ -329,13 +329,12 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
   );
 }
 
-/** Radio cards: a few options, each with a line of detail under its name, and the icon of what it is about
- *  when they are about several things (`pairs`: two to a row, those about the same thing side by side).
- *  Enter sends their form, as on any field. */
-export function Choices<T extends string>({ value, onChange, options, label, pairs }: { value: T; onChange: (v: T) => void; options: (Option & { value: T; icon?: ReactNode })[]; label: string; pairs?: boolean }) {
+/** Radio cards: a few options, each with a line of detail under its name. Enter sends their form, as on
+ *  any field. */
+export function Choices<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: (Option & { value: T })[]; label: string }) {
   return (
     <RadioGroup
-      className={`choices${pairs ? " pairs" : ""}`}
+      className="choices"
       aria-label={label}
       value={value}
       onValueChange={(v) => onChange(v as T)}
@@ -345,12 +344,47 @@ export function Choices<T extends string>({ value, onChange, options, label, pai
     >
       {options.map((o) => (
         <Radio.Root key={o.value} value={o.value} className="choice" disabled={o.disabled}>
-          {o.icon}
           <span className="choice-label">{o.label}</span>
           {o.hint && <span className="choice-hint">{o.hint}</span>}
         </Radio.Root>
       ))}
     </RadioGroup>
+  );
+}
+
+/** A line of `Boxes`: what its boxes are about (its icon, its name, what that covers), then the boxes. `why`:
+ *  what a box may come ticked with; `came`: it did. */
+export type BoxLine = {
+  icon: ReactNode;
+  name: string;
+  about: string;
+  boxes: { label: string; hint: string; checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; why?: string; came?: boolean }[];
+};
+
+/** Boxes to tick, as cards three to a line, each with whom it is for: all of them always there, at their
+ *  place, whatever is ticked. */
+export function Boxes({ lines }: { lines: BoxLine[] }) {
+  return (
+    <div className="boxes">
+      {lines.map((l) => (
+        <fieldset key={l.name}>
+          <legend>
+            {l.icon}
+            {l.name} <small>{l.about}</small>
+          </legend>
+          <div className="box-line">
+            {l.boxes.map((b) => (
+              <label key={b.label} className={`choice box${b.came ? " came" : ""}`} title={b.came ? b.why : undefined}>
+                <input type="checkbox" checked={b.checked} disabled={b.disabled} onChange={(e) => b.onChange(e.target.checked)} />
+                <span className="choice-label">{b.label}</span>
+                <span className="choice-hint">{b.hint}</span>
+                {b.why && <span className="box-why">{b.why}</span>}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
+    </div>
   );
 }
 
