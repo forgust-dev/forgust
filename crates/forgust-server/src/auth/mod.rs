@@ -224,11 +224,8 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resol
             return Ok(Resolved::Live(Principal::User { user, scopes: Some(t.scopes.clone()) }, Some(t)));
         }
     } else if token.starts_with(crypto::prefix::DEPLOY) {
-        if let Some(t) = forgust_db::tokens::find_deploy_token(&state.db, &hash).await? {
-            if forgust_db::tokens::unnoted(t.last_used_at, t.secret_used_at) {
-                forgust_db::tokens::touch_deploy_token(&state.db, t.id, &hash).await?;
-            }
-            return Ok(Resolved::Live(Principal::DeployToken { token: t }, None));
+        if let Some(token) = deploy_token(state, token, None).await? {
+            return Ok(Resolved::Live(Principal::DeployToken { token }, None));
         }
     } else if token.starts_with(crypto::prefix::JOB)
         && let Some((t, user)) = forgust_db::tokens::find_job_token(&state.db, &hash).await?
@@ -240,6 +237,22 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resol
         return Ok(Resolved::Live(Principal::Job { token_id: t.id, project_id: t.project_id, user }, None));
     }
     Ok(Resolved::Unknown)
+}
+
+/// The deploy token that works by this secret, its use noted. It goes with a `username` where one is sent:
+/// with another, it is refused, which is no use of it.
+pub(crate) async fn deploy_token(
+    state: &AppState,
+    token: &str,
+    username: Option<&str>,
+) -> Result<Option<forgust_db::tokens::DeployToken>, ApiError> {
+    let hash = crypto::token_hash(token);
+    let found = forgust_db::tokens::find_deploy_token(&state.db, &hash).await?;
+    let Some(t) = found.filter(|t| username.is_none_or(|u| u == t.username)) else { return Ok(None) };
+    if forgust_db::tokens::unnoted(t.last_used_at, t.secret_used_at) {
+        forgust_db::tokens::touch_deploy_token(&state.db, t.id, &hash).await?;
+    }
+    Ok(Some(t))
 }
 
 /// The 401 for a token that did not resolve, saying why when it may.

@@ -430,6 +430,7 @@ function Tokens() {
         adding={adding}
         onAdd={() => setAdding(true)}
         onClose={close}
+        keep={create.isPending}
         result={created && <NewSecret token={created.token} />}
         resultTitle={t("tokens.created")}
         form={
@@ -457,7 +458,7 @@ function Tokens() {
               <p className="muted small" style={{ margin: 0 }}>
                 <Trans t={t} i18nKey="tokens.how" components={{ code: <code />, a: <Link to="/profile/assistants" /> }} />
               </p>
-              <FormActions label={t("tokens.submit")} disabled={!name.trim()} busy={create.isPending} onCancel={close} />
+              <FormActions label={t("tokens.submit")} disabled={!name.trim()} busy={create.isPending} keep onCancel={close} />
             </form>
         }
       >

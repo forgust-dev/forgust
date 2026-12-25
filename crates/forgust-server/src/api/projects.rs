@@ -499,14 +499,14 @@ pub struct AddDeployKey {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
-/// Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session).
-#[utoipa::path(post, path = "/api/v1/projects/{id}/deploy_keys", request_body = AddDeployKey, responses((status = 200, body = [DeployKey])), tag = "projects")]
+/// Add a deploy key, or attach one another project uses; one this project has takes the new rights and expiry, and keeps its title (Maintainers; needs a signed-in browser session).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/deploy_keys", request_body = AddDeployKey, responses((status = 200, body = DeployKey)), tag = "projects")]
 pub async fn add_deploy_key(
     State(state): State<AppState>,
     SignedIn(u, p): SignedIn,
     Path(id): Path<String>,
     Json(req): Json<AddDeployKey>,
-) -> ApiResult<Json<Vec<DeployKey>>> {
+) -> ApiResult<Json<DeployKey>> {
     p.may_mint_credentials()?;
     super::user::require_confirmed(&state, &u)?;
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
@@ -524,7 +524,8 @@ pub async fn add_deploy_key(
     };
     forgust_db::ssh_keys::link_deploy_key(&state.db, key_id, proj.id, req.can_push, req.expires_at, p.id()).await?;
     audit_key_added(&state, &p, proj.id, &fp, req.can_push).await;
-    Ok(Json(forgust_db::ssh_keys::deploy_keys_for_project(&state.db, proj.id).await?))
+    let keys = forgust_db::ssh_keys::deploy_keys_for_project(&state.db, proj.id).await?;
+    Ok(Json(keys.into_iter().find(|k| k.id == key_id).ok_or(ApiError::NotFound)?))
 }
 
 async fn audit_key_added(state: &AppState, p: &Principal, project_id: i64, fingerprint: &str, can_push: bool) {

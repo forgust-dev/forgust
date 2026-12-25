@@ -115,12 +115,13 @@ export function Steps({ names, at }: { names: string[]; at: number }) {
   );
 }
 
-/** A window's buttons, at the bottom of its form: Cancel, then what it does. */
-export function FormActions({ label, disabled, busy, onCancel }: { label: string; disabled?: boolean; busy?: boolean; onCancel: () => void }) {
+/** A window's buttons, at the bottom of its form: Cancel, then what it does. `keep`: its answer holds what is
+ *  shown once, so Cancel waits for it, as its window does (`keep={busy}` there). */
+export function FormActions({ label, disabled, busy, keep, onCancel }: { label: string; disabled?: boolean; busy?: boolean; keep?: boolean; onCancel: () => void }) {
   const { t } = useTranslation();
   return (
     <div className="modal-actions">
-      <button type="button" className="btn" onClick={onCancel}>
+      <button type="button" className="btn" disabled={keep && busy} onClick={onCancel}>
         {t("actions.cancel")}
       </button>
       <button className="btn primary" aria-busy={busy} disabled={disabled || busy}>

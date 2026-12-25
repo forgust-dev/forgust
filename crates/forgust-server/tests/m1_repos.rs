@@ -377,6 +377,11 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     assert!(!git_env(&work, &["ls-remote", &url], &denv).await.ok, "an expired deploy key");
     let keys = owner.ok_get(&format!("/api/v1/projects/{proj}/deploy_keys")).await;
     assert_eq!(keys[0]["expired"], true);
+    // given again, it is the one it was: its first title and its last use, with the new rights and expiry
+    let again = json!({ "title": "ci again", "key": dkey.public_key().to_openssh().unwrap(), "can_push": true });
+    let again = owner.ok_post(&format!("/api/v1/projects/{proj}/deploy_keys"), again).await;
+    assert_eq!((&again["id"], &again["title"], &again["last_used_at"]), (&keys[0]["id"], &json!("ci"), &keys[0]["last_used_at"]));
+    assert!(again["can_push"] == true && again["expired"] == false, "{again}");
 
     // a key made here: its private half is in this answer alone, and lets the machine in as one of its own would
     let generate = format!("/api/v1/projects/{proj}/deploy_keys/generate");
@@ -906,6 +911,11 @@ async fn machine_access_rotates_and_warns(pool: sqlx::PgPool) {
     let url = |t: &Value| {
         format!("http://{}:{}@{}/acme/platform/api.git", old["username"].as_str().unwrap(), t["token"].as_str().unwrap(), srv.host())
     };
+    // under another username it is refused: that is no use of it
+    let wrong = url(&old).replace(old["username"].as_str().unwrap(), "olivia");
+    assert!(!git(&work, &["ls-remote", &wrong]).await.ok);
+    let row = owner.ok_get(&base).await[0].clone();
+    assert!(row["last_used_at"].is_null() && row["secret_used_at"].is_null(), "{row}");
     must(git(&work, &["ls-remote", &url(&old)]).await);
     let row = owner.ok_get(&base).await[0].clone();
     assert!(row["last_used_at"].is_string() && row["secret_used_at"].is_string(), "{row}");

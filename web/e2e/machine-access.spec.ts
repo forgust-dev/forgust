@@ -3,9 +3,9 @@
 // was used; a secret is rotated without a cut.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Locator } from "@playwright/test";
 import { NONE, boxesOf, pick, readsSettings, shown, turn, type Line, type Rights } from "../src/components/machineRights";
 import { ADMIN, test, expect, freshProject, apiCall, isMobile, sshKey, granted } from "./fixtures";
@@ -450,18 +450,30 @@ test("a key opens the repository alone: chosen in the same window, made here or 
     await box(form, "Repository", "Push").click();
     await way("New SSH key").click();
     await form.getByLabel("Name").fill("id_ed25519");
+    // once asked for, it is made: the window waits for the answer, which is shown once
+    let answer = () => {};
+    const answered = new Promise<void>((go) => (answer = go));
+    await page.route(/\/deploy_keys\/generate$/, async (route) => (await answered, await route.continue()));
     await give.click();
+    await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.mouse.click(5, 5);
+    answer();
     await expect(form).toContainText("Copy this private key now. It will not be shown again.");
     await expect(form.getByRole("status")).toHaveText("Key not used yet");
     const key = await form.getByLabel("Copy value").inputValue();
     expect(key).toMatch(/^-----BEGIN OPENSSH PRIVATE KEY-----\n[^]+\n-----END OPENSSH PRIVATE KEY-----\n$/);
-    const [, save, clone] = /^([^]+\nKEY)\n(git clone .+)$/.exec((await form.locator("pre").innerText()).trim())!;
+    const [, save, clone] = /^([^]+\nKEY\nchmod .+)\n(git clone .+)$/.exec((await form.locator("pre").innerText()).trim())!;
+    // by the access's name in the project's own folder, not beside a key of the machine's that has it too; one
+    // that was there, open to all, is replaced
+    const at = `.ssh/forgust/${project.full_path}/id-ed25519`;
+    const file = join(home, at);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "the one before", { mode: 0o644 });
     execFileSync("sh", ["-euc", save], { stdio: "pipe", env: { ...process.env, HOME: home } });
-    // at the project's address, never under the access's name: a key of the machine's own may have it
-    const file = join(home, ".ssh/forgust", project.full_path);
     expect(readFileSync(file, "utf8")).toBe(key);
     expect((statSync(file).mode & 0o777).toString(8)).toBe("600");
-    expect(clone).toMatch(new RegExp(`^git clone -c core\\.sshCommand='ssh -i ~/\\.ssh/forgust/${project.full_path} -o IdentitiesOnly=yes' (ssh://)?git@\\S+${project.full_path}\\.git$`));
+    expect(clone).toMatch(new RegExp(`^git clone -c core\\.sshCommand='ssh -i ~/${at} -o IdentitiesOnly=yes' (ssh://)?git@\\S+${project.full_path}\\.git$`));
     const [made] = await api("get", `/projects/${project.id}/deploy_keys`);
     expect(made).toMatchObject({ title: "id_ed25519", fingerprint: fingerprint(key), can_push: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -471,7 +483,7 @@ test("a key opens the repository alone: chosen in the same window, made here or 
     await expect(row("id_ed25519")).toContainText("Deploy key");
     await expect(row("id_ed25519")).toContainText("Pulls and pushes code");
     await expect(row("id_ed25519")).toContainText("expires in 3 months");
-    // nothing to rotate: another is given, under the same address
+    // nothing to rotate: another is given, under the same name
     await expect(row("id_ed25519").getByRole("button", { name: /^Rotate/ })).toHaveCount(0);
 
     // one the machine has: no secret to copy; several lines are several keys, refused as such
@@ -483,7 +495,8 @@ test("a key opens the repository alone: chosen in the same window, made here or 
     await publicKey.fill(`${sshKey()}\n${sshKey()}`);
     await give.click();
     await expect(form.locator(".alert.error")).toContainText("one public key, on a single line");
-    await publicKey.fill(sshKey());
+    const mine = sshKey();
+    await publicKey.fill(mine);
     // Enter sends, from there too
     await publicKey.press("Enter");
     await expect(form).toContainText("The key can be used now.");
@@ -491,6 +504,32 @@ test("a key opens the repository alone: chosen in the same window, made here or 
     await expect(form.getByRole("status")).toHaveText("Key not used yet");
     await form.getByRole("button", { name: "Done" }).click();
     await expect(row("backup-host")).toContainText("Pulls code");
+
+    // given again, it is the one it was, whatever the name typed: its last use before, or another key's, says
+    // nothing of the machine
+    await api("post", `/projects/${project.id}/deploy_keys`, { title: "ci", key: sshKey() });
+    let used = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    await page.route(/\/deploy_keys$/, async (route) => {
+      const response = await route.fetch();
+      const dated = (k: { title: string }) => ({ ...k, last_used_at: k.title === "ci" ? new Date().toISOString() : used });
+      const json = await response.json();
+      await route.fulfill({ response, json: Array.isArray(json) ? json.map(dated) : dated(json) });
+    });
+    await page.getByRole("button", { name: "Give access" }).click();
+    await box(form, "Repository", "Push").click();
+    await way("Existing SSH key").click();
+    await form.getByLabel("Name").fill("backup-server");
+    await publicKey.fill(mine);
+    await give.click();
+    await expect(form).toContainText("The key can be used now.");
+    await page.waitForResponse((r) => r.url().endsWith("/deploy_keys") && r.request().method() === "GET");
+    await expect(form.getByRole("status")).toHaveText("Key not used yet");
+    used = new Date().toISOString();
+    await expect(form.getByRole("status")).toHaveText("Key used just now");
+    await form.getByRole("button", { name: "Done" }).click();
+    await expect(row("backup-host")).toHaveClass(/just-added/);
+    await expect(row("backup-host")).toContainText("Pulls and pushes code");
+    await expect(row("backup-server")).toHaveCount(0);
   } finally {
     rmSync(home, { recursive: true, force: true });
     await remove();

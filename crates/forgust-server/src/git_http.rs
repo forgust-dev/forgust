@@ -13,7 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::io::{ReaderStream, StreamReader};
 
 use crate::auth::authz::{ProjectAction, can_project};
-use crate::auth::{ClientIp, Principal, account_open, login_allowed, login_checked, principal_from_token};
+use crate::auth::{ClientIp, Principal, account_open, deploy_token, login_allowed, login_checked, principal_from_token};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -80,14 +80,12 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         }
         return principal_from_token(state, password).await?.ok_or(ApiError::Unauthorized);
     }
-    if password.starts_with(crypto::prefix::PERSONAL) || password.starts_with(crypto::prefix::DEPLOY) {
-        let p = principal_from_token(state, password).await?.ok_or(ApiError::Unauthorized)?;
-        if let Principal::DeployToken { token } = &p
-            && token.username != username
-        {
-            return Err(ApiError::Unauthorized);
-        }
-        return Ok(p);
+    if password.starts_with(crypto::prefix::PERSONAL) {
+        return principal_from_token(state, password).await?.ok_or(ApiError::Unauthorized);
+    }
+    if password.starts_with(crypto::prefix::DEPLOY) {
+        let token = deploy_token(state, password, Some(username)).await?.ok_or(ApiError::Unauthorized)?;
+        return Ok(Principal::DeployToken { token });
     }
     // a token that doesn't sign in here, or no longer (a job that ended; GitLab's,
     // in a script from before an import): no one's password, nor a guess at one

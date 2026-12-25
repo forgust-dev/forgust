@@ -2509,7 +2509,7 @@ export interface paths {
         /** The project's deploy keys (Maintainers). */
         get: operations["deploy_keys"];
         put?: never;
-        /** Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session). */
+        /** Add a deploy key, or attach one another project uses; one this project has takes the new rights and expiry, and keeps its title (Maintainers; needs a signed-in browser session). */
         post: operations["add_deploy_key"];
         delete?: never;
         options?: never;
@@ -17409,7 +17409,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeployKey"][];
+                    "application/json": components["schemas"]["DeployKey"];
                 };
             };
         };

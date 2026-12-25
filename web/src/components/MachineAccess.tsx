@@ -2,7 +2,7 @@
 // access tokens. Its window is boxes, one for each thing a machine may do: the credential follows.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "../api/query";
+import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "../api/query";
 import { Trans, useTranslation } from "react-i18next";
 import { Ban, Bot, Braces, Clock, Code2, Container, Hourglass, KeyRound, LayoutDashboard, Plus, type LucideIcon } from "lucide-react";
 import { api, type S } from "../api/client";
@@ -76,7 +76,10 @@ const USE_REFRESH = 2_000;
  *  again until it was. */
 function useAccesses(place: Place, handed: Handed | null) {
   const key = ["machine-access", place.base];
-  const served = (rows?: Row[]) => rows?.find((r) => r.key === handed?.key)?.secretUsed;
+  const served = (rows?: Row[]) => {
+    const at = rows?.find((r) => r.key === handed?.key)?.secretUsed;
+    return at === handed?.before ? null : at;
+  };
   return {
     key,
     served,
@@ -117,8 +120,11 @@ function useAccesses(place: Place, handed: Handed | null) {
 const API: Record<Row["kind"], string> = { deploy_key: "deploy_keys", deploy_token: "deploy_tokens", access_token: "access_tokens" };
 
 /** What was made: its secret (a token, or the private half of a key made here; one the machine had gives
- *  none), and what it opens, for the commands; `note`, what becomes of the secret it replaces. */
-type Handed = { key: string; name: string; rights: Rights; scopes: string[]; token?: string; username?: string | null; privateKey?: string; note?: string };
+ *  none), and what it opens, for the commands; `note`, what becomes of the secret it replaces; `before`, the
+ *  last use of a key the project had already, which says nothing of this machine. */
+type Handed = { key: string; name: string; rights: Rights; scopes: string[]; token?: string; username?: string | null; privateKey?: string; note?: string; before?: string | null };
+/** Asks for what a window hands over. */
+type Make = UseMutationResult<Handed, Error, () => Promise<Handed>>;
 
 /** The box a link comes for. */
 const ASKED: Record<Give, Rights> = { pull_code: { ...NONE, code: 1 }, pull_images: { ...NONE, images: 1 } };
@@ -131,8 +137,16 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
   // the boxes it starts from
   const [adding, setAdding] = useState<Rights | null>(null);
   const [rotating, setRotating] = useState<Row | null>(null);
-  // what either window made
-  const [handed, setHanded] = useState<Handed | null>(null);
+  // what either window makes, once: asked for, it cannot be taken back, so both wait for the answer
+  const make: Make = useMutation({
+    mutationFn: (ask) => ask(),
+    onSuccess: (h) => {
+      // read before, its row says when the secret this one replaces was used
+      qc.setQueryData<Row[]>(key, (rows) => rows?.map((r) => (r.key === h.key ? { ...r, secretUsed: null } : r)));
+      refresh();
+    },
+  });
+  const handed = make.data ?? null;
   const { key, list, served } = useAccesses(place, handed);
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -150,18 +164,12 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
   }, [give]);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
   const revoke = useMutation({ mutationFn: (r: Row) => api.del(`${place.base}/${API[r.kind]}/${r.id}`), onSuccess: refresh, onError: setError });
-  const made = (h: Handed) => {
-    setHanded(h);
-    // read before, its row says when the secret this one replaces was used
-    qc.setQueryData<Row[]>(key, (rows) => rows?.map((r) => (r.key === h.key ? { ...r, secretUsed: null } : r)));
-    refresh();
-  };
   const close = () => {
     // the row came in behind the window: highlighted once it is in view
     if (handed && adding) fresh.mark(handed.key);
     setAdding(null);
     setRotating(null);
-    setHanded(null);
+    make.reset();
   };
   const result = handed && <HowToUse place={place} h={handed} mcp={mcp} />;
   const aside = handed && <Served h={handed} at={served(list.data)} />;
@@ -231,15 +239,16 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
       <FormDialog
         open={adding !== null}
         onClose={close}
+        keep={make.isPending}
         wide
         title={t(handed ? "machine_access.given" : "machine_access.give")}
         result={result}
         aside={aside}
       >
-        {adding && <GiveForm place={place} first={adding} onMade={made} onCancel={close} />}
+        {adding && <GiveForm place={place} first={adding} make={make} onCancel={close} />}
       </FormDialog>
-      <FormDialog open={rotating !== null} onClose={close} title={rotating ? t("machine_access.rotate_title", { name: rotating.name }) : ""} result={result} aside={aside}>
-        {rotating && <RotateForm key={rotating.key} place={place} row={rotating} onCancel={close} onMade={made} />}
+      <FormDialog open={rotating !== null} onClose={close} keep={make.isPending} title={rotating ? t("machine_access.rotate_title", { name: rotating.name }) : ""} result={result} aside={aside}>
+        {rotating && <RotateForm key={rotating.key} place={place} row={rotating} make={make} onCancel={close} />}
       </FormDialog>
     </>
   );
@@ -373,7 +382,7 @@ const WAYS = ["token", "new_key", "own_key"] as const;
 
 /** Every right is a box, always there: a machine may do what is ticked, and nothing else. What it connects
  *  with comes after them; what an SSH key cannot open is grey while one is chosen, and one while it is ticked. */
-function GiveForm({ place, first, onMade, onCancel }: { place: Place; first: Rights; onMade: (h: Handed) => void; onCancel: () => void }) {
+function GiveForm({ place, first, make, onCancel }: { place: Place; first: Rights; make: Make; onCancel: () => void }) {
   const { t } = useTranslation("settings");
   const [rights, setRights] = useState(first);
   const [way, setWay] = useState<(typeof WAYS)[number]>("token");
@@ -383,28 +392,26 @@ function GiveForm({ place, first, onMade, onCancel }: { place: Place; first: Rig
   const ssh = way !== "token";
   const wanted = pick(rights);
   const ready = !!wanted && !!name.trim() && (way !== "own_key" || !!publicKey.trim());
-  const give = useMutation({
-    mutationFn: async ({ kind, scopes, role }: Credential): Promise<Handed> => {
-      const expires_at = last.at();
-      if (!ssh) {
-        const made = await api.post<S["NewToken"]>(`${place.base}/${API[kind]}`, { name, scopes, access_level: role, expires_at });
-        // an access token's row goes by its bot, which the answer names but does not number
-        return { key: role ? `@${made.username}` : `deploy_token${made.id}`, name, rights, scopes, token: made.token, username: made.username };
-      }
-      const asked = { title: name, can_push: rights.code > 1, expires_at };
-      if (way === "new_key") {
-        const made = await api.post<S["GeneratedDeployKey"]>(`${place.base}/deploy_keys/generate`, asked);
-        return { key: `deploy_key${made.id}`, name, rights, scopes: [], privateKey: made.private_key };
-      }
-      const keys = await api.post<S["DeployKey"][]>(`${place.base}/deploy_keys`, { ...asked, key: publicKey });
-      // newest first; a key it already had is renewed where it was, under its first name
-      return { key: `deploy_key${(keys.find((k) => k.title === name) ?? keys[0])?.id}`, name, rights, scopes: [] };
-    },
-    onSuccess: onMade,
-  });
+  const give = async ({ kind, scopes, role }: Credential): Promise<Handed> => {
+    const expires_at = last.at();
+    if (!ssh) {
+      const made = await api.post<S["NewToken"]>(`${place.base}/${API[kind]}`, { name, scopes, access_level: role, expires_at });
+      // an access token's row goes by its bot, which the answer names but does not number
+      return { key: role ? `@${made.username}` : `deploy_token${made.id}`, name, rights, scopes, token: made.token, username: made.username };
+    }
+    const asked = { title: name, can_push: rights.code > 1, expires_at };
+    if (way === "new_key") {
+      const made = await api.post<S["GeneratedDeployKey"]>(`${place.base}/deploy_keys/generate`, asked);
+      return { key: `deploy_key${made.id}`, name, rights, scopes: [], privateKey: made.private_key };
+    }
+    // one the project had already is renewed where it was, under its first name
+    const had = await api.post<S["DeployKey"]>(`${place.base}/deploy_keys`, { ...asked, key: publicKey });
+    return { key: `deploy_key${had.id}`, name, rights, scopes: [], before: had.last_used_at };
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (ready) give.mutate(wanted);
+    // Enter in the key's field asks for it whatever the button is at
+    if (ready && !make.isPending) make.mutate(() => give(wanted));
   };
   const group = !place.sshUrl;
   const open = shown(rights);
@@ -483,20 +490,22 @@ function GiveForm({ place, first, onMade, onCancel }: { place: Place; first: Rig
         )}
       </div>
       {last.fields}
-      <ErrorBox error={give.error} />
-      <FormActions label={t("machine_access.give")} disabled={!ready} busy={give.isPending} onCancel={onCancel} />
+      <ErrorBox error={make.error} />
+      <FormActions label={t("machine_access.give")} disabled={!ready} busy={make.isPending} keep onCancel={onCancel} />
     </form>
   );
 }
 
 /** A shell word that cannot end early. */
 const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
-/** A Kubernetes object's name out of any other. */
-const secretName = (s: string) => slug(s).replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "") || "forgust";
+/** A name a machine takes, for a file or a Kubernetes object, out of any other. */
+const plain = (s: string, or: string) => slug(s).replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "") || or;
+const secretName = (h: Handed) => plain(h.name, "forgust");
 
-/** The file a key made here is kept in on the machine: at the project's address, never under the access's
- *  name ("id_ed25519" would take the place of a key the machine has). */
-const keyFile = (place: Place) => `~/.ssh/forgust${new URL(place.httpUrl).pathname.replace(/\.git$/, "")}`;
+/** The file a key made here is kept in on the machine: by the access's name, in a folder of the project's
+ *  (never beside the machine's own keys, one of which may have that name). Made again under the same name,
+ *  it takes the place of the one before, and the clones there go on; under another, both stay. */
+const keyFile = (place: Place, h: Handed) => `~/.ssh/forgust${new URL(place.httpUrl).pathname.replace(/\.git$/, "")}/${plain(h.name, h.key)}`;
 
 type Recipe = { id: "git" | "docker" | "helm" | "kubernetes" | "api" | "assistant"; text: string; note: "git" | "new_key" | "docker" | "helm_push" | "helm_pull" | "kubernetes" | "api" | "assistant" };
 
@@ -504,8 +513,9 @@ type Recipe = { id: "git" | "docker" | "helm" | "kubernetes" | "api" | "assistan
 function recipes(place: Place, h: Handed, mcp: boolean): Recipe[] {
   const { token, privateKey, username, rights, scopes } = h;
   if (privateKey) {
-    const file = keyFile(place);
-    const save = `(umask 077; mkdir -p ${file.replace(/\/[^/]*$/, "")}; cat > ${file}) <<'KEY'\n${privateKey.trimEnd()}\nKEY`; // not words: a command
+    const file = keyFile(place, h);
+    // chmod: a file that was there keeps its rights, and ssh refuses a key others can read
+    const save = `(umask 077; mkdir -p ${file.replace(/\/[^/]*$/, "")}; cat > ${file}) <<'KEY'\n${privateKey.trimEnd()}\nKEY\nchmod 600 ${file}`; // not words: a command
     return [{ id: "git", text: `${save}\ngit clone -c core.sshCommand='ssh -i ${file} -o IdentitiesOnly=yes' ${place.sshUrl}`, note: "new_key" }]; // not words: a command
   }
   if (!token) return [{ id: "git", text: `git clone ${place.sshUrl}`, note: "git" }]; // not words: a command
@@ -522,7 +532,7 @@ function recipes(place: Place, h: Handed, mcp: boolean): Recipe[] {
     if (!pushes)
       out.push({
         id: "kubernetes",
-        text: `kubectl create secret docker-registry ${secretName(h.name)} \\\n  --docker-server=${host} \\\n  --docker-username=${quoted(user)} \\\n  --docker-password=${quoted(token)}`, // not words: a command
+        text: `kubectl create secret docker-registry ${secretName(h)} \\\n  --docker-server=${host} \\\n  --docker-username=${quoted(user)} \\\n  --docker-password=${quoted(token)}`, // not words: a command
         note: "kubernetes",
       });
   }
@@ -569,7 +579,7 @@ function HowToUse({ place, h, mcp }: { place: Place; h: Handed; mcp: boolean }) 
               <div key={r.id} className="stack" style={{ gap: 8 }} inert={r.id !== at}>
                 <Commands text={r.text} />
                 <p className="muted small" style={{ margin: 0 }}>
-                  <Trans t={t} i18nKey={`machine_access.recipe_note.${r.note}`} values={{ secret: secretName(h.name), file: keyFile(place) }} components={code} />
+                  <Trans t={t} i18nKey={`machine_access.recipe_note.${r.note}`} values={{ secret: secretName(h), file: keyFile(place, h) }} components={code} />
                 </p>
                 {/* not words: what a group's addresses hold in place of a project's path */}
                 {r.text.includes("/PROJECT") && (
@@ -589,31 +599,31 @@ function HowToUse({ place, h, mcp }: { place: Place; h: Handed; mcp: boolean }) 
 const OVERLAPS = ["24", "168", "0"] as const;
 
 /** A new secret under the same name; the one it replaces works a while longer. */
-function RotateForm({ place, row, onCancel, onMade }: { place: Place; row: Row; onCancel: () => void; onMade: (h: Handed) => void }) {
+function RotateForm({ place, row, make, onCancel }: { place: Place; row: Row; make: Make; onCancel: () => void }) {
   const { t } = useTranslation("settings");
   const last = useUntil();
   const [overlap, setOverlap] = useState<(typeof OVERLAPS)[number]>("24");
   const before = overlapOf(row);
-  const rotate = useMutation({
-    mutationFn: () => api.post<S["NewToken"]>(`${place.base}/${API[row.kind]}/${row.id}/rotate`, { expires_at: last.at(), overlap_hours: Number(overlap) }),
-    onSuccess: (n) => onMade({ key: row.key, name: row.name, rights: row.rights, scopes: row.scopes, token: n.token, username: n.username, note: t(`machine_access.rotated.${overlap}`) }),
-  });
+  const rotate = async (): Promise<Handed> => {
+    const made = await api.post<S["NewToken"]>(`${place.base}/${API[row.kind]}/${row.id}/rotate`, { expires_at: last.at(), overlap_hours: Number(overlap) });
+    return { key: row.key, name: row.name, rights: row.rights, scopes: row.scopes, token: made.token, username: made.username, note: t(`machine_access.rotated.${overlap}`) };
+  };
   return (
     <form
       className="stack"
       onSubmit={(e) => {
         e.preventDefault();
-        rotate.mutate();
+        make.mutate(rotate);
       }}
     >
-      <ErrorBox error={rotate.error} />
+      <ErrorBox error={make.error} />
       <p className="muted" style={{ margin: 0 }}>{t("machine_access.rotate_about")}</p>
       {before && <div className="alert warn">{t("machine_access.rotate_again", { when: until(before) })}</div>}
       <Field label={t("machine_access.old_secret")} hint={t("machine_access.old_secret_hint")}>
         <Select value={overlap} onChange={(v) => setOverlap(v as (typeof OVERLAPS)[number])} label={t("machine_access.old_secret")} options={OVERLAPS.map((v) => ({ value: v, label: t(`machine_access.overlaps.${v}`) }))} />
       </Field>
       {last.fields}
-      <FormActions label={t("machine_access.rotate_it")} busy={rotate.isPending} onCancel={onCancel} />
+      <FormActions label={t("machine_access.rotate_it")} busy={make.isPending} keep onCancel={onCancel} />
     </form>
   );
 }

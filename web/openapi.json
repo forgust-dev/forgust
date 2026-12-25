@@ -4498,7 +4498,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session).",
+        "summary": "Add a deploy key, or attach one another project uses; one this project has takes the new rights and expiry, and keeps its title (Maintainers; needs a signed-in browser session).",
         "operationId": "add_deploy_key",
         "requestBody": {
           "content": {
@@ -4515,10 +4515,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DeployKey"
-                  }
+                  "$ref": "#/components/schemas/DeployKey"
                 }
               }
             }
