@@ -30,6 +30,17 @@ fn toml() -> Option<(&'static SyntaxReference, &'static SyntaxSet)> {
     EXTRA.find_syntax_by_extension("toml").map(|s| (s, &*EXTRA))
 }
 
+/// The extension whose grammar does for one that syntect's grammars leave out.
+fn kin(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "xsd" | "xslt" => "xml",
+        "inc" | "tpl" => "html",
+        "fish" => "sh",
+        "Rprofile" => "R",
+        _ => return None,
+    })
+}
+
 #[derive(Clone)]
 pub struct Highlighter {
     syntaxes: Arc<SyntaxSet>,
@@ -212,11 +223,7 @@ impl Highlighter {
         };
         let syntax = special
             .or_else(|| self.syntaxes.find_syntax_by_extension(ext))
-            .or_else(|| match ext {
-                "tsx" | "ts" | "mjs" | "cjs" => self.syntaxes.find_syntax_by_extension("js"),
-                "yml" => self.syntaxes.find_syntax_by_extension("yaml"),
-                _ => None,
-            })
+            .or_else(|| self.syntaxes.find_syntax_by_extension(kin(ext)?))
             .or_else(|| self.syntaxes.find_syntax_by_first_line(first_line))
             .unwrap_or_else(|| self.syntaxes.find_syntax_plain_text());
         (syntax, &self.syntaxes)
@@ -235,13 +242,11 @@ impl Highlighter {
             l if l.starts_with("suggestion") => return None,
             "toml" => return toml(),
             "sh" | "shell" | "console" | "zsh" | "bash" | "shellscript" => "bash",
-            "ts" | "tsx" | "typescript" | "mjs" | "cjs" | "jsx" => "js",
-            "yml" => "yaml",
             "dockerfile" | "containerfile" => "Dockerfile",
             "golang" => "go",
             "py" | "python3" => "python",
             "rs" => "rust",
-            l => l,
+            l => kin(l).unwrap_or(l),
         };
         let syntax = self
             .syntaxes
@@ -1030,6 +1035,30 @@ mod tests {
         assert!(lines[3].contains("hl-constant hl-numeric"), "{}", lines[3]);
         // and in Markdown's fenced blocks
         assert!(h.highlight_block("toml", "a = true\n").is_some_and(|b| b.contains("hl-boolean")));
+    }
+
+    #[test]
+    fn languages_by_extension() {
+        let h = Highlighter::new();
+        for (path, language) in [
+            ("a.js", "JavaScript"),
+            ("a.mjs", "JavaScript"),
+            ("a.cjs", "JavaScript"),
+            ("a.jsx", "JSX"),
+            ("a.ts", "TypeScript"),
+            ("a.tsx", "TSX"),
+            ("a.yml", "YAML"),
+            ("a.xsd", "XML"),
+            ("a.tpl", "HTML"),
+            ("a.fish", "Bash"),
+            ("a.r", "R"),
+            ("Makefile", "Makefile"),
+        ] {
+            assert_eq!(h.language(path, ""), language, "{path}");
+        }
+        for lang in ["ts", "tsx", "typescript", "js", "javascript", "mjs", "cjs", "jsx", "yml", "sh", "zsh", "fish", "py", "rs", "golang"] {
+            assert!(h.highlight_block(lang, "x = 1\n").is_some_and(|b| b.contains("hl-")), "{lang}");
+        }
     }
 
     #[test]
