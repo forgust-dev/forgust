@@ -2421,7 +2421,6 @@ dependencies = [
  "chrono-tz",
  "clap",
  "comrak",
- "croner",
  "ed25519-dalek",
  "figment",
  "flate2",

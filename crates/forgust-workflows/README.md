@@ -106,7 +106,7 @@ and jobs without `needs:` start at once.
 | `merge_request` | a merge request opened, updated or reopened | `branches` (its target), `branches-ignore`, `paths`, `paths-ignore`, `types` (`opened`, `updated`, `reopened`) |
 | `manual` | Run pipeline, in the web, whose form asks for the inputs of the workflow it runs, and the schedules made in Pipelines > Schedules, whose form asks the same (a schedule runs one workflow, or all that run by hand) | `inputs` (`type`: `string`, `boolean`, `number`, `choice`; `description`, `required`, `default`, `options`) |
 | `api` | reserved for pipelines created through the API: nothing creates them yet | none |
-| `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron, a step on `*` or a range: `*/10`, `5-59/10`; `UTC` by default) or cron lines |
+| `schedule` | its times, on the default branch | a list of `{ cron, timezone }` (5-field cron; `UTC` by default) or cron lines |
 
 `on: push` alone, or `on: [push, merge_request]`, takes every branch and no
 tag: `on: [push, tag]` takes both.
