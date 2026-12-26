@@ -1139,3 +1139,38 @@ async fn groups_and_people_searched_for_a_picker(pool: sqlx::PgPool) {
     assert_eq!(names(&dev.ok_get("/api/v1/users?search=s_b").await), ["ops_bot"]);
     assert!(names(&dev.ok_get("/api/v1/users?search=d%25e").await).is_empty());
 }
+
+/// Approvals are for what a merge request brings to its target: pointed at another, the same head
+/// may bring commits no one looked at.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_new_target_wants_new_approvals(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, proj, work) = setup(&srv).await;
+    let mrs = format!("/api/v1/projects/{proj}/merge_requests");
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{proj}/approval_rules"),
+            json!({ "name": "one", "approvals_required": 1, "min_access_level": "maintainer" }),
+        )
+        .await;
+    // `big` has what nobody reviewed, `feature` one harmless commit on top of it
+    must(git(&work, &["checkout", "-q", "-b", "big"]).await);
+    commit_file(&work, "unreviewed.txt", "x\n", "unreviewed").await;
+    must(git(&work, &["checkout", "-q", "-b", "feature"]).await);
+    commit_file(&work, "harmless.txt", "x\n", "harmless").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "big", "feature"]).await);
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "feature", "target_branch": "big", "title": "Harmless" })).await;
+    owner.ok_post(&format!("{mrs}/1/approve"), json!({})).await;
+    let approved = async || dev.ok_get(&format!("{mrs}/1")).await["approvals"].as_array().unwrap().len();
+    // another title, or the same target, keeps it
+    dev.ok_put(&format!("{mrs}/1"), json!({ "title": "Still harmless", "target_branch": "big" })).await;
+    assert_eq!(approved().await, 1);
+    dev.ok_put(&format!("{mrs}/1"), json!({ "target_branch": "main" })).await;
+    assert_eq!(approved().await, 0);
+    let status = dev.ok_get(&format!("{mrs}/1/merge_status")).await;
+    assert!(status["blockers"].to_string().contains("approval rule `one` needs 1 approval(s), has 0"), "{status}");
+    // approved again, for all it brings now
+    owner.ok_post(&format!("{mrs}/1/approve"), json!({})).await;
+    assert_eq!(approved().await, 1);
+}
