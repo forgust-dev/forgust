@@ -2,15 +2,17 @@
 //!
 //! Someone who may merge sets it on an open MR. It then merges as them once
 //! every merge check passes and the newest pipeline for the reviewed head has
-//! succeeded (when there is one). New commits on the source branch, a failed or
-//! canceled pipeline, closing, or a merge that fails cancel it, with a note.
+//! finished (when there is one). New commits on the source branch, a failed or
+//! canceled pipeline where pipelines must succeed (the project's rule, or what
+//! was asked), closing, or a merge that fails cancel it, with a note. Rebased
+//! by the server when the layer below it in a stack merges, it holds.
 //!
 //! The check runs in a job (`AutoMergeCheck`), enqueued when something that
-//! can unblock a merge happens: a pipeline finishes, an approval, a resolved
-//! thread, the draft flag, the layer below in a stack merging. The CI sweep
+//! can unblock a merge happens: a pipeline finishes, an approval, the draft
+//! flag, a hold lifted, the layer below in a stack merging. The CI sweep
 //! re-checks every waiting MR each minute in case an event was missed.
 
-use forgust_db::merge_requests::{self as mrdb, MergeRequest, Position};
+use forgust_db::merge_requests::{self as mrdb, MergeRequest};
 use forgust_db::projects::Project;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -18,7 +20,6 @@ use utoipa::ToSchema;
 use super::mr::{self, MergeMethod, MergeOptions};
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
-use crate::events::Event;
 use crate::jobs::JobRequest;
 use crate::state::AppState;
 
@@ -52,16 +53,19 @@ pub enum Outcome {
     Waiting,
 }
 
+/// How to merge, once everything passes.
+pub struct Wanted<'a> {
+    pub method: MergeMethod,
+    /// The head the person reviewed.
+    pub sha: Option<&'a str>,
+    pub remove_source: bool,
+    /// "When the pipeline succeeds": one that fails cancels it, required by the project or not.
+    pub needs_pipeline: bool,
+}
+
 /// Set auto-merge. Merges at once when nothing is left to wait for.
-pub async fn enable(
-    state: &AppState,
-    principal: &Principal,
-    p: &Project,
-    m: &MergeRequest,
-    method: MergeMethod,
-    sha: Option<&str>,
-    remove_source: bool,
-) -> ApiResult<Outcome> {
+pub async fn enable(state: &AppState, principal: &Principal, p: &Project, m: &MergeRequest, wanted: Wanted<'_>) -> ApiResult<Outcome> {
+    let Wanted { method, sha, remove_source, needs_pipeline } = wanted;
     let user = principal.direct_user().ok_or(ApiError::Unauthorized)?.clone();
     if m.state != "opened" {
         return Err(ApiError::conflict(format!("the merge request is {}", m.state)));
@@ -78,6 +82,12 @@ pub async fn enable(
     if !status.conflicts.is_empty() {
         return Err(ApiError::conflict("there are merge conflicts: resolve them first"));
     }
+    if status.merge_trains_enabled {
+        return Err(super::mr::use_the_train());
+    }
+    if let (true, Some(s @ ("failed" | "canceled"))) = (needs_pipeline, status.pipeline_status.as_deref()) {
+        return Err(ApiError::conflict(format!("the pipeline {s}")));
+    }
     let waiting = status.pipeline_status.as_deref().is_some_and(|s| ACTIVE.contains(&s));
     if status.can_merge && !waiting {
         mr::merge(
@@ -90,9 +100,9 @@ pub async fn enable(
         .await?;
         return Ok(Outcome::Merged);
     }
-    mrdb::set_auto_merge(&state.db, m.id, Some(user.id), Some(method_name(method)), Some(&head), remove_source, Some(&m.target_branch))
-        .await?;
-    note(state, m, Some(user.id), "set auto-merge: it merges when every check passes").await;
+    let (method, target) = (Some(method_name(method)), Some(m.target_branch.as_str()));
+    mrdb::set_auto_merge(&state.db, m.id, Some(user.id), method, Some(&head), remove_source, target, needs_pipeline).await?;
+    mr::activity(state, m, Some(user.id), "set auto-merge: it merges when every check passes").await;
     // a check that passed in between still counts
     poke(state, p.id, m.iid).await;
     Ok(Outcome::Waiting)
@@ -115,25 +125,12 @@ pub async fn disable(state: &AppState, principal: &Principal, p: &Project, m: &M
     Ok(())
 }
 
-async fn note(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) {
-    let r: anyhow::Result<()> = async {
-        mrdb::add_note(&state.db, m.id, author, None, text, true, false, Position::default()).await?;
-        mrdb::touch(&state.db, m.id).await?;
-        Ok(())
-    }
-    .await;
-    if let Err(e) = r {
-        tracing::warn!(mr = m.id, error = %e, "auto-merge note not added");
-    }
-    state.events.publish(Event::MergeRequest { project_id: m.project_id, iid: m.iid });
-}
-
 async fn cancel(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) {
-    if let Err(e) = mrdb::set_auto_merge(&state.db, m.id, None, None, None, false, None).await {
+    if let Err(e) = mrdb::set_auto_merge(&state.db, m.id, None, None, None, false, None, false).await {
         tracing::warn!(mr = m.id, error = %e, "auto-merge not canceled");
         return;
     }
-    note(state, m, author, text).await;
+    mr::activity(state, m, author, text).await;
 }
 
 /// Enqueue a check when the MR waits to auto-merge (cheap otherwise).
@@ -153,6 +150,24 @@ pub async fn poke(state: &AppState, project_id: i64, iid: i64) {
     }
 }
 
+/// A merge below `m` in its stack moves its branch, its target and what auto-merge expects of them
+/// one after the other: seen halfway, they do not agree. Once such a merge is over, whether they
+/// changed since `m` was read; it is then checked again.
+async fn moved_with_stack(state: &AppState, m: &MergeRequest) -> anyhow::Result<bool> {
+    let Some(stack) = m.stack_id else { return Ok(false) };
+    let mut tx = state.db.begin().await?;
+    mrdb::lock_stack(&mut tx, stack).await?;
+    tx.commit().await?;
+    let Some(now) = mrdb::find(&state.db, m.project_id, m.iid).await? else { return Ok(false) };
+    let of = |x: &MergeRequest| (x.auto_merge_sha.clone(), x.auto_merge_target.clone(), x.target_branch.clone());
+    // (a target a person changed is still not the one consented to)
+    let moved = now.auto_merge_by.is_some() && of(&now) != of(m);
+    if moved {
+        poke(state, m.project_id, m.iid).await;
+    }
+    Ok(moved)
+}
+
 /// Merge when everything passes; cancel on what will not fix itself.
 pub async fn check(state: &AppState, project_id: i64, iid: i64) -> anyhow::Result<()> {
     let Some(m) = mrdb::find(&state.db, project_id, iid).await? else { return Ok(()) };
@@ -163,7 +178,9 @@ pub async fn check(state: &AppState, project_id: i64, iid: i64) -> anyhow::Resul
     // consent was for this target: a person retargeting the MR (who may not
     // merge there themselves) must not borrow the setter's merge rights
     if m.auto_merge_target.as_deref() != Some(m.target_branch.as_str()) {
-        cancel(state, &m, None, "canceled auto-merge: the target branch changed").await;
+        if !moved_with_stack(state, &m).await? {
+            cancel(state, &m, None, "canceled auto-merge: the target branch changed").await;
+        }
         return Ok(());
     }
     let Some(p) = forgust_db::projects::find(&state.db, project_id).await? else { return Ok(()) };
@@ -177,7 +194,9 @@ pub async fn check(state: &AppState, project_id: i64, iid: i64) -> anyhow::Resul
         Err(e) => return Err(anyhow::anyhow!("merge status: {e:?}")),
     };
     if status.head_sha.as_deref() != Some(sha.as_str()) {
-        cancel(state, &m, None, "canceled auto-merge: new commits were pushed").await;
+        if !moved_with_stack(state, &m).await? {
+            cancel(state, &m, None, "canceled auto-merge: new commits were pushed").await;
+        }
         return Ok(());
     }
     if !status.user_can_merge {
@@ -190,14 +209,15 @@ pub async fn check(state: &AppState, project_id: i64, iid: i64) -> anyhow::Resul
     }
     match status.pipeline_status.as_deref() {
         Some(s) if ACTIVE.contains(&s) => return Ok(()),
-        Some(s @ ("failed" | "canceled")) => {
+        // (not required, it holds nothing back: as in `enable`, and the merge button)
+        Some(s @ ("failed" | "canceled")) if status.pipeline_required || mrdb::auto_merge_needs_pipeline(&state.db, m.id).await? => {
             cancel(state, &m, None, &format!("canceled auto-merge: the pipeline {s}")).await;
             return Ok(());
         }
         _ => {}
     }
     if !status.can_merge {
-        return Ok(()); // approvals, threads, draft, a lower layer: wait
+        return Ok(()); // approvals, draft, on hold, a lower layer: wait
     }
     let opts = MergeOptions {
         method: method_of(m.auto_merge_method.as_deref().unwrap_or("merge")),

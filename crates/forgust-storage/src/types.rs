@@ -329,6 +329,21 @@ pub fn validate_rev(rev: &str) -> bool {
         && !rev.bytes().any(|b| b < 0x20 || b == 0x7f || b == b' ' || b == b':' || b == b'\\')
 }
 
+/// A full ref name Forgust writes: git's own rules, a little stricter.
+pub fn validate_ref(name: &str) -> bool {
+    name.starts_with("refs/")
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.ends_with('/')
+        && !name.ends_with(".lock")
+        && !name.bytes().any(|b| b <= b' ' || b == 0x7f || b"~^:?*[\\".contains(&b))
+}
+
+/// The name of a branch, not a revision such as `main~1`.
+pub fn validate_branch(name: &str) -> bool {
+    validate_rev(name) && validate_ref(&format!("refs/heads/{name}"))
+}
+
 /// Reject paths that escape the tree or carry control characters.
 pub fn validate_path(path: &str) -> bool {
     path.len() < 4096

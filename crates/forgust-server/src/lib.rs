@@ -24,6 +24,7 @@ pub mod languages;
 pub mod lfs;
 pub mod mcp;
 pub mod oauth;
+pub mod packages;
 pub mod pages;
 pub mod registry;
 pub mod render;

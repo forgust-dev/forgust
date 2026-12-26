@@ -65,6 +65,10 @@ export const imageQuery = (projectId: number, id: number, part: S["RegistryPart"
     queryFn: () => api.get<S["ImageRepository"]>(`/projects/${projectId}/registry/repositories/${id}${qs({ charts: part === "helm" })}`),
   });
 
+/** One of a project's packages: its page, its versions' and their crumbs. */
+export const packageQuery = (projectId: number, id: number) =>
+  queryOptions({ queryKey: ["registry", projectId, "packages", id], queryFn: () => api.get<S["PackageDetail"]>(`/projects/${projectId}/packages/${id}`) });
+
 /** An image goes by the last part of its address: the project's own by the project's. */
 export const imageName = (image: S["ImageRepository"]) => image.name || nameOf(image.location);
 

@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "../api/
 import { fetchers } from "../prefetch";
 import { Trans, useTranslation } from "react-i18next";
 import { api, qs, type S } from "../api/client";
-import { ago } from "../words";
+import { ago, day } from "../words";
 import { Avatar, ErrorBox, Field, LevelSelect, ListHead, Q, Section, Tile, useDebounced, levelMark } from "./ui";
 import { Suggest } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
@@ -256,11 +256,12 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
                       <div className="row-meta">
                         <span>@{m.username}</span>
                         <span>{t("members.since", { when: ago(m.created_at) })}</span>
+                        {m.expires_at && <span>{t("members.ends", { date: day(m.expires_at) })}</span>}
                       </div>
                     </div>
                     <span className="pill">{levelMark(m.access_level)}</span>
-                    {/* a group keeps one owner at least: the last one is not removed (the server says so too) */}
-                    {canManage && !(kind === "group" && m.access_level === "owner" && list.filter((o) => o.access_level === "owner").length === 1) && (
+                    {/* a group keeps one owner at least, whose access does not end: the last one is not removed (the server says so too) */}
+                    {canManage && !(kind === "group" && m.access_level === "owner" && !list.some((o) => o.user_id !== m.user_id && o.access_level === "owner" && !o.expires_at)) && (
                       <button className="btn small danger" onClick={() => void askRemove(m)}>
                         {t("members.remove")}
                       </button>
@@ -335,6 +336,7 @@ export function Members({ base, canManage, kind, path, sub }: { base: string; ca
                   <div className={"item" + fresh.fresh(s.group_full_path)} key={s.group_id}>
                     <span className="tile group">{s.group_full_path.split("/").pop()?.[0]?.toUpperCase()}</span>
                     <span className="grow ref-name">{s.group_full_path}</span>
+                    {s.expires_at && <span className="small muted">{t("members.ends", { date: day(s.expires_at) })}</span>}
                     <span className="pill">{t("members.up_to_level", { level: levelMark(s.max_access_level) })}</span>
                     {canManage && (
                       <button className="btn small danger" onClick={() => void askUnshare(s)}>

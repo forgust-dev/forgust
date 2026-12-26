@@ -449,7 +449,9 @@ pub async fn merge(
         let squash = req.squash.unwrap_or(m.squash);
         let method = if squash { MergeMethod::Squash } else { MergeMethod::Merge };
         let remove = req.should_remove_source_branch.unwrap_or(m.remove_source_branch);
-        return match crate::services::auto_merge::enable(&state, &v, &p, &m, method, status.head_sha.as_deref(), remove).await {
+        let wanted =
+            crate::services::auto_merge::Wanted { method, sha: status.head_sha.as_deref(), remove_source: remove, needs_pipeline: true };
+        return match crate::services::auto_merge::enable(&state, &v, &p, &m, wanted).await {
             Ok(_) => {
                 let m = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
                 let labels = labels_of(&state, &[m.id]).await?.remove(&m.id).unwrap_or_default();

@@ -18,6 +18,10 @@ pub const MANIFEST_TYPES: &str = "application/vnd.oci.image.index.v1+json, appli
      application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json";
 /// Largest manifest read (Distribution's own limit).
 pub const MAX_MANIFEST: usize = 4 << 20;
+/// The most read of a repository's tags, all pages together (Docker Hub gives them all at once).
+const MAX_TAGS: usize = 16 << 20;
+/// The most pages of tags read.
+const MAX_TAGS_PAGES: usize = 1000;
 
 /// `sha256:<64 hex>`
 pub fn valid_digest(d: &str) -> bool {
@@ -272,7 +276,7 @@ impl Client {
             match r.status() {
                 s if s.is_success() => return Ok(r),
                 reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
-                    let who = if self.credentials.is_some() { "with the job's credentials" } else { "without credentials" };
+                    let who = if self.credentials.is_some() { "with the credentials given" } else { "without credentials" };
                     bail!("{url}: refused {who} ({})", r.status())
                 }
                 s => bail!("{url}: {s}"),
@@ -333,14 +337,7 @@ impl Client {
         if r.content_length().is_some_and(|n| n > MAX_MANIFEST as u64) {
             bail!("manifest too large");
         }
-        let mut body = Vec::new();
-        let mut chunks = r.bytes_stream();
-        while let Some(chunk) = chunks.next().await {
-            body.extend_from_slice(&chunk?);
-            if body.len() > MAX_MANIFEST {
-                bail!("manifest too large");
-            }
-        }
+        let body = read_up_to(r, MAX_MANIFEST).await?.context("manifest too large")?;
         let digest = sha256_ref(&body);
         if reference.starts_with("sha256:") && reference != digest {
             bail!("the registry sent another manifest than {reference}");
@@ -365,10 +362,67 @@ impl Client {
         Ok(self.manifest(tag).await?.digest)
     }
 
+    /// All the repository's tags, in the registry's order.
+    pub async fn tags(&mut self) -> anyhow::Result<Vec<String>> {
+        let mut tags = Vec::new();
+        let mut left = MAX_TAGS;
+        // no page size at first: some registries then give everything. Those that page are
+        // asked for larger pages, unless they refuse them
+        let mut r = self.get("tags/list", "application/json").await?;
+        let mut larger = true;
+        for _ in 0..MAX_TAGS_PAGES {
+            let next = r.headers().get(reqwest::header::LINK).and_then(|v| v.to_str().ok()).and_then(next_page);
+            let body = read_up_to(r, left).await?.context("too many tags")?;
+            left -= body.len();
+            let doc: Value = serde_json::from_slice(&body).context("the list of tags is not JSON")?;
+            // `null` for none
+            tags.extend(doc["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)));
+            let Some(query) = next else { return Ok(tags) };
+            let page =
+                if larger { self.get(&format!("tags/list?{}", with_page_size(&query)), "application/json").await.ok() } else { None };
+            r = match page {
+                Some(r) => r,
+                None => {
+                    larger = false;
+                    self.get(&format!("tags/list?{query}"), "application/json").await?
+                }
+            };
+        }
+        bail!("too many tags")
+    }
+
     /// A blob, to stream.
     pub async fn blob(&mut self, digest: &str) -> anyhow::Result<reqwest::Response> {
         self.get(&format!("blobs/{digest}"), "*/*").await
     }
+}
+
+/// A body, unless it is larger than `max`.
+async fn read_up_to(r: reqwest::Response, max: usize) -> anyhow::Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    let mut chunks = r.bytes_stream();
+    while let Some(chunk) = chunks.next().await {
+        body.extend_from_slice(&chunk?);
+        if body.len() > max {
+            return Ok(None);
+        }
+    }
+    Ok(Some(body))
+}
+
+/// The query of the next page a `Link` names. Only the query: the next page is of the same
+/// repository, whatever the address says.
+fn next_page(link: &str) -> Option<String> {
+    let next = link.split(',').find(|l| l.contains("rel=\"next\"") || l.contains("rel=next"))?;
+    let address = next.split_once('<')?.1.split_once('>')?.0;
+    Some(address.split_once('?')?.1.to_owned())
+}
+
+/// A page's query, for 1000 tags.
+fn with_page_size(query: &str) -> String {
+    let mut out = url::form_urlencoded::Serializer::new(String::new());
+    out.extend_pairs(url::form_urlencoded::parse(query.as_bytes()).filter(|(k, _)| k != "n"));
+    out.append_pair("n", "1000").finish()
 }
 
 /// `user:password` in base64, as HTTP Basic authentication sends it.
@@ -481,6 +535,14 @@ mod tests {
         let (_, p) = parse_challenge(r#"bearer realm="https://r/token",service=r"#).unwrap();
         assert_eq!(p, [("realm".into(), "https://r/token".into()), ("service".into(), "r".into())]);
         assert_eq!(basic("gitlab-ci-token", "abc"), "Z2l0bGFiLWNpLXRva2VuOmFiYw==");
+    }
+
+    #[test]
+    fn the_next_page_is_of_the_same_repository() {
+        assert_eq!(next_page(r#"</v2/o/i/tags/list?last=1.2&n=100>; rel="next""#).as_deref(), Some("last=1.2&n=100"));
+        assert_eq!(next_page(r#"<https://elsewhere.example/x?n=0&last=a%2Bb>; rel="next""#).as_deref(), Some("n=0&last=a%2Bb"));
+        assert_eq!(with_page_size("n=0&last=a%2Bb"), "last=a%2Bb&n=1000");
+        assert_eq!(next_page(r#"</v2/o/i/tags/list?last=1>; rel="prev""#), None);
     }
 
     #[test]

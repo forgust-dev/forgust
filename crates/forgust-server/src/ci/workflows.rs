@@ -658,8 +658,7 @@ impl<'a> Pinner<'a> {
             Ok(i) => i,
             Err(e) => return Ok(Err(format!("`uses: {r}`: {e}"))),
         };
-        let ours = self.state.cfg.registry.enabled && crate::registry::host(self.state).eq_ignore_ascii_case(&image.registry);
-        if ours {
+        if crate::registry::is_ours(self.state, &image) {
             return Ok(crate::registry::pinned_digest(self.state, self.user, &image)
                 .await?
                 .ok_or_else(|| format!("`uses: {r}`: no such image in this instance's registry, or the pipeline's user can't pull it")));
@@ -941,13 +940,15 @@ async fn may_follow(state: &AppState, pl: &forgust_db::ci::Pipeline) -> anyhow::
     let Some(user) = pl.user_id else { return Ok(false) };
     let Some(user) = forgust_db::users::find(&state.db, user).await?.filter(|u| u.is_active()) else { return Ok(false) };
     let principal = crate::auth::Principal::User { user, scopes: None };
-    let may = if pl.merge_request_id.is_some() {
-        use crate::auth::authz::{ProjectAction, can_project};
-        can_project(state, &principal, ProjectAction::Push, &project).await
-    } else {
-        crate::ci::may_run(state, &principal, &project, &pl.git_ref, pl.tag).await
-    };
-    may.map_err(|e| anyhow::anyhow!("{e:?}"))
+    let may = crate::auth::authz::asking(async {
+        if pl.merge_request_id.is_some() {
+            use crate::auth::authz::{ProjectAction, can_project};
+            can_project(state, &principal, ProjectAction::Push, &project).await
+        } else {
+            crate::ci::may_run(state, &principal, &project, &pl.git_ref, pl.tag).await
+        }
+    });
+    may.await.map_err(|e| anyhow::anyhow!("{e:?}"))
 }
 
 async fn after_insert(
@@ -1269,6 +1270,18 @@ pub async fn runner_job(
     job.registry_credentials = registry_credentials(own, docker_auth.as_deref());
     if let Some(image) = &mut job.image {
         image.credentials = credentials_for(&job.registry_credentials, &image.name);
+        // Renovate's own: for the runner's pull alone, out of what the job can read
+        if image.credentials.is_none() && pipeline.source == crate::services::renovate::SOURCE {
+            let registry = registry_of(&image.name);
+            image.credentials = crate::services::renovate::pull_credentials(state, registry).await?.map(|c| {
+                forgust_runner_protocol::job::RegistryCredentials {
+                    // Docker Hub as Docker names it
+                    registry: if registry == "docker.io" { "https://index.docker.io/v1/" } else { registry }.to_owned(),
+                    username: c.username,
+                    password: c.password,
+                }
+            });
+        }
     }
     for s in &mut job.services {
         s.image.credentials = credentials_for(&job.registry_credentials, &s.image.name);

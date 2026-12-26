@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 
 use super::audit;
 use crate::auth::Principal;
-use crate::auth::authz::{ProjectAction, can_project, project_role, require_project};
+use crate::auth::authz::{ProjectAction, can_project, past_role, past_rule, project_role, require_project};
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
 use crate::jobs::{PostReceive, RefUpdate};
@@ -48,8 +48,8 @@ pub(crate) fn identity(u: &User) -> Identity {
     Identity { name: if u.name.is_empty() { u.username.clone() } else { u.name.clone() }, email: u.email.clone() }
 }
 
-async fn branch_head(state: &AppState, project_id: i64, branch: &str) -> ApiResult<Option<String>> {
-    if !forgust_storage::validate_rev(branch) {
+pub(crate) async fn branch_head(state: &AppState, project_id: i64, branch: &str) -> ApiResult<Option<String>> {
+    if !forgust_storage::validate_branch(branch) {
         return Err(ApiError::bad(format!("invalid branch name `{branch}`")));
     }
     Ok(state.storage.resolve(project_id, &format!("refs/heads/{branch}")).await?)
@@ -130,19 +130,24 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: C
         super::stack::stack_on(state, principal, p, &mr, parent).await?;
         mr = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     }
-    audit(state, principal, "merge_request_opened", Some(("project", p.id)), json!({ "iid": iid }), None).await;
-    after_change(state, p, &mr, "open", Some(&user)).await;
-    super::refs::on_write(state, p, &user, mr_target(&mr), &mr.description, None, false).await;
-    super::notify::new_merge_request(state, p, &mr, &user).await;
+    after_open(state, principal, p, &user, &mr).await;
+    Ok(mr)
+}
+
+/// What follows the opening of a merge request, once it has its first version.
+pub(crate) async fn after_open(state: &AppState, principal: &Principal, p: &Project, user: &User, mr: &MergeRequest) {
+    audit(state, principal, "merge_request_opened", Some(("project", p.id)), json!({ "iid": mr.iid }), None).await;
+    after_change(state, p, mr, "open", Some(user)).await;
+    super::refs::on_write(state, p, user, mr_target(mr), &mr.description, None, false).await;
+    super::notify::new_merge_request(state, p, mr, user).await;
     // a merge request pipeline, when the config has jobs for them, and when the
     // author may run pipelines on the source (a protected one has protected variables)
     if crate::ci::may_run(state, principal, p, &mr.source_branch, false).await.unwrap_or(false)
-        && let Err(e) = crate::ci::on_merge_request(state, p.id, &mr, user.id).await
+        && let Err(e) = crate::ci::on_merge_request(state, p.id, mr, user.id).await
     {
         tracing::warn!(project_id = p.id, iid = mr.iid, error = %e, "merge request pipeline not created");
     }
     super::bot::on_merge_request(state, p, mr.iid, super::bot::MrChange { labels: true, reviewers: true }).await;
-    Ok(mr)
 }
 
 /// GitLab's draft prefixes of a title, lowercase.
@@ -178,11 +183,7 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
     let draft = c.draft.unwrap_or_else(|| if c.title.is_some() { is_draft_title(title) } else { m.draft });
     let target = c.target_branch.unwrap_or(&m.target_branch);
     let retarget = target != m.target_branch;
-    if retarget
-        && (m.state != "opened"
-            || target == m.source_branch
-            || state.storage.resolve(p.id, &format!("refs/heads/{target}")).await?.is_none())
-    {
+    if retarget && (m.state != "opened" || target == m.source_branch || branch_head(state, p.id, target).await?.is_none()) {
         return Err(ApiError::bad("invalid target branch"));
     }
     if retarget && m.stack_id.is_some() {
@@ -198,6 +199,11 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
         }
     }
     mrdb::update_details(&mut *tx, m.id, title, description, draft, target).await?;
+    if retarget {
+        // they were for what it brought to the old target: against another, the same head may
+        // bring commits nobody looked at
+        mrdb::reset_approvals(&mut *tx, m.id).await?;
+    }
     tx.commit().await?;
     if let Some(user) = principal.direct_user()
         && description != m.description
@@ -388,6 +394,8 @@ pub struct MergeStatus {
     pub merge_trains_enabled: bool,
     /// Place on the merge train (1 merges next), when on one.
     pub train_position: Option<i64>,
+    /// On a train, and the viewer may take it off: they added it, or may merge.
+    pub can_leave_train: bool,
     /// The source head has no version yet (its push is still being processed):
     /// approvals are not counted until it has (they are reset then).
     #[serde(skip)]
@@ -415,8 +423,19 @@ pub async fn branch_rights(state: &AppState, principal: &Principal, p: &Project,
     if matching.is_empty() {
         return Ok(true);
     }
-    let allows = |lvl: i16| lvl > 0 && role.level >= lvl.max(DEVELOPER);
-    Ok(matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))
+    let ok = branch_allows(&matching, role.level, or_push);
+    // running on it (merging says it itself, once done): below Developer, `can_project` said it
+    if ok && or_push {
+        past_rule(state, principal, p.id, "Push", |own| own < DEVELOPER || branch_allows(&matching, own, or_push)).await;
+    }
+    Ok(ok)
+}
+
+/// Whether the rules matching a branch let a role merge into it (or, with `or_push`, push to it).
+fn branch_allows(matching: &[&forgust_db::protected_branches::ProtectedBranch], level: i16, or_push: bool) -> bool {
+    let allows = |lvl: i16| lvl > 0 && level >= lvl.max(DEVELOPER);
+    level >= DEVELOPER
+        && (matching.is_empty() || matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))
 }
 
 /// Developer+ and, on a protected tag, a matching rule's level to create it.
@@ -429,7 +448,12 @@ pub async fn tag_rights(state: &AppState, principal: &Principal, p: &Project, ta
         return Ok(false);
     }
     let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
-    Ok(forgust_db::protected_branches::tag_refusal(&rules, tag, role.level).is_none())
+    let allows = |level: i16| forgust_db::protected_branches::tag_refusal(&rules, tag, level).is_none();
+    let ok = allows(role.level);
+    if ok {
+        past_rule(state, principal, p.id, "Push", |own| own < DEVELOPER || allows(own)).await;
+    }
+    Ok(ok)
 }
 
 /// For one who may not merge into `branch`: who may, in the words of the protected branches'
@@ -437,10 +461,9 @@ pub async fn tag_rights(state: &AppState, principal: &Principal, p: &Project, ta
 async fn merge_rule(state: &AppState, principal: &Principal, p: &Project, branch: &str) -> ApiResult<String> {
     let rules = forgust_db::protected_branches::list(&state.db, p.id).await?;
     let matching = forgust_db::protected_branches::matching(&rules, branch);
-    // the lowest role a rule lets merge (as `branch_rights`: never below Developer), none for nobody
     let needed = match matching.is_empty() {
         true => Some(DEVELOPER),
-        false => matching.iter().filter(|r| r.merge_access_level > 0).map(|r| r.merge_access_level.max(DEVELOPER)).min(),
+        false => forgust_db::protected_branches::least(matching.iter().map(|r| r.merge_access_level)),
     };
     let role = project_role(state, principal, p).await?;
     Ok(match needed {
@@ -533,7 +556,7 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
         }
     }
     for (_, r) in forgust_db::people::mr_reviewers(&state.db, &[mr.id]).await? {
-        if r.state == "requested_changes" {
+        if r.changes_pending {
             blockers.push(format!("@{} requested changes", r.user.username));
         }
     }
@@ -592,6 +615,8 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
             .map(|i| i as i64 + 1),
         None => None,
     };
+    let can_leave_train =
+        !p.archived() && car.as_ref().is_some_and(|c| principal.direct_user().is_some_and(|u| user_can_merge || c.user_id == Some(u.id)));
     Ok(MergeStatus {
         can_merge: blockers.is_empty(),
         pipeline_status: pipeline_status.map(str::to_owned),
@@ -600,6 +625,7 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
         pipeline_required: settings.only_merge_if_pipeline_succeeds,
         merge_trains_enabled: settings.merge_trains_enabled,
         train_position,
+        can_leave_train,
         checking,
         blockers,
         conflicts,
@@ -638,6 +664,11 @@ pub struct MergeOptions<'a> {
     pub train: Option<(&'a str, &'a str)>,
 }
 
+/// Merged beside the train, it would land untested with what is ahead.
+pub(super) fn use_the_train() -> ApiError {
+    ApiError::conflict("this project merges through merge trains: add the merge request to the train")
+}
+
 pub async fn merge(
     state: &AppState,
     principal: &Principal,
@@ -673,6 +704,10 @@ pub async fn merge(
     if !status.can_merge && !landed {
         return Err(ApiError::conflict(status.blockers.join("; ")));
     }
+    // merged beside the train, it would land untested with what is ahead
+    if status.merge_trains_enabled && opts.train.is_none() {
+        return Err(use_the_train());
+    }
     let head = match opts.expected_head {
         Some(h) if landed => h.to_owned(),
         _ => status.head_sha.clone().ok_or(ApiError::NotFound)?,
@@ -687,6 +722,10 @@ pub async fn merge(
     // merge, must not merge twice, nor a close land in the middle of a merge
     let mut guard = state.db.begin().await?;
     mrdb::lock_state(&mut guard, mr.id).await?;
+    // and one merge at a time in a stack: it moves the layers above
+    if let Some(stack) = mr.stack_id {
+        mrdb::lock_stack(&mut guard, stack).await?;
+    }
     let current = mrdb::find(&state.db, p.id, mr.iid).await?.ok_or(ApiError::NotFound)?;
     if current.state != "opened" {
         return Err(ApiError::conflict(format!("the merge request is already {}", current.state)));
@@ -810,6 +849,13 @@ pub async fn merge(
         // the next layer may have been waiting for this one to auto-merge
         super::auto_merge::poke(state, p.id, n.iid).await;
     }
+    // merged already: rules that can't be read must not fail it
+    if principal.is_admin()
+        && let Ok(rules) = forgust_db::protected_branches::list(&state.db, p.id).await
+    {
+        let matching = forgust_db::protected_branches::matching(&rules, &mr.target_branch);
+        past_rule(state, principal, p.id, "Merge", |own| branch_allows(&matching, own, false)).await;
+    }
     audit(
         state,
         principal,
@@ -821,9 +867,7 @@ pub async fn merge(
     .await;
     after_change(state, p, &merged, "merge", Some(&user)).await;
     done(state, user.id, p, mr).await;
-    if p.default_branch.as_deref() == Some(mr.target_branch.as_str()) {
-        super::refs::close_issues(state, p, &user, mr.iid, &mr.description).await;
-    }
+    super::refs::close_issues(state, p, &user, mr.iid, &mr.target_branch, &mr.description).await;
     Ok(merged)
 }
 
@@ -856,7 +900,7 @@ async fn record_merge(
         && p.default_branch.as_deref() != Some(mr.source_branch.as_str())
         && !mrdb::open_with_target(&state.db, p.id, &mr.source_branch).await?.iter().any(|o| Some(o.id) != next && o.id != mr.id)
         && !forgust_db::protected_branches::list(&state.db, p.id).await?.iter().any(|r| r.matches(&mr.source_branch));
-    mrdb::set_merged(&mut *tx, mr.id, &pushed.new, user).await?;
+    mrdb::set_merged(&mut *tx, mr.id, &pushed.old, &pushed.new, user).await?;
     let body = format!("merged into `{}` ({})", mr.target_branch, &pushed.new[..8]);
     mrdb::add_note(&mut *tx, mr.id, Some(user), None, &body, true, false, Position::default()).await?;
     let mut updates = vec![pushed];
@@ -864,6 +908,10 @@ async fn record_merge(
     updates.extend(moved.iter().filter(|u| !(delete && u.name == source_ref)).cloned());
     // same follow-up a push gets (events, default branch, maintenance, webhooks)
     state.jobs.enqueue(&mut tx, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
+    // the backports asked for meanwhile
+    if state.cfg.bot.enabled {
+        state.jobs.enqueue(&mut tx, super::bot::backports::Backport { project_id: p.id, iid: mr.iid }.request()).await?;
+    }
     tx.commit().await?;
     Ok(delete)
 }
@@ -876,6 +924,20 @@ async fn follow_up(state: &AppState, p: &Project, principal: &Principal, updates
     let mut conn = state.db.acquire().await?;
     state.jobs.enqueue(&mut conn, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
     Ok(())
+}
+
+/// A line of the merge request's activity.
+pub(crate) async fn activity(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) {
+    let r: anyhow::Result<()> = async {
+        mrdb::add_note(&state.db, m.id, author, None, text, true, false, Position::default()).await?;
+        mrdb::touch(&state.db, m.id).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(e) = r {
+        tracing::warn!(mr = m.id, error = %e, "activity note not added");
+    }
+    state.events.publish(Event::MergeRequest { project_id: m.project_id, iid: m.iid });
 }
 
 pub(crate) fn conflict_error(e: StorageError) -> ApiError {
@@ -1002,6 +1064,7 @@ pub async fn set_labels(
     }
     tx.commit().await?;
     state.events.publish(Event::MergeRequest { project_id: p.id, iid: m.iid });
+    super::bot::backports::on_labels(state, principal, p, m, &added, &removed).await;
     Ok(labels)
 }
 
@@ -1033,6 +1096,7 @@ pub async fn approve(state: &AppState, principal: &Principal, p: &Project, mr: &
     if mr.state != "opened" {
         return Err(ApiError::conflict("only open merge requests can be approved"));
     }
+    past_role(state, principal, p.id, "Review", forgust_db::access::REPORTER).await;
     if approve {
         let new = mrdb::approve(&state.db, mr.id, user.id).await?;
         super::people::reviewed(state, mr, user.id, super::people::ReviewAction::Approved).await;
@@ -1158,6 +1222,9 @@ pub async fn add_note(
     }
     if internal && !members {
         return Err(ApiError::forbidden("internal comments need at least the Reporter role"));
+    }
+    if internal {
+        past_role(state, principal, p.id, "Internal", forgust_db::access::REPORTER).await;
     }
     let id = mrdb::add_note(&state.db, mr.id, Some(user.id), parent_id, body, false, internal, pos).await?;
     mrdb::touch(&state.db, mr.id).await?;

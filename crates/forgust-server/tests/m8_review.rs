@@ -194,7 +194,7 @@ async fn ssh_signed_commits_are_verified_and_can_be_required(pool: sqlx::PgPool)
     expires("UPDATE ssh_keys SET expires_at = now() - interval '1 day' WHERE title = 'laptop'").await.unwrap();
     signed("feat: signed with an expired key").await;
     let out = push(&srv, &work, "olivia", "main").await;
-    assert!(!out.ok && out.stderr.contains("signed with an SSH key that has expired"), "{}", out.stderr);
+    assert!(!out.ok && out.stderr.contains("signed with a key that has expired"), "{}", out.stderr);
     must(git(&work, &["reset", "-q", "--hard", "HEAD~1"]).await);
     expires("UPDATE ssh_keys SET expires_at = NULL WHERE title = 'laptop'").await.unwrap();
     signed("feat: signed again").await;
@@ -245,8 +245,97 @@ async fn gpg_signed_commits_are_verified(pool: sqlx::PgPool) {
     assert_eq!((v["signature_type"].as_str(), v["verification_status"].as_str()), (Some("PGP"), Some("verified")), "{v}");
     assert_eq!(v["key_fingerprint"], key["fingerprint"]);
     // the key removed: the signature no longer ties to anyone
+    let replace = |id: Value, armored: String| {
+        let owner = owner.clone();
+        async move {
+            assert_eq!(owner.delete(&format!("/api/v1/user/gpg_keys/{id}")).await.0, 200);
+            owner.ok_post("/api/v1/user/gpg_keys", json!({ "key": armored })).await["id"].clone()
+        }
+    };
     assert_eq!(owner.delete(&format!("/api/v1/user/gpg_keys/{}", key["id"])).await.0, 200);
     assert_eq!(signature(&owner, project, &sha).await.1["verification_status"], "unknown_key");
+    let id = owner.ok_post("/api/v1/user/gpg_keys", json!({ "key": armored })).await["id"].clone();
+
+    // expired since: what it signed stays verified, but a push of it no longer passes
+    let fp = key["fingerprint"].as_str().unwrap();
+    must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "before the end"], &env).await);
+    let before = must(git(&work, &["rev-parse", "HEAD"]).await);
+    must(push(&srv, &work, "olivia", "main").await);
+    must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "not pushed yet"], &env).await);
+    // (git signed in this second at the latest: the key ends after it)
+    gpg(&["--quick-set-expire", fp, "seconds=2"]);
+    let id = replace(id, gpg(&["--armor", "--export", fp])).await;
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(signature(&owner, project, &before).await.1["verification_status"], "verified");
+    let rule = format!("/api/v1/projects/{project}/push_rule");
+    let rules = owner.ok_get(&rule).await;
+    let mut signed_only = rules.clone();
+    signed_only["reject_unsigned_commits"] = true.into();
+    owner.ok_put(&rule, signed_only).await;
+    let out = push(&srv, &work, "olivia", "main").await;
+    assert!(!out.ok && out.stderr.contains("a key that has expired"), "{}", out.stderr);
+    // its end moved: added again, it replaces the copy there, and what it signed passes
+    gpg(&["--quick-set-expire", fp, "1y"]);
+    let longer = json!({ "key": gpg(&["--armor", "--export", fp]) });
+    assert_eq!(owner.ok_post("/api/v1/user/gpg_keys", longer.clone()).await["id"], id);
+    assert_eq!(owner.post("/api/v1/user/gpg_keys", longer).await.0, 409, "there as it is");
+    must(push(&srv, &work, "olivia", "main").await);
+    must(git_env(&work, &["commit", "-q", "--allow-empty", "-S", "-m", "for after"], &env).await);
+    // the instance does not sign its own commits: a browser edit says so
+    let edit =
+        json!({ "branch": "main", "commit_message": "edit", "actions": [{ "action": "create", "file_path": "x.txt", "content": "x" }] });
+    let (code, e) = owner.post(&format!("/api/v1/projects/{project}/repository/commits"), edit).await;
+    assert!(code == 403 && e["message"].as_str().unwrap().contains("does not sign the commits it makes"), "{code} {e}");
+
+    // revoked: nothing it signed is verified any more
+    let rev = std::fs::read_to_string(home.join(format!("openpgp-revocs.d/{fp}.rev"))).unwrap().replace(":-----BEGIN", "-----BEGIN");
+    std::fs::write(home.join("revoke.asc"), rev).unwrap();
+    gpg(&["--import", home.join("revoke.asc").to_str().unwrap()]);
+    replace(id, gpg(&["--armor", "--export", fp])).await;
+    assert_eq!(signature(&owner, project, &before).await.1["verification_status"], "unverified");
+    let out = push(&srv, &work, "olivia", "main").await;
+    assert!(!out.ok && out.stderr.contains("GPG key that was revoked"), "{}", out.stderr);
+}
+
+/// The most permissive rule applies, and a refusal names its role; a new default branch is
+/// protected like the one before; push options are refused, not dropped.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn protected_branches_say_who_and_follow_the_default(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, project, work) = setup(&srv).await;
+    srv.user("ed", false).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "ed", "access_level": "developer" })).await;
+    let rules = format!("/api/v1/projects/{project}/protected_branches");
+    owner.ok_post(&rules, json!({ "name": "rel/1", "push_access_level": "maintainer" })).await;
+    owner.ok_post(&rules, json!({ "name": "rel/*", "push_access_level": "no_one" })).await;
+    let out = push(&srv, &work, "ed", "main:rel/1").await;
+    assert!(!out.ok && out.stderr.contains("requires the maintainer role"), "{}", out.stderr);
+    let out = push(&srv, &work, "olivia", "main:rel/2").await;
+    assert!(!out.ok && out.stderr.contains("no one may push"), "{}", out.stderr);
+
+    must(push(&srv, &work, "olivia", "main:next").await);
+    must(push(&srv, &work, "ed", "main:other").await);
+    let main =
+        json!({ "name": "main", "push_access_level": "no_one", "merge_access_level": "developer", "code_owner_approval_required": true });
+    owner.ok_post(&rules, main).await;
+    // a second rule for it: the most permissive one applies, there as for a push
+    owner.ok_post(&rules, json!({ "name": "mai*", "push_access_level": "maintainer", "merge_access_level": "maintainer" })).await;
+    let p = owner.ok_get(&format!("/api/v1/projects/{project}")).await;
+    let to = |branch: &str| json!({ "name": p["name"], "description": "", "visibility": p["visibility"], "default_branch": branch });
+    owner.ok_put(&format!("/api/v1/projects/{project}"), to("next")).await;
+    let list = owner.ok_get(&rules).await;
+    let next = list.as_array().unwrap().iter().find(|r| r["name"] == "next").expect("protected");
+    assert_eq!((next["push_access_level"].as_str(), next["merge_access_level"].as_str()), (Some("maintainer"), Some("developer")));
+    assert_eq!(next["code_owner_approval_required"], true, "as main's");
+    // one left unprotected on purpose: nor is the next
+    let id = &next["id"];
+    owner.delete(&format!("{rules}/{id}")).await;
+    owner.ok_put(&format!("/api/v1/projects/{project}"), to("other")).await;
+    assert!(!owner.ok_get(&rules).await.as_array().unwrap().iter().any(|r| r["name"] == "other"));
+
+    let url = srv.http_url("olivia", REPO);
+    let out = git(&work, &["push", "-o", "merge_request.create", &url, "main:opts"]).await;
+    assert!(!out.ok && out.stderr.contains("does not support push options"), "{}", out.stderr);
 }
 
 /// The git-lfs locking API as the client calls it (basic auth).
@@ -306,6 +395,13 @@ async fn lfs_locks_keep_others_off_locked_files(pool: sqlx::PgPool) {
     assert_eq!(s, 403, "someone else's lock needs force");
     let (s, body) = lfs(&srv, "dave", M::POST, &format!("locks/{id}/unlock"), json!({ "force": true })).await;
     assert_eq!(s, 200, "{body}");
+    let removed = srv.audit_events("lfs_lock_removed").await;
+    assert_eq!(removed.len(), 1, "someone else's lock, removed by git-lfs");
+    assert_eq!(removed[0].2, json!({ "path": "src/main.rs", "user_id": srv.user_id("olivia").await }));
+    // one's own, from the page: nothing to trace
+    let (_, own) = lfs(&srv, "olivia", M::POST, "locks", json!({ "path": "own.bin" })).await;
+    let (s, _) = owner.delete(&format!("/api/v1/projects/{project}/lfs_locks/{}", own["lock"]["id"].as_str().unwrap())).await;
+    assert_eq!((s, srv.audit_events("lfs_lock_removed").await.len()), (200, 1));
     assert!(owner.ok_get(&format!("/api/v1/projects/{project}/lfs_locks")).await.as_array().unwrap().is_empty());
 }
 
@@ -342,7 +438,7 @@ async fn code_owners_must_approve_when_the_branch_says_so(pool: sqlx::PgPool) {
     assert_eq!(co["file_owners"]["README.md"], json!(["dave", "olivia"]));
     let default = co["sections"].as_array().unwrap().iter().find(|s| s["name"] == "").unwrap();
     assert_eq!(default["files"], json!(["README.md", "src/main.rs"]));
-    assert_eq!(default["owners"], json!(["alice", "olivia"]));
+    assert_eq!(default["owners"], json!(["alice"]), "olivia is the author: her approval is not waited for");
     let docs = co["sections"].as_array().unwrap().iter().find(|s| s["name"] == "Docs").unwrap();
     assert_eq!(docs["optional"], true);
     let suggested: Vec<&str> = co["suggested_reviewers"].as_array().unwrap().iter().map(|u| u["username"].as_str().unwrap()).collect();
@@ -356,6 +452,15 @@ async fn code_owners_must_approve_when_the_branch_says_so(pool: sqlx::PgPool) {
     assert!(!status["blockers"].as_array().unwrap().iter().any(|b| b.as_str().unwrap().contains("Code owners")), "{status}");
     let rule = status["approval_rules"].as_array().unwrap().iter().find(|r| r["name"] == "Code owners").unwrap().clone();
     assert_eq!((rule["given"].as_i64(), rule["satisfied"].as_bool()), (Some(1), Some(true)));
+
+    // an author who is the only owner of what they change waits for nobody
+    must(git(&work, &["checkout", "-q", "-b", "alone", "main"]).await);
+    commit_file(&work, "Makefile", "all:\n", "make").await;
+    must(push(&srv, &work, "olivia", "alone").await);
+    let mrs = format!("/api/v1/projects/{project}/merge_requests");
+    let mr = owner.ok_post(&mrs, json!({ "source_branch": "alone", "title": "Alone" })).await;
+    let status = owner.ok_get(&format!("{mrs}/{}/merge_status", mr["iid"])).await;
+    assert_eq!(status["can_merge"], true, "{status}");
 }
 
 /// A SHA-256 commit carries its signature in `gpgsig-sha256`: verified all the same.

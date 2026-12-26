@@ -74,7 +74,7 @@ impl Functions {
         let mut old = Vec::new();
         for d in [&dir, &actions] {
             std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
-            old.extend(std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !p.join(DONE).exists()));
+            old.extend(std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !is_whole(p)));
         }
         crate::remove_in_background(old);
         let http = reqwest::Client::builder()
@@ -173,7 +173,7 @@ impl Functions {
             .with_context(|| format!("{reference}: unpacking layer {}", short(&l.digest)))?;
             let _ = std::fs::remove_file(&blob);
         }
-        std::fs::write(root.join(DONE), (MAX_UNPACKED - budget.bytes).to_string())?;
+        mark(&root, MAX_UNPACKED - budget.bytes)?;
         std::fs::rename(&root, &dir).with_context(|| format!("keeping {}", dir.display()))?;
         Ok((digest, dir, true))
     }
@@ -203,7 +203,7 @@ impl Functions {
             let mut budget = Budget { bytes: MAX_UNPACKED, entries: MAX_ENTRIES };
             // a repository, not an image layer: `.wh.` files are just files
             apply_layer(&tarball, &root2, &mut budget, false)?;
-            std::fs::write(root2.join(DONE), (MAX_UNPACKED - budget.bytes).to_string())?;
+            mark(&root2, MAX_UNPACKED - budget.bytes)?;
             Ok(())
         })
         .await?
@@ -216,16 +216,15 @@ impl Functions {
     /// isn't a use: the job that fetched it used it).
     pub(crate) fn action_dir(&self, sha: &str) -> Option<PathBuf> {
         let dir = self.actions.join(sha);
-        (is_commit(sha) && dir.join(DONE).exists()).then_some(dir)
+        (is_commit(sha) && is_whole(&dir)).then_some(dir)
     }
 
     /// Whether this host has the function at `dir`; it then counts as used,
     /// for the eviction at start-up.
     fn have(&self, dir: &Path) -> bool {
-        let done = dir.join(DONE);
-        let have = done.exists();
+        let have = is_whole(dir);
         if have {
-            let _ = std::fs::File::options().write(true).open(&done).and_then(|f| f.set_modified(SystemTime::now()));
+            let _ = std::fs::File::options().write(true).open(dir.join(DONE)).and_then(|f| f.set_modified(SystemTime::now()));
         }
         have
     }
@@ -284,13 +283,30 @@ impl Drop for Pulling<'_> {
     }
 }
 
+/// Mark `root` unpacked whole, to `bytes`. What was unpacked may have an entry of the marker's name
+/// (a link to any file of the host): it goes first, and the marker is a new file, never one a link
+/// leads to.
+fn mark(root: &Path, bytes: u64) -> io::Result<()> {
+    let done = root.join(DONE);
+    match remove(&done) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    io::Write::write_all(&mut std::fs::File::create_new(done)?, bytes.to_string().as_bytes())
+}
+
+/// Whether `dir` was unpacked whole: it has its marker, a file (not a link of what was unpacked).
+fn is_whole(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join(DONE)).is_ok_and(|m| m.is_file())
+}
+
 /// The bytes a kept function or action takes, as its marker says (what it
 /// unpacked to), and when it was last used. None: not whole. A marker that
 /// doesn't say its size (written before markers held one) counts as unused
 /// since ever, so it goes first.
 pub(crate) fn kept(dir: &Path) -> Option<(SystemTime, u64)> {
     let done = dir.join(DONE);
-    let used = std::fs::metadata(&done).and_then(|m| m.modified()).ok()?;
+    let used = std::fs::symlink_metadata(&done).ok().filter(|m| m.is_file())?.modified().ok()?;
     match std::fs::read_to_string(&done).ok().and_then(|s| s.trim().parse().ok()) {
         Some(size) => Some((used, size)),
         None => Some((SystemTime::UNIX_EPOCH, 0)),
@@ -468,6 +484,38 @@ mod tests {
         std::fs::write(&blob, layer(&[("../.wh.outside", b"")])).unwrap();
         let _ = apply_layer(&blob, &root, &mut budget, true);
         assert!(dir.path().join("outside").exists());
+    }
+
+    /// A layer or a repository may hold an entry of the marker's name: a link there must not lead the
+    /// runner's own write (as root, on a host) to a file elsewhere, nor count as a marker.
+    #[test]
+    fn a_marker_of_theirs_is_not_written_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "precious").unwrap();
+        let (root, blob) = (dir.path().join("fs"), dir.path().join("blob"));
+        std::fs::create_dir(&root).unwrap();
+        for target in [victim.to_str().unwrap(), "../victim"] {
+            let mut b = tar::Builder::new(Vec::new());
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Symlink);
+            h.set_size(0);
+            b.append_link(&mut h, DONE, target).unwrap();
+            std::fs::write(&blob, b.into_inner().unwrap()).unwrap();
+            let mut budget = Budget { bytes: MAX_UNPACKED, entries: MAX_ENTRIES };
+            apply_layer(&blob, &root, &mut budget, false).unwrap();
+            assert!(root.join(DONE).is_symlink(), "unpacked as it is");
+            assert!(!is_whole(&root) && kept(&root).is_none(), "a link is no marker");
+            mark(&root, 42).unwrap();
+            assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+            assert!(is_whole(&root));
+            assert_eq!(kept(&root).unwrap().1, 42);
+        }
+        // a folder of that name
+        std::fs::remove_file(root.join(DONE)).unwrap();
+        std::fs::create_dir_all(root.join(DONE).join("x")).unwrap();
+        mark(&root, 7).unwrap();
+        assert_eq!(kept(&root).unwrap().1, 7);
     }
 
     #[test]

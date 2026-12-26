@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT auto_merge_needs_pipeline FROM merge_requests WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "auto_merge_needs_pipeline",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "auto_merge_needs_pipeline"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3878ae51c07ab74b03e70e1e76f559bc8e17393e5ea2863da29776c6defd74a3"
+}

@@ -89,13 +89,22 @@ async fn assignees_and_reviewers(pool: sqlx::PgPool) {
     assert_eq!(state_of("rita"), "reviewed");
     assert_eq!(state_of("olivia"), "approved");
 
-    // requested changes block the merge until re-requested
+    // requested changes block the merge: asked again by the author, they still do, and the review waits
     rep.ok_post(&format!("{path}/request_changes"), json!({})).await;
-    let st = dev.ok_get(&format!("{path}/merge_status")).await;
-    assert!(st["blockers"].as_array().unwrap().iter().any(|b| b == "@rita requested changes"), "{st}");
+    let blocked = |st: &serde_json::Value| st["blockers"].as_array().unwrap().iter().any(|b| b == "@rita requested changes");
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
     dev.ok_post(&format!("{path}/reviewers/{rita}/rerequest"), json!({})).await;
-    let st = dev.ok_get(&format!("{path}/merge_status")).await;
-    assert!(!st["blockers"].as_array().unwrap().iter().any(|b| b == "@rita requested changes"), "{st}");
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    let d = dev.ok_get(&path).await;
+    let r = d["reviewers"].as_array().unwrap().iter().find(|r| r["username"] == "rita").unwrap().clone();
+    assert_eq!((r["state"].as_str(), r["changes_pending"].as_bool()), (Some("unreviewed"), Some(true)));
+    // nor does the author remove them; their comment is no approval
+    assert_eq!(dev.put(&path, json!({ "reviewer_ids": [olivia] })).await.0, 403);
+    rep.ok_post(&format!("{path}/notes"), json!({ "body": "not yet" })).await;
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    // someone else who may edit it lifts it
+    owner.ok_post(&format!("{path}/reviewers/{rita}/rerequest"), json!({})).await;
+    assert!(!blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
 
     // with a comment: it says what to change, carries the verdict, and the
     // review request points at it (no separate "requested changes" note)
@@ -120,6 +129,16 @@ async fn assignees_and_reviewers(pool: sqlx::PgPool) {
     assert_eq!(names(&mine[0]["assignees"]), vec!["dave", "rita"]);
     let none = dev.ok_get(&format!("/api/v1/projects/{proj}/merge_requests?assignee_id={olivia}")).await;
     assert_eq!(none.as_array().unwrap().len(), 0);
+
+    // who asked for changes can review here no more: the author gets someone else too, and the
+    // changes still hold until someone else lifts them
+    sqlx::query("UPDATE users SET state = 'blocked' WHERE username = 'rita'").execute(&srv.state.db).await.unwrap();
+    assert_eq!(dev.put(&path, json!({ "reviewer_ids": [olivia] })).await.0, 403);
+    dev.ok_put(&path, json!({ "reviewer_ids": [olivia, rita] })).await;
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    owner.ok_put(&path, json!({ "reviewer_ids": [olivia] })).await;
+    assert!(!blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    sqlx::query("UPDATE users SET state = 'active' WHERE username = 'rita'").execute(&srv.state.db).await.unwrap();
 
     // the author is never asked to review their own merge request: left out, not refused (GitLab's clients may name them)
     let (code, _) = dev.put(&path, json!({ "reviewer_ids": [olivia, rita, dave] })).await;
@@ -527,6 +546,68 @@ async fn contributions_calendar(pool: sqlx::PgPool) {
     assert_eq!(owner.get("/api/v1/users/nobody/contributions").await.0, 404);
 }
 
+/// A pipeline that need not succeed holds nothing back; and a layer rebased because the one below
+/// it was squashed keeps its auto-merge.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn auto_merge_outlives_a_stack_rebase(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, proj, work) = setup(&srv).await;
+    let mrs = format!("/api/v1/projects/{proj}/merge_requests");
+    let mut runner = project_runner_of(&srv, &owner, proj, &[], true).await;
+    let url = srv.http_url("dave", REPO);
+    for b in ["low", "mid", "top"] {
+        must(git(&work, &["checkout", "-q", "-b", b]).await);
+        commit_file(&work, &format!("{b}.txt"), "x\n", b).await;
+        must(git(&work, &["push", "-q", &url, b]).await);
+    }
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "low", "title": "Low" })).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "mid", "title": "Mid", "stack_on_iid": 1 })).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "top", "title": "Top", "stack_on_iid": 2 })).await;
+    for iid in [2, 3] {
+        let r = owner.ok_post(&format!("{mrs}/{iid}/auto_merge"), json!({})).await;
+        assert_eq!(r["outcome"], "waiting", "{r}");
+    }
+    owner.ok_post(&format!("{mrs}/1/merge"), json!({ "method": "squash" })).await;
+    wait_jobs(&srv.state).await;
+    for iid in [2, 3] {
+        let notes = dev.ok_get(&format!("{mrs}/{iid}/notes")).await.to_string();
+        assert_eq!(dev.ok_get(&format!("{mrs}/{iid}")).await["state"], "merged", "{notes}");
+    }
+
+    must(git(&work, &["fetch", "-q", &url, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "red", "FETCH_HEAD"]).await);
+    let ci = "on: push\njobs:\n  test: { image: alpine, steps: [{ run: \"false\" }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "red"]).await);
+    let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "red", "title": "Red" })).await;
+    let r = owner.ok_post(&format!("{mrs}/4/auto_merge"), json!({ "sha": sha })).await;
+    assert_eq!(r["outcome"], "waiting", "it waits for the pipeline to end: {r}");
+    runner.next_where(&srv, |j| j.value("CI_COMMIT_SHA") == Some(sha.as_str())).await.complete(&srv, &[], Outcome::Failed).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(dev.ok_get(&format!("{mrs}/4")).await["state"], "merged");
+
+    // asked for "when the pipeline succeeds" (GitLab's API): one that fails cancels it all the same
+    must(git(&work, &["checkout", "-q", "-b", "update"]).await);
+    commit_file(&work, "update.txt", "x\n", "update").await;
+    must(git(&work, &["push", "-q", &url, "update"]).await);
+    let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "update", "title": "Update" })).await;
+    let tok = owner.ok_post("/api/v1/user/tokens", json!({ "name": "r", "scopes": ["api"] })).await["token"].as_str().unwrap().to_string();
+    let v4 = Client::with_token(&srv.base, &tok);
+    let ask = json!({ "merge_when_pipeline_succeeds": true });
+    let merge = format!("/api/v4/projects/{proj}/merge_requests/5/merge");
+    assert_eq!(v4.put(&merge, ask.clone()).await.0, 200);
+    runner.next_where(&srv, |j| j.value("CI_COMMIT_SHA") == Some(sha.as_str())).await.complete(&srv, &[], Outcome::Failed).await;
+    wait_jobs(&srv.state).await;
+    let d = dev.ok_get(&format!("{mrs}/5")).await;
+    assert!(d["state"] == "opened" && d["auto_merge_user"].is_null(), "{d}");
+    assert_eq!(v4.put(&merge, ask).await.0, 405, "failed already");
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
@@ -579,7 +660,13 @@ async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     assert!(d["auto_merge_user"].is_null(), "{d}");
     assert!(dev.ok_get(&format!("{mrs}/2/notes")).await.to_string().contains("canceled auto-merge: new commits were pushed"));
 
-    // 3. a failed pipeline cancels it
+    // 3. a failed pipeline cancels it where pipelines must succeed
+    let must_succeed = |on: bool| {
+        let owner = &owner;
+        let body = json!({ "instance_runners_enabled": true, "job_token_scope_enabled": true, "only_merge_if_pipeline_succeeds": on });
+        async move { owner.ok_put(&format!("/api/v1/projects/{proj}/ci/settings"), body).await }
+    };
+    must_succeed(true).await;
     let sha = branch("red").await;
     wait_jobs(&srv.state).await;
     dev.ok_post(&mrs, json!({ "source_branch": "red", "title": "Red" })).await;
@@ -588,6 +675,7 @@ async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     let d = dev.ok_get(&format!("{mrs}/3")).await;
     assert_eq!(d["state"], "opened");
     assert!(dev.ok_get(&format!("{mrs}/3/notes")).await.to_string().contains("canceled auto-merge: the pipeline failed"));
+    must_succeed(false).await;
 
     // 4. waits for an approval too; canceling by hand
     owner
@@ -1138,4 +1226,39 @@ async fn groups_and_people_searched_for_a_picker(pool: sqlx::PgPool) {
     assert_eq!(names(&dev.ok_get("/api/v1/users?search=_").await), ["ops_bot"]);
     assert_eq!(names(&dev.ok_get("/api/v1/users?search=s_b").await), ["ops_bot"]);
     assert!(names(&dev.ok_get("/api/v1/users?search=d%25e").await).is_empty());
+}
+
+/// Approvals are for what a merge request brings to its target: pointed at another, the same head
+/// may bring commits no one looked at.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_new_target_wants_new_approvals(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, proj, work) = setup(&srv).await;
+    let mrs = format!("/api/v1/projects/{proj}/merge_requests");
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{proj}/approval_rules"),
+            json!({ "name": "one", "approvals_required": 1, "min_access_level": "maintainer" }),
+        )
+        .await;
+    // `big` has what nobody reviewed, `feature` one harmless commit on top of it
+    must(git(&work, &["checkout", "-q", "-b", "big"]).await);
+    commit_file(&work, "unreviewed.txt", "x\n", "unreviewed").await;
+    must(git(&work, &["checkout", "-q", "-b", "feature"]).await);
+    commit_file(&work, "harmless.txt", "x\n", "harmless").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "big", "feature"]).await);
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "feature", "target_branch": "big", "title": "Harmless" })).await;
+    owner.ok_post(&format!("{mrs}/1/approve"), json!({})).await;
+    let approved = async || dev.ok_get(&format!("{mrs}/1")).await["approvals"].as_array().unwrap().len();
+    // another title, or the same target, keeps it
+    dev.ok_put(&format!("{mrs}/1"), json!({ "title": "Still harmless", "target_branch": "big" })).await;
+    assert_eq!(approved().await, 1);
+    dev.ok_put(&format!("{mrs}/1"), json!({ "target_branch": "main" })).await;
+    assert_eq!(approved().await, 0);
+    let status = dev.ok_get(&format!("{mrs}/1/merge_status")).await;
+    assert!(status["blockers"].to_string().contains("approval rule `one` needs 1 approval(s), has 0"), "{status}");
+    // approved again, for all it brings now
+    owner.ok_post(&format!("{mrs}/1/approve"), json!({})).await;
+    assert_eq!(approved().await, 1);
 }

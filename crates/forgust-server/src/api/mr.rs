@@ -286,13 +286,15 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
     let versions = mrdb::diffs(&state.db, m.id).await?;
     let approvals = mrdb::approvals(&state.db, m.id, p.id).await?;
     let me = v.direct_user().map(|u| u.id);
-    let can_edit = mr::may_edit(&state, &v, &p, &m).await.is_ok();
+    let can_edit = crate::auth::authz::asking(mr::may_edit(&state, &v, &p, &m)).await.is_ok();
     let role = crate::auth::authz::project_role(&state, &v, &p).await?;
     let level = role.level;
     let labels = labels_by_mr(&state, &[m.id]).await?.remove(&m.id).unwrap_or_default();
     let (mut assignees, mut reviewers) = people_by_mr(&state, &[m.id]).await?;
     let stack = crate::services::stack::view(&state, &p, &m).await?;
-    let closing = crate::services::refs::closing_issues(&m.description);
+    // a stack's layers all land on its trunk
+    let lands_on = stack.as_ref().map_or(m.target_branch.as_str(), |s| s.trunk.as_str());
+    let closing = crate::services::refs::closes(&p, lands_on, &m.description);
     let closes_issues = match closing.is_empty() {
         true => Vec::new(),
         false => forgust_db::issues::titles(&state.db, p.id, &closing, v.search_viewer())
@@ -832,10 +834,16 @@ pub async fn create_hook(
         None => None,
     };
     forgust_db::webhooks::create(&state.db, pid, nid, &req.url, sealed.as_deref(), &req.events, format).await?;
-    let target = pid.map(|i| ("project", i)).or(nid.map(|i| ("namespace", i)));
-    crate::services::audit(&state, &p0, "webhook_added", target, json!({ "url": req.url, "events": req.events, "format": format }), None)
-        .await;
+    let target = crate::services::owner_target(pid, nid);
+    let details = json!({ "url": hook_site(&req.url), "events": req.events, "format": format });
+    crate::services::audit(&state, &p0, "webhook_added", target, details, None).await;
     Ok(Json(forgust_db::webhooks::list(&state.db, pid, nid).await?))
+}
+
+/// Where a webhook goes, for the audit log: its site alone, as a chat app's whole address lets
+/// whoever has it post there.
+fn hook_site(url: &str) -> String {
+    url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default()
 }
 
 /// Delete a webhook of a project or a group (`{kind}`: `projects` or `groups`; admins).
@@ -846,9 +854,13 @@ pub async fn delete_hook(
     Path((kind, id, hook_id)): Path<(String, String, i64)>,
 ) -> ApiResult<Json<Value>> {
     let (pid, nid) = hook_owner(&state, &p0, &kind, &id).await?;
+    let hook = forgust_db::webhooks::find(&state.db, hook_id).await?;
     if !forgust_db::webhooks::delete(&state.db, hook_id, pid, nid).await? {
         return Err(ApiError::NotFound);
     }
+    let details = json!({ "url": hook.as_ref().map(|h| hook_site(&h.url)), "events": hook.as_ref().map(|h| &h.events) });
+    let target = crate::services::owner_target(pid, nid);
+    crate::services::audit(&state, &p0, "webhook_removed", target, details, None).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1026,6 +1038,9 @@ pub struct AutoMergeBody {
     pub sha: Option<String>,
     /// Default: the MR's own choice.
     pub remove_source_branch: Option<bool>,
+    /// A pipeline that fails cancels it, even where the project does not require one to succeed.
+    #[serde(default)]
+    pub needs_pipeline: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1044,16 +1059,13 @@ pub async fn auto_merge(
 ) -> ApiResult<Json<AutoMergeResult>> {
     let (p, m) = load(&state, &p0, &id, iid, ProjectAction::ReadCode).await?;
     let method = req.method.unwrap_or(if m.squash { MergeMethod::Squash } else { MergeMethod::Merge });
-    let outcome = crate::services::auto_merge::enable(
-        &state,
-        &p0,
-        &p,
-        &m,
+    let wanted = crate::services::auto_merge::Wanted {
         method,
-        req.sha.as_deref(),
-        req.remove_source_branch.unwrap_or(m.remove_source_branch),
-    )
-    .await?;
+        sha: req.sha.as_deref(),
+        remove_source: req.remove_source_branch.unwrap_or(m.remove_source_branch),
+        needs_pipeline: req.needs_pipeline,
+    };
+    let outcome = crate::services::auto_merge::enable(&state, &p0, &p, &m, wanted).await?;
     let merge_request = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     Ok(Json(AutoMergeResult { outcome, merge_request }))
 }

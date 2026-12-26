@@ -6,6 +6,7 @@
 use chrono::{DateTime, Duration, Utc};
 use forgust_db::projects::Project;
 use forgust_db::users::{NewUser, User};
+use forgust_oci::Credentials;
 use serde_json::json;
 
 use crate::auth::Principal;
@@ -431,44 +432,25 @@ pub async fn job_variables(
     if !rules.is_empty() {
         v.push(secret("RENOVATE_HOST_RULES", serde_json::Value::Array(rules).to_string()));
     }
-    // the runner reads DOCKER_AUTH_CONFIG to pull the job's image
-    if let Some((user, sealed)) = forgust_db::renovate::image_pull(&state.db).await? {
-        let password = open(state, Owner::Instance, &sealed).await?;
-        v.push(secret("DOCKER_AUTH_CONFIG", docker_auth_config(&cfg.image, &user, &password)));
-    }
     for (k, val) in &cfg.extra_env {
         v.push(plain(k, val.clone()));
     }
     Ok(v)
 }
 
-/// The registry an image is pulled from, as Docker names it in `auths`.
-pub fn image_registry(image: &str) -> String {
-    match image.split_once('/') {
-        Some((first, _)) if first.contains(['.', ':']) || first == "localhost" => first.to_string(),
-        _ => "https://index.docker.io/v1/".to_string(),
+/// The credentials saved to pull Renovate's image, for the `registry` of that image only. Never
+/// among the job's variables: Renovate runs code of the projects, which would read them.
+pub async fn pull_credentials(state: &AppState, registry: &str) -> anyhow::Result<Option<Credentials>> {
+    if !forgust_oci::registry_of(&config(state).await?.image).eq_ignore_ascii_case(registry) {
+        return Ok(None);
     }
-}
-
-/// `DOCKER_AUTH_CONFIG` for pulling `image` with these credentials.
-fn docker_auth_config(image: &str, user: &str, password: &str) -> String {
-    use base64::Engine as _;
-    let auth = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
-    json!({ "auths": { image_registry(image): { "auth": auth } } }).to_string()
+    let Some((username, sealed)) = forgust_db::renovate::image_pull(&state.db).await? else { return Ok(None) };
+    Ok(Some(Credentials { username, password: open(state, Owner::Instance, &sealed).await? }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn image_registries() {
-        assert_eq!(image_registry("renovate/renovate:44.226.3"), "https://index.docker.io/v1/");
-        assert_eq!(image_registry("renovate:44"), "https://index.docker.io/v1/");
-        assert_eq!(image_registry("ghcr.io/renovatebot/renovate:44"), "ghcr.io");
-        assert_eq!(image_registry("mirror.example.com:5000/renovate/renovate"), "mirror.example.com:5000");
-        assert_eq!(image_registry("localhost/renovate"), "localhost");
-    }
 
     #[test]
     fn the_workflow_plans() {

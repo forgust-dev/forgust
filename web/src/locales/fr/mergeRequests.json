@@ -191,7 +191,7 @@
     "canceled": "Fusion automatique annulée",
     "set": "Fusionner automatiquement",
     "set_done": "Fusion automatique activée",
-    "hint": "Fusionne en votre nom dès que toutes les vérifications réussissent ; de nouveaux commits ou l’échec du pipeline l’annulent"
+    "hint": "Fusionne en votre nom dès que toutes les vérifications réussissent ; de nouveaux commits, ou l’échec d’un pipeline qui doit réussir, l’annulent"
   },
   "train": {
     "first": "Prochaine à être fusionnée : première du train de fusion de <code>{{target}}</code>.",
@@ -301,7 +301,7 @@
     "lines": "Commentaire sur les lignes {{span}}",
     "placeholder": "Commenter cette ligne",
     "label": "Commentaire sur la ligne",
-    "suggest_hint": "Proposez un nouveau contenu pour cette ligne ; l’auteur l’applique en un clic",
+    "suggest_hint": "Proposez un nouveau contenu pour cette ligne ; qui peut pousser sur la branche l’applique en un clic",
     "suggest": "Suggérer une modification"
   },
   "verb": {
@@ -654,12 +654,12 @@
     "tags_no_release_one": "{{count}} tag n’a pas de version",
     "tags_no_release_many": "{{count}} de tags n’ont pas de version",
     "tags_no_release_other": "{{count}} tags n’ont pas de version",
-    "on_since_one": "{{n}} commit sur {{ref}} depuis {{tag}}",
-    "on_since_many": "{{n}} de commits sur {{ref}} depuis {{tag}}",
-    "on_since_other": "{{n}} commits sur {{ref}} depuis {{tag}}",
-    "in_since_one": "{{n}} commit dans {{name}} depuis {{tag}}, publiée {{when}}.",
-    "in_since_many": "{{n}} de commits dans {{name}} depuis {{tag}}, publiée {{when}}.",
-    "in_since_other": "{{n}} commits dans {{name}} depuis {{tag}}, publiée {{when}}.",
+    "on_since_one": "{{count}} commit sur {{ref}} depuis {{tag}}",
+    "on_since_many": "{{count}} de commits sur {{ref}} depuis {{tag}}",
+    "on_since_other": "{{count}} commits sur {{ref}} depuis {{tag}}",
+    "in_since_one": "{{count}} commit dans {{name}} depuis {{tag}}, publiée {{when}}.",
+    "in_since_many": "{{count}} de commits dans {{name}} depuis {{tag}}, publiée {{when}}.",
+    "in_since_other": "{{count}} commits dans {{name}} depuis {{tag}}, publiée {{when}}.",
     "was_released": "{{name}} a été publiée {{when}}.",
     "give_notes": "Ajoutez des notes et des fichiers à un tag.",
     "release": "Publier {{name}}",

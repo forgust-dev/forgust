@@ -115,6 +115,8 @@ pub async fn reset(state: &AppState, token: &str, password: &str) -> ApiResult<U
     let user =
         udb::find(&mut *tx, t.user_id).await?.filter(|u| u.is_active()).ok_or_else(|| ApiError::bad("this account cannot sign in"))?;
     udb::set_password(&mut *tx, user.id, &hash).await?;
+    // an address someone else asked for while they were in: its link moves nothing anymore
+    udb::set_unconfirmed_email(&mut *tx, user.id, None).await?;
     forgust_db::sessions::delete_for_user(&mut *tx, user.id).await?;
     // the reset link went to the address: it is the user's, and whatever was
     // set up before anyone proved that (by whoever registered it) goes

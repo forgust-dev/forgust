@@ -945,6 +945,27 @@ async fn image(reg: &Reg, name: &str, layer: &str) -> Value {
     image_manifest(&(c, config.len()), &[(l, layer.len())])
 }
 
+/// An administrator chooses among the versions of an image pushed here: read here, no request made.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn versions_of_an_image_of_this_registry(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let admin = srv.user("root", true).await;
+    org_project(&owner).await;
+    let reg = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), IMAGE).await;
+    let m = image(&reg, IMAGE, "a layer").await;
+    for tag in ["1.9.0", "1.10.0", "latest"] {
+        assert_eq!(reg.put_manifest(IMAGE, tag, OCI_MANIFEST, &m).await.status(), 201);
+    }
+    let host = forgust_server::registry::host(&srv.state);
+    let url = "/api/v1/admin/image_versions";
+    let v = admin.ok_post(url, json!({ "image": format!("{host}/{IMAGE}:1.9.0") })).await;
+    assert_eq!(v["versions"], json!(["1.10.0", "1.9.0"]));
+    let (s, e) = admin.post(url, json!({ "image": format!("{host}/{IMAGE}/none:1") })).await;
+    assert_eq!(s, 400);
+    assert!(e.to_string().contains("has no image"), "{e}");
+}
+
 /// One of what is no image: a Helm chart, a build cache…, by the type of its configuration.
 async fn artifact(reg: &Reg, name: &str, config_type: &str, layer: &str) -> Value {
     let mut m = image(reg, name, layer).await;

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE members m SET expires_at = NULL FROM namespaces n\n         WHERE m.expires_at <= now() AND m.source_type = 'namespace' AND m.access_level = 50 AND n.id = m.source_id\n           AND NOT EXISTS (\n               SELECT 1 FROM members o\n               WHERE o.source_type = 'namespace' AND o.access_level = 50 AND o.source_id = ANY (n.traversal_ids)\n                 AND (o.source_id <> m.source_id OR o.expires_at IS NULL OR (o.expires_at, o.id) > (m.expires_at, m.id)))\n         RETURNING m.user_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "members",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d97a99b35ddfd88881335756c10fe1774cac9d78e4c92d027fe38e6b9f621a86"
+}

@@ -2,7 +2,7 @@
   "unsubscribe": {
     "title": "Stop emails",
     "invalid": "This link is not valid any more.",
-    "done": "You will not get emails about <project/> any more. You can change this in your <a>notification settings</a> or with the bell on the project's page.",
+    "done": "You will not get emails about <project/> any more. What happens there still shows in the app. To get them again, choose a level with the bell on the project's page; your <a>notification settings</a> cover every project.",
     "ask": "Stop all emails about <project/>? Other projects are not affected.",
     "submit": "Stop emails about {{project}}"
   },

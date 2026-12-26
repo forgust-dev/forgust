@@ -2,7 +2,7 @@
 //! of what older ones sealed.
 
 use chrono::{DateTime, Utc};
-use sqlx::{PgExecutor, Postgres, QueryBuilder};
+use sqlx::{PgConnection, PgExecutor, Postgres, QueryBuilder};
 
 use crate::Result;
 
@@ -197,6 +197,67 @@ pub async fn any_sealed(pool: &sqlx::PgPool) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// Whether forgetting a value of the table takes its whole row: it is nothing without it.
+pub fn is_the_row(table: &str) -> bool {
+    matches!(table, "ci_job_leases" | "ci_variables" | "instance_keys" | "renovate_host_rules")
+}
+
+/// What a sealed value is, for whoever has to enter it again. None: nobody does (it is counted).
+pub async fn describe(e: impl PgExecutor<'_>, (table, column): (&'static str, &'static str), row: &str) -> Result<Option<String>> {
+    let (project, group, what) = match table {
+        "ci_variables" => ("t.project_id", "t.group_id", "'CI/CD variable ' || t.key"),
+        "webhooks" => ("t.project_id", "t.namespace_id", "'webhook ' || t.url || ' (its secret)'"),
+        "project_mirrors" => ("t.project_id", "NULL", "'mirror ' || t.url"),
+        "renovate_host_rules" => ("t.project_id", "NULL", "'Renovate registry ' || t.match_host"),
+        "ci_pipeline_schedules" => ("t.project_id", "NULL", "'schedule \"' || t.description || '\" (its variables; it is turned off)'"),
+        "users" => ("NULL", "NULL", "'@' || t.username || ': two-factor codes, turned off'"),
+        "instance_keys" => ("NULL", "NULL", "'Forgust''s own key ' || t.name || ' (made again)'"),
+        "ai_review_instance" | "renovate_instance" => (
+            "NULL",
+            "NULL",
+            match column {
+                "api_key_enc" => "'AI review''s API key'",
+                "secret_options_enc" => "'AI review''s secret options'",
+                "github_com_token_enc" => "'Renovate''s github.com token'",
+                _ => "'Renovate''s image password'",
+            },
+        ),
+        _ => return Ok(None),
+    };
+    let mut q = QueryBuilder::<Postgres>::new("SELECT coalesce((SELECT r.path || ': ' FROM routes r WHERE r.source_id = coalesce(");
+    q.push(project).push(", ").push(group).push(")::bigint AND r.source_type = CASE WHEN ").push(project);
+    q.push(" IS NULL THEN 'namespace' ELSE 'project' END), '') || ").push(what).push(" FROM ").push(table);
+    q.push(" t WHERE t.ctid = ").push_bind(row).push("::tid");
+    q.build_query_scalar().fetch_optional(e).await
+}
+
+/// Take a value away, unless it changed since it was read, with what makes no sense without it: a
+/// person's two-factor codes are off, a schedule does not run without its variables.
+pub async fn forget(c: &mut PgConnection, (table, column): (&'static str, &'static str), row: &str, old: &str) -> Result<()> {
+    if table == "users" {
+        let id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE ctid = $1::tid AND totp_secret_enc = $2")
+            .bind(row)
+            .bind(old)
+            .fetch_optional(&mut *c)
+            .await?;
+        return match id {
+            Some(id) => crate::users::disable_totp(c, id).await,
+            None => Ok(()),
+        };
+    }
+    let mut q = QueryBuilder::<Postgres>::new(if is_the_row(table) { "DELETE FROM " } else { "UPDATE " });
+    q.push(table);
+    if !is_the_row(table) {
+        q.push(" SET ").push(column).push(" = NULL");
+        if table == "ci_pipeline_schedules" {
+            q.push(", active = false");
+        }
+    }
+    q.push(" WHERE ctid = ").push_bind(row).push("::tid AND ").push(column).push(" = ").push_bind(old);
+    q.build().execute(c).await?;
+    Ok(())
 }
 
 /// When a server process last said that it runs: (when, seconds ago).

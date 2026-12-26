@@ -322,6 +322,7 @@ pub async fn after_merge(
                     .map_err(super::mr::conflict_error)?;
                 super::mr::may_rewrite(state, principal, p, &x.source_branch, &tip, &rebased).await?;
                 state.storage.update_ref(p.id, &r, &rebased, Some(&tip)).await.map_err(super::mr::conflict_error)?;
+                mrdb::follow_auto_merge(&state.db, x.id, &tip, &rebased).await?;
                 mrdb::set_stack_base(&state.db, x.id, &onto).await?;
                 Ok(rebased)
             }

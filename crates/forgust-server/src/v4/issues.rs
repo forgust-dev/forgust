@@ -139,6 +139,8 @@ pub async fn create(
     let names = req.labels.as_ref().map(Labels::names).unwrap_or_default();
     svc::ensure_labels(&state, &v, &p, &names).await?;
     crate::api::issues::check_plan(&state, &v, &p, req.milestone_id, req.due_date.as_deref()).await?;
+    let assignees = req.assignee_ids.as_ref().or(req.assignee_id.as_ref()).map(Ids::ids);
+    crate::services::people::check(&state, &p, assignees.as_deref().unwrap_or_default()).await?;
     let i = svc::create(
         &state,
         &v,
@@ -151,7 +153,7 @@ pub async fn create(
         },
     )
     .await?;
-    if let Some(ids) = req.assignee_ids.as_ref().or(req.assignee_id.as_ref()).map(Ids::ids) {
+    if let Some(ids) = assignees {
         crate::services::people::set_issue(&state, &v, &p, &i, &ids).await?;
     }
     let i = crate::api::issues::plan(&state, &v, &p, i, req.milestone_id, req.due_date.as_deref()).await?;

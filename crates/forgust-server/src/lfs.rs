@@ -13,7 +13,7 @@ use futures::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::authz::{ProjectAction, can_project};
+use crate::auth::authz::{ProjectAction, asking, can_project, one_of_many};
 use crate::auth::{ClientIp, Principal};
 use crate::blob::lfs_key;
 use crate::crypto;
@@ -60,6 +60,8 @@ pub(crate) struct Access {
 
 /// (can read, can write) for the request, credentials checked once. LFS also
 /// accepts the short-lived tokens that `git-lfs-authenticate` hands out over SSH.
+/// `write` only says what they could do (a download asks too): what writes checks
+/// again as it does, for the audit log.
 pub(crate) async fn access(state: &AppState, project: &Project, headers: &HeaderMap, ip: ClientIp) -> ApiResult<Access> {
     if let Some(token) = lfs_ssh_token(headers) {
         let t = forgust_db::tokens::find_lfs_ssh_token(&state.db, &crypto::token_hash(&token)).await?.ok_or(ApiError::Unauthorized)?;
@@ -77,13 +79,14 @@ pub(crate) async fn access(state: &AppState, project: &Project, headers: &Header
             "deploy_key" => Principal::DeployKey { key_id: t.principal_id },
             _ => return Err(ApiError::Unauthorized),
         };
+        crate::auth::requested_by(&principal);
         let read = can_project(state, &principal, ProjectAction::ReadCode, project).await?;
-        let write = read && t.can_write && can_project(state, &principal, ProjectAction::Push, project).await?;
+        let write = read && t.can_write && asking(can_project(state, &principal, ProjectAction::Push, project)).await?;
         return Ok(Access { read, write, signed_in: true, principal });
     }
     let principal = basic_principal(state, headers, ip).await?;
     let read = can_project(state, &principal, ProjectAction::ReadCode, project).await?;
-    let write = read && can_project(state, &principal, ProjectAction::Push, project).await?;
+    let write = read && asking(can_project(state, &principal, ProjectAction::Push, project)).await?;
     let signed_in = !matches!(principal, Principal::Anonymous);
     Ok(Access { read, write, signed_in, principal })
 }
@@ -101,6 +104,7 @@ pub async fn handle(state: AppState, project: Project, rest: String, req: Reques
         match access(&state, &project, req.headers(), ClientIp::of(&state, req.headers(), req.extensions())).await {
             Ok(a) => a,
             Err(ApiError::Unauthorized) => return Ok(lfs_error(StatusCode::UNAUTHORIZED, "Credentials needed")),
+            Err(ApiError::TokenRefused(why)) => return Ok(lfs_error(StatusCode::UNAUTHORIZED, why)),
             Err(ApiError::NotFound) => return Ok(lfs_error(StatusCode::NOT_FOUND, "Repository not found")),
             Err(e) => return Err(e),
         };
@@ -118,6 +122,10 @@ pub async fn handle(state: AppState, project: Project, rest: String, req: Reques
         (Method::PUT, p) if p.starts_with("objects/") => {
             if !write {
                 return Ok(lfs_error(StatusCode::FORBIDDEN, "You cannot push to this repository"));
+            }
+            // only their rights are audited: no need to ask again for each file of the others
+            if principal.is_admin() {
+                one_of_many(can_project(&state, &principal, ProjectAction::Push, &project)).await?;
             }
             let oid = p["objects/".len()..].to_string();
             upload(state, project, oid, req).await
@@ -201,6 +209,9 @@ async fn locks(
             if p.is_empty() || p.len() > 4096 || p.split('/').any(|s| s == ".." || s.is_empty()) {
                 return Ok(lfs_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid path"));
             }
+            if !can_project(&state, &principal, ProjectAction::Push, &project).await? {
+                return Ok(lfs_error(StatusCode::FORBIDDEN, "You cannot push to this repository"));
+            }
             let ref_name = body.git_ref.as_ref().and_then(|r| r.get("name")).and_then(|n| n.as_str()).map(str::to_string);
             match forgust_db::lfs_locks::create(&state.db, project.id, &p, u.id, ref_name.as_deref()).await? {
                 Some(id) => {
@@ -218,11 +229,15 @@ async fn locks(
             }
         }
         (Method::POST, "locks/verify") => {
-            let Some(u) = user else { return Ok(lfs_error(StatusCode::FORBIDDEN, "You cannot push to this repository")) };
+            if !write {
+                return Ok(lfs_error(StatusCode::FORBIDDEN, "You cannot push to this repository"));
+            }
+            // a deploy key holds no lock: they are all someone else's
+            let me = user.map(|u| u.id);
             let (after, limit) = page(body.cursor.as_deref(), body.limit);
             let list = forgust_db::lfs_locks::list(&state.db, project.id, None, None, after, limit + 1).await?;
             let next = (list.len() as i64 > limit).then(|| list[limit as usize - 1].id.to_string());
-            let (ours, theirs): (Vec<_>, Vec<_>) = list.iter().take(limit as usize).partition(|l| l.owner_id == u.id);
+            let (ours, theirs): (Vec<_>, Vec<_>) = list.iter().take(limit as usize).partition(|l| Some(l.owner_id) == me);
             Ok(json_lfs(json!({
                 "ours": ours.into_iter().map(lock_json).collect::<Vec<_>>(),
                 "theirs": theirs.into_iter().map(lock_json).collect::<Vec<_>>(),
@@ -247,8 +262,10 @@ async fn locks(
                 if !can_project(&state, &principal, ProjectAction::Admin, &project).await? {
                     return Ok(lfs_error(StatusCode::FORBIDDEN, "only a Maintainer can unlock someone else's lock"));
                 }
+            } else if !can_project(&state, &principal, ProjectAction::Push, &project).await? {
+                return Ok(lfs_error(StatusCode::FORBIDDEN, "You cannot push to this repository"));
             }
-            forgust_db::lfs_locks::delete(&state.db, project.id, id).await?;
+            crate::services::remove_lfs_lock(&state, &principal, &lock, u.id).await?;
             Ok(json_lfs(json!({ "lock": lock_json(&lock) })))
         }
         _ => Ok(lfs_error(StatusCode::NOT_FOUND, "Not found")),

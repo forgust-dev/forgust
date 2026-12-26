@@ -19,10 +19,10 @@ pub struct GitLab {
 
 impl GitLab {
     /// `web` is the instance's address, `api` its checked `/api/v4/` root.
-    pub fn new(web: Url, api: Url, addrs: Vec<std::net::SocketAddr>, token: &str) -> Result<GitLab> {
+    pub fn new(web: Url, api: Url, addrs: Vec<std::net::SocketAddr>, token: &str, max_list: usize) -> Result<GitLab> {
         // no token: public projects only
         let auth = if token.is_empty() { reqwest::header::HeaderMap::new() } else { Http::header("private-token", token)? };
-        let http = Http::new(api, addrs, auth)?;
+        let http = Http::new(api, addrs, auth, max_list)?;
         Ok(GitLab { http, web, token: token.to_string(), lookups_off: Default::default() })
     }
 }

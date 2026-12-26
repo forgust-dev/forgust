@@ -134,6 +134,8 @@ pub struct GroupDetail {
     pub can_admin: bool,
     /// Where the images of its projects are, `image` being what each starts with; none while the registry is off.
     pub registry: Option<RegistryAddress>,
+    /// Where its projects' packages are, `PROJECT` standing for one; none while the package registry is off.
+    pub packages: Option<PackageAddresses>,
 }
 
 /// Where a project's images are pushed and pulled.
@@ -143,6 +145,22 @@ pub struct RegistryAddress {
     pub host: String,
     /// `CI_REGISTRY_IMAGE`.
     pub image: String,
+}
+
+/// Where a project's packages are published and installed.
+#[derive(Serialize, ToSchema)]
+pub struct PackageAddresses {
+    pub python: PythonIndex,
+}
+
+#[derive(Clone, Serialize, ToSchema)]
+pub struct PythonIndex {
+    /// Where twine and uv publish.
+    pub publish: String,
+    /// The index pip and uv install from.
+    pub index: String,
+    /// What uv is told to call it: a file may name several.
+    pub index_name: String,
 }
 
 /// The URL of a project's avatar, versioned by when it was set; none without one.
@@ -248,8 +266,12 @@ pub struct ProjectDetail {
     pub starred: bool,
     /// Where its images are; none while the registry is off.
     pub registry: Option<RegistryAddress>,
-    /// What its registry holds: nothing for who can't read its code.
+    /// Where its packages are; none while the package registry is off.
+    pub packages: Option<PackageAddresses>,
+    /// What its registries hold: nothing for who can't read its code.
     pub registry_parts: Vec<forgust_db::registry::RegistryPart>,
+    /// The formats it has packages of (`pypi`): nothing for who can't install them.
+    pub package_formats: Vec<&'static str>,
 }
 
 /// A quota and what it holds.

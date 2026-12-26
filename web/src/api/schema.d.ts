@@ -205,6 +205,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/image_versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The versions its registry has of an image the instance's own jobs run in, asked from the server (administrators only). */
+        post: operations["image_versions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/jobs": {
         parameters: {
             query?: never;
@@ -2081,7 +2098,11 @@ export interface paths {
         /** Public projects, and internal ones for signed-in users, most recently active first; `search` filters by path. */
         get: operations["explore"];
         put?: never;
-        /** Create a project in a namespace (your own by default) with its default branch protected (who may create projects there). */
+        /**
+         * Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).
+         *     In a group you get the Maintainer role on it, or keep a higher one you have there: its visibility, its path and its
+         *     deletion stay with the group's Owners.
+         */
         post: operations["create"];
         delete?: never;
         options?: never;
@@ -3910,6 +3931,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project's Python packages, the last published first, each with the version an install picks. */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/packages/{package_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the project's packages, with all its versions. */
+        get: operations["show"];
+        put?: never;
+        post?: never;
+        /** Delete a package with all its versions (Maintainers): their files' names cannot be published again. */
+        delete: operations["delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/packages/{package_id}/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a file of a package. */
+        get: operations["file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/packages/{package_id}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A version of a package: what it says of itself, its README, its files. */
+        get: operations["version"];
+        put?: never;
+        post?: never;
+        /** Delete a version with its files (Maintainers): their names cannot be published again. Yanking is enough for one that is only broken. */
+        delete: operations["delete_version"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/packages/{package_id}/versions/{version}/unyank": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer a yanked version again (Developers). */
+        post: operations["unyank"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/packages/{package_id}/versions/{version}/yank": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Yank a version (Developers): installs no longer pick it, only who asks for that very version gets it. Again, with another reason, to change the reason. */
+        post: operations["yank"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/pages": {
         parameters: {
             query?: never;
@@ -5643,7 +5768,8 @@ export interface paths {
         put?: never;
         /**
          * One-click unsubscribe (RFC 8058, `List-Unsubscribe-Post`): the link's
-         *     signature is the authorization; the project's emails stop for that person.
+         *     signature is the authorization; the project's emails stop for that person,
+         *     who still finds what happens there in the app.
          */
         post: operations["unsubscribe"];
         delete?: never;
@@ -6876,7 +7002,10 @@ export interface components {
         };
         AddMember: {
             access_level: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the access ends. Left out, a change keeps the end there is; null takes it away.
+             */
             expires_at?: string | null;
             /** Format: int64 */
             user_id?: number | null;
@@ -7293,6 +7422,8 @@ export interface components {
         };
         AutoMergeBody: {
             method?: components["schemas"]["MergeMethod"] | null;
+            /** @description A pipeline that fails cancels it, even where the project does not require one to succeed. */
+            needs_pipeline?: boolean;
             /** @description Default: the MR's own choice. */
             remove_source_branch?: boolean | null;
             /** @description The source head the user reviewed (from merge_status.head_sha). */
@@ -7973,6 +8104,12 @@ export interface components {
             id: string;
         };
         CompareResponse: {
+            /**
+             * Format: int64
+             * @description How many there are, listed or not.
+             */
+            commit_count: number;
+            /** @description The newest 250. */
             commits: components["schemas"]["CommitInfo"][];
             diff: components["schemas"]["Diff"];
             from: string;
@@ -8215,7 +8352,8 @@ export interface components {
             name: string;
             /**
              * @description `api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the
-             *     registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads).
+             *     registry's images and charts alone, `read_registry` or `write_registry`; the packages alone,
+             *     `read_package_registry` or `write_package_registry`; `mcp` (an AI assistant that only reads).
              */
             scopes: string[];
         };
@@ -8223,7 +8361,10 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             name: string;
-            /** @description `read_repository`, `write_repository`, `read_registry`, `write_registry`. */
+            /**
+             * @description `read_repository`, `write_repository`, `read_registry`, `write_registry`, `read_package_registry`,
+             *     `write_package_registry`.
+             */
             scopes: string[];
         };
         CreateGroup: {
@@ -8328,8 +8469,9 @@ export interface components {
             name: string;
             /**
              * @description `api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the
-             *     registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only
-             *     reads); `admin_mode`, for an administrator's.
+             *     registry's images and charts alone, `read_registry` or `write_registry`; the packages alone,
+             *     `read_package_registry` or `write_package_registry`; `mcp` (an AI assistant that only reads); `admin_mode`, for
+             *     an administrator's.
              */
             scopes: string[];
         };
@@ -8882,6 +9024,7 @@ export interface components {
             can_admin: boolean;
             can_create_project: boolean;
             can_create_subgroup: boolean;
+            packages?: components["schemas"]["PackageAddresses"] | null;
             policy?: components["schemas"]["OrgPolicyDto"] | null;
             registry?: components["schemas"]["RegistryAddress"] | null;
         };
@@ -9166,6 +9309,21 @@ export interface components {
             /** @description Its other tags that say a commit's sha, the shortest first (`e37a083f`, `main-e37a083f`). */
             same_shas: string[];
         };
+        ImageVersions: {
+            /** @description Older ones were left out. */
+            more: boolean;
+            /** @description Tags, the newest version first. */
+            versions: string[];
+        };
+        ImageVersionsBody: {
+            /**
+             * @description An image as the settings take it, `registry/name:tag`: its registry is asked. The
+             *     versions are of the same variant as its tag (`-full`, `-fips`).
+             */
+            image: string;
+            /** @description It is dependency updates' image: ask with the credentials saved there to pull it. */
+            renovate?: boolean;
+        };
         ImagesPage: {
             /** @description What they are listed by. */
             by: components["schemas"]["ListedBy"];
@@ -9390,7 +9548,7 @@ export interface components {
          * @description What makes a package this project's: the address its registry declares.
          * @enum {string}
          */
-        InstallVia: "project" | "import" | "mirror";
+        InstallVia: "project" | "import" | "mirror" | "hosted";
         InstanceCounts: {
             /**
              * Format: int64
@@ -9830,6 +9988,8 @@ export interface components {
         LevelDto: {
             /** @description The level that applies (a project's `global` resolved). */
             effective: string;
+            /** @description False once the project's emails were stopped from one of them; choosing a level sends them again. */
+            emails: boolean;
             level: string;
         };
         LfsInfo: {
@@ -10572,6 +10732,8 @@ export interface components {
             approval_rules: components["schemas"]["RuleStatus"][];
             /** @description Human-readable reasons it cannot be merged yet. */
             blockers: string[];
+            /** @description On a train, and the viewer may take it off: they added it, or may merge. */
+            can_leave_train: boolean;
             /** @description True when every check passes and the viewer may merge. */
             can_merge: boolean;
             conflicts: string[];
@@ -11223,6 +11385,87 @@ export interface components {
             users: number;
             version: string;
         };
+        Package: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description As its last upload writes it (`My_Tool`). */
+            display_name: string;
+            /** @description `pypi`. */
+            format: string;
+            /** Format: int64 */
+            id: number;
+            /** @description As its format compares names (`my-tool`). */
+            name: string;
+        };
+        /** @description Where a project's packages are published and installed. */
+        PackageAddresses: {
+            python: components["schemas"]["PythonIndex"];
+        };
+        PackageDetail: components["schemas"]["Package"] & {
+            /** @description The version an install picks. */
+            latest: string;
+            /** @description The newest first, by the format's own order. */
+            versions: components["schemas"]["PackageVersion"][];
+        };
+        PackageFile: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+        };
+        PackageSummary: components["schemas"]["Package"] & {
+            /** @description The version an install picks: the newest one neither yanked nor a pre-release, else the newest there is. */
+            latest: components["schemas"]["PackageVersion"];
+            /** Format: int64 */
+            versions_count: number;
+        };
+        /** @description A link a package gives (`Homepage`, `Source`). */
+        PackageUrl: {
+            label: string;
+            url: string;
+        };
+        /** @description A version of a package, as a list says it. */
+        PackageVersion: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description The CI job that did.
+             */
+            job_id?: number | null;
+            job_name?: string | null;
+            /** @description Who published it: a username, theirs too when a job did. */
+            published_by?: string | null;
+            /** @description The commit that job ran on. */
+            sha?: string | null;
+            /**
+             * Format: int64
+             * @description Bytes of its files.
+             */
+            size: number;
+            /** @description What the package says it is, in a line. */
+            summary?: string | null;
+            version: string;
+            /**
+             * Format: date-time
+             * @description Yanked: installed only by who asks for this very version.
+             */
+            yanked_at?: string | null;
+            yanked_reason?: string | null;
+        };
+        PackageVersionDetail: {
+            about: components["schemas"]["PythonMetadata"];
+            files: components["schemas"]["PackageFile"][];
+            /** @description Its README, rendered. */
+            readme_html?: string | null;
+            version: components["schemas"]["PackageVersion"];
+        };
         PagesDeployment: {
             /** Format: int64 */
             build_id: number;
@@ -11537,6 +11780,9 @@ export interface components {
              */
             can_write_repository: boolean;
             empty_repo: boolean;
+            /** @description The formats it has packages of (`pypi`): nothing for who can't install them. */
+            package_formats: string[];
+            packages?: components["schemas"]["PackageAddresses"] | null;
             /**
              * @description The repository is a pull mirror of this address: its branches and tags
              *     come from there, and are read-only here.
@@ -11545,7 +11791,7 @@ export interface components {
             /** @description Older paths that still redirect here. */
             redirects: string[];
             registry?: components["schemas"]["RegistryAddress"] | null;
-            /** @description What its registry holds: nothing for who can't read its code. */
+            /** @description What its registries hold: nothing for who can't read its code. */
             registry_parts: components["schemas"]["RegistryPart"][];
             /** @description The viewer starred it (never for someone signed out or a token). */
             starred: boolean;
@@ -11653,6 +11899,11 @@ export interface components {
             full_path: string;
             /** Format: int64 */
             lfs: number;
+            /**
+             * Format: int64
+             * @description Files of its packages.
+             */
+            packages: number;
             /** Format: int64 */
             project_id: number;
             /**
@@ -11742,6 +11993,8 @@ export interface components {
             name: string;
         };
         ProtectTag: {
+            /** @description Deploy keys that may push create them too. */
+            allow_deploy_keys?: boolean;
             /** @description `no_one`, `developer` or `maintainer`. */
             create_access_level?: string;
             /** @description Tag name or glob, e.g. `v*`. */
@@ -11766,6 +12019,8 @@ export interface components {
             name: string;
         };
         ProtectedTagDto: {
+            /** @description Deploy keys that may push create them too. */
+            allow_deploy_keys: boolean;
             /** @description `no_one`, `developer` or `maintainer`. */
             create_access_level: string;
             /** Format: int64 */
@@ -11808,6 +12063,35 @@ export interface components {
         PushedImage: components["schemas"]["BuiltImage"] & {
             /** @description What to pull, but for its tag: `host/group/project[/name]`. */
             location: string;
+        };
+        PythonIndex: {
+            /** @description The index pip and uv install from. */
+            index: string;
+            /** @description What uv is told to call it: a file may name several. */
+            index_name: string;
+            /** @description Where twine and uv publish. */
+            publish: string;
+        };
+        /** @description What a Python package says of itself. */
+        PythonMetadata: {
+            /** @default null */
+            author: string | null;
+            /** @default null */
+            license: string | null;
+            /**
+             * @description The packages it depends on (`httpx>=0.27; extra == "http"`).
+             * @default []
+             */
+            requires: string[];
+            /**
+             * @description The Python versions it runs on (`>=3.10`).
+             * @default null
+             */
+            requires_python: string | null;
+            /** @default null */
+            summary: string | null;
+            /** @default [] */
+            urls: components["schemas"]["PackageUrl"][];
         };
         /** @description How long jobs waited for a runner (from pending to picked up), by the tags they asked for. */
         QueueTime: {
@@ -11936,7 +12220,7 @@ export interface components {
          */
         RegistryPart: "containers" | "helm";
         RelatedMr: {
-            /** @description Its description closes this issue when it merges (`Closes #12`). */
+            /** @description Its description closes this issue when it merges (`Closes #12`), into the default branch. */
             closes: boolean;
             /** Format: int64 */
             iid: number;
@@ -12202,6 +12486,11 @@ export interface components {
             token?: string | null;
         };
         Reviewer: components["schemas"]["UserBrief"] & {
+            /**
+             * @description The changes they requested hold the merge, also once the author asked them to look again:
+             *     until they approve, or someone other than the author asks them again or removes them.
+             */
+            changes_pending: boolean;
             /**
              * Format: int64
              * @description The comment changes were requested with (when `state` is requested_changes).
@@ -12782,7 +13071,10 @@ export interface components {
             max_access_level: string;
         };
         ShareRequest: {
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the access ends. Left out, a change keeps the end there is; null takes it away.
+             */
             expires_at?: string | null;
             /** Format: int64 */
             group_id: number;
@@ -12968,6 +13260,11 @@ export interface components {
             lfs: number;
             /**
              * Format: int64
+             * @description Files of packages.
+             */
+            packages: number;
+            /**
+             * Format: int64
              * @description Each image layer once.
              */
             registry: number;
@@ -13015,6 +13312,11 @@ export interface components {
             artifacts_bytes: number;
             /** Format: int64 */
             lfs_bytes: number;
+            /**
+             * Format: int64
+             * @description Files of its packages.
+             */
+            packages_bytes: number;
             /**
              * Format: int64
              * @description Container images: the distinct blobs its repositories use.
@@ -13296,8 +13598,8 @@ export interface components {
             path: string;
         };
         Unsubscription: {
-            /** @description The person's level for the project now. */
-            level: string;
+            /** @description Emails about it still go to the person. */
+            emails: boolean;
             project: string;
         };
         UpdateGroup: {
@@ -13545,7 +13847,8 @@ export interface components {
             signer?: string | null;
             /**
              * @description `verified`; `unverified` (good signature, but the committer email is not
-             *     the key owner's confirmed address); `unknown_key` (no user registered
+             *     the key owner's confirmed address, or the key was revoked, or had expired
+             *     when it signed); `unknown_key` (no user registered
              *     the key for signing); `bad_signature`; `unsupported` (X.509).
              */
             verification_status: string;
@@ -13692,6 +13995,10 @@ export interface components {
             message: string;
             /** @description Where in the document, e.g. `jobs.test.steps[0]`; empty for the whole file. */
             path: string;
+        };
+        YankPackage: {
+            /** @description Shown to who installs it all the same (`broken on Windows`). */
+            reason?: string | null;
         };
         /** @description A part you know that is broken now. */
         YourBrokenBlock: {
@@ -13998,6 +14305,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    image_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageVersionsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageVersions"];
+                };
             };
         };
     };
@@ -19476,6 +19806,152 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageSummary"][];
+                };
+            };
+        };
+    };
+    show: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageDetail"];
+                };
+            };
+        };
+    };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageVersionDetail"];
+                };
+            };
+        };
+    };
+    delete_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unyank: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    yank: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["YankPackage"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     pages: {
         parameters: {
             query?: never;
@@ -21116,11 +21592,11 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Part of the name. */
+                /** @description Part of the name (the one of exactly that name comes first). */
                 search: string;
                 /** @description Page, from 1. */
                 page: number;
-                /** @description At most 100; 40 by default. */
+                /** @description At most 1000 (100 with `details`); 40 by default. */
                 per_page: number;
                 /**
                  * @description Branches only: each one's distance from the default branch, latest pipeline and open

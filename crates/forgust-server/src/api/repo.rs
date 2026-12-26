@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 
 use super::project_for;
 use crate::auth::Viewer;
-use crate::auth::authz::ProjectAction;
+use crate::auth::authz::{ProjectAction, can_project};
 use crate::error::{ApiError, ApiResult};
 use crate::languages::is_binary;
 use crate::render;
@@ -427,7 +427,7 @@ fn preview_of(name: &str) -> Option<FilePreview> {
 
 /// The most the raw endpoint serves from the repository (an LFS object is streamed, whatever its size).
 fn raw_limit(state: &AppState) -> u64 {
-    state.cfg.limits.max_raw_bytes.min(256 << 20)
+    state.cfg.limits.max_raw_bytes.min(crate::config::MAX_RAW_BYTES)
 }
 
 async fn render_blob(state: &AppState, p: &Project, git_ref: &str, commit: &str, path: &str) -> ApiResult<BlobResponse> {
@@ -599,22 +599,33 @@ pub async fn readme(
         let Some(e) = candidates.first() else { return Ok(None) };
         let blob = state.storage.blob(p.id, &commit, &e.path, state.cfg.limits.max_render_bytes).await?;
         let text = String::from_utf8_lossy(&blob.data).into_owned();
-        let html = if render::is_markdown(&e.name) {
-            let (hl, images) = (state.highlighter.clone(), state.images.clone());
-            let (project_url, git_ref, dir) = (format!("/{}", p.full_path), git_ref.clone(), dir.clone());
-            tokio::task::spawn_blocking(move || {
-                let extras = render::MarkdownExtras { images: images.as_ref(), code: Some(&hl) };
-                render::markdown_with(&text, &project_url, &git_ref, &dir, extras)
-            })
-            .await
-            .map_err(|e| ApiError::Internal(e.into()))?
-        } else {
-            format!("<pre>{}</pre>", render::escape_html(&text))
-        };
+        let html = readme_html(&state, &p, text, render::is_markdown(&e.name), git_ref.clone(), dir.clone()).await?;
         Ok(Some(ReadmeResponse { path: e.path.clone(), html }))
     })
     .await?;
     linked_here(&state, &p, &v, answer, "html").await
+}
+
+/// A README: Markdown with its links read in `dir` at `git_ref`, anything else as it is written.
+pub(super) async fn readme_html(
+    state: &AppState,
+    p: &Project,
+    text: String,
+    markdown: bool,
+    git_ref: String,
+    dir: String,
+) -> ApiResult<String> {
+    if !markdown {
+        return Ok(format!("<pre>{}</pre>", render::escape_html(&text)));
+    }
+    let (hl, images) = (state.highlighter.clone(), state.images.clone());
+    let project_url = format!("/{}", p.full_path);
+    tokio::task::spawn_blocking(move || {
+        let extras = render::MarkdownExtras { images: images.as_ref(), code: Some(&hl) };
+        render::markdown_with(&text, &project_url, &git_ref, &dir, extras)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -780,7 +791,10 @@ pub struct CompareResponse {
     pub from: String,
     pub to: String,
     pub merge_base: Option<String>,
+    /// The newest 250.
     pub commits: Vec<forgust_storage::CommitInfo>,
+    /// How many there are, listed or not.
+    pub commit_count: u64,
     pub diff: forgust_storage::Diff,
 }
 
@@ -802,11 +816,16 @@ pub async fn compare(
     cached(&state, key, || async {
         let base = state.storage.merge_base(p.id, &from, &to).await?;
         let diff_from = if q.straight { Some(from.clone()) } else { base.clone().or(Some(from.clone())) };
-        let mut commits = state.storage.log_between(p.id, &from, &to, 250).await?;
+        const LISTED: usize = 250;
+        let mut commits = state.storage.log_between(p.id, &from, &to, LISTED).await?;
+        let commit_count = match commits.len() {
+            LISTED => state.storage.count_between(p.id, &from, &to).await?,
+            n => n as u64,
+        };
         crate::services::people::link_commits(&state, &mut commits).await;
         let mut diff = state.storage.diff(p.id, diff_from.as_deref(), &to, opts).await?;
         highlight_diff(&state, p.id, &mut diff).await;
-        Ok(CompareResponse { from: from.clone(), to: to.clone(), merge_base: base, commits, diff })
+        Ok(CompareResponse { from: from.clone(), to: to.clone(), merge_base: base, commits, commit_count, diff })
     })
     .await
 }
@@ -845,13 +864,13 @@ pub struct BranchMergeRequest {
 
 #[derive(Deserialize, utoipa::IntoParams)]
 pub struct RefsQuery {
-    /// Part of the name.
+    /// Part of the name (the one of exactly that name comes first).
     #[serde(default)]
     search: String,
     /// Page, from 1.
     #[serde(default = "one")]
     page: usize,
-    /// At most 100; 40 by default.
+    /// At most 1000 (100 with `details`); 40 by default.
     #[serde(default = "per")]
     per_page: usize,
     /// Branches only: each one's distance from the default branch, latest pipeline and open
@@ -862,12 +881,17 @@ pub struct RefsQuery {
 
 fn page_refs(refs: Vec<RefInfo>, prefix: &str, q: &RefsQuery) -> (Vec<RefInfo>, usize) {
     let search = q.search.to_lowercase();
-    let filtered: Vec<RefInfo> = refs
-        .into_iter()
-        .filter(|r| search.is_empty() || r.name.strip_prefix(prefix).unwrap_or(&r.name).to_lowercase().contains(&search))
-        .collect();
+    let short = |name: &str| name.strip_prefix(prefix).unwrap_or(name).to_string();
+    let mut filtered: Vec<RefInfo> =
+        refs.into_iter().filter(|r| search.is_empty() || short(&r.name).to_lowercase().contains(&search)).collect();
+    if !search.is_empty()
+        && let Some(at) = filtered.iter().position(|r| short(&r.name) == q.search)
+    {
+        filtered[..=at].rotate_right(1);
+    }
     let total = filtered.len();
-    let per = q.per_page.clamp(1, 100);
+    // a branch's details take a walk of its history
+    let per = q.per_page.clamp(1, if q.details { 100 } else { 1000 });
     (filtered.into_iter().skip((q.page.max(1) - 1) * per).take(per).collect(), total)
 }
 
@@ -1149,13 +1173,15 @@ pub async fn markdown(
     Path(id): Path<String>,
     axum::Json(b): axum::Json<MarkdownBody>,
 ) -> ApiResult<axum::Json<MarkdownHtml>> {
-    let p = readable(&state, &v, &id).await?;
+    // a Guest writes issues and comments too
+    let p = project_for(&state, &v, &id, ProjectAction::Read).await?;
+    let code = can_project(&state, &v, ProjectAction::ReadCode, &p).await?;
     if b.text.len() > 200_000 {
         return Err(ApiError::TooLarge("text is too long".into()));
     }
     let r = p.default_branch.clone().unwrap_or_else(|| "main".into());
     // previews are of comments and descriptions: references link as they will
-    Ok(axum::Json(MarkdownHtml { html: crate::services::refs::render_preview(&state, &p, &b.text, &r, &v).await }))
+    Ok(axum::Json(MarkdownHtml { html: crate::services::refs::render_preview(&state, &p, &b.text, &r, code, &v).await }))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1176,7 +1202,9 @@ pub async fn templates(
 ) -> ApiResult<axum::Json<Vec<DescriptionTemplate>>> {
     const MAX: usize = 50;
     const MAX_BYTES: usize = 64 << 10;
-    let p = readable(&state, &v, &id).await?;
+    // an issue's are for whoever may write one, who may not read the code
+    let need = if kind == "issue" { ProjectAction::Read } else { ProjectAction::ReadCode };
+    let p = project_for(&state, &v, &id, need).await?;
     let (dirs, files): (&[&str], &[&str]) = match kind.as_str() {
         "merge_request" => (
             &[".gitlab/merge_request_templates", ".github/PULL_REQUEST_TEMPLATE"],

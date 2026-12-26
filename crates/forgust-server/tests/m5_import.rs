@@ -1898,3 +1898,42 @@ async fn an_empty_sha256_repository_matches_its_forge(pool: sqlx::PgPool) {
     let pid = done["projects"][0]["project_id"].as_i64().unwrap();
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{pid}")).await["object_format"], "sha256");
 }
+
+/// Each source asked may hold a large answer in memory: one person asks a few at once, no more.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn one_person_asks_few_sources_at_once(pool: sqlx::PgPool) {
+    let srv = TestServer::start_with(pool, |c| c.features.imports_allow_local = true).await;
+    let owner = srv.user("olivia", false).await;
+    let other = srv.user("dave", false).await;
+    // a source that takes the connection and says nothing until told
+    let (go, wait) = tokio::sync::watch::channel(false);
+    let (asked, mut hits) = tokio::sync::mpsc::unbounded_channel();
+    let app = axum::Router::new().fallback(move || {
+        let (mut wait, asked) = (wait.clone(), asked.clone());
+        async move {
+            let _ = asked.send(());
+            let _ = wait.wait_for(|go| *go).await;
+            r#"{ "version": "9.0.1+gitea-1.22.0" }"#
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let body = json!({ "source": "gitea", "url": url });
+    let ask = |c: &Client| {
+        let (c, body) = (c.clone(), body.clone());
+        tokio::spawn(async move { c.post("/api/v1/imports/connect", body).await.0 })
+    };
+    let mut waiting: Vec<_> = (0..4).map(|_| ask(&owner)).collect();
+    for _ in 0..4 {
+        hits.recv().await.unwrap();
+    }
+    assert_eq!(ask(&owner).await.unwrap(), 429);
+    waiting.push(ask(&other));
+    hits.recv().await.unwrap();
+    go.send(true).unwrap();
+    for w in waiting {
+        assert_eq!(w.await.unwrap(), 200);
+    }
+    assert_eq!(ask(&owner).await.unwrap(), 200, "their places are free again");
+}

@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use axum::Router;
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::StatusCode;
@@ -10,7 +11,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use forgust_storage::{LocalStorage, LocalStorageConfig};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::Connection;
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
@@ -32,13 +34,33 @@ pub async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
         .acquire_timeout(Duration::from_secs(10))
         .idle_timeout(Duration::from_secs(60))
         .max_lifetime(Duration::from_secs(300));
-    let pool = match with_ca(&cfg.database.url, crate::tls::pem())? {
-        Some(options) => pool.connect_with(options).await?,
-        None => pool.connect(&cfg.database.url).await?,
+    let options = match with_ca(&cfg.database.url, crate::tls::pem())? {
+        Some(options) => options,
+        None => cfg.database.url.parse().context("database.url")?,
+    };
+    let pool = match pool.connect_with(options.clone()).await {
+        Ok(pool) => pool,
+        // the pool tries again until its time is up, and keeps why to itself
+        Err(sqlx::Error::PoolTimedOut) => return Err(why_unreachable(&options).await),
+        Err(e) => return Err(e).with_context(|| unreachable_at(&options)),
     };
     // before migrations or anything else touches it
     supported_postgres(forgust_db::postgres_major(&pool).await?)?;
     Ok(pool)
+}
+
+fn unreachable_at(options: &PgConnectOptions) -> String {
+    format!("cannot connect to PostgreSQL at {}:{} (database.url)", options.get_host(), options.get_port())
+}
+
+/// What one connection of its own says.
+async fn why_unreachable(options: &PgConnectOptions) -> anyhow::Error {
+    let why = match tokio::time::timeout(Duration::from_secs(5), PgConnection::connect_with(options)).await {
+        Ok(Err(e)) => e.into(),
+        Ok(Ok(_)) => anyhow::anyhow!("it answered only after 10 seconds"),
+        Err(_) => anyhow::anyhow!("no answer"),
+    };
+    why.context(unreachable_at(options))
 }
 
 /// A PostgreSQL out of [`forgust_db::POSTGRES_MAJORS`] is refused: its migrations, queries and
@@ -170,7 +192,7 @@ pub async fn build_state(
         login_ip_failures: RateLimiter::new(100, Duration::from_secs(600)),
         ci_signer,
         http_signature_keys: Default::default(),
-        anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute.max(1), Duration::from_secs(60)),
+        anon_heavy_reads: RateLimiter::new(cfg.limits.anonymous_heavy_reads_per_minute, Duration::from_secs(60)),
         audit_throttle: crate::state::AuditThrottle::new(Duration::from_secs(60)),
         forgust_runners: Default::default(),
         runner_ca,
@@ -315,7 +337,7 @@ pub fn router(state: AppState) -> Router {
         // Pages sites (their own hosts, their own headers): before anything else
         .layer(middleware::from_fn_with_state(state.clone(), crate::pages::by_host))
         .layer(middleware::from_fn(track))
-        .layer(middleware::from_fn(crate::auth::authz::read_or_write))
+        .layer(middleware::from_fn_with_state(state.clone(), crate::auth::authz::read_or_write))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(tower_http::trace::DefaultMakeSpan::new().level(tracing::Level::INFO))
@@ -464,5 +486,25 @@ mod postgres_tests {
         for ok in ["2.54.1", "2.55.0", "2.56.1.windows.2", "2.98.0-rc1", "3.0.0"] {
             assert!(super::git_version(ok) >= super::MIN_GIT, "{ok}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_unreachable_database_says_where_and_why() {
+        // a port nobody listens on: taken, then given back
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let options: PgConnectOptions = format!("postgres://forgust:hunter2@127.0.0.1:{port}/forgust").parse().unwrap();
+        let said = format!("{:#}", why_unreachable(&options).await);
+        assert!(said.contains(&format!("127.0.0.1:{port}")) && said.contains("refused") && !said.contains("hunter2"), "{said}");
+    }
+
+    #[test]
+    fn a_bad_sender_is_named() {
+        let Err(e) = crate::services::notify::SmtpMailer::new("smtp://localhost", "not an address") else { panic!("taken") };
+        assert!(e.to_string().contains("email.from (not an address)"), "{e}");
     }
 }

@@ -63,6 +63,8 @@ fn repo_format<F: Default>(given: Option<&str>, parse: fn(&str) -> Option<F>, er
 }
 
 /// Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).
+/// In a group you get the Maintainer role on it, or keep a higher one you have there: its visibility, its path and its
+/// deletion stay with the group's Owners.
 #[utoipa::path(post, path = "/api/v1/projects", request_body = CreateProject, responses((status = 200, body = ProjectDto)), tag = "projects")]
 pub async fn create(
     State(state): State<AppState>,
@@ -144,6 +146,15 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
     let empty = state.storage.is_empty(proj.id).await.unwrap_or(true);
     let pull_mirror = if role.can_read_code { forgust_db::project_mirrors::pulled_from(&state.db, proj.id).await? } else { None };
     let registry = crate::registry::address(&state, &proj.full_path);
+    let packages = crate::packages::addresses(&state, &proj.id.to_string(), &proj.full_path);
+    let mut registry_parts = Vec::new();
+    if role.can_read_code && registry.is_some() {
+        registry_parts = forgust_db::registry::parts(&state.db, proj.id).await?;
+    }
+    let mut package_formats = Vec::new();
+    if role.can_pull_packages && packages.is_some() && forgust_db::packages::any(&state.db, proj.id, forgust_db::packages::PYPI).await? {
+        package_formats.push(forgust_db::packages::PYPI);
+    }
     Ok(Json(ProjectDetail {
         access_level: forgust_db::access::name(if role.bypass { 0 } else { role.level }).into(),
         can_read_code: role.can_read_code,
@@ -165,11 +176,10 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
             Some(u) => forgust_db::stars::starred(&state.db, u.id, proj.id).await?,
             None => false,
         },
-        registry_parts: match role.can_read_code && registry.is_some() {
-            true => forgust_db::registry::parts(&state.db, proj.id).await?,
-            false => vec![],
-        },
+        registry_parts,
+        package_formats,
         registry,
+        packages,
         project: ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?,
     }))
 }
@@ -750,11 +760,18 @@ pub struct ProtectedTagDto {
     pub name: String,
     /// `no_one`, `developer` or `maintainer`.
     pub create_access_level: String,
+    /// Deploy keys that may push create them too.
+    pub allow_deploy_keys: bool,
 }
 
 impl From<forgust_db::protected_branches::ProtectedTag> for ProtectedTagDto {
     fn from(t: forgust_db::protected_branches::ProtectedTag) -> Self {
-        ProtectedTagDto { id: t.id, name: t.name, create_access_level: crate::api::dto::push_level_name(t.create_access_level).into() }
+        ProtectedTagDto {
+            id: t.id,
+            name: t.name,
+            create_access_level: crate::api::dto::push_level_name(t.create_access_level).into(),
+            allow_deploy_keys: t.allow_deploy_keys,
+        }
     }
 }
 
@@ -765,6 +782,9 @@ pub struct ProtectTag {
     /// `no_one`, `developer` or `maintainer`.
     #[serde(default = "maintainer")]
     pub create_access_level: String,
+    /// Deploy keys that may push create them too.
+    #[serde(default)]
+    pub allow_deploy_keys: bool,
 }
 
 /// The project's tag protection rules (who may read the code).
@@ -787,7 +807,8 @@ pub async fn protect_tag(
     Json(req): Json<ProtectTag>,
 ) -> ApiResult<Json<Vec<ProtectedTagDto>>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
-    services::protected_refs::protect_tag(&state, &p, &proj, &req.name, push_level(&req.create_access_level)?).await?;
+    let level = push_level(&req.create_access_level)?;
+    services::protected_refs::protect_tag(&state, &p, &proj, &req.name, level, Some(req.allow_deploy_keys)).await?;
     Ok(Json(forgust_db::protected_branches::tags(&state.db, proj.id).await?.into_iter().map(Into::into).collect()))
 }
 
@@ -823,7 +844,12 @@ pub async fn storage(
         None => None,
     };
     Ok(Json(super::dto::ProjectStorageUse {
-        repository_bytes: total - kinds.uploads_bytes - kinds.artifacts_bytes - kinds.lfs_bytes - kinds.registry_bytes,
+        repository_bytes: total
+            - kinds.uploads_bytes
+            - kinds.artifacts_bytes
+            - kinds.lfs_bytes
+            - kinds.registry_bytes
+            - kinds.packages_bytes,
         total_bytes: total,
         quota: limits.project_quota.map(|q| super::dto::QuotaUse { name: proj.full_path.clone(), used: total, quota: q }),
         namespace,

@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "../../api/query";
+import { keepPreviousData, useQuery, useQueryClient } from "../../api/query";
 import { BookOpen, ExternalLink, FileArchive, Image, Link2, Package, Paperclip, Pencil, Plus, Tag, Trash2, Clock } from "lucide-react";
-import { api, enc, refLink, type S } from "../../api/client";
+import { api, enc, qs, refLink, type S } from "../../api/client";
 import { ago, moment, size } from "../../words";
-import { AS_TYPED, AuthorLink, Badge, Empty, ErrorBox, Field, FieldGroup, ListHead, Q, StateBadge } from "../../components/ui";
+import { AS_TYPED, AuthorLink, Badge, Empty, ErrorBox, Field, FieldGroup, ListHead, Pager, Q, StateBadge, useDebounced, useListed } from "../../components/ui";
 import { DateTimeField } from "../../components/DateField";
+import { useTagPage } from "./Code";
 import { DecisionCard, useUnreleasedDecision } from "./decisions";
 import { Select, Suggest } from "../../components/controls";
 import { Choice, CreatePage, MarkdownField } from "../../components/Create";
@@ -14,7 +15,6 @@ import { composing } from "../../shell/platform";
 import { useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
 import type { Ctx } from "./Project";
-import { useTags } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { DetailHead } from "../../components/DetailHead";
 import { usePageTitle } from "../../shell/title";
@@ -209,11 +209,21 @@ function ReleaseRow({ ctx, r }: { ctx: Ctx; r: S["ReleaseDto"] }) {
   );
 }
 
+const PER_PAGE = 50;
+
 export function Releases({ ctx }: { ctx: Ctx }) {
-  const { t } = useTranslation("code");
-  const q = useQuery({ queryKey: ["releases", ctx.p.id], queryFn: () => api.get<S["ReleaseDto"][]>(`/projects/${ctx.p.id}/releases?per_page=50`) });
+  const { t } = useTranslation(["code", "common"]);
+  const [page, setPage] = useState(1);
+  const read = (n: number) => ({
+    // the first page is the Overview's too
+    queryKey: n === 1 ? ["releases", ctx.p.id] : ["releases", ctx.p.id, "page", n],
+    queryFn: () => api.get<S["ReleaseDto"][]>(`/projects/${ctx.p.id}/releases${qs({ per_page: PER_PAGE, page: n })}`),
+  });
+  const newest = useQuery(read(1));
+  const q = useQuery({ ...read(page), placeholderData: keepPreviousData });
+  const listed = useListed(q, page);
   // newest first; an upcoming release is not the latest one out
-  const latest = q.data ? (q.data.find((r) => !r.upcoming_release) ?? q.data[0]) : undefined;
+  const latest = newest.data?.find((r) => !r.upcoming_release) ?? newest.data?.[0];
   // what waits to be released comes first: the list waits for it, rather than move down when it comes
   const unreleased = useUnreleasedDecision(ctx, latest);
   return (
@@ -227,19 +237,19 @@ export function Releases({ ctx }: { ctx: Ctx }) {
       </ListHead>
       <Q q={q} hold={unreleased.pending}>
         {(list) => {
-          const rest = list.filter((r) => r !== latest);
+          const rest = list.filter((r) => r.id !== latest?.id);
           return (
             <>
-              {unreleased.decision && <DecisionCard d={unreleased.decision} />}
-              {list.length === 0 || !latest ? (
+              {listed === 1 && unreleased.decision && <DecisionCard d={unreleased.decision} />}
+              {list.length === 0 ? (
                 <Empty>{t(ctx.p.can_push ? "releases.none_create" : "releases.none")}</Empty>
               ) : (
                 <>
-                  <ReleaseCard ctx={ctx} r={latest} />
+                  {listed === 1 && latest && <ReleaseCard ctx={ctx} r={latest} />}
                   {rest.length > 0 && (
                     <section className="stack" style={{ gap: 8, marginTop: 10 }} aria-label={t("releases.others")}>
                       <h2 className="section-title">
-                        {t("releases.others")}<span className="section-count"> {rest.length}</span>
+                        {t("releases.others")}{listed === 1 && list.length < PER_PAGE && <span className="section-count"> {rest.length}</span>}
                       </h2>
                       <div className="list rows">
                         {rest.map((r) => (
@@ -254,6 +264,7 @@ export function Releases({ ctx }: { ctx: Ctx }) {
           );
         }}
       </Q>
+      <Pager q={q} page={page} count={q.data?.length} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
     </div>
   );
 }
@@ -329,9 +340,11 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [params] = useSearchParams();
-  // editing a release keeps its tag: no picker
-  const tags = useTags(ctx, { enabled: !r });
   const [tag, setTag] = useState(r?.tag_name ?? params.get("tag") ?? "");
+  // those that match what is typed, that very one first: a project may have thousands
+  const term = useDebounced(tag.trim(), 200);
+  // (editing a release keeps its tag: no picker)
+  const tags = useTagPage(ctx, term, 1, !r);
   const [from, setFrom] = useState(ctx.p.default_branch ?? "main");
   const [tagMessage, setTagMessage] = useState("");
   const [name, setName] = useState(r?.name ?? "");
@@ -345,8 +358,9 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
 
   const named = tag.trim();
   const known = tags.data ?? [];
-  // said once the tags are there: one that exists is not called new meanwhile
-  const isNew = !r && !!named && !tags.isLoading && !known.some((x) => x.name === named);
+  // said once the tags of that name are there: one that exists is not called new meanwhile
+  const looking = !r && (term !== named || tags.isPlaceholderData || tags.isLoading);
+  const isNew = !r && !!named && !looking && !known.some((x) => x.name === named);
   const taken = r ? undefined : known.find((x) => x.name === named)?.release;
 
   const files = async (list: File[]) => {
@@ -401,7 +415,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
       title={r ? t("edit.edit", { name: r.name }) : t("releases.new")}
       sub={r ? <Trans t={t} i18nKey="release_form.on_tag" values={{ tag: r.tag_name }} components={{ code: <code /> }} /> : t("release_form.sub")}
       action={t(r ? "release_form.save" : "release_form.create")}
-      ready={uploading === 0 && !tags.isLoading && !!named && !taken && (!isNew || !!from.trim())}
+      ready={uploading === 0 && !looking && !!named && !taken && (!isNew || !!from.trim())}
       submit={save}
       back={r ? `${ctx.web}/-/releases/${enc(r.tag_name)}` : `${ctx.web}/-/releases`}
       lead={

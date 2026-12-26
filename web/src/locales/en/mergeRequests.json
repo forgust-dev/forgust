@@ -191,7 +191,7 @@
     "canceled": "Auto-merge canceled",
     "set": "Set to auto-merge",
     "set_done": "Set to auto-merge",
-    "hint": "Merges as you once every check passes; new commits or a failed pipeline cancel it"
+    "hint": "Merges as you once every check passes; new commits, or the failure of a pipeline that must succeed, cancel it"
   },
   "train": {
     "first": "Merges next: first on the <code>{{target}}</code> merge train.",
@@ -301,7 +301,7 @@
     "lines": "Commenting on lines {{span}}",
     "placeholder": "Comment on this line",
     "label": "Line comment",
-    "suggest_hint": "Propose new content for this line; the author applies it with one click",
+    "suggest_hint": "Propose new content for this line; whoever can push to the branch applies it with one click",
     "suggest": "Suggest a change"
   },
   "verb": {
@@ -654,12 +654,12 @@
     "tags_no_release_one": "{{count}} tag has no release",
     "tags_no_release_many": "{{count}} tags have no release",
     "tags_no_release_other": "{{count}} tags have no release",
-    "on_since_one": "{{n}} commit on {{ref}} since {{tag}}",
-    "on_since_many": "{{n}} commits on {{ref}} since {{tag}}",
-    "on_since_other": "{{n}} commits on {{ref}} since {{tag}}",
-    "in_since_one": "{{n}} commit in {{name}} since {{tag}}, released {{when}}.",
-    "in_since_many": "{{n}} commits in {{name}} since {{tag}}, released {{when}}.",
-    "in_since_other": "{{n}} commits in {{name}} since {{tag}}, released {{when}}.",
+    "on_since_one": "{{count}} commit on {{ref}} since {{tag}}",
+    "on_since_many": "{{count}} commits on {{ref}} since {{tag}}",
+    "on_since_other": "{{count}} commits on {{ref}} since {{tag}}",
+    "in_since_one": "{{count}} commit in {{name}} since {{tag}}, released {{when}}.",
+    "in_since_many": "{{count}} commits in {{name}} since {{tag}}, released {{when}}.",
+    "in_since_other": "{{count}} commits in {{name}} since {{tag}}, released {{when}}.",
     "was_released": "{{name}} was released {{when}}.",
     "give_notes": "Give a tag its notes and files.",
     "release": "Release {{name}}",

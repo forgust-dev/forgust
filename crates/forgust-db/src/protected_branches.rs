@@ -31,6 +31,12 @@ pub fn matching<'a>(rules: &'a [ProtectedBranch], branch: &str) -> Vec<&'a Prote
     rules.iter().filter(|r| r.matches(branch)).collect()
 }
 
+/// The least role that several rules' push (or merge) levels let, never below Developer: the most
+/// permissive one applies, as in GitLab. None: no one.
+pub fn least(levels: impl Iterator<Item = i16>) -> Option<i16> {
+    levels.filter(|l| *l > 0).map(|l| l.max(crate::access::DEVELOPER)).min()
+}
+
 pub async fn list(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<ProtectedBranch>> {
     sqlx::query_as!(
         ProtectedBranch,
@@ -88,6 +94,8 @@ pub struct ProtectedTag {
     pub project_id: i64,
     pub name: String,
     pub create_access_level: i16,
+    /// Deploy keys that may push create its tags too.
+    pub allow_deploy_keys: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -115,20 +123,22 @@ pub fn tag_refusal(rules: &[ProtectedTag], tag: &str, level: i16) -> Option<Opti
 pub async fn tags(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<ProtectedTag>> {
     sqlx::query_as!(
         ProtectedTag,
-        "SELECT id, project_id, name, create_access_level, created_at FROM protected_tags WHERE project_id = $1 ORDER BY name",
+        "SELECT id, project_id, name, create_access_level, allow_deploy_keys, created_at FROM protected_tags WHERE project_id = $1 ORDER BY name",
         project_id
     )
     .fetch_all(e)
     .await
 }
 
-pub async fn upsert_tag(e: impl PgExecutor<'_>, project_id: i64, name: &str, create: i16) -> Result<i64> {
+pub async fn upsert_tag(e: impl PgExecutor<'_>, project_id: i64, name: &str, create: i16, allow_deploy_keys: bool) -> Result<i64> {
     sqlx::query_scalar!(
-        "INSERT INTO protected_tags (project_id, name, create_access_level) VALUES ($1, $2, $3)
-         ON CONFLICT (project_id, name) DO UPDATE SET create_access_level = EXCLUDED.create_access_level RETURNING id",
+        "INSERT INTO protected_tags (project_id, name, create_access_level, allow_deploy_keys) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (project_id, name) DO UPDATE SET create_access_level = EXCLUDED.create_access_level,
+             allow_deploy_keys = EXCLUDED.allow_deploy_keys RETURNING id",
         project_id,
         name,
-        create
+        create,
+        allow_deploy_keys
     )
     .fetch_one(e)
     .await

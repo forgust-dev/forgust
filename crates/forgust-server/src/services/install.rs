@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use forgust_assay::install::{self as card, Address, Ecosystem, Refusal, Unusable, Usage};
+use forgust_db::packages::Offered;
 use forgust_db::projects::Project;
 use forgust_storage::TreeBlob;
 use reqwest::StatusCode;
@@ -28,8 +29,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
+use crate::api::dto::PythonIndex;
 use crate::config::{InstallCardConfig, PUBLIC_CRATES_IO, PUBLIC_NPM, PUBLIC_PYPI};
 use crate::events::Event;
+use crate::packages::python::normalized;
 use crate::state::AppState;
 
 /// The most files a default branch may have for its commands to be read.
@@ -174,6 +177,8 @@ pub enum InstallVia {
     Import,
     /// The address its pull mirror follows.
     Mirror,
+    /// None: it is published here, in the project's own package registry.
+    Hosted,
 }
 
 // ------------------------------------------------------------ queueing
@@ -611,7 +616,7 @@ async fn pace(state: &AppState, ecosystem: &str) -> anyhow::Result<()> {
 /// Ask a registry (at `base`) about a name.
 async fn fetch(client: &reqwest::Client, e: Ecosystem, base: &str, name: &str, etag: Option<&str>) -> anyhow::Result<Asked> {
     // PyPI redirects to a project's normalized name (PEP 503): asked by it
-    let pypi = pypi_name(name);
+    let pypi = normalized(name);
     let url = match e {
         Ecosystem::Cargo => format!("{base}/api/v1/crates/{name}?include=versions"),
         // a scoped name's slash is escaped, as npm's own client does
@@ -655,21 +660,6 @@ async fn fetch(client: &reqwest::Client, e: Ecosystem, base: &str, name: &str, e
         }
     };
     Ok(Asked::Found(answer, etag))
-}
-
-/// A PyPI project's normalized name (PEP 503): lower case, each run of `-`, `_`, `.` one `-`.
-fn pypi_name(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        if matches!(c, '-' | '_' | '.') {
-            if !out.ends_with('-') {
-                out.push('-');
-            }
-        } else {
-            out.push(c.to_ascii_lowercase());
-        }
-    }
-    out
 }
 
 /// A registry's answer: a JSON object of at most [`MAX_ANSWER_BYTES`].
@@ -717,8 +707,18 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     let here = addresses(state, p).await?;
     let now = Utc::now();
     let mut due = false;
+    let hosted = hosted(state, p, &lines).await?;
     for l in &lines {
         let (Some(e), Some(u)) = (ecosystem(&l.ecosystem), usage(&l.usage)) else { continue };
+        if let Some(h) = hosted.get(&normalized(&l.name)).filter(|_| e == Ecosystem::Pypi) {
+            // published by who may push here: whatever the public registry says of the name
+            let shown = l.shown.unwrap_or(true);
+            if shown || maintainer {
+                let line = hosted_line(state, p, l, u, h);
+                if shown { out.lines.push(line) } else { out.hidden.push(line) }
+            }
+            continue;
+        }
         let asked = !registry_url(cfg, e).is_empty();
         due |= asked && l.answered_at.is_none_or(|a| now - a > FRESH) && l.tried_at.is_none_or(|t| now - t > RETRY);
         let (verified, why) = match verify(l, asked, &here, now) {
@@ -760,6 +760,55 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
         queue_ask(state, p.id).await;
     }
     Ok(out)
+}
+
+/// A package of the card that the project publishes itself, and the version an install gets.
+struct Hosted {
+    package_id: i64,
+    version: String,
+    at: PythonIndex,
+}
+
+/// Those of the card's Python packages that the project's own registry offers, by normalized name.
+async fn hosted(state: &AppState, p: &Project, lines: &[forgust_db::install::Line]) -> anyhow::Result<HashMap<String, Hosted>> {
+    let names: Vec<String> =
+        lines.iter().filter(|l| ecosystem(&l.ecosystem) == Some(Ecosystem::Pypi)).map(|l| normalized(&l.name)).collect();
+    let Some(at) = crate::packages::addresses(state, &p.id.to_string(), &p.full_path).filter(|_| !names.is_empty()) else {
+        return Ok(HashMap::new());
+    };
+    let mut offered: HashMap<String, Vec<Offered>> = HashMap::new();
+    for v in forgust_db::packages::offered(&state.db, p.id, forgust_db::packages::PYPI, &names).await? {
+        offered.entry(v.name.clone()).or_default().push(v);
+    }
+    let of = |(name, versions): (String, Vec<Offered>)| {
+        let v = crate::packages::python::latest(&versions, |v| (&v.version, false))?;
+        Some((name, Hosted { package_id: v.package_id, version: v.version.clone(), at: at.python.clone() }))
+    };
+    Ok(offered.into_iter().filter_map(of).collect())
+}
+
+fn hosted_line(state: &AppState, p: &Project, l: &forgust_db::install::Line, u: Usage, h: &Hosted) -> InstallLine {
+    let verb = match u {
+        Usage::Command => "uv tool install",
+        Usage::Library => "uv add",
+    };
+    InstallLine {
+        ecosystem: l.ecosystem.clone(),
+        name: l.name.clone(),
+        usage: l.usage.clone(),
+        // named: uv then takes the package from this index alone
+        command: format!("{verb} --index {}={} {}", h.at.index_name, h.at.index, l.name),
+        registry: crate::registry::host(state),
+        url: Some(state.cfg.web_url(&format!("{}/-/python_packages/{}", p.full_path, h.package_id))),
+        version: Some(h.version.clone()),
+        verified: true,
+        reason: None,
+        addresses: Vec::new(),
+        via: Some(InstallVia::Hosted),
+        address: None,
+        added: l.added,
+        read: l.read,
+    }
 }
 
 /// What installs the package: from the instance's own registry when it has one.
@@ -871,13 +920,6 @@ struct Here {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pypi_names_as_pypi_writes_them() {
-        assert_eq!(pypi_name("typing_extensions"), "typing-extensions");
-        assert_eq!(pypi_name("Zope.Interface"), "zope-interface");
-        assert_eq!(pypi_name("a-_.b"), "a-b");
-    }
 
     /// A registry of the instance's own is never checked against the public one; its own API is.
     #[test]

@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT metadata, readme, readme_type FROM package_versions WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "metadata",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "metadata"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "readme",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "readme"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "readme_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "readme_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "8186699a304353f983fe6c46e29bce92a6795cfef90fd5748f02fa10ff578204"
+}

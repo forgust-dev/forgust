@@ -15,20 +15,35 @@ pub async fn set_global_level(e: impl PgExecutor<'_>, user_id: i64, level: &str)
     Ok(())
 }
 
-/// The person's choice for the project (`None`: their default applies).
-pub async fn project_level(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<Option<String>> {
-    sqlx::query_scalar!("SELECT level FROM notification_settings WHERE user_id = $1 AND project_id = $2", user_id, project_id)
+/// The person's choice for the project (`None`: their default applies), and
+/// whether its emails go out: not once an email's link stopped them.
+pub async fn project_level(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<(Option<String>, bool)> {
+    let own = sqlx::query!("SELECT level, emails FROM notification_settings WHERE user_id = $1 AND project_id = $2", user_id, project_id)
         .fetch_optional(e)
-        .await
+        .await?;
+    Ok(own.map_or((None, true), |r| (r.level, r.emails)))
 }
 
-/// `None` goes back to the default.
+/// Stop a project's emails to a person (an email's link); the bell goes on as their level says.
+pub async fn stop_emails(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO notification_settings (user_id, project_id, emails) VALUES ($1, $2, false)
+         ON CONFLICT (user_id, project_id) DO UPDATE SET emails = false, updated_at = now()",
+        user_id,
+        project_id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// `None` goes back to the default. Emails that were stopped go out again.
 pub async fn set_project_level(e: impl PgExecutor<'_>, user_id: i64, project_id: i64, level: Option<&str>) -> Result<()> {
     match level {
         Some(l) => {
             sqlx::query!(
                 "INSERT INTO notification_settings (user_id, project_id, level) VALUES ($1, $2, $3)
-                 ON CONFLICT (user_id, project_id) DO UPDATE SET level = $3, updated_at = now()",
+                 ON CONFLICT (user_id, project_id) DO UPDATE SET level = $3, emails = true, updated_at = now()",
                 user_id,
                 project_id,
                 l
@@ -45,12 +60,12 @@ pub async fn set_project_level(e: impl PgExecutor<'_>, user_id: i64, project_id:
     Ok(())
 }
 
-/// Effective level of each of these people for the project.
-pub async fn levels(e: impl PgExecutor<'_>, project_id: i64, user_ids: &[i64]) -> Result<Vec<(i64, String)>> {
+/// Effective level of each of these people for the project, and whether its emails go to them.
+pub async fn levels(e: impl PgExecutor<'_>, project_id: i64, user_ids: &[i64]) -> Result<Vec<(i64, String, bool)>> {
     // `id!`: sqlx, checking against Postgres 17, takes the key of the left side of
     // this join for nullable
     Ok(sqlx::query!(
-        r#"SELECT u.id AS "id!", coalesce(ns.level, u.notification_level) AS "level!"
+        r#"SELECT u.id AS "id!", coalesce(ns.level, u.notification_level) AS "level!", coalesce(ns.emails, true) AS "emails!"
              FROM users u LEFT JOIN notification_settings ns ON ns.user_id = u.id AND ns.project_id = $1
             WHERE u.id = ANY($2)"#,
         project_id,
@@ -59,7 +74,7 @@ pub async fn levels(e: impl PgExecutor<'_>, project_id: i64, user_ids: &[i64]) -
     .fetch_all(e)
     .await?
     .into_iter()
-    .map(|r| (r.id, r.level))
+    .map(|r| (r.id, r.level, r.emails))
     .collect())
 }
 

@@ -85,7 +85,9 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
     }
     if password.starts_with(crypto::prefix::DEPLOY) {
         let token = deploy_token(state, password, Some(username)).await?.ok_or(ApiError::Unauthorized)?;
-        return Ok(Principal::DeployToken { token });
+        let principal = Principal::DeployToken { token };
+        crate::auth::requested_by(&principal);
+        return Ok(principal);
     }
     // a token that doesn't sign in here, or no longer (a job that ended; GitLab's,
     // in a script from before an import): no one's password, nor a guess at one
@@ -112,14 +114,27 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         return Err(ApiError::Unauthorized);
     }
     let user = forgust_db::users::find(&state.db, id).await?.ok_or(ApiError::Unauthorized)?;
-    if !user.is_active() || user.two_factor() {
+    if !user.is_active() {
         return Err(ApiError::Unauthorized);
     }
-    Ok(Principal::User { user, scopes: None })
+    // (the password was right: it says nothing to a guess)
+    if user.two_factor() {
+        return Err(ApiError::TokenRefused(
+            "your account has two-factor authentication on: use a personal access token in place of the password",
+        ));
+    }
+    let principal = Principal::User { user, scopes: None };
+    crate::auth::requested_by(&principal);
+    Ok(principal)
 }
 
 pub fn unauthorized() -> Response {
-    let mut r = (StatusCode::UNAUTHORIZED, "HTTP Basic: Access denied\n").into_response();
+    refused("Access denied")
+}
+
+/// A 401 that says why: git shows it (`remote: ...`), then asks for other credentials.
+fn refused(why: &str) -> Response {
+    let mut r = (StatusCode::UNAUTHORIZED, format!("HTTP Basic: {why}\n")).into_response();
     r.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"Forgust\""));
     r
 }
@@ -140,6 +155,7 @@ pub async fn handle(state: AppState, full_path: String, route: GitRoute, req: Re
     match handle_inner(state, full_path, route, req).await {
         Ok(r) => r,
         Err(ApiError::Unauthorized) => unauthorized(),
+        Err(ApiError::TokenRefused(why)) => refused(why),
         Err(ApiError::NotFound) => (StatusCode::NOT_FOUND, "Repository not found\n").into_response(),
         Err(ApiError::Forbidden(m)) => (StatusCode::FORBIDDEN, format!("{m}\n")).into_response(),
         Err(e) => e.into_response(),
@@ -199,7 +215,12 @@ async fn handle_inner(state: AppState, full_path: String, route: GitRoute, req: 
         GitRoute::Lfs(_) => unreachable!(),
     };
     let action = if service == GitService::ReceivePack { ProjectAction::Push } else { ProjectAction::ReadCode };
-    if !can_project(&state, &principal, action, &project).await? {
+    // a push asks for the refs first, and a large one sends an empty request (`0000`) to try its
+    // credentials: only the request with the push in it uses an administrator's rights
+    let asks = route == GitRoute::InfoRefs || req.headers().get(header::CONTENT_LENGTH).is_some_and(|l| l == "4");
+    let check = can_project(&state, &principal, action, &project);
+    let allowed = if asks { crate::auth::authz::asking(check).await? } else { check.await? };
+    if !allowed {
         if matches!(principal, Principal::Anonymous) {
             return Err(ApiError::Unauthorized);
         }

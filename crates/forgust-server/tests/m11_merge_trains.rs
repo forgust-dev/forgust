@@ -99,6 +99,10 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     assert_eq!(train[0]["merge_request"]["iid"], 1);
     assert_eq!(owner.ok_get(&format!("{}/merge_status", mrp(2))).await["train_position"], 2);
     assert_eq!(owner.post(&format!("{}/merge_train", mrp(1)), json!({})).await.0, 409, "already on it");
+    // the page offers to take it off to those who may
+    for (who, may) in [(&owner, true), (&dev, false)] {
+        assert_eq!(who.ok_get(&format!("{}/merge_status", mrp(2))).await["can_leave_train"], may);
+    }
 
     // car 2 is built on car 1
     let cars = owner.ok_get(&format!("/api/v1/projects/{project}/merge_trains?target_branch=main")).await;
@@ -361,6 +365,14 @@ async fn closing_a_car_takes_it_off_the_train(pool: sqlx::PgPool) {
     }
     wait_jobs(&srv.state).await;
     let mrp = |iid: i64| format!("/api/v1/projects/{project}/merge_requests/{iid}");
+    // beside the train, nothing merges
+    sqlx::query("UPDATE ci_project_settings SET only_merge_if_pipeline_succeeds = false").execute(&srv.state.db).await.unwrap();
+    for how in ["merge", "auto_merge"] {
+        let (code, e) = owner.post(&format!("{}/{how}", mrp(1)), json!({})).await;
+        assert_eq!(code, 409, "{how}: {e}");
+        assert!(e.to_string().contains("merge trains"), "{how}: {e}");
+    }
+    sqlx::query("UPDATE ci_project_settings SET only_merge_if_pipeline_succeeds = true").execute(&srv.state.db).await.unwrap();
     owner.ok_post(&format!("{}/merge_train", mrp(1)), json!({})).await;
     // the box unticked when joining: the branch stays, whatever the MR said
     let car = owner.ok_post(&format!("{}/merge_train", mrp(2)), json!({ "remove_source_branch": false })).await;
@@ -473,8 +485,12 @@ async fn a_merge_the_server_failed_is_tried_again(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "a", "title": "Add a" })).await;
     let mrp = format!("/api/v1/projects/{project}/merge_requests/1");
+    must(git(&work, &["push", "-q", &url, "main:release/1.0"]).await);
+    owner.ok_post(&format!("{mrp}/notes"), json!({ "body": "/backport release/1.0" })).await;
+    wait_jobs(&srv.state).await;
     owner.ok_post(&format!("{mrp}/merge_train"), json!({ "remove_source_branch": true })).await;
     let train = srv.state.storage.resolve(project, "refs/merge-requests/1/train").await.unwrap().unwrap();
+    let before = srv.state.storage.resolve(project, "refs/heads/main").await.unwrap().unwrap();
     // the first two merges recorded fail; a sequence counts even when rolled back
     sqlx::raw_sql(
         "CREATE SEQUENCE tries;
@@ -504,6 +520,17 @@ async fn a_merge_the_server_failed_is_tried_again(pool: sqlx::PgPool) {
     assert_eq!(tries, 3);
     let notes = owner.ok_get(&format!("{mrp}/notes")).await;
     assert!(!notes.to_string().contains("removed this merge request"), "{notes}");
+    // its backport is made once, of what the train brought
+    let backport = eventually("the backport", std::time::Duration::from_secs(30), || async {
+        let all = owner.ok_get(&format!("/api/v1/projects/{project}/merge_requests?state=all")).await;
+        let made: Vec<_> = all.as_array().unwrap().iter().filter(|m| m["target_branch"] == "release/1.0").cloned().collect();
+        assert!(made.len() < 2, "{all}");
+        made.into_iter().next()
+    })
+    .await;
+    assert_eq!(backport["source_branch"], "backport/1/release/1.0", "{backport}");
+    let onto = forgust_db::merge_requests::merged_onto(&srv.state.db, merged["id"].as_i64().unwrap()).await.unwrap();
+    assert_eq!(onto.as_deref(), Some(before.as_str()), "where the target was before the train");
 }
 
 /// With auto-cancel of redundant pipelines on, a car's train pipeline (same
@@ -775,4 +802,73 @@ async fn a_failure_on_the_train_is_followed(pool: sqlx::PgPool) {
     alert.complete(&srv, &[], Outcome::Success).await;
     wait_jobs(&srv.state).await;
     assert_eq!(forgust_db::ci::pipeline(&srv.state.db, id).await.unwrap().unwrap().status, "success", "not canceled as the car left");
+}
+
+/// The train tests a merge of both branches, so the workflows of either: only who may run pipelines
+/// on the source puts it there (a Developer's branch must not run as protected `main`), and the
+/// jobs' tokens name the train, never the branch.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_train_runs_as_no_branch_its_rider_may_not_run(pool: sqlx::PgPool) {
+    use base64::Engine;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let dev = srv.user("dave", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    let mut runner = Runner::start(&srv, &owner, project).await;
+    let work = srv.work_dir("mt-source");
+    push_ci(&srv, &work, REPO, "on: push\njobs: { t: { image: alpine, steps: [{ run: echo }] } }\n", "sha1").await;
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "auto_cancel_redundant": false,
+                    "merge_trains_enabled": true }),
+        )
+        .await;
+    // the Developer's branch, with a workflow of theirs, and `main` a commit further
+    let theirs = "on: merge_request\njobs:\n  steal: { image: alpine, id-tokens: { T: { aud: cloud } }, steps: [{ run: echo }] }\n";
+    must(git(&work, &["checkout", "-q", "-b", "mine", "main"]).await);
+    commit_file(&work, ".forgust/workflows/mine.yml", theirs, "mine").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "mine"]).await);
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    commit_file(&work, "more.txt", "more\n", "more").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let mrs = format!("/api/v1/projects/{project}/merge_requests");
+    dev.ok_post(&mrs, json!({ "source_branch": "main", "target_branch": "mine", "title": "Update mine" })).await;
+    wait_jobs(&srv.state).await;
+    let (s, body) = dev.post(&format!("{mrs}/1/merge_train"), json!({})).await;
+    assert_eq!(s, 403, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("you may not run pipelines on `main`"), "{body}");
+
+    // who may run main's pipelines puts it there: the token is a train's
+    owner.ok_post(&format!("{mrs}/1/merge_train"), json!({})).await;
+    let job = train_job(&srv, &mut runner, 1).await;
+    let jwt = job.get("T").unwrap();
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1).unwrap()).unwrap();
+    let claims: serde_json::Value = serde_json::from_slice(&claims).unwrap();
+    let train = "refs/merge-requests/1/train";
+    assert_eq!((&claims["ref"], &claims["ref_path"], &claims["ref_type"]), (&json!(train), &json!(train), &json!("merge_train")));
+    assert_eq!(claims["sub"], format!("project_path:{REPO}:ref_type:merge_train:ref:{train}"));
+    assert_eq!(claims["ref_protected"], "false");
+
+    // rights lost since: the car leaves when the train is rebuilt
+    must(git(&work, &["checkout", "-q", "-b", "feature"]).await);
+    commit_file(&work, "feature.txt", "x\n", "feature").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "main:side", "feature"]).await);
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "feature", "target_branch": "side", "title": "Feature" })).await;
+    dev.ok_post(&format!("{mrs}/2/merge_train"), json!({})).await;
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/protected_branches"),
+            json!({ "name": "feature", "push_access_level": "maintainer", "merge_access_level": "maintainer" }),
+        )
+        .await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    commit_file(&work, "side.txt", "x\n", "side").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:side"]).await);
+    wait_jobs(&srv.state).await;
+    let notes = owner.ok_get(&format!("{mrs}/2/notes")).await;
+    assert!(notes.to_string().contains("who added it may no longer run pipelines on its source branch"), "{notes}");
 }

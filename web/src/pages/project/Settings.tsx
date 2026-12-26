@@ -361,6 +361,7 @@ function MachineAccessSettings({ ctx }: { ctx: Ctx }) {
           httpUrl: p.http_url,
           sshUrl: p.ssh_url,
           registry: p.registry,
+          packages: p.packages?.python,
           apiUrl: `${window.location.origin}/api/v1/projects/${p.id}`,
           bots: true,
           jobTokens: `${ctx.web}/-/settings/ci_cd#job-token-access`,
@@ -493,8 +494,8 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
               <Field label={t("common:create.description")}>
                 <textarea rows={3} value={g.description} onChange={(e) => general.set({ ...g, description: e.target.value })} />
               </Field>
-              <Field label={t("common:create.visibility")}>
-                <VisibilitySelect value={g.visibility} onChange={(v) => general.set({ ...g, visibility: v })} />
+              <Field label={t("common:create.visibility")} hint={p.can_own ? undefined : t("general.visibility_owner")}>
+                <VisibilitySelect disabled={!p.can_own} value={g.visibility} onChange={(v) => general.set({ ...g, visibility: v })} />
               </Field>
               <Field label={t("general.default_branch")}>
                 <Select
@@ -627,6 +628,29 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** The form of a protection. The name of a rule there is (`named`) fills in what that rule says, to
+ *  change it; a name typed past it (`release`, then `release/*`) gives back what the form had. */
+function useRuleForm<F extends { name: string }>(blank: F, rules: F[] | undefined) {
+  const [form, setForm] = useState(blank);
+  const [before, setBefore] = useState<F | null>(null);
+  const set = (next: F) => {
+    // closed: nothing to give back
+    if (!next.name) setBefore(null);
+    setForm(next);
+  };
+  const named = (name: string) => {
+    const own = before ?? form;
+    const rule = rules?.find((r) => r.name === name);
+    setBefore(rule ? own : null);
+    const from = rule ?? own;
+    // the form's own fields, not the rule's id
+    const next = { ...blank };
+    for (const k of Object.keys(blank) as (keyof F)[]) next[k] = from[k];
+    setForm({ ...next, name });
+  };
+  return [form, set, named] as const;
+}
+
 function ProtectedBranches({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["settings", "nav"]);
   const qc = useQueryClient();
@@ -641,7 +665,7 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
     allow_deploy_keys: false,
     code_owner_approval_required: false,
   };
-  const [form, setForm] = useState(blank);
+  const [form, setForm, named] = useRuleForm(blank, list.data);
   const [adding, setAdding] = useState(false);
   const fresh = useJustAdded();
   const [error, setError] = useState<unknown>(null);
@@ -684,10 +708,13 @@ function ProtectedBranches({ ctx }: { ctx: Ctx }) {
             label={t("branches.name")}
             hint={<Trans t={t} i18nKey="branches.name_hint" components={{ code: <code /> }} />}
           >
-            <input value={form.name} {...AS_TYPED} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <input value={form.name} {...AS_TYPED} onChange={(e) => named(e.target.value)} />
           </Field>
           <Field label={t("branches.allowed")}>
             <Select value={form.push_access_level} onChange={(v) => setForm({ ...form, push_access_level: v })} options={protectLevels()} />
+          </Field>
+          <Field label={t("branches.allowed_merge")}>
+            <Select value={form.merge_access_level} onChange={(v) => setForm({ ...form, merge_access_level: v })} options={protectLevels()} />
           </Field>
         </div>
         <div className="row wrap" style={{ gap: 20 }}>
@@ -806,6 +833,7 @@ function PushRulesForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["PushRu
         <input type="checkbox" checked={r.reject_unsigned_commits} onChange={(e) => setR({ ...r, reject_unsigned_commits: e.target.checked })} />
         {t("push_rules.signed")}
       </label>
+      {r.reject_unsigned_commits && <p className="small muted">{t("push_rules.signed_hint")}</p>}
       <div style={{ maxWidth: 260 }}>
         <Field label={t("push_rules.max_size")} hint={t("push_rules.max_size_hint")}>
           <input type="number" min={0} value={r.max_file_size_mb} onChange={(e) => setR({ ...r, max_file_size_mb: Math.max(0, Number(e.target.value) || 0) })} />
@@ -1132,6 +1160,7 @@ function StorageUse({ ctx }: { ctx: Ctx }) {
           { name: t("storage.kind.artifacts"), few: t("storage.in.artifacts"), bytes: u.artifacts_bytes },
           { name: t("storage.kind.lfs"), few: t("storage.in.lfs"), bytes: u.lfs_bytes },
           { name: t("storage.kind.images"), few: t("storage.in.images"), bytes: u.registry_bytes },
+          { name: t("storage.kind.packages"), few: t("storage.in.packages"), bytes: u.packages_bytes },
         ];
         const held = kinds.filter((k) => k.bytes > 0);
         const empty = kinds.filter((k) => k.bytes <= 0).map((k) => k.few);
@@ -1174,8 +1203,8 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
   const confirm = useConfirm();
   const key = ["protected-tags", ctx.p.id];
   const list = useQuery({ queryKey: key, queryFn: () => api.get<S["ProtectedTagDto"][]>(`/projects/${ctx.p.id}/protected_tags`) });
-  const blank = { name: "", create_access_level: "maintainer" };
-  const [form, setForm] = useState(blank);
+  const blank = { name: "", create_access_level: "maintainer", allow_deploy_keys: false };
+  const [form, setForm, named] = useRuleForm(blank, list.data);
   const [adding, setAdding] = useState(false);
   const fresh = useJustAdded();
   const [error, setError] = useState<unknown>(null);
@@ -1215,12 +1244,16 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
         <ErrorBox error={error} />
         <div className="grid2">
           <Field label={t("tags.name")} hint={t("tags.name_hint")}>
-            <input value={form.name} {...AS_TYPED} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <input value={form.name} {...AS_TYPED} onChange={(e) => named(e.target.value)} />
           </Field>
           <Field label={t("tags.allowed")}>
             <Select value={form.create_access_level} onChange={(v) => setForm({ ...form, create_access_level: v })} options={protectLevels()} />
           </Field>
         </div>
+        <label className="check">
+          <input type="checkbox" checked={form.allow_deploy_keys} onChange={(e) => setForm({ ...form, allow_deploy_keys: e.target.checked })} />
+          {t("tags.allow_keys")}
+        </label>
         <FormActions label={t("tags.protect")} disabled={!form.name} busy={add.isPending} onCancel={close} />
       </form>
       }
@@ -1233,7 +1266,9 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
               <div className={"item" + fresh.fresh(r.name)} key={r.id}>
                 <div className="grow" style={{ minWidth: 0 }}>
                   <code>{r.name}</code>
-                  <div className="small muted">{whoCan("create_tags", r.create_access_level)}</div>
+                  <div className="small muted">
+                    {[whoCan("create_tags", r.create_access_level), r.allow_deploy_keys && t("tags.keys_create")].filter(Boolean).join(" · ")}
+                  </div>
                 </div>
                 <button
                   className="btn small danger"

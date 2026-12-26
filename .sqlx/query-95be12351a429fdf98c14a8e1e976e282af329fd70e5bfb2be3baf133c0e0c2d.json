@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO gpg_keys (user_id, armored, fingerprint, key_ids, emails) VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (fingerprint) DO UPDATE SET armored = EXCLUDED.armored, key_ids = EXCLUDED.key_ids, emails = EXCLUDED.emails\n             WHERE gpg_keys.user_id = EXCLUDED.user_id AND gpg_keys.armored <> EXCLUDED.armored\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "gpg_keys",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "95be12351a429fdf98c14a8e1e976e282af329fd70e5bfb2be3baf133c0e0c2d"
+}

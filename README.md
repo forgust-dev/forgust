@@ -112,6 +112,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Mentions, to-dos and a live inbox
 - Analytics per project and group
 - A bot for `/label`, `/assign`, `/merge`…
+- Backports: `/backport release/1.2`, or a `backport/release/1.2` label, opens the merge request once the original is merged
 
 ### ⚙️ CI/CD
 - [`.forgust/workflows`](crates/forgust-workflows/README.md) on [Forgust's runner](crates/forgust-runner/README.md)
@@ -126,6 +127,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - `[skip ci]` in a commit message: no pipeline for its push or merge request
 - Pages
 - A container registry, for images and Helm charts: each image with all its tags, what is in it, the job and commit it came from, and a cleanup that shows what it would remove
+- A Python package registry in each project: publish with uv or twine, install with uv or pip, yank a version
 - Built-in dependency updates (Renovate), scanners, SBOMs and AI review, run on the instance's Forgust runners; the Smart View's maps are made by the server itself
 
 ### 🔐 Security

@@ -210,13 +210,15 @@
       "ci_caches": "Caches CI",
       "job_logs_archived": "Journaux des jobs (archivés)",
       "job_logs_live": "Journaux des jobs (en base de données)",
-      "registry": "Registre de conteneurs"
+      "registry": "Registre de conteneurs",
+      "packages": "Paquets"
     },
     "orphans": {
       "lfs": "Objets LFS sans enregistrement en base",
       "lfs_unused": "Objets LFS qu’aucun projet n’utilise (supprimés au bout d’un jour)",
       "registry": "Couches et manifestes d’images sans enregistrement en base",
       "registry_uploads": "Envois d’images interrompus",
+      "packages": "Fichiers de paquets sans enregistrement en base",
       "ci": "Artefacts CI et journaux sans job",
       "uploads": "Pièces jointes sans enregistrement en base",
       "avatars": "Avatars d’utilisateurs, de projets et de groupes supprimés",
@@ -257,7 +259,7 @@
     "example": "Par exemple"
   },
   "quota": {
-    "about": "Chaque groupe de premier niveau et chaque espace personnel reçoit ce quota pour l’ensemble de ses projets, sauf s’il a le sien (ci-dessous). Un projet peut aussi avoir le sien. Une fois un quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et fichiers téléversés sont refusés ; les propriétaires reçoivent un e-mail à 80 % et à 100 %.",
+    "about": "Chaque groupe de premier niveau et chaque espace personnel reçoit ce quota pour l’ensemble de ses projets, sauf s’il a le sien (ci-dessous). Un projet peut aussi avoir le sien. Une fois un quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images, paquets et fichiers téléversés sont refusés ; les propriétaires reçoivent un e-mail à 80 % et à 100 %.",
     "default": "Quota par défaut (Go)",
     "no_quota": "Aucun quota",
     "field": "Quota de {{name}} (Go)",
@@ -387,6 +389,15 @@
     "using_it_many": "{{count}} projets l’utilisent",
     "using_it_other": "{{count}} projets l’utilisent"
   },
+  "image": {
+    "version": "Version",
+    "choose": "Choisir une version",
+    "asking": "Interrogation du registre…",
+    "newest_only": "Seules les versions les plus récentes sont listées : saisissez-en une plus ancienne.",
+    "none": "Le registre n’a aucune version de cette image.",
+    "unpinned": "L’empreinte (@sha256:…) figeait l’autre version et a été retirée : ajoutez celle de cette version pour la figer à nouveau.",
+    "type_it": "Vous pouvez toujours saisir la version : ce sont les runners qui récupèrent l’image, pas ce serveur."
+  },
   "instance": {
     "about": "Qui peut s’inscrire, ce qu’un nouveau projet contient au départ, la durée des sessions, les assistants IA, les nouvelles versions et la bannière de chaque page.",
     "sign_in": "Connexion",
@@ -461,7 +472,7 @@
     "image_hint": "Par défaut, la version avec laquelle la CI est testée",
     "at_once": "Exécutions simultanées",
     "pull": "Identifiants de téléchargement de l’image",
-    "pull_about": "Quand l’image de Renovate est dans un registre privé ou un miroir : transmis au runner (DOCKER_AUTH_CONFIG), masqués.",
+    "pull_use": "Quand l’image de Renovate est dans un registre qui demande une connexion : le runner la télécharge avec eux, et le job ne peut pas les lire.",
     "remove_pull": "Supprimer les identifiants",
     "config": "Configuration",
     "config_about": "Ce que propose la merge request d’initialisation, et ce que reçoit chaque exécution.",

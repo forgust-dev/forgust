@@ -282,6 +282,8 @@ pub struct StorageUse {
     pub lfs_bytes: i64,
     /// Container images: the distinct blobs its repositories use.
     pub registry_bytes: i64,
+    /// Files of its packages.
+    pub packages_bytes: i64,
 }
 
 /// What a project keeps in the blob store.
@@ -294,7 +296,8 @@ pub async fn storage_use(e: impl PgExecutor<'_>, project_id: i64) -> Result<Stor
                     WHERE lp.project_id = $1)::bigint AS "lfs_bytes!",
                   (SELECT coalesce(sum(b.size), 0) FROM registry_blobs b
                     WHERE b.digest IN (SELECT l.digest FROM registry_repository_blobs l
-                                         JOIN registry_repositories r ON r.id = l.repository_id WHERE r.project_id = $1))::bigint AS "registry_bytes!""#,
+                                         JOIN registry_repositories r ON r.id = l.repository_id WHERE r.project_id = $1))::bigint AS "registry_bytes!",
+                  (SELECT coalesce(sum(size), 0) FROM package_files WHERE project_id = $1)::bigint AS "packages_bytes!""#,
         project_id
     )
     .fetch_one(e)
@@ -305,5 +308,6 @@ pub async fn storage_use(e: impl PgExecutor<'_>, project_id: i64) -> Result<Stor
         artifacts_bytes: r.artifacts_bytes,
         lfs_bytes: r.lfs_bytes,
         registry_bytes: r.registry_bytes,
+        packages_bytes: r.packages_bytes,
     })
 }

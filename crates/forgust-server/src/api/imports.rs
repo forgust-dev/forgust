@@ -1,6 +1,7 @@
 //! Imports from GitLab, GitHub, Gitea and Forgejo (M5, ADR-0018).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -11,6 +12,7 @@ use utoipa::ToSchema;
 use crate::auth::authz::{GroupAction, require_group};
 use crate::auth::{Principal, SignedIn};
 use crate::error::{ApiError, ApiResult};
+use crate::import::client::FORM_LIST;
 use crate::import::model::{Kind, SourceError, SourceNamespace, SourceProject, Suggested};
 use crate::import::{self, ImportJob, Options};
 use crate::state::AppState;
@@ -24,6 +26,39 @@ const MAX_USERS: i64 = 2000;
 /// How long a source has to answer with suggestions: past it, the path is typed by hand sooner.
 const SUGGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Sources one person asks at once (all their forms): each may hold up to [`FORM_LIST`] in memory.
+const ASKS_PER_USER: usize = 4;
+/// Sources being asked, per user id (no entry: none).
+static ASKING: LazyLock<Mutex<HashMap<i64, usize>>> = LazyLock::new(Mutex::default);
+
+/// One of its user's [`ASKS_PER_USER`], until dropped.
+struct Asking(i64);
+
+impl Asking {
+    fn start(p: &Principal) -> ApiResult<Asking> {
+        let user = p.direct_user().ok_or(ApiError::Unauthorized)?.id;
+        let mut all = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = all.entry(user).or_default();
+        if *n >= ASKS_PER_USER {
+            return Err(ApiError::TooMany("you are already waiting for answers from other servers: try again once they come".into()));
+        }
+        *n += 1;
+        Ok(Asking(user))
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let mut all = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = all.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.0);
+            }
+        }
+    }
+}
+
 fn source_error(e: SourceError) -> ApiError {
     match e {
         SourceError::Refused(m) | SourceError::Other(m) => ApiError::bad(m),
@@ -34,7 +69,7 @@ fn source_error(e: SourceError) -> ApiError {
 
 /// The source behind its checked address, with the token when given.
 async fn open(state: &AppState, kind: Kind, url: &str, token: &str) -> ApiResult<Box<dyn import::model::Source>> {
-    import::connect(state, kind, url, token).await.map_err(source_error)
+    import::connect(state, kind, url, token, FORM_LIST).await.map_err(source_error)
 }
 
 /// The same, refused when it says it is older than the importer supports
@@ -98,7 +133,8 @@ pub struct Connected {
 
 /// Check the address and token, and say where projects can be listed from.
 #[utoipa::path(post, path = "/api/v1/imports/connect", request_body = ConnectBody, responses((status = 200, body = Connected)), tag = "imports")]
-pub async fn connect(State(state): State<AppState>, SignedIn(_, _p): SignedIn, Json(req): Json<ConnectBody>) -> ApiResult<Json<Connected>> {
+pub async fn connect(State(state): State<AppState>, SignedIn(_, p): SignedIn, Json(req): Json<ConnectBody>) -> ApiResult<Json<Connected>> {
+    let _asking = Asking::start(&p)?;
     let (src, version) = open_checked(&state, req.source, &req.url, &req.token).await?;
     if req.token.trim().is_empty() {
         // anonymous: public projects of a user or group named by hand
@@ -127,9 +163,10 @@ pub struct ProjectsBody {
 #[utoipa::path(post, path = "/api/v1/imports/projects", request_body = ProjectsBody, responses((status = 200, body = [SourceProject])), tag = "imports")]
 pub async fn projects(
     State(state): State<AppState>,
-    SignedIn(_, _p): SignedIn,
+    SignedIn(_, p): SignedIn,
     Json(req): Json<ProjectsBody>,
 ) -> ApiResult<Json<Vec<SourceProject>>> {
+    let _asking = Asking::start(&p)?;
     if req.token.trim().is_empty() && req.owner.trim().is_empty() {
         return Err(ApiError::bad("without a token, name the user or group to list"));
     }
@@ -155,9 +192,10 @@ pub struct LookupBody {
 #[utoipa::path(post, path = "/api/v1/imports/lookup", request_body = LookupBody, responses((status = 200, body = SourceProject)), tag = "imports")]
 pub async fn lookup(
     State(state): State<AppState>,
-    SignedIn(_, _p): SignedIn,
+    SignedIn(_, p): SignedIn,
     Json(req): Json<LookupBody>,
 ) -> ApiResult<Json<SourceProject>> {
+    let _asking = Asking::start(&p)?;
     let path = import::project_path(req.source, &req.url, &req.path)
         .ok_or_else(|| ApiError::bad("give a path like owner/project, or the project's URL on this forge"))?;
     let (src, _) = open_checked(&state, req.source, &req.url, &req.token).await?;
@@ -188,10 +226,11 @@ pub struct Suggestions {
 /// typed, the token's own. Never waits: a source that refuses, has reached its limit or is slow
 /// suggests nothing.
 #[utoipa::path(post, path = "/api/v1/imports/suggest", request_body = LookupBody, responses((status = 200, body = Suggestions)), tag = "imports")]
-pub async fn suggest(State(state): State<AppState>, SignedIn(_, _p): SignedIn, Json(req): Json<LookupBody>) -> Json<Suggestions> {
+pub async fn suggest(State(state): State<AppState>, SignedIn(_, p): SignedIn, Json(req): Json<LookupBody>) -> Json<Suggestions> {
     let ask = async {
+        let _asking = Asking::start(&p).ok()?;
         let typed = import::typed(req.source, &req.path, !req.token.trim().is_empty())?;
-        let src = import::connect(&state, req.source, &req.url, &req.token).await.ok()?;
+        let src = import::connect(&state, req.source, &req.url, &req.token, FORM_LIST).await.ok()?;
         src.suggest(typed).await.inspect_err(|e| tracing::debug!(error = %e, "import: nothing to suggest")).ok()
     };
     let (projects, more): Suggested = tokio::time::timeout(SUGGEST_WAIT, ask).await.ok().flatten().unwrap_or_default();
@@ -274,6 +313,7 @@ pub async fn create(
         }
     }
     // check the address, version and token now rather than in the background
+    let _asking = Asking::start(&p0)?;
     let (src, _) = open_checked(&state, source, &req.url, &req.token).await?;
     if !req.token.trim().is_empty() {
         src.whoami().await.map_err(source_error)?;
