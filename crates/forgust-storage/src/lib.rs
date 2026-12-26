@@ -120,6 +120,8 @@ pub trait Storage: Send + Sync + 'static {
     async fn commit_count(&self, repo: i64, rev: &str) -> Result<u64>;
     /// Commits reachable from `to` but not from `from` (`from..to`), newest first.
     async fn log_between(&self, repo: i64, from: &str, to: &str, limit: usize) -> Result<Vec<CommitInfo>>;
+    /// How many `log_between` would list without its limit.
+    async fn count_between(&self, repo: i64, from: &str, to: &str) -> Result<u64>;
     async fn diff(&self, repo: i64, from: Option<&str>, to: &str, opts: DiffOptions) -> Result<Diff>;
     async fn blame(&self, repo: i64, commit: &str, path: &str) -> Result<Vec<BlameHunk>>;
     async fn archive(&self, repo: i64, commit: &str, format: ArchiveFormat, prefix: &str) -> Result<ServiceProcess>;

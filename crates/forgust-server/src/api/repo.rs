@@ -791,7 +791,10 @@ pub struct CompareResponse {
     pub from: String,
     pub to: String,
     pub merge_base: Option<String>,
+    /// The newest 250.
     pub commits: Vec<forgust_storage::CommitInfo>,
+    /// How many there are, listed or not.
+    pub commit_count: u64,
     pub diff: forgust_storage::Diff,
 }
 
@@ -813,11 +816,16 @@ pub async fn compare(
     cached(&state, key, || async {
         let base = state.storage.merge_base(p.id, &from, &to).await?;
         let diff_from = if q.straight { Some(from.clone()) } else { base.clone().or(Some(from.clone())) };
-        let mut commits = state.storage.log_between(p.id, &from, &to, 250).await?;
+        const LISTED: usize = 250;
+        let mut commits = state.storage.log_between(p.id, &from, &to, LISTED).await?;
+        let commit_count = match commits.len() {
+            LISTED => state.storage.count_between(p.id, &from, &to).await?,
+            n => n as u64,
+        };
         crate::services::people::link_commits(&state, &mut commits).await;
         let mut diff = state.storage.diff(p.id, diff_from.as_deref(), &to, opts).await?;
         highlight_diff(&state, p.id, &mut diff).await;
-        Ok(CompareResponse { from: from.clone(), to: to.clone(), merge_base: base, commits, diff })
+        Ok(CompareResponse { from: from.clone(), to: to.clone(), merge_base: base, commits, commit_count, diff })
     })
     .await
 }
@@ -856,13 +864,13 @@ pub struct BranchMergeRequest {
 
 #[derive(Deserialize, utoipa::IntoParams)]
 pub struct RefsQuery {
-    /// Part of the name.
+    /// Part of the name (the one of exactly that name comes first).
     #[serde(default)]
     search: String,
     /// Page, from 1.
     #[serde(default = "one")]
     page: usize,
-    /// At most 100; 40 by default.
+    /// At most 1000 (100 with `details`); 40 by default.
     #[serde(default = "per")]
     per_page: usize,
     /// Branches only: each one's distance from the default branch, latest pipeline and open
@@ -873,12 +881,17 @@ pub struct RefsQuery {
 
 fn page_refs(refs: Vec<RefInfo>, prefix: &str, q: &RefsQuery) -> (Vec<RefInfo>, usize) {
     let search = q.search.to_lowercase();
-    let filtered: Vec<RefInfo> = refs
-        .into_iter()
-        .filter(|r| search.is_empty() || r.name.strip_prefix(prefix).unwrap_or(&r.name).to_lowercase().contains(&search))
-        .collect();
+    let short = |name: &str| name.strip_prefix(prefix).unwrap_or(name).to_string();
+    let mut filtered: Vec<RefInfo> =
+        refs.into_iter().filter(|r| search.is_empty() || short(&r.name).to_lowercase().contains(&search)).collect();
+    if !search.is_empty()
+        && let Some(at) = filtered.iter().position(|r| short(&r.name) == q.search)
+    {
+        filtered[..=at].rotate_right(1);
+    }
     let total = filtered.len();
-    let per = q.per_page.clamp(1, 100);
+    // a branch's details take a walk of its history
+    let per = q.per_page.clamp(1, if q.details { 100 } else { 1000 });
     (filtered.into_iter().skip((q.page.max(1) - 1) * per).take(per).collect(), total)
 }
 

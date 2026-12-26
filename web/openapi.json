@@ -3589,7 +3589,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).",
+        "summary": "Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).\nIn a group you get the Maintainer role on it, or keep a higher one you have there: its visibility, its path and its\ndeletion stay with the group's Owners.",
         "operationId": "create",
         "requestBody": {
           "content": {
@@ -8959,7 +8959,7 @@
           {
             "name": "search",
             "in": "path",
-            "description": "Part of the name.",
+            "description": "Part of the name (the one of exactly that name comes first).",
             "required": true,
             "schema": {
               "type": "string"
@@ -8978,7 +8978,7 @@
           {
             "name": "per_page",
             "in": "path",
-            "description": "At most 100; 40 by default.",
+            "description": "At most 1000 (100 with `details`); 40 by default.",
             "required": true,
             "schema": {
               "type": "integer",
@@ -15203,14 +15203,22 @@
           "from",
           "to",
           "commits",
+          "commit_count",
           "diff"
         ],
         "properties": {
+          "commit_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are, listed or not.",
+            "minimum": 0
+          },
           "commits": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CommitInfo"
-            }
+            },
+            "description": "The newest 250."
           },
           "diff": {
             "$ref": "#/components/schemas/Diff"

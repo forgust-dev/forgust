@@ -597,6 +597,14 @@ impl LocalStorage {
         self.ensure(repo).await?;
         remote_options(self.git(repo), url, config)
     }
+
+    /// The commits of a revision or a range, both validated by the caller.
+    async fn count(&self, repo: i64, range: &str) -> Result<u64> {
+        let mut c = self.git(repo);
+        c.args(["rev-list", "--count", range, "--"]);
+        let out = cli::run(c, 1 << 10, LONG).await?;
+        String::from_utf8_lossy(&out.stdout).trim().parse().map_err(|_| StorageError::Git("rev-list --count: not a number".into()))
+    }
 }
 
 #[async_trait]
@@ -1067,10 +1075,15 @@ impl Storage for LocalStorage {
         if !validate_rev(rev) {
             return Err(StorageError::Invalid("bad revision".into()));
         }
-        let mut c = self.git(repo);
-        c.args(["rev-list", "--count", rev, "--"]);
-        let out = cli::run(c, 1 << 10, LONG).await?;
-        String::from_utf8_lossy(&out.stdout).trim().parse().map_err(|_| StorageError::Git("rev-list --count: not a number".into()))
+        self.count(repo, rev).await
+    }
+
+    async fn count_between(&self, repo: i64, from: &str, to: &str) -> Result<u64> {
+        self.ensure(repo).await?;
+        if !validate_rev(from) || !validate_rev(to) {
+            return Err(StorageError::Invalid("bad revision".into()));
+        }
+        self.count(repo, &format!("{from}..{to}")).await
     }
 
     async fn log_between(&self, repo: i64, from: &str, to: &str, limit: usize) -> Result<Vec<CommitInfo>> {

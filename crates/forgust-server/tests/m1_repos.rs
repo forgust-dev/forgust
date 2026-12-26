@@ -171,6 +171,11 @@ async fn nested_groups_permissions_and_sharing(pool: sqlx::PgPool) {
     // org policy: maximum visibility
     let (s, _) = owner.put(&format!("/api/v1/groups/{org}/policy"), json!({ "max_visibility": "private", "require_two_factor": false, "project_creation_level": "maintainer", "subgroup_creation_level": "owner" })).await;
     assert_eq!(s, 400, "internal children exceed the new maximum");
+    // a subgroup needs Maintainer in any case: "developer" would change nothing
+    let policy =
+        |level: &str| json!({ "require_two_factor": false, "project_creation_level": "developer", "subgroup_creation_level": level });
+    assert_eq!(owner.put(&format!("/api/v1/groups/{org}/policy"), policy("developer")).await.0, 400);
+    assert_eq!(owner.put(&format!("/api/v1/groups/{org}/policy"), policy("maintainer")).await.0, 200);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

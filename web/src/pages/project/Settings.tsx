@@ -494,8 +494,8 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
               <Field label={t("common:create.description")}>
                 <textarea rows={3} value={g.description} onChange={(e) => general.set({ ...g, description: e.target.value })} />
               </Field>
-              <Field label={t("common:create.visibility")}>
-                <VisibilitySelect value={g.visibility} onChange={(v) => general.set({ ...g, visibility: v })} />
+              <Field label={t("common:create.visibility")} hint={p.can_own ? undefined : t("general.visibility_owner")}>
+                <VisibilitySelect disabled={!p.can_own} value={g.visibility} onChange={(v) => general.set({ ...g, visibility: v })} />
               </Field>
               <Field label={t("general.default_branch")}>
                 <Select

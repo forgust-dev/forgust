@@ -2098,7 +2098,11 @@ export interface paths {
         /** Public projects, and internal ones for signed-in users, most recently active first; `search` filters by path. */
         get: operations["explore"];
         put?: never;
-        /** Create a project in a namespace (your own by default) with its default branch protected (who may create projects there). */
+        /**
+         * Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).
+         *     In a group you get the Maintainer role on it, or keep a higher one you have there: its visibility, its path and its
+         *     deletion stay with the group's Owners.
+         */
         post: operations["create"];
         delete?: never;
         options?: never;
@@ -8100,6 +8104,12 @@ export interface components {
             id: string;
         };
         CompareResponse: {
+            /**
+             * Format: int64
+             * @description How many there are, listed or not.
+             */
+            commit_count: number;
+            /** @description The newest 250. */
             commits: components["schemas"]["CommitInfo"][];
             diff: components["schemas"]["Diff"];
             from: string;
@@ -21582,11 +21592,11 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Part of the name. */
+                /** @description Part of the name (the one of exactly that name comes first). */
                 search: string;
                 /** @description Page, from 1. */
                 page: number;
-                /** @description At most 100; 40 by default. */
+                /** @description At most 1000 (100 with `details`); 40 by default. */
                 per_page: number;
                 /**
                  * @description Branches only: each one's distance from the default branch, latest pipeline and open

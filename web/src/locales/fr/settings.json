@@ -5,7 +5,7 @@
     "about": "Branches et tags protégés, règles de push, fichiers verrouillés et miroirs."
   },
   "automation": {
-    "sub": "Analyse de sécurité intégrée, mises à jour des dépendances, relecture par IA et bot Forgust."
+    "sub": "Smart View, analyse de sécurité intégrée, mises à jour des dépendances, relecture par IA et bot Forgust."
   },
   "integrations": {
     "about": "Webhooks pour les autres services, et statistiques de ce projet dans les métriques Prometheus."
@@ -202,7 +202,8 @@
     "picture_where": "dans les listes et sur la page du projet",
     "description": "Nom, description, qui peut voir le projet, et la branche sur laquelle il s’ouvre.",
     "name": "Nom",
-    "default_branch": "Branche par défaut"
+    "default_branch": "Branche par défaut",
+    "visibility_owner": "Seul un propriétaire change qui voit le projet."
   },
   "place": {
     "description": "Où se trouve le projet : son adresse, et le groupe ou l’espace de noms auquel il appartient.",
