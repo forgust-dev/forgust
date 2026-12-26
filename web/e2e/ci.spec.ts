@@ -381,8 +381,20 @@ test("CI/CD settings: a variable that is a reference to the secret storage", asy
 });
 
 test("commit list shows pipeline status", async ({ page }) => {
-  await page.goto(`${P}/-/commits/main`);
-  await expect(page.locator(".commit-row").first().locator(".st")).toBeVisible();
+  // a project of its own: whatever the other tests ran on the shared one, its pipeline waits for a runner
+  const { web, remove } = await freshProject(page, "commit-status", {
+    ".forgust/workflows/ci.yml": "on: [push]\njobs:\n  build:\n    image: alpine\n    steps:\n      - run: echo hi\n",
+    "src/a.txt": "a\n",
+  });
+  try {
+    await page.goto(`${web}/-/commits/main`);
+    await expect(page.locator(".flow-came").first().locator(".st")).toBeVisible();
+    // a folder's history says each one's, however it went
+    await page.goto(`${web}/-/commits/main/src`);
+    await expect(page.locator(".commit-row").first().locator(".st")).toBeVisible();
+  } finally {
+    await remove();
+  }
 });
 
 test("a schedule runs one workflow with its inputs, or all", async ({ page }) => {

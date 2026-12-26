@@ -1545,6 +1545,71 @@ async fn the_main_parts_come_with_the_default_branchs_map(pool: sqlx::PgPool) {
     assert_eq!(owner.ok_get(&format!("{base}/repository/map/parts")).await, json!({ "parts": null, "blocks": [] }));
 }
 
+/// The commits page read for one block: the commits that change its files, not those of the blocks
+/// inside it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_branch_is_read_for_a_block(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let work = srv.work_dir("graph");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    let push = async |files: &[(&str, &str)], msg: &str| push_files(&srv, &work, "olivia", "acme/platform/api", "main", files, msg).await;
+    let first = [
+        ("web/package.json", "{\"name\": \"web\"}"),
+        ("web/index.js", "0"),
+        ("web/api/Cargo.toml", "[package]\nname = \"api\"\n"),
+        ("web/api/src/main.rs", "fn main() {}\n"),
+    ];
+    push(&first, "first").await;
+    let graph = format!("/api/v1/projects/{p}/repository/graph");
+    let nothing = json!({ "all": [], "changed": [] });
+    let start = must(git(&work, &["rev-parse", "HEAD"]).await);
+    assert_eq!(owner.ok_get(&format!("{graph}/blocks?commits={start}")).await, nothing, "the Smart View is off");
+    owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/releases"), json!({ "tag_name": "v1", "ref": "main", "name": "v1" })).await;
+    push(&[("web/index.js", "1")], "feat!: a page").await;
+    push(&[("web/api/src/main.rs", "fn main() { }\n")], "the api").await;
+    push(&[("web/index.js", "2"), ("web/a.js", ""), ("web/api/build.rs", "")], "both").await;
+    push(&[("README.md", "x")], "words").await;
+
+    let map = owner.ok_get(&format!("/api/v1/projects/{p}/repository/map")).await["map"].clone();
+    let id = |name: &str| map["blocks"].as_array().unwrap().iter().find(|b| b["name"] == name).unwrap()["id"].as_str().unwrap().to_string();
+    let (web, api) = (id("web"), id("api"));
+    let read = async |query: &str| {
+        let g = owner.ok_get(&format!("{graph}?{query}")).await;
+        let subjects: Vec<String> = g["commits"].as_array().unwrap().iter().map(|c| c["subject"].as_str().unwrap().into()).collect();
+        (subjects, g["ahead"].clone())
+    };
+    let (commits, ahead) = read(&format!("block={web}")).await;
+    assert_eq!(commits, ["both", "feat!: a page", "first"]);
+    assert_eq!((&ahead["commits"], &ahead["in_block"], &ahead["breaking"]), (&json!(4), &json!(2), &json!(1)));
+    let (commits, ahead) = read(&format!("block={api}")).await;
+    assert_eq!((commits.join(", "), &ahead["in_block"]), ("both, the api, first".to_string(), &json!(2)));
+    assert_eq!(read(&format!("block={api}&q=both")).await.0, ["both"]);
+    assert_eq!(read(&format!("block={api}&q=page")).await.0, [""; 0]);
+    let sha = must(git(&work, &["rev-parse", "HEAD~3"]).await);
+    assert_eq!(read(&format!("block={web}&q={}", &sha[..9])).await.0, ["feat!: a page"]);
+    assert_eq!(read(&format!("block={api}&q={}", &sha[..9])).await.0, [""; 0]);
+    // the branch has it, whatever the block
+    let named = async |block: &str| owner.ok_get(&format!("{graph}?block={block}&q={}", &sha[..9])).await["named"].clone();
+    assert_eq!((named(&web).await, named(&api).await), (json!("here"), json!("outside")));
+    assert_eq!(owner.get(&format!("{graph}?block=nowhere")).await.0, 404);
+
+    // what each commit changes, and the blocks to choose from
+    let ids: Vec<Value> = owner.ok_get(&graph).await["commits"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    let asked: Vec<&str> = ids.iter().map(|i| i.as_str().unwrap()).collect();
+    let blocks = owner.ok_get(&format!("{graph}/blocks?commits={}", asked.join(","))).await;
+    assert_eq!(blocks["all"], json!([{ "id": api, "name": "api" }, { "id": web, "name": "web" }]));
+    let of = |block: &str| {
+        let b = blocks["changed"].as_array().unwrap().iter().find(|b| b["block"]["id"] == block).unwrap();
+        b["commits"].as_array().unwrap().iter().map(|c| (c["sha"].clone(), c["files"].as_i64().unwrap())).collect::<Vec<_>>()
+    };
+    let at = |i: usize| ids[i].clone();
+    assert_eq!(of(&web), [(at(1), 2), (at(3), 1), (at(4), 2)]);
+    assert_eq!(of(&api), [(at(1), 1), (at(2), 1), (at(4), 2)]);
+}
+
 /// The parts that are broken now, with who to ask: by the tests that fail in their files, or by a
 /// job of their own, at its last run on the branch. Told on the Smart View's page, on the pipeline
 /// while nothing ran after it, and at the top of the work of who knows the part.

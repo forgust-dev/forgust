@@ -453,6 +453,8 @@ test("the Smart View maps the code into blocks and tells what each needs", async
     await expect(full).toBeVisible();
     await page.keyboard.press("Control+k");
     await search.locator("input").fill(project.full_path);
+    // its own row: until it comes, Enter searches the site for what was typed
+    await expect(search.getByRole("option", { name: `${project.full_path}, Private` })).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(page.locator(".smart-view")).toHaveCount(0);
     expect(await away()).toBe(false);

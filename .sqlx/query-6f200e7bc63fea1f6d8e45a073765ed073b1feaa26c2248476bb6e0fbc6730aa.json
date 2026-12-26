@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.source_branch, m.state = 'opened' AS \"open!\", d.head_sha AS \"head_sha?\"\n             FROM merge_requests m\n             LEFT JOIN LATERAL (SELECT head_sha FROM merge_request_diffs\n                                 WHERE merge_request_id = m.id ORDER BY version DESC LIMIT 1) d ON true\n            WHERE m.project_id = $1 AND m.source_branch = ANY($2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "source_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "source_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "open!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "head_sha?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_request_diffs",
+            "name": "head_sha"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true
+    ]
+  },
+  "hash": "6f200e7bc63fea1f6d8e45a073765ed073b1feaa26c2248476bb6e0fbc6730aa"
+}

@@ -28,3 +28,12 @@ export function readinessScore(checks: { tone: Tone }[]) {
   const scored = checks.filter((c) => c.tone !== "none");
   return { passed: scored.filter((c) => c.tone === "ok").length, total: scored.length };
 }
+
+/** Who may merge, for one who may not: the server's own words; none for one who may. */
+export const mergeRule = (s: S["MergeStatus"]) => (s.user_can_merge ? undefined : s.blockers.find((b) => / merge into `[^`]+`$/.test(b)));
+
+/** Nothing stands in the way: ready, for whoever may merge it. */
+export const isReady = (s: S["MergeStatus"]) => s.can_merge || (!!mergeRule(s) && s.blockers.length === 1);
+
+/** What keeps it off the merge train: the server's checks but the pipeline, which the train runs. */
+export const trainBlockers = (s: S["MergeStatus"]) => s.blockers.filter((b) => !b.startsWith("the pipeline must succeed"));

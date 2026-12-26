@@ -30,8 +30,8 @@ const KINDS: Record<string, Item["kind"]> = { merge_requests: "mr", issues: "iss
 function targetOf(a: HTMLAnchorElement): Target | null {
   const url = new URL(a.href, location.origin);
   if (url.origin !== location.origin) return null;
-  // the page's own tabs and navigation say where they lead already
-  if (a.closest(".tabs, nav, .breadcrumbs, .hover-card, [role=tablist]")) return null;
+  // the page's own tabs and navigation say where they lead already, as the rows of a branch's commits do
+  if (a.closest(".tabs, nav, .breadcrumbs, .hover-card, [role=tablist], .flow-name")) return null;
   const m = url.pathname.match(/^\/(.+?)\/-\/(merge_requests|issues|pipelines|jobs)\/(\d+)(\/[a-z_]*)?\/?$/);
   if (m) {
     const here = location.pathname.match(/^\/(.+?)\/-\/(merge_requests|issues|pipelines|jobs)\/(\d+)/);
