@@ -841,6 +841,9 @@ async fn a_lost_secret_key_stops_the_start(pool: sqlx::PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    let hooks = format!("/api/v1/projects/{p}/hooks");
+    owner.ok_post(&hooks, json!({ "url": "https://8.8.8.8/signed", "secret": "s3cret", "events": ["push"] })).await;
+    owner.ok_post(&hooks, json!({ "url": "https://8.8.8.8/plain", "events": ["push"] })).await;
     let new = forgust_server::crypto::SecretBox::from_base64(&forgust_server::crypto::SecretBox::generate_key()).unwrap();
     // entered since, with the new key
     sqlx::query("INSERT INTO ci_variables (project_id, key, value_enc) VALUES ($1, 'NEW', $2)")
@@ -867,6 +870,19 @@ async fn a_lost_secret_key_stops_the_start(pool: sqlx::PgPool) {
     .await
     .unwrap();
     assert_eq!((codes, recovery, active), (false, 0, false));
+    // a webhook sends nothing unsigned, not even what was queued: off until it has another secret
+    let list = owner.ok_get(&hooks).await;
+    assert_eq!((&list[0]["enabled"], &list[1]["enabled"]), (&json!(false), &json!(true)));
+    let id = list[0]["id"].as_i64().unwrap();
+    let queued = forgust_db::webhooks::create_delivery(&pool, id, "push", &json!({})).await.unwrap();
+    forgust_server::services::webhooks::deliver(&srv.state, queued).await.unwrap();
+    let log = owner.ok_get(&format!("{hooks}/{id}/deliveries")).await;
+    assert_eq!((log[0]["status"].as_str(), log[0]["error"].as_str()), (Some("failed"), Some("not sent: the webhook is off")));
+    let secret = format!("{hooks}/{id}/secret");
+    assert_eq!(owner.put(&secret, json!({ "secret": "" })).await.0, 400);
+    assert_eq!(tess.put(&secret, json!({ "secret": "theirs" })).await.0, 404);
+    assert_eq!(owner.put(&format!("{hooks}/999999/secret"), json!({ "secret": "other" })).await.0, 404);
+    assert_eq!(owner.ok_put(&secret, json!({ "secret": "another" })).await["enabled"], true);
 
     // every sealed column can be described and forgotten: a row goes when the value cannot be null
     for column in forgust_db::data_keys::SEALED {

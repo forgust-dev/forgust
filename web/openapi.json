@@ -11829,6 +11829,36 @@
           }
         }
       }
+    },
+    "/api/v1/{kind}/{id}/hooks/{hook_id}/secret": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Give a webhook another secret, which turns it on if it was off (`{kind}`: `projects` or `groups`; admins).",
+        "operationId": "set_hook_secret",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HookSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -19567,6 +19597,17 @@
             ]
           },
           "url": {
+            "type": "string"
+          }
+        }
+      },
+      "HookSecretBody": {
+        "type": "object",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "secret": {
             "type": "string"
           }
         }
@@ -32879,7 +32920,8 @@
             "format": "date-time"
           },
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Off when its secret was lost (`forgust admin forget-secrets`): nothing is sent until it has another."
           },
           "events": {
             "type": "array",

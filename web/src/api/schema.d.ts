@@ -6883,6 +6883,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/{kind}/{id}/hooks/{hook_id}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Give a webhook another secret, which turns it on if it was off (`{kind}`: `projects` or `groups`; admins). */
+        put: operations["set_hook_secret"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9564,6 +9581,9 @@ export interface components {
             format?: string | null;
             secret?: string | null;
             url: string;
+        };
+        HookSecretBody: {
+            secret: string;
         };
         /** @description A Forgust runner host's own caches, as its last heartbeat said. */
         HostCache: {
@@ -14368,6 +14388,7 @@ export interface components {
         Webhook: {
             /** Format: date-time */
             created_at: string;
+            /** @description Off when its secret was lost (`forgust admin forget-secrets`): nothing is sent until it has another. */
             enabled: boolean;
             events: string[];
             /**
@@ -24453,6 +24474,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Delivery"][];
+                };
+            };
+        };
+    };
+    set_hook_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HookSecretBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"];
                 };
             };
         };

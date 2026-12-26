@@ -39,3 +39,39 @@ test("a webhook's generated secret is shown once, to be copied", async ({ page }
     for (const h of hooks.filter((h) => h.url.startsWith(url))) await api("delete", `/projects/${pid}/hooks/${h.id}`);
   }
 });
+
+test("a webhook that lost its secret says so, and a new one turns it on", async ({ page }) => {
+  const api = await apiCall(page);
+  const pid = (await api("get", `/resolve?path=${P.slice(1)}`)).id;
+  const url = `https://hooks.example.com/lost-${Date.now()}`;
+  const hooks: { id: number; url: string }[] = await api("post", `/projects/${pid}/hooks`, { url, secret: "lost", events: ["push"] });
+  const id = hooks.find((h) => h.url === url)!.id;
+  // only `forgust admin forget-secrets` turns one off: the list says it did, until the new secret is saved
+  let off = true;
+  await page.route(`**/api/v1/projects/${pid}/hooks`, async (route) => {
+    const r = await route.fetch();
+    const list = await r.json();
+    await route.fulfill({ response: r, json: list.map((h: { id: number }) => (h.id === id && off ? { ...h, enabled: false } : h)) });
+  });
+  try {
+    await page.goto(`${P}/-/settings/integrations`);
+    await expect(page.getByText("Off: its secret was lost")).toBeVisible();
+    await page.getByRole("button", { name: "Set a new secret" }).click();
+    const win = page.getByRole("dialog");
+    await expect(win.getByRole("button", { name: "Save and turn on" })).toBeDisabled();
+    await win.getByRole("button", { name: "Generate a secret" }).click();
+    const made = await win.locator(".password-input input").inputValue();
+    off = false;
+    await win.getByRole("button", { name: "Save and turn on" }).click();
+    await expect(win.locator(".token-box input")).toHaveValue(made);
+    // shown once: only Done closes it
+    await page.keyboard.press("Escape");
+    await page.mouse.click(5, 5);
+    await expect(win).toBeVisible();
+    await win.getByRole("button", { name: "Done" }).click();
+    await expect(win).toHaveCount(0);
+    await expect(page.getByText("Off: its secret was lost")).toHaveCount(0);
+  } finally {
+    await api("delete", `/projects/${pid}/hooks/${id}`);
+  }
+});

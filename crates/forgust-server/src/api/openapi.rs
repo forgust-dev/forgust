@@ -62,7 +62,7 @@ use super::{
         auth::logout, auth::register, auth::providers, auth::oidc_start, auth::oidc_callback, auth::setup_status, auth::setup, auth::setup_through_provider, auth::impersonate, auth::stop_impersonating,
         mr::update, mr::close, mr::reopen, mr::remove_from_train, mr::cancel_auto_merge, mr::rebase, mr::approve, mr::unapprove, mr::request_changes, mr::leave_stack,
         mr::rebase_stack, mr::rerequest_review, mr::commits, mr::create_note, mr::edit_note, mr::delete_note, mr::resolve_note, mr::apply_suggestion, mr::rules,
-        mr::upsert_rule, mr::delete_rule, mr::list_hooks, mr::create_hook, mr::delete_hook, mr::hook_deliveries, mr::events,
+        mr::upsert_rule, mr::delete_rule, mr::list_hooks, mr::create_hook, mr::set_hook_secret, mr::delete_hook, mr::hook_deliveries, mr::events,
         environments::delete, environments::stop, environments::unprotect, registry::delete_repository, registry::delete_tag, registry::run_cleanup,
         review::delete_gpg_key, review::unlock, notifications::read_all, notifications::read_one, ci::unschedule_job,
         projects::update, projects::delete, projects::rename, projects::transfer, projects::archive, projects::unarchive, projects::add_member, projects::remove_member,

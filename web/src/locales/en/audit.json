@@ -366,6 +366,7 @@
     "approval_rule_removed": "<who/> removed the approval rule “{{name}}”<in> in <about/></in>",
     "push_rules_changed": "<who/> changed the push rules<in> in <about/></in>",
     "webhook_added": "<who/> added a webhook to {{url}}<in> in <about/></in>",
+    "webhook_secret_changed": "<who/> gave the webhook to {{url}} another secret<in> in <about/></in>",
     "webhook_removed": "<who/> removed the webhook to {{url}}<in> from <about/></in>",
     "ci_variable_set": {
       "added": "<who/> added the CI/CD variable <code>{{key}}</code><in> to <about/></in>",

@@ -767,6 +767,7 @@ mod tests {
         ("POST", "/api/v1/user/webauthn/{id}/remove"),
         ("POST", "/api/v1/{kind}/{id}/hooks"),
         ("DELETE", "/api/v1/{kind}/{id}/hooks/{hook_id}"),
+        ("PUT", "/api/v1/{kind}/{id}/hooks/{hook_id}/secret"),
     ];
 
     #[test]
