@@ -14,7 +14,7 @@ import { composing } from "../shell/platform";
 import { Boxes, Segmented, Select, type BoxLine } from "./controls";
 import { DateField } from "./DateField";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
-import { uvAdd, uvPublish, uvSignIn } from "./packages";
+import { uvAdd, uvPublish, uvSignIn, type PythonIndex } from "./packages";
 import { NONE, boxesOf, keyOpens, pick, readsSettings, shown, tied, turn, within, type Credential, type Line, type Rights } from "./machineRights";
 import { DoneMark, EmptyRow } from "./settings";
 import { AS_TYPED, Badge, Commands, ErrorBox, Field, NewSecret, Q, Section, StateBadge, levelMark } from "./ui";
@@ -29,8 +29,8 @@ export type Place = {
   sshUrl?: string;
   /** none while the registry is off */
   registry?: S["RegistryAddress"] | null;
-  /** where its Python packages are published, and what uv calls their index; none while they are off */
-  packages?: { address: string; index: string } | null;
+  /** where its Python packages are; none while they are off */
+  packages?: PythonIndex | null;
   /** where the API answers about it */
   apiUrl: string;
   /** bots can be members of it (not of a person's own namespace) */
@@ -541,11 +541,11 @@ function recipes(place: Place, h: Handed, mcp: boolean): Recipe[] {
       });
   }
   if (rights.packages && place.packages) {
-    const { address, index } = place.packages;
+    const at = place.packages;
     out.push(
       rights.packages > 1
-        ? { id: "python", text: `export UV_PUBLISH_USERNAME=${quoted(user)} UV_PUBLISH_PASSWORD=${quoted(token)}\n${uvPublish(address)}`, note: "python_publish" } // not words: commands
-        : { id: "python", text: `${uvSignIn(index, quoted(user), quoted(token))}\n${uvAdd(index, address, "PACKAGE")}`, note: "python_install" }, // not words: commands
+        ? { id: "python", text: `export UV_PUBLISH_USERNAME=${quoted(user)} UV_PUBLISH_PASSWORD=${quoted(token)}\n${uvPublish(at)}`, note: "python_publish" } // not words: commands
+        : { id: "python", text: `${uvSignIn(at, quoted(user), quoted(token))}\n${uvAdd(at, "PACKAGE")}`, note: "python_install" }, // not words: commands
     );
   }
   const calls = scopes.includes("api") || scopes.includes("read_api");

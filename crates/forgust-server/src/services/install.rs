@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use forgust_assay::install::{self as card, Address, Ecosystem, Refusal, Unusable, Usage};
+use forgust_db::packages::Offered;
 use forgust_db::projects::Project;
 use forgust_storage::TreeBlob;
 use reqwest::StatusCode;
@@ -28,6 +29,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
+use crate::api::dto::PythonIndex;
 use crate::config::{InstallCardConfig, PUBLIC_CRATES_IO, PUBLIC_NPM, PUBLIC_PYPI};
 use crate::events::Event;
 use crate::packages::python::normalized;
@@ -760,31 +762,29 @@ pub async fn card(state: &AppState, p: &Project, maintainer: bool) -> anyhow::Re
     Ok(out)
 }
 
-/// A package of the card that the project publishes itself: where it is, and what an install gets.
+/// A package of the card that the project publishes itself, and the version an install gets.
 struct Hosted {
     package_id: i64,
-    index: String,
     version: String,
+    at: PythonIndex,
 }
 
 /// Those of the card's Python packages that the project's own registry offers, by normalized name.
 async fn hosted(state: &AppState, p: &Project, lines: &[forgust_db::install::Line]) -> anyhow::Result<HashMap<String, Hosted>> {
-    let mut found = HashMap::new();
-    let Some(address) = crate::packages::python_address(state, p.id) else { return Ok(found) };
-    for l in lines.iter().filter(|l| ecosystem(&l.ecosystem) == Some(Ecosystem::Pypi)) {
-        let name = normalized(&l.name);
-        if found.contains_key(&name) {
-            continue;
-        }
-        let Some(package) = forgust_db::packages::by_name(&state.db, p.id, forgust_db::packages::PYPI, &name).await? else { continue };
-        let versions = forgust_db::packages::versions(&state.db, p.id, &package.format, Some(package.id)).await?;
-        let latest = crate::packages::python::latest(&versions, |v| (&v.version, v.yanked_at.is_some()));
-        // all yanked: an install finds none
-        if let Some(v) = latest.filter(|v| v.yanked_at.is_none()) {
-            found.insert(name, Hosted { package_id: package.id, index: format!("{address}/simple/"), version: v.version.clone() });
-        }
+    let names: Vec<String> =
+        lines.iter().filter(|l| ecosystem(&l.ecosystem) == Some(Ecosystem::Pypi)).map(|l| normalized(&l.name)).collect();
+    let Some(at) = crate::packages::addresses(state, &p.id.to_string(), &p.full_path).filter(|_| !names.is_empty()) else {
+        return Ok(HashMap::new());
+    };
+    let mut offered: HashMap<String, Vec<Offered>> = HashMap::new();
+    for v in forgust_db::packages::offered(&state.db, p.id, forgust_db::packages::PYPI, &names).await? {
+        offered.entry(v.name.clone()).or_default().push(v);
     }
-    Ok(found)
+    let of = |(name, versions): (String, Vec<Offered>)| {
+        let v = crate::packages::python::latest(&versions, |v| (&v.version, false))?;
+        Some((name, Hosted { package_id: v.package_id, version: v.version.clone(), at: at.python.clone() }))
+    };
+    Ok(offered.into_iter().filter_map(of).collect())
 }
 
 fn hosted_line(state: &AppState, p: &Project, l: &forgust_db::install::Line, u: Usage, h: &Hosted) -> InstallLine {
@@ -797,7 +797,7 @@ fn hosted_line(state: &AppState, p: &Project, l: &forgust_db::install::Line, u: 
         name: l.name.clone(),
         usage: l.usage.clone(),
         // named: uv then takes the package from this index alone
-        command: format!("{verb} --index {}={} {}", crate::blob::ascii_name(&p.full_path), h.index, l.name),
+        command: format!("{verb} --index {}={} {}", h.at.index_name, h.at.index, l.name),
         registry: crate::registry::host(state),
         url: Some(state.cfg.web_url(&format!("{}/-/python_packages/{}", p.full_path, h.package_id))),
         version: Some(h.version.clone()),

@@ -3934,7 +3934,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project's Python packages, each with the version an install picks, and the address to publish them at. */
+        /** The project's Python packages, the last published first, each with the version an install picks. */
         get: operations["list"];
         put?: never;
         post?: never;
@@ -9008,8 +9008,7 @@ export interface components {
             can_admin: boolean;
             can_create_project: boolean;
             can_create_subgroup: boolean;
-            /** @description The package registry is on: its projects publish packages. */
-            packages: boolean;
+            packages?: components["schemas"]["PackageAddresses"] | null;
             policy?: components["schemas"]["OrgPolicyDto"] | null;
             registry?: components["schemas"]["RegistryAddress"] | null;
         };
@@ -11380,8 +11379,7 @@ export interface components {
         };
         /** @description Where a project's packages are published and installed. */
         PackageAddresses: {
-            /** @description Python: where twine and uv publish; pip and uv install from its index, `simple/` below. */
-            python: string;
+            python: components["schemas"]["PythonIndex"];
         };
         PackageDetail: components["schemas"]["Package"] & {
             /** @description The version an install picks. */
@@ -11402,11 +11400,6 @@ export interface components {
         PackageSummary: components["schemas"]["Package"] & {
             /** @description The version an install picks: the newest one neither yanked nor a pre-release, else the newest there is. */
             latest: components["schemas"]["PackageVersion"];
-            /**
-             * Format: int64
-             * @description Bytes of all its files.
-             */
-            size: number;
             /** Format: int64 */
             versions_count: number;
         };
@@ -11419,8 +11412,6 @@ export interface components {
         PackageVersion: {
             /** Format: date-time */
             created_at: string;
-            /** Format: int64 */
-            files_count: number;
             /** Format: int64 */
             id: number;
             /**
@@ -11451,21 +11442,9 @@ export interface components {
         PackageVersionDetail: {
             about: components["schemas"]["PythonMetadata"];
             files: components["schemas"]["PackageFile"][];
-            /** @description The version an install picks. */
-            latest: string;
-            package: components["schemas"]["Package"];
-            /** @description Where it is published; its index is at `simple/` below. None while the package registry is off. */
-            python?: string | null;
             /** @description Its README, rendered. */
             readme_html?: string | null;
             version: components["schemas"]["PackageVersion"];
-        };
-        PackagesInfo: {
-            enabled: boolean;
-            /** @description The last published first. */
-            packages: components["schemas"]["PackageSummary"][];
-            /** @description Where Python packages are published; their index is at `simple/` below. */
-            python?: string | null;
         };
         PagesDeployment: {
             /** Format: int64 */
@@ -11781,6 +11760,8 @@ export interface components {
              */
             can_write_repository: boolean;
             empty_repo: boolean;
+            /** @description The formats it has packages of (`pypi`): nothing for who can't install them. */
+            package_formats: string[];
             packages?: components["schemas"]["PackageAddresses"] | null;
             /**
              * @description The repository is a pull mirror of this address: its branches and tags
@@ -12059,17 +12040,18 @@ export interface components {
             /** @description What to pull, but for its tag: `host/group/project[/name]`. */
             location: string;
         };
+        PythonIndex: {
+            /** @description The index pip and uv install from. */
+            index: string;
+            /** @description What uv is told to call it: a file may name several. */
+            index_name: string;
+            /** @description Where twine and uv publish. */
+            publish: string;
+        };
         /** @description What a Python package says of itself. */
         PythonMetadata: {
             /** @default null */
             author: string | null;
-            /**
-             * @description Its optional sets of dependencies (`http`).
-             * @default []
-             */
-            extras: string[];
-            /** @default [] */
-            keywords: string[];
             /** @default null */
             license: string | null;
             /**
@@ -12212,7 +12194,7 @@ export interface components {
          * @description Of a project's registry, what it holds something of.
          * @enum {string}
          */
-        RegistryPart: "containers" | "helm" | "python";
+        RegistryPart: "containers" | "helm";
         RelatedMr: {
             /** @description Its description closes this issue when it merges (`Closes #12`). */
             closes: boolean;
@@ -19805,7 +19787,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PackagesInfo"];
+                    "application/json": components["schemas"]["PackageSummary"][];
                 };
             };
         };

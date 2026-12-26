@@ -4,7 +4,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "../api/query";
 import { ArrowRight, AtSign, CalendarDays, FolderGit2, Network, Plus, Users } from "lucide-react";
 import { fetchers, keys } from "../prefetch";
-import { api, enc, type S } from "../api/client";
+import { api, type S } from "../api/client";
 import { menu } from "../locales/en/nav.json";
 import { ago, size } from "../words";
 import { Avatar, Badge, Section, Empty, ErrorBox, Field, LevelSelect, NotFound, Q, VISIBILITY_OPTIONS, VisibilitySelect, ListHead, SearchField, Tile, QuotaBar, UserLink, useFormRun, levelMark } from "../components/ui";
@@ -17,7 +17,6 @@ import { Members, PlaceField } from "../components/Members";
 import { GroupRow, ProjectRow, ProjectStateBadges } from "./Dashboard";
 import { VisibilityBadge } from "../components/visibility";
 import { AvatarUpload } from "../components/AvatarUpload";
-import { indexName } from "../components/packages";
 import { chunk } from "../lazy";
 import { withWords } from "../i18n";
 
@@ -310,7 +309,7 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
               // not words: the part to replace
               httpUrl: `${group.web_url}/PROJECT.git`,
               registry: group.registry && { host: group.registry.host, image: `${group.registry.image}/PROJECT` },
-              packages: group.packages ? { address: `${window.location.origin}/api/v4/projects/${enc(`${group.full_path}/PROJECT`)}/packages/pypi`, index: indexName(`${group.full_path}/PROJECT`) } : undefined,
+              packages: group.packages?.python,
               apiUrl: `${window.location.origin}/api/v1/groups/${group.id}`,
               bots: group.kind === "group",
             }}

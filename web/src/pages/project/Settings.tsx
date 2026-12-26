@@ -11,7 +11,6 @@ import { SecretField } from "../../components/SecretField";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select } from "../../components/controls";
 import { MachineAccess } from "../../components/MachineAccess";
-import { indexName } from "../../components/packages";
 import { ApprovalRules, Webhooks } from "../../components/Webhooks";
 import type { Ctx } from "./Project";
 import { HostRules } from "../../components/HostRules";
@@ -362,7 +361,7 @@ function MachineAccessSettings({ ctx }: { ctx: Ctx }) {
           httpUrl: p.http_url,
           sshUrl: p.ssh_url,
           registry: p.registry,
-          packages: p.packages && { address: p.packages.python, index: indexName(p.full_path) },
+          packages: p.packages?.python,
           apiUrl: `${window.location.origin}/api/v1/projects/${p.id}`,
           bots: true,
           jobTokens: `${ctx.web}/-/settings/ci_cd#job-token-access`,

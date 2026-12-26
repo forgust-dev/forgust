@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Ban, BookOpen, CalendarDays, Code2, KeyRound, Package, Plus, Scale, UserRound, Weight } from "lucide-react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "../../api/query";
 import { api, enc, type S } from "../../api/client";
@@ -11,13 +11,12 @@ import { DetailHead } from "../../components/DetailHead";
 import { FormActions, FormDialog } from "../../components/FormDialog";
 import { Markdown } from "../../components/Markdown";
 import { registryLink } from "../../components/registry";
-import { indexName, pipInstall, twineUpload, uvAdd, uvPublish, uvSignIn } from "../../components/packages";
+import { pipInstall, twineUpload, uvAdd, uvPublish, uvSignIn, type PythonIndex } from "../../components/packages";
 import { giveAccessLink } from "../../machineAccessLink";
 import { packageQuery } from "../../prefetch";
-import { useConfirm } from "../../shell/dialog";
 import { useToast } from "../../shell/toast";
 import { usePageTitle } from "../../shell/title";
-import { Fact, OfCommit, PushedBy } from "./Registry";
+import { Fact, OfCommit, OVER_LIST, PushedBy, PushWindow, RowTime, usePushWindow, useRemove } from "../../components/pushed";
 import type { Ctx } from "./Project";
 
 type Version = S["PackageVersion"];
@@ -36,25 +35,16 @@ export function PackagesRoute({ ctx, more }: { ctx: Ctx; more: string[] }) {
   return <PackagePage key={more.join("/")} ctx={ctx} id={Number(more[0])} version={more[1]} />;
 }
 
-const listOf = (ctx: Ctx) => queryOptions({ queryKey: packages(ctx), queryFn: () => api.get<S["PackagesInfo"]>(`/projects/${ctx.p.id}/packages`) });
-
-/** The history entry of the window opened from the list itself: closing it goes back to that one. */
-const OVER_LIST = "over-list";
+const listOf = (ctx: Ctx) => queryOptions({ queryKey: packages(ctx), queryFn: () => api.get<S["PackageSummary"][]>(`/projects/${ctx.p.id}/packages`) });
 
 function Packages({ ctx, publish }: { ctx: Ctx; publish: boolean }) {
   const { t } = useTranslation(["project", "nav", "common"]);
   const q = useQuery(listOf(ctx));
-  const nav = useNavigate();
-  const overList = useLocation().state === OVER_LIST;
   const list = link(ctx);
+  const at = ctx.p.packages?.python;
   const can = ctx.p.can_push && !ctx.p.archived;
-  const close = () => (overList ? nav(-1) : nav(list, { replace: true }));
-  const holds = q.data && q.data.packages.length > 0;
-  // while there is none, the page itself says how: no window over it; nor for who may not publish
-  const instead = publish && holds !== undefined && !(can && holds);
-  useEffect(() => {
-    if (instead) nav(list, { replace: true });
-  }, [instead, list, nav]);
+  const holds = q.data && q.data.length > 0;
+  const window = usePushWindow(list, publish, can, holds);
   return (
     <div className="stack list-page">
       <ListHead title={t("nav:menu.python")} sub={t("packages.sub")}>
@@ -72,15 +62,15 @@ function Packages({ ctx, publish }: { ctx: Ctx; publish: boolean }) {
         )}
       </ListHead>
       <Q q={q}>
-        {(info) =>
-          !info.enabled || !info.python ? (
+        {(held) =>
+          !at ? (
             <Empty>{t("packages.off")}</Empty>
           ) : (
             <>
-              {info.packages.length > 0 ? (
+              {held.length > 0 ? (
                 <div className="list rows">
-                  {info.packages.map((k) => (
-                    <PackageRow key={k.id} ctx={ctx} address={info.python!} k={k} />
+                  {held.map((k) => (
+                    <PackageRow key={k.id} ctx={ctx} at={at} k={k} />
                   ))}
                 </div>
               ) : (
@@ -91,19 +81,12 @@ function Packages({ ctx, publish }: { ctx: Ctx; publish: boolean }) {
               )}
               {can && !holds && (
                 <section className="registry-push" aria-label={t("packages.publish")}>
-                  <HowToPublish address={info.python} />
+                  <HowToPublish at={at} />
                 </section>
               )}
-              <FormDialog open={publish && can && !!holds} onClose={close} title={t("packages.publish")}>
-                <div className="registry-push">
-                  <HowToPublish address={info.python} />
-                  <div className="modal-actions">
-                    <button type="button" className="btn primary" onClick={close}>
-                      {t("common:form_dialog.done")}
-                    </button>
-                  </div>
-                </div>
-              </FormDialog>
+              <PushWindow {...window} title={t("packages.publish")}>
+                <HowToPublish at={at} />
+              </PushWindow>
             </>
           )
         }
@@ -113,10 +96,10 @@ function Packages({ ctx, publish }: { ctx: Ctx; publish: boolean }) {
 }
 
 /** The commands that publish one, and who they sign in as. */
-function HowToPublish({ address }: { address: string }) {
+function HowToPublish({ at }: { at: PythonIndex }) {
   const { t } = useTranslation("project");
   const [by, setBy] = useState<"uv" | "twine">("uv");
-  const text = by === "uv" ? `uv build\n${uvPublish(address)}` : `python -m build\n${twineUpload(address)}`; // not words: commands
+  const text = by === "uv" ? `uv build\n${uvPublish(at)}` : `python -m build\n${twineUpload(at)}`; // not words: commands
   return (
     <>
       <div className="row">
@@ -137,7 +120,7 @@ function HowToPublish({ address }: { address: string }) {
   );
 }
 
-function PackageRow({ ctx, address, k }: { ctx: Ctx; address: string; k: S["PackageSummary"] }) {
+function PackageRow({ ctx, at, k }: { ctx: Ctx; at: PythonIndex; k: S["PackageSummary"] }) {
   const { t } = useTranslation("project");
   return (
     <section className="item" aria-label={t("packages.one", { name: k.display_name })}>
@@ -158,10 +141,8 @@ function PackageRow({ ctx, address, k }: { ctx: Ctx; address: string; k: S["Pack
           <span className="row-when">{ago(k.latest.created_at)}</span>
         </div>
       </div>
-      <span className="row-time" title={moment(k.latest.created_at)}>
-        {ago(k.latest.created_at)}
-      </span>
-      <CopyCommand text={uvAdd(indexName(ctx.p.full_path), address, k.name)} of={k.display_name} />
+      <RowTime at={k.latest.created_at} />
+      <CopyCommand text={uvAdd(at, k.name)} of={k.display_name} />
     </section>
   );
 }
@@ -178,8 +159,8 @@ function Yanked() {
 /** A package, by its latest version; or one version of it. */
 function PackagePage({ ctx, id, version }: { ctx: Ctx; id: number; version?: string }) {
   const { t } = useTranslation("project");
-  // from its deletion on, the page asks no more for what is gone
-  const [going, setGoing] = useState(false);
+  const { going, remove } = useRemove(ctx.p.id);
+  const at = ctx.p.packages?.python;
   const q = useQuery({ ...packageQuery(ctx.p.id, id), enabled: !going });
   const shown = version ?? q.data?.latest;
   const v = useQuery({
@@ -194,7 +175,7 @@ function PackagePage({ ctx, id, version }: { ctx: Ctx; id: number; version?: str
         <Q q={v}>
           {(d) => (
             <div className="stack">
-              <Head ctx={ctx} k={k} d={d} whole={!version} onGoing={setGoing} />
+              <Head ctx={ctx} k={k} d={d} whole={!version} remove={remove} />
               {d.version.yanked_at && (
                 <div className="alert warn">
                   {d.version.yanked_reason ? t("packages.yanked_why", { reason: d.version.yanked_reason.replace(/\.$/, "") }) : t("packages.yanked_says")}
@@ -202,7 +183,7 @@ function PackagePage({ ctx, id, version }: { ctx: Ctx; id: number; version?: str
               )}
               <div className="repo-layout chart-layout">
                 <div className="repo-main stack">
-                  {d.python && <Install ctx={ctx} address={d.python} name={k.name} version={version} />}
+                  {at && <Install ctx={ctx} at={at} name={k.name} version={version} />}
                   <Contents ctx={ctx} k={k} d={d} />
                 </div>
                 <aside className="repo-about" aria-label={t("registry.about")}>
@@ -219,35 +200,22 @@ function PackagePage({ ctx, id, version }: { ctx: Ctx; id: number; version?: str
 }
 
 /** What it is, who published it; a Developer yanks a version, a Maintainer deletes it, or the package. */
-function Head({ ctx, k, d, whole, onGoing }: { ctx: Ctx; k: S["PackageDetail"]; d: Detail; whole: boolean; onGoing: (going: boolean) => void }) {
+function Head({ ctx, k, d, whole, remove }: { ctx: Ctx; k: S["PackageDetail"]; d: Detail; whole: boolean; remove: ReturnType<typeof useRemove>["remove"] }) {
   const { t } = useTranslation("project");
-  const nav = useNavigate();
-  const confirm = useConfirm();
   const toast = useToast();
   const qc = useQueryClient();
   const [yanking, setYanking] = useState(false);
   const v = d.version;
   const name = whole ? k.display_name : `${k.display_name} ${v.version}`;
-  const at = `/projects/${ctx.p.id}/packages/${k.id}`;
+  const at = `packages/${k.id}`;
+  const versionAt = `${at}/versions/${enc(v.version)}`;
   const refresh = () => qc.invalidateQueries({ queryKey: packages(ctx) });
-  const unyank = useMutation({ mutationFn: () => api.post(`${at}/versions/${enc(v.version)}/unyank`, {}), onSuccess: refresh, onError: (e) => toast.error(e) });
-  const remove = async () => {
-    const asks = whole
-      ? { title: t("packages.delete_title", { name }), body: t("packages.delete_body", { count: k.versions.length }), action: t("packages.delete") }
-      : { title: t("packages.delete_version_title", { name }), body: t("packages.delete_version_body"), action: t("packages.delete_version") };
-    if (!(await confirm({ ...asks, danger: true }))) return;
-    onGoing(true);
-    try {
-      await api.del(whole ? at : `${at}/versions/${enc(v.version)}`);
-      toast.ok(t("packages.deleted", { name }));
-      // its last version gone, the package is too
-      nav(whole || k.versions.length === 1 ? link(ctx) : link(ctx, k.id));
-      refresh();
-    } catch (e) {
-      onGoing(false);
-      toast.error(e);
-    }
-  };
+  const unyank = useMutation({ mutationFn: () => api.post(`/projects/${ctx.p.id}/${versionAt}/unyank`, {}), onSuccess: refresh, onError: (e) => toast.error(e) });
+  const asks = whole
+    ? { title: t("packages.delete_title", { name }), body: t("packages.delete_body", { count: k.versions.length }), action: t("packages.delete") }
+    : { title: t("packages.delete_version_title", { name }), body: t("packages.delete_version_body"), action: t("packages.delete_version") };
+  // its last version gone, the package is too
+  const left = whole || k.versions.length === 1 ? link(ctx) : link(ctx, k.id);
   const can = ctx.p.can_push && !ctx.p.archived;
   return (
     <>
@@ -256,10 +224,10 @@ function Head({ ctx, k, d, whole, onGoing }: { ctx: Ctx; k: S["PackageDetail"]; 
           <>
             {v.yanked_at && <Yanked />}
             {whole && <Link to={link(ctx, k.id, v.version)}>{v.version}</Link>}
-            {!whole && v.version === d.latest && <Badge>{t("packages.latest")}</Badge>}
+            {!whole && v.version === k.latest && <Badge>{t("packages.latest")}</Badge>}
             <span title={moment(v.created_at)}>{t("packages.published", { when: ago(v.created_at) })}</span>
-            <PushedBy ctx={ctx} image={{ job_id: v.job_id, job_name: v.job_name, pushed_by: v.published_by }} />
-            <OfCommit ctx={ctx} image={{ sha: v.sha, commit_title: null }} />
+            <PushedBy ctx={ctx} of={{ job_id: v.job_id, job_name: v.job_name, pushed_by: v.published_by }} />
+            <OfCommit ctx={ctx} of={{ sha: v.sha, commit_title: null }} />
           </>
         }
         title={
@@ -292,14 +260,14 @@ function Head({ ctx, k, d, whole, onGoing }: { ctx: Ctx; k: S["PackageDetail"]; 
           !ctx.p.archived && {
             label: t("packages.delete_name", { name }),
             title: t(whole ? "packages.delete" : "packages.delete_version"),
-            onClick: remove,
+            onClick: () => remove(whole ? at : versionAt, left, asks, t("packages.deleted", { name })),
           }
         }
       />
       <FormDialog open={yanking} onClose={() => setYanking(false)} title={t("packages.yank_title", { name })}>
         {yanking && (
           <YankForm
-            url={`${at}/versions/${enc(v.version)}/yank`}
+            url={`/projects/${ctx.p.id}/${versionAt}/yank`}
             onDone={() => {
               setYanking(false);
               refresh();
@@ -335,15 +303,14 @@ function YankForm({ url, onDone, onCancel }: { url: string; onDone: () => void; 
 }
 
 /** The commands that install it: a public project's by anyone, another's once signed in. */
-function Install({ ctx, address, name, version }: { ctx: Ctx; address: string; name: string; version?: string }) {
+function Install({ ctx, at, name, version }: { ctx: Ctx; at: PythonIndex; name: string; version?: string }) {
   const { t } = useTranslation("project");
   const [by, setBy] = useState<"uv" | "pip">("uv");
   const open = ctx.p.visibility === "public";
   const what = version ? `${name}==${version}` : name;
-  const index = indexName(ctx.p.full_path);
   // not words: what stands for one's own
   const [user, token] = ["USERNAME", "TOKEN"];
-  const uv = `${open ? "" : `${uvSignIn(index, user, token)}\n`}${uvAdd(index, address, what)}`;
+  const uv = `${open ? "" : `${uvSignIn(at, user, token)}\n`}${uvAdd(at, what)}`;
   return (
     <section className="stack registry-pull" aria-label={t("packages.install")}>
       <div className="row wrap">
@@ -359,7 +326,7 @@ function Install({ ctx, address, name, version }: { ctx: Ctx; address: string; n
           ]}
         />
       </div>
-      <Commands text={by === "uv" ? uv : pipInstall(address, what, open ? undefined : `${user}:${token}`)} />
+      <Commands text={by === "uv" ? uv : pipInstall(at, what, open ? undefined : `${user}:${token}`)} />
       <p className="small muted">
         <Trans t={t} i18nKey={by === "uv" ? "packages.uv_says" : "packages.pip_says"} components={{ code: <code /> }} />
         {!open && <> {t("packages.token_says", { scope: "read_package_registry" })}</>}
@@ -416,14 +383,12 @@ function VersionRow({ ctx, k, v }: { ctx: Ctx; k: S["PackageDetail"]; v: Version
         </div>
         <div className="row-meta">
           <span>{size(v.size)}</span>
-          <PushedBy ctx={ctx} image={{ job_id: v.job_id, job_name: v.job_name, pushed_by: v.published_by }} />
-          <OfCommit ctx={ctx} image={{ sha: v.sha, commit_title: null }} />
+          <PushedBy ctx={ctx} of={{ job_id: v.job_id, job_name: v.job_name, pushed_by: v.published_by }} />
+          <OfCommit ctx={ctx} of={{ sha: v.sha, commit_title: null }} />
           <span className="row-when">{ago(v.created_at)}</span>
         </div>
       </div>
-      <span className="row-time" title={moment(v.created_at)}>
-        {ago(v.created_at)}
-      </span>
+      <RowTime at={v.created_at} />
     </section>
   );
 }

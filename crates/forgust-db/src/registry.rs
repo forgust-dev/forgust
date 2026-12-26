@@ -1059,8 +1059,6 @@ pub enum RegistryPart {
     Containers,
     /// Helm charts.
     Helm,
-    /// Python packages (`crate::packages`).
-    Python,
 }
 
 pub async fn parts(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<RegistryPart>> {

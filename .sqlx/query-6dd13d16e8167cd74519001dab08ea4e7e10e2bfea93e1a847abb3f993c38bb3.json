@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT f.id, f.name, f.size, f.sha256, f.blob_key, f.requires_python, f.metadata_sha256, f.created_at,\n                  v.version, v.yanked_at IS NOT NULL AS \"yanked!\", v.yanked_reason\n             FROM package_versions v JOIN package_files f ON f.version_id = v.id\n            WHERE v.package_id = $1 AND ($2::bigint IS NULL OR v.id = $2) ORDER BY f.name",
+  "query": "SELECT f.id, f.name, f.size, f.sha256, f.requires_python, f.metadata_sha256, f.created_at,\n                  v.version, v.yanked_at IS NOT NULL AS \"yanked!\", v.yanked_reason\n             FROM package_versions v JOIN package_files f ON f.version_id = v.id\n            WHERE v.package_id = $1 AND ($2::bigint IS NULL OR v.id = $2) ORDER BY f.name",
   "describe": {
     "columns": [
       {
@@ -49,17 +49,6 @@
       },
       {
         "ordinal": 4,
-        "name": "blob_key",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "package_files",
-            "name": "blob_key"
-          }
-        }
-      },
-      {
-        "ordinal": 5,
         "name": "requires_python",
         "type_info": "Text",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "metadata_sha256",
         "type_info": "Text",
         "origin": {
@@ -81,7 +70,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +81,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "version",
         "type_info": "Text",
         "origin": {
@@ -103,13 +92,13 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "yanked!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "yanked_reason",
         "type_info": "Text",
         "origin": {
@@ -131,7 +120,6 @@
       false,
       false,
       false,
-      false,
       true,
       true,
       false,
@@ -140,5 +128,5 @@
       true
     ]
   },
-  "hash": "7bf33e60691a1237246466f36cdfb781b9bbec1e2ff8c04b234e23b59ccfe93c"
+  "hash": "6dd13d16e8167cd74519001dab08ea4e7e10e2bfea93e1a847abb3f993c38bb3"
 }

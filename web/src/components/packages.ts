@@ -1,24 +1,20 @@
-// How a project's Python packages are published and installed: the commands, by the address the server gives.
+// How a project's Python packages are published and installed: the commands, by the addresses the server gives.
 // Not words: commands, and the names their tools read.
+import type { S } from "../api/client";
 
-/** The name an index goes by in uv: from its project's full path, as
- *  one file may name several. The server names it so too (services/install.rs). */
-export const indexName = (path: string) => path.replace(/[^A-Za-z0-9._-]/g, "-");
+export type PythonIndex = S["PythonIndex"];
 
-/** A name as uv writes it in its environment's variables. */
-const inEnv = (index: string) => index.toUpperCase().replace(/[^A-Z0-9]/g, "_");
-
-/** The index pip and uv read, under the address packages are published at. */
-export const indexUrl = (address: string) => `${address}/simple/`;
+/** An index's name as uv writes it in its environment's variables. */
+const inEnv = (at: PythonIndex) => at.index_name.toUpperCase().replace(/[^A-Z0-9]/g, "_");
 
 /** What uv reads to sign in to an index. */
-export const uvSignIn = (index: string, user: string, password: string) => `export UV_INDEX_${inEnv(index)}_USERNAME=${user} UV_INDEX_${inEnv(index)}_PASSWORD=${password}`; // not words: a command
+export const uvSignIn = (at: PythonIndex, user: string, password: string) => `export UV_INDEX_${inEnv(at)}_USERNAME=${user} UV_INDEX_${inEnv(at)}_PASSWORD=${password}`; // not words: a command
 
 /** uv takes the package from that index alone, whatever another one calls by its name. */
-export const uvAdd = (index: string, address: string, what: string) => `uv add --index ${index}=${indexUrl(address)} ${what}`; // not words: a command
+export const uvAdd = (at: PythonIndex, what: string) => `uv add --index ${at.index_name}=${at.index} ${what}`; // not words: a command
 
-export const pipInstall = (address: string, what: string, signIn?: string) => `pip install --index-url ${signIn ? indexUrl(address).replace("://", `://${signIn}@`) : indexUrl(address)} ${what}`; // not words: a command
+export const pipInstall = (at: PythonIndex, what: string, signIn?: string) => `pip install --index-url ${signIn ? at.index.replace("://", `://${signIn}@`) : at.index} ${what}`; // not words: a command
 
-export const uvPublish = (address: string) => `uv publish --publish-url ${address}`; // not words: a command
+export const uvPublish = (at: PythonIndex) => `uv publish --publish-url ${at.publish}`; // not words: a command
 
-export const twineUpload = (address: string) => `twine upload --repository-url ${address} dist/*`; // not words: a command
+export const twineUpload = (at: PythonIndex) => `twine upload --repository-url ${at.publish} dist/*`; // not words: a command

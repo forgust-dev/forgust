@@ -599,22 +599,33 @@ pub async fn readme(
         let Some(e) = candidates.first() else { return Ok(None) };
         let blob = state.storage.blob(p.id, &commit, &e.path, state.cfg.limits.max_render_bytes).await?;
         let text = String::from_utf8_lossy(&blob.data).into_owned();
-        let html = if render::is_markdown(&e.name) {
-            let (hl, images) = (state.highlighter.clone(), state.images.clone());
-            let (project_url, git_ref, dir) = (format!("/{}", p.full_path), git_ref.clone(), dir.clone());
-            tokio::task::spawn_blocking(move || {
-                let extras = render::MarkdownExtras { images: images.as_ref(), code: Some(&hl) };
-                render::markdown_with(&text, &project_url, &git_ref, &dir, extras)
-            })
-            .await
-            .map_err(|e| ApiError::Internal(e.into()))?
-        } else {
-            format!("<pre>{}</pre>", render::escape_html(&text))
-        };
+        let html = readme_html(&state, &p, text, render::is_markdown(&e.name), git_ref.clone(), dir.clone()).await?;
         Ok(Some(ReadmeResponse { path: e.path.clone(), html }))
     })
     .await?;
     linked_here(&state, &p, &v, answer, "html").await
+}
+
+/// A README: Markdown with its links read in `dir` at `git_ref`, anything else as it is written.
+pub(super) async fn readme_html(
+    state: &AppState,
+    p: &Project,
+    text: String,
+    markdown: bool,
+    git_ref: String,
+    dir: String,
+) -> ApiResult<String> {
+    if !markdown {
+        return Ok(format!("<pre>{}</pre>", render::escape_html(&text)));
+    }
+    let (hl, images) = (state.highlighter.clone(), state.images.clone());
+    let project_url = format!("/{}", p.full_path);
+    tokio::task::spawn_blocking(move || {
+        let extras = render::MarkdownExtras { images: images.as_ref(), code: Some(&hl) };
+        render::markdown_with(&text, &project_url, &git_ref, &dir, extras)
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]

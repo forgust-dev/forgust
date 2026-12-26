@@ -84,29 +84,69 @@ pub struct PackageVersion {
     pub job_name: Option<String>,
     /// The commit that job ran on.
     pub sha: Option<String>,
-    pub files_count: i64,
     /// Bytes of its files.
     pub size: i64,
 }
 
-/// The versions of the project's packages of a format, or of `package` alone: in no order
-/// (the format has its own).
-pub async fn versions(e: impl PgExecutor<'_>, project_id: i64, format: &str, package: Option<i64>) -> Result<Vec<PackageVersion>> {
+/// The versions of the project's packages of a format, in no order (the format has its own).
+pub async fn versions(e: impl PgExecutor<'_>, project_id: i64, format: &str) -> Result<Vec<PackageVersion>> {
+    some_versions(e, project_id, format, None, None).await
+}
+
+/// The versions of one package, in no order.
+pub async fn versions_of(e: impl PgExecutor<'_>, project_id: i64, package: &Package) -> Result<Vec<PackageVersion>> {
+    some_versions(e, project_id, &package.format, Some(package.id), None).await
+}
+
+/// One version of a package, as its format compares them.
+pub async fn version(e: impl PgExecutor<'_>, project_id: i64, package: &Package, key: &str) -> Result<Option<PackageVersion>> {
+    Ok(some_versions(e, project_id, &package.format, Some(package.id), Some(key)).await?.pop())
+}
+
+async fn some_versions(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    format: &str,
+    package: Option<i64>,
+    key: Option<&str>,
+) -> Result<Vec<PackageVersion>> {
     sqlx::query_as!(
         PackageVersion,
         r#"SELECT v.id, v.package_id, v.version, v.metadata ->> 'summary' AS summary, v.yanked_at, v.yanked_reason, v.created_at,
                   u.username AS "published_by?", b.id AS "job_id?", b.name AS "job_name?", c.sha AS "sha?",
-                  f.files AS "files_count!", f.size AS "size!"
+                  (SELECT coalesce(sum(size), 0)::bigint FROM package_files WHERE version_id = v.id) AS "size!"
              FROM packages p JOIN package_versions v ON v.package_id = p.id
              LEFT JOIN users u ON u.id = v.published_by
              LEFT JOIN ci_builds b ON b.id = v.build_id
              LEFT JOIN ci_pipelines c ON c.id = b.pipeline_id
-            CROSS JOIN LATERAL (SELECT count(*) AS files, coalesce(sum(size), 0)::bigint AS size
-                                  FROM package_files WHERE version_id = v.id) f
-            WHERE p.project_id = $1 AND p.format = $2 AND ($3::bigint IS NULL OR p.id = $3)"#,
+            WHERE p.project_id = $1 AND p.format = $2 AND ($3::bigint IS NULL OR p.id = $3)
+              AND ($4::text IS NULL OR v.version_key = $4)"#,
         project_id,
         format,
-        package
+        package,
+        key
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// A version an install may pick.
+#[derive(Debug, Clone)]
+pub struct Offered {
+    pub package_id: i64,
+    pub name: String,
+    pub version: String,
+}
+
+/// Those of the project's packages of these names, the yanked left out: in no order.
+pub async fn offered(e: impl PgExecutor<'_>, project_id: i64, format: &str, names: &[String]) -> Result<Vec<Offered>> {
+    sqlx::query_as!(
+        Offered,
+        "SELECT p.id AS package_id, p.name, v.version FROM packages p JOIN package_versions v ON v.package_id = p.id
+          WHERE p.project_id = $1 AND p.format = $2 AND p.name = ANY($3) AND v.yanked_at IS NULL",
+        project_id,
+        format,
+        names
     )
     .fetch_all(e)
     .await
@@ -133,8 +173,6 @@ pub struct PackageFile {
     pub size: i64,
     pub sha256: String,
     #[serde(skip)]
-    pub blob_key: String,
-    #[serde(skip)]
     pub requires_python: Option<String>,
     #[serde(skip)]
     pub metadata_sha256: Option<String>,
@@ -151,7 +189,7 @@ pub struct PackageFile {
 pub async fn files(e: impl PgExecutor<'_>, package_id: i64, version_id: Option<i64>) -> Result<Vec<PackageFile>> {
     sqlx::query_as!(
         PackageFile,
-        r#"SELECT f.id, f.name, f.size, f.sha256, f.blob_key, f.requires_python, f.metadata_sha256, f.created_at,
+        r#"SELECT f.id, f.name, f.size, f.sha256, f.requires_python, f.metadata_sha256, f.created_at,
                   v.version, v.yanked_at IS NOT NULL AS "yanked!", v.yanked_reason
              FROM package_versions v JOIN package_files f ON f.version_id = v.id
             WHERE v.package_id = $1 AND ($2::bigint IS NULL OR v.id = $2) ORDER BY f.name"#,
@@ -236,12 +274,13 @@ pub struct NewFile<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Published {
-    /// `first`: of its version, which it made.
-    New { first: bool },
+    New,
     /// This very file is there already.
     Same,
     /// The name was used by another file, there or deleted since.
-    Taken { deleted: bool },
+    Taken {
+        deleted: bool,
+    },
 }
 
 /// Add a file, with its package and its version when they are new; in a transaction.
@@ -317,7 +356,7 @@ pub async fn publish(c: &mut PgConnection, f: &NewFile<'_>) -> Result<Published>
     )
     .execute(&mut *c)
     .await?;
-    Ok(Published::New { first: made.is_some() })
+    Ok(Published::New)
 }
 
 /// Yank a version, or say another reason; false when there is no such version.

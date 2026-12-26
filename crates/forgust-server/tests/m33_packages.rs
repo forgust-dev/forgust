@@ -59,7 +59,7 @@ async fn deploy_token(owner: &Client, project: i64, scopes: Value) -> (String, S
 async fn publish_then_install(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
     let owner = srv.user("olivia", false).await;
-    let (_, _, p) = org_project(&owner).await;
+    let (_, sub, p) = org_project(&owner).await;
     let pw = password("olivia");
     let me = Some(("olivia", pw.as_str()));
     let about = "Summary: Does <things>\nRequires-Python: >=3.10\nRequires-Dist: httpx>=0.27\nDescription-Content-Type: text/markdown\n\n# My tool\n\n<script>alert(1)</script>\n";
@@ -108,8 +108,7 @@ async fn publish_then_install(pool: sqlx::PgPool) {
 
     // the pages: what the file says of itself, never the form around it
     let list = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await;
-    assert_eq!(list["python"], format!("{}/api/v4/projects/{at}", srv.base));
-    let k = &list["packages"][0];
+    let k = &list[0];
     assert_eq!((&k["name"], &k["display_name"], &k["versions_count"]), (&json!("my-tool"), &json!("My_Tool"), &json!(1)));
     assert_eq!((&k["latest"]["version"], &k["latest"]["summary"]), (&json!("1.0"), &json!("Does <things>")));
     let v = owner.ok_get(&format!("/api/v1/projects/{p}/packages/{}/versions/v1.0.0", k["id"])).await;
@@ -119,7 +118,21 @@ async fn publish_then_install(pool: sqlx::PgPool) {
     let file = format!("/api/v1/projects/{p}/packages/{}/files/{}", k["id"], v["files"][0]["id"]);
     assert_eq!(owner.get_bytes(&file).await, (200, data.clone()));
     let project = owner.ok_get(&format!("/api/v1/projects/{p}")).await;
-    assert_eq!((&project["registry_parts"], &project["packages"]["python"]), (&json!(["python"]), &list["python"]));
+    assert_eq!((&project["package_formats"], &project["registry_parts"]), (&json!(["pypi"]), &json!([])));
+    let python = &project["packages"]["python"];
+    let publish = format!("{}/api/v4/projects/{at}", srv.base);
+    assert_eq!((&python["publish"], &python["index"]), (&json!(publish), &json!(format!("{publish}/simple/"))));
+    let group = &owner.ok_get(&format!("/api/v1/groups/{sub}")).await["packages"]["python"];
+    assert_eq!(group["index"], format!("{}/api/v4/projects/acme%2Fplatform%2FPROJECT/packages/pypi/simple/", srv.base));
+    assert_eq!((&python["index_name"], &group["index_name"]), (&json!("acme-platform-api"), &json!("acme-platform-PROJECT")));
+
+    // the index is sent compressed; a file, which is already, is not
+    let gzip = async |url: String| {
+        let r = owner.req(Method::GET, &url).basic_auth("olivia", Some(&pw)).header("accept-encoding", "gzip").send().await.unwrap();
+        (r.status().as_u16(), r.headers().get("content-encoding").map(|v| v.to_str().unwrap().to_string()), r.content_length())
+    };
+    assert_eq!(gzip(format!("/api/v4/projects/{at}/simple/my-tool/")).await.1.as_deref(), Some("gzip"));
+    assert_eq!(gzip(file).await, (200, Some("identity".into()), Some(data.len() as u64)));
 
     // counted once, in the project's storage
     let storage = owner.ok_get(&format!("/api/v1/projects/{p}/storage")).await;
@@ -155,8 +168,9 @@ async fn a_published_file_stays_what_it_is(pool: sqlx::PgPool) {
     // 1.0.0 is 1.0: another file of the same version
     let same = wheel(&srv, "my_tool", "1.0.0", "").await;
     assert_eq!(publish(&srv, p, me, "my_tool-1.0.0-py3-none-any.whl", &same, &[]).await.0, 201);
-    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"][0].clone();
-    assert_eq!((&k["versions_count"], &k["latest"]["files_count"]), (&json!(1), &json!(2)));
+    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await[0].clone();
+    let files = owner.ok_get(&format!("/api/v1/projects/{p}/packages/{}/versions/1.0", k["id"])).await["files"].clone();
+    assert_eq!((&k["versions_count"], files.as_array().unwrap().len()), (&json!(1), 2));
 
     // deleted, by a Maintainer: the names stay used
     let at = format!("/api/v1/projects/{p}/packages/{}", k["id"]);
@@ -168,7 +182,7 @@ async fn a_published_file_stays_what_it_is(pool: sqlx::PgPool) {
     assert!(s == 400 && why.contains("File already exists") && why.contains("deleted"), "{s} {why}");
     let next = wheel(&srv, "My_Tool", "1.1", "").await;
     assert_eq!(publish(&srv, p, me, "My_Tool-1.1-py3-none-any.whl", &next, &[]).await.0, 201);
-    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"][0]["id"].clone();
+    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await[0]["id"].clone();
     assert_eq!(owner.delete(&format!("/api/v1/projects/{p}/packages/{k}")).await.0, 200);
     assert_eq!((srv.audit_events("package_version_deleted").await.len(), srv.audit_events("package_deleted").await.len()), (1, 1));
 }
@@ -209,7 +223,7 @@ async fn what_is_not_a_package_is_refused(pool: sqlx::PgPool) {
         let (s, why) = publish(&srv, p, me, file, data, fields).await;
         assert!(s == status && why.contains(says), "{file} {fields:?}: {s} {why}");
     }
-    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"], json!([]));
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await, json!([]));
     assert_eq!(srv.state.blobs.list().count().await, 0, "nothing refused is kept");
     // none of these names was used
     assert_eq!(publish(&srv, p, me, TOOL, &good, &[]).await.0, 201);
@@ -255,7 +269,7 @@ async fn uploads_cut_short(pool: sqlx::PgPool) {
     drop(c);
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     assert_eq!(srv.state.blobs.list().count().await, 0, "nothing is left of it");
-    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"], json!([]));
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await, json!([]));
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -303,7 +317,7 @@ async fn who_installs_and_who_publishes(pool: sqlx::PgPool) {
     }
 
     // yank: Developers; delete: Maintainers
-    let k = format!("/api/v1/projects/{p}/packages/{}", owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"][0]["id"]);
+    let k = format!("/api/v1/projects/{p}/packages/{}", owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await[0]["id"]);
     assert_eq!(reporter.get(&k).await.0, 200);
     assert_eq!(reporter.post(&format!("{k}/versions/1.0/yank"), json!({})).await.0, 403);
     assert_eq!(reporter.delete(&k).await.0, 403);
@@ -338,7 +352,7 @@ async fn yanked_versions(pool: sqlx::PgPool) {
         let data = wheel(&srv, "tool", version, "").await;
         assert_eq!(publish(&srv, p, me, &format!("tool-{version}-py3-none-any.whl"), &data, &[]).await.0, 201);
     }
-    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"][0].clone();
+    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await[0].clone();
     assert_eq!(k["latest"]["version"], "1.10", "by the version, not the letters, and no pre-release");
     let at = format!("/api/v1/projects/{p}/packages/{}", k["id"]);
     let index = format!("{p}/packages/pypi/simple/tool/");
@@ -382,7 +396,7 @@ async fn jobs_publish_to_their_own_project(pool: sqlx::PgPool) {
     let auth = Some(("gitlab-ci-token", job.job.token.as_str()));
     let data = wheel(&srv, "My_Tool", "1.0", "").await;
     assert_eq!(publish(&srv, p, auth, TOOL, &data, &[]).await.0, 201);
-    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"][0].clone();
+    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await[0].clone();
     assert_eq!((&k["latest"]["job_name"], &k["latest"]["published_by"]), (&json!("release"), &json!("olivia")));
     assert!(k["latest"]["job_id"].is_i64() && k["latest"]["sha"].is_string(), "{k}");
     assert_eq!(srv.audit_events("package_published").await[0].0, "job");
@@ -406,8 +420,6 @@ async fn turned_off(pool: sqlx::PgPool) {
     assert_eq!(get(&srv, &format!("{p}/packages/pypi/simple/"), me, "*/*").await.status(), 404);
     let r = owner.req(Method::POST, &format!("/api/v4/projects/{p}/packages/pypi")).body(vec![0u8; 1000]).send().await.unwrap();
     assert!(r.status() == 404 && r.text().await.unwrap().contains("off"));
-    let info = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await;
-    assert_eq!((&info["enabled"], &info["python"]), (&json!(false), &Value::Null));
     assert_eq!(owner.ok_get(&format!("/api/v1/projects/{p}")).await["packages"], Value::Null);
 }
 
@@ -446,7 +458,7 @@ async fn on_the_install_card(pool: sqlx::PgPool) {
     let index = format!("{}/api/v4/projects/{p}/packages/pypi/simple/", srv.base);
     assert_eq!(l["command"], format!("uv add --index olivia-tools={index} my-tool"));
     assert_eq!((&l["via"], &l["verified"], &l["version"]), (&json!("hosted"), &json!(true), &json!("1.0")));
-    let id = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"][0]["id"].as_i64().unwrap();
+    let id = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await[0]["id"].as_i64().unwrap();
     assert_eq!(l["url"], format!("{}/olivia/tools/-/python_packages/{id}", srv.base));
 
     owner.ok_post(&format!("/api/v1/projects/{p}/packages/{id}/versions/1.0/yank"), json!({ "reason": "" })).await;

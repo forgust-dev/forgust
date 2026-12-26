@@ -128,11 +128,8 @@ pub struct PythonMetadata {
     pub requires_python: Option<String>,
     pub license: Option<String>,
     pub author: Option<String>,
-    pub keywords: Vec<String>,
     /// The packages it depends on (`httpx>=0.27; extra == "http"`).
     pub requires: Vec<String>,
-    /// Its optional sets of dependencies (`http`).
-    pub extras: Vec<String>,
     pub urls: Vec<PackageUrl>,
 }
 
@@ -199,17 +196,13 @@ pub fn core(raw: &[u8]) -> Result<Core, String> {
         let named = one("author-email")?.split_once('<')?.0.trim().trim_matches('"').to_string();
         (!named.is_empty()).then_some(named)
     });
-    let keywords = one("keywords").unwrap_or_default();
-    let keywords = keywords.split(if keywords.contains(',') { ',' } else { ' ' }).map(str::trim).filter(|k| !k.is_empty());
     let about = PythonMetadata {
         summary: one("summary").map(|s| cut(&s.replace('\n', " "))),
         requires_python: one("requires-python").map(cut),
         // some write the whole text there: its first line names it
         license: one("license-expression").or_else(|| one("license")).and_then(|l| l.lines().next()).map(cut),
         author: author.map(|a| cut(&a)),
-        keywords: keywords.take(MAX_ITEMS).map(cut).collect(),
         requires: list("requires-dist"),
-        extras: list("provides-extra"),
         urls,
     };
     let readme = Some(body).filter(|b| !b.trim().is_empty()).or_else(|| one("description")).map(str::to_string);
@@ -429,7 +422,6 @@ mod tests {
         assert_eq!((c.name.as_str(), c.version.to_string().as_str()), ("My_Tool", "1.0"));
         assert_eq!(c.about.author.as_deref(), Some("Ada"));
         assert_eq!(c.about.license.as_deref(), Some("MIT License"));
-        assert_eq!(c.about.keywords, ["a", "b c"]);
         assert_eq!(c.about.requires, ["httpx>=0.27; extra == \"http\""]);
         assert_eq!(c.about.urls, [PackageUrl { label: "Source".into(), url: "https://example.org/src".into() }]);
         assert_eq!(c.readme.as_deref(), Some("# Hello\n\nName: other\n"));

@@ -16,6 +16,7 @@ use forgust_db::projects::Project;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use sha2::Digest;
+use tower_http::compression::CompressionLayer;
 
 use super::python::{self, normalized};
 use crate::auth::authz::{ProjectAction, can_project, require_project};
@@ -43,9 +44,9 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/packages/pypi", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/projects/{id}/packages/pypi/", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/projects/{id}/packages/pypi/simple", get(to_index))
-        .route("/projects/{id}/packages/pypi/simple/", get(index))
+        .route("/projects/{id}/packages/pypi/simple/", get(index).layer(CompressionLayer::new()))
         .route("/projects/{id}/packages/pypi/simple/{name}", get(to_package))
-        .route("/projects/{id}/packages/pypi/simple/{name}/", get(package))
+        .route("/projects/{id}/packages/pypi/simple/{name}/", get(package).layer(CompressionLayer::new()))
         .route("/projects/{id}/packages/pypi/files/{sha256}/{name}", get(file))
 }
 
@@ -381,7 +382,7 @@ async fn receive(state: &AppState, principal: &Principal, p: &Project, req: Requ
         drain(async { while let Ok(Some(_)) = form.next_field().await {} }).await;
     }
     match done {
-        Ok(Published::New { .. }) => {
+        Ok(Published::New) => {
             super::changed(state, p.id);
             Ok((StatusCode::CREATED, "Published\n").into_response())
         }
@@ -519,7 +520,7 @@ async fn publish(state: &AppState, principal: &Principal, p: &Project, form: &Fo
     let mut tx = state.db.begin().await?;
     let done = pdb::publish(&mut tx, &new).await?;
     tx.commit().await?;
-    if matches!(done, Published::New { .. }) {
+    if done == Published::New {
         metrics::counter!("forgust_uploaded_bytes_total").increment(sent.size);
         let details = json!({ "format": PYPI, "package": package, "version": version, "file": sent.name, "sha256": sent.sha256 });
         services::audit(state, principal, "package_published", Some(("project", p.id)), details, None).await;

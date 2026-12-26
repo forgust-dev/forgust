@@ -6806,14 +6806,17 @@
         "tags": [
           "packages"
         ],
-        "summary": "The project's Python packages, each with the version an install picks, and the address to publish them at.",
+        "summary": "The project's Python packages, the last published first, each with the version an install picks.",
         "operationId": "list",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PackagesInfo"
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PackageSummary"
+                  }
                 }
               }
             }
@@ -17908,8 +17911,7 @@
               "access_level",
               "can_create_project",
               "can_create_subgroup",
-              "can_admin",
-              "packages"
+              "can_admin"
             ],
             "properties": {
               "access_level": {
@@ -17932,8 +17934,15 @@
                 "type": "boolean"
               },
               "packages": {
-                "type": "boolean",
-                "description": "The package registry is on: its projects publish packages."
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PackageAddresses",
+                    "description": "Where its projects' packages are, `PROJECT` standing for one; none while the package registry is off."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "policy": {
                 "oneOf": [
@@ -24660,8 +24669,7 @@
         ],
         "properties": {
           "python": {
-            "type": "string",
-            "description": "Python: where twine and uv publish; pip and uv install from its index, `simple/` below."
+            "$ref": "#/components/schemas/PythonIndex"
           }
         }
       },
@@ -24731,18 +24739,12 @@
             "type": "object",
             "required": [
               "latest",
-              "versions_count",
-              "size"
+              "versions_count"
             ],
             "properties": {
               "latest": {
                 "$ref": "#/components/schemas/PackageVersion",
                 "description": "The version an install picks: the newest one neither yanked nor a pre-release, else the newest there is."
-              },
-              "size": {
-                "type": "integer",
-                "format": "int64",
-                "description": "Bytes of all its files."
               },
               "versions_count": {
                 "type": "integer",
@@ -24775,17 +24777,12 @@
           "id",
           "version",
           "created_at",
-          "files_count",
           "size"
         ],
         "properties": {
           "created_at": {
             "type": "string",
             "format": "date-time"
-          },
-          "files_count": {
-            "type": "integer",
-            "format": "int64"
           },
           "id": {
             "type": "integer",
@@ -24853,9 +24850,7 @@
       "PackageVersionDetail": {
         "type": "object",
         "required": [
-          "package",
           "version",
-          "latest",
           "about",
           "files"
         ],
@@ -24869,20 +24864,6 @@
               "$ref": "#/components/schemas/PackageFile"
             }
           },
-          "latest": {
-            "type": "string",
-            "description": "The version an install picks."
-          },
-          "package": {
-            "$ref": "#/components/schemas/Package"
-          },
-          "python": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Where it is published; its index is at `simple/` below. None while the package registry is off."
-          },
           "readme_html": {
             "type": [
               "string",
@@ -24892,32 +24873,6 @@
           },
           "version": {
             "$ref": "#/components/schemas/PackageVersion"
-          }
-        }
-      },
-      "PackagesInfo": {
-        "type": "object",
-        "required": [
-          "enabled",
-          "packages"
-        ],
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "packages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PackageSummary"
-            },
-            "description": "The last published first."
-          },
-          "python": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Where Python packages are published; their index is at `simple/` below."
           }
         }
       },
@@ -25764,7 +25719,8 @@
               "empty_repo",
               "redirects",
               "starred",
-              "registry_parts"
+              "registry_parts",
+              "package_formats"
             ],
             "properties": {
               "access_level": {
@@ -25794,6 +25750,13 @@
               },
               "empty_repo": {
                 "type": "boolean"
+              },
+              "package_formats": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The formats it has packages of (`pypi`): nothing for who can't install them."
               },
               "packages": {
                 "oneOf": [
@@ -26520,6 +26483,28 @@
         ],
         "description": "An image, or a chart, a job pushed."
       },
+      "PythonIndex": {
+        "type": "object",
+        "required": [
+          "publish",
+          "index",
+          "index_name"
+        ],
+        "properties": {
+          "index": {
+            "type": "string",
+            "description": "The index pip and uv install from."
+          },
+          "index_name": {
+            "type": "string",
+            "description": "What uv is told to call it: a file may name several."
+          },
+          "publish": {
+            "type": "string",
+            "description": "Where twine and uv publish."
+          }
+        }
+      },
       "PythonMetadata": {
         "type": "object",
         "description": "What a Python package says of itself.",
@@ -26530,21 +26515,6 @@
               "null"
             ],
             "default": null
-          },
-          "extras": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Its optional sets of dependencies (`http`).",
-            "default": []
-          },
-          "keywords": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "default": []
           },
           "license": {
             "type": [
@@ -26941,8 +26911,7 @@
         "description": "Of a project's registry, what it holds something of.",
         "enum": [
           "containers",
-          "helm",
-          "python"
+          "helm"
         ]
       },
       "RelatedMr": {

@@ -102,6 +102,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         project_creation_level: access::name(ns.project_creation_level).into(),
         subgroup_creation_level: access::name(ns.subgroup_creation_level).into(),
     });
+    let project = format!("{}/PROJECT", ns.full_path);
     Ok(Json(GroupDetail {
         can_create_project: crate::auth::authz::asking(can_group(&state, &p, GroupAction::CreateProject, &ns)).await?,
         can_create_subgroup: crate::auth::authz::asking(can_group(&state, &p, GroupAction::CreateSubgroup, &ns)).await?,
@@ -110,7 +111,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         ancestors: ancestors.iter().map(|a| Breadcrumb { id: a.id, name: a.name.clone(), full_path: a.full_path.clone() }).collect(),
         policy,
         registry: crate::registry::address(&state, &ns.full_path),
-        packages: state.cfg.packages.enabled,
+        packages: crate::packages::addresses(&state, &project, &project),
         group: GroupDto::from(&ns, &state.cfg),
     }))
 }

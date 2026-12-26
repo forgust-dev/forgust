@@ -9,7 +9,7 @@ import { awaiting, Commands, CopyField, NotFound, Q, readError, Spinner, useLate
 import { RequireUser } from "../../components/RequireUser";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
-import { REGISTRY_AT, registryLink, type RegistryPart } from "../../components/registry";
+import { REGISTRY_AT, registryLink, type RegistrySection } from "../../components/registry";
 import { useCiLive, useMapLive, useRegistryLive } from "../../shell/live";
 import { READ_WITHOUT_CODE, seesFindings } from "../../shell/navItems";
 import { NoAccess } from "./NoAccess";
@@ -167,7 +167,7 @@ const knownSection = (section: string) => UNTITLED.includes(section) || Object.h
 const OF_A_REF = ["tree", "blob", "blame", "commits", "edit", "new", "delete", "ide"];
 
 /** Which of the project's registries a section is, if any. */
-const registryAt = (section: string) => (Object.keys(REGISTRY_AT) as RegistryPart[]).find((part) => REGISTRY_AT[part] === section);
+const registryAt = (section: string) => (Object.keys(REGISTRY_AT) as RegistrySection[]).find((part) => REGISTRY_AT[part] === section);
 
 /** Sidebar + breadcrumbs for a project page. */
 function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {

@@ -47,7 +47,8 @@ CREATE TABLE package_files (
     created_at       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX package_files_version_idx ON package_files (version_id);
-CREATE INDEX package_files_project_idx ON package_files (project_id);
+-- a download asks by name; a project's storage by its project alone
+CREATE INDEX package_files_name_idx ON package_files (project_id, name);
 CREATE TRIGGER package_files_blob AFTER DELETE ON package_files FOR EACH ROW EXECUTE FUNCTION queue_blob_deletion();
 
 -- A file name is used once in a project, even after its file is deleted: what someone installed
@@ -56,7 +57,6 @@ CREATE TABLE package_file_names (
     project_id  bigint NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
     format      text NOT NULL,
     name        text NOT NULL,
-    used_at     timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, format, name)
 );
 

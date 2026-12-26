@@ -4,20 +4,19 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { enc, type S } from "../api/client";
 
-/** What a project's registries hold, each its own pages: container images (and what goes with them: build
- *  caches, signatures), Helm charts, Python packages. */
-export type RegistryPart = S["RegistryPart"];
-/** What the container registry itself holds. */
-export type ImagePart = Exclude<RegistryPart, "python">;
+/** What the container registry holds: images (and what goes with them: build caches, signatures), Helm charts. */
+export type ImagePart = S["RegistryPart"];
+/** A project's registries, each its own pages. */
+export type RegistrySection = ImagePart | "python";
 
 /** The section of a project each is at. */
-export const REGISTRY_AT = { containers: "container_registry", helm: "helm_charts", python: "python_packages" } as const satisfies Record<RegistryPart, string>;
+export const REGISTRY_AT = { containers: "container_registry", helm: "helm_charts", python: "python_packages" } as const satisfies Record<RegistrySection, string>;
 
 /** Where something pushed is listed. */
 export const partOf = (kind: S["ManifestKind"]): ImagePart => (kind === "chart" ? "helm" : "containers");
 
 /** One of a project's registries, an image, a chart or a package in it, one of its tags or versions. */
-export const registryLink = (web: string, part: RegistryPart, repo?: number, tag?: string) =>
+export const registryLink = (web: string, part: RegistrySection, repo?: number, tag?: string) =>
   `${web}/-/${REGISTRY_AT[part]}${repo ? `/${repo}` : ""}${tag ? `/${enc(tag)}` : ""}`;
 
 /** The command that takes it: a chart's version is its tag, where a "_" stands for a "+" (Helm's own rule). */

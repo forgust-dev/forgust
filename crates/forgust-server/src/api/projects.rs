@@ -144,13 +144,14 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
     let empty = state.storage.is_empty(proj.id).await.unwrap_or(true);
     let pull_mirror = if role.can_read_code { forgust_db::project_mirrors::pulled_from(&state.db, proj.id).await? } else { None };
     let registry = crate::registry::address(&state, &proj.full_path);
-    let packages = crate::packages::python_address(&state, proj.id).map(|python| super::dto::PackageAddresses { python });
+    let packages = crate::packages::addresses(&state, &proj.id.to_string(), &proj.full_path);
     let mut registry_parts = Vec::new();
     if role.can_read_code && registry.is_some() {
         registry_parts = forgust_db::registry::parts(&state.db, proj.id).await?;
     }
+    let mut package_formats = Vec::new();
     if role.can_pull_packages && packages.is_some() && forgust_db::packages::any(&state.db, proj.id, forgust_db::packages::PYPI).await? {
-        registry_parts.push(forgust_db::registry::RegistryPart::Python);
+        package_formats.push(forgust_db::packages::PYPI);
     }
     Ok(Json(ProjectDetail {
         access_level: forgust_db::access::name(if role.bypass { 0 } else { role.level }).into(),
@@ -174,6 +175,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
             None => false,
         },
         registry_parts,
+        package_formats,
         registry,
         packages,
         project: ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?,

@@ -6,15 +6,22 @@ pub mod pypi;
 pub mod python;
 
 use axum::body::Body;
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::Method;
 use axum::response::Response;
 use forgust_db::packages::Stored;
 
+use crate::api::dto::{PackageAddresses, PythonIndex};
+use crate::blob::{ascii_name, encode_segment};
+use crate::services::uploads::{presigned_file, safe_file};
 use crate::state::AppState;
 
-/// Where the project's Python packages are published; its index is at `simple/` below.
-pub fn python_address(state: &AppState, project_id: i64) -> Option<String> {
-    state.cfg.packages.enabled.then(|| state.cfg.web_url(&format!("api/v4/projects/{project_id}/packages/pypi")))
+/// Where a project's packages are published and installed, by its number or its full path; none
+/// while the package registry is off.
+pub fn addresses(state: &AppState, id: &str, full_path: &str) -> Option<PackageAddresses> {
+    state.cfg.packages.enabled.then(|| {
+        let publish = state.cfg.web_url(&format!("api/v4/projects/{}/packages/pypi", encode_segment(id)));
+        PackageAddresses { python: PythonIndex { index: format!("{publish}/simple/"), publish, index_name: ascii_name(full_path) } }
+    })
 }
 
 /// The project's packages changed: its open pages read them again, its Install card too.
@@ -27,17 +34,11 @@ pub fn changed(state: &AppState, project_id: i64) {
 pub async fn download(state: &AppState, f: &Stored, method: &Method) -> anyhow::Result<Option<Response>> {
     let size = Some(f.size as u64);
     if method == Method::HEAD {
-        return Ok(Some(crate::services::uploads::safe_file(Body::empty(), &f.name, size, false)));
+        return Ok(Some(safe_file(Body::empty(), &f.name, size, false)));
     }
-    let disposition = crate::blob::disposition(&f.name, false);
-    let ttl = std::time::Duration::from_secs(300);
-    if let Some(url) = state.blobs.presigned_download(&f.blob_key, ttl, "application/octet-stream", &disposition).await? {
-        let mut r = Response::new(Body::empty());
-        *r.status_mut() = StatusCode::FOUND;
-        r.headers_mut().insert(header::LOCATION, HeaderValue::from_str(url.as_str())?);
-        r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(r) = presigned_file(state, &f.blob_key, &f.name).await? {
         return Ok(Some(r));
     }
     let Some((_, stream)) = state.blobs.get(&f.blob_key).await? else { return Ok(None) };
-    Ok(Some(crate::services::uploads::safe_file(Body::from_stream(stream), &f.name, size, false)))
+    Ok(Some(safe_file(Body::from_stream(stream), &f.name, size, false)))
 }

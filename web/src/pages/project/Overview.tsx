@@ -219,7 +219,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const image = useQuery({
     queryKey: ["registry", p.id, "newest"],
     queryFn: () => api.get<S["NewestPush"] | null>(`/projects/${p.id}/registry/newest`),
-    enabled: p.registry_parts.some((part) => part !== "python"),
+    enabled: p.registry_parts.length > 0,
   });
   const milestones = useMilestones(p.id, "active");
   const environments = useEnvironments(p.id);
