@@ -185,6 +185,7 @@ export function NotificationBell({ projectId, name }: { projectId: number; name:
       <Menu.Portal>
         <Menu.Positioner className="positioner" align="end" sideOffset={6}>
           <Menu.Popup className="dropdown notif-menu">
+            {q.data?.emails === false && <p className="muted small notif-stopped">{t("notifications.emails_stopped")}</p>}
             {items.map((l) => (
               <Menu.Item key={l} className="dropdown-item" onClick={() => set(l)}>
                 <span className="notif-check">{current === l && <Check size={14} />}</span>

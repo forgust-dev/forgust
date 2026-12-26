@@ -105,6 +105,11 @@ async fn commands_on_issues(pool: sqlx::PgPool) {
     assert_eq!(names(&d["labels"], "name"), vec!["bug", "needs info"]);
     assert_eq!(names(&d["assignees"], "username"), vec!["dave", "rita"]);
     assert_eq!(d["milestone_title"], "1.0 beta");
+    // what dave asked for is his own doing: rita hears of it, he does not
+    for (who, n) in [(&dev, 0), (&rep, 1)] {
+        assert_eq!(who.ok_get("/api/v1/user/todos").await.to_string().matches("\"assigned\"").count(), n);
+        assert_eq!(who.ok_get("/api/v1/user/notifications").await.to_string().matches("assigned you").count(), n);
+    }
     let notes = dev.ok_get(&format!("{issue}/notes")).await;
     let notes = notes.as_array().unwrap();
     assert!(notes.iter().any(|n| n["body"] == body && n["author_username"] == "dave"), "the comment is kept");

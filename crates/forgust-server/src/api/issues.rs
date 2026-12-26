@@ -187,6 +187,7 @@ pub async fn create(
 ) -> ApiResult<Json<IssueDto>> {
     let p = project_for(&state, &p0, &id, ProjectAction::Read).await?;
     check_plan(&state, &p0, &p, req.milestone_id, req.due_date.as_deref()).await?;
+    crate::services::people::check(&state, &p, &req.assignee_ids).await?;
     let i = issues::create(
         &state,
         &p0,
@@ -263,7 +264,7 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
     let can_edit = v.direct_user().is_some() && crate::auth::authz::asking(issues::may_edit(&state, &v, &p, &i)).await.is_ok();
     let can_label = v.direct_user().is_some() && crate::auth::authz::asking(can_project(&state, &v, ProjectAction::Push, &p)).await?;
     let can_comment_internal = can_project(&state, &v, ProjectAction::ReadInternal, &p).await?;
-    let can_assign = can_comment_internal || v.direct_user().is_some_and(|u| i.author_id == Some(u.id));
+    let can_assign = !p.archived() && (can_comment_internal || v.direct_user().is_some_and(|u| i.author_id == Some(u.id)));
     let can_set_confidential = !p.archived() && issues::may_set_confidential(&state, &v, &i, can_comment_internal).await?;
     let description_html = render_for(&state, &v, &p, &[&i.description]).await.pop().unwrap_or_default();
     // MR titles are for readers of the code (a Guest sees none)

@@ -66,7 +66,7 @@ pub async fn add(e: impl PgExecutor<'_>, t: NewTodo<'_>) -> Result<()> {
 }
 
 /// A user's to-dos in `state`, newest first, with what they point at. Only
-/// projects the user can still see (an authorization row) are listed, and
+/// projects the user can still see (`project_heard`) are listed, and
 /// issues they still may see (a confidential one they lost sight of is not),
 /// and internal comments only while they still may read them.
 pub async fn list(e: impl PgExecutor<'_>, user_id: i64, state: &str, limit: i64) -> Result<Vec<Todo>> {
@@ -78,14 +78,13 @@ pub async fn list(e: impl PgExecutor<'_>, user_id: i64, state: &str, limit: i64)
            FROM todos t
            JOIN projects p ON p.id = t.project_id
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
-           JOIN listed_project_authorizations a ON a.project_id = p.id AND a.user_id = t.user_id
+           LEFT JOIN listed_project_authorizations a ON a.project_id = p.id AND a.user_id = t.user_id
            LEFT JOIN merge_requests m ON t.target_type = 'merge_request' AND m.project_id = t.project_id AND m.iid = t.target_iid
            LEFT JOIN issues i ON t.target_type = 'issue' AND i.project_id = t.project_id AND i.iid = t.target_iid
            LEFT JOIN users u ON u.id = t.author_id
            JOIN users me ON me.id = t.user_id
            WHERE t.user_id = $1 AND t.state = $2
-             -- merge requests are code: Reporters and above (a Guest, or someone demoted, sees none)
-             AND (t.target_type <> 'merge_request' OR a.access_level >= 20)
+             AND project_heard(p.visibility, me.is_external, me.is_admin, a.access_level, t.target_type)
              AND (i.id IS NULL OR issue_visible(i, me.id, me.is_admin))
              AND (NOT t.internal OR sees_internal(t.project_id, me.id, me.is_admin))
            ORDER BY t.created_at DESC, t.id DESC LIMIT $3"#,
@@ -99,10 +98,12 @@ pub async fn list(e: impl PgExecutor<'_>, user_id: i64, state: &str, limit: i64)
 
 pub async fn pending_count(e: impl PgExecutor<'_>, user_id: i64) -> Result<i64> {
     sqlx::query_scalar!(
-        r#"SELECT count(*) AS "n!" FROM todos t JOIN listed_project_authorizations a ON a.project_id = t.project_id AND a.user_id = t.user_id
+        r#"SELECT count(*) AS "n!" FROM todos t JOIN projects p ON p.id = t.project_id
+           LEFT JOIN listed_project_authorizations a ON a.project_id = t.project_id AND a.user_id = t.user_id
            JOIN users me ON me.id = t.user_id
            LEFT JOIN issues i ON t.target_type = 'issue' AND i.project_id = t.project_id AND i.iid = t.target_iid
-           WHERE t.user_id = $1 AND t.state = 'pending' AND (t.target_type <> 'merge_request' OR a.access_level >= 20)
+           WHERE t.user_id = $1 AND t.state = 'pending'
+             AND project_heard(p.visibility, me.is_external, me.is_admin, a.access_level, t.target_type)
              AND (i.id IS NULL OR issue_visible(i, me.id, me.is_admin))
              AND (NOT t.internal OR sees_internal(t.project_id, me.id, me.is_admin))"#,
         user_id

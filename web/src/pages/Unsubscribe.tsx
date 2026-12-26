@@ -30,7 +30,7 @@ export function UnsubscribePage() {
         ) : (
           <Q q={q}>
             {(u) =>
-              done || u.level === "disabled" ? (
+              done || !u.emails ? (
                 <p>
                   <Trans t={t} i18nKey="unsubscribe.done" components={{ project: <strong>{u.project}</strong>, a: <Link to="/profile/notifications" /> }} />
                 </p>
