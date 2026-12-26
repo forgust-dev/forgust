@@ -13,7 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::io::{ReaderStream, StreamReader};
 
 use crate::auth::authz::{ProjectAction, can_project};
-use crate::auth::{ClientIp, Principal, account_open, login_allowed, login_checked, principal_from_token};
+use crate::auth::{ClientIp, Principal, account_open, deploy_token, login_allowed, login_checked, principal_from_token};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -61,7 +61,7 @@ pub async fn find_project(state: &AppState, full_path: &str) -> ApiResult<Option
 /// Passwords are rate limited like the web login.
 pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp) -> ApiResult<Principal> {
     let Some(raw) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else { return Ok(Principal::Anonymous) };
-    if let Some(bearer) = raw.strip_prefix("Bearer ") {
+    if let Some(bearer) = crate::auth::credentials(raw, "Bearer") {
         let bearer = bearer.trim();
         // job tokens over git HTTP are a switch, whichever way they are sent
         if bearer.starts_with(crypto::prefix::JOB) && !state.cfg.features.ci_job_token_git_http {
@@ -69,7 +69,7 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         }
         return principal_from_token(state, bearer).await?.ok_or(ApiError::Unauthorized);
     }
-    let Some(b64) = raw.strip_prefix("Basic ") else { return Err(ApiError::Unauthorized) };
+    let Some(b64) = crate::auth::credentials(raw, "Basic") else { return Err(ApiError::Unauthorized) };
     let decoded = STANDARD.decode(b64.trim()).map_err(|_| ApiError::Unauthorized)?;
     let decoded = String::from_utf8(decoded).map_err(|_| ApiError::Unauthorized)?;
     let (username, password) = decoded.split_once(':').ok_or(ApiError::Unauthorized)?;
@@ -80,14 +80,19 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         }
         return principal_from_token(state, password).await?.ok_or(ApiError::Unauthorized);
     }
-    if password.starts_with(crypto::prefix::PERSONAL) || password.starts_with(crypto::prefix::DEPLOY) {
-        let p = principal_from_token(state, password).await?.ok_or(ApiError::Unauthorized)?;
-        if let Principal::DeployToken { token } = &p
-            && token.username != username
-        {
-            return Err(ApiError::Unauthorized);
-        }
-        return Ok(p);
+    if password.starts_with(crypto::prefix::PERSONAL) {
+        return principal_from_token(state, password).await?.ok_or(ApiError::Unauthorized);
+    }
+    if password.starts_with(crypto::prefix::DEPLOY) {
+        let token = deploy_token(state, password, Some(username)).await?.ok_or(ApiError::Unauthorized)?;
+        let principal = Principal::DeployToken { token };
+        crate::auth::requested_by(&principal);
+        return Ok(principal);
+    }
+    // a token that doesn't sign in here, or no longer (a job that ended; GitLab's,
+    // in a script from before an import): no one's password, nor a guess at one
+    if [crypto::prefix::JOB, crypto::prefix::LFS_SSH, "glpat-"].iter().any(|p| password.starts_with(p)) {
+        return Err(ApiError::Unauthorized);
     }
     // username + password; refused once 2FA is on (use a token instead), or
     // with password sign-in off
@@ -100,6 +105,7 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
         return Err(ApiError::Unauthorized);
     };
     if !account_open(state, ip, id).await? {
+        crate::auth::sign_in_refused(ip.0, "http");
         return Err(ApiError::Unauthorized);
     }
     let ok = crypto::check_password(password, Some(hash)).await;
@@ -111,7 +117,9 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
     if !user.is_active() || user.two_factor() {
         return Err(ApiError::Unauthorized);
     }
-    Ok(Principal::User { user, scopes: None })
+    let principal = Principal::User { user, scopes: None };
+    crate::auth::requested_by(&principal);
+    Ok(principal)
 }
 
 pub fn unauthorized() -> Response {
@@ -195,7 +203,12 @@ async fn handle_inner(state: AppState, full_path: String, route: GitRoute, req: 
         GitRoute::Lfs(_) => unreachable!(),
     };
     let action = if service == GitService::ReceivePack { ProjectAction::Push } else { ProjectAction::ReadCode };
-    if !can_project(&state, &principal, action, &project).await? {
+    // a push asks for the refs first, and a large one sends an empty request (`0000`) to try its
+    // credentials: only the request with the push in it uses an administrator's rights
+    let asks = route == GitRoute::InfoRefs || req.headers().get(header::CONTENT_LENGTH).is_some_and(|l| l == "4");
+    let check = can_project(&state, &principal, action, &project);
+    let allowed = if asks { crate::auth::authz::asking(check).await? } else { check.await? };
+    if !allowed {
         if matches!(principal, Principal::Anonymous) {
             return Err(ApiError::Unauthorized);
         }

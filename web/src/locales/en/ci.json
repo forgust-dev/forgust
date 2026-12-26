@@ -115,7 +115,14 @@
   "run": {
     "ref": "Branch or tag",
     "branches": "Branches",
-    "variables_hint": "Passed to every job; they override project variables with the same name"
+    "variables_hint": "Passed to every job; they override project variables with the same name",
+    "optional": "{{name}} (optional)",
+    "choose": "Choose…",
+    "none": "None",
+    "no_workflow": "No workflow of this branch or tag runs by hand: one does with “manual” in its “on:”.",
+    "all": "All that run by hand",
+    "gone": "{{file}} does not run by hand on this branch: choose another workflow.",
+    "refused": "It was saved with “{{value}}”, which the workflow no longer accepts: choose again."
   },
   "header": {
     "canceled": "Pipeline canceled",
@@ -123,10 +130,13 @@
     "retry_both": "Retry failed and canceled jobs",
     "retry_failed": "Retry failed jobs",
     "retry_canceled": "Retry canceled jobs",
+    "retry_followers": "Start the next workflows",
     "source_by": "{{source}} by {{name}}",
     "mr": "Merge request !{{iid}}",
     "mr_label": "Merge request !{{iid}}: {{title}}",
     "workflow": "Workflow",
+    "upstream": "Started after",
+    "upstream_n": "{{workflow}} #{{iid}}",
     "ref": "Ref",
     "could_not_run": "This pipeline could not run.",
     "graph": "Graph"
@@ -351,6 +361,7 @@
     "others": "Other projects: {{size}}."
   },
   "image": "Image",
+  "markdown": "Markdown",
   "secret_storage": "Secret storage",
   "var": {
     "hint": "Values given to jobs as environment variables.",
@@ -410,11 +421,15 @@
     "remove": "Remove",
     "remove_label": "Remove {{path}}"
   },
-  "badge": {
+  "pipeline_badge": {
+    "title": "Pipeline badge",
+    "hint": "For a README: what the pipelines of a branch's latest commit say together, or one workflow's latest with <workflow/>.",
+    "alt": "Pipelines of {{branch}}"
+  },
+  "coverage_badge": {
     "title": "Coverage badge",
     "hint": "For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the <code>coverage</code> keyword (or one job's, with <job/>).",
-    "alt": "Coverage of {{branch}}",
-    "markdown": "Markdown"
+    "alt": "Coverage of {{branch}}"
   },
   "protected_envs": {
     "title": "Protected environments",
@@ -547,7 +562,8 @@
     "name_example": "Nightly build",
     "branch": "Branch",
     "variables_hint": "Optional: passed to the pipelines it starts",
-    "empty": "No schedules yet. A schedule runs a pipeline on its own, for example every night to check what changed in your dependencies."
+    "empty": "No schedules yet. A schedule runs a pipeline on its own, for example every night to check what changed in your dependencies.",
+    "runs": "runs <a/>"
   },
   "job": {
     "page_title": "{{name}} · Job #{{id}}",
@@ -576,6 +592,12 @@
     "artifacts_one": "{{count}} artifact",
     "artifacts_many": "{{count}} artifacts",
     "artifacts_other": "{{count}} artifacts",
+    "images_one": "{{count}} image",
+    "images_many": "{{count}} images",
+    "images_other": "{{count}} images",
+    "charts_one": "{{count}} chart",
+    "charts_many": "{{count}} charts",
+    "charts_other": "{{count}} charts",
     "kept_until": "kept until {{date}}"
   },
   "log": {
@@ -773,5 +795,25 @@
     "longest": ", the longest <names/>",
     "most": ", <names/>",
     "names": "<list/> and <last/>"
+  },
+  "lint": {
+    "title": "Check workflows",
+    "sub": "See what a workflow file gets wrong before it runs. Nothing here is saved.",
+    "file": "Workflow",
+    "see_file": "See the file",
+    "content": "The workflow's text",
+    "result": "What the check found",
+    "valid": "Valid",
+    "errors_one": "{{count}} error",
+    "errors_many": "{{count}} errors",
+    "errors_other": "{{count}} errors",
+    "warnings_one": "{{count}} warning",
+    "warnings_many": "{{count}} warnings",
+    "warnings_other": "{{count}} warnings",
+    "error": "Error",
+    "warning": "Warning",
+    "go_to": "Go to line {{line}}",
+    "editor_title": "In your own editor",
+    "editor_text": "With this line at the top of a workflow, editors that read YAML schemas complete its keys and check it as you type."
   }
 }

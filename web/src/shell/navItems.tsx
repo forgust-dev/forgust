@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import {
   Bell,
+  Blocks,
   Boxes,
   Building2,
   CalendarClock,
@@ -27,6 +28,7 @@ import {
   ListChecks,
   LockKeyhole,
   MonitorSmartphone,
+  Package,
   Palette,
   Plus,
   RefreshCw,
@@ -36,6 +38,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  ShipWheel,
   Sparkles,
   Tag,
   Tags,
@@ -54,6 +57,8 @@ import en from "../locales/en/nav.json";
 import { refLink, type S, filesLink } from "../api/client";
 import type { PrefetchTarget } from "../prefetch";
 import type { Nav } from "./nav";
+import type { MenuItem } from "../components/controls";
+import { registryLink } from "../components/registry";
 import { SETTINGS_PAGES, SETTINGS_SECTIONS, groupSettingsPages, groupSettingsSections, type GroupSettingsSlug, type SettingsSlug } from "../pages/project/settingsPages";
 import { ADMIN_PAGES, type AdminPath } from "../pages/adminPages";
 import { PROFILE_PAGES, type ProfilePath } from "../pages/profilePages";
@@ -81,8 +86,11 @@ export type Item = {
   owner?: string;
   prefetch?: PrefetchTarget;
   words?: string;
-  /** the heading it sits under in the menu (the admin area's) */
+  /** the heading it sits under in the menu (the admin area's), its section's without one */
   group?: string;
+  /** a group of the section's pages one adds to (its registries): its "+", with what that one is called
+   *  and offers. There before the group has a page */
+  adds?: { group: string; label: string; items: MenuItem[] };
   /** the project's own management (Members, Settings): under the other sections, at the
    *  bottom of the menu, and after a rule in More's sheet; listed last all the same */
   bottom?: boolean;
@@ -106,7 +114,7 @@ const namedNew = (key: keyof typeof en.new) => ({ name: en.new[key], label: t(`n
 const namedSettings = (p: { slug: SettingsSlug | GroupSettingsSlug; label: string }) => ({ name: p.label, label: t(`settings.${p.slug || "general"}`) });
 
 /** What gives a machine access is searched for by the credential's name, or by what it is for. */
-const MACHINE_WORDS = "deploy keys deploy tokens access tokens api bot server script docker kubernetes clone credentials"; // not words: what the palette finds it by
+const MACHINE_WORDS = "deploy keys deploy tokens access tokens api bot server script docker helm kubernetes terraform clone credentials"; // not words: what the palette finds it by
 
 /** What each settings page holds, for the palette ("webhooks" finds Integrations). */
 const SETTINGS_WORDS: Partial<Record<SettingsSlug, string>> = {
@@ -162,6 +170,14 @@ export const READ_WITHOUT_CODE = ["", "members", "issues", "labels", "milestones
 /** Whether a section opens a sub-menu of its own pages: when it lists two or more. */
 export const hasSubMenu = (it?: Item) => (it?.children?.length ?? 0) > 1;
 
+/** The registries one can push to, each opening how; then those to come. */
+const pushes = (web: string): MenuItem[] => [
+  { label: t("menu.containers"), icon: <Container size={15} />, to: `${registryLink(web, "containers")}/new` },
+  { label: t("menu.helm"), icon: <ShipWheel size={15} />, to: `${registryLink(web, "helm")}/new` },
+  "separator",
+  ...["Cargo", "PyPI", "npm", t("push.files")].map((label) => ({ label, icon: <Package size={15} />, soon: t("push.soon") })), // not words: their own names
+];
+
 /** A project's pages, as its sidebar lists them. */
 export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: number, issueCount?: number): Item[] {
   const web = `/${p.full_path}`;
@@ -188,6 +204,12 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
           match: sec("security|audit"),
           children: [{ to: `${web}/-/security`, ...named("findings"), icon: <ShieldAlert size={16} />, match: sec("security"), words: "vulnerabilities" }, ...audit],
         },
+      ]
+    : [];
+  const registries = p.registry
+    ? [
+        { part: "containers" as const, to: registryLink(web, "containers"), ...named("containers"), icon: <Container size={16} />, match: sec("container_registry"), group: t("menu.registries"), words: "container registry docker oci images" },
+        { part: "helm" as const, to: registryLink(web, "helm"), ...named("helm"), icon: <ShipWheel size={16} />, match: sec("helm_charts"), group: t("menu.registries"), words: "helm registry charts kubernetes" },
       ]
     : [];
   return [
@@ -234,19 +256,22 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       children: [{ to: `${web}/-/pipelines`, ...named("pipelines"), icon: <Workflow size={16} />, match: sec("pipelines|jobs") }, ...schedules],
       },
     ]),
-    // what the project ships, and where: its releases, its images, its environments; without
-    // the code, its releases alone
+    // what the project ships, and where: its releases, its environments, what its registry holds;
+    // without the code, its releases alone
     readsCode
       ? {
           to: `${web}/-/releases`,
           ...named("deploy"),
           icon: <Rocket size={16} />,
-          match: sec("releases|container_registry|environments"),
+          match: sec("releases|container_registry|helm_charts|environments"),
           children: [
             { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
-            { to: `${web}/-/container_registry`, ...named("container_registry"), icon: <Container size={16} />, match: sec("container_registry"), words: "docker images" },
             { to: `${web}/-/environments`, ...named("environments"), icon: <Globe size={16} />, match: sec("environments") },
+            ...registries.filter((r) => p.registry_parts.includes(r.part)),
           ],
+          // each comes in the menu with its first push: until then, from the "+" and Ctrl+K
+          unlisted: registries.filter((r) => !p.registry_parts.includes(r.part)),
+          adds: p.registry && p.can_push && !p.archived ? { group: t("menu.registries"), label: t("push.title"), items: pushes(web) } : undefined,
         }
       : { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
     ...security,
@@ -375,6 +400,7 @@ const ADMIN_ICONS: Record<AdminPath, ReactNode> = {
   projects: <FolderGit2 size={16} />,
   storage: <HardDrive size={16} />,
   runners: <Server size={16} />,
+  actions: <Blocks size={16} />,
   jobs: <ListChecks size={16} />,
   health: <HeartPulse size={16} />,
   backups: <DatabaseBackup size={16} />,
@@ -404,6 +430,7 @@ const AREA_WORDS: Record<string, string> = {
   "/admin/dependency-updates": "renovate",
   "/admin/secret-storage": "openbao vault secrets keys signing",
   "/admin/security-scanning": "sast",
+  "/admin/actions": "marketplace github functions uses",
   "/admin/audit": "events",
   "/profile": "name picture",
   "/profile/tokens": "personal api",

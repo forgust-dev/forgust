@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT n.repository_id AS \"repository_id!\", n.digest AS \"digest!\" FROM (\n             SELECT r.id AS repository_id, i.digest, i.platforms FROM registry_repositories r\n              CROSS JOIN LATERAL (\n                    (SELECT m.digest, m.platforms FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                      WHERE t.repository_id = r.id AND cardinality(m.platforms) IS DISTINCT FROM 0\n                      ORDER BY t.updated_at DESC, t.name LIMIT 1)\n                    UNION ALL\n                    (SELECT m.digest, m.platforms FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                      WHERE t.repository_id = r.id AND t.sha IS NULL AND cardinality(m.platforms) IS DISTINCT FROM 0\n                      ORDER BY t.updated_at DESC, t.name LIMIT 1)) i\n              WHERE r.project_id = $1 AND ($2::bigint IS NULL OR r.id = $2)\n         ) n WHERE n.platforms IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repository_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "digest!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "6acad3a814231271cdf5ad14a246bd42a539d79e5b59ee3d99699470cb931caf"
+}

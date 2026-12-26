@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -7,13 +7,13 @@ import { GitBranch, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-r
 import { api, qs, refLink, type S } from "../../../api/client";
 import { ago, listed, moment, until } from "../../../words";
 import { useSession } from "../../../session";
-import { Empty, ErrorBox, Field, FieldGroup, Q, ListHead, StateBadge } from "../../../components/ui";
+import { Empty, ErrorBox, Field, Q, ListHead, StateBadge } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { useToast } from "../../../shell/toast";
 import { useConfirm } from "../../../shell/dialog";
 import { FormActions, FormDialog, useJustAdded } from "../../../components/FormDialog";
 import type { Ctx } from "../Project";
-import { VariableRows } from "./Pipelines";
+import { RunInputs, useRunInputs } from "./RunInputs";
 import { StatusIcon, statusWord } from "./Status";
 import { useBranches } from "../Code";
 
@@ -115,7 +115,12 @@ const monthdays = () => Array.from({ length: 31 }, (_, i) => ({ value: String(i 
 /** How many of a schedule's latest runs its row shows. */
 const RUNS = 10;
 
+/** What a schedule runs, of its request. */
+type Runs = Pick<S["ScheduleBody"], "workflow" | "variables">;
+
 type Form = {
+  /** when it was opened: each opening is a form of its own, one still closing too */
+  opened: number;
   id?: number;
   /** who its pipelines run as today (an existing schedule) */
   owner?: string | null;
@@ -125,7 +130,8 @@ type Form = {
   cron_timezone: string;
   /** an existing schedule keeps its own: editing a paused one leaves it paused */
   active: boolean;
-  variables: { key: string; value: string }[];
+  /** what it runs, as saved: a new one has none */
+  runs?: { workflow?: string | null; variables: { key: string; value: string }[] };
   custom: boolean;
 };
 
@@ -188,6 +194,39 @@ function WhenFields({ form, setForm }: { form: Form; setForm: (f: Form) => void 
         )}
       </p>
     </div>
+  );
+}
+
+/** A schedule's form: what it is called, when it runs, and what. */
+function ScheduleForm({ ctx, form, setForm, error, onSave, onCancel }: { ctx: Ctx; form: Form; setForm: (f: Form) => void; error: unknown; onSave: (runs: Runs) => void; onCancel: () => void }) {
+  const { t } = useTranslation(["ci", "common"]);
+  const { user } = useSession();
+  const branches = useBranches(ctx);
+  const run = useRunInputs(ctx, form.ref, form.runs, true);
+  const theirs = form.owner && form.owner !== user?.username;
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(run.sent());
+      }}
+    >
+      <ErrorBox error={error} />
+      <Field label={t("name")} hint={t("schedules.name_hint")}>
+        <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder={t("schedules.name_example")} />
+      </Field>
+      <WhenFields form={form} setForm={setForm} />
+      <Field label={t("schedules.branch")}>
+        <Select value={form.ref} onChange={(v) => setForm({ ...form, ref: v })} options={(branches.data ?? []).map((b) => ({ value: b.name, label: b.name }))} />
+      </Field>
+      <RunInputs run={run} hint={t("schedules.variables_hint")} />
+      <p className="small muted" style={{ margin: 0 }}>
+        {theirs ? t("schedules.takes_over_form", { name: form.owner }) : t("runs_as_you")}
+      </p>
+      {/* a paused one is saved whatever its branch has: it runs nothing */}
+      <FormActions label={form.id ? t("common:actions.save") : t("schedules.submit")} disabled={form.active ? !run.ready : run.unchosen} onCancel={onCancel} />
+    </form>
   );
 }
 
@@ -256,6 +295,11 @@ function ScheduleRow({
             <span>{t("schedules.paused_hint")}</span>
           )}
           <span>{s.owner_username != null ? t("schedules.runs_as", { name: s.owner_username }) : t("schedules.runs_as_nobody")}</span>
+          {s.workflow && (
+            <span>
+              <Trans t={t} i18nKey="schedules.runs" components={{ a: <Link to={refLink(ctx.web, "blob", s.ref, s.workflow)}>{s.workflow}</Link> }} />
+            </span>
+          )}
           {s.workflow_file && (
             <span>
               <Trans t={t} i18nKey="schedules.from" components={{ a: <Link to={refLink(ctx.web, "blob", s.ref, s.workflow_file)}>{s.workflow_file}</Link> }} />
@@ -306,7 +350,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   const { user } = useSession();
   const base = `/projects/${ctx.p.id}/pipeline_schedules`;
   const q = useQuery({ queryKey: ["schedules", ctx.p.id], queryFn: () => api.get<S["ScheduleDto"][]>(base) });
-  const branches = useBranches(ctx, { later: true });
+  useBranches(ctx, { later: true });
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState<unknown>(null);
   const fresh = useJustAdded();
@@ -318,12 +362,11 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   // (Etc/Unknown in containers): offer UTC then
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const tz = browserTz && zones().includes(browserTz) ? browserTz : "UTC";
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
+  const save = async (runs: Runs) => {
     if (!form) return;
     setError(null);
     try {
-      const body = { description: form.description, ref: form.ref, cron: form.cron.trim(), cron_timezone: form.cron_timezone, active: form.active, variables: form.variables.filter((v) => v.key) };
+      const body = { description: form.description, ref: form.ref, cron: form.cron.trim(), cron_timezone: form.cron_timezone, active: form.active, ...runs };
       if (form.id) await api.put(`${base}/${form.id}`, body);
       const id = form.id ?? (await api.post<S["ScheduleDto"]>(base, body)).id;
       fresh.mark(id);
@@ -356,7 +399,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
     )
       return;
     try {
-      await api.put(`${base}/${s.id}`, { description: s.description, ref: s.ref, cron: s.cron, cron_timezone: s.cron_timezone, active: !s.active, variables: s.variables });
+      await api.put(`${base}/${s.id}`, { description: s.description, ref: s.ref, cron: s.cron, cron_timezone: s.cron_timezone, active: !s.active, variables: s.variables, workflow: s.workflow });
       toast.ok(t(s.active ? "schedules.was_paused" : "schedules.was_resumed"));
       qc.invalidateQueries({ queryKey: ["schedules", ctx.p.id] });
     } catch (e) {
@@ -386,6 +429,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   };
   const edit = (s: S["ScheduleDto"]) =>
     setForm({
+      opened: Date.now(),
       id: s.id,
       owner: s.owner_username,
       description: s.description,
@@ -393,41 +437,22 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
       cron: s.cron,
       cron_timezone: s.cron_timezone,
       active: s.active,
-      variables: s.variables.map((v) => ({ ...v })),
+      runs: { workflow: s.workflow, variables: s.variables },
       custom: whenOf(s.cron) == null,
     });
-  const theirs = form?.owner && form.owner !== user?.username;
 
   return (
     <div className="stack list-page">
       <ListHead title={t("schedules.title")} sub={t("schedules.sub")}>
         <button
           className="btn primary"
-          onClick={() => setForm({ description: "", ref: ctx.p.default_branch ?? "main", cron: cronOf(DEFAULT_WHEN), cron_timezone: tz, active: true, variables: [], custom: false })}
+          onClick={() => setForm({ opened: Date.now(), description: "", ref: ctx.p.default_branch ?? "main", cron: cronOf(DEFAULT_WHEN), cron_timezone: tz, active: true, custom: false })}
         >
           <Plus size={14} /> {t("schedules.add")}
         </button>
       </ListHead>
       <FormDialog open={form != null} onClose={close} title={t(form?.id ? "schedules.edit" : "schedules.add")}>
-        {form && (
-        <form className="stack" onSubmit={save}>
-          <ErrorBox error={error} />
-          <Field label={t("name")} hint={t("schedules.name_hint")}>
-            <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder={t("schedules.name_example")} />
-          </Field>
-          <WhenFields form={form} setForm={setForm} />
-          <Field label={t("schedules.branch")}>
-            <Select value={form.ref} onChange={(v) => setForm({ ...form, ref: v })} options={(branches.data ?? []).map((b) => ({ value: b.name, label: b.name }))} />
-          </Field>
-          <FieldGroup label={t("variables.title")} hint={t("schedules.variables_hint")}>
-            <VariableRows rows={form.variables} setRows={(variables) => setForm({ ...form, variables })} />
-          </FieldGroup>
-          <p className="small muted" style={{ margin: 0 }}>
-            {theirs ? t("schedules.takes_over_form", { name: form.owner }) : t("runs_as_you")}
-          </p>
-          <FormActions label={form.id ? t("common:actions.save") : t("schedules.submit")} onCancel={close} />
-        </form>
-        )}
+        {form && <ScheduleForm key={form.opened} ctx={ctx} form={form} setForm={setForm} error={error} onSave={save} onCancel={close} />}
       </FormDialog>
       <Q q={q}>
         {(list) =>

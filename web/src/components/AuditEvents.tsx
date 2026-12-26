@@ -133,11 +133,11 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
       <Q q={q}>
         {(events) =>
           events.length === 0 ? (
-            <Empty>{t(page === 1 ? "list.none" : "list.none_older")}</Empty>
+            <Empty>{t("list.none")}</Empty>
           ) : (
             <div className="list">
               {rows(events).map((r) => (
-                <div className="item small" key={r.e.id}>
+                <div className="item small audit-row" key={r.e.id}>
                   {/* the event's name for whoever looks it up in the catalogue */}
                   <span className="grow" title={r.e.action}>
                     {r.more.length === 0 ? <AuditSentence e={r.e} where={target} /> : r.e.action === "session_expired" ? <Expired r={r} /> : <Rights r={r} where={target} />}
@@ -151,7 +151,7 @@ export function AuditEvents({ path, perPage, target = false }: { path: string; p
           )
         }
       </Q>
-      <Pager q={q} page={page} count={q.data?.length ?? 0} perPage={perPage} onPage={(n) => (n < page ? setCursors((c) => c.slice(0, n)) : older())} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+      <Pager q={q} page={page} count={q.data?.length} perPage={perPage} onPage={(n) => (n < page ? setCursors((c) => c.slice(0, n)) : older())} labels={[t("common:pager.newer"), t("common:pager.older")]} />
     </div>
   );
 }

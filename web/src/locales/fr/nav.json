@@ -22,7 +22,9 @@
     "schedules": "Planifications",
     "deploy": "Déploiement",
     "releases": "Versions",
-    "container_registry": "Registre de conteneurs",
+    "registries": "Registres",
+    "containers": "Conteneurs",
+    "helm": "Helm",
     "environments": "Environnements",
     "security": "Sécurité",
     "findings": "Alertes",
@@ -30,6 +32,11 @@
     "analytics": "Statistiques",
     "members": "Membres",
     "settings": "Paramètres"
+  },
+  "push": {
+    "title": "Pousser vers un registre",
+    "files": "Fichiers simples",
+    "soon": "Bientôt"
   },
   "settings": {
     "general": "Général",
@@ -48,6 +55,7 @@
     "projects": "Projets",
     "storage": "Stockage",
     "runners": "Runners",
+    "actions": "Actions",
     "dependency-updates": "Dépendances",
     "security-scanning": "Analyse de sécurité",
     "ai-review": "Relecture par IA",
@@ -193,6 +201,7 @@
     "variables": "Variables CI/CD",
     "protected_environments": "Environnements protégés",
     "pages": "Pages",
+    "pipeline_badge": "Badge de pipeline",
     "coverage_badge": "Badge de couverture",
     "job_token_access": "Accès par jeton de job",
     "security_scanning": "Analyse de sécurité",

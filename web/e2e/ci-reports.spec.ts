@@ -177,9 +177,37 @@ test("line coverage from a job's Cobertura report, on the merge request's diff",
     const svg = await page.request.get(`${P}/badges/main/coverage.svg`);
     expect(svg.headers()["content-type"]).toBe("image/svg+xml");
     expect(await svg.text()).toContain("coverage: unknown");
+    await expect(page.getByRole("img", { name: "Pipelines of main" })).toBeVisible();
   } finally {
     fake?.close();
     if (mrIid) await page.request.put(`${api}/merge_requests/${mrIid}`, { headers: csrf, data: { state_event: "close" } });
+    await page.request.delete(`${api}/repository/branches/${branch}`, { headers: csrf });
+  }
+});
+
+test("a merge request shows each workflow, one that doesn't read too", async ({ page }) => {
+  const csrf = await csrfHeaders(page);
+  const project = await (await page.request.get(`/api/v1/resolve?path=${P.slice(1)}`)).json();
+  const api = `/api/v1/projects/${project.id}`;
+  const branch = `e2e-workflows-${Date.now() % 100000}`;
+  let iid: number | null = null;
+  try {
+    const broken = "name: Broken\non: push\njobs:\n  a:\n    image: alpine\n    stepz: []\n";
+    const c = await page.request.post(`${api}/repository/commits`, {
+      headers: csrf,
+      data: { branch, start_branch: "main", commit_message: "broken", actions: [{ action: "create", file_path: ".forgust/workflows/broken.yml", content: broken }] },
+    });
+    expect(c.ok(), await c.text()).toBe(true);
+    iid = (await (await page.request.post(`${api}/merge_requests`, { headers: csrf, data: { title: "Two workflows", source_branch: branch, target_branch: "main" } })).json()).iid;
+    await page.goto(`${P}/-/merge_requests/${iid}`);
+    const card = page.locator(".ready-card");
+    await expect(card.getByText("2 workflows: failed")).toBeVisible();
+    await expect(card.getByRole("button", { name: /\bci \d+ jobs/ })).toBeVisible();
+    await card.getByRole("link", { name: /Broken/ }).click();
+    await expect(page).toHaveURL(/\/-\/pipelines\/\d+$/);
+    await expect(page.getByText("unknown key `stepz`").first()).toBeVisible();
+  } finally {
+    if (iid) await page.request.put(`${api}/merge_requests/${iid}`, { headers: csrf, data: { state_event: "close" } });
     await page.request.delete(`${api}/repository/branches/${branch}`, { headers: csrf });
   }
 });

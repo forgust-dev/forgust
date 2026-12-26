@@ -830,6 +830,64 @@ async fn a_failed_pipeline_and_the_one_that_fixes_it_reach_who_started_them(pool
     assert_eq!(mails("pipeline #6 passed again on main"), 1);
 }
 
+/// Servers that start together on an empty database: one migrates, the others wait.
+#[sqlx::test(migrations = false)]
+async fn servers_starting_together_migrate_one_at_a_time(pool: sqlx::PgPool) {
+    let (a, b, c) = tokio::join!(forgust_db::migrate(&pool), forgust_db::migrate(&pool), forgust_db::migrate(&pool));
+    for done in [a, b, c] {
+        done.unwrap();
+    }
+}
+
+/// `sqlx migrate run` and earlier versions take sqlx's lock: they are waited for too.
+#[sqlx::test(migrations = false)]
+async fn a_migration_waits_for_sqlx_s_own_lock(pool: sqlx::PgPool) {
+    use sqlx::migrate::Migrate;
+    let mut other = pool.acquire().await.unwrap();
+    other.lock().await.unwrap();
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let migrated = sqlx::query_scalar::<_, bool>("SELECT to_regclass('_sqlx_migrations') IS NOT NULL");
+        assert!(!migrated.fetch_one(&pool).await.unwrap(), "it waits");
+        other.unlock().await.unwrap();
+    };
+    let (done, ()) = tokio::join!(forgust_db::migrate(&pool), release);
+    done.unwrap();
+}
+
+/// An index whose concurrent build was cut short is there but unused: it is
+/// built again, whether its migration was recorded or not. In a schema whose
+/// name needs quotes, too.
+#[sqlx::test(migrations = false)]
+async fn an_index_cut_short_is_built_again(pool: sqlx::PgPool) {
+    use sqlx::ConnectOptions;
+    let url = pool.connect_options().to_url_lossy();
+    let options: sqlx::postgres::PgConnectOptions = url.as_str().parse().unwrap();
+    sqlx::raw_sql("CREATE SCHEMA \"Forgust-Prod\"").execute(&pool).await.unwrap();
+    let pool = sqlx::PgPool::connect_with(options.options([("search_path", "\"Forgust-Prod\",public")])).await.unwrap();
+    forgust_db::MIGRATOR.run_to(20261224200000, &pool).await.unwrap();
+    // as a build cut short leaves them: the first's migration not recorded, the second's is
+    sqlx::raw_sql(
+        "DELETE FROM _sqlx_migrations WHERE version = 20261224200000;
+         CREATE INDEX ci_builds_definition_idx_ccnew ON ci_builds (definition_id);
+         CREATE INDEX someone_elses_idx ON ci_builds (name);
+         UPDATE pg_index SET indisvalid = false WHERE indexrelid IN ('ci_builds_group_live_idx'::regclass,
+             'ci_builds_definition_idx'::regclass, 'ci_builds_definition_idx_ccnew'::regclass, 'someone_elses_idx'::regclass)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    forgust_db::migrate(&pool).await.unwrap();
+    let valid = |name: &'static str| {
+        sqlx::query_scalar::<_, bool>("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)").bind(name).fetch_optional(&pool)
+    };
+    for name in ["ci_builds_group_live_idx", "ci_builds_group_ended_idx", "ci_builds_definition_idx"] {
+        assert_eq!(valid(name).await.unwrap(), Some(true), "{name}");
+    }
+    assert_eq!(valid("ci_builds_definition_idx_ccnew").await.unwrap(), None, "what a rebuild cut short left");
+    assert_eq!(valid("someone_elses_idx").await.unwrap(), Some(false), "not ours: left alone");
+}
+
 /// Upgrading while jobs run: their 128 KiB chunks become rows starting at
 /// chunk_index * 128 KiB, and their logs read and grow as before. An update
 /// larger than a chunk is stored in rows of a chunk at most.

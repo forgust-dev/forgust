@@ -64,7 +64,7 @@ export function SearchPage() {
   // none picked: the tab answered, and while another term loads, the one shown (no
   // other tab lights up on the way)
   const scope: Scope = picked ?? SCOPES.find((s) => s === r.data?.scope) ?? "issues";
-  const items = scope === "projects" ? (r.data?.projects.length ?? 0) : scope === "issues" ? (r.data?.issues.length ?? 0) : (r.data?.merge_requests.length ?? 0);
+  const items = scope === "projects" ? r.data?.projects.length : scope === "issues" ? r.data?.issues.length : r.data?.merge_requests.length;
   // the list's sentences: one a tab, or one for each of its states
   const listed = scope === "projects" ? "projects" : scope === "merge_requests" ? (`merge_requests.${state === "opened" || state === "merged" || state === "closed" ? state : "all"}` as const) : (`issues.${state === "opened" || state === "closed" ? state : "all"}` as const);
   // what the list holds, in words, and so where the search looks

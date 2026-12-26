@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM ci_pipelines q, (SELECT commit_order(id, first_pipeline_id) AS place FROM ci_pipelines WHERE id = $2) own\n              WHERE q.project_id = $1 AND q.ref = $3 AND q.tag = $4 AND q.merge_request_id IS NOT DISTINCT FROM $5\n                AND q.source = 'workflow' AND q.workflow_file = $6 AND q.sha <> $7\n                -- its own id is newer still: what the index reads\n                AND q.id > own.place AND q.first_pipeline_id > own.place) AS \"newer!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "newer!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Bool",
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f46451f8efe5015e5f618bfdacffe6a27ead646cfd4ea11222a3abb0efee5eff"
+}

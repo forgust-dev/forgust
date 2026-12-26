@@ -31,6 +31,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use forgust_db::ci_actions::{Use, UseKind};
 use forgust_db::users::User;
 use forgust_runner_protocol::job::{MAX_FUNCTIONS, PinKind, action_allowed};
 use forgust_runner_protocol::transfer::{JOB_TOKEN_HEADER, ResolveAction, ResolvedAction};
@@ -55,7 +56,7 @@ const MAX_DOWNLOAD: u64 = 512 << 20;
 const WATCH_EVERY: Duration = Duration::from_millis(250);
 const MAX_ENTRIES: u64 = 50_000;
 /// Longest reference a runner may ask for.
-const MAX_REFERENCE: usize = 1024;
+pub(crate) const MAX_REFERENCE: usize = 1024;
 
 /// A reference pinned: the repository's URL and the commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +82,51 @@ pub(crate) fn pin_kind(reference: &str) -> PinKind {
 /// The repository's URL a git action's `reference` points to.
 pub(crate) fn url_of(state: &AppState, reference: &str) -> Option<String> {
     locate(state, reference).ok().map(|(url, _)| url)
+}
+
+/// List what `project_id`'s pipelines pinned (reference, digest) for the admin
+/// area; `nested`: by an action as its job ran. Only a list: a failure is
+/// logged, never the pipeline's or the job's.
+pub(crate) async fn record_uses(state: &AppState, project_id: i64, nested: bool, pins: impl IntoIterator<Item = (&str, &str)>) {
+    let uses: Vec<_> = pins
+        .into_iter()
+        // one longer doesn't fit in the table's key
+        .filter(|(reference, _)| reference.len() <= MAX_REFERENCE)
+        .map(|(reference, digest)| Use {
+            reference: reference.to_owned(),
+            kind: match pin_kind(reference) {
+                PinKind::Action => UseKind::Action,
+                PinKind::Image if nested => UseKind::ActionImage,
+                PinKind::Image => UseKind::Image,
+                PinKind::Function => UseKind::Function,
+            },
+            url: url_of(state, reference),
+            digest: digest.to_owned(),
+        })
+        .collect();
+    if uses.is_empty() {
+        return;
+    }
+    if let Err(e) = forgust_db::ci_actions::used(&state.db, project_id, &uses).await {
+        tracing::warn!(project = project_id, error = %e, "the actions a project uses not recorded");
+    }
+}
+
+/// What `ci.action_sources` is matched against for `reference`: a git action's
+/// repository now, an image's whole name (`alpine` is
+/// `docker.io/library/alpine:latest`), a function as it is written.
+pub(crate) fn source_of(state: &AppState, reference: &str) -> Result<String, String> {
+    match ActionRef::parse(reference) {
+        Ok(ActionRef::GitHub { .. } | ActionRef::Git { .. }) => locate(state, reference).map(|(url, _)| without_scheme(&url).to_owned()),
+        Ok(ActionRef::Docker { image }) => forgust_oci::ImageRef::parse(&image).map(|i| i.canonical()).map_err(|e| e.to_string()),
+        _ => Ok(reference.to_owned()),
+    }
+}
+
+/// Whether a new pipeline may use `reference` by the sources set now (they may
+/// have changed since it was pinned). An action's own image isn't checked.
+pub(crate) fn allowed_now(state: &AppState, reference: &str, kind: UseKind) -> bool {
+    kind == UseKind::ActionImage || source_of(state, reference).is_ok_and(|s| action_allowed(&state.cfg.ci.action_sources, &s))
 }
 
 fn external(state: &AppState) -> &str {
@@ -652,7 +698,10 @@ async fn resolve(
             // may have pinned it first, or taken the last place
             let stored = forgust_db::ci_actions::of_build(&state.db, b.id).await.map_err(internal)?;
             match stored.into_iter().find(|s| s.reference == r) {
-                Some(s) => Ok(answer(&s.digest)),
+                Some(s) => {
+                    record_uses(&state, b.project_id, true, [(r, s.digest.as_str())]).await;
+                    Ok(answer(&s.digest))
+                }
                 None => Err(too_many()),
             }
         }

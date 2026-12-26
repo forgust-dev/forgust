@@ -4,6 +4,28 @@
  */
 
 export interface paths {
+    "/api/v1/admin/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The actions and functions pipelines used lately, and the projects that use them.
+         * @description `search` looks in the reference, the repository, the commit or digest, and
+         *     the projects' paths. Those Forgust runs itself (`actions/checkout`,
+         *     `actions/cache`…) and a repository's own (`./path`) are not listed.
+         */
+        get: operations["in_use"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/ai_review": {
         parameters: {
             query?: never;
@@ -177,6 +199,23 @@ export interface paths {
         put?: never;
         /** Send a test email now (not queued), so the answer says whether it left. */
         post: operations["test_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/image_versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The versions its registry has of an image the instance's own jobs run in, asked from the server (administrators only). */
+        post: operations["image_versions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2467,7 +2506,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Latest pipeline status of each commit (commit lists, branch lists). */
+        /** What the workflows of each commit say, together and each (commit lists, branch lists). */
         get: operations["commit_statuses"];
         put?: never;
         post?: never;
@@ -2487,8 +2526,25 @@ export interface paths {
         /** The project's deploy keys (Maintainers). */
         get: operations["deploy_keys"];
         put?: never;
-        /** Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session). */
+        /** Add a deploy key, or attach one another project uses; one this project has takes the new rights and expiry, and keeps its title (Maintainers; needs a signed-in browser session). */
         post: operations["add_deploy_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/deploy_keys/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a key pair for a machine and add it as a deploy key: only this answer holds its private half (Maintainers; needs a signed-in browser session). */
+        post: operations["generate_deploy_key"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3050,6 +3106,23 @@ export interface paths {
         post?: never;
         /** Remove a lock: its owner, or a Maintainer for anyone's. */
         delete: operations["unlock"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/manual_workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workflows of a branch or tag that can be run by hand, with the inputs each takes (anyone who can read the code). */
+        get: operations["manual_workflows"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4223,6 +4296,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/registry/cleanup/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a cleanup policy would remove if it ran now (Maintainers only): nothing is saved or deleted. */
+        post: operations["preview_cleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/registry/cleanup_policy": {
         parameters: {
             query?: never;
@@ -4241,6 +4331,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/registry/newest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The container image the project pushed last under a name (`1.3.0`, `latest`), or under a commit's sha where none has a name, else its last Helm chart; null when it has none. */
+        get: operations["newest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/registry/repositories/{repository_id}": {
         parameters: {
             query?: never;
@@ -4248,11 +4355,29 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One of the project's image repositories: its size, how many tags it has and the newest. */
+        get: operations["repository"];
         put?: never;
         post?: never;
         /** Delete an image repository with all its tags (its layers go with the next sweep). */
         delete: operations["delete_repository"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/registry/repositories/{repository_id}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Images of one of the project's image repositories, by their names or by their commits' shas, the last pushed first, a page at a time, each with all its tags: what it runs on, which commit it is of, who pushed it last and from which job; `x-total` counts those listed. */
+        get: operations["images"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4265,7 +4390,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tags of one of the project's image repositories, most recently updated first. */
+        /** Tags of one of the project's image repositories, the last pushed first, a page at a time: what each runs on, who pushed it and from which job; `x-total` counts those that match. */
         get: operations["tags"];
         put?: never;
         post?: never;
@@ -4282,7 +4407,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One tag of an image repository: its images by platform, what they start, their layers and the step that made each. */
+        get: operations["tag"];
         put?: never;
         post?: never;
         /** Delete one tag of an image repository (anyone who may push). */
@@ -5293,6 +5419,23 @@ export interface paths {
         post?: never;
         /** Delete a project CI/CD variable by key (Maintainers). */
         delete: operations["delete_project_variable"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/workflow_lint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check the workflows of a ref, or one that isn't committed yet, without running anything (anyone signed in who can read the code). */
+        post: operations["lint_workflows"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6551,6 +6694,12 @@ export interface components {
             revoked_at?: string | null;
             scopes: string[];
             /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
+            /**
              * @description The secret's first characters (`fgpat-` and 8 more), to tell tokens
              *     apart; None for tokens made before it was kept.
              */
@@ -6582,6 +6731,34 @@ export interface components {
             previous_expires_at?: string | null;
             revoked: boolean;
             scopes: string[];
+            /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
+        };
+        ActionInUse: {
+            /**
+             * @description Whether a new pipeline may use it, by `ci.actions_default` and
+             *     `ci.action_sources` as they are now. Always for an `action_image`:
+             *     they don't apply to it.
+             */
+            allowed: boolean;
+            kind: components["schemas"]["UseKind"];
+            /** Format: date-time */
+            last_used_at: string;
+            /**
+             * Format: int64
+             * @description How many projects use it.
+             */
+            projects: number;
+            /** @description As workflows name it (`actions/setup-node@v7`). */
+            reference: string;
+            /** @description An action's repository, when it was last used. */
+            url?: string | null;
+            /** @description Those that used it last, at most 100. */
+            used_by: components["schemas"]["UsedBy"][];
         };
         /** @enum {string} */
         ActionKind: "create" | "update" | "delete" | "move";
@@ -6606,6 +6783,22 @@ export interface components {
             reference: string;
             /** @description An action's repository, where its commit was pinned. */
             url?: string | null;
+        };
+        ActionsInUse: {
+            /** @description A page of them, those in the most projects first. */
+            actions: components["schemas"]["ActionInUse"][];
+            /** @description The only places actions may come from (`ci.action_sources`); empty: any. */
+            allowed_sources: string[];
+            /**
+             * @description Where `owner/repo@ref` comes from (`ci.actions_default`): a forge's URL,
+             *     `self:<group>`, or empty when actions are named by their full URL only.
+             */
+            default_source: string;
+            /**
+             * Format: int32
+             * @description How many days an action no pipeline uses any more stays listed.
+             */
+            kept_days: number;
         };
         /** @description A live session, as its user (or an administrator) sees it in a list. */
         ActiveSession: {
@@ -7388,6 +7581,23 @@ export interface components {
             /** @description How many more than listed. */
             more: number;
         };
+        /** @description An image, or a chart, that a CI job pushed. */
+        BuiltImage: {
+            digest: string;
+            kind: components["schemas"]["ManifestKind"];
+            /** @description Its names that nothing pushed since that job, the most precise first (`1.3.0`, `latest`); a hundred at most. */
+            names: string[];
+            /** @description `linux/amd64`…, null when unknown. */
+            platforms?: string[] | null;
+            /** @description Below the project's path: `""` for the project's own image. */
+            repository: string;
+            /** Format: int64 */
+            repository_id: number;
+            /** @description Its tags that say a commit's sha, the same, the shortest first (`e37a083f`, `main-e37a083f`). */
+            shas: string[];
+            /** Format: int64 */
+            total_size: number;
+        };
         BusyProject: {
             full_path: string;
             /** Format: int64 */
@@ -7620,18 +7830,39 @@ export interface components {
             enabled: boolean;
             /**
              * Format: int32
-             * @description Keep the newest N tags of each image.
+             * @description Of each image repository, keep the newest N images, each with all its tags; as many Helm charts,
+             *     and as many build caches, counted apart. What is attached to an image (a signature, an SBOM)
+             *     stays and goes with it.
              */
             keep_n?: number | null;
-            /** @description Tags that may be removed (regex, whole name). */
+            /** @description Tags that may be removed (regex, whole name): an image goes when all of its may. */
             name_regex: string;
-            /** @description Tags that are always kept (regex, whole name). */
+            /** @description Tags that are always kept (regex, whole name), as `latest` is, and their image with them. */
             name_regex_keep: string;
             /**
              * Format: int32
-             * @description Remove tags older than this many days.
+             * @description Remove those not pushed for this many days.
              */
             older_than_days?: number | null;
+        };
+        CleanupPreview: {
+            /** @description How many tags would go. */
+            removed: number;
+            /** @description The first hundred that would go: those of an image together, its names first, the last pushed first, then its signatures. */
+            tags: components["schemas"]["CleanupPreviewTag"][];
+            /** @description Of how many. */
+            tags_count: number;
+        };
+        CleanupPreviewTag: {
+            /** @description Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name. */
+            is_sha: boolean;
+            name: string;
+            /** @description Its image, below the project's path: `""` for the project's own. */
+            repository: string;
+            /** Format: int64 */
+            repository_id: number;
+            /** Format: date-time */
+            updated_at: string;
         };
         /** @description An issue a merge request closes. */
         ClosedIssue: {
@@ -7732,10 +7963,17 @@ export interface components {
             parents: string[];
             subject: string;
         };
+        /** @description A commit's status for commit lists. */
         CommitStatus: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The newest pipeline that tells it, where a link leads.
+             */
             pipeline_iid: number;
+            /** @description The newest pipeline of each of its workflows, by name. */
+            pipelines: components["schemas"]["WorkflowPipeline"][];
             sha: string;
+            /** @description What its workflows' pipelines say together: failed when one failed. */
             status: string;
         };
         CommitSummary: {
@@ -7992,6 +8230,10 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             name: string;
+            /**
+             * @description `api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the
+             *     registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads).
+             */
             scopes: string[];
         };
         CreateDeployToken: {
@@ -8101,6 +8343,11 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             name: string;
+            /**
+             * @description `api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the
+             *     registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only
+             *     reads); `admin_mode`, for an administrator's.
+             */
             scopes: string[];
         };
         CreateUser: {
@@ -8249,6 +8496,12 @@ export interface components {
             project_id?: number | null;
             revoked: boolean;
             scopes: string[];
+            /**
+             * Format: date-time
+             * @description When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+             *     too. None until then, and for a use from before Forgust noted it.
+             */
+            secret_used_at?: string | null;
             /** @description The secret's first characters; None for tokens made before it was kept. */
             token_prefix?: string | null;
             username: string;
@@ -8600,6 +8853,22 @@ export interface components {
             /** @description Username or email. */
             login: string;
         };
+        GenerateDeployKey: {
+            can_push?: boolean;
+            /**
+             * Format: date-time
+             * @description Until when it reaches this project; no end when left out.
+             */
+            expires_at?: string | null;
+            title: string;
+        };
+        GeneratedDeployKey: {
+            fingerprint: string;
+            /** Format: int64 */
+            id: number;
+            /** @description The private half, as OpenSSH keeps it in a file: in this answer alone, kept nowhere here. */
+            private_key: string;
+        };
         GpgKey: {
             /** @description The armored public key, as uploaded. */
             armored: string;
@@ -8829,9 +9098,120 @@ export interface components {
              */
             signature_html: string;
         };
+        /** @description An image for one platform. */
+        ImageDetail: {
+            cmd: string[];
+            /**
+             * Format: date-time
+             * @description When it was built, by its own word (often a fixed date, in builds made to be reproducible).
+             */
+            created?: string | null;
+            digest: string;
+            entrypoint: string[];
+            labels: {
+                [key: string]: string;
+            };
+            layers: components["schemas"]["ImageLayer"][];
+            /** @description All its layers, those past the first 300 too. */
+            layers_count: number;
+            /** @description `linux/amd64`; null when it doesn't say. */
+            platform?: string | null;
+            /** @description `8080/tcp`. */
+            ports: string[];
+            /** Format: int64 */
+            total_size: number;
+            user?: string | null;
+            working_dir?: string | null;
+        };
+        /** @description One step of an image: a layer, and what made it when the image says so. */
+        ImageLayer: {
+            created_by?: string | null;
+            digest: string;
+            /**
+             * Format: int64
+             * @description Compressed, as it is stored and pulled.
+             */
+            size: number;
+        };
         ImageRepository: components["schemas"]["RepositorySummary"] & {
             /** @description What to pull: `host/group/project[/name]`. */
             location: string;
+        };
+        /** @description A tag as the registry's pages show it. */
+        ImageTag: {
+            commit_title?: string | null;
+            digest: string;
+            /** @description Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name. */
+            is_sha: boolean;
+            /**
+             * Format: int64
+             * @description The CI job that pushed it.
+             */
+            job_id?: number | null;
+            job_name?: string | null;
+            kind: components["schemas"]["ManifestKind"];
+            media_type: string;
+            name: string;
+            /** Format: int64 */
+            pipeline_iid?: number | null;
+            /** @description `linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown. */
+            platforms?: string[] | null;
+            /** @description The username of who pushed it, or of who its job ran for. */
+            pushed_by?: string | null;
+            /**
+             * @description The project's commit it was built from: the one it says; a name's, the one its job ran on, unless the
+             *     other tags of its image all say another.
+             */
+            sha?: string | null;
+            /** Format: int64 */
+            total_size: number;
+            /**
+             * Format: date-time
+             * @description When it was pushed last.
+             */
+            updated_at: string;
+        };
+        ImageTagDetail: components["schemas"]["ImageTag"] & {
+            /** @description What it is when it is no image (`application/vnd.cncf.helm.config.v1+json`). */
+            artifact_type?: string | null;
+            /** @description One per platform; empty for what is no image, or when an index's images are gone. */
+            images: components["schemas"]["ImageDetail"][];
+            /** @description What to pull: `host/group/project[/name]:tag`. */
+            location: string;
+            /** @description The other names on this same image, the most precise first (`1.3.0`, `1.3`, `latest`). */
+            same_as: string[];
+            /** @description Its other tags that say a commit's sha, the shortest first (`e37a083f`, `main-e37a083f`). */
+            same_shas: string[];
+        };
+        ImageVersions: {
+            /** @description Older ones were left out. */
+            more: boolean;
+            /** @description Tags, the newest version first. */
+            versions: string[];
+        };
+        ImageVersionsBody: {
+            /**
+             * @description An image as the settings take it, `registry/name:tag`: its registry is asked. The
+             *     versions are of the same variant as its tag (`-full`, `-fips`).
+             */
+            image: string;
+            /** @description It is dependency updates' image: ask with the credentials saved there to pull it. */
+            renovate?: boolean;
+        };
+        ImagesPage: {
+            /** @description What they are listed by. */
+            by: components["schemas"]["ListedBy"];
+            images: components["schemas"]["TaggedImage"][];
+            /**
+             * Format: int64
+             * @description Tags that match the search, on any of its images: those that are names.
+             */
+            names_count: number;
+            /**
+             * Format: int64
+             * @description Those that say a commit's sha.
+             */
+            shas_count: number;
         };
         Import: {
             base_url: string;
@@ -9273,12 +9653,18 @@ export interface components {
             builtin: boolean;
             can_run: boolean;
             coverage_report?: components["schemas"]["CoverageReportInfo"] | null;
+            /** @description The one it runs in. */
             image?: string | null;
             pending_reason?: components["schemas"]["PendingReason"] | null;
             /** @description Where its time went, as its runner reported (empty before it ran). */
             phases: components["schemas"]["PhaseDto"][];
             /** Format: int64 */
             pipeline_iid: number;
+            /**
+             * @description What it pushed to the project's registry and still leads somewhere: a tag pushed again since is
+             *     the other job's.
+             */
+            pushed_images: components["schemas"]["PushedImage"][];
             ref: string;
             runner_description?: string | null;
             sha: string;
@@ -9524,6 +9910,25 @@ export interface components {
             linked_at?: string | null;
             name: string;
         };
+        LintWorkflows: {
+            /** @description The text of a workflow that isn't committed: it alone is checked, beside the ref's others. */
+            content?: string | null;
+            /** @description Where `content` goes, `.forgust/workflows/ci.yml` without it. */
+            file?: string | null;
+            /** @description Branch or tag whose workflows are checked; the default branch without it. */
+            ref?: string | null;
+        };
+        /** @description A workflow file, checked before it runs. */
+        LintedWorkflow: {
+            /** @description Why its pipelines would fail; none for a valid workflow. */
+            errors: components["schemas"]["WorkflowProblem"][];
+            /** @description Its file, e.g. `.forgust/workflows/ci.yml`. */
+            file: string;
+            /** @description The workflow's name; null when the file can't be read. */
+            name?: string | null;
+            /** @description What is valid, but does not do what it seems to. */
+            warnings: components["schemas"]["WorkflowProblem"][];
+        };
         Listed: {
             dir: boolean;
             /** @description The entry's name within the directory (no slash). */
@@ -9533,6 +9938,12 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        /**
+         * @description What images are listed by, those of one with the others apart: an image pushed at each commit would bury
+         *     the names.
+         * @enum {string}
+         */
+        ListedBy: "name" | "sha";
         LoginRequest: {
             /** @description Username or email. */
             login: string;
@@ -9604,6 +10015,32 @@ export interface components {
             /** @description The blocks of the parts and of what the code runs with, each once, in the map's order. */
             blocks: components["schemas"]["MapBlock"][];
             parts?: components["schemas"]["MapParts"] | null;
+        };
+        /**
+         * @description What a manifest holds: a container image, as long as it is not known to be something else.
+         * @enum {string}
+         */
+        ManifestKind: "image" | "chart" | "cache" | "other";
+        /** @description An input of a workflow's `on: manual`. */
+        ManualInput: {
+            default?: string | null;
+            description?: string | null;
+            kind: components["schemas"]["ManualInputKind"];
+            name: string;
+            /** @description What a `choice` chooses from. */
+            options: string[];
+            required: boolean;
+        };
+        /** @enum {string} */
+        ManualInputKind: "string" | "boolean" | "number" | "choice";
+        /** @description A workflow that can be run by hand. */
+        ManualWorkflow: {
+            /** @description Why the file can't be read: its pipeline would fail. */
+            error?: string | null;
+            /** @description Its file, e.g. `.forgust/workflows/deploy.yml`. */
+            file: string;
+            inputs: components["schemas"]["ManualInput"][];
+            name: string;
         };
         /** @description A part of the repository built, run or deployed apart. */
         MapBlock: {
@@ -10176,9 +10613,19 @@ export interface components {
             head_sha?: string | null;
             /** @description The project merges through merge trains. */
             merge_trains_enabled: boolean;
+            /**
+             * Format: int64
+             * @description The newest of them that tells it, where a link leads.
+             */
+            pipeline_iid?: number | null;
             pipeline_required: boolean;
-            /** @description Status of the newest pipeline for the source head (MR or branch pipeline). */
+            /**
+             * @description What the source head's pipelines say together (the merge request's or
+             *     its branch's): every workflow's newest must pass.
+             */
             pipeline_status?: string | null;
+            /** @description Those pipelines, one per workflow, by its name. */
+            pipelines: components["schemas"]["WorkflowPipeline"][];
             target_sha?: string | null;
             /**
              * Format: int64
@@ -10574,6 +11021,27 @@ export interface components {
             token: string;
             username?: string | null;
         };
+        /** @description The image, or the chart, a project pushed last. */
+        NewestImage: {
+            kind: components["schemas"]["ManifestKind"];
+            /**
+             * Format: int64
+             * @description How many more of the project's image repositories hold an image (a chart, for a chart).
+             */
+            others: number;
+            /** @description Below the project's path: `""` for the project's own image. */
+            repository: string;
+            /** Format: int64 */
+            repository_id: number;
+            /** @description Its most precise name (`1.3.0` rather than `latest`); its commit's sha where no image has a name. */
+            tag: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        NewestPush: components["schemas"]["NewestImage"] & {
+            /** @description What to pull, but for its tag: `host/group/project[/name]`. */
+            location: string;
+        };
         Note: {
             /** @description Written by a bot (an AI review, Renovate, a token's bot), not a person. */
             author_bot: boolean;
@@ -10905,7 +11373,7 @@ export interface components {
             /** Format: int64 */
             schedule_id?: number | null;
             sha: string;
-            /** @description `push`, `web`, `api`, `schedule`, `merge_request_event`. */
+            /** @description `push`, `web`, `api`, `schedule`, `merge_request_event`, `workflow`. */
             source: string;
             /** Format: date-time */
             started_at?: string | null;
@@ -10942,6 +11410,8 @@ export interface components {
             can_run: boolean;
             /** @description The graph's columns in order: the `depth`s its jobs have. */
             columns: number[];
+            /** @description Its jobs passed, but the workflows that follow it could not be started: Retry starts them. */
+            could_not_follow: boolean;
             /**
              * Format: date-time
              * @description While it runs, the moment its duration counts from; null while it doesn't go up.
@@ -10961,6 +11431,7 @@ export interface components {
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
             merge_request?: components["schemas"]["MrRef"] | null;
+            upstream?: components["schemas"]["WorkflowPipeline"] | null;
         };
         PipelineSummary: components["schemas"]["Pipeline"] & {
             /** @description Each column's status, in order, for the mini graph. */
@@ -11106,6 +11577,8 @@ export interface components {
             /** @description Older paths that still redirect here. */
             redirects: string[];
             registry?: components["schemas"]["RegistryAddress"] | null;
+            /** @description What its registry holds: nothing for who can't read its code. */
+            registry_parts: components["schemas"]["RegistryPart"][];
             /** @description The viewer starred it (never for someone signed out or a token). */
             starred: boolean;
             storage_warning?: components["schemas"]["Warning"] | null;
@@ -11363,6 +11836,11 @@ export interface components {
              */
             pushed_at: string;
         };
+        /** @description An image, or a chart, a job pushed. */
+        PushedImage: components["schemas"]["BuiltImage"] & {
+            /** @description What to pull, but for its tag: `host/group/project[/name]`. */
+            location: string;
+        };
         /** @description How long jobs waited for a runner (from pending to picked up), by the tags they asked for. */
         QueueTime: {
             /** @description The job's tags, sorted; none: any runner that takes untagged jobs. */
@@ -11484,6 +11962,11 @@ export interface components {
             image: string;
             repositories: components["schemas"]["ImageRepository"][];
         };
+        /**
+         * @description Of a project's registry, what it holds something of.
+         * @enum {string}
+         */
+        RegistryPart: "containers" | "helm";
         RelatedMr: {
             /** @description Its description closes this issue when it merges (`Closes #12`). */
             closes: boolean;
@@ -11528,6 +12011,8 @@ export interface components {
             releases: components["schemas"]["ReleasePoint"][];
         };
         ReleaseDto: components["schemas"]["Release"] & {
+            /** @description The viewer may change and delete it (a protected tag's: as its rule says who may create the tag). */
+            can_change: boolean;
             commit?: components["schemas"]["CommitBrief"] | null;
             description_html: string;
             links: components["schemas"]["LinkDto"][];
@@ -11696,6 +12181,21 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
+            /** @description Whether they are shas. */
+            newest_is_sha: boolean;
+            /** @description What those tags are on. */
+            newest_kind: components["schemas"]["ManifestKind"];
+            /**
+             * @description The names on the image pushed last under one, the most precise first (`1.3.0`, `1.3`, `latest`), or
+             *     the shas of the last one where none has a name; a hundred at most. A chart only where there is no
+             *     image, a build cache or a signature where there is neither.
+             */
+            newest_tags: string[];
+            /**
+             * Format: int64
+             * @description How many of them say a commit's sha (`e37a083f`, `main-e37a083f`); the others are names.
+             */
+            shas_count: number;
             /**
              * Format: int64
              * @description Bytes of the distinct blobs its manifests use.
@@ -11783,7 +12283,13 @@ export interface components {
         };
         RunPipeline: {
             ref: string;
+            /** @description The workflows' inputs, by their names, and CI/CD variables for every job. */
             variables?: components["schemas"]["KeyValue"][];
+            /**
+             * @description The workflow file to run (`.forgust/workflows/deploy.yml`); without
+             *     it, every workflow with `on: manual`.
+             */
+            workflow?: string | null;
         };
         Runnable: {
             description: string;
@@ -11978,6 +12484,8 @@ export interface components {
             /** Format: int64 */
             project_id: number;
             ref: string;
+            /** @description The workflow file one made here runs; None: every one that runs by hand. */
+            workflow?: string | null;
             /**
              * @description The workflow file that declares it (`on: schedule` on the default
              *     branch), kept in step with it; None for one made here.
@@ -11990,7 +12498,10 @@ export interface components {
             cron_timezone?: string;
             description?: string;
             ref: string;
+            /** @description The inputs of the workflow it runs, and variables for its jobs. */
             variables?: components["schemas"]["KeyValue"][];
+            /** @description The workflow file to run, one that runs by hand; every such one when missing. */
+            workflow?: string | null;
         };
         ScheduleDto: components["schemas"]["Schedule"] & {
             last_pipeline?: [
@@ -12557,22 +13068,13 @@ export interface components {
             more: boolean;
             projects: components["schemas"]["SuggestedProject"][];
         };
-        Tag: {
-            /** Format: date-time */
-            created_at: string;
-            digest: string;
-            media_type: string;
-            name: string;
-            /** Format: int64 */
-            total_size: number;
-            /** Format: date-time */
-            updated_at: string;
-        };
         TagCoverage: components["schemas"]["CoveragePoint"] & {
             tag: string;
         };
         TagDto: {
             annotated: boolean;
+            /** @description The viewer may give it a release, and change the one it has. */
+            can_release: boolean;
             commit?: components["schemas"]["CommitSummary"] | null;
             name: string;
             /** @description A protected tag rule matches it. */
@@ -12580,6 +13082,50 @@ export interface components {
             /** @description The name of the tag's release, if it has one. */
             release?: string | null;
             target: string;
+        };
+        /** @description An image with all its tags, as its page lists them: or a chart, a build cache, a signature. */
+        TaggedImage: {
+            commit_title?: string | null;
+            digest: string;
+            /**
+             * Format: int64
+             * @description The CI job that did.
+             */
+            job_id?: number | null;
+            job_name?: string | null;
+            kind: components["schemas"]["ManifestKind"];
+            /**
+             * @description Its tags that are names: those the search found first, then the most precise first (`1.3.0`, `1.3`,
+             *     `latest`); a hundred at most.
+             */
+            names: string[];
+            /** Format: int64 */
+            names_count: number;
+            /** Format: int64 */
+            pipeline_iid?: number | null;
+            /** @description `linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown. */
+            platforms?: string[] | null;
+            /** @description The username of who did, or of who their job ran for. */
+            pushed_by?: string | null;
+            /**
+             * @description The project's commit it was built from: listed by its shas, the one the first of them says; by its
+             *     names, the one its job ran on, unless its shas all say another.
+             */
+            sha?: string | null;
+            /**
+             * @description Those that say a commit's sha: those the search found first, then the shortest first (`e37a083f`,
+             *     `main-e37a083f`); a hundred at most.
+             */
+            shas: string[];
+            /** Format: int64 */
+            shas_count: number;
+            /** Format: int64 */
+            total_size: number;
+            /**
+             * Format: date-time
+             * @description When it was pushed last, under any of its names, or of its shas: those it is listed by.
+             */
+            updated_at: string;
         };
         TaskQueue: {
             /**
@@ -12918,6 +13464,20 @@ export interface components {
             /** @description `/uploads/<secret>/<name>` (GitLab's project-relative form). */
             url: string;
         };
+        /**
+         * @description What a listed reference is.
+         * @enum {string}
+         */
+        UseKind: "action" | "image" | "action_image" | "function";
+        UsedBy: {
+            /** @description The commit or the image's digest its last pipeline took. */
+            digest: string;
+            full_path: string;
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            last_used_at: string;
+        };
         /** @description A user as lists show them. */
         UserBrief: {
             /** Format: int64 */
@@ -13142,6 +13702,29 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description Workflow files, checked. */
+        WorkflowLint: {
+            /** @description The commit they were read at; null in an empty repository. */
+            sha?: string | null;
+            workflows: components["schemas"]["LintedWorkflow"][];
+        };
+        /** @description A workflow's pipeline: its newest for a commit, or the one another followed. */
+        WorkflowPipeline: {
+            /** Format: int64 */
+            iid: number;
+            status: string;
+            /** @description The workflow's name. */
+            workflow: string;
+        };
+        WorkflowProblem: {
+            /** @description From 1. */
+            column: number;
+            /** @description From 1. */
+            line: number;
+            message: string;
+            /** @description Where in the document, e.g. `jobs.test.steps[0]`; empty for the whole file. */
+            path: string;
+        };
         /** @description A part you know that is broken now. */
         YourBrokenBlock: {
             broken: components["schemas"]["BrokenBlock"];
@@ -13156,6 +13739,29 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    in_use: {
+        parameters: {
+            query?: {
+                page?: number;
+                per_page?: number;
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionsInUse"];
+                };
+            };
+        };
+    };
     admin_get: {
         parameters: {
             query?: never;
@@ -13424,6 +14030,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    image_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageVersionsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageVersions"];
+                };
             };
         };
     };
@@ -16835,7 +17464,30 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeployKey"][];
+                    "application/json": components["schemas"]["DeployKey"];
+                };
+            };
+        };
+    };
+    generate_deploy_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateDeployKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneratedDeployKey"];
                 };
             };
         };
@@ -17644,6 +18296,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    manual_workflows: {
+        parameters: {
+            query: {
+                /** @description Branch or tag */
+                ref: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualWorkflow"][];
+                };
             };
         };
     };
@@ -19394,7 +20068,10 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description Helm charts alone (true), or everything but them (false); all of it by default. */
+                charts: boolean | null;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -19423,6 +20100,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    preview_cleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CleanupPolicy"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupPreview"];
+                };
             };
         };
     };
@@ -19468,24 +20168,7 @@ export interface operations {
             };
         };
     };
-    delete_repository: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    tags: {
+    newest: {
         parameters: {
             query?: never;
             header?: never;
@@ -19499,7 +20182,128 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Tag"][];
+                    "application/json": components["schemas"]["NewestPush"] | null;
+                };
+            };
+        };
+    };
+    repository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Helm charts alone (true), or everything but them (false); all of it by default. */
+                charts: boolean | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageRepository"];
+                };
+            };
+        };
+    };
+    delete_repository: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Only its Helm charts (true), or all but them (false), where it holds both; all of it by default. */
+                charts: boolean | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    images: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Those that have a name (`1.3.0`, `latest`), or those a tag of which says their commit's sha (`e37a083f`, `main-e37a083f`): by default those that have a name, or the others where no image has one. */
+                by: components["schemas"]["ListedBy"] | null;
+                /** @description Part of one of its names, or of its shas, as `by` says; a commit's whole sha finds its image too. */
+                search: string;
+                /** @description Page, from 1. */
+                page: number;
+                /** @description At most 100; 50 by default. */
+                per_page: number;
+                /** @description Helm charts alone (true), or everything but them (false); all of it by default. */
+                charts: boolean | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    /** @description Images a tag of which matches the search */
+                    "x-total"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImagesPage"];
+                };
+            };
+        };
+    };
+    tags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Part of a tag's name. */
+                search: string;
+                /** @description Page, from 1. */
+                page: number;
+                /** @description At most 100; 50 by default. */
+                per_page: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    /** @description Tags matching the search */
+                    "x-total"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageTag"][];
+                };
+            };
+        };
+    };
+    tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageTagDetail"];
                 };
             };
         };
@@ -20965,6 +21769,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    lint_workflows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LintWorkflows"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowLint"];
+                };
             };
         };
     };

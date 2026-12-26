@@ -69,6 +69,76 @@ pub use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+/// Runs the migrations, one server at a time.
+///
+/// The others ask for the lock again and again rather than wait in the
+/// query, as sqlx's own lock does: `CREATE INDEX CONCURRENTLY` waits for
+/// every running query, so the two would wait for each other.
+pub async fn migrate(pool: &PgPool) -> std::result::Result<(), sqlx::migrate::MigrateError> {
+    // a connection of its own: closing it gives the lock back, whatever happened
+    let mut conn = pool.acquire().await?.detach();
+    let database: String = sqlx::query_scalar("SELECT current_database()::text").fetch_one(&mut conn).await?;
+    let mut waits = false;
+    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(migration_lock(&database)).fetch_one(&mut conn).await? {
+        if !waits {
+            tracing::info!("another server is running the database migrations: waiting for it");
+            waits = true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    let mut migrator = sqlx::migrate::Migrator::with_migrations(MIGRATOR.iter().cloned().collect());
+    migrator.set_locking(false);
+    let done = async {
+        rebuild_invalid_indexes(&mut conn).await?;
+        migrator.run(&mut conn).await
+    }
+    .await;
+    let _ = sqlx::Connection::close(conn).await;
+    done
+}
+
+/// The key of sqlx's own migration lock: `sqlx migrate run` and the servers
+/// of earlier versions take that one.
+fn migration_lock(database: &str) -> i64 {
+    0x3d32ad9e * i64::from(crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(database.as_bytes()))
+}
+
+/// A `CREATE INDEX CONCURRENTLY` that was cut short leaves its index there,
+/// which no query uses, and the migration's `IF NOT EXISTS` then takes it for
+/// a built one: such an index is built again, in place, so that it is still
+/// found if this too is cut short.
+async fn rebuild_invalid_indexes(conn: &mut PgConnection) -> Result<()> {
+    let invalid: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_index i
+           JOIN pg_class c ON c.oid = i.indexrelid
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE NOT i.indisvalid AND n.nspname = current_schema()
+            AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = i.indexrelid)",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for name in invalid {
+        // a rebuild cut short leaves its copy, under the index's name and a suffix
+        let (index, copy) = match name.split_once("_ccnew").or_else(|| name.split_once("_ccold")) {
+            Some((index, _)) => (index, true),
+            None => (name.as_str(), false),
+        };
+        // only the migrations' own, so a name that needs no quotes
+        let create = format!("CREATE INDEX CONCURRENTLY IF NOT EXISTS {index} ON ");
+        if !MIGRATOR.iter().any(|m| m.no_tx && m.sql.as_str().contains(&create)) {
+            continue;
+        }
+        let sql = if copy {
+            "DROP INDEX CONCURRENTLY IF EXISTS "
+        } else {
+            tracing::warn!(index = name, "the build of this index was cut short: building it again");
+            "REINDEX INDEX CONCURRENTLY "
+        };
+        sqlx::QueryBuilder::<Postgres>::new(sql).push(&name).build().execute(&mut *conn).await?;
+    }
+    Ok(())
+}
+
 pub type Result<T> = std::result::Result<T, sqlx::Error>;
 
 /// The PostgreSQL major versions Forgust runs on (and backs up: the image's pg_dump is the

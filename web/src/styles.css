@@ -511,6 +511,21 @@ textarea.mono {
   font-size: 12px;
   font-weight: 400;
 }
+/* a text of several lines where there is room for one: its first line, as in a field */
+textarea.one-line {
+  height: var(--control-h);
+  min-height: 0;
+  padding-block: 0;
+  overflow: hidden;
+  line-height: calc(var(--control-h) - 2px);
+  resize: none;
+}
+/* what cannot be typed now: its ground grey, and its label below */
+:is(input, select, textarea):disabled {
+  border-color: var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
 /* what the browser draws by itself, in the site's colors: a field it filled (a saved password)
    keeps its ground, not a pale blue */
 input:autofill {
@@ -886,30 +901,150 @@ a.dropdown-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* what it is about, before its name and its detail; once chosen, as the menu's current entry */
-.choice:has(> svg) {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-content: start;
-  column-gap: 10px;
-}
-.choice > svg {
-  grid-row: span 2;
-  margin-top: 3px;
-  color: var(--text-muted);
-}
-.choice[data-checked] > svg {
-  color: var(--accent);
-}
-.choices.pairs {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
 .choice-label {
   font-weight: 600;
 }
 .choice-hint {
   color: var(--text-muted);
   font-size: 12px;
+}
+/* boxes to tick, as cards (Boxes, components/controls.tsx): three to a line, under what the line is about */
+.boxes {
+  container: boxes / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.boxes > fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.boxes legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 0;
+  font-weight: 600;
+}
+.boxes legend > svg {
+  align-self: center;
+  color: var(--text-muted);
+}
+.boxes legend > small {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+/* two texts at one place, one of them away: as tall with either */
+.either {
+  display: grid;
+}
+.either > * {
+  grid-area: 1 / 1;
+}
+.either > .away {
+  visibility: hidden;
+}
+.choice-hint > .either {
+  align-items: center;
+}
+.box-line {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.choice.box {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 0 9px;
+  padding: 9px 10px 9px 11px;
+  font-size: 13px;
+}
+.box > input {
+  margin: 3px 0 0;
+  cursor: inherit;
+}
+.box > .choice-hint {
+  grid-column: 2;
+}
+.box:has(> :checked) {
+  border-color: var(--accent);
+  background: var(--bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* it came with another: ticked in grey, that one says it in orange */
+.box:has(> :disabled) {
+  border-color: var(--border-strong);
+  box-shadow: none;
+  cursor: default;
+}
+/* it cannot be ticked now: its words grey with it */
+.box:has(> :disabled:not(:checked)) {
+  border-color: var(--border);
+  color: var(--text-faint);
+}
+.box:has(> :disabled:not(:checked)) > .choice-hint {
+  color: inherit;
+}
+.box:has(> :focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.box > input:focus-visible {
+  outline: none;
+}
+/* what it came with: a tip where there is a pointer, and for a screen reader */
+.box-why {
+  position: absolute;
+  visibility: hidden;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.box.came > .box-why {
+  visibility: visible;
+}
+/* where three have no room (a phone), one to a line, at its end whom it is for or what it came with: both
+   at one place, the other hidden, so that it is as tall with either */
+@container boxes (width < 460px) {
+  .box-line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .choice.box {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center;
+    align-content: center;
+    min-height: 38px;
+    padding-block: 6px;
+  }
+  .box > input {
+    margin: 0;
+  }
+  .box > .choice-hint,
+  .box > .box-why {
+    grid-area: 1 / 3;
+    text-align: right;
+  }
+  .box.came > .choice-hint {
+    visibility: hidden;
+  }
+  .box-why {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
 }
 label.field,
 div.field {
@@ -930,6 +1065,24 @@ div.field .hint {
   color: var(--text-muted);
   font-size: 12px;
 }
+/* an image and, beside it, the choice of its version (ImageInput) */
+.image-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 600px;
+}
+.image-input > input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.image-input > .btn {
+  flex: none;
+}
+.image-input > .select {
+  flex: 0 1 160px;
+  width: auto;
+}
 /* the box in the column of the fields above it, on the first line of what it says */
 label.check {
   display: flex;
@@ -940,7 +1093,13 @@ label.check {
 label.check > input {
   margin: 3px 0 0;
 }
-/* a choice that cannot be made now: its words grey with its box */
+label.check .hint {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+/* what cannot be chosen or typed now: its words grey with it */
+label.field:has(> :disabled),
 label.check:has(> input:disabled) {
   color: var(--text-muted);
 }
@@ -1166,7 +1325,8 @@ a.milestone-chip:hover {
   }
 }
 @supports (animation-timeline: scroll()) {
-  .tabs {
+  .tabs,
+  .recipe-tabs {
     mask-image: linear-gradient(to right, transparent, #000 var(--tabs-fade-start), #000 calc(100% - var(--tabs-fade-end)), transparent);
     animation: tabs-fade linear both;
     animation-timeline: scroll(self inline);
@@ -1304,10 +1464,17 @@ ul.mcp-calls {
 }
 .commands pre {
   margin: 0;
-  padding: 9px 78px 9px 12px;
+  padding: 9px 12px;
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Copy's corner: the lines beside it stop before it, those under it have the whole width (a key's fit) */
+.commands pre::before {
+  content: "";
+  float: right;
+  width: 66px;
+  height: 24px;
 }
 .commands code {
   font-size: 12.5px;
@@ -1323,8 +1490,8 @@ ul.mcp-calls {
     display: flex;
     flex-direction: column;
   }
-  .commands pre {
-    padding: 9px 12px;
+  .commands pre::before {
+    content: none;
   }
   .commands .btn {
     position: static;
@@ -1343,13 +1510,25 @@ ul.mcp-calls {
   }
 }
 
+/* two short fields that go together: side by side on a phone too, but for one too narrow to show both whole */
+.two-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 16px;
+}
+@media (max-width: 600px) {
+  .two-fields {
+    column-gap: 10px;
+  }
+}
+
 /* ---------------------------------------------------------------- code */
 
 .clone {
   display: flex;
   gap: 6px;
 }
-.clone input {
+.clone :is(input, textarea) {
   font-family: var(--mono);
   font-size: 12px;
   font-variant-ligatures: none;
@@ -2319,6 +2498,11 @@ kbd {
   font-size: 13px;
   font-weight: 600;
 }
+/* not done yet, and nothing waits for it */
+.saved-mark.to-come {
+  color: var(--text-muted);
+  font-weight: 400;
+}
 /* the danger zone of a settings page: one row per action, what it does beside it */
 .danger-rows {
   border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
@@ -2381,6 +2565,14 @@ details[open] > summary:not(.markdown *)::before {
 .date-field input {
   padding-right: 38px;
   font-variant-numeric: tabular-nums;
+}
+/* what is not a date or a time, once left: the browser refuses to send the form with it */
+:is(.date-field, .datetime-field) > input:user-invalid {
+  border-color: var(--danger);
+}
+/* it fills a column beside another field (until when an access lasts) */
+.two-fields .date-field {
+  width: auto;
 }
 .date-field > .icon-btn {
   position: absolute;
@@ -2452,8 +2644,13 @@ details[open] > summary:not(.markdown *)::before {
 .calendar-day:hover {
   background: var(--bg-hover);
 }
-.calendar-day.out {
+.calendar-day.out,
+.calendar-day[aria-disabled] {
   color: var(--text-faint);
+}
+.calendar-day[aria-disabled] {
+  text-decoration: line-through;
+  cursor: default;
 }
 /* today, a ring; the chosen day, orange (what is selected) */
 .calendar-day.today {
@@ -2901,10 +3098,49 @@ details[open] > summary:not(.markdown *)::before {
 }
 /* a titled run of entries under the main ones: recent projects, organizations */
 .side-group {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin-top: 14px;
+}
+/* a section's second heading (a project's registries): after a rule the menu's width, which folded
+   leaves its place to the heading's short one */
+.side-group.ruled {
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.side-group.ruled::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--border);
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+.sidebar.collapsed .side-group.ruled::before {
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+/* the "+" of a group one adds to, on its heading's line; folded, out of the rail */
+.side-add {
+  position: absolute;
+  top: 7px;
+  right: 0;
+}
+.side-add > .icon-btn:is(:hover, [data-popup-open]) {
+  background: var(--side-hover);
+}
+/* a finger's width in the drawer */
+@media (max-width: 900px) {
+  .side-add {
+    top: 4px;
+  }
+  .side-add > .icon-btn.small-icon {
+    width: 32px;
+    height: 32px;
+  }
 }
 .side-heading {
   position: relative;
@@ -2930,6 +3166,10 @@ details[open] > summary:not(.markdown *)::before {
 .sidebar.collapsed .side-heading::before {
   opacity: 1;
   transition: opacity 180ms var(--ease-out) 60ms;
+}
+/* no rule over nothing: a group that has only its "+" */
+.sidebar.collapsed .side-group:not(:has(.side-link)) > .side-heading::before {
+  opacity: 0;
 }
 /* a project's or an organization's tile, the size of an icon */
 /* as wide as the icons above it: the names line up */
@@ -3544,8 +3784,23 @@ details[open] > summary:not(.markdown *)::before {
   overscroll-behavior: contain;
   padding: 20px 22px 0;
 }
+.modal.form-modal.wide {
+  width: min(640px, calc(100vw - 32px));
+}
 .form-modal .modal-title {
   margin-bottom: 14px;
+}
+/* another way in, before the buttons; on a phone, on a line of its own */
+.modal-aside {
+  margin-right: auto;
+  align-self: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+@media (max-width: 600px) {
+  .modal-aside {
+    flex-basis: 100%;
+  }
 }
 .form-modal .modal-actions {
   position: sticky;
@@ -4372,9 +4627,27 @@ details[open] > summary:not(.markdown *)::before {
 .where-card .broken-ask {
   margin-top: 6px;
 }
-/* an environment's or the Pages site's address: a long one wraps anywhere, inside the card */
-.where-card .where-site {
+/* an environment's or the Pages site's address, an image's name: a long one wraps anywhere, inside the card */
+.where-card :is(.where-site, .where-image) {
   overflow-wrap: anywhere;
+}
+/* an image and the command that pulls it, to copy: on its name's line, which it makes no taller; what
+   follows goes across the card */
+.where-image {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.where-image > a {
+  min-width: 0;
+}
+.where-image > .btn {
+  flex: none;
+  margin-block: -3px;
+}
+.where-more {
+  white-space: nowrap;
 }
 .where-card .ms-bar {
   flex: none;
@@ -7295,11 +7568,12 @@ button.time-part:hover {
   color: var(--emph-link);
   font-family: var(--sans);
 }
-/* in one column, a group's and a person's page show their list first, then the facts
-   (a project's page puts its pipeline card first) */
+/* in one column, a group's and a person's page show their list first, a chart's how to install it,
+   then the facts (a project's page puts its pipeline card first) */
 @media (max-width: 1000px) {
   .group-layout .repo-about,
   .profile-page .repo-about,
+  .chart-layout .repo-about,
   .work-page .repo-about {
     order: 0;
   }
@@ -9179,14 +9453,14 @@ a.row-title:hover,
 }
 /* the dot in the part's padding, out of its flow: a part on two lines has both under its first
    word, and a link's underline leaves the dot out */
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge) {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
   position: relative;
   min-width: 0;
   margin-left: calc(-1 * var(--sep));
   padding-left: var(--sep);
   overflow-wrap: anywhere;
 }
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge)::before {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
   content: "·";
   position: absolute;
   left: 0;
@@ -9195,7 +9469,7 @@ a.row-title:hover,
   font-weight: 400;
   text-align: center;
 }
-:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .milestone-chip, .pill, .badge, .state, .mr-state, .status-badge)) {
+:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)) {
   margin-right: calc(8px - var(--sep));
 }
 /* what only a phone shows: on a wider screen it stands elsewhere in the row; a badge among the
@@ -9760,6 +10034,9 @@ a.row-title:hover,
   }
 }
 .settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 12px;
 }
 .settings-body {
@@ -9952,6 +10229,22 @@ a.row-title:hover,
 .access-does > svg {
   margin-right: 5px;
   vertical-align: -2px;
+}
+/* what to paste for each thing a machine does: more than a phone's width holds scroll sideways, as tabs
+   do; one over the other under them, all as tall as the tallest: nothing moves from one to the next */
+.recipe-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.recipes {
+  display: grid;
+}
+.recipes > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.recipes > [inert] {
+  visibility: hidden;
 }
 /* a token's scopes, two to a row, reading and writing the same thing side by side; one where a
    name has no room for two */
@@ -11721,6 +12014,33 @@ a.item.import-row:hover {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* a workflow being checked: what is found stays in sight under it */
+.lint-pick {
+  width: 280px;
+  max-width: 100%;
+}
+.editor-form.lint-editor .code-editor {
+  min-height: 240px;
+  height: 45vh;
+}
+/* what the check of a workflow found: an icon, the place, then the words, on their own lines when long */
+.lint-problems {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lint-problems li {
+  display: grid;
+  grid-template-columns: auto minmax(5ch, auto) minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.lint-problems svg {
+  height: 1lh;
+}
 /* what differs from the original, when the editor compares: the theme's own colors, in both schemes */
 .code-editor .cm-editor.cm-merge-b .cm-content :is(.cm-changedLine, .cm-inlineChangedLine) {
   background: color-mix(in srgb, var(--ok) 12%, transparent);
@@ -12580,24 +12900,205 @@ span.ide-deleted {
   }
 }
 
-/* container registry */
-.registry-howto {
-  padding: 10px 14px;
+/* container registry: how to push to it, in the page while it is empty, else in a window */
+.registry-push {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.registry-howto[open] summary {
-  margin-bottom: 8px;
+.registry-push p,
+.registry-form p {
+  margin: 0;
 }
-.registry-howto summary {
-  font-weight: 600;
+/* all the tags of an image, as many lines as they take */
+.registry-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
-.registry-repo {
-  padding: 10px 14px;
+.registry-tags > button.pill {
+  cursor: pointer;
 }
-.registry-repo > .row > .link-btn {
-  text-align: left;
+.registry-tags > button.pill:hover {
+  background: var(--row-hover);
+  color: var(--text);
 }
-.registry-repo .list {
+/* the name an image listed by its commit also has, and how many more: a chip among its facts */
+.registry-named {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* the cleanup in words, its buttons at the right, under them where there is no room */
+.registry-cleanup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 16px;
+}
+.registry-cleanup > .grow {
+  flex: 1 1 320px;
+}
+.registry-cleanup p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+.registry-cleanup code {
+  overflow-wrap: anywhere;
+}
+/* an image's address: its place quieter than its name, both as a machine reads them */
+.registry-path {
+  min-width: 0;
+  font-family: var(--mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+}
+/* a tag's page, titled with its image, which leads to it: seen without a pointer to hover it */
+.registry-of {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+.registry-of:hover {
+  color: var(--accent);
+}
+.registry-place {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+/* a tag's name may be 128 characters long */
+.registry-tag {
+  min-width: 0;
+  max-width: 100%;
+}
+/* cut at its end alone, not under its letters */
+.registry-tag > .ellipsis {
+  line-height: 1.6;
+}
+.registry-pull {
+  gap: 8px;
+}
+.registry-pull p {
+  margin: 0;
+}
+.registry-same {
+  gap: 6px;
   margin-top: 8px;
+}
+/* an image's layers: its number, the step that made it, its weight in the whole, its size */
+.registry-layers {
+  container: layers / inline-size;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.registry-layers > .item {
+  align-items: flex-start;
+}
+.registry-layers code {
+  min-width: 0;
+  max-height: 6lh;
+  overflow: auto;
+  font-size: 12.5px;
+  font-variant-ligatures: none;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.registry-n {
+  flex: none;
+  min-width: 2ch;
+  color: var(--text-faint);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  text-align: right;
+}
+.registry-layers .storage-bar {
+  flex: none;
+  width: 90px;
+  margin-top: 6px;
+}
+.registry-layers .storage-size {
+  flex: none;
+  min-width: 68px;
+  color: var(--text-muted);
+}
+@container layers (width < 520px) {
+  .registry-layers .storage-bar {
+    display: none;
+  }
+}
+/* what an image says of itself, in the card beside its layers */
+.registry-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 0;
+}
+.registry-facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+.registry-facts dt {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-muted);
+}
+.registry-facts dt > svg {
+  flex: none;
+  height: 1lh;
+}
+.registry-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.registry-facts code {
+  font-size: 12.5px;
+}
+.registry-labels {
+  margin-top: 12px;
+}
+.registry-labels dl {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+}
+.registry-labels dt {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.registry-labels dd {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+/* the images a job pushed, in the panel of its log's bar */
+.pushed-images {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pushed-images > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pushed-images > li > .grow {
+  min-width: 0;
+}
+.pushed-images .row {
+  gap: 6px 10px;
 }
 
 /* request changes: a comment with the verdict */
@@ -12833,6 +13334,20 @@ button.test-case-row:hover {
     order: -1;
     flex-basis: calc(100% - var(--control-h) - 14px);
   }
+}
+/* the admin area's actions: a long reference or URL takes more lines */
+.admin-action-name {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 601px) {
+  .admin-action-used {
+    min-width: 300px;
+  }
+}
+.admin-action-projects {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
 }
 /* the health checks: their names in a column; on a phone, a check's name and time on a line,
    what it found under them */
@@ -13462,6 +13977,11 @@ mark {
 }
 .list > .item.wrap > .grow {
   min-width: 12rem;
+}
+/* an event names what machines read, with no space to break at (an image, an address): on a phone it
+   breaks before it reaches the time */
+.list > .item.audit-row > .grow {
+  overflow-wrap: anywhere;
 }
 /* a machine's access says too much to share its lines with its buttons there */
 @media (max-width: 600px) {

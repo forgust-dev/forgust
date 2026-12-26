@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH old AS (SELECT * FROM unnest($1::bigint[], $2::text[], $3::timestamptz[]) AS o (manifest_id, name, updated_at))\n         DELETE FROM registry_tags t\n          WHERE t.manifest_id = ANY($1)\n            AND NOT EXISTS (SELECT 1 FROM registry_tags n LEFT JOIN old USING (manifest_id, name, updated_at)\n                             WHERE n.manifest_id = t.manifest_id AND old.name IS NULL)\n          RETURNING t.repository_id, t.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repository_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_tags",
+            "name": "repository_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_tags",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a23fae004766a235638c756a1957dc279e76b2d94ca330974a7000a003491406"
+}

@@ -1,4 +1,4 @@
-import { test, expect, P, SEED, at, isMobile, csrfHeaders } from "./fixtures";
+import { test, expect, P, SEED, at, isMobile, csrfHeaders, freshProject } from "./fixtures";
 import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
 test("pipelines list, graph and a job log with sections", async ({ page }) => {
@@ -120,6 +120,84 @@ test("run a pipeline, in a window over the list", async ({ page }) => {
   await page.goBack();
   await at(page, new RegExp(`^${P}/-/pipelines$`));
   await expect(run).toHaveCount(0);
+});
+
+test("run a workflow with its inputs, each by its type", async ({ page }) => {
+  const deploy = `name: Deploy
+on:
+  manual:
+    inputs:
+      target: { type: choice, options: [staging, production], required: true, description: Where it goes }
+      dry-run: { type: boolean, default: true }
+      replicas: { type: number }
+      note: { description: Said in the log }
+      region: { default: eu }
+      suffix: { type: choice, options: ["", "-rc"], required: true }
+defaults: { image: alpine }
+jobs:
+  go: { steps: [{ run: "deploy \${{ inputs.target }} \${{ inputs.dry-run }} [\${{ inputs.replicas }}]" }] }
+`;
+  const docs = "name: Docs\non: manual\ndefaults: { image: alpine }\njobs:\n  docs: { steps: [{ run: make docs }] }\n";
+  const { project, web, api, remove } = await freshProject(page, "run-inputs", {
+    ".forgust/workflows/deploy.yml": deploy,
+    ".forgust/workflows/docs.yml": docs,
+  });
+  try {
+    // another branch, where one of the targets is not one
+    await api("post", `/projects/${project.id}/repository/commits`, {
+      branch: "preview",
+      start_branch: "main",
+      commit_message: "Other targets",
+      actions: [{ action: "update", file_path: ".forgust/workflows/deploy.yml", content: deploy.replace("production]", "preview]") }],
+    });
+    await page.goto(`${web}/-/pipelines/new`);
+    const run = page.getByRole("dialog", { name: "Run pipeline" });
+    const go = run.getByRole("button", { name: "Run pipeline" });
+    const pick = async (field: string, option: string) => {
+      await run.getByRole("combobox", { name: field }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    };
+    // the first workflow and its inputs; what must be chosen is waited for
+    await expect(run.getByRole("combobox", { name: "Workflow" })).toContainText("Deploy");
+    await expect(run.getByText("Where it goes")).toBeVisible();
+    await expect(run.getByRole("checkbox", { name: "dry-run" })).toBeChecked();
+    await expect(go).toBeDisabled();
+    await pick("target", "production");
+    // an empty option is a choice as another
+    await expect(go).toBeDisabled();
+    await pick("suffix", '""');
+    await expect(go).toBeEnabled();
+    await run.getByRole("checkbox", { name: "dry-run" }).uncheck();
+    await run.getByLabel("replicas (optional)").fill("3");
+    // another one has its own, and what was typed is kept
+    await pick("Workflow", "Docs");
+    await expect(run.getByRole("checkbox")).toHaveCount(0);
+    await expect(go).toBeEnabled();
+    await pick("Workflow", "Deploy");
+    await expect(run.getByRole("combobox", { name: "target" })).toContainText("production");
+    // what the other branch's does not take is to choose again there, and kept here
+    await pick("Branch or tag", "preview");
+    await expect(run.getByRole("combobox", { name: "target" })).toContainText("Choose…");
+    await expect(go).toBeDisabled();
+    await pick("Branch or tag", "main");
+    await expect(run.getByRole("combobox", { name: "target" })).toContainText("production");
+    const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/pipelines"));
+    await go.click();
+    // not the default left as it was, which the server fills in
+    expect((await sent).postDataJSON().variables).toEqual([
+      { key: "target", value: "production" },
+      { key: "dry-run", value: "false" },
+      { key: "replicas", value: "3" },
+      { key: "suffix", value: "" },
+    ]);
+    await at(page, new RegExp(`^${web}/-/pipelines/\\d+$`));
+    const pipelines = await api("get", `/projects/${project.id}/pipelines`);
+    expect(pipelines.map((p: { workflow: string }) => p.workflow), "it alone").toEqual(["Deploy"]);
+    const { jobs } = await api("get", `/projects/${project.id}/pipelines/${pipelines[0].iid}`);
+    expect(jobs.map((j: { name: string; status: string }) => [j.name, j.status])).toEqual([["go", "pending"]]);
+  } finally {
+    await remove();
+  }
 });
 
 test("a runner is added in three steps: its settings, its command, then its machine connects", async ({ page }) => {
@@ -305,6 +383,97 @@ test("CI/CD settings: a variable that is a reference to the secret storage", asy
 test("commit list shows pipeline status", async ({ page }) => {
   await page.goto(`${P}/-/commits/main`);
   await expect(page.locator(".commit-row").first().locator(".st")).toBeVisible();
+});
+
+test("a schedule runs one workflow with its inputs, or all", async ({ page }) => {
+  const nightly = `name: Nightly
+on:
+  manual:
+    inputs:
+      target: { type: choice, options: [staging, production], required: true }
+      dry-run: { type: boolean, default: true }
+defaults: { image: alpine }
+jobs:
+  go: { steps: [{ run: "nightly \${{ inputs.target }}" }] }
+`;
+  const docs = "name: Docs\non: manual\ndefaults: { image: alpine }\njobs:\n  docs: { steps: [{ run: make docs }] }\n";
+  const { project, web, api, remove } = await freshProject(page, "schedule-inputs", {
+    ".forgust/workflows/docs.yml": docs,
+    ".forgust/workflows/nightly.yml": nightly,
+  });
+  const schedules = `/projects/${project.id}/pipeline_schedules`;
+  try {
+    // one from before: every workflow, a variable of its own
+    await api("post", schedules, { description: "Old", ref: "main", cron: "0 3 * * *", variables: [{ key: "target", value: "staging" }, { key: "EXTRA", value: "1" }] });
+    await page.goto(`${web}/-/pipeline_schedules`);
+    const win = page.getByRole("dialog");
+    const pick = async (field: string, option: string) => {
+      await win.getByRole("combobox", { name: field }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    };
+    const row = (name: string) => page.getByRole("article", { name: `Schedule ${name}` });
+    const saved = async (name: string) => {
+      await expect(win).toHaveCount(0);
+      const list = (await api("get", schedules)) as { description: string; workflow?: string | null; active: boolean; variables: unknown[] }[];
+      const s = list.find((x) => x.description === name)!;
+      return { workflow: s.workflow, active: s.active, variables: s.variables };
+    };
+    await page.getByRole("button", { name: "Add a schedule" }).click();
+    await win.getByPlaceholder("Nightly build").fill("New");
+    await pick("Workflow", "Nightly");
+    await expect(win.getByRole("button", { name: "Add schedule" })).toBeDisabled();
+    await pick("target", "production");
+    await win.getByRole("button", { name: "Add schedule" }).click();
+    const file = ".forgust/workflows/nightly.yml";
+    expect(await saved("New")).toEqual({ workflow: file, active: true, variables: [{ key: "target", value: "production" }] });
+    await expect(row("New")).toContainText(`runs ${file}`);
+    // paused, it keeps what it runs; edited, its inputs are its fields, not variables
+    await row("New").getByRole("button", { name: "Pause" }).click();
+    await expect(row("New")).toContainText("Paused");
+    await row("New").getByRole("button", { name: "Edit schedule" }).click();
+    await expect(win.getByRole("combobox", { name: "target" })).toContainText("production");
+    await expect(win.getByLabel("Variable name")).toHaveCount(0);
+    await win.getByRole("checkbox", { name: "dry-run" }).uncheck();
+    await win.getByRole("button", { name: "Save" }).click();
+    expect(await saved("New")).toEqual({ workflow: file, active: false, variables: [{ key: "target", value: "production" }, { key: "dry-run", value: "false" }] });
+    // the old one still runs them all, its variables as they were, until one is chosen
+    await row("Old").getByRole("button", { name: "Edit schedule" }).click();
+    await expect(win.getByRole("combobox", { name: "Workflow" })).toContainText("All that run by hand");
+    await expect(win.getByLabel("Variable name")).toHaveCount(2);
+    // edited before its workflow is chosen, a variable is still its input
+    await win.getByLabel("Variable value").first().fill("production");
+    await pick("Workflow", "Nightly");
+    await expect(win.getByRole("combobox", { name: "target" })).toContainText("production");
+    await expect(win.getByLabel("Variable name")).toHaveCount(1);
+    await pick("Workflow", "All that run by hand");
+    await win.getByRole("button", { name: "Save" }).click();
+    expect(await saved("Old")).toEqual({ workflow: null, active: true, variables: [{ key: "target", value: "production" }, { key: "EXTRA", value: "1" }] });
+    // a value its workflow no longer takes is to choose again, even with a default
+    const push = (message: string, action: object) => api("post", `/projects/${project.id}/repository/commits`, { branch: "main", commit_message: message, actions: [action] });
+    await push("Other targets", { action: "update", file_path: file, content: nightly.replace("production], required: true", "preprod], default: preprod") });
+    await row("New").getByRole("button", { name: "Edit schedule" }).click();
+    await expect(win.getByText("It was saved with “production”")).toBeVisible();
+    await expect(win.getByRole("button", { name: "Save" })).toBeDisabled();
+    await pick("target", "preprod");
+    await expect(win.getByRole("button", { name: "Save" })).toBeEnabled();
+    await win.getByRole("button", { name: "Cancel" }).click();
+    await expect(win).toHaveCount(0);
+    // its workflow gone: said, and no other in its place
+    await push("No nightly", { action: "delete", file_path: file });
+    await row("New").getByRole("button", { name: "Edit schedule" }).click();
+    await expect(win.getByText(`${file} does not run by hand on this branch`)).toBeVisible();
+    // one workflow left: all of them can still be chosen, and it taken back
+    await pick("Workflow", "Docs");
+    await pick("Workflow", "All that run by hand");
+    await win.getByRole("button", { name: "Cancel" }).click();
+    await expect(win).toHaveCount(0);
+    await row("New").getByRole("button", { name: "Edit schedule" }).click();
+    await expect(win.getByRole("combobox", { name: "Workflow" })).toContainText(file);
+    await win.getByRole("button", { name: "Save" }).click();
+    expect((await saved("New")).workflow).toBe(file);
+  } finally {
+    await remove();
+  }
 });
 
 test("schedules", async ({ page }) => {

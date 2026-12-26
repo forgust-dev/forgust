@@ -206,7 +206,7 @@ async fn a_review_runs_as_a_reporter_bot_and_only_what_holds_up_is_posted(pool: 
     let head = srv.state.storage.resolve(project, "refs/heads/topic").await.unwrap().unwrap();
     let main_head = srv.state.storage.resolve(project, "refs/heads/main").await.unwrap().unwrap();
     // it is no pipeline of the merge request's head
-    assert_eq!(forgust_db::ci::latest_status_for_sha(&srv.state.db, project, &head, mr_id).await.unwrap(), None);
+    assert_eq!(forgust_db::ci::ci_for_merge_request(&srv.state.db, project, &head, mr_id).await.unwrap(), None);
 
     // instance runners only; the model's settings, the key masked, nothing of the project's
     let job = runner.next().await;

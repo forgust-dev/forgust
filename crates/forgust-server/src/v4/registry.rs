@@ -27,8 +27,7 @@ pub struct ReposQuery {
 /// `group/project[/name]`, and with this instance's registry host.
 fn paths(state: &AppState, project_path: &str, name: &str) -> (String, String) {
     let path = if name.is_empty() { project_path.to_string() } else { format!("{project_path}/{name}") };
-    let location = crate::registry::image_of(state, &path);
-    (path, location)
+    (path, crate::registry::location(state, project_path, name))
 }
 
 fn tag_json(state: &AppState, project_path: &str, repo: &str, name: &str) -> Value {
@@ -46,7 +45,7 @@ pub async fn repositories(
     Query(pg): Query<PageQuery>,
 ) -> ApiResult<Response> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
-    let all = rdb::repositories(&state.db, p.id).await?;
+    let all = rdb::repositories(&state.db, p.id, None, None).await?;
     let total = all.len() as i64;
     let mut items = Vec::new();
     for r in all.iter().skip(pg.offset() as usize).take(pg.per_page() as usize) {
@@ -97,13 +96,14 @@ pub async fn tag(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let repo = crate::api::registry::repo_of(&state, p.id, repo_id).await?;
     // the one tag, not the repository's list
-    let t = rdb::manifest_by_tag(&state.db, repo.id, &name).await?.ok_or(ApiError::NotFound)?;
+    let t = rdb::image_tag(&state.db, repo.id, &name).await?.ok_or(ApiError::NotFound)?;
     let mut o = tag_json(&state, &p.full_path, &repo.name, &name);
     let revision = t.digest.trim_start_matches("sha256:").to_string();
     o["revision"] = json!(revision);
     o["short_revision"] = json!(&revision[..revision.len().min(9)]);
     o["digest"] = json!(t.digest);
-    o["created_at"] = json!(j::ts(&t.created_at));
+    // the tag's own push: its manifest's date moves with any other tag or index that names it
+    o["created_at"] = json!(j::ts(&t.updated_at));
     o["total_size"] = json!(t.total_size);
     Ok(axum::Json(o))
 }

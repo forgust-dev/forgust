@@ -95,7 +95,7 @@ pub fn project(cfg: &Config, p: &Project, empty: bool) -> Value {
         "jobs_enabled": true,
         "wiki_enabled": false,
         "snippets_enabled": false,
-        "container_registry_enabled": false,
+        "container_registry_enabled": cfg.registry.enabled,
         "repository_access_level": "enabled",
         "merge_requests_access_level": "enabled",
         "issues_access_level": "enabled",

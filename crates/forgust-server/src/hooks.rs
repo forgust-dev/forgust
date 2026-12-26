@@ -237,6 +237,7 @@ pub async fn decode_principal(state: &AppState, encoded: &str) -> ApiResult<Prin
                     last_used_at: None,
                     token_prefix: None,
                     previous_expires_at: None,
+                    secret_used_at: None,
                 },
             }
         }
@@ -253,6 +254,22 @@ const INTERNAL_REF_PREFIXES: &[&str] = &[
     "refs/environments/",
     forgust_storage::REBASE_PREFIX,
 ];
+
+/// The role a protection rule (a branch's, a tag's) weighs: a CI job acts for its user (it creates tags
+/// through the releases API), an administrator is an Owner; 0 for what is no person.
+pub async fn push_level(state: &AppState, principal: &Principal, project_id: i64) -> anyhow::Result<i16> {
+    let (Principal::User { user, .. } | Principal::Job { user, .. }) = principal else { return Ok(0) };
+    // an administrator's session or admin_mode token, or a job of theirs
+    // in its own project; not their other tokens
+    let admin = match principal {
+        Principal::Job { project_id: own, .. } => user.is_admin && *own == project_id,
+        _ => principal.is_admin(),
+    };
+    if admin {
+        return Ok(forgust_db::access::OWNER);
+    }
+    Ok(forgust_db::authz::project_level(&state.db, user.id, project_id).await?.unwrap_or(0))
+}
 
 /// Decide one push against protected branch rules.
 pub async fn check_push(
@@ -285,23 +302,9 @@ pub async fn check_push(
     }
     let rules = forgust_db::protected_branches::list(&state.db, project_id).await?;
     let tag_rules = forgust_db::protected_branches::tags(&state.db, project_id).await?;
-    let level = match principal {
-        // a CI job acts for its user (it creates tags through the releases API)
-        Principal::User { user, .. } | Principal::Job { user, .. } => {
-            // an administrator's session or admin_mode token, or a job of theirs
-            // in its own project; not their other tokens
-            let admin = match principal {
-                Principal::Job { project_id: own, .. } => user.is_admin && *own == project_id,
-                _ => principal.is_admin(),
-            };
-            if admin {
-                forgust_db::access::OWNER
-            } else {
-                forgust_db::authz::project_level(&state.db, user.id, project_id).await?.unwrap_or(0)
-            }
-        }
-        _ => 0,
-    };
+    let level = push_level(state, principal, project_id).await?;
+    // the least role that may push all of them
+    let mut needed = DEVELOPER;
     for u in updates {
         if INTERNAL_REF_PREFIXES.iter().any(|p| u.name.starts_with(p)) {
             return Ok(HookResponse { allowed: false, message: format!("{} is managed by Forgust and cannot be pushed to.", u.name) });
@@ -325,8 +328,7 @@ pub async fn check_push(
             }
         }
         if let Some(tag) = u.name.strip_prefix("refs/tags/") {
-            let matching: Vec<_> = tag_rules.iter().filter(|r| r.matches(tag)).collect();
-            if matching.is_empty() {
+            if !tag_rules.iter().any(|r| r.matches(tag)) {
                 continue;
             }
             if u.is_delete() {
@@ -338,18 +340,19 @@ pub async fn check_push(
             if !u.is_create() {
                 return Ok(HookResponse { allowed: false, message: format!("You cannot update the protected tag {tag}.") });
             }
-            let human = matches!(principal, Principal::User { user, .. } | Principal::Job { user, .. } if !user.is_bot() || level > 0);
-            if !(human && matching.iter().any(|r| r.allows(level))) {
-                let who = matching.iter().map(|r| r.create_access_level).max().unwrap_or(MAINTAINER);
-                let msg = if who == 0 {
-                    format!("You are not allowed to create the protected tag {tag}: no one may.")
-                } else {
-                    format!(
+            if let Some(who) = forgust_db::protected_branches::tag_refusal(&tag_rules, tag, level) {
+                let msg = match who {
+                    None => format!("You are not allowed to create the protected tag {tag}: no one may."),
+                    Some(role) => format!(
                         "You are not allowed to create the protected tag {tag}. It requires the {} role.",
-                        forgust_db::access::name(who)
-                    )
+                        forgust_db::access::name(role)
+                    ),
                 };
                 return Ok(HookResponse { allowed: false, message: msg });
+            }
+            // asked for no role, it names the least one that may
+            if let Some(Some(role)) = forgust_db::protected_branches::tag_refusal(&tag_rules, tag, 0) {
+                needed = needed.max(role);
             }
             continue;
         }
@@ -370,13 +373,12 @@ pub async fn check_push(
             return Ok(HookResponse { allowed: false, message: format!("You cannot delete the protected branch {branch}.") });
         }
         // the most permissive matching rule applies, as in GitLab
-        let may_push = matching.iter().any(|r| match principal {
-            Principal::User { user, .. } if !user.is_bot() || level > 0 => {
-                r.push_access_level > 0 && level >= r.push_access_level.max(DEVELOPER)
-            }
-            Principal::DeployKey { .. } => r.allow_deploy_keys,
+        let least = matching.iter().filter(|r| r.push_access_level > 0).map(|r| r.push_access_level.max(DEVELOPER)).min();
+        let may_push = match principal {
+            Principal::User { user, .. } if !user.is_bot() || level > 0 => least.is_some_and(|l| level >= l),
+            Principal::DeployKey { .. } => matching.iter().any(|r| r.allow_deploy_keys),
             _ => false,
-        });
+        };
         if !may_push {
             let who = matching.iter().map(|r| r.push_access_level).max().unwrap_or(MAINTAINER);
             let msg = if who == 0 {
@@ -395,11 +397,14 @@ pub async fn check_push(
                 message: format!("You are not allowed to force push code to the protected branch {branch}."),
             });
         }
+        needed = needed.max(least.unwrap_or(DEVELOPER));
     }
     // then the project's push rules and LFS locks
     if let Some(message) = crate::services::push_rules::check(state, principal, project_id, quarantine, updates).await? {
         return Ok(HookResponse { allowed: false, message });
     }
+    // below Developer, the check that let them push at all said it
+    crate::auth::authz::past_rule(state, principal, project_id, "Push", |own| own < DEVELOPER || own >= needed).await;
     Ok(HookResponse { allowed: true, message: String::new() })
 }
 

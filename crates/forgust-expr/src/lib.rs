@@ -251,6 +251,10 @@ pub enum RuntimeRef<'a> {
     RunnerArch,
     /// `runner.temp`
     RunnerTemp,
+    /// `runner.tool_cache`
+    RunnerToolCache,
+    /// `runner.debug`: `1` when debug logging is on, which it never is here
+    RunnerDebug,
     /// `github.token`
     Token,
     /// `needs.<job>.outputs.NAME`: an output of a job this one needs
@@ -278,7 +282,9 @@ impl<'a> RuntimeRef<'a> {
             ["runner", "os"] => RuntimeRef::RunnerOs,
             ["runner", "arch"] => RuntimeRef::RunnerArch,
             ["runner", "temp"] => RuntimeRef::RunnerTemp,
-            ["runner", ..] => return invalid("`runner` has `os`, `arch` and `temp`".into()),
+            ["runner", "tool_cache"] => RuntimeRef::RunnerToolCache,
+            ["runner", "debug"] => RuntimeRef::RunnerDebug,
+            ["runner", ..] => return invalid("`runner` has `os`, `arch`, `temp`, `tool_cache` and `debug`".into()),
             ["github", "token"] => RuntimeRef::Token,
             ["needs", job, "outputs", name] => RuntimeRef::NeedsOutput { job, name },
             ["needs", job, "result"] => RuntimeRef::NeedsResult(job),

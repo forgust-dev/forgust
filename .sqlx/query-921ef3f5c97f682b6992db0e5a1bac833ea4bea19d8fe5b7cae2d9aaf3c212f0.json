@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.name, o.sha IS NOT NULL AS \"is_sha!\" FROM registry_tags t\n             JOIN registry_tags o ON o.manifest_id = t.manifest_id AND o.name <> t.name\n            WHERE t.repository_id = $1 AND t.name = $2\n            ORDER BY o.sha IS NOT NULL, length(o.name), o.updated_at DESC, o.name LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_tags",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_sha!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "921ef3f5c97f682b6992db0e5a1bac833ea4bea19d8fe5b7cae2d9aaf3c212f0"
+}

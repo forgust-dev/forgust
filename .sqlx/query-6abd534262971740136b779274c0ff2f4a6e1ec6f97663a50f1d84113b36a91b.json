@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE personal_access_tokens\n            SET previous_token_hash = CASE WHEN $5::timestamptz IS NOT NULL THEN token_hash END,\n                previous_expires_at = CASE WHEN $5::timestamptz IS NOT NULL THEN least($5, expires_at) END,\n                token_hash = $2, token_prefix = $3, expires_at = $4, expiry_warned_at = NULL, secret_used_at = NULL\n          WHERE id = $1 AND NOT revoked AND (expires_at IS NULL OR expires_at > now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bytea",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6abd534262971740136b779274c0ff2f4a6e1ec6f97663a50f1d84113b36a91b"
+}

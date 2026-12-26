@@ -66,6 +66,7 @@
     "link": "Lien copié",
     "link_to": "Lien vers « {{name}} » copié",
     "value": "Copier la valeur",
+    "command": "Copier la commande pour {{name}}",
     "sha": "Copier le SHA complet"
   },
   "outline": "Sommaire",
@@ -98,6 +99,8 @@
     "date": "Date",
     "time": "Heure",
     "time_hint": "Une heure de la journée, HH:MM",
+    "not_one": "Une date qui existe, écrite AAAA-MM-JJ",
+    "too_early": "Pas avant le {{day}}",
     "today": "Aujourd’hui",
     "yesterday": "Hier"
   },
@@ -156,6 +159,11 @@
     "more_one": "{{count}} autre label : {{names}}",
     "more_many": "{{count}} autres labels : {{names}}",
     "more_other": "{{count}} autres labels : {{names}}"
+  },
+  "tags": {
+    "more_one": "Afficher {{count}} autre tag",
+    "more_many": "Afficher {{count}} d’autres tags",
+    "more_other": "Afficher {{count}} autres tags"
   },
   "template": {
     "label": "Modèle de description",
@@ -268,6 +276,7 @@
     "api": "API",
     "schedule": "planifié",
     "merge_request_event": "merge request",
+    "workflow": "après un autre workflow",
     "renovate": "mises à jour des dépendances",
     "security": "analyse de sécurité",
     "ai_review": "relecture par IA",

@@ -125,6 +125,46 @@ pub struct Image {
     /// Registry credentials for this pull, if the image is private.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credentials: Option<RegistryCredentials>,
+    /// When the runner pulls it; its own `pull_policy` when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_policy: Option<PullPolicy>,
+    /// `linux/arm64`: another build of the image than the engine's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+}
+
+impl Image {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into(), entrypoint: None, credentials: None, pull_policy: None, platform: None }
+    }
+
+    /// Whether a runner must have [`crate::message::FEATURE_IMAGE_OPTIONS`] to run it as asked.
+    pub fn has_options(&self) -> bool {
+        self.pull_policy.is_some() || self.platform.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PullPolicy {
+    /// Pull before every job: tags that move are always current.
+    Always,
+    /// Pull only images the engine doesn't have.
+    #[default]
+    IfNotPresent,
+    /// Never pull: images must be there already.
+    Never,
+}
+
+impl PullPolicy {
+    /// As configs and workflows write it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::IfNotPresent => "if-not-present",
+            Self::Never => "never",
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -623,10 +663,10 @@ mod tests {
             project: ProjectRef { id: 1, path: "acme/app".into() },
             token: "fgjt-secret".into(),
             timeout_secs: 3600,
-            image: Some(Image { name: "rust:1.99".into(), entrypoint: None, credentials: None }),
+            image: Some(Image::new("rust:1.99")),
             services: vec![Service {
                 name: "postgres".into(),
-                image: Image { name: "postgres:17".into(), entrypoint: None, credentials: None },
+                image: Image::new("postgres:17"),
                 aliases: vec!["db".into()],
                 env: vec![EnvVar { name: "POSTGRES_PASSWORD".into(), value: "pw".into(), masked: false, file: false }],
                 command: None,

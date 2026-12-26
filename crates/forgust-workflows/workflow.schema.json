@@ -1,0 +1,1747 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Forgust workflow",
+  "description": "A file of `.forgust/workflows`, Forgust's CI format.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "on",
+    "jobs"
+  ],
+  "properties": {
+    "name": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        }
+      ],
+      "description": "The workflow's name; the file's by default."
+    },
+    "on": {
+      "description": "The events that start the workflow.",
+      "anyOf": [
+        {
+          "enum": [
+            "push",
+            "tag",
+            "merge_request",
+            "schedule",
+            "manual",
+            "workflow",
+            "api"
+          ]
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "push",
+              "tag",
+              "merge_request",
+              "schedule",
+              "manual",
+              "workflow",
+              "api"
+            ]
+          }
+        },
+        {
+          "$ref": "#/definitions/events"
+        }
+      ]
+    },
+    "if": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/condition"
+        }
+      ],
+      "description": "Whether there is a pipeline at all."
+    },
+    "env": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/env"
+        }
+      ],
+      "description": "Variables of every job."
+    },
+    "defaults": {
+      "description": "What jobs that don't say otherwise use.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "$ref": "#/definitions/image"
+        },
+        "runs-on": {
+          "$ref": "#/definitions/runs-on"
+        },
+        "run": {
+          "description": "For every `run:` step.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "shell": {
+              "$ref": "#/definitions/shell"
+            },
+            "working-directory": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/scalar"
+                }
+              ],
+              "description": "Where scripts run, from the workspace."
+            }
+          }
+        }
+      }
+    },
+    "concurrency": {
+      "$ref": "#/definitions/concurrency"
+    },
+    "jobs": {
+      "description": "The jobs, by key.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/definitions/name"
+      },
+      "minProperties": 1,
+      "maxProperties": 256,
+      "additionalProperties": {
+        "$ref": "#/definitions/job"
+      }
+    }
+  },
+  "definitions": {
+    "scalar": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ]
+    },
+    "scalars": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/scalar"
+          }
+        }
+      ]
+    },
+    "paths": {
+      "description": "Files, folders or patterns of the workspace, from its root: no leading `/` and no `..`.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/scalar"
+          }
+        }
+      ]
+    },
+    "patterns": {
+      "description": "Patterns: `*` stops at `/`, `**` does not, and `!` leaves out what an earlier one let in.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/scalar"
+          }
+        }
+      ]
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$",
+      "maxLength": 100
+    },
+    "variable": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "condition": {
+      "description": "An expression, with or without `${{ }}`, e.g. `github.ref == 'refs/heads/main'`.",
+      "type": [
+        "string",
+        "boolean"
+      ]
+    },
+    "duration": {
+      "description": "A duration, with its unit: `90s`, `10m`, `1h 30m`, `2 days`.",
+      "type": "string"
+    },
+    "minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 43200
+    },
+    "env": {
+      "description": "Variables, by name. Values may hold `${{ }}`.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "propertyNames": {
+        "$ref": "#/definitions/variable"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "command": {
+      "description": "A list of words, or one string split as a shell would.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/scalar"
+          }
+        }
+      ]
+    },
+    "shell": {
+      "description": "`sh`, `bash`, `pwsh`, `python`, or a command with `{0}` for the script, e.g. `bash -eo pipefail {0}`.",
+      "anyOf": [
+        {
+          "enum": [
+            "sh",
+            "bash",
+            "pwsh",
+            "python"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "\\{0\\}"
+        }
+      ]
+    },
+    "exit-codes": {
+      "description": "Exit codes, from 0 to 255.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        }
+      ]
+    },
+    "runs-on": {
+      "description": "Tags the runner must have, all of them.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/scalar"
+          }
+        }
+      ]
+    },
+    "image": {
+      "description": "A container image: its name, or a mapping with more.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/scalar"
+                }
+              ],
+              "description": "The image, e.g. `rust:1.92`."
+            },
+            "entrypoint": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/command"
+                }
+              ],
+              "description": "Replaces the image's entrypoint."
+            },
+            "pull-policy": {
+              "description": "When the runner pulls the image. By default, as the runner is set.",
+              "enum": [
+                "always",
+                "if-not-present",
+                "never"
+              ]
+            },
+            "platform": {
+              "description": "The platform of the image to pull, e.g. `linux/arm64`.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "linux/amd64",
+                    "linux/arm64",
+                    "linux/386",
+                    "linux/arm/v7",
+                    "linux/arm/v6",
+                    "linux/riscv64",
+                    "linux/ppc64le",
+                    "linux/s390x",
+                    "linux/loong64",
+                    "linux/mips64le"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "\\$\\{\\{"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "concurrency": {
+      "description": "One of the group runs at a time: its name, or a mapping with more.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "group"
+          ],
+          "properties": {
+            "group": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/scalar"
+                }
+              ],
+              "description": "The group's name; one of the group runs at a time in the project."
+            },
+            "cancel-in-progress": {
+              "description": "Cancel the older ones of the group instead of waiting for them.",
+              "type": "boolean",
+              "default": false
+            }
+          }
+        }
+      ]
+    },
+    "ref-filter": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "branches": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Only these branches."
+        },
+        "branches-ignore": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "All branches but these."
+        },
+        "tags": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Only these tags."
+        },
+        "tags-ignore": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "All tags but these."
+        },
+        "paths": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Only when a file that matches changed."
+        },
+        "paths-ignore": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Not when only files that match changed."
+        }
+      }
+    },
+    "tag-filter": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tags": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Only these tags."
+        },
+        "tags-ignore": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "All tags but these."
+        }
+      }
+    },
+    "merge-request-filter": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "branches": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Only merge requests into these branches."
+        },
+        "branches-ignore": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Merge requests into any branch but these."
+        },
+        "paths": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Only when the merge request changes a file that matches."
+        },
+        "paths-ignore": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Not when it only changes files that match."
+        },
+        "types": {
+          "description": "What happened to the merge request; all of them by default.",
+          "anyOf": [
+            {
+              "enum": [
+                "opened",
+                "updated",
+                "reopened"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "opened",
+                  "updated",
+                  "reopened"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "cron": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cron"
+      ],
+      "properties": {
+        "cron": {
+          "description": "Five fields: minute, hour, day of the month, month, day of the week.",
+          "type": "string",
+          "examples": [
+            "0 3 * * *"
+          ]
+        },
+        "timezone": {
+          "description": "An IANA time zone, e.g. `Europe/Paris`; `UTC` by default.",
+          "type": "string"
+        }
+      }
+    },
+    "input": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "string",
+            "boolean",
+            "number",
+            "choice"
+          ],
+          "default": "string"
+        },
+        "description": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "Shown in the Run form."
+        },
+        "required": {
+          "description": "Whether a run must give it.",
+          "type": "boolean",
+          "default": false
+        },
+        "default": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "Its value when a run gives none."
+        },
+        "options": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalars"
+            }
+          ],
+          "description": "What a `choice` chooses from."
+        }
+      }
+    },
+    "manual": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "inputs": {
+          "description": "What the Run form asks for, read as `inputs.NAME`.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "propertyNames": {
+            "$ref": "#/definitions/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/input"
+          }
+        }
+      }
+    },
+    "workflow-filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflows"
+      ],
+      "properties": {
+        "workflows": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalars"
+            }
+          ],
+          "description": "Names of the workflows of the same commit whose end starts this one."
+        },
+        "conclusions": {
+          "description": "Only when they end this way; any by default.",
+          "anyOf": [
+            {
+              "enum": [
+                "success",
+                "failure",
+                "cancelled"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "success",
+                  "failure",
+                  "cancelled"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "push": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ref-filter"
+            }
+          ],
+          "description": "A push to a branch (and to a tag, with `tags`)."
+        },
+        "tag": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/tag-filter"
+            }
+          ],
+          "description": "A push of a tag."
+        },
+        "merge_request": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/merge-request-filter"
+            }
+          ],
+          "description": "A merge request opened, updated or reopened."
+        },
+        "schedule": {
+          "description": "Times, on the default branch: cron lines, or `{ cron, timezone }`.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/cron"
+              }
+            ]
+          }
+        },
+        "manual": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/manual"
+            }
+          ],
+          "description": "The Run pipeline button, the API and schedules made in the settings."
+        },
+        "workflow": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/workflow-filter"
+            }
+          ],
+          "description": "The end of another workflow of the same commit."
+        },
+        "api": {
+          "description": "Reserved for pipelines created through the API: nothing creates them yet.",
+          "type": "null"
+        }
+      }
+    },
+    "need": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "job"
+          ],
+          "properties": {
+            "job": {
+              "description": "The job's key.",
+              "type": "string"
+            },
+            "artifacts": {
+              "description": "Download its artifacts.",
+              "type": "boolean",
+              "default": true
+            },
+            "optional": {
+              "description": "Run without it when it is not in the pipeline.",
+              "type": "boolean",
+              "default": false
+            }
+          }
+        }
+      ]
+    },
+    "allow-failure": {
+      "description": "Whether the pipeline passes when the job fails, or only with these exit codes.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "exit-codes"
+          ],
+          "properties": {
+            "exit-codes": {
+              "$ref": "#/definitions/exit-codes"
+            }
+          }
+        }
+      ]
+    },
+    "retry": {
+      "description": "Run the job again when it fails: how many times, or a mapping with more.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max": {
+              "description": "How many times, at most.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "when": {
+              "description": "Only after these failures.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "always",
+                    "script_failure",
+                    "runner_system_failure",
+                    "job_execution_timeout",
+                    "image_pull_failure",
+                    "service_unhealthy",
+                    "runner_interrupted",
+                    "unknown_failure"
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "always",
+                      "script_failure",
+                      "runner_system_failure",
+                      "job_execution_timeout",
+                      "image_pull_failure",
+                      "service_unhealthy",
+                      "runner_interrupted",
+                      "unknown_failure"
+                    ]
+                  }
+                }
+              ]
+            },
+            "exit-codes": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/exit-codes"
+                }
+              ],
+              "description": "Only when the script failed with one of these."
+            }
+          }
+        }
+      ]
+    },
+    "matrix": {
+      "description": "A job for each combination of the values, read as `matrix.NAME`.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/definitions/name"
+      },
+      "properties": {
+        "include": {
+          "description": "Combinations to add, or values to add to those that match.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "$ref": "#/definitions/scalar"
+            }
+          }
+        },
+        "exclude": {
+          "description": "Combinations to leave out.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "$ref": "#/definitions/scalar"
+            }
+          }
+        },
+        "fail-fast": {
+          "description": "A job of it that fails cancels the others.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "$ref": "#/definitions/scalar"
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cmd"
+      ],
+      "properties": {
+        "cmd": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalars"
+            }
+          ],
+          "description": "The check, run in the service."
+        },
+        "interval": {
+          "$ref": "#/definitions/duration"
+        },
+        "timeout": {
+          "$ref": "#/definitions/duration"
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "start-period": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/duration"
+            }
+          ],
+          "description": "Failures before this don't count."
+        }
+      }
+    },
+    "service": {
+      "description": "An image, or a mapping with more.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/image"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "command": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/command"
+                }
+              ],
+              "description": "Replaces the image's command."
+            },
+            "entrypoint": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/command"
+                }
+              ],
+              "description": "Replaces the image's entrypoint."
+            },
+            "ports": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/scalars"
+                }
+              ],
+              "description": "Only checked: the job reaches every port of the service by its name."
+            },
+            "health": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/health"
+                }
+              ],
+              "description": "The job waits until this check passes."
+            },
+            "options": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/scalar"
+                }
+              ],
+              "description": "Docker's `--health-*` options, as GitHub takes them."
+            }
+          }
+        }
+      ]
+    },
+    "checkout": {
+      "description": "Check out the commit before the steps (on by default), and how.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "description": "How many commits to fetch; 0 for the whole history.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "lfs": {
+              "description": "Fetch the Git LFS files too.",
+              "type": "boolean",
+              "default": false
+            },
+            "submodules": {
+              "description": "Fetch the submodules too.",
+              "enum": [
+                true,
+                false,
+                "true",
+                "false",
+                "recursive"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "run"
+          ]
+        },
+        {
+          "required": [
+            "uses"
+          ]
+        }
+      ],
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/name"
+            }
+          ],
+          "description": "What other steps call it by: `steps.ID.outputs.NAME`."
+        },
+        "name": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "Its name in the log."
+        },
+        "run": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "A script."
+        },
+        "uses": {
+          "description": "An action, e.g. `actions/setup-node@v4`, `./path` or `docker://image`.",
+          "type": "string"
+        },
+        "with": {
+          "description": "The action's inputs.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "shell": {
+          "$ref": "#/definitions/shell"
+        },
+        "if": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/condition"
+            }
+          ],
+          "description": "Whether the step runs, decided as the job runs."
+        },
+        "env": {
+          "$ref": "#/definitions/env"
+        },
+        "working-directory": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "Where the script runs, from the workspace."
+        },
+        "timeout": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/duration"
+            }
+          ],
+          "description": "Stop the step after this long."
+        },
+        "timeout-minutes": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/minutes"
+            }
+          ],
+          "description": "Stop the step after this many minutes."
+        },
+        "continue-on-error": {
+          "description": "Go on when the step fails.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/step"
+      }
+    },
+    "artifacts": {
+      "description": "Files kept after the job.",
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "paths"
+          ]
+        },
+        {
+          "required": [
+            "reports"
+          ]
+        }
+      ],
+      "properties": {
+        "paths": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/paths"
+            }
+          ],
+          "description": "What to keep."
+        },
+        "exclude": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/paths"
+            }
+          ],
+          "description": "What to leave out of `paths`."
+        },
+        "when": {
+          "description": "Keep them when the job ends this way.",
+          "enum": [
+            "on_success",
+            "on_failure",
+            "always"
+          ],
+          "default": "on_success"
+        },
+        "expire-in": {
+          "description": "How long to keep them: `1 week`, `30 days` or `never`.",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "reports": {
+          "description": "Files Forgust reads and shows.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "junit": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/paths"
+                }
+              ],
+              "description": "JUnit XML test reports."
+            },
+            "coverage": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/paths"
+                }
+              ],
+              "description": "Cobertura or JaCoCo coverage reports."
+            },
+            "dotenv": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/paths"
+                }
+              ],
+              "description": "Files of `NAME=value` lines, variables of the jobs that need this one."
+            },
+            "scip": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/paths"
+                }
+              ],
+              "description": "SCIP code navigation indexes."
+            },
+            "sast": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/paths"
+                }
+              ],
+              "description": "Code scanning findings (GitLab's JSON or SARIF)."
+            },
+            "secret-detection": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/paths"
+                }
+              ],
+              "description": "Secret detection findings (GitLab's JSON or SARIF)."
+            },
+            "dependency-scanning": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/paths"
+                }
+              ],
+              "description": "Dependency scanning findings (GitLab's JSON or SARIF)."
+            },
+            "container-scanning": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/paths"
+                }
+              ],
+              "description": "Container scanning findings (GitLab's JSON or SARIF)."
+            }
+          }
+        }
+      }
+    },
+    "cache": {
+      "description": "Files kept from one pipeline to the next.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paths"
+      ],
+      "properties": {
+        "key": {
+          "description": "What names the cache; `default` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "files"
+              ],
+              "properties": {
+                "files": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/paths"
+                    }
+                  ],
+                  "description": "The key changes when one of these files does."
+                },
+                "prefix": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/scalar"
+                    }
+                  ],
+                  "description": "Put before the files' hash."
+                }
+              }
+            }
+          ]
+        },
+        "paths": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/paths"
+            }
+          ],
+          "description": "What to keep between pipelines."
+        },
+        "exclude": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/paths"
+            }
+          ],
+          "description": "What to leave out of `paths`."
+        },
+        "fallback-keys": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalars"
+            }
+          ],
+          "description": "Keys to try, in order, when `key` has no cache."
+        },
+        "policy": {
+          "description": "Restore it, save it, or both.",
+          "enum": [
+            "pull-push",
+            "pull",
+            "push"
+          ],
+          "default": "pull-push"
+        },
+        "when": {
+          "description": "Save it when the job ends this way.",
+          "enum": [
+            "on_success",
+            "on_failure",
+            "always"
+          ],
+          "default": "on_success"
+        }
+      }
+    },
+    "environment": {
+      "description": "The environment the job deploys to: its name, or a mapping with more.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/scalar"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/scalar"
+                }
+              ],
+              "description": "The environment, e.g. `review/${{ github.head_ref }}`."
+            },
+            "url": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/scalar"
+                }
+              ],
+              "description": "Where it is served."
+            },
+            "action": {
+              "description": "What the job does to it.",
+              "enum": [
+                "start",
+                "prepare",
+                "stop",
+                "verify",
+                "access"
+              ],
+              "default": "start"
+            },
+            "on-stop": {
+              "description": "The job that stops it.",
+              "type": "string"
+            },
+            "auto-stop-in": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/duration"
+                }
+              ],
+              "description": "Stop it after this long."
+            },
+            "deployment-tier": {
+              "enum": [
+                "production",
+                "staging",
+                "testing",
+                "development",
+                "other"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "release": {
+      "description": "The release made once the job passed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tag-name"
+      ],
+      "properties": {
+        "tag-name": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "The release's tag, made when it doesn't exist."
+        },
+        "tag-message": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "The message of a tag it makes."
+        },
+        "name": {
+          "$ref": "#/definitions/scalar"
+        },
+        "description": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "Its notes, in Markdown."
+        },
+        "ref": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "Where a new tag points; the pipeline's commit by default."
+        },
+        "released-at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "Its date, e.g. `2026-12-25T10:00:00Z`."
+        },
+        "assets": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "links": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "url"
+                ],
+                "properties": {
+                  "name": {
+                    "$ref": "#/definitions/scalar"
+                  },
+                  "url": {
+                    "$ref": "#/definitions/scalar"
+                  },
+                  "filepath": {
+                    "allOf": [
+                      {
+                        "$ref": "#/definitions/scalar"
+                      }
+                    ],
+                    "description": "A lasting path for it, below the release's address."
+                  },
+                  "link-type": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "name": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "Its name in the pipeline; its key by default."
+        },
+        "needs": {
+          "description": "The jobs it waits for, whose artifacts and outputs it gets.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/need"
+              }
+            }
+          ]
+        },
+        "if": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/condition"
+            }
+          ],
+          "description": "Whether the job is in the pipeline, decided when it is created; `failure()` or `always()` alone say when it runs."
+        },
+        "paths": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Only when the push or merge request changed a file that matches."
+        },
+        "paths-ignore": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Not when it only changed files that match."
+        },
+        "exists": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/patterns"
+            }
+          ],
+          "description": "Only when the commit has a file that matches."
+        },
+        "when": {
+          "description": "When it runs, once the jobs it needs ended.",
+          "enum": [
+            "on_success",
+            "on_failure",
+            "always",
+            "manual",
+            "delayed"
+          ],
+          "default": "on_success"
+        },
+        "start-in": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/duration"
+            }
+          ],
+          "description": "How long a `when: delayed` job waits."
+        },
+        "allow-failure": {
+          "$ref": "#/definitions/allow-failure"
+        },
+        "timeout": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/duration"
+            }
+          ],
+          "description": "Stop the job after this long."
+        },
+        "timeout-minutes": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/minutes"
+            }
+          ],
+          "description": "Stop the job after this many minutes."
+        },
+        "retry": {
+          "$ref": "#/definitions/retry"
+        },
+        "matrix": {
+          "$ref": "#/definitions/matrix"
+        },
+        "runs-on": {
+          "$ref": "#/definitions/runs-on"
+        },
+        "image": {
+          "$ref": "#/definitions/image"
+        },
+        "services": {
+          "description": "Containers beside the job, by the host name it reaches each by.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$",
+            "maxLength": 63
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/service"
+          }
+        },
+        "env": {
+          "$ref": "#/definitions/env"
+        },
+        "checkout": {
+          "$ref": "#/definitions/checkout"
+        },
+        "steps": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/steps"
+            }
+          ],
+          "description": "What the job does, in order."
+        },
+        "after": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/steps"
+            }
+          ],
+          "description": "Steps that run however the others ended."
+        },
+        "artifacts": {
+          "$ref": "#/definitions/artifacts"
+        },
+        "cache": {
+          "description": "Files kept from one pipeline to the next: one cache, or a list.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/cache"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/cache"
+              }
+            }
+          ]
+        },
+        "coverage": {
+          "description": "A pattern between slashes that finds the coverage in the log, e.g. `/Coverage: (\\d+\\.\\d+)%/`.",
+          "type": "string",
+          "pattern": "^/.+/$"
+        },
+        "outputs": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/env"
+            }
+          ],
+          "description": "Values for the jobs that need this one: `needs.JOB.outputs.NAME`."
+        },
+        "environment": {
+          "$ref": "#/definitions/environment"
+        },
+        "id-tokens": {
+          "description": "OpenID Connect tokens for the job, by variable.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/definitions/variable"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "aud"
+            ],
+            "properties": {
+              "aud": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/scalars"
+                  }
+                ],
+                "description": "Who the token is for."
+              }
+            }
+          }
+        },
+        "secrets": {
+          "description": "Secrets read from the secret storage, by variable.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/definitions/variable"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "field"
+            ],
+            "properties": {
+              "path": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/scalar"
+                  }
+                ],
+                "description": "The mount and the path in it."
+              },
+              "field": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/scalar"
+                  }
+                ],
+                "description": "The field of the secret."
+              },
+              "role": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/scalar"
+                  }
+                ],
+                "description": "The role the job signs in with; the instance's by default."
+              }
+            }
+          }
+        },
+        "pages": {
+          "description": "Serve a folder of the job as the project's site: `true` for `public`.",
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "publish": {
+                  "description": "The folder to serve.",
+                  "type": "string",
+                  "default": "public"
+                }
+              }
+            }
+          ]
+        },
+        "release": {
+          "$ref": "#/definitions/release"
+        },
+        "concurrency": {
+          "$ref": "#/definitions/concurrency"
+        },
+        "manual-confirmation": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/scalar"
+            }
+          ],
+          "description": "What a `when: manual` job asks before it runs."
+        }
+      }
+    }
+  }
+}

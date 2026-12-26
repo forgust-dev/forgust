@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipelines SET upstream_conclusion = NULL\n          WHERE upstream_pipeline_id = $1 AND upstream_conclusion = 'success' AND status = 'canceled'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3213d7ed6afedeeacf0f97e8c08366430aa673c09004268654da5e05e2ef4aa9"
+}

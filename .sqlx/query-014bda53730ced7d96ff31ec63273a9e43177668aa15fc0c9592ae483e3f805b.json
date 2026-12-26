@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM ci_builds b JOIN ci_pipelines p ON p.id = b.pipeline_id,\n                                             ci_builds cb JOIN ci_pipelines cp ON cp.id = cb.pipeline_id\n                               WHERE b.id = $1 AND cb.id = $2 AND b.attempt = 1\n                                 AND p.first_pipeline_id < commit_order(cp.id, cp.first_pipeline_id)) AS \"x!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "x!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "014bda53730ced7d96ff31ec63273a9e43177668aa15fc0c9592ae483e3f805b"
+}

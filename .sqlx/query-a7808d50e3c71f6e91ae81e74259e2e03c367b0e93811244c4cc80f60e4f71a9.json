@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT merge_train FROM ci_pipelines WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "merge_train",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "merge_train"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a7808d50e3c71f6e91ae81e74259e2e03c367b0e93811244c4cc80f60e4f71a9"
+}

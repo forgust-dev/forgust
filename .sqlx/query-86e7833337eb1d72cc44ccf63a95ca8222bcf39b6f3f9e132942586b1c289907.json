@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH newest AS (\n             SELECT id, sha FROM ci_pipelines p\n              WHERE p.project_id = $1 AND p.ref = $2 AND NOT is_system_source(p.source) AND is_ref_pipeline(p.source, p.merge_request_id)\n                AND CASE WHEN $3::text IS NULL THEN starts_commit(p.source)\n                         ELSE p.workflow = $3 OR p.workflow_file = '.forgust/workflows/' || $3 END\n              ORDER BY p.id DESC LIMIT 1\n           )\n           SELECT DISTINCT ON (p.workflow_file) p.status\n             FROM newest JOIN ci_pipelines p ON p.project_id = $1 AND p.sha = newest.sha AND p.ref = $2\n            WHERE NOT is_system_source(p.source) AND is_ref_pipeline(p.source, p.merge_request_id)\n              AND ($3::text IS NULL OR p.id = newest.id)\n            ORDER BY p.workflow_file, p.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "86e7833337eb1d72cc44ccf63a95ca8222bcf39b6f3f9e132942586b1c289907"
+}

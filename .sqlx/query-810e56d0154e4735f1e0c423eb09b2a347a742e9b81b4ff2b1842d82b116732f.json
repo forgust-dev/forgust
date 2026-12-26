@@ -1,0 +1,185 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.name, m.digest, m.media_type, m.total_size, t.updated_at, t.sha IS NOT NULL AS \"is_sha!\", m.platforms,\n                  coalesce(m.kind, 'image') AS \"kind!: ManifestKind\", u.username AS \"pushed_by?\",\n                  b.id AS \"job_id?\", b.name AS \"job_name?\", p.iid AS \"pipeline_iid?\", p.sha AS \"sha?\", p.commit_title,\n                  coalesce(t.sha, (SELECT o.sha FROM registry_tags o WHERE o.manifest_id = t.manifest_id AND o.sha IS NOT NULL\n                                    ORDER BY starts_with(p.sha, o.sha) DESC NULLS LAST, length(o.name), o.updated_at DESC, o.name\n                                    LIMIT 1)) AS said\n             FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n             LEFT JOIN users u ON u.id = t.pushed_by\n             LEFT JOIN ci_builds b ON b.id = t.build_id\n             LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id\n            WHERE t.repository_id = $1 AND position(lower($2) IN lower(t.name)) > 0 AND ($3::text IS NULL OR t.name = $3)\n            ORDER BY t.updated_at DESC, t.name LIMIT $4 OFFSET $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_tags",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "media_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "media_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "total_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "total_size"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "registry_tags",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "is_sha!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "platforms",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "platforms"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "kind!: ManifestKind",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "pushed_by?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "job_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "job_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "pipeline_iid?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "sha?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "sha"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "commit_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "commit_title"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "said",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      true,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "810e56d0154e4735f1e0c423eb09b2a347a742e9b81b4ff2b1842d82b116732f"
+}

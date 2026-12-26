@@ -124,6 +124,18 @@ async fn exercise(format: RefFormat, object: ObjectFormat) {
     assert_eq!(read[3], Some((8, b"# Hello\n".to_vec())));
     assert!(matches!(storage.blobs_by_id(repo, &["main".to_string()], 12).await, Err(StorageError::Invalid(_))));
 
+    // whole or cut short, each its own; a tree, a blob and what is not there are no commit
+    let asked = [second[..8].to_string(), blobs[0].oid.clone(), "0123abc".into(), "f".repeat(64), first.clone()];
+    let named = storage.commits_named(repo, &asked).await.unwrap();
+    assert_eq!(named.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [&second, &first]);
+    assert_eq!(named[1].subject, "first");
+    assert!(storage.commits_named(repo, &["0123abc".to_string()]).await.unwrap().is_empty());
+    assert!(storage.commits_named(repo, &[]).await.unwrap().is_empty());
+    for not_a_sha in ["main", "--all", "e37a08", "e37a083f\n--all"] {
+        let refused = storage.commits_named(repo, &[not_a_sha.to_string()]).await;
+        assert!(matches!(refused, Err(StorageError::Invalid(_))), "{not_a_sha}");
+    }
+
     let refs = storage.refs(repo, "refs/heads/").await.unwrap();
     assert_eq!(refs.len(), 2);
     let tags = storage.refs(repo, "refs/tags/").await.unwrap();

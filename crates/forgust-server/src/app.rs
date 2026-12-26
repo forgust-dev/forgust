@@ -88,8 +88,7 @@ pub(crate) fn names_root_cert(url: &str) -> bool {
 }
 
 pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
-    // advisory lock: only one instance migrates at a time
-    forgust_db::MIGRATOR.run(pool).await?;
+    forgust_db::migrate(pool).await?;
     crate::jobs::migrate(pool).await?;
     Ok(())
 }
@@ -298,6 +297,8 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(metrics_endpoint))
         .nest("/api/v1", api)
         .nest("/api/v4", crate::v4::router())
+        // the little of GitHub's API that jobs' actions find here
+        .merge(crate::github_api::router())
         // Forgust runners: their own protocol
         .nest("/api/runner/v1", crate::ci::forgust_runner::router())
         // container registry: /v2/ and its token endpoint (ADR-0022)
@@ -308,12 +309,13 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::services::message_signatures::router())
         // the MCP server and its OAuth sign-in (ADR-0025)
         .merge(crate::oauth::router())
+        .route("/-/schemas/workflow.json", get(crate::web::workflow_schema))
         .fallback(crate::web::fallback)
         .layer(middleware::from_fn_with_state(state.clone(), security_headers))
         // Pages sites (their own hosts, their own headers): before anything else
         .layer(middleware::from_fn_with_state(state.clone(), crate::pages::by_host))
         .layer(middleware::from_fn(track))
-        .layer(middleware::from_fn(crate::auth::authz::read_or_write))
+        .layer(middleware::from_fn_with_state(state.clone(), crate::auth::authz::read_or_write))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(tower_http::trace::DefaultMakeSpan::new().level(tracing::Level::INFO))

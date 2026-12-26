@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient, type Query } from "@tanstack/react-query";
 import type { S } from "../api/client";
+import { keys } from "../prefetch";
 import { useAsk } from "./arrive";
 
 /** A server event (see `events.rs`): `push`, `merge_request`, `pipeline`, `job`, `job_trace`,
@@ -157,5 +158,18 @@ export function useMapLive(pid: number) {
     // would let it end, on an answer from before the map
     const blocks = { predicate: (q: Query) => q.queryKey[0] === "mr" && q.queryKey[1] === pid && q.queryKey[3] === "blocks" };
     void qc.cancelQueries(blocks).then(() => qc.invalidateQueries(blocks));
+  });
+}
+
+/**
+ * Read again what is shown of this project's registry when something is pushed to it or deleted: its
+ * pages, the image on the Overview, what a job pushed, and the menu's entries for it.
+ */
+export function useRegistryLive(pid: number) {
+  const qc = useQueryClient();
+  useProjectEvents(pid, (ev) => {
+    if (ev.type !== "registry") return;
+    for (const key of ["registry", "job"]) qc.invalidateQueries({ queryKey: [key, pid] });
+    qc.invalidateQueries({ queryKey: keys.project(pid) });
   });
 }

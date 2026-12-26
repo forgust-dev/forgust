@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE registry_manifests SET platforms = $3, kind = $4 WHERE repository_id = $1 AND digest = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9d398b4b7928455c65ef301121757349446c2a29da1c5c828e714f150b36b8ad"
+}

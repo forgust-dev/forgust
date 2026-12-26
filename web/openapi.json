@@ -10,6 +10,55 @@
     "version": "v1"
   },
   "paths": {
+    "/api/v1/admin/actions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The actions and functions pipelines used lately, and the projects that use them.",
+        "description": "`search` looks in the reference, the repository, the commit or digest, and\nthe projects' paths. Those Forgust runs itself (`actions/checkout`,\n`actions/cache`…) and a repository's own (`./path`) are not listed.",
+        "operationId": "in_use",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionsInUse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/ai_review": {
       "get": {
         "tags": [
@@ -361,6 +410,36 @@
         },
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/admin/image_versions": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The versions its registry has of an image the instance's own jobs run in, asked from the server (administrators only).",
+        "operationId": "image_versions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageVersionsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageVersions"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -4405,7 +4484,7 @@
         "tags": [
           "ci"
         ],
-        "summary": "Latest pipeline status of each commit (commit lists, branch lists).",
+        "summary": "What the workflows of each commit say, together and each (commit lists, branch lists).",
         "operationId": "commit_statuses",
         "responses": {
           "200": {
@@ -4449,7 +4528,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "Add a deploy key, or attach one another project uses (Maintainers; needs a signed-in browser session).",
+        "summary": "Add a deploy key, or attach one another project uses; one this project has takes the new rights and expiry, and keeps its title (Maintainers; needs a signed-in browser session).",
         "operationId": "add_deploy_key",
         "requestBody": {
           "content": {
@@ -4466,10 +4545,37 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DeployKey"
-                  }
+                  "$ref": "#/components/schemas/DeployKey"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/deploy_keys/generate": {
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Make a key pair for a machine and add it as a deploy key: only this answer holds its private half (Maintainers; needs a signed-in browser session).",
+        "operationId": "generate_deploy_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateDeployKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedDeployKey"
                 }
               }
             }
@@ -5327,6 +5433,40 @@
         "operationId": "unlock",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/manual_workflows": {
+      "get": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "The workflows of a branch or tag that can be run by hand, with the inputs each takes (anyone who can read the code).",
+        "operationId": "manual_workflows",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "Branch or tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ManualWorkflow"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -7251,6 +7391,20 @@
         ],
         "summary": "Container registry of the project: whether it is on, the host and image to push to, its image repositories.",
         "operationId": "info",
+        "parameters": [
+          {
+            "name": "charts",
+            "in": "path",
+            "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7273,6 +7427,36 @@
         "operationId": "run_cleanup",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/registry/cleanup/preview": {
+      "post": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "What a cleanup policy would remove if it ran now (Maintainers only): nothing is saved or deleted.",
+        "operationId": "preview_cleanup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanupPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupPreview"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -7324,15 +7508,176 @@
         }
       }
     },
+    "/api/v1/projects/{id}/registry/newest": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "The container image the project pushed last under a name (`1.3.0`, `latest`), or under a commit's sha where none has a name, else its last Helm chart; null when it has none.",
+        "operationId": "newest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NewestPush"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/registry/repositories/{repository_id}": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "One of the project's image repositories: its size, how many tags it has and the newest.",
+        "operationId": "repository",
+        "parameters": [
+          {
+            "name": "charts",
+            "in": "path",
+            "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageRepository"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "registry"
         ],
         "summary": "Delete an image repository with all its tags (its layers go with the next sweep).",
         "operationId": "delete_repository",
+        "parameters": [
+          {
+            "name": "charts",
+            "in": "path",
+            "description": "Only its Helm charts (true), or all but them (false), where it holds both; all of it by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/registry/repositories/{repository_id}/images": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "Images of one of the project's image repositories, by their names or by their commits' shas, the last pushed first, a page at a time, each with all its tags: what it runs on, which commit it is of, who pushed it last and from which job; `x-total` counts those listed.",
+        "operationId": "images",
+        "parameters": [
+          {
+            "name": "by",
+            "in": "path",
+            "description": "Those that have a name (`1.3.0`, `latest`), or those a tag of which says their commit's sha (`e37a083f`, `main-e37a083f`): by default those that have a name, or the others where no image has one.",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ListedBy"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "path",
+            "description": "Part of one of its names, or of its shas, as `by` says; a commit's whole sha finds its image too.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "description": "Page, from 1.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "path",
+            "description": "At most 100; 50 by default.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "charts",
+            "in": "path",
+            "description": "Helm charts alone (true), or everything but them (false); all of it by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "headers": {
+              "x-total": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "description": "Images a tag of which matches the search"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImagesPage"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -7341,16 +7686,56 @@
         "tags": [
           "registry"
         ],
-        "summary": "Tags of one of the project's image repositories, most recently updated first.",
+        "summary": "Tags of one of the project's image repositories, the last pushed first, a page at a time: what each runs on, who pushed it and from which job; `x-total` counts those that match.",
         "operationId": "tags",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "path",
+            "description": "Part of a tag's name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "description": "Page, from 1.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "path",
+            "description": "At most 100; 50 by default.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "headers": {
+              "x-total": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "description": "Tags matching the search"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Tag"
+                    "$ref": "#/components/schemas/ImageTag"
                   }
                 }
               }
@@ -7360,6 +7745,24 @@
       }
     },
     "/api/v1/projects/{id}/registry/repositories/{repository_id}/tags/{tag}": {
+      "get": {
+        "tags": [
+          "registry"
+        ],
+        "summary": "One tag of an image repository: its images by platform, what they start, their layers and the step that made each.",
+        "operationId": "tag",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageTagDetail"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "registry"
@@ -9109,6 +9512,36 @@
         "operationId": "delete_project_variable",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workflow_lint": {
+      "post": {
+        "tags": [
+          "ci"
+        ],
+        "summary": "Check the workflows of a ref, or one that isn't committed yet, without running anything (anyone signed in who can read the code).",
+        "operationId": "lint_workflows",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LintWorkflows"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowLint"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -11046,6 +11479,14 @@
               "type": "string"
             }
           },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
+          },
           "token_prefix": {
             "type": [
               "string",
@@ -11124,6 +11565,61 @@
             "items": {
               "type": "string"
             }
+          },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
+          }
+        }
+      },
+      "ActionInUse": {
+        "type": "object",
+        "required": [
+          "reference",
+          "kind",
+          "allowed",
+          "projects",
+          "last_used_at",
+          "used_by"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Whether a new pipeline may use it, by `ci.actions_default` and\n`ci.action_sources` as they are now. Always for an `action_image`:\nthey don't apply to it."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/UseKind"
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "projects": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many projects use it."
+          },
+          "reference": {
+            "type": "string",
+            "description": "As workflows name it (`actions/setup-node@v7`)."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An action's repository, when it was last used."
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsedBy"
+            },
+            "description": "Those that used it last, at most 100."
           }
         }
       },
@@ -11168,6 +11664,40 @@
               "null"
             ],
             "description": "An action's repository, where its commit was pinned."
+          }
+        }
+      },
+      "ActionsInUse": {
+        "type": "object",
+        "required": [
+          "default_source",
+          "allowed_sources",
+          "kept_days",
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionInUse"
+            },
+            "description": "A page of them, those in the most projects first."
+          },
+          "allowed_sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The only places actions may come from (`ci.action_sources`); empty: any."
+          },
+          "default_source": {
+            "type": "string",
+            "description": "Where `owner/repo@ref` comes from (`ci.actions_default`): a forge's URL,\n`self:<group>`, or empty when actions are named by their full URL only."
+          },
+          "kept_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many days an action no pipeline uses any more stays listed."
           }
         }
       },
@@ -13369,6 +13899,63 @@
           }
         }
       },
+      "BuiltImage": {
+        "type": "object",
+        "description": "An image, or a chart, that a CI job pushed.",
+        "required": [
+          "repository_id",
+          "repository",
+          "digest",
+          "kind",
+          "total_size",
+          "names",
+          "shas"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ManifestKind"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its names that nothing pushed since that job, the most precise first (`1.3.0`, `latest`); a hundred at most."
+          },
+          "platforms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "`linux/amd64`…, null when unknown."
+          },
+          "repository": {
+            "type": "string",
+            "description": "Below the project's path: `\"\"` for the project's own image."
+          },
+          "repository_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its tags that say a commit's sha, the same, the shortest first (`e37a083f`, `main-e37a083f`)."
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "BusyProject": {
         "type": "object",
         "required": [
@@ -14025,15 +14612,15 @@
               "null"
             ],
             "format": "int32",
-            "description": "Keep the newest N tags of each image."
+            "description": "Of each image repository, keep the newest N images, each with all its tags; as many Helm charts,\nand as many build caches, counted apart. What is attached to an image (a signature, an SBOM)\nstays and goes with it."
           },
           "name_regex": {
             "type": "string",
-            "description": "Tags that may be removed (regex, whole name)."
+            "description": "Tags that may be removed (regex, whole name): an image goes when all of its may."
           },
           "name_regex_keep": {
             "type": "string",
-            "description": "Tags that are always kept (regex, whole name)."
+            "description": "Tags that are always kept (regex, whole name), as `latest` is, and their image with them."
           },
           "older_than_days": {
             "type": [
@@ -14041,7 +14628,65 @@
               "null"
             ],
             "format": "int32",
-            "description": "Remove tags older than this many days."
+            "description": "Remove those not pushed for this many days."
+          }
+        }
+      },
+      "CleanupPreview": {
+        "type": "object",
+        "required": [
+          "removed",
+          "tags_count",
+          "tags"
+        ],
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "description": "How many tags would go.",
+            "minimum": 0
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CleanupPreviewTag"
+            },
+            "description": "The first hundred that would go: those of an image together, its names first, the last pushed first, then its signatures."
+          },
+          "tags_count": {
+            "type": "integer",
+            "description": "Of how many.",
+            "minimum": 0
+          }
+        }
+      },
+      "CleanupPreviewTag": {
+        "type": "object",
+        "required": [
+          "repository_id",
+          "repository",
+          "name",
+          "is_sha",
+          "updated_at"
+        ],
+        "properties": {
+          "is_sha": {
+            "type": "boolean",
+            "description": "Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name."
+          },
+          "name": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Its image, below the project's path: `\"\"` for the project's own."
+          },
+          "repository_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -14345,21 +14990,32 @@
       },
       "CommitStatus": {
         "type": "object",
+        "description": "A commit's status for commit lists.",
         "required": [
           "sha",
           "status",
-          "pipeline_iid"
+          "pipeline_iid",
+          "pipelines"
         ],
         "properties": {
           "pipeline_iid": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "The newest pipeline that tells it, where a link leads."
+          },
+          "pipelines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowPipeline"
+            },
+            "description": "The newest pipeline of each of its workflows, by name."
           },
           "sha": {
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "What its workflows' pipelines say together: failed when one failed."
           }
         }
       },
@@ -14981,7 +15637,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "`api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the\nregistry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads)."
           }
         }
       },
@@ -15355,7 +16012,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "`api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the\nregistry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only\nreads); `admin_mode`, for an administrator's."
           }
         }
       },
@@ -15767,6 +16425,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "secret_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the secret it has now was last used; `last_used_at` counts the one before the last rotation\ntoo. None until then, and for a use from before Forgust noted it."
           },
           "token_prefix": {
             "type": [
@@ -16983,6 +17649,49 @@
           }
         }
       },
+      "GenerateDeployKey": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "can_push": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when it reaches this project; no end when left out."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "GeneratedDeployKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "fingerprint",
+          "private_key"
+        ],
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "private_key": {
+            "type": "string",
+            "description": "The private half, as OpenSSH keeps it in a file: in this answer alone, kept nowhere here."
+          }
+        }
+      },
       "GpgKey": {
         "type": "object",
         "required": [
@@ -17685,6 +18394,119 @@
           }
         }
       },
+      "ImageDetail": {
+        "type": "object",
+        "description": "An image for one platform.",
+        "required": [
+          "digest",
+          "total_size",
+          "entrypoint",
+          "cmd",
+          "ports",
+          "labels",
+          "layers",
+          "layers_count"
+        ],
+        "properties": {
+          "cmd": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was built, by its own word (often a fixed date, in builds made to be reproducible)."
+          },
+          "digest": {
+            "type": "string"
+          },
+          "entrypoint": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImageLayer"
+            }
+          },
+          "layers_count": {
+            "type": "integer",
+            "description": "All its layers, those past the first 300 too.",
+            "minimum": 0
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`linux/amd64`; null when it doesn't say."
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`8080/tcp`."
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "working_dir": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ImageLayer": {
+        "type": "object",
+        "description": "One step of an image: a layer, and what made it when the image says so.",
+        "required": [
+          "digest",
+          "size"
+        ],
+        "properties": {
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Compressed, as it is stored and pulled."
+          }
+        }
+      },
       "ImageRepository": {
         "allOf": [
           {
@@ -17703,6 +18525,214 @@
             }
           }
         ]
+      },
+      "ImageTag": {
+        "type": "object",
+        "description": "A tag as the registry's pages show it.",
+        "required": [
+          "name",
+          "digest",
+          "media_type",
+          "total_size",
+          "updated_at",
+          "is_sha",
+          "kind"
+        ],
+        "properties": {
+          "commit_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "is_sha": {
+            "type": "boolean",
+            "description": "Whether it says a commit's sha (`e37a083f`, `main-e37a083f`); else it is a name."
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The CI job that pushed it."
+          },
+          "job_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ManifestKind"
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pipeline_iid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "platforms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "`linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown."
+          },
+          "pushed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The username of who pushed it, or of who its job ran for."
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project's commit it was built from: the one it says; a name's, the one its job ran on, unless the\nother tags of its image all say another."
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was pushed last."
+          }
+        }
+      },
+      "ImageTagDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ImageTag"
+          },
+          {
+            "type": "object",
+            "required": [
+              "location",
+              "images",
+              "same_as",
+              "same_shas"
+            ],
+            "properties": {
+              "artifact_type": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What it is when it is no image (`application/vnd.cncf.helm.config.v1+json`)."
+              },
+              "images": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ImageDetail"
+                },
+                "description": "One per platform; empty for what is no image, or when an index's images are gone."
+              },
+              "location": {
+                "type": "string",
+                "description": "What to pull: `host/group/project[/name]:tag`."
+              },
+              "same_as": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The other names on this same image, the most precise first (`1.3.0`, `1.3`, `latest`)."
+              },
+              "same_shas": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its other tags that say a commit's sha, the shortest first (`e37a083f`, `main-e37a083f`)."
+              }
+            }
+          }
+        ]
+      },
+      "ImageVersions": {
+        "type": "object",
+        "required": [
+          "versions",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean",
+            "description": "Older ones were left out."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags, the newest version first."
+          }
+        }
+      },
+      "ImageVersionsBody": {
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "An image as the settings take it, `registry/name:tag`: its registry is asked. The\nversions are of the same variant as its tag (`-full`, `-fips`)."
+          },
+          "renovate": {
+            "type": "boolean",
+            "description": "It is dependency updates' image: ask with the credentials saved there to pull it."
+          }
+        }
+      },
+      "ImagesPage": {
+        "type": "object",
+        "required": [
+          "by",
+          "images",
+          "names_count",
+          "shas_count"
+        ],
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/ListedBy",
+            "description": "What they are listed by."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaggedImage"
+            }
+          },
+          "names_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tags that match the search, on any of its images: those that are names."
+          },
+          "shas_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that say a commit's sha."
+          }
+        }
       },
       "Import": {
         "type": "object",
@@ -18866,6 +19896,7 @@
               "artifacts",
               "attempts",
               "can_run",
+              "pushed_images",
               "workflow_file",
               "builtin",
               "phases",
@@ -18915,7 +19946,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "The one it runs in."
               },
               "pending_reason": {
                 "oneOf": [
@@ -18938,6 +19970,13 @@
               "pipeline_iid": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "pushed_images": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PushedImage"
+                },
+                "description": "What it pushed to the project's registry and still leads somewhere: a tag pushed again since is\nthe other job's."
               },
               "ref": {
                 "type": "string"
@@ -19639,6 +20678,68 @@
           }
         }
       },
+      "LintWorkflows": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text of a workflow that isn't committed: it alone is checked, beside the ref's others."
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where `content` goes, `.forgust/workflows/ci.yml` without it."
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Branch or tag whose workflows are checked; the default branch without it."
+          }
+        }
+      },
+      "LintedWorkflow": {
+        "type": "object",
+        "description": "A workflow file, checked before it runs.",
+        "required": [
+          "file",
+          "errors",
+          "warnings"
+        ],
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowProblem"
+            },
+            "description": "Why its pipelines would fail; none for a valid workflow."
+          },
+          "file": {
+            "type": "string",
+            "description": "Its file, e.g. `.forgust/workflows/ci.yml`."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow's name; null when the file can't be read."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowProblem"
+            },
+            "description": "What is valid, but does not do what it seems to."
+          }
+        }
+      },
       "Listed": {
         "type": "object",
         "required": [
@@ -19665,6 +20766,14 @@
             "minimum": 0
           }
         }
+      },
+      "ListedBy": {
+        "type": "string",
+        "description": "What images are listed by, those of one with the others apart: an image pushed at each commit would bury\nthe names.",
+        "enum": [
+          "name",
+          "sha"
+        ]
       },
       "LoginRequest": {
         "type": "object",
@@ -19881,6 +20990,96 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "ManifestKind": {
+        "type": "string",
+        "description": "What a manifest holds: a container image, as long as it is not known to be something else.",
+        "enum": [
+          "image",
+          "chart",
+          "cache",
+          "other"
+        ]
+      },
+      "ManualInput": {
+        "type": "object",
+        "description": "An input of a workflow's `on: manual`.",
+        "required": [
+          "name",
+          "kind",
+          "required",
+          "options"
+        ],
+        "properties": {
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ManualInputKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a `choice` chooses from."
+          },
+          "required": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ManualInputKind": {
+        "type": "string",
+        "enum": [
+          "string",
+          "boolean",
+          "number",
+          "choice"
+        ]
+      },
+      "ManualWorkflow": {
+        "type": "object",
+        "description": "A workflow that can be run by hand.",
+        "required": [
+          "file",
+          "name",
+          "inputs"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the file can't be read: its pipeline would fail."
+          },
+          "file": {
+            "type": "string",
+            "description": "Its file, e.g. `.forgust/workflows/deploy.yml`."
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManualInput"
+            }
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -21427,6 +22626,7 @@
           "approval_rules",
           "unresolved_threads",
           "user_can_merge",
+          "pipelines",
           "pipeline_required",
           "merge_trains_enabled"
         ],
@@ -21469,6 +22669,14 @@
             "type": "boolean",
             "description": "The project merges through merge trains."
           },
+          "pipeline_iid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The newest of them that tells it, where a link leads."
+          },
           "pipeline_required": {
             "type": "boolean"
           },
@@ -21477,7 +22685,14 @@
               "string",
               "null"
             ],
-            "description": "Status of the newest pipeline for the source head (MR or branch pipeline)."
+            "description": "What the source head's pipelines say together (the merge request's or\nits branch's): every workflow's newest must pass."
+          },
+          "pipelines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowPipeline"
+            },
+            "description": "Those pipelines, one per workflow, by its name."
           },
           "target_sha": {
             "type": [
@@ -22712,6 +23927,63 @@
           }
         }
       },
+      "NewestImage": {
+        "type": "object",
+        "description": "The image, or the chart, a project pushed last.",
+        "required": [
+          "repository_id",
+          "repository",
+          "kind",
+          "tag",
+          "updated_at",
+          "others"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ManifestKind"
+          },
+          "others": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many more of the project's image repositories hold an image (a chart, for a chart)."
+          },
+          "repository": {
+            "type": "string",
+            "description": "Below the project's path: `\"\"` for the project's own image."
+          },
+          "repository_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tag": {
+            "type": "string",
+            "description": "Its most precise name (`1.3.0` rather than `latest`); its commit's sha where no image has a name."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewestPush": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NewestImage"
+          },
+          {
+            "type": "object",
+            "required": [
+              "location"
+            ],
+            "properties": {
+              "location": {
+                "type": "string",
+                "description": "What to pull, but for its tag: `host/group/project[/name]`."
+              }
+            }
+          }
+        ]
+      },
       "Note": {
         "type": "object",
         "required": [
@@ -23562,7 +24834,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`push`, `web`, `api`, `schedule`, `merge_request_event`."
+            "description": "`push`, `web`, `api`, `schedule`, `merge_request_event`, `workflow`."
           },
           "started_at": {
             "type": [
@@ -23648,7 +24920,8 @@
             "required": [
               "columns",
               "jobs",
-              "can_run"
+              "can_run",
+              "could_not_follow"
             ],
             "properties": {
               "can_run": {
@@ -23661,6 +24934,10 @@
                   "format": "int32"
                 },
                 "description": "The graph's columns in order: the `depth`s its jobs have."
+              },
+              "could_not_follow": {
+                "type": "boolean",
+                "description": "Its jobs passed, but the workflows that follow it could not be started: Retry starts them."
               },
               "counts_from": {
                 "type": [
@@ -23698,6 +24975,17 @@
                   {
                     "$ref": "#/components/schemas/MrRef",
                     "description": "The merge request it ran for: its own, the open one from its branch,\nor the one whose merge made its commit."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "upstream": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkflowPipeline",
+                    "description": "The pipeline whose end started it (`on: workflow`)."
                   },
                   {
                     "type": "null"
@@ -24042,7 +25330,8 @@
               "can_own",
               "empty_repo",
               "redirects",
-              "starred"
+              "starred",
+              "registry_parts"
             ],
             "properties": {
               "access_level": {
@@ -24097,6 +25386,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "registry_parts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RegistryPart"
+                },
+                "description": "What its registry holds: nothing for who can't read its code."
               },
               "starred": {
                 "type": "boolean",
@@ -24754,6 +26050,26 @@
           }
         }
       },
+      "PushedImage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BuiltImage"
+          },
+          {
+            "type": "object",
+            "required": [
+              "location"
+            ],
+            "properties": {
+              "location": {
+                "type": "string",
+                "description": "What to pull, but for its tag: `host/group/project[/name]`."
+              }
+            }
+          }
+        ],
+        "description": "An image, or a chart, a job pushed."
+      },
       "QueueTime": {
         "type": "object",
         "description": "How long jobs waited for a runner (from pending to picked up), by the tags they asked for.",
@@ -25105,6 +26421,14 @@
           }
         }
       },
+      "RegistryPart": {
+        "type": "string",
+        "description": "Of a project's registry, what it holds something of.",
+        "enum": [
+          "containers",
+          "helm"
+        ]
+      },
       "RelatedMr": {
         "type": "object",
         "required": [
@@ -25245,9 +26569,14 @@
               "description_html",
               "links",
               "sources",
-              "upcoming_release"
+              "upcoming_release",
+              "can_change"
             ],
             "properties": {
+              "can_change": {
+                "type": "boolean",
+                "description": "The viewer may change and delete it (a protected tag's: as its rule says who may create the tag)."
+              },
               "commit": {
                 "oneOf": [
                   {
@@ -25709,8 +27038,12 @@
           "id",
           "name",
           "tags_count",
+          "shas_count",
           "size",
-          "created_at"
+          "created_at",
+          "newest_tags",
+          "newest_is_sha",
+          "newest_kind"
         ],
         "properties": {
           "created_at": {
@@ -25723,6 +27056,26 @@
           },
           "name": {
             "type": "string"
+          },
+          "newest_is_sha": {
+            "type": "boolean",
+            "description": "Whether they are shas."
+          },
+          "newest_kind": {
+            "$ref": "#/components/schemas/ManifestKind",
+            "description": "What those tags are on."
+          },
+          "newest_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names on the image pushed last under one, the most precise first (`1.3.0`, `1.3`, `latest`), or\nthe shas of the last one where none has a name; a hundred at most. A chart only where there is no\nimage, a build cache or a signature where there is neither."
+          },
+          "shas_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them say a commit's sha (`e37a083f`, `main-e37a083f`); the others are names."
           },
           "size": {
             "type": "integer",
@@ -25957,7 +27310,15 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/KeyValue"
-            }
+            },
+            "description": "The workflows' inputs, by their names, and CI/CD variables for every job."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file to run (`.forgust/workflows/deploy.yml`); without\nit, every workflow with `on: manual`."
           }
         }
       },
@@ -26563,6 +27924,13 @@
           "ref": {
             "type": "string"
           },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file one made here runs; None: every one that runs by hand."
+          },
           "workflow_file": {
             "type": [
               "string",
@@ -26598,7 +27966,15 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/KeyValue"
-            }
+            },
+            "description": "The inputs of the workflow it runs, and variables for its jobs."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow file to run, one that runs by hand; every such one when missing."
           }
         }
       },
@@ -28064,40 +29440,6 @@
           }
         }
       },
-      "Tag": {
-        "type": "object",
-        "required": [
-          "name",
-          "digest",
-          "media_type",
-          "total_size",
-          "created_at",
-          "updated_at"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "digest": {
-            "type": "string"
-          },
-          "media_type": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "total_size": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
       "TagCoverage": {
         "allOf": [
           {
@@ -28122,11 +29464,16 @@
           "name",
           "target",
           "annotated",
-          "protected"
+          "protected",
+          "can_release"
         ],
         "properties": {
           "annotated": {
             "type": "boolean"
+          },
+          "can_release": {
+            "type": "boolean",
+            "description": "The viewer may give it a release, and change the one it has."
           },
           "commit": {
             "oneOf": [
@@ -28154,6 +29501,110 @@
           },
           "target": {
             "type": "string"
+          }
+        }
+      },
+      "TaggedImage": {
+        "type": "object",
+        "description": "An image with all its tags, as its page lists them: or a chart, a build cache, a signature.",
+        "required": [
+          "digest",
+          "kind",
+          "total_size",
+          "names",
+          "names_count",
+          "shas",
+          "shas_count",
+          "updated_at"
+        ],
+        "properties": {
+          "commit_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The CI job that did."
+          },
+          "job_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ManifestKind"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its tags that are names: those the search found first, then the most precise first (`1.3.0`, `1.3`,\n`latest`); a hundred at most."
+          },
+          "names_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pipeline_iid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "platforms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "`linux/amd64`…: empty for what is no image (a chart, a signature), null when unknown."
+          },
+          "pushed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The username of who did, or of who their job ran for."
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project's commit it was built from: listed by its shas, the one the first of them says; by its\nnames, the one its job ran on, unless its shas all say another."
+          },
+          "shas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Those that say a commit's sha: those the search found first, then the shortest first (`e37a083f`,\n`main-e37a083f`); a hundred at most."
+          },
+          "shas_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was pushed last, under any of its names, or of its shas: those it is listed by."
           }
         }
       },
@@ -29067,6 +30518,42 @@
           }
         }
       },
+      "UseKind": {
+        "type": "string",
+        "description": "What a listed reference is.",
+        "enum": [
+          "action",
+          "image",
+          "action_image",
+          "function"
+        ]
+      },
+      "UsedBy": {
+        "type": "object",
+        "required": [
+          "id",
+          "full_path",
+          "digest",
+          "last_used_at"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "The commit or the image's digest its last pipeline took."
+          },
+          "full_path": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "UserBrief": {
         "type": "object",
         "description": "A user as lists show them.",
@@ -29707,6 +31194,78 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "WorkflowLint": {
+        "type": "object",
+        "description": "Workflow files, checked.",
+        "required": [
+          "workflows"
+        ],
+        "properties": {
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit they were read at; null in an empty repository."
+          },
+          "workflows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LintedWorkflow"
+            }
+          }
+        }
+      },
+      "WorkflowPipeline": {
+        "type": "object",
+        "description": "A workflow's pipeline: its newest for a commit, or the one another followed.",
+        "required": [
+          "iid",
+          "workflow",
+          "status"
+        ],
+        "properties": {
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string",
+            "description": "The workflow's name."
+          }
+        }
+      },
+      "WorkflowProblem": {
+        "type": "object",
+        "required": [
+          "line",
+          "column",
+          "path",
+          "message"
+        ],
+        "properties": {
+          "column": {
+            "type": "integer",
+            "description": "From 1.",
+            "minimum": 0
+          },
+          "line": {
+            "type": "integer",
+            "description": "From 1.",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Where in the document, e.g. `jobs.test.steps[0]`; empty for the whole file."
           }
         }
       },

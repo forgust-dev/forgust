@@ -16,6 +16,7 @@ pub mod crypto;
 pub mod error;
 pub mod events;
 pub mod git_http;
+pub mod github_api;
 pub mod hooks;
 pub mod import;
 pub mod jobs;

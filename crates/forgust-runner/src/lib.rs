@@ -8,12 +8,14 @@
 //! - [`executor`]: what runs a job: [`docker`] for jobs with an image,
 //!   [`shell`] for those without, on this host; both through the step
 //!   agent ([`agent_session`]). Without one, every job is rejected.
+//! - [`exec`]: a workflow's job run here, without a server.
 
 pub mod agent_session;
 pub mod config;
 pub mod connection;
 mod context;
 pub mod docker;
+pub mod exec;
 pub mod executor;
 pub mod functions;
 mod host;

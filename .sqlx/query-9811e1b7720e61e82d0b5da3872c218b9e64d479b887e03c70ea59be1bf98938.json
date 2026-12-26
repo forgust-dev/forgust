@@ -1,0 +1,183 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.digest, coalesce(m.kind, 'image') AS \"kind!: ManifestKind\", m.total_size, m.platforms,\n                  ARRAY(SELECT o.name FROM registry_tags o WHERE o.manifest_id = m.id AND o.sha IS NULL\n                         ORDER BY position(lower($2) IN lower(o.name)) = 0, o.updated_at DESC, o.name LIMIT 100) AS \"names!\",\n                  c.names AS \"names_count!\", s.shas AS \"shas!\", c.shas AS \"shas_count!\",\n                  -- the same image may be pushed again by a later commit: its name stays its own job's\n                  CASE WHEN $6 THEN s.said\n                       ELSE (SELECT o.sha FROM registry_tags o WHERE o.manifest_id = m.id AND o.sha IS NOT NULL\n                              ORDER BY starts_with(p.sha, o.sha) DESC NULLS LAST, length(o.name), o.updated_at DESC, o.name LIMIT 1)\n                   END AS said,\n                  l.updated_at, u.username AS \"pushed_by?\",\n                  b.id AS \"job_id?\", b.name AS \"job_name?\", p.iid AS \"pipeline_iid?\", p.sha AS \"sha?\", p.commit_title\n             FROM (SELECT t.manifest_id, max(t.updated_at) AS updated_at\n                     FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                    WHERE t.repository_id = $1 AND (t.sha IS NOT NULL) = $6\n                      AND ($3::bool IS NULL OR $3 = (m.kind IS NOT DISTINCT FROM 'chart'))\n                    GROUP BY t.manifest_id HAVING bool_or(position(lower($2) IN lower(t.name)) > 0 OR starts_with(lower($2), t.sha))\n                    ORDER BY max(t.updated_at) DESC, t.manifest_id DESC LIMIT $4 OFFSET $5) i\n             JOIN registry_manifests m ON m.id = i.manifest_id\n            CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE o.sha IS NULL) AS names, count(o.sha) AS shas\n                                  FROM registry_tags o WHERE o.manifest_id = m.id) c\n            CROSS JOIN LATERAL (SELECT coalesce(array_agg(f.name), '{}') AS shas, (array_agg(f.sha))[1] AS said\n                                  FROM (SELECT o.name, o.sha FROM registry_tags o WHERE o.manifest_id = m.id AND o.sha IS NOT NULL\n                                         ORDER BY position(lower($2) IN lower(o.name)) = 0 AND NOT starts_with(lower($2), o.sha),\n                                                  length(o.name), o.updated_at DESC, o.name LIMIT 100) f) s\n             JOIN LATERAL (SELECT o.updated_at, o.pushed_by, o.build_id FROM registry_tags o\n                            WHERE o.manifest_id = m.id AND (o.sha IS NOT NULL) = $6\n                            ORDER BY o.updated_at DESC, o.name LIMIT 1) l ON true\n             LEFT JOIN users u ON u.id = l.pushed_by\n             LEFT JOIN ci_builds b ON b.id = l.build_id\n             LEFT JOIN ci_pipelines p ON p.id = b.pipeline_id\n            ORDER BY i.updated_at DESC, m.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind!: ManifestKind",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "total_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "total_size"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "platforms",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "registry_manifests",
+            "name": "platforms"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "names!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "names_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "shas!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "shas_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "said",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "registry_tags",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "pushed_by?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "job_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "job_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "pipeline_iid?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "sha?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "sha"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "commit_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "commit_title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      true,
+      null,
+      null,
+      null,
+      null,
+      null,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "9811e1b7720e61e82d0b5da3872c218b9e64d479b887e03c70ea59be1bf98938"
+}

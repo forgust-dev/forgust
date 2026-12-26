@@ -104,8 +104,7 @@ impl Principal {
     pub fn kind(&self) -> &'static str {
         match self {
             Principal::Anonymous => "anonymous",
-            Principal::User { user, .. } if user.is_bot() => "bot",
-            Principal::User { .. } => "user",
+            Principal::User { user, .. } => user_kind(user),
             Principal::DeployKey { .. } => "deploy_key",
             Principal::DeployToken { .. } => "deploy_token",
             Principal::Job { .. } => "job",
@@ -209,6 +208,14 @@ impl Refusal {
 }
 
 pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resolved, ApiError> {
+    let resolved = find_token(state, token).await?;
+    if let Resolved::Live(p, _) = &resolved {
+        requested_by(p);
+    }
+    Ok(resolved)
+}
+
+async fn find_token(state: &AppState, token: &str) -> Result<Resolved, ApiError> {
     let hash = crypto::token_hash(token);
     if token.starts_with(crypto::prefix::PERSONAL) {
         if let Some((t, user)) = forgust_db::tokens::find_pat_with_user(&state.db, &hash).await? {
@@ -218,18 +225,14 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resol
             if t.revoked || t.expired {
                 return Ok(Resolved::Refused(Refusal { token_id: t.id, user_id: t.user_id, revoked: t.revoked }));
             }
-            // a write only when the last use is a minute old (as the query checks too)
-            if t.last_used_at.is_none_or(|at| chrono::Utc::now() - at > chrono::Duration::minutes(1)) {
-                forgust_db::tokens::touch_pat(&state.db, t.id).await?;
+            if forgust_db::tokens::unnoted(t.last_used_at, t.secret_used_at) {
+                forgust_db::tokens::touch_pat(&state.db, t.id, &hash).await?;
             }
             return Ok(Resolved::Live(Principal::User { user, scopes: Some(t.scopes.clone()) }, Some(t)));
         }
     } else if token.starts_with(crypto::prefix::DEPLOY) {
-        if let Some(t) = forgust_db::tokens::find_deploy_token(&state.db, &hash).await? {
-            if t.last_used_at.is_none_or(|at| chrono::Utc::now() - at > chrono::Duration::minutes(1)) {
-                forgust_db::tokens::touch_deploy_token(&state.db, t.id).await?;
-            }
-            return Ok(Resolved::Live(Principal::DeployToken { token: t }, None));
+        if let Some(token) = deploy_token(state, token, None).await? {
+            return Ok(Resolved::Live(Principal::DeployToken { token }, None));
         }
     } else if token.starts_with(crypto::prefix::JOB)
         && let Some((t, user)) = forgust_db::tokens::find_job_token(&state.db, &hash).await?
@@ -241,6 +244,22 @@ pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resol
         return Ok(Resolved::Live(Principal::Job { token_id: t.id, project_id: t.project_id, user }, None));
     }
     Ok(Resolved::Unknown)
+}
+
+/// The deploy token that works by this secret, its use noted. It goes with a `username` where one is sent:
+/// with another, it is refused, which is no use of it.
+pub(crate) async fn deploy_token(
+    state: &AppState,
+    token: &str,
+    username: Option<&str>,
+) -> Result<Option<forgust_db::tokens::DeployToken>, ApiError> {
+    let hash = crypto::token_hash(token);
+    let found = forgust_db::tokens::find_deploy_token(&state.db, &hash).await?;
+    let Some(t) = found.filter(|t| username.is_none_or(|u| u == t.username)) else { return Ok(None) };
+    if forgust_db::tokens::unnoted(t.last_used_at, t.secret_used_at) {
+        forgust_db::tokens::touch_deploy_token(&state.db, t.id, &hash).await?;
+    }
+    Ok(Some(t))
 }
 
 /// The 401 for a token that did not resolve, saying why when it may.
@@ -265,6 +284,13 @@ pub fn is_active(headers: &axum::http::HeaderMap) -> bool {
     headers.contains_key(ACTIVE_HEADER)
 }
 
+/// What follows `scheme` in an `Authorization` header, in any case (RFC 9110,
+/// 11.1): GitHub's actions set git's header to `basic …`.
+pub(crate) fn credentials<'a>(header: &'a str, scheme: &str) -> Option<&'a str> {
+    let (given, rest) = header.split_once(' ')?;
+    given.eq_ignore_ascii_case(scheme).then_some(rest)
+}
+
 fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
         .get("private-token")
@@ -280,6 +306,7 @@ enum Credential {
 
 async fn identify(parts: &Parts, state: &AppState) -> Result<Option<Credential>, ApiError> {
     if let Some(InProcess(p)) = parts.extensions.get::<InProcess>() {
+        requested_by(p);
         return Ok(Some(Credential::Token(p.clone())));
     }
     if let Some(token) = header_token(&parts.headers) {
@@ -292,6 +319,7 @@ async fn identify(parts: &Parts, state: &AppState) -> Result<Option<Credential>,
     if let Some(c) = session_cookie(&state.cfg, &jar)
         && let Some((user, csrf, impersonator)) = session::lookup(state, c, is_active(&parts.headers)).await?
     {
+        requested_as(user_kind(&user), Some(user.id));
         return Ok(Some(Credential::Session { user, csrf, impersonator }));
     }
     Ok(None)
@@ -469,6 +497,45 @@ async fn refused(state: &AppState, parts: &Parts, p: &Principal, action: &str, r
     crate::services::audit_throttled(state, p, action, target, details, ip.as_deref()).await;
 }
 
+tokio::task_local! {
+    /// Who makes the request being served, set by [`authz::read_or_write`].
+    static REQUESTER: Requester;
+}
+
+/// The client of a request, and whom its credentials are (kind and id), once they are read.
+struct Requester {
+    ip: ClientIp,
+    who: std::sync::OnceLock<(&'static str, Option<i64>)>,
+}
+
+impl Requester {
+    fn new(ip: ClientIp) -> Self {
+        Requester { ip, who: Default::default() }
+    }
+}
+
+/// The request being served carries `principal`'s credentials.
+pub(crate) fn requested_by(principal: &Principal) {
+    requested_as(principal.kind(), principal.id());
+}
+
+fn requested_as(kind: &'static str, id: Option<i64>) {
+    let _ = REQUESTER.try_with(|r| r.who.set((kind, id)));
+}
+
+/// The kind of a principal that is this user.
+fn user_kind(user: &User) -> &'static str {
+    if user.is_bot() { "bot" } else { "user" }
+}
+
+/// The address `principal` makes the request being served from, for the audit log. None outside a
+/// request (a job, a git hook, SSH), and for anyone else: a request can also set off what another
+/// person asked for before (their auto-merge, their job that waited for its turn).
+pub fn request_ip(principal: &Principal) -> Option<String> {
+    let theirs = |r: &Requester| r.who.get() == Some(&(principal.kind(), principal.id()));
+    REQUESTER.try_with(|r| theirs(r).then(|| r.ip.text())).ok().flatten().flatten()
+}
+
 /// The client's address (rate limits, audit, sessions): the TCP peer or, when
 /// the peer is one of `server.trusted_proxies`, the last `X-Forwarded-For` hop
 /// a trusted proxy did not add. Headers from anyone else are ignored, since
@@ -572,12 +639,31 @@ pub fn heavy_read_allowed(state: &AppState, p: &Principal, ip: ClientIp) -> crat
     }
 }
 
+/// A refused sign-in, in the log: what `deploy/fail2ban` bans addresses by, so
+/// these words are a format (`forgust.conf` there reads them). Only for what a
+/// guess looks like: not a token or a key that was real once, whose owner may
+/// have forgotten it somewhere. Never what the client sent: a username could
+/// spell this line with someone else's address.
+pub fn sign_in_refused(ip: Option<std::net::IpAddr>, over: &'static str) {
+    if let Some(ip) = ip {
+        tracing::info!(target: "forgust::sign_in", "sign-in refused from {} over {over}", ip.to_canonical());
+    }
+}
+
 /// Password guessing limits, shared by the web login and git over HTTP: 10
 /// tries a minute per client and login, and 100 failures per 10 minutes per
 /// client whatever the account. Longer logins than any username or address
 /// are refused outright. The account's own limit is [`account_open`], once
 /// the login names one.
 pub fn login_allowed(state: &AppState, ip: ClientIp, login: &str) -> bool {
+    let allowed = within_login_limits(state, ip, login);
+    if !allowed {
+        sign_in_refused(ip.0, "http");
+    }
+    allowed
+}
+
+fn within_login_limits(state: &AppState, ip: ClientIp, login: &str) -> bool {
     if login.len() > 255 {
         return false;
     }
@@ -608,6 +694,7 @@ pub fn login_checked(state: &AppState, ip: ClientIp, login: &str, user_id: Optio
     if ok {
         state.login_limiter.forget(&format!("{}|{login}", ip.client().unwrap_or_default()));
     } else {
+        sign_in_refused(ip.0, "http");
         if let Some(id) = user_id {
             state.login_failures.allow(&format!("acct|{id}"));
         }
@@ -629,7 +716,7 @@ impl FromRequestParts<AppState> for ClientIp {
 mod tests {
     use axum::http::HeaderMap;
 
-    use super::ClientIp;
+    use super::{ClientIp, credentials};
 
     fn resolve(peer: &str, xff: Option<&str>) -> String {
         let mut h = HeaderMap::new();
@@ -638,6 +725,14 @@ mod tests {
         }
         let trusted = ["127.0.0.0/8".parse().unwrap(), "10.0.0.0/8".parse().unwrap()];
         ClientIp::resolve(Some(peer.parse().unwrap()), &h, &trusted).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_scheme_is_read_in_any_case() {
+        assert_eq!(credentials("Basic YTpi", "Basic"), Some("YTpi"));
+        assert_eq!(credentials("basic YTpi", "Basic"), Some("YTpi"));
+        assert_eq!(credentials("Bearer x", "Basic"), None);
+        assert_eq!(credentials("Basic", "Basic"), None);
     }
 
     #[test]

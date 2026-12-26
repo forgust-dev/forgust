@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM registry_repositories r\n          WHERE r.id = ANY($1)\n            AND NOT EXISTS (SELECT 1 FROM registry_manifests m WHERE m.repository_id = r.id)\n            AND NOT EXISTS (SELECT 1 FROM registry_repository_blobs l WHERE l.repository_id = r.id)\n            AND NOT EXISTS (SELECT 1 FROM registry_uploads u WHERE u.repository_id = r.id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "15bb3bca214371fa2e10a9c7410fe6d880b527b1153297735dd7882913109d71"
+}

@@ -115,3 +115,12 @@ export function sshKey(): string {
   };
   return `ssh-ed25519 ${Buffer.concat([part(Buffer.from("ssh-ed25519")), part(raw)]).toString("base64")} e2e`;
 }
+
+/** What `docker login` opens of an image, to whoever signs in so, with nothing else: `pull`, `push`, `delete`. */
+export async function granted(origin: string, image: string, user: string, password: string): Promise<string[]> {
+  const auth = `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
+  const r = await fetch(`${origin}/jwt/auth?service=container_registry&scope=repository:${image}:pull,push,delete`, { headers: { authorization: auth } });
+  if (!r.ok) return [];
+  const [, claims] = ((await r.json()) as { token: string }).token.split(".");
+  return JSON.parse(Buffer.from(claims, "base64url").toString()).access[0]?.actions ?? [];
+}

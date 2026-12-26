@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ci_pipelines SET follow_ups_due = follow_ups_due + 1 WHERE id = $1 AND followed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed29a08f396b25b17eca1b56f8b52f2644dd850cecbc3445463ca56ec17bda57"
+}

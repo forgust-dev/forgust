@@ -125,13 +125,15 @@ Then open **http://localhost:8080**. To run it on a server:
 - Where the time went: a job's, step by step, and a pipeline's jobs on one clock
 - Schedules, environments and deployments
 - `[skip ci]` in a commit message: no pipeline for its push or merge request
-- Pages and a container registry
+- Pages
+- A container registry, for images and Helm charts: each image with all its tags, what is in it, the job and commit it came from, and a cleanup that shows what it would remove
 - Built-in dependency updates (Renovate), scanners, SBOMs and AI review, run on the instance's Forgust runners; the Smart View's maps are made by the server itself
 
 ### 🔐 Security
 - Built-in scanners: code, secrets, dependencies, containers, IaC
 - An SBOM for each tag
 - OIDC (alone if you want: no passwords), passkeys, two-factor authentication and access tokens
+- A server, a script or an AI assistant gets an access of its own, by boxes to tick: the code, the registries or the whole project, to read or to change, until the day you choose
 - Personal tokens describe themselves at `/api/v1/user/tokens/self`; the REST API and MCP identify revoked or expired personal tokens
 - An optional secret storage, [OpenBao](https://openbao.org) or HashiCorp Vault: it wraps the key stored secrets are sealed with (which can then be rotated), holds the configuration's secrets, the CI jobs' and tokens in settings, gives jobs temporary credentials, and signs CI ID tokens and the commits Forgust makes
 - Session policy, strict CSP, rate limits
@@ -186,7 +188,7 @@ The median of 30 page loads and of 10 pipelines; how they were measured:
 
 ## Status
 
-Forgust is young (0.15) and built for private teams first. Not there yet: forks and
+Forgust is young (0.16) and built for private teams first. Not there yet: forks and
 merge requests from forks, wikis, snippets, package registries, issue boards, system
 hooks, and SAML or LDAP sign-in. Code search covers each project's default branch only.
 

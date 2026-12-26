@@ -343,12 +343,15 @@ async fn renovate_admin_host_rules_and_group_default(pool: sqlx::PgPool) {
         (Some("npm"), Some("ci"), Some("npm-secret-token"))
     );
     assert!(rules.as_array().unwrap().iter().all(|r| r["matchHost"] != "old.example.com"));
-    let auth: Value = serde_json::from_str(&job.get("DOCKER_AUTH_CONFIG").expect("image pull credentials")).unwrap();
-    use base64::Engine as _;
-    let pair =
-        base64::engine::general_purpose::STANDARD.decode(auth["auths"]["https://index.docker.io/v1/"]["auth"].as_str().unwrap()).unwrap();
-    assert_eq!(pair, b"puller:pull-secret");
-    assert!(job.masked("DOCKER_AUTH_CONFIG"));
+    // the runner pulls the image with its credentials; the job, which runs the projects' code, can't read them
+    let pull = job.job.image.as_ref().unwrap().credentials.as_ref().expect("image pull credentials");
+    assert_eq!(
+        (pull.registry.as_str(), pull.username.as_str(), pull.password.as_str()),
+        ("https://index.docker.io/v1/", "puller", "pull-secret")
+    );
+    assert_eq!(job.get("DOCKER_AUTH_CONFIG"), None);
+    assert!(job.job.env.iter().all(|e| !e.value.contains("pull-secret")));
+    assert!(job.job.registry_credentials.iter().all(|c| c.password != "pull-secret"));
     let cache = job.cache().expect("Renovate's cache");
     assert_eq!(cache.files.paths, [".renovate-cache/"]);
     assert_eq!(cache.key, "renovate-forgust_renovate", "a key no project job can name");

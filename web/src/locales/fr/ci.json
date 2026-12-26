@@ -115,7 +115,14 @@
   "run": {
     "ref": "Branche ou tag",
     "branches": "Branches",
-    "variables_hint": "Transmises à tous les jobs ; elles remplacent les variables du projet de même nom"
+    "variables_hint": "Transmises à tous les jobs ; elles remplacent les variables du projet de même nom",
+    "optional": "{{name}} (facultatif)",
+    "choose": "Choisir…",
+    "none": "Aucun",
+    "no_workflow": "Aucun workflow de cette branche ou de ce tag ne se lance à la main : il faut « manual » dans son « on: ».",
+    "all": "Tous ceux qui se lancent à la main",
+    "gone": "{{file}} ne se lance pas à la main sur cette branche : choisissez un autre workflow.",
+    "refused": "Enregistré avec « {{value}} », que le workflow n’accepte plus : choisissez à nouveau."
   },
   "header": {
     "canceled": "Pipeline annulé",
@@ -123,10 +130,13 @@
     "retry_both": "Relancer les jobs échoués et annulés",
     "retry_failed": "Relancer les jobs échoués",
     "retry_canceled": "Relancer les jobs annulés",
+    "retry_followers": "Démarrer les workflows suivants",
     "source_by": "{{source}} par {{name}}",
     "mr": "Merge request !{{iid}}",
     "mr_label": "Merge request !{{iid}} : {{title}}",
     "workflow": "Workflow",
+    "upstream": "Lancé après",
+    "upstream_n": "{{workflow}} #{{iid}}",
     "ref": "Réf.",
     "could_not_run": "Ce pipeline n’a pas pu s’exécuter.",
     "graph": "Graphe"
@@ -351,6 +361,7 @@
     "others": "Autres projets : {{size}}."
   },
   "image": "Image",
+  "markdown": "Markdown",
   "secret_storage": "Stockage des secrets",
   "var": {
     "hint": "Valeurs transmises aux jobs comme variables d’environnement.",
@@ -410,11 +421,15 @@
     "remove": "Retirer",
     "remove_label": "Retirer {{path}}"
   },
-  "badge": {
+  "pipeline_badge": {
+    "title": "Badge de pipeline",
+    "hint": "Pour un README : ce que disent ensemble les pipelines du dernier commit d’une branche, ou le dernier d’un seul workflow avec <workflow/>.",
+    "alt": "Pipelines de {{branch}}"
+  },
+  "coverage_badge": {
     "title": "Badge de couverture",
     "hint": "Pour un README : la couverture d’une branche dans son dernier pipeline réussi, moyenne de ce que ses jobs lisent dans leurs journaux avec le mot-clé <code>coverage</code> (ou celle d’un seul job, avec <job/>).",
-    "alt": "Couverture de {{branch}}",
-    "markdown": "Markdown"
+    "alt": "Couverture de {{branch}}"
   },
   "protected_envs": {
     "title": "Environnements protégés",
@@ -547,7 +562,8 @@
     "name_example": "Build nocturne",
     "branch": "Branche",
     "variables_hint": "Facultatif : transmises aux pipelines qu’elle lance",
-    "empty": "Aucune planification pour l’instant. Une planification lance un pipeline toute seule, par exemple chaque nuit pour vérifier ce qui a changé dans vos dépendances."
+    "empty": "Aucune planification pour l’instant. Une planification lance un pipeline toute seule, par exemple chaque nuit pour vérifier ce qui a changé dans vos dépendances.",
+    "runs": "lance <a/>"
   },
   "job": {
     "page_title": "{{name}} · Job #{{id}}",
@@ -576,6 +592,12 @@
     "artifacts_one": "{{count}} artefact",
     "artifacts_many": "{{count}} d’artefacts",
     "artifacts_other": "{{count}} artefacts",
+    "images_one": "{{count}} image",
+    "images_many": "{{count}} d’images",
+    "images_other": "{{count}} images",
+    "charts_one": "{{count}} chart",
+    "charts_many": "{{count}} de charts",
+    "charts_other": "{{count}} charts",
     "kept_until": "conservé jusqu’au {{date}}"
   },
   "log": {
@@ -773,5 +795,25 @@
     "longest": ", la plus longue : <names/>",
     "most": ", dont <names/>",
     "names": "<list/> et <last/>"
+  },
+  "lint": {
+    "title": "Vérifier les workflows",
+    "sub": "Voyez ce qui ne va pas dans un fichier de workflow avant de le lancer. Rien n’est enregistré ici.",
+    "file": "Workflow",
+    "see_file": "Voir le fichier",
+    "content": "Le texte du workflow",
+    "result": "Ce que la vérification a trouvé",
+    "valid": "Valide",
+    "errors_one": "{{count}} erreur",
+    "errors_many": "{{count}} erreurs",
+    "errors_other": "{{count}} erreurs",
+    "warnings_one": "{{count}} avertissement",
+    "warnings_many": "{{count}} avertissements",
+    "warnings_other": "{{count}} avertissements",
+    "error": "Erreur",
+    "warning": "Avertissement",
+    "go_to": "Aller à la ligne {{line}}",
+    "editor_title": "Dans votre éditeur",
+    "editor_text": "Avec cette ligne en haut d’un workflow, les éditeurs qui lisent les schémas YAML complètent ses clés et le vérifient pendant la saisie."
   }
 }

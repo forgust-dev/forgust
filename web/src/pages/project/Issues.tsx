@@ -5,8 +5,9 @@ import { useAhead, useQuery, useQueryClient, keepPreviousData } from "../../api/
 import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api, qs, type S } from "../../api/client";
 import { ago, day, moment } from "../../words";
-import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed, useSend, useListed } from "../../components/ui";
+import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useNamed, useSend, useListed } from "../../components/ui";
 import { Select, Switch } from "../../components/controls";
+import { useListAddress } from "../../components/listAddress";
 import { TemplatePicker, templatesOf } from "../../components/templates";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { EditLabelsButton, LabelChip, LabelLine, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
@@ -39,22 +40,12 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation(["issues", "common"]);
   const qc = useQueryClient();
   const { user } = useSession();
-  const [params, setParams] = useSearchParams();
+  const { params, set, search: term, typed, setTyped, page, setPage } = useListAddress();
   const state = (params.get("state") as State) || "opened";
   const label = params.get("label") ?? "";
   const milestone = params.get("milestone") ?? "";
   const milestones = useMilestones(ctx.p.id, "all");
-  const [search, setSearch] = useState("");
-  const term = useDebounced(search, 250);
-  const [page, setPage] = useState(1);
   const labels = useLabels(ctx.p.id);
-  const set = (k: string, v: string) => {
-    const next = new URLSearchParams(params);
-    if (v) next.set(k, v);
-    else next.delete(k);
-    setParams(next, { replace: true });
-    setPage(1);
-  };
   const q = useQuery({
     queryKey: ["issues", ctx.p.id, state, label, milestone, term, page],
     queryFn: () => api.get<S["IssueList"]>(`/projects/${ctx.p.id}/issues${qs({ state, label, milestone, search: term, page, per_page: PER_PAGE })}`),
@@ -105,7 +96,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
               style={{ width: 170 }}
             />
           )}
-          <SearchField value={search} onChange={(v) => (setSearch(v), setPage(1))} placeholder={t("filter.search")} />
+          <SearchField value={typed} onChange={setTyped} placeholder={t("filter.search")} />
           {named && newIssue}
         </div>
       </div>
@@ -170,7 +161,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
           )
         }
       </Q>
-      <Pager q={q} page={page} count={q.data?.issues.length ?? 0} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+      <Pager q={q} page={page} count={q.data?.issues.length} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
     </div>
   );
 }

@@ -499,8 +499,6 @@ fn add_document(out: &mut Read, symbols: &mut Symbols, path: String, d: Document
 
 /// The report type a job uploads an index as (`artifacts:reports:scip`).
 pub const REPORT: &str = "scip";
-/// Paths of the pipeline's commit kept to match the index's documents against.
-const MAX_REPO_PATHS: usize = 500_000;
 
 /// Read and store a finished job's SCIP index (a background job, once): the
 /// index of its pipeline's commit from now on.
@@ -508,7 +506,7 @@ pub async fn store(state: &crate::state::AppState, build_id: i64) -> anyhow::Res
     let Some(b) = forgust_db::ci::build(&state.db, build_id).await? else { return Ok(()) };
     let Some(a) = forgust_db::ci::artifact(&state.db, build_id, REPORT).await? else { return Ok(()) };
     let Some(pl) = forgust_db::ci::pipeline(&state.db, b.pipeline_id).await? else { return Ok(()) };
-    let (paths, partial_tree) = state.storage.list_paths(b.project_id, &pl.sha, MAX_REPO_PATHS).await?;
+    let (paths, partial_tree) = state.storage.list_paths(b.project_id, &pl.sha, crate::ci::MAX_REPO_PATHS).await?;
     let repo: HashSet<String> = paths.into_iter().collect();
     let read = match state.blobs.get(&a.blob_key).await? {
         None => Err("the report is gone".to_string()),

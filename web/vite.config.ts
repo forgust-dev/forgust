@@ -12,9 +12,9 @@ export default defineConfig({
       "/health": backend,
       "/metrics": backend,
       // the files the server answers itself under /-/ (crates/forgust-server/src/web.rs):
-      // raw files, uploads, release downloads, images from other sites. The app's own
+      // raw files, uploads, release downloads, images from other sites, the workflows' schema. The app's own
       // pages under /-/ (issues, merge requests…) stay with Vite.
-      "^/-/(project|image)/": backend,
+      "^/-/(project|image|schemas)/": backend,
       "^/[^?]+/-/(raw|uploads)/": backend,
       "^/[^?]+/-/releases/[^/?]+/downloads/": backend,
     },

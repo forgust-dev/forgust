@@ -14,6 +14,8 @@ serde_json.workspace = true
 chrono.workspace = true
 futures.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+crc = "3"
 tracing.workspace = true
 utoipa = { version = "6", features = ["chrono"] }
 globset = "0.4"

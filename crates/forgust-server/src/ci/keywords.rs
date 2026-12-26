@@ -9,13 +9,13 @@ use crate::auth::Principal;
 use crate::state::AppState;
 
 /// A job of a resource group ended (or was canceled): if the group is free,
-/// the job that waited longest goes.
+/// the next one goes (`forgust_db::ci::next_waiting`).
 pub async fn release_resource(state: &AppState, build_id: i64) -> anyhow::Result<()> {
     if let Some((project_id, group)) = forgust_db::ci::resource_group_of(&state.db, build_id).await?
         && !forgust_db::ci::resource_busy(&state.db, project_id, &group, 0).await?
-        && let Some((next, _)) = forgust_db::ci::next_waiting(&state.db, project_id, &group).await?
+        && let Some(next) = forgust_db::ci::next_waiting(&state.db, project_id, &group).await?
     {
-        crate::ci::pipeline::start_waiting(state, next).await?;
+        crate::ci::pipeline::start_waiting(state, next.id).await?;
     }
     Ok(())
 }

@@ -34,6 +34,9 @@ use crate::state::AppState;
 
 use variables::Var;
 
+/// Most paths of a commit read at once: to match reports to its files, or for a job's `exists:`.
+pub(crate) const MAX_REPO_PATHS: usize = 500_000;
+
 /// Create pipelines for pushed branches and tags, and merge request
 /// pipelines for open MRs of pushed branches (when the config has jobs for them).
 pub async fn on_push(state: &AppState, project_id: i64, updates: &[RefUpdate], pusher: Option<&Principal>) -> anyhow::Result<()> {
@@ -376,6 +379,10 @@ async fn sweep_locked(state: &AppState) {
     }
     if let Err(e) = forgust_db::ci_caches::drop_unused(&state.db, state.cfg.ci.cache_unused_days as i32).await {
         tracing::warn!(error = %e, "unused caches not dropped");
+    }
+    // actions no pipeline used for a while leave the admin area's list
+    if let Err(e) = forgust_db::ci_actions::forget_unused(&state.db).await {
+        tracing::warn!(error = %e, "unused actions not forgotten");
     }
     // the registry's stale uploads, cleanup policies and garbage
     if let Err(e) = crate::registry::sweep(state).await {

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(bool_or(h.images OR NOT h.charts), false) AS \"containers!\", coalesce(bool_or(h.charts), false) AS \"helm!\"\n             FROM registry_repositories r\n            CROSS JOIN LATERAL (SELECT\n                    EXISTS (SELECT 1 FROM registry_manifests m WHERE m.repository_id = r.id AND m.kind = 'chart'\n                               AND (EXISTS (SELECT 1 FROM registry_tags t WHERE t.manifest_id = m.id)\n                                    OR NOT EXISTS (SELECT 1 FROM registry_tags t WHERE t.repository_id = r.id))) AS charts,\n                    -- by its tags, the last first: asked with EXISTS, all the instance's images may be read\n                    coalesce((SELECT true FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                               WHERE t.repository_id = r.id AND coalesce(m.kind, 'image') = 'image'\n                               ORDER BY t.updated_at DESC, t.name LIMIT 1), false) AS images) h\n            WHERE r.project_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "containers!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "helm!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "20ec9c2f9b93ce45ff014694e1f683553258e78eff2400cfca0762f9888574d8"
+}

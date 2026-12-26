@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.pipeline_id FROM security_scans s JOIN ci_pipelines p ON p.id = s.pipeline_id\n          WHERE p.project_id = $1 AND p.ref = $2 AND NOT p.tag AND p.merge_request_id IS NULL\n          ORDER BY commit_order(p.id, p.first_pipeline_id) DESC, p.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pipeline_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "security_scans",
+            "name": "pipeline_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cccd590a73caae84a84a10485b88c1fe2ea59d07ce5a98bbac6ed7ff66305423"
+}

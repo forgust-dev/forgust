@@ -14,10 +14,6 @@ ignore = [
     # pulls 0.9 (no release on 0.10 yet). Forgust only verifies RSA signatures
     # (public-key ops); its SSH host key is ed25519. Drop once nothing uses 0.9.
     { id = "RUSTSEC-2023-0071", reason = "no private-key RSA operations; rsa 0.9 left only via openidconnect" },
-    # bincode unmaintained: used by syntect to load its bundled syntax dumps.
-    { id = "RUSTSEC-2025-0141", reason = "unmaintained, not vulnerable; via syntect" },
-    # yaml-rust unmaintained: via syntect
-    { id = "RUSTSEC-2024-0320", reason = "unmaintained, not vulnerable; via syntect" },
     # chrono and chrono-tz unmaintained (chronotope/chrono#1768), added
     # 2026-11-17. chrono also arrives via sqlx, russh, openidconnect, graphile_worker,
     # croner and object_store, so dropping it from our own code would not clear it.
@@ -65,3 +61,5 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# The fix of a loop without end, not released yet (see Cargo.toml).
+allow-git = ["https://github.com/trishume/syntect"]

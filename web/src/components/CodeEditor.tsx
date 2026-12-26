@@ -127,9 +127,9 @@ function useLazy(view: { current: EditorView | null }, compartment: Compartment,
  * the language (its grammar is fetched when first needed) and the indentation. With
  * `original`, what differs from that text shows in place: the lines added are marked,
  * those removed stay in sight, and the text is edited as ever. `vim` gives it Vim's
- * modes and keys.
+ * modes and keys. `goTo` takes the cursor to a place, both from 1, each time it is another object.
  */
-export function CodeEditor({ value, onChange, path, label, autoFocus, original, vim }: { value: string; onChange: (text: string) => void; path: string; label: string; autoFocus?: boolean; original?: string; vim?: boolean }) {
+export function CodeEditor({ value, onChange, path, label, autoFocus, original, vim, goTo }: { value: string; onChange: (text: string) => void; path: string; label: string; autoFocus?: boolean; original?: string; vim?: boolean; goTo?: { line: number; column: number } }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const perFile = useRef(new Compartment());
@@ -202,6 +202,14 @@ export function CodeEditor({ value, onChange, path, label, autoFocus, original, 
   useEffect(() => {
     if (autoFocus) view.current?.focus();
   }, [autoFocus]);
+  useEffect(() => {
+    const v = view.current;
+    if (!v || !goTo) return;
+    // the text may have changed since the place was said
+    const line = v.state.doc.line(Math.min(Math.max(goTo.line, 1), v.state.doc.lines));
+    v.dispatch({ selection: { anchor: Math.min(line.from + goTo.column - 1, line.to) }, scrollIntoView: true });
+    v.focus();
+  }, [goTo]);
 
   return <div ref={host} className="code-editor" />;
 }

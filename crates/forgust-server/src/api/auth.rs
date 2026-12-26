@@ -13,7 +13,9 @@ use webauthn_rs::prelude::{
 };
 
 use super::dto::UserDto;
-use crate::auth::{ClientIp, Principal, Viewer, account_open, login_allowed, login_checked, session, session_cookie, webauthn};
+use crate::auth::{
+    ClientIp, Principal, Viewer, account_open, login_allowed, login_checked, session, session_cookie, sign_in_refused, webauthn,
+};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::services::{self, users};
@@ -140,6 +142,7 @@ pub async fn login(
         return Err(ApiError::Unauthorized);
     };
     if !account_open(&state, ip, id).await? {
+        sign_in_refused(ip.0, "http");
         return Err(ApiError::forbidden("too many attempts, try again later"));
     }
     if !crypto::check_password(&req.password, Some(hash)).await {
@@ -252,6 +255,7 @@ async fn second_factor(
     if !state.totp_failures.allow(&acct) {
         forgust_db::sessions::delete_challenge(&mut *tx, &hash).await?;
         tx.commit().await?;
+        sign_in_refused(ip.0, "http");
         return Err(ApiError::forbidden("too many wrong codes: sign in again in a few minutes"));
     }
     let checked: ApiResult<bool> = async {
@@ -274,6 +278,7 @@ async fn second_factor(
     if !ok {
         // a wrong answer changes nothing but what it used up
         tx.commit().await?;
+        sign_in_refused(ip.0, "http");
         login_failed(&state, user.id, json!({ "reason": "second_factor", "method": factor.method() }), ip).await;
         return Err(ApiError::Unauthorized);
     }
@@ -508,6 +513,7 @@ pub async fn passkey_finish(
     require_local_sign_in(&state).await?;
     let rp = webauthn::of(&state)?;
     if ip.client().is_some_and(|c| state.login_ip_failures.exceeded(&c)) {
+        sign_in_refused(ip.0, "http");
         return Err(ApiError::forbidden("too many attempts, try again later"));
     }
     let refused = |user_id: Option<i64>| {
@@ -527,6 +533,7 @@ pub async fn passkey_finish(
         return Err(refused(Some(stored.user_id)));
     }
     if !account_open(&state, ip, stored.user_id).await? {
+        sign_in_refused(ip.0, "http");
         return Err(ApiError::forbidden("too many attempts, try again later"));
     }
     let user = forgust_db::users::find(&state.db, stored.user_id).await?.ok_or(ApiError::Unauthorized)?;

@@ -1,7 +1,7 @@
 //! A workflow as read from its file: checked, with positions kept so the
 //! planner can point at the line when an expression fails.
 
-use forgust_runner_protocol::job::{HealthCheck, Shell};
+use forgust_runner_protocol::job::{HealthCheck, PullPolicy, Shell};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,8 @@ pub struct Workflow {
     /// `name:`, or the file's name without extension.
     pub name: String,
     pub on: Triggers,
+    /// `if:`: false makes no pipeline.
+    pub condition: Option<Condition>,
     pub env: Vec<(String, Text)>,
     pub defaults: Defaults,
     /// `concurrency:`: one pipeline of the group runs at a time.
@@ -26,7 +28,8 @@ pub struct Workflow {
 
 /// GitHub's `concurrency:`. On a workflow: one pipeline of the group runs
 /// at a time, the newest waits (or, with `cancel_in_progress`, cancels the
-/// others). On a job: one job of the group runs at a time (a resource group).
+/// others). On a job: one job of the group runs at a time (a resource group),
+/// and with `cancel_in_progress` it cancels those of older pipelines.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Concurrency {
     pub group: Text,
@@ -139,6 +142,7 @@ pub enum InputKind {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WorkflowFilter {
+    pub pos: Pos,
     /// Names of the workflows whose end triggers this one.
     pub workflows: Vec<String>,
     /// Empty: any.
@@ -164,6 +168,8 @@ pub struct Job {
     /// request changed a file they let through (GitLab's `rules:changes`).
     pub paths: Option<Vec<String>>,
     pub paths_ignore: Option<Vec<String>>,
+    /// `exists:`: planned only when a file of the commit matches.
+    pub exists: Option<Vec<String>>,
     pub when: JobWhen,
     pub allow_failure: AllowFailure,
     pub timeout_secs: Option<u64>,
@@ -371,12 +377,35 @@ pub struct Matrix {
     pub axes: Vec<(String, Vec<String>)>,
     pub include: Vec<Vec<(String, String)>>,
     pub exclude: Vec<Vec<(String, String)>>,
+    /// One job of it that fails cancels the others (off unless asked for).
+    pub fail_fast: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageSpec {
     pub name: Text,
     pub entrypoint: Option<Vec<String>>,
+    pub pull_policy: Option<PullPolicy>,
+    /// `linux/arm64`, one of [`PLATFORMS`] once rendered.
+    pub platform: Option<Text>,
+}
+
+/// What `platform:` takes, as registries name them.
+pub const PLATFORMS: [&str; 10] = [
+    "linux/amd64",
+    "linux/arm64",
+    "linux/386",
+    "linux/arm/v7",
+    "linux/arm/v6",
+    "linux/riscv64",
+    "linux/ppc64le",
+    "linux/s390x",
+    "linux/loong64",
+    "linux/mips64le",
+];
+
+pub fn check_platform(p: &str) -> Result<(), String> {
+    if PLATFORMS.contains(&p) { Ok(()) } else { Err(format!("`{p}` is not a platform: {}", PLATFORMS.join(", "))) }
 }
 
 #[derive(Debug, Clone, PartialEq)]

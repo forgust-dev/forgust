@@ -459,10 +459,19 @@
       "access_token": "Access token"
     },
     "does": {
-      "pull_code": "Pulls code",
-      "push_code": "Pulls and pushes code",
-      "pull_images": "Pulls images",
-      "push_images": "Pulls and pushes images",
+      "code_1": "Pulls code",
+      "code_2": "Pulls and pushes code",
+      "code_3": "Pulls and pushes code, protected branches too",
+      "images_1": "Pulls images and charts",
+      "images_2": "Pulls, pushes and deletes images and charts",
+      "project_1": "Reads the whole project",
+      "project_1_settings": "Reads the whole project and its settings",
+      "project_2": "Changes the whole project",
+      "project_3": "Changes the whole project and its settings",
+      "projects_1": "Reads whole projects",
+      "projects_1_settings": "Reads whole projects and their settings",
+      "projects_2": "Changes whole projects",
+      "projects_3": "Changes whole projects and their settings",
       "read_api": "Reads the API",
       "api": "Reads and changes through the API",
       "mcp": "Reads over MCP"
@@ -476,72 +485,119 @@
     "expires": "expires {{when}}",
     "no_expiry": "never expires",
     "overlap": "old secret stops {{when}}",
-    "purpose": "What does it need to do?",
-    "purposes": {
-      "pull_code": {
-        "name": "Pull code",
-        "hint": "A server that clones or updates"
+    "lines": {
+      "code": {
+        "name": "Repository",
+        "names": "Repositories",
+        "about": "the code"
       },
-      "push_code": {
-        "name": "Push code",
-        "hint": "A script that commits"
+      "images": {
+        "name": "Registries",
+        "about": "container images, Helm charts"
       },
-      "pull_images": {
-        "name": "Pull images",
-        "hint": "Docker, Compose, Kubernetes"
-      },
-      "push_images": {
-        "name": "Push images",
-        "hint": "A build outside Forgust"
-      },
-      "api": {
-        "name": "Call the API",
-        "hint": "A script or another service"
-      },
-      "other": {
-        "name": "Something else",
-        "hint": "Choose the token and its scopes"
+      "project": {
+        "name": "Whole project",
+        "names": "Whole projects",
+        "about": "the two above, issues, merge requests, pipelines",
+        "about_code": "the code, issues, merge requests, pipelines"
       }
     },
+    "boxes": {
+      "code_1": {
+        "name": "Clone and pull",
+        "for": "A server that deploys"
+      },
+      "code_2": {
+        "name": "Push",
+        "for": "A script that commits"
+      },
+      "code_3": {
+        "name": "Protected branches",
+        "for": "A release bot"
+      },
+      "images_1": {
+        "name": "Pull",
+        "for": "Docker, Kubernetes"
+      },
+      "images_2": {
+        "name": "Push and delete",
+        "for": "A build outside Forgust"
+      },
+      "project_1": {
+        "name": "Read",
+        "for": "An AI assistant"
+      },
+      "project_2": {
+        "name": "Make changes",
+        "for": "A bot, a script"
+      },
+      "project_3": {
+        "name": "Change settings",
+        "for": "Terraform"
+      }
+    },
+    "ways": {
+      "name": "Connects with",
+      "about": "an SSH key opens the repository only",
+      "token": {
+        "name": "Token",
+        "for": "Over HTTPS"
+      },
+      "new_key": {
+        "name": "New SSH key",
+        "for": "Made by Forgust"
+      },
+      "own_key": {
+        "name": "Existing SSH key",
+        "for": "Paste its public key"
+      }
+    },
+    "not_ssh": "not with an SSH key",
+    "by_rule": "Depends on their rule",
+    "with": "With {{name}}",
+    "settings_too": "Settings included",
     "name_example": "prod-server",
     "name_hint": "The machine or service it is for. One each: you can then stop one without the others.",
-    "over": "Connects with",
-    "over_https": "A token (HTTPS)",
-    "over_ssh": "An SSH key",
-    "keygen": "Made on the machine with <code>ssh-keygen -t ed25519</code>; paste the <code>.pub</code> file.",
-    "key_protected": "A protected branch takes its pushes once that branch's rule allows deploy keys.",
-    "guarded": "It pushes to protected branches",
-    "guarded_off": "Without this, protected branches refuse its pushes.",
-    "guarded_on": "It acts as a bot, with the role below: choose one that the branch's rule lets push.",
-    "api_access": "It may",
-    "api_read": "Read",
-    "api_write": "Read and change",
-    "type": "Type",
-    "scopes": "Scopes",
-    "role": "Role",
-    "role_hint": "It acts as a bot with this role: the lowest that does the work.",
+    "public_key": "The line in its <code>.pub</code> file.",
     "expiry": "Expires",
     "last_day": "Last day",
-    "terms": {
-      "days_one": "In {{count}} day ({{date}})",
-      "days_many": "In {{count}} days ({{date}})",
-      "days_other": "In {{count}} days ({{date}})",
-      "never": "Never",
-      "date": "On a date…"
+    "term": {
+      "days_one": "In {{count}} day",
+      "days_many": "In {{count}} days",
+      "days_other": "In {{count}} days",
+      "date": "On a date",
+      "never": "Never"
     },
     "on_machine": "On the machine",
     "key_added": "The key can be used now.",
+    "copy_key": "Copy this private key now. It will not be shown again.",
+    "not_served": {
+      "given": "Not used yet",
+      "rotated": "New secret not used yet",
+      "key": "Key not used yet"
+    },
+    "served": {
+      "given": "Used {{when}}",
+      "rotated": "New secret used {{when}}",
+      "key": "Key used {{when}}"
+    },
     "recipe": {
       "git": "Git",
       "docker": "Docker",
+      "helm": "Helm",
       "kubernetes": "Kubernetes",
-      "api": "API"
+      "api": "API",
+      "assistant": "Assistant"
     },
     "recipe_note": {
       "git": "Git keeps this address in the clone: later pulls need nothing more.",
+      "new_key": "The key is saved in <code>{{file}}</code> and the clone keeps using it: later pulls need nothing more.",
       "docker": "Docker Compose uses the same sign-in.",
+      "helm_push": "<code>helm package .</code> makes the file to push.",
+      "helm_pull": "Replace <code>CHART</code> with the chart's name.",
       "kubernetes": "Then name <code>{{secret}}</code> under <code>imagePullSecrets</code> in the pod.",
-      "api": "The same header works on every address of the API."
+      "api": "The same header works on every address of the API.",
+      "assistant": "Other assistants take the same address and the same header."
     },
     "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
     "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",

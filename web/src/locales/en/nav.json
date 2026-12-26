@@ -22,7 +22,9 @@
     "schedules": "Schedules",
     "deploy": "Deploy",
     "releases": "Releases",
-    "container_registry": "Container registry",
+    "registries": "Registries",
+    "containers": "Containers",
+    "helm": "Helm",
     "environments": "Environments",
     "security": "Security",
     "findings": "Findings",
@@ -30,6 +32,11 @@
     "analytics": "Analytics",
     "members": "Members",
     "settings": "Settings"
+  },
+  "push": {
+    "title": "Push to a registry",
+    "files": "Generic files",
+    "soon": "Soon"
   },
   "settings": {
     "general": "General",
@@ -48,6 +55,7 @@
     "projects": "Projects",
     "storage": "Storage",
     "runners": "Runners",
+    "actions": "Actions",
     "dependency-updates": "Dependency updates",
     "security-scanning": "Security scanning",
     "ai-review": "AI review",
@@ -193,6 +201,7 @@
     "variables": "CI/CD variables",
     "protected_environments": "Protected environments",
     "pages": "Pages",
+    "pipeline_badge": "Pipeline badge",
     "coverage_badge": "Coverage badge",
     "job_token_access": "Job token access",
     "security_scanning": "Security scanning",

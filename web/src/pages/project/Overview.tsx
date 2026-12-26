@@ -31,9 +31,10 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { FileIcon } from "../../components/FileIcon";
-import { api, botName, encPath, filesLink, qs, refLink, refName, type S } from "../../api/client";
-import { AS_TYPED, Avatar, awaiting, Badge, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy, levelMark } from "../../components/ui";
+import { api, botName, encPath, filesLink, nameOf, qs, refLink, refName, type S } from "../../api/client";
+import { AS_TYPED, Avatar, awaiting, Badge, CopyCommand, CopyIcon, ErrorBox, Field, Spinner, StateBadge, Tile, useCopy, levelMark } from "../../components/ui";
 import { Segmented, Select } from "../../components/controls";
+import { KindIcon, partOf, registryLink, takeCommand } from "../../components/registry";
 import { VisibilityBadge } from "../../components/visibility";
 import { FormActions, FormDialog } from "../../components/FormDialog";
 import { ago, inLocale, listed, moment, size } from "../../words";
@@ -214,6 +215,12 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const entries = useRootEntries(p.id, ref);
   const readme = useRootReadme(p.id, ref);
   const releases = useReleases(p.id);
+  // the project says whether its registry holds something: not asked for otherwise
+  const image = useQuery({
+    queryKey: ["registry", p.id, "newest"],
+    queryFn: () => api.get<S["NewestPush"] | null>(`/projects/${p.id}/registry/newest`),
+    enabled: p.registry_parts.length > 0,
+  });
   const milestones = useMilestones(p.id, "active");
   const environments = useEnvironments(p.id);
   const production = useProduction(p.id, environments.data);
@@ -241,7 +248,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   // asked now and not waited for (slow on a big repository): its rows keep their place
   const stats = useRepoStats(p.id, ref);
   if (
-    [branch, entries.resolved, entries.root, readme, releases, milestones, environments, pages, contributors, install, broken, parts].some(awaiting) ||
+    [branch, entries.resolved, entries.root, readme, releases, image, milestones, environments, pages, contributors, install, broken, parts].some(awaiting) ||
     (onParts && going.waiting && shown !== p.id) ||
     !pictures ||
     production.pending ||
@@ -287,6 +294,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
           production={production.rows}
           site={site}
           release={releases.data?.[0]}
+          image={image.data}
           milestone={shownMilestone(milestones.data)}
         />
         <AboutCard ctx={ctx} gitRef={ref} started={contributors.data?.first_day} />
@@ -1033,8 +1041,8 @@ const BROKEN_SHOWN = 3;
 /**
  * Where the project is: its default branch's own latest pipeline and the parts of the Smart View
  * broken there now, each with who to ask; production (its address and its newest deployment that
- * ran) and its Pages site, its latest release, and the milestone it works towards. Each row only
- * when the project has it; no card when it has none.
+ * ran) and its Pages site, its latest release, the image pushed last, and the milestone it works
+ * towards. Each row only when the project has it; no card when it has none.
  */
 function WhereItIs({
   ctx,
@@ -1043,6 +1051,7 @@ function WhereItIs({
   production = [],
   site,
   release,
+  image,
   milestone,
 }: {
   ctx: Ctx;
@@ -1051,11 +1060,12 @@ function WhereItIs({
   production?: Ran[];
   site?: S["PagesInfo"];
   release?: S["ReleaseDto"];
+  image?: S["NewestPush"] | null;
   milestone?: S["Milestone"];
 }) {
   const { t } = useTranslation("overview");
   const parts = broken?.blocks ?? [];
-  if (!pipeline && !parts.length && production.length === 0 && !site && !release && !milestone) return null;
+  if (!pipeline && !parts.length && production.length === 0 && !site && !release && !image && !milestone) return null;
   const more = parts.length - Math.min(parts.length, BROKEN_SHOWN) + (broken?.more ?? 0);
   const ref = ctx.p.default_branch ?? "main";
   const progress = milestone && progressOf(milestone);
@@ -1130,6 +1140,7 @@ function WhereItIs({
             </div>
           </li>
         )}
+        {image && <ImageRow web={ctx.web} image={image} />}
         {milestone && progress && (
           <li>
             <MilestoneIcon size={15} />
@@ -1151,6 +1162,39 @@ function WhereItIs({
         )}
       </ul>
     </section>
+  );
+}
+
+/** The image pushed last (a chart, where there is no image), under its most precise tag, into that tag's
+ *  page, and its command to copy; then how many more there are, into their list. */
+function ImageRow({ web, image }: { web: string; image: S["NewestPush"] }) {
+  const { t } = useTranslation("overview");
+  const part = partOf(image.kind);
+  const chart = part === "helm";
+  const name = `${image.repository || nameOf(image.location)}:${image.tag}`;
+  return (
+    <li>
+      <KindIcon kind={image.kind} size={15} />
+      <div className="grow">
+        <div className="where-image">
+          <Link to={registryLink(web, part, image.repository_id, image.tag)}>
+            <strong>{name}</strong>
+          </Link>
+          <CopyCommand text={takeCommand(part, image.location, image.tag)} of={name} />
+        </div>
+        <span>
+          {t(chart ? "where.pushed_chart" : "where.pushed_image", { when: ago(image.updated_at) })}
+          {image.others > 0 && (
+            <>
+              {" · "}
+              <Link className="where-more" to={registryLink(web, part)}>
+                {t(chart ? "where.more_charts" : "where.more_images", { count: image.others })}
+              </Link>
+            </>
+          )}
+        </span>
+      </div>
+    </li>
   );
 }
 

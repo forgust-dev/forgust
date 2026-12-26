@@ -102,6 +102,16 @@ impl ProtectedTag {
     }
 }
 
+/// Why `rules` keep a role from `tag`: None when they don't (no rule matches it, or one lets the role;
+/// the most permissive applies, as in GitLab), else the lowest role they let, `Some(None)` for no one.
+pub fn tag_refusal(rules: &[ProtectedTag], tag: &str, level: i16) -> Option<Option<i16>> {
+    let matching: Vec<_> = rules.iter().filter(|r| r.matches(tag)).collect();
+    if matching.is_empty() || matching.iter().any(|r| r.allows(level)) {
+        return None;
+    }
+    Some(matching.iter().map(|r| r.create_access_level).filter(|l| *l > 0).min().map(|l| l.max(crate::access::DEVELOPER)))
+}
+
 pub async fn tags(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<ProtectedTag>> {
     sqlx::query_as!(
         ProtectedTag,

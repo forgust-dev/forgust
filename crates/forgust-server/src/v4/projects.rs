@@ -314,9 +314,9 @@ pub async fn commit(State(state): State<AppState>, Viewer(v): Viewer, Path((id, 
     let full = commit_of(&state, &p, Some(&sha)).await?;
     let c = state.storage.commit(p.id, &full).await?.ok_or(ApiError::NotFound)?;
     let mut out = j::commit(&state.cfg, &p, &c);
-    let last = forgust_db::ci::list_pipelines(&state.db, p.id, None, None, Some(&full), 1, 0).await?;
-    out["last_pipeline"] = last.first().map(|pl| j::pipeline(&state.cfg, &p, pl)).unwrap_or(Value::Null);
-    out["status"] = last.first().map(|pl| json!(pl.status)).unwrap_or(Value::Null);
+    let last = forgust_db::ci::newest_pipelines_of(&state.db, p.id, std::slice::from_ref(&full)).await?.pop();
+    out["last_pipeline"] = last.as_ref().map(|pl| j::pipeline(&state.cfg, &p, pl)).unwrap_or(Value::Null);
+    out["status"] = last.as_ref().map(|pl| json!(pl.status)).unwrap_or(Value::Null);
     Ok(Json(out))
 }
 

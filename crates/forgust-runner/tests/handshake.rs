@@ -94,7 +94,7 @@ fn job(id: i64) -> Job {
         project: ProjectRef { id: 1, path: "acme/app".into() },
         token: "t".into(),
         timeout_secs: 60,
-        image: Some(Image { name: "alpine".into(), entrypoint: None, credentials: None }),
+        image: Some(Image::new("alpine")),
         services: vec![],
         env: vec![],
         runtime_env: vec![],

@@ -1,14 +1,19 @@
 //! Whole workflow files: what's read, what's refused (and where), what's planned.
 
+mod common;
+
 use forgust_runner_protocol::job::{Piece, Shell, StepKind, StepVar, Text, When};
-use forgust_workflows::model::{AllowFailure, JobWhen, MergeRequestAction, WorkflowFilter};
+use forgust_workflows::model::{AllowFailure, JobWhen, MergeRequestAction};
 use forgust_workflows::{Context, ErrorKind, Errors, Event, GitRef, PlannedJob, Workflow, parse, plan};
 use indexmap::IndexMap;
 
 const FILE: &str = ".forgust/workflows/ci.yml";
 
+/// It reads, and editors say so too.
 fn ok(src: &str) -> Workflow {
-    parse(src, FILE).unwrap_or_else(|e| panic!("{e}"))
+    let wf = parse(src, FILE).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(common::refused(src), Vec::<String>::new(), "the JSON schema refuses it:\n{src}");
+    wf
 }
 
 fn errs(src: &str) -> Errors {
@@ -30,6 +35,7 @@ fn ctx(event: Event, git_ref: GitRef) -> Context {
         base_ref: None,
         head_ref: None,
         runs_on_images: Default::default(),
+        files: Err("not listed".into()),
     }
 }
 
@@ -400,7 +406,7 @@ jobs:
     assert!(e.contains("no earlier step of this job has the id `later`"), "{e}");
     assert!(bad("      - id: a\n        run: 'true'\n      - run: echo ${{ steps.a.result }}\n").contains("a step has `outputs.NAME`"));
     assert!(bad("      - run: echo ${{ failure() }}\n").contains("`failure()` is for `if:`"));
-    assert!(bad("      - run: echo ${{ runner.name }}\n").contains("`runner` has `os`, `arch` and `temp`"));
+    assert!(bad("      - run: echo ${{ runner.name }}\n").contains("`runner` has `os`, `arch`, `temp`"));
     let e = bad("      - id: a\n        run: 'true'\n      - name: ${{ steps.a.outputs.x }}\n        run: 'true'\n");
     assert!(e.contains("is only known while the job runs, and this value is decided when the pipeline is created"), "{e}");
     let wf = ok(
@@ -439,7 +445,7 @@ fn expressions_are_checked_where_they_are_decided() {
 
 #[test]
 fn tags_and_other_triggers() {
-    let mut wf = ok("on:\n  push: { tags: ['v*'] }\n  api:\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
+    let wf = ok("on:\n  push: { tags: ['v*'] }\n  api:\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
     assert!(wf.triggered_by(&Event::Push { git_ref: GitRef::Tag("v1.0".into()), changed: None }));
     assert!(!wf.triggered_by(&Event::Push { git_ref: GitRef::Tag("nightly".into()), changed: None }));
     assert!(!wf.triggered_by(&Event::Push { git_ref: GitRef::Branch("main".into()), changed: None }), "tag filters only: no branches");
@@ -452,12 +458,17 @@ fn tags_and_other_triggers() {
     let wf_both = ok("on: [push, tag]\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
     assert!(wf_both.triggered_by(&Event::Push { git_ref: GitRef::Tag("v1.0".into()), changed: None }));
 
-    // nothing creates workflow events yet: refused, after being checked
-    let e = errs(
-        "on:\n  push:\n  workflow: { workflows: [CI], conclusions: [success] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n",
-    );
-    assert!(e.0.iter().all(|e| e.kind == ErrorKind::Unsupported), "{e}");
-    assert!(e.to_string().contains(":3:3: on.workflow: not supported yet: `workflow`"), "{e}");
+    let after = |name: &str, filter: &str| {
+        format!("name: {name}\non:\n  workflow: {filter}\ndefaults: {{ image: alpine }}\njobs:\n  t: {{ steps: [{{ run: x }}] }}\n")
+    };
+    let mut wf = ok(&after("Deploy", "{ workflows: [CI], conclusions: [success] }"));
+    assert!(wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "success".into() }));
+    assert!(!wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "failure".into() }));
+    assert!(!wf.triggered_by(&Event::Workflow { name: "Docs".into(), conclusion: "success".into() }));
+    let e = errs(&after("CI", "{ workflows: [Docs, CI] }")).to_string();
+    assert!(e.contains("on.workflow: `CI` is this workflow"), "{e}");
+    let e = errs(&after("Deploy", "{ workflows: [CI], conclusions: [passed] }")).to_string();
+    assert!(e.contains("unknown conclusion `passed`"), "{e}");
     let e = errs("on: { schedule: [{ cron: '0 3 * *' }] }\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: x }] }\n");
     assert!(e.to_string().contains("a cron line has 5 fields"), "{e}");
     let e = errs(
@@ -474,12 +485,8 @@ fn tags_and_other_triggers() {
             forgust_workflows::model::Cron { cron: "30 1 * * 1".into(), timezone: "UTC".into() },
         ]
     );
-    // what a workflow event will do, once it runs
     wf.on.schedule = vec![forgust_workflows::model::Cron { cron: "0 3 * * *".into(), timezone: "UTC".into() }];
-    wf.on.workflow = Some(WorkflowFilter { workflows: vec!["CI".into()], conclusions: vec!["success".into()] });
     assert!(wf.triggered_by(&Event::Schedule { cron: "0 3 * * *".into() }));
-    assert!(wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "success".into() }));
-    assert!(!wf.triggered_by(&Event::Workflow { name: "CI".into(), conclusion: "failure".into() }));
 
     let wf =
         ok("on: [push, tag]\ndefaults: { image: alpine }\njobs:\n  t: { steps: [{ run: 'echo ${{ event }} ${{ github.ref_type }}' }] }\n");
@@ -1128,22 +1135,155 @@ jobs:
     concurrency: "deploy-${{ ref }}"
     steps: [{ run: ./deploy }]
   docs:
-    concurrency: { group: docs }
+    concurrency: { group: docs, cancel-in-progress: true }
     steps: [{ run: ./docs }]
 "#);
     assert_eq!(forgust_workflows::plan::concurrency(&wf, &push("main")).unwrap(), Some(("ci-main".into(), true)));
     let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
     let group = |n: &str| jobs.iter().find(|j| j.name == n).unwrap().resource_group.clone();
     assert_eq!((group("deploy"), group("docs")), (Some("deploy-main".into()), Some("docs".into())));
+    let cancels = |n: &str| jobs.iter().find(|j| j.name == n).unwrap().cancel_in_progress;
+    assert_eq!((cancels("deploy"), cancels("docs")), (false, true), "asked for on the job, not taken from the workflow");
     let plain = ok("on: push\nconcurrency: deploy\ndefaults: { image: alpine }\njobs:\n  a: { steps: [{ run: x }] }\n");
     assert_eq!(forgust_workflows::plan::concurrency(&plain, &push("main")).unwrap(), Some(("deploy".into(), false)));
 
     let refused =
         |job: &str| errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  d:\n    steps: [{{ run: x }}]\n{job}")).to_string();
-    assert!(refused("    concurrency: { group: g, cancel-in-progress: true }\n").contains("on a job comes later"));
+    assert!(refused("    concurrency: { cancel-in-progress: true }\n").contains("add the `group`"));
+    assert!(refused("    concurrency: { group: g, cancel_in_progress: true }\n").contains("write `cancel-in-progress`"));
+    // `github.head_ref` is a merge request's: a push would share one group with every branch's
+    let wf = ok("on: push\ndefaults: { image: alpine }\njobs:\n  d: { concurrency: '${{ github.head_ref }}', steps: [{ run: x }] }\n");
+    assert!(plan(&wf, &push("main")).unwrap_err().to_string().contains("the group's name is empty here"));
+    let wf = ok("on: push\nconcurrency: '${{ github.head_ref }}'\ndefaults: { image: alpine }\njobs:\n  d: { steps: [{ run: x }] }\n");
+    let refused_group = forgust_workflows::plan::concurrency(&wf, &push("main")).unwrap_err().to_string();
+    assert!(refused_group.contains("the group's name is empty here"), "{refused_group}");
     assert!(refused("    resource_group: production\n").contains("concurrency: { group: NAME }"));
     assert!(refused("    interruptible: true\n").contains("cancel-in-progress"));
     assert!(refused("    concurrency: { cancel: true }\n").contains("`group`"));
+}
+
+#[test]
+fn a_workflow_s_if_decides_whether_it_makes_a_pipeline() {
+    let src = |cond: &str| {
+        format!(
+            "on: [push, manual]\nif: {cond}\nconcurrency: '${{{{ github.head_ref }}}}'\ndefaults: {{ image: alpine }}\njobs:\n  a: {{ steps: [{{ run: x }}] }}\n  b: {{ if: always(), steps: [{{ run: x }}] }}\n"
+        )
+    };
+    let wf = ok(&src("github.ref_name == 'main' && vars.DEPLOY == 'yes'").replace("concurrency: '${{ github.head_ref }}'\n", ""));
+    assert_eq!(names(&plan(&wf, &push("main")).unwrap()), ["a", "b"]);
+    assert!(plan(&wf, &push("feature")).unwrap().is_empty(), "a job's `always()` too");
+    assert!(plan(&ok(&src("false")), &push("main")).unwrap().is_empty());
+    // decided first: a group it would have no name for is no error
+    let group = |cond: &str| forgust_workflows::plan::concurrency(&ok(&src(cond)), &push("main"));
+    assert_eq!(group("${{ github.head_ref != '' }}").unwrap(), None);
+    assert!(group("true").is_err());
+
+    // skipped, it isn't asked for its inputs, unless its `if:` reads them
+    let asks = |cond: &str| {
+        let wf = ok(&format!(
+            "on: {{ manual: {{ inputs: {{ v: {{ required: true }} }} }} }}\nif: {cond}\ndefaults: {{ image: alpine }}\njobs:\n  a: {{ steps: [{{ run: x }}] }}\n"
+        ));
+        plan(&wf, &ctx(Event::Manual, GitRef::Branch("feature".into())))
+    };
+    assert!(asks("github.ref_name == 'main'").unwrap().is_empty());
+    for cond in ["github.ref_name == 'feature'", "inputs.v == 'x'"] {
+        assert!(asks(cond).unwrap_err().to_string().contains("input `v` is required"), "{cond}");
+    }
+
+    for (cond, says) in [
+        ("success()", "a workflow's `if:` is decided when the pipeline is created, and `success()`"),
+        ("always()", "a workflow's `if:` is decided"),
+        ("env.X == 'y'", "a workflow's `if:` is decided"),
+        ("secrets.X != ''", "a workflow's `if:` is decided"),
+        ("nope.x == 'y'", "nope"),
+    ] {
+        let e = errs(&src(cond)).to_string();
+        assert!(e.contains(":2:5: if: ") && e.contains(says), "{cond}: {e}");
+    }
+    let e = match parse(&src("matrix.os == 'x'"), FILE) {
+        Ok(wf) => plan(&wf, &push("main")).expect_err("no matrix here"),
+        Err(e) => e,
+    };
+    assert!(e.to_string().contains("matrix"), "{e}");
+    assert!(errs("on: push\nrules: []\njobs: {}\n").to_string().contains("`if:`"));
+}
+
+#[test]
+fn a_job_s_exists_looks_through_the_commit_s_files() {
+    let wf = ok(r#"
+on: push
+defaults: { image: alpine }
+jobs:
+  image: { exists: Dockerfile, steps: [{ run: x }] }
+  docs: { exists: ["docs/**", "!docs/old/**"], steps: [{ run: x }] }
+  push: { needs: image, steps: [{ run: x }] }
+  report: { needs: [{ job: image, optional: true }], steps: [{ run: x }] }
+  main: { exists: Dockerfile, if: "github.ref_name == 'main'", steps: [{ run: x }] }
+  any: { steps: [{ run: x }] }
+"#);
+    let of = |branch: &str, files: &[&str]| {
+        let mut c = push(branch);
+        c.files = Ok(files.iter().map(|f| f.to_string()).collect());
+        let mut n: Vec<String> = plan(&wf, &c).unwrap().into_iter().map(|j| j.name).collect();
+        n.sort();
+        n.join(" ")
+    };
+    assert_eq!(of("main", &["src/main.rs", "sub/Dockerfile", "docs/old/a.md"]), "any report", "from the root; `!` leaves out");
+    assert_eq!(of("main", &["Dockerfile", "docs/a.md"]), "any docs image main push report");
+    assert_eq!(of("dev", &["Dockerfile"]), "any image push report", "its `if:` too");
+    // files that can't be listed are no reason to leave a job out in silence
+    let mut c = push("main");
+    c.files = Err("the commit has more than 5 files".into());
+    assert!(plan(&wf, &c).unwrap_err().to_string().contains("jobs.image.exists: the commit has more than 5 files"));
+    assert!(plan(&wf, &push("main")).is_err());
+
+    for (exists, says) in [
+        ("[]", "name a file"),
+        ("['!a']", "name a file"),
+        ("''", "an empty pattern"),
+        ("['a[']", "not a valid pattern"),
+        ("./Dockerfile", "from the repository's root"),
+        ("/Dockerfile", "from the repository's root"),
+        ("docker/", "write `docker/**`"),
+        ("'${{ ref }}.txt'", "written out"),
+    ] {
+        let src = format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  a:\n    exists: {exists}\n    steps: [{{ run: x }}]\n");
+        let e = errs(&src).to_string();
+        assert!(e.contains(says), "{exists}: {e}");
+    }
+    // dotfiles are files like others
+    ok("on: push\ndefaults: { image: alpine }\njobs:\n  a: { exists: .eslintrc, steps: [{ run: x }] }\n");
+}
+
+#[test]
+fn an_image_s_pull_policy_and_platform() {
+    use forgust_runner_protocol::job::PullPolicy;
+    let wf = ok(r#"
+on: push
+defaults: { image: { name: alpine, pull-policy: always } }
+jobs:
+  a: { steps: [{ run: x }] }
+  b:
+    matrix: { arch: [amd64, arm/v7] }
+    image: { name: rust, platform: "linux/${{ matrix.arch }}" }
+    services:
+      db: { image: { name: postgres, platform: linux/arm64, pull-policy: never } }
+      plain: valkey
+    steps: [{ run: x }]
+"#);
+    let jobs = plan(&wf, &push("main")).unwrap();
+    let options = |i: &forgust_runner_protocol::job::Image| (i.pull_policy, i.platform.clone());
+    let image = |n: usize| options(jobs[n].image.as_ref().unwrap());
+    assert_eq!(image(0), (Some(PullPolicy::Always), None));
+    assert_eq!((image(1), image(2)), ((None, Some("linux/amd64".into())), (None, Some("linux/arm/v7".into()))));
+    assert_eq!(options(&jobs[1].services[0].image), (Some(PullPolicy::Never), Some("linux/arm64".into())));
+    assert!(!jobs[1].services[1].image.has_options());
+
+    let src = |image: &str| format!("on: push\njobs:\n  a:\n    image: {{ name: x, {image} }}\n    steps: [{{ run: x }}]\n");
+    assert!(errs(&src("pull-policy: sometimes")).to_string().contains("`sometimes` is not a pull policy: `always`"));
+    assert!(errs(&src("pull_policy: always")).to_string().contains("write `pull-policy`"));
+    let e = errs(&src("platform: arm64")).to_string();
+    assert!(e.contains(":4:") && e.contains("`arm64` is not a platform: linux/amd64, linux/arm64"), "{e}");
 }
 
 #[test]
@@ -1153,6 +1293,28 @@ fn matrix_nodes_count_the_planned_jobs() {
     );
     let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(jobs.iter().map(|j| j.node).collect::<Vec<_>>(), [Some((1, 2)), Some((2, 2))], "shard 2 isn't planned");
+}
+
+#[test]
+fn fail_fast_is_asked_for_on_the_matrix() {
+    let planned = |matrix: &str| {
+        let wf = ok(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    matrix: {matrix}\n    steps: [{{ run: x }}]\n"));
+        let jobs = plan(&wf, &push("main")).unwrap_or_else(|e| panic!("{e}"));
+        jobs.iter().map(|j| (j.name.clone(), j.fail_fast)).collect::<Vec<_>>()
+    };
+    let named = |on: bool| vec![("t (1)".to_owned(), on), ("t (2)".to_owned(), on)];
+    assert_eq!(planned("{ shard: [1, 2], fail-fast: true }"), named(true), "no axis of its own");
+    assert_eq!(planned("{ shard: [1, 2], fail-fast: false }"), named(false));
+    assert_eq!(planned("{ shard: [1, 2] }"), named(false), "off unless asked for");
+
+    let refused = |matrix: &str| {
+        errs(&format!("on: push\ndefaults: {{ image: alpine }}\njobs:\n  t:\n    matrix: {matrix}\n    steps: [{{ run: x }}]\n"))
+            .to_string()
+    };
+    assert!(refused("{ shard: [1, 2], fail_fast: true }").contains("write `fail-fast`"));
+    assert!(refused("{ shard: [1, 2], fail-fast: [1] }").contains("fail-fast"));
+    assert!(refused("{ fail-fast: true }").contains("at least one axis"));
+    assert!(refused("{ shard: [1, 2], max-parallel: 1 }").contains("max-parallel"));
 }
 
 #[test]

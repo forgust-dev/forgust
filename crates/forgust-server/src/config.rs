@@ -432,14 +432,7 @@ impl Default for CiConfig {
             action_sources: Vec::new(),
             action_sources_allow_local: false,
             actions_default: "https://github.com".into(),
-            runs_on_images: [
-                ("ubuntu-latest", "buildpack-deps:noble"),
-                ("ubuntu-24.04", "buildpack-deps:noble"),
-                ("ubuntu-22.04", "buildpack-deps:jammy"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            runs_on_images: forgust_workflows::plan::default_runs_on_images(),
             actions_store_max_mb: 2048,
         }
     }

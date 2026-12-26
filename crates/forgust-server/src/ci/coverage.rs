@@ -19,8 +19,6 @@ pub const MAX_BYTES: usize = 64 << 20;
 const MAX_FILES: usize = 20_000;
 /// Lines kept from one report, all files together.
 const MAX_LINES: usize = 2_000_000;
-/// Paths of the repository looked at to resolve the report's.
-const MAX_REPO_PATHS: usize = 500_000;
 
 /// A file as the report names it, with its lines' hits.
 #[derive(Debug, Default, PartialEq)]
@@ -340,7 +338,7 @@ pub async fn store(state: &AppState, build_id: i64) -> anyhow::Result<()> {
             }
         }
     }
-    let (paths, partial_tree) = state.storage.list_paths(b.project_id, &pl.sha, MAX_REPO_PATHS).await?;
+    let (paths, partial_tree) = state.storage.list_paths(b.project_id, &pl.sha, crate::ci::MAX_REPO_PATHS).await?;
     let truncated = parsed.truncated || partial_tree;
     let (files, unresolved) = resolve_all(parsed, &RepoFiles::new(paths, &project.full_path));
     let report = forgust_db::ci::NewCoverageReport { build_id, pipeline_id: b.pipeline_id, unresolved, truncated, error: error.as_deref() };

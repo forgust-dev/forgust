@@ -1,7 +1,7 @@
 import { queryOptions, useQuery, useQueryClient, type QueryClient, keepPreviousData } from "./api/query";
 import { useRef } from "react";
 import i18next from "i18next";
-import { ApiError, api, qs, type S } from "./api/client";
+import { ApiError, api, nameOf, qs, type S } from "./api/client";
 import { pageCode } from "./lazy";
 import { useSession } from "./session";
 
@@ -56,6 +56,17 @@ const workQuery = queryOptions({ queryKey: ["work"], queryFn: () => api.get<S["W
 
 /** Home: review requests, assignments, to-dos (the page and the sidebar badge). */
 export const useWork = (enabled = true) => useQuery({ ...workQuery, enabled });
+
+/** A container image of a project, or a chart: its page, its tags' and their crumbs; told by what is of
+ *  its kind alone, where the two share a name. */
+export const imageQuery = (projectId: number, id: number, part: S["RegistryPart"]) =>
+  queryOptions({
+    queryKey: ["registry", projectId, id, part],
+    queryFn: () => api.get<S["ImageRepository"]>(`/projects/${projectId}/registry/repositories/${id}${qs({ charts: part === "helm" })}`),
+  });
+
+/** An image goes by the last part of its address: the project's own by the project's. */
+export const imageName = (image: S["ImageRepository"]) => image.name || nameOf(image.location);
 
 /** Where each kind of notification goes (the settings tab, and the bell for what shows on screen). */
 export const useNotificationChannels = () =>

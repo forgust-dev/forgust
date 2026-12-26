@@ -103,9 +103,9 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         subgroup_creation_level: access::name(ns.subgroup_creation_level).into(),
     });
     Ok(Json(GroupDetail {
-        can_create_project: can_group(&state, &p, GroupAction::CreateProject, &ns).await?,
-        can_create_subgroup: can_group(&state, &p, GroupAction::CreateSubgroup, &ns).await?,
-        can_admin: can_group(&state, &p, GroupAction::Admin, &ns).await?,
+        can_create_project: crate::auth::authz::asking(can_group(&state, &p, GroupAction::CreateProject, &ns)).await?,
+        can_create_subgroup: crate::auth::authz::asking(can_group(&state, &p, GroupAction::CreateSubgroup, &ns)).await?,
+        can_admin: crate::auth::authz::asking(can_group(&state, &p, GroupAction::Admin, &ns)).await?,
         access_level: access::name(level).into(),
         ancestors: ancestors.iter().map(|a| Breadcrumb { id: a.id, name: a.name.clone(), full_path: a.full_path.clone() }).collect(),
         policy,
@@ -413,6 +413,8 @@ pub async fn unshare(
 pub struct CreateAccessToken {
     pub name: String,
     pub access_level: String,
+    /// `api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the
+    /// registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads).
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }
@@ -490,6 +492,7 @@ pub async fn list_bot_tokens(state: &AppState, source_type: &str, source_id: i64
                 created_at: t.created_at,
                 last_used_at: t.last_used_at,
                 previous_expires_at: t.previous_expires_at,
+                secret_used_at: t.secret_used_at,
             });
         }
     }
@@ -608,7 +611,7 @@ pub async fn rotate_deploy(
     )
     .await?
     .ok_or(ApiError::NotFound)?;
-    let target = project_id.map(|i| ("project", i)).or(namespace_id.map(|i| ("namespace", i)));
+    let target = services::owner_target(project_id, namespace_id);
     let details = json!({ "name": name, "overlap_hours": req.overlap_hours });
     services::audit(state, principal, "deploy_token_rotated", target, details, None).await;
     Ok(NewToken { id: token_id, token, username: Some(username) })
@@ -715,7 +718,7 @@ pub async fn create_deploy(
         principal.id(),
     )
     .await?;
-    let target = project_id.map(|i| ("project", i)).or(namespace_id.map(|i| ("namespace", i)));
+    let target = services::owner_target(project_id, namespace_id);
     services::audit(state, principal, "deploy_token_created", target, json!({ "name": req.name, "scopes": req.scopes }), None).await;
     Ok(NewToken { id, token, username: Some(username) })
 }

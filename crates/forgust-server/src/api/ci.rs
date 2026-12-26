@@ -19,6 +19,7 @@ use crate::auth::{Admin, Principal, SignedIn, Viewer};
 use crate::ci::{forgust_runner, pipeline as pl, trace};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
+use crate::services;
 use crate::state::AppState;
 
 // ================================================================ runners
@@ -190,8 +191,29 @@ fn new_token(state: &AppState, id: i64, token: &str) -> NewRunnerToken {
     NewRunnerToken { id, token, url }
 }
 
+/// What a runner takes, for the audit log.
+fn runner_rules(r: &Runner) -> serde_json::Value {
+    json!({
+        "runner": r.id,
+        "kind": r.kind,
+        "name": r.description,
+        "tags": r.tags,
+        "run_untagged": r.run_untagged,
+        "protected_only": r.protected_only,
+        "paused": r.paused,
+        "maximum_timeout_secs": r.maximum_timeout_secs,
+        "host": r.host,
+    })
+}
+
+async fn audit_runner(state: &AppState, p: &Principal, action: &str, r: &Runner) {
+    let details = json!({ "runner": r.id, "name": r.description, "kind": r.kind });
+    services::audit(state, p, action, services::owner_target(r.project_id, r.group_id), details, None).await;
+}
+
 async fn create_runner(
     state: &AppState,
+    p: &Principal,
     kind: &str,
     group_id: Option<i64>,
     project_id: Option<i64>,
@@ -220,6 +242,9 @@ async fn create_runner(
         },
     )
     .await?;
+    if let Some(r) = cidb::runner(&state.db, id).await? {
+        audit_runner(state, p, "runner_added", &r).await;
+    }
     Ok(new_token(state, id, &token))
 }
 
@@ -238,7 +263,7 @@ pub async fn create_instance_runner(
     Json(b): Json<RunnerBody>,
 ) -> ApiResult<Json<NewRunnerToken>> {
     p.may_mint_credentials()?;
-    Ok(Json(create_runner(&state, "instance", None, None, me.id, b).await?))
+    Ok(Json(create_runner(&state, &p, "instance", None, None, me.id, b).await?))
 }
 
 /// The group's own runners (group Owners).
@@ -267,7 +292,7 @@ pub async fn create_group_runner(
     if g.kind != "group" {
         return Err(ApiError::bad("runners belong to groups, not personal namespaces"));
     }
-    Ok(Json(create_runner(&state, "group", Some(g.id), None, me.id, b).await?))
+    Ok(Json(create_runner(&state, &p, "group", Some(g.id), None, me.id, b).await?))
 }
 
 /// Runners the project can use (its own, its groups', the instance's).
@@ -307,7 +332,7 @@ pub async fn create_project_runner(
     p.may_mint_credentials()?;
     super::user::require_confirmed(&state, &me)?;
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
-    Ok(Json(create_runner(&state, "project", None, Some(proj.id), me.id, b).await?))
+    Ok(Json(create_runner(&state, &p, "project", None, Some(proj.id), me.id, b).await?))
 }
 
 async fn may_manage_runner(state: &AppState, p: &Principal, r: &Runner) -> ApiResult<bool> {
@@ -367,7 +392,10 @@ pub async fn update_runner(
         },
     )
     .await?;
+    let before = runner_rules(&r);
     let r = cidb::runner(&state.db, id).await?.ok_or(ApiError::NotFound)?;
+    let details = services::settings_change(&before, &runner_rules(&r));
+    services::audit(&state, &p, "runner_changed", services::owner_target(r.project_id, r.group_id), details, None).await;
     Ok(Json(runner_dto(&state, &p, r).await?))
 }
 
@@ -382,6 +410,7 @@ pub async fn delete_runner(
     cidb::delete_runner(&state.db, r.id).await?;
     // a Forgust runner connected to this server process: its session ends
     state.forgust_runners.disconnect(r.id);
+    audit_runner(&state, &p, "runner_removed", &r).await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -452,6 +481,7 @@ pub async fn reset_runner_token(
     // the runner is unregistered: its key no longer connects
     let token = forgust_runner::rotate_token(&state, r.id).await?;
     state.forgust_runners.disconnect(r.id);
+    audit_runner(&state, &p, "runner_token_reset", &r).await;
     Ok(Json(new_token(&state, r.id, &token)))
 }
 
@@ -587,6 +617,10 @@ pub struct PipelineDetail {
     /// The merge request it ran for: its own, the open one from its branch,
     /// or the one whose merge made its commit.
     pub merge_request: Option<forgust_db::merge_requests::MrRef>,
+    /// The pipeline whose end started it (`on: workflow`).
+    pub upstream: Option<cidb::WorkflowPipeline>,
+    /// Its jobs passed, but the workflows that follow it could not be started: Retry starts them.
+    pub could_not_follow: bool,
 }
 
 #[derive(Deserialize)]
@@ -675,7 +709,7 @@ async fn summaries(state: &AppState, list: Vec<Pipeline>) -> ApiResult<Vec<Pipel
 async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeline: Pipeline) -> ApiResult<PipelineDetail> {
     let builds = cidb::builds_of_pipeline(&state.db, pipeline.id).await?;
     let live: Vec<&Build> = builds.iter().filter(|b| !b.retried).collect();
-    let can_run = crate::ci::may_run(state, p, proj, &pipeline.git_ref, pipeline.tag).await?;
+    let can_run = crate::auth::authz::asking(crate::ci::may_run(state, p, proj, &pipeline.git_ref, pipeline.tag)).await?;
     let mut jobs: Vec<JobDto> = builds.iter().map(JobDto::from).collect();
     enrich(state, &mut jobs, proj.id).await?;
     let covered: Vec<f64> = jobs.iter().filter(|j| !j.retried).filter_map(|j| j.coverage).collect();
@@ -691,6 +725,8 @@ async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeli
     .await?;
     Ok(PipelineDetail {
         merge_request,
+        upstream: if pipeline.source == "workflow" { cidb::upstream_of(&state.db, pipeline.id).await? } else { None },
+        could_not_follow: pipeline.status == "failed" && cidb::could_not_follow(&state.db, pipeline.id).await?,
         columns: columns(&live),
         jobs,
         duration: pipeline.duration(),
@@ -723,8 +759,147 @@ pub struct KeyValue {
 pub struct RunPipeline {
     #[serde(rename = "ref")]
     pub git_ref: String,
+    /// The workflow file to run (`.forgust/workflows/deploy.yml`); without
+    /// it, every workflow with `on: manual`.
+    #[serde(default)]
+    pub workflow: Option<String>,
+    /// The workflows' inputs, by their names, and CI/CD variables for every job.
     #[serde(default)]
     pub variables: Vec<KeyValue>,
+}
+
+/// A workflow that can be run by hand.
+#[derive(Serialize, ToSchema)]
+pub struct ManualWorkflow {
+    /// Its file, e.g. `.forgust/workflows/deploy.yml`.
+    pub file: String,
+    pub name: String,
+    pub inputs: Vec<ManualInput>,
+    /// Why the file can't be read: its pipeline would fail.
+    pub error: Option<String>,
+}
+
+/// An input of a workflow's `on: manual`.
+#[derive(Serialize, ToSchema)]
+pub struct ManualInput {
+    pub name: String,
+    pub kind: ManualInputKind,
+    pub description: Option<String>,
+    pub required: bool,
+    pub default: Option<String>,
+    /// What a `choice` chooses from.
+    pub options: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ManualInputKind {
+    String,
+    Boolean,
+    Number,
+    Choice,
+}
+
+#[derive(Deserialize)]
+pub struct ManualWorkflowsQuery {
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+}
+
+/// The workflows of a branch or tag that can be run by hand, with the inputs each takes (anyone who can read the code).
+#[utoipa::path(get, path = "/api/v1/projects/{id}/manual_workflows", params(("ref" = String, Query, description = "Branch or tag")), responses((status = 200, body = [ManualWorkflow])), tag = "ci")]
+pub async fn manual_workflows(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    Path(id): Path<String>,
+    Query(q): Query<ManualWorkflowsQuery>,
+) -> ApiResult<Json<Vec<ManualWorkflow>>> {
+    use forgust_workflows::model::InputKind;
+    let proj = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
+    let (sha, _) = crate::ci::resolve_ref(&state, proj.id, &q.git_ref).await?.ok_or(ApiError::NotFound)?;
+    let read = crate::ci::workflows::manual(&state, proj.id, &sha).await?;
+    let workflows = read.into_iter().map(|(file, wf)| match wf {
+        Err(e) => ManualWorkflow { name: file.clone(), file, inputs: vec![], error: Some(e) },
+        Ok(wf) => {
+            let inputs = wf.on.manual.unwrap_or_default().inputs.into_iter().map(|(name, i)| {
+                let (kind, options) = match i.kind {
+                    InputKind::String => (ManualInputKind::String, vec![]),
+                    InputKind::Boolean => (ManualInputKind::Boolean, vec![]),
+                    InputKind::Number => (ManualInputKind::Number, vec![]),
+                    InputKind::Choice(options) => (ManualInputKind::Choice, options),
+                };
+                ManualInput { name, kind, description: i.description, required: i.required, default: i.default, options }
+            });
+            ManualWorkflow { inputs: inputs.collect(), file, name: wf.name, error: None }
+        }
+    });
+    Ok(Json(workflows.collect()))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct LintWorkflows {
+    /// Branch or tag whose workflows are checked; the default branch without it.
+    #[serde(default, rename = "ref")]
+    pub git_ref: Option<String>,
+    /// The text of a workflow that isn't committed: it alone is checked, beside the ref's others.
+    #[serde(default)]
+    pub content: Option<String>,
+    /// Where `content` goes, `.forgust/workflows/ci.yml` without it.
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+/// Workflow files, checked.
+#[derive(Serialize, ToSchema)]
+pub struct WorkflowLint {
+    /// The commit they were read at; null in an empty repository.
+    pub sha: Option<String>,
+    pub workflows: Vec<crate::ci::workflows::LintedWorkflow>,
+}
+
+/// Check the workflows of a ref, or one that isn't committed yet, without running anything (anyone signed in who can read the code).
+#[utoipa::path(post, path = "/api/v1/projects/{id}/workflow_lint", request_body = LintWorkflows, responses((status = 200, body = WorkflowLint)), tag = "ci")]
+pub async fn lint_workflows(
+    State(state): State<AppState>,
+    SignedIn(_, p): SignedIn,
+    Path(id): Path<String>,
+    Json(req): Json<LintWorkflows>,
+) -> ApiResult<Json<WorkflowLint>> {
+    use crate::ci::workflows as wfs;
+    let proj = project_for(&state, &p, &id, ProjectAction::ReadCode).await?;
+    let sha = match req.git_ref.as_deref().or(proj.default_branch.as_deref()) {
+        Some(r) => crate::ci::resolve_ref(&state, proj.id, r).await?.map(|(sha, _)| sha),
+        None => None,
+    };
+    if sha.is_none() && req.git_ref.is_some() {
+        return Err(ApiError::NotFound);
+    }
+    // up to 50 files of 512 KiB to parse: not on a thread that serves requests
+    let lint =
+        async |files: Vec<wfs::File>| tokio::task::spawn_blocking(move || (wfs::lint(&files), files)).await.map_err(anyhow::Error::from);
+    let committed = async || match &sha {
+        Some(sha) => wfs::files(&state, proj.id, sha).await,
+        None => Ok(vec![]),
+    };
+    let workflows = match (req.content, req.file) {
+        (Some(content), file) => {
+            let file = file.unwrap_or_else(|| format!("{}/ci.yml", forgust_workflows::DIR));
+            if !forgust_workflows::is_workflow_path(&file) {
+                return Err(ApiError::bad(format!("a workflow is a .yml or .yaml file directly in {}", forgust_workflows::DIR)));
+            }
+            let (mut workflows, mut files) = lint(vec![wfs::File::new(file.clone(), content)]).await?;
+            // read as it is typed: the others only when it names one of them
+            if workflows.iter().any(|w| !w.warnings.is_empty()) {
+                files.extend(committed().await?.into_iter().filter(|f| f.path != file));
+                workflows = lint(files).await?.0;
+                workflows.retain(|w| w.file == file);
+            }
+            workflows
+        }
+        (None, Some(_)) => return Err(ApiError::bad("`file` says where `content` goes: give both")),
+        (None, None) => lint(committed().await?).await?.0,
+    };
+    Ok(Json(WorkflowLint { sha, workflows }))
 }
 
 /// Run a pipeline for a branch or tag ("Run pipeline").
@@ -737,13 +912,12 @@ pub async fn run_pipeline(
 ) -> ApiResult<Json<PipelineDetail>> {
     let proj = project_for(&state, &p, &id, ProjectAction::ReadCode).await?;
     let (sha, tag) = runnable_ref(&state, &p, &proj, &req.git_ref).await?;
-    for v in &req.variables {
-        check_variable_name(&v.key)?;
-    }
+    check_run_variables(&state, &proj, &sha, req.workflow.as_deref(), &req.variables).await?;
     let created = pl::create(
         &state,
         pl::Trigger {
             tag,
+            workflow: req.workflow.as_deref(),
             variables: req.variables.iter().map(|v| (v.key.clone(), v.value.clone())).collect(),
             ..pl::Trigger::new(proj.id, &req.git_ref, &sha, "web", Some(me.id))
         },
@@ -773,6 +947,34 @@ async fn runnable_ref(state: &AppState, p: &Principal, proj: &Project, name: &st
 fn check_variable_name(key: &str) -> ApiResult<()> {
     if key.is_empty() || key.len() > 255 || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(ApiError::bad(format!("invalid variable name `{key}`: use letters, digits and underscores")));
+    }
+    Ok(())
+}
+
+/// The names of a run's or a schedule's variables: they are inputs of the
+/// workflows it runs (`workflow`, else all those run by hand) too, and only an
+/// input's may hold a dash: any other would reach no job.
+async fn check_run_variables(state: &AppState, proj: &Project, sha: &str, workflow: Option<&str>, variables: &[KeyValue]) -> ApiResult<()> {
+    if !variables.iter().any(|v| v.key.contains('-')) {
+        return check_variable_names(&[], variables);
+    }
+    let mut run = crate::ci::workflows::manual(state, proj.id, sha).await?;
+    run.retain(|(file, _)| workflow.is_none_or(|w| w == file));
+    check_variable_names(&run, variables)
+}
+
+/// [`check_run_variables`] of the workflows `run`, as read.
+fn check_variable_names(run: &[(String, Result<forgust_workflows::Workflow, String>)], variables: &[KeyValue]) -> ApiResult<()> {
+    let declared =
+        |key: &str| run.iter().any(|(_, wf)| wf.as_ref().is_ok_and(|wf| wf.on.manual.as_ref().is_some_and(|m| m.inputs.contains_key(key))));
+    for KeyValue { key, .. } in variables {
+        if !key.contains('-') {
+            check_variable_name(key)?;
+        } else if !declared(key) {
+            return Err(ApiError::bad(format!(
+                "`{key}` is no input of the workflow: a variable's name has letters, digits and underscores"
+            )));
+        }
     }
     Ok(())
 }
@@ -818,30 +1020,17 @@ pub struct ShaQuery {
     shas: String,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct CommitStatus {
-    pub sha: String,
-    pub status: String,
-    pub pipeline_iid: i64,
-}
-
-/// Latest pipeline status of each commit (commit lists, branch lists).
-#[utoipa::path(get, path = "/api/v1/projects/{id}/commit_statuses", responses((status = 200, body = [CommitStatus])), tag = "ci")]
+/// What the workflows of each commit say, together and each (commit lists, branch lists).
+#[utoipa::path(get, path = "/api/v1/projects/{id}/commit_statuses", responses((status = 200, body = [cidb::CommitStatus])), tag = "ci")]
 pub async fn commit_statuses(
     State(state): State<AppState>,
     Viewer(v): Viewer,
     Path(id): Path<String>,
     Query(q): Query<ShaQuery>,
-) -> ApiResult<Json<Vec<CommitStatus>>> {
+) -> ApiResult<Json<Vec<cidb::CommitStatus>>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let shas: Vec<String> = q.shas.split(',').filter(|s| forgust_storage::is_valid_oid(s)).take(200).map(String::from).collect();
-    Ok(Json(
-        cidb::statuses_for_shas(&state.db, p.id, &shas)
-            .await?
-            .into_iter()
-            .map(|(sha, status, pipeline_iid)| CommitStatus { sha, status, pipeline_iid })
-            .collect(),
-    ))
+    Ok(Json(cidb::statuses_for_shas(&state.db, p.id, &shas).await?))
 }
 
 /// The merge request's 20 latest pipelines: its own and its source branch's (anyone who can read the code).
@@ -873,7 +1062,11 @@ pub struct JobDetail {
     /// Attempts of this job, newest first (ids).
     pub attempts: Vec<i64>,
     pub can_run: bool,
+    /// The one it runs in.
     pub image: Option<String>,
+    /// What it pushed to the project's registry and still leads somewhere: a tag pushed again since is
+    /// the other job's.
+    pub pushed_images: Vec<PushedImage>,
     /// What its coverage report held, once read.
     pub coverage_report: Option<cidb::CoverageReportInfo>,
     /// The `.forgust/workflows` file the job comes from (empty for Forgust's
@@ -890,6 +1083,15 @@ pub struct JobDetail {
     /// with its tags, none of its kind, none online); null when it waits
     /// for a free slot, or isn't pending.
     pub pending_reason: Option<crate::ci::waiting::PendingReason>,
+}
+
+/// An image, or a chart, a job pushed.
+#[derive(Serialize, ToSchema)]
+pub struct PushedImage {
+    #[serde(flatten)]
+    pub image: forgust_db::registry::BuiltImage,
+    /// What to pull, but for its tag: `host/group/project[/name]`.
+    pub location: String,
 }
 
 /// A function from a registry, an action from a git repository, or a Docker
@@ -920,8 +1122,7 @@ async fn action_pins(state: &AppState, b: &Build, planned: Option<&forgust_workf
     for s in &planned.steps {
         let Some((reference, digest, kind)) = s.kind.pin() else { continue };
         if !found.iter().any(|(r, ..)| r == reference) {
-            let url = if kind == PinKind::Action { crate::ci::actions::url_of(state, reference) } else { None };
-            found.push((reference.to_owned(), digest.to_owned(), kind, url));
+            found.push((reference.to_owned(), digest.to_owned(), kind, crate::ci::actions::url_of(state, reference)));
         }
     }
     let own = found.len();
@@ -1010,13 +1211,20 @@ pub async fn show_job(
     let attempts = cidb::attempt_ids(&state.db, b.pipeline_id, &b.name).await?;
     // the log is not an artifact to list
     let artifacts = cidb::artifacts_of_build(&state.db, b.id).await?.into_iter().filter(|a| a.file_type != "trace").collect();
-    let can_run = crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag).await?;
+    let can_run = crate::auth::authz::asking(crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag)).await?;
     let planned = crate::ci::workflows::planned_job(&b);
     let image = planned.as_ref().and_then(|job| job.image.as_ref()).map(|i| i.name.clone());
     let mut job = [JobDto::from(&b)];
     enrich(&state, &mut job, proj.id).await?;
     let [job] = job;
     let coverage_report = cidb::coverage_report_info(&state.db, b.id).await?;
+    let pushed_images = match state.cfg.registry.enabled {
+        true => forgust_db::registry::images_of_build(&state.db, proj.id, b.id).await?,
+        false => vec![],
+    }
+    .into_iter()
+    .map(|image| PushedImage { location: crate::registry::location(&state, &proj.full_path, &image.repository), image })
+    .collect();
     let phases = phases(cidb::build_phases(&state.db, b.id).await?, b.finished_at);
     let actions = action_pins(&state, &b, planned.as_ref()).await?;
     let pending_reason = match (b.status.as_str(), &planned) {
@@ -1033,6 +1241,7 @@ pub async fn show_job(
         attempts,
         can_run,
         image,
+        pushed_images,
         coverage_report,
         builtin: crate::ci::pipeline::is_system(&pipeline.source),
         workflow_file: pipeline.workflow_file,
@@ -1319,7 +1528,10 @@ pub async fn update_ci_settings(
     if s.merge_trains_enabled && !s.only_merge_if_pipeline_succeeds {
         return Err(ApiError::bad("merge trains need \"pipelines must succeed\" (a train merges what its pipeline tested)"));
     }
+    let before = cidb::settings(&state.db, proj.id).await?;
     cidb::update_settings(&state.db, &s).await?;
+    let details = services::settings_change(&before, &s);
+    services::audit(&state, &p, "ci_settings_changed", Some(("project", proj.id)), details, None).await;
     Ok(Json(s))
 }
 
@@ -1385,7 +1597,7 @@ async fn variable_dtos(state: &AppState, project_id: Option<i64>, group_id: Opti
     forgust_db::ci_variables::list(&state.db, project_id, group_id).await?.into_iter().map(|v| to_dto(state, v)).collect()
 }
 
-async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Option<i64>, b: VariableBody) -> ApiResult<()> {
+async fn save_variable(state: &AppState, p: &Principal, project_id: Option<i64>, group_id: Option<i64>, b: VariableBody) -> ApiResult<()> {
     check_variable_name(&b.key)?;
     if !["env_var", "file"].contains(&b.variable_type.as_str()) {
         return Err(ApiError::bad("variable_type is env_var or file"));
@@ -1437,6 +1649,12 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
         },
     )
     .await?;
+    let rules = |source: &str, kind: &str, protected: bool, masked: bool| json!({ "source": source, "type": kind, "protected": protected, "masked": masked });
+    let mut details = rules(source, &b.variable_type, protected, masked);
+    details["key"] = b.key.as_str().into();
+    details["value_entered"] = b.value.is_some().into();
+    details["previous"] = existing.as_ref().map(|e| rules(&e.source, &e.variable_type, e.protected, e.masked)).into();
+    services::audit(state, p, "ci_variable_set", services::owner_target(project_id, group_id), details, None).await;
     Ok(())
 }
 
@@ -1460,7 +1678,7 @@ pub async fn set_project_variable(
     Json(b): Json<VariableBody>,
 ) -> ApiResult<Json<Vec<VariableDto>>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
-    save_variable(&state, Some(proj.id), None, b).await?;
+    save_variable(&state, &p, Some(proj.id), None, b).await?;
     Ok(Json(variable_dtos(&state, Some(proj.id), None).await?))
 }
 
@@ -1475,6 +1693,7 @@ pub async fn delete_project_variable(
     if !forgust_db::ci_variables::delete(&state.db, Some(proj.id), None, &key).await? {
         return Err(ApiError::NotFound);
     }
+    services::audit(&state, &p, "ci_variable_removed", Some(("project", proj.id)), json!({ "key": key }), None).await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -1498,7 +1717,7 @@ pub async fn set_group_variable(
     Json(b): Json<VariableBody>,
 ) -> ApiResult<Json<Vec<VariableDto>>> {
     let g = group_for(&state, &p, &id, GroupAction::Admin).await?;
-    save_variable(&state, None, Some(g.id), b).await?;
+    save_variable(&state, &p, None, Some(g.id), b).await?;
     Ok(Json(variable_dtos(&state, None, Some(g.id)).await?))
 }
 
@@ -1513,6 +1732,7 @@ pub async fn delete_group_variable(
     if !forgust_db::ci_variables::delete(&state.db, None, Some(g.id), &key).await? {
         return Err(ApiError::NotFound);
     }
+    services::audit(&state, &p, "ci_variable_removed", Some(("namespace", g.id)), json!({ "key": key }), None).await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -1550,6 +1770,8 @@ pub async fn allow_job_token(
         return Err(ApiError::bad("a project's own jobs always have access"));
     }
     cidb::allow(&state.db, proj.id, source.id).await?;
+    let details = json!({ "project": source.full_path, "project_id": source.id });
+    services::audit(&state, &p, "job_token_access_added", Some(("project", proj.id)), details, None).await;
     Ok(Json(cidb::allowlist(&state.db, proj.id).await?))
 }
 
@@ -1564,6 +1786,9 @@ pub async fn disallow_job_token(
     if !cidb::disallow(&state.db, proj.id, source_id).await? {
         return Err(ApiError::NotFound);
     }
+    let source = forgust_db::projects::find(&state.db, source_id).await?;
+    let details = json!({ "project": source.map(|s| s.full_path), "project_id": source_id });
+    services::audit(&state, &p, "job_token_access_removed", Some(("project", proj.id)), details, None).await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -1594,8 +1819,12 @@ pub struct ScheduleBody {
     pub cron_timezone: String,
     #[serde(default = "yes")]
     pub active: bool,
+    /// The inputs of the workflow it runs, and variables for its jobs.
     #[serde(default)]
     pub variables: Vec<KeyValue>,
+    /// The workflow file to run, one that runs by hand; every such one when missing.
+    #[serde(default)]
+    pub workflow: Option<String>,
 }
 
 fn utc() -> String {
@@ -1628,6 +1857,28 @@ async fn schedule_dto(state: &AppState, s: forgust_db::ci::Schedule, owner: bool
     })
 }
 
+/// What a schedule runs and when, for the audit log (never its variables).
+fn schedule_rules(s: &cidb::Schedule) -> serde_json::Value {
+    json!({
+        "schedule": s.id,
+        "name": s.description,
+        "ref": s.git_ref,
+        "cron": s.cron,
+        "cron_timezone": s.cron_timezone,
+        "active": s.active,
+        "workflow": s.workflow,
+        "owner_id": s.owner_id,
+    })
+}
+
+async fn audit_schedule(state: &AppState, p: &Principal, action: &str, s: &cidb::Schedule, before: Option<&cidb::Schedule>) {
+    let details = match before {
+        Some(b) => services::settings_change(&schedule_rules(b), &schedule_rules(s)),
+        None => schedule_rules(s),
+    };
+    services::audit(state, p, action, Some(("project", s.project_id)), details, None).await;
+}
+
 async fn schedule_input<'a>(
     state: &AppState,
     p: &Principal,
@@ -1636,9 +1887,24 @@ async fn schedule_input<'a>(
     enc: &'a mut Option<String>,
 ) -> ApiResult<cidb::ScheduleInput<'a>> {
     crate::ci::schedule::validate(b.cron.trim(), b.cron_timezone.trim()).map_err(ApiError::BadRequest)?;
-    runnable_ref(state, p, proj, &b.git_ref).await?;
-    for v in &b.variables {
-        check_variable_name(&v.key)?;
+    let (sha, _) = runnable_ref(state, p, proj, &b.git_ref).await?;
+    // one whose workflow is gone, or lost an input, can still be paused
+    if b.active {
+        if let Some(w) = &b.workflow {
+            let mut run = crate::ci::workflows::manual(state, proj.id, &sha).await?;
+            run.retain(|(file, _)| file == w);
+            let Some((_, wf)) = run.first() else {
+                return Err(ApiError::bad(format!("no workflow `{w}` runs by hand on {}", b.git_ref)));
+            };
+            let wf = wf.as_ref().map_err(|e| ApiError::BadRequest(e.clone()))?;
+            check_variable_names(&run, &b.variables)?;
+            // what its runs would all fail on
+            let input = |v: &&KeyValue| wf.on.manual.as_ref().is_some_and(|m| m.inputs.contains_key(&v.key));
+            let given = b.variables.iter().filter(input).map(|v| (v.key.clone(), v.value.clone())).collect();
+            forgust_workflows::plan::resolve_inputs(wf, &given, true).map_err(ApiError::BadRequest)?;
+        } else {
+            check_run_variables(state, proj, &sha, None, &b.variables).await?;
+        }
     }
     *enc = if b.variables.is_empty() {
         None
@@ -1653,6 +1919,7 @@ async fn schedule_input<'a>(
         cron_timezone: b.cron_timezone.trim(),
         active: b.active,
         variables_enc: enc.as_deref(),
+        workflow: b.workflow.as_deref(),
         next_run_at: if b.active { crate::ci::schedule::next_run(b.cron.trim(), b.cron_timezone.trim(), Utc::now()) } else { None },
     })
 }
@@ -1697,6 +1964,7 @@ pub async fn create_schedule(
     let input = schedule_input(&state, &p, &proj, &b, &mut enc).await?;
     let sid = cidb::create_schedule(&state.db, proj.id, me.id, input).await?;
     let s = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
+    audit_schedule(&state, &p, "schedule_added", &s, None).await;
     Ok(Json(schedule_dto(&state, s, true).await?))
 }
 
@@ -1727,6 +1995,7 @@ pub async fn update_schedule(
     let input = schedule_input(&state, &p, &proj, &b, &mut enc).await?;
     cidb::update_schedule(&state.db, sid, me.id, input).await?;
     let s = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
+    audit_schedule(&state, &p, "schedule_changed", &s, Some(&current)).await;
     Ok(Json(schedule_dto(&state, s, true).await?))
 }
 
@@ -1745,6 +2014,7 @@ pub async fn delete_schedule(
         return Err(ApiError::forbidden("only the owner or a maintainer can delete this schedule"));
     }
     cidb::delete_schedule(&state.db, proj.id, sid).await?;
+    audit_schedule(&state, &p, "schedule_removed", &s, None).await;
     Ok(Json(json!({ "deleted": true })))
 }
 

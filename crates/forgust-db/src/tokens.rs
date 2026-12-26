@@ -36,6 +36,9 @@ pub struct AccessToken {
     /// Until when the secret before the last rotation still works (project and
     /// group access tokens only).
     pub previous_expires_at: Option<DateTime<Utc>>,
+    /// When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+    /// too. None until then, and for a use from before Forgust noted it.
+    pub secret_used_at: Option<DateTime<Utc>>,
 }
 
 /// Days a revoked personal access token stays among the inactive ones before
@@ -72,7 +75,7 @@ pub async fn create_pat(
 pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<(AccessToken, crate::users::User)>> {
     let r = sqlx::query!(
         r#"SELECT t.id AS tid, t.user_id, t.name AS token_name, t.token_prefix, t.scopes, t.expires_at, t.revoked, t.revoked_at, t.last_used_at, t.created_at AS token_created_at, t.previous_expires_at,
-                  t.mcp_used_at, coalesce(t.expires_at <= now(), false) AS "expired!", u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,
+                  t.secret_used_at, t.mcp_used_at, coalesce(t.expires_at <= now(), false) AS "expired!", u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state, u.namespace_id,
                   u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at
              FROM personal_access_tokens t JOIN users u ON u.id = t.user_id
             WHERE t.token_hash = $1 OR (t.previous_token_hash = $1 AND t.previous_expires_at > now())"#,
@@ -100,6 +103,7 @@ pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<O
                 archived_at: None,
                 archives_at: None,
                 previous_expires_at: r.previous_expires_at,
+                secret_used_at: r.secret_used_at,
             },
             crate::users::User {
                 id: r.id,
@@ -148,7 +152,7 @@ pub async fn rotate_pat(
     expires_at: DateTime<Utc>,
 ) -> Result<bool> {
     let r = sqlx::query!(
-        "UPDATE personal_access_tokens SET token_hash = $3, token_prefix = $4, expires_at = $5 WHERE id = $1 AND user_id = $2 AND NOT revoked",
+        "UPDATE personal_access_tokens SET token_hash = $3, token_prefix = $4, expires_at = $5, secret_used_at = NULL WHERE id = $1 AND user_id = $2 AND NOT revoked",
         id,
         user_id,
         hash,
@@ -160,11 +164,20 @@ pub async fn rotate_pat(
     Ok(r.rows_affected() == 1)
 }
 
-pub async fn touch_pat(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
+/// Whether a use of a token is to be written: at most once a minute, but the first of its secret at once,
+/// whatever the one it replaces does meanwhile ([`touch_pat`] and [`touch_deploy_token`] check which it is).
+pub fn unnoted(last_used_at: Option<DateTime<Utc>>, secret_used_at: Option<DateTime<Utc>>) -> bool {
+    secret_used_at.is_none() || last_used_at.is_none_or(|at| Utc::now() - at > chrono::Duration::minutes(1))
+}
+
+/// A use of the token, by the secret of this hash ([`unnoted`]).
+pub async fn touch_pat(e: impl PgExecutor<'_>, id: i64, hash: &[u8]) -> Result<()> {
     sqlx::query!(
-        "UPDATE personal_access_tokens SET last_used_at = now()
-         WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
-        id
+        "UPDATE personal_access_tokens
+            SET last_used_at = now(), secret_used_at = CASE WHEN token_hash = $2 THEN now() ELSE secret_used_at END
+          WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute' OR (token_hash = $2 AND secret_used_at IS NULL))",
+        id,
+        hash
     )
     .execute(e)
     .await?;
@@ -202,7 +215,7 @@ pub async fn delete_inactive_pat(e: impl PgExecutor<'_>, user_id: i64, id: i64) 
 pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<AccessToken>> {
     sqlx::query_as!(
         AccessToken,
-        r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at, previous_expires_at,
+        r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at, previous_expires_at, secret_used_at,
                   CASE WHEN deadline <= now() THEN deadline END AS archived_at,
                   coalesce(expires_at <= now(), false) AS "expired!",
                   (NOT revoked AND EXISTS (
@@ -238,7 +251,7 @@ pub async fn replace_pat_secret(
         "UPDATE personal_access_tokens
             SET previous_token_hash = CASE WHEN $5::timestamptz IS NOT NULL THEN token_hash END,
                 previous_expires_at = CASE WHEN $5::timestamptz IS NOT NULL THEN least($5, expires_at) END,
-                token_hash = $2, token_prefix = $3, expires_at = $4, expiry_warned_at = NULL
+                token_hash = $2, token_prefix = $3, expires_at = $4, expiry_warned_at = NULL, secret_used_at = NULL
           WHERE id = $1 AND NOT revoked AND (expires_at IS NULL OR expires_at > now())",
         id,
         hash,
@@ -290,6 +303,9 @@ pub struct DeployToken {
     pub token_prefix: Option<String>,
     /// Until when the secret before the last rotation still works.
     pub previous_expires_at: Option<DateTime<Utc>>,
+    /// When the secret it has now was last used; `last_used_at` counts the one before the last rotation
+    /// too. None until then, and for a use from before Forgust noted it.
+    pub secret_used_at: Option<DateTime<Utc>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -326,7 +342,7 @@ pub async fn find_deploy_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Op
     sqlx::query_as!(
         DeployToken,
         r#"SELECT id, name, username, project_id, namespace_id, scopes, expires_at, coalesce(expires_at <= now(), false) AS "expired!",
-                  revoked, created_at, last_used_at, token_prefix, previous_expires_at FROM deploy_tokens
+                  revoked, created_at, last_used_at, token_prefix, previous_expires_at, secret_used_at FROM deploy_tokens
          WHERE (token_hash = $1 OR (previous_token_hash = $1 AND previous_expires_at > now()))
            AND NOT revoked AND (expires_at IS NULL OR expires_at > now())"#,
         hash
@@ -339,7 +355,7 @@ pub async fn list_deploy_tokens(e: impl PgExecutor<'_>, project_id: Option<i64>,
     sqlx::query_as!(
         DeployToken,
         r#"SELECT id, name, username, project_id, namespace_id, scopes, expires_at, coalesce(expires_at <= now(), false) AS "expired!",
-                  revoked, created_at, last_used_at, token_prefix, previous_expires_at FROM deploy_tokens
+                  revoked, created_at, last_used_at, token_prefix, previous_expires_at, secret_used_at FROM deploy_tokens
          WHERE project_id IS NOT DISTINCT FROM $1 AND namespace_id IS NOT DISTINCT FROM $2 ORDER BY created_at DESC"#,
         project_id,
         namespace_id
@@ -348,12 +364,14 @@ pub async fn list_deploy_tokens(e: impl PgExecutor<'_>, project_id: Option<i64>,
     .await
 }
 
-/// A use of the token, written at most once a minute.
-pub async fn touch_deploy_token(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
+/// A use of the token, as [`touch_pat`].
+pub async fn touch_deploy_token(e: impl PgExecutor<'_>, id: i64, hash: &[u8]) -> Result<()> {
     sqlx::query!(
-        "UPDATE deploy_tokens SET last_used_at = now()
-         WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
-        id
+        "UPDATE deploy_tokens
+            SET last_used_at = now(), secret_used_at = CASE WHEN token_hash = $2 THEN now() ELSE secret_used_at END
+          WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute' OR (token_hash = $2 AND secret_used_at IS NULL))",
+        id,
+        hash
     )
     .execute(e)
     .await?;
@@ -377,7 +395,7 @@ pub async fn replace_deploy_token_secret(
         "UPDATE deploy_tokens
             SET previous_token_hash = CASE WHEN $7::timestamptz IS NOT NULL THEN token_hash END,
                 previous_expires_at = CASE WHEN $7::timestamptz IS NOT NULL THEN least($7, expires_at) END,
-                token_hash = $4, token_prefix = $5, expires_at = $6, expiry_warned_at = NULL
+                token_hash = $4, token_prefix = $5, expires_at = $6, expiry_warned_at = NULL, secret_used_at = NULL
           WHERE id = $1 AND project_id IS NOT DISTINCT FROM $2 AND namespace_id IS NOT DISTINCT FROM $3
             AND NOT revoked AND (expires_at IS NULL OR expires_at > now())
          RETURNING name, username",

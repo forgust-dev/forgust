@@ -131,6 +131,9 @@ export const isFullSha = (s: string) => /^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(s);
  *  its name. */
 export const refName = (ref: string) => (isFullSha(ref) ? ref.slice(0, 8) : ref);
 
+/** What an action is pinned to, as it is shown: a commit reads best short, a digest after its `sha256:`. */
+export const shortPin = (digest: string) => digest.slice(0, digest.startsWith("sha256:") ? 19 : 12);
+
 /** A project's files at `ref` (and `path`): the Files page, the default branch's root too, every
  *  way there leads to; the project's own address is its Overview. */
 export const filesLink = (web: string, ref: string, path?: string) => refLink(web, "tree", ref, path);

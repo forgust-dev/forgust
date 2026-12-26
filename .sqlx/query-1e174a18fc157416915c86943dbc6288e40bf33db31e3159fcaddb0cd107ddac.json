@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM registry_tags t WHERE t.repository_id = $1 AND t.sha IS NOT NULL)\n              AND NOT EXISTS (SELECT 1 FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                               WHERE t.repository_id = $1 AND t.sha IS NULL AND coalesce(m.kind, 'image') = 'image') AS \"shas_alone!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "shas_alone!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1e174a18fc157416915c86943dbc6288e40bf33db31e3159fcaddb0cd107ddac"
+}

@@ -205,6 +205,8 @@ pub struct Shared {
     pub(crate) functions: Arc<Functions>,
     pub(crate) mirrors: Option<Arc<Mirrors>>,
     pub(crate) host: Arc<Host>,
+    /// The repository of the one job `exec` runs, made before it.
+    pub(crate) local: Arc<std::sync::Mutex<Option<Seed>>>,
 }
 
 impl Shared {
@@ -223,6 +225,7 @@ impl Shared {
             functions: Arc::new(Functions::new(cfg).context("preparing the functions' directory")?),
             mirrors: Mirrors::new(cfg).context("preparing the git mirrors' directory")?,
             host: Host::watch(vec![(DiskUse::Caches, dir)]),
+            local: Default::default(),
         })
     }
 
@@ -231,8 +234,12 @@ impl Shared {
         CacheUsage { mirrors: self.mirrors.as_ref().and_then(|m| m.usage()), ..self.transfers.usage() }
     }
 
-    /// The commit of the job's first checkout, from the runner's mirror.
+    /// The commit of the job's first checkout, from the runner's mirror, or
+    /// the one `exec` made.
     pub(crate) async fn seed(&self, job: &Job, log: &Log) -> Option<Seed> {
+        if let Some(local) = self.local.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            return Some(local);
+        }
         let mirrors = self.mirrors.as_ref()?;
         let c = job.steps.iter().find_map(|s| match &s.kind {
             StepKind::Checkout(c) => Some(c),

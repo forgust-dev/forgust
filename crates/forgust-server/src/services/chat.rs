@@ -128,7 +128,8 @@ pub fn render(format: &str, event: &str, payload: &Value) -> Option<Value> {
     })
 }
 
-fn truncate(s: &str, max: usize) -> String {
+/// The first `max` characters, "…" when there were more.
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else { format!("{}…", s.chars().take(max).collect::<String>()) }
 }
 

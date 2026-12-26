@@ -39,6 +39,9 @@ enum Command {
     },
     /// Connect and run jobs until stopped.
     Run,
+    /// Run a job of a workflow here, in Docker, on the working tree as it is: no server, no
+    /// registration.
+    Exec(forgust_runner::exec::Args),
 }
 
 #[derive(Args)]
@@ -56,10 +59,13 @@ struct Registration {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_env("FORGUST_RUNNER_LOG").unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
     let cli = Cli::parse();
+    // `exec` shows the job's log: of its own, errors only
+    let default = if matches!(cli.command, Command::Exec(_)) { "error" } else { "info" };
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_env("FORGUST_RUNNER_LOG").unwrap_or_else(|_| EnvFilter::new(default)))
+        .with_writer(std::io::stderr)
+        .init();
     match cli.command {
         Command::Install(Registration { url, token, name }) => install::install(&cli.config, &url, &token, name).await,
         Command::Trust { url, fingerprint } => {
@@ -77,6 +83,14 @@ async fn main() -> Result<()> {
                 cfg.key_file.display()
             );
             Ok(())
+        }
+        Command::Exec(args) => {
+            let mut stop = signals();
+            let code = forgust_runner::exec::exec(args, async move {
+                let _ = stop.wait_for(|c| *c >= 1).await;
+            })
+            .await?;
+            std::process::exit(code)
         }
         Command::Run => {
             let cfg = config::Config::load(&cli.config)?;

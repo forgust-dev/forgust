@@ -1,0 +1,103 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.name, r.created_at,\n                  CASE WHEN $3::bool THEN c.versions WHEN NOT $3 THEN a.tags - c.versions ELSE a.tags END AS \"tags_count!\",\n                  CASE WHEN $3 THEN 0 ELSE a.shas END AS \"shas_count!\",\n                  (SELECT COALESCE(sum(b.size), 0)::bigint FROM registry_blobs b\n                    WHERE b.digest IN (SELECT unnest(m.blob_digests) FROM registry_manifests m WHERE m.repository_id = r.id)) AS \"size!\",\n                  n.updated_at AS \"updated_at?\",\n                  ARRAY(SELECT o.name FROM registry_tags o\n                         WHERE o.manifest_id = coalesce(named.manifest_id, n.manifest_id) AND (o.sha IS NULL OR named.manifest_id IS NULL)\n                         ORDER BY o.updated_at DESC, o.name LIMIT 100) AS \"newest_tags!\",\n                  (n.manifest_id IS NOT NULL AND named.manifest_id IS NULL) AS \"newest_is_sha!\",\n                  coalesce(n.kind, 'image') AS \"newest_kind!: ManifestKind\"\n             FROM registry_repositories r\n            CROSS JOIN LATERAL (SELECT count(*) AS tags, count(t.sha) AS shas FROM registry_tags t WHERE t.repository_id = r.id) a\n             -- of them, its charts' versions, which are no shas\n            CROSS JOIN LATERAL (SELECT count(*) AS versions FROM registry_manifests m JOIN registry_tags t ON t.manifest_id = m.id\n                                 WHERE m.repository_id = r.id AND m.kind = 'chart') c\n            CROSS JOIN LATERAL (SELECT\n                    EXISTS (SELECT 1 FROM registry_manifests m WHERE m.repository_id = r.id AND m.kind = 'chart'\n                               AND (EXISTS (SELECT 1 FROM registry_tags t WHERE t.manifest_id = m.id)\n                                    OR NOT EXISTS (SELECT 1 FROM registry_tags t WHERE t.repository_id = r.id))) AS charts,\n                    -- by its tags, the last first: asked with EXISTS, all the instance's images may be read\n                    coalesce((SELECT true FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                               WHERE t.repository_id = r.id AND coalesce(m.kind, 'image') = 'image'\n                               ORDER BY t.updated_at DESC, t.name LIMIT 1), false) AS images) h\n             -- the newest image, else the newest chart, else the newest of anything: each a step of the\n             -- index, and none looked for where there is none\n             LEFT JOIN LATERAL (SELECT * FROM (\n                    (SELECT 0 AS rank, t.manifest_id, t.updated_at, m.kind FROM registry_tags t\n                       JOIN registry_manifests m ON m.id = t.manifest_id\n                      WHERE t.repository_id = r.id AND h.images AND $3 IS NOT TRUE AND coalesce(m.kind, 'image') = 'image'\n                      ORDER BY t.updated_at DESC, t.name LIMIT 1)\n                    UNION ALL\n                    (SELECT 1, t.manifest_id, t.updated_at, m.kind FROM registry_tags t\n                       JOIN registry_manifests m ON m.id = t.manifest_id\n                      WHERE t.repository_id = r.id AND h.charts AND $3 IS NOT FALSE AND m.kind = 'chart'\n                      ORDER BY t.updated_at DESC, t.name LIMIT 1)\n                    UNION ALL\n                    (SELECT 2, t.manifest_id, t.updated_at, m.kind FROM registry_tags t\n                       JOIN registry_manifests m ON m.id = t.manifest_id\n                      WHERE t.repository_id = r.id AND $3 IS NOT TRUE AND ($3 IS NULL OR m.kind IS DISTINCT FROM 'chart')\n                      ORDER BY t.updated_at DESC, t.name LIMIT 1)\n                  ) c ORDER BY rank LIMIT 1) n ON true\n             -- of what that one is, the last that has a name: one is pushed at each commit, a release now and then\n             LEFT JOIN LATERAL (SELECT t.manifest_id FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                                 WHERE t.repository_id = r.id AND t.sha IS NULL AND coalesce(m.kind, 'image') = coalesce(n.kind, 'image')\n                                 ORDER BY t.updated_at DESC, t.name LIMIT 1) named ON true\n            WHERE r.project_id = $1 AND ($2::bigint IS NULL OR r.id = $2)\n              -- a chart's signature makes no container image of it, nor does its last version, deleted; a build\n              -- cache alone, or nothing, is one's\n              AND ($3 IS NULL OR CASE WHEN $3 THEN h.charts ELSE h.images OR NOT h.charts END)\n            ORDER BY r.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "registry_repositories",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tags_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "shas_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "updated_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "newest_tags!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "newest_is_sha!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "newest_kind!: ManifestKind",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "5a7e21356286c91090b69f3d1bc08bbff3daf47d423ada147dad75e5d8f40df6"
+}

@@ -454,11 +454,15 @@ pub async fn delete_key(State(state): State<AppState>, SignedIn(u, p): SignedIn,
 
 // ------------------------------------------------------------------ personal access tokens
 
-pub const TOKEN_SCOPES: &[&str] = &["api", "read_api", "read_user", "read_repository", "write_repository", "mcp", "admin_mode"];
+pub const TOKEN_SCOPES: &[&str] =
+    &["api", "read_api", "read_user", "read_repository", "write_repository", "read_registry", "write_registry", "mcp", "admin_mode"];
 
 #[derive(Deserialize, ToSchema)]
 pub struct CreateToken {
     pub name: String,
+    /// `api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the
+    /// registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only
+    /// reads); `admin_mode`, for an administrator's.
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }

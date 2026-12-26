@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.iid FROM ci_pipelines p JOIN projects pr ON pr.id = p.project_id\n            WHERE p.project_id = $1 AND p.status = 'success' AND starts_commit(p.source)\n              AND analytics_pipeline(p.source, p.tag, p.merge_request_id, p.ref, pr.default_branch, 'default')\n            ORDER BY p.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "iid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8d9a22897d23f2a95b2a4819f5057b554c423166aaf38ce313d8391facc3a573"
+}

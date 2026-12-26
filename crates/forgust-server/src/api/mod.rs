@@ -1,5 +1,6 @@
 //! REST API under `/api/v1` (our own API; `/api/v4` compatibility comes in M4/M5).
 
+pub mod actions;
 pub mod admin;
 pub mod ai_review;
 pub mod analytics;
@@ -203,6 +204,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/security/scanning", get(security::admin_scanning).put(security::set_admin_scanning))
         .route("/projects/{id}/protected_tags/{pt_id}", delete(projects::unprotect_tag))
         .route("/projects/{id}/deploy_keys", get(projects::deploy_keys).post(projects::add_deploy_key))
+        .route("/projects/{id}/deploy_keys/generate", post(projects::generate_deploy_key))
         .route("/projects/{id}/deploy_keys/{key_id}", delete(projects::remove_deploy_key))
         .route("/projects/{id}/deploy_tokens", get(projects::list_deploy_tokens).post(projects::create_deploy_token))
         .route("/projects/{id}/deploy_tokens/{token_id}", delete(projects::revoke_deploy_token))
@@ -244,21 +246,25 @@ pub fn router() -> Router<AppState> {
         .route("/admin/ai_review", get(ai_review::admin_get).put(ai_review::admin_set))
         .route("/admin/ai_review/models", post(ai_review::admin_models))
         .route("/projects/{id}/smart_view", get(smart_view::get).put(smart_view::set))
+        .route("/admin/actions", get(actions::in_use))
         .route("/admin/secret_storage", get(secret_storage::status))
         .route("/admin/smart_view", get(smart_view::admin_get).put(smart_view::admin_set))
         .route("/admin/renovate/host_rules", get(renovate::admin_host_rules).post(renovate::admin_add_host_rule))
         .route("/admin/renovate/host_rules/{rule_id}", delete(renovate::admin_delete_host_rule))
         .route("/projects/{id}/registry", get(registry::info))
+        .route("/projects/{id}/registry/newest", get(registry::newest))
         .route("/projects/{id}/environments", get(environments::list))
         .route("/projects/{id}/environments/{env_id}", get(environments::show).delete(environments::delete))
         .route("/projects/{id}/environments/{env_id}/stop", post(environments::stop))
         .route("/projects/{id}/protected_environments", get(environments::protected).post(environments::protect))
         .route("/projects/{id}/protected_environments/{pe_id}", delete(environments::unprotect))
-        .route("/projects/{id}/registry/repositories/{repository_id}", delete(registry::delete_repository))
+        .route("/projects/{id}/registry/repositories/{repository_id}", get(registry::repository).delete(registry::delete_repository))
+        .route("/projects/{id}/registry/repositories/{repository_id}/images", get(registry::images))
         .route("/projects/{id}/registry/repositories/{repository_id}/tags", get(registry::tags))
-        .route("/projects/{id}/registry/repositories/{repository_id}/tags/{tag}", delete(registry::delete_tag))
+        .route("/projects/{id}/registry/repositories/{repository_id}/tags/{tag}", get(registry::tag).delete(registry::delete_tag))
         .route("/projects/{id}/registry/cleanup_policy", get(registry::cleanup_policy).put(registry::set_cleanup_policy))
         .route("/projects/{id}/registry/cleanup", post(registry::run_cleanup))
+        .route("/projects/{id}/registry/cleanup/preview", post(registry::preview_cleanup))
         .route("/projects/{id}/lfs_locks/{lock_id}", delete(review::unlock))
         .route("/projects/{id}/repository/commits/{sha}/diff", get(repo::commit_diff))
         .route("/projects/{id}/repository/compare", get(repo::compare))
@@ -370,6 +376,8 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/pipelines/{iid}", get(ci::show_pipeline))
         .route("/projects/{id}/pipelines/{iid}/cancel", post(ci::cancel_pipeline))
         .route("/projects/{id}/pipelines/{iid}/retry", post(ci::retry_pipeline))
+        .route("/projects/{id}/manual_workflows", get(ci::manual_workflows))
+        .route("/projects/{id}/workflow_lint", post(ci::lint_workflows))
         .route("/projects/{id}/commit_statuses", get(ci::commit_statuses))
         .route("/projects/{id}/merge_requests/{iid}/pipelines", get(ci::mr_pipelines))
         .route("/projects/{id}/jobs/{job_id}", get(ci::show_job))
@@ -394,6 +402,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/pipeline_schedules/{sid}/play", post(ci::play_schedule))
         // instance administration
         .route("/admin/overview", get(admin::overview))
+        .route("/admin/image_versions", post(admin::image_versions))
         .route("/admin/storage", get(admin::storage))
         .route("/admin/projects", get(admin::projects))
         .route("/admin/projects/{id}/maintenance", post(admin::project_maintenance))

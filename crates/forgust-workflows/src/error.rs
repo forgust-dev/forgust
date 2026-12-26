@@ -50,6 +50,12 @@ impl Error {
     fn new(kind: ErrorKind, pos: Pos, path: &str, message: impl Into<String>) -> Self {
         Self { kind, file: String::new(), pos, path: path.to_owned(), message: message.into() }
     }
+
+    /// What it says, without where.
+    pub fn said(&self) -> String {
+        let later = if self.kind == ErrorKind::Unsupported { "not supported yet: " } else { "" };
+        format!("{later}{}", self.message)
+    }
 }
 
 impl fmt::Display for Error {
@@ -62,10 +68,7 @@ impl fmt::Display for Error {
         if !self.path.is_empty() {
             write!(f, "{}: ", self.path)?;
         }
-        if self.kind == ErrorKind::Unsupported {
-            write!(f, "not supported yet: ")?;
-        }
-        f.write_str(&self.message)
+        f.write_str(&self.said())
     }
 }
 

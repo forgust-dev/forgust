@@ -11,18 +11,11 @@ import { CommitTarget, useCommit } from "./commitTarget";
 import type { Ctx } from "./Project";
 import { chunk } from "../../lazy";
 import { fetchers } from "../../prefetch";
+import { EditorRoom } from "../../components/EditorRoom";
 import { usePageTitle } from "../../shell/title";
 
 // fetched while the file loads (see `Editor`); deleting a file never needs it
 const editor = chunk(() => import("../../components/CodeEditor"));
-
-/** The editor's box while it or its file loads: as large as the editor, so the commit's
- *  fields under it do not move down when it comes. */
-const EditorRoom = ({ text }: { text: string }) => (
-  <div className="code-editor editor-room" aria-busy="true">
-    <span className="muted small">{text}</span>
-  </div>
-);
 const CodeEditor = editor.page((m) => m.CodeEditor);
 
 type Mode = "edit" | "new" | "delete";

@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH uses AS (\n             SELECT u.*, r.path,\n                    row_number() OVER (PARTITION BY u.reference, u.kind, u.url ORDER BY u.last_used_at DESC, u.project_id) AS nth\n               FROM ci_action_uses u\n               JOIN routes r ON r.source_type = 'project' AND r.source_id = u.project_id\n           )\n           SELECT reference, kind AS \"kind: UseKind\", url, count(*) AS \"projects!\", max(last_used_at) AS \"last_used_at!\",\n                  jsonb_agg(jsonb_build_object('id', project_id, 'full_path', path, 'digest', digest, 'last_used_at', last_used_at)\n                            ORDER BY nth) FILTER (WHERE nth <= $2) AS \"used_by!: Json<Vec<UsedBy>>\"\n             FROM uses\n            GROUP BY reference, kind, url\n           HAVING $1 = '' OR strpos(lower(reference), lower($1)) > 0 OR strpos(lower(url), lower($1)) > 0\n               OR bool_or(strpos(digest, lower($1)) > 0 OR strpos(lower(path), lower($1)) > 0)\n            ORDER BY count(*) DESC, lower(reference), reference, url\n            LIMIT $3 OFFSET $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_action_uses",
+            "name": "reference"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind: UseKind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_action_uses",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_action_uses",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "projects!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "last_used_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "used_by!: Json<Vec<UsedBy>>",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "dd31d20a9ba2a069005ff2fd8d50f1d0629b1ec47c04005fe05cbddf20d10fbc"
+}

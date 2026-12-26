@@ -341,7 +341,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                   <Tip ctx={ctx} c={tag.commit} />
                   <span className="ref-acts">
                   <span className="ref-release">
-                    {!tag.release && ctx.p.can_push && (
+                    {!tag.release && tag.can_release && (
                       <Link className="btn small" to={`${ctx.web}/-/releases/new?tag=${encodeURIComponent(tag.name)}`} aria-label={t("tags.release_new")} title={t("tags.release_hint")}>
                         <Package size={13} /> <span className="hide-narrow">{t("tags.release_new")}</span>
                       </Link>

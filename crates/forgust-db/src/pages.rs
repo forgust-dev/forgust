@@ -52,7 +52,8 @@ pub async fn project_by_path(e: impl PgExecutor<'_>, path: &str) -> Result<Optio
         .await
 }
 
-/// Make this job's archive the site, unless a newer job's already is. The
+/// Make this job's archive the site, unless a newer job's already is, or a newer
+/// commit's when this one's pipeline follows another (a retry publishes it still). The
 /// archive stops expiring; the one it replaces gets its expiry back.
 pub async fn deploy(c: &mut PgConnection, project_id: i64, build_id: i64, artifact_id: i64, publish: &str) -> Result<bool> {
     let current = sqlx::query!(
@@ -63,6 +64,19 @@ pub async fn deploy(c: &mut PgConnection, project_id: i64, build_id: i64, artifa
     .await?;
     if let Some(cur) = &current {
         if cur.build_id > build_id {
+            return Ok(false);
+        }
+        let older = sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM ci_builds b JOIN ci_pipelines p ON p.id = b.pipeline_id,
+                                             ci_builds cb JOIN ci_pipelines cp ON cp.id = cb.pipeline_id
+                               WHERE b.id = $1 AND cb.id = $2 AND b.attempt = 1
+                                 AND p.first_pipeline_id < commit_order(cp.id, cp.first_pipeline_id)) AS "x!""#,
+            build_id,
+            cur.build_id
+        )
+        .fetch_one(&mut *c)
+        .await?;
+        if older {
             return Ok(false);
         }
         sqlx::query!("UPDATE ci_job_artifacts SET expire_at = $2 WHERE id = $1", cur.artifact_id, cur.artifact_expire_at)

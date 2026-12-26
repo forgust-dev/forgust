@@ -421,13 +421,24 @@ pub async fn project_summaries(e: impl PgExecutor<'_>, projects: &[i64], since: 
 /// The default branch's latest coverage, in percent: from its coverage reports, else its job logs.
 pub async fn default_branch_coverage(e: impl PgExecutor<'_>, project_id: i64) -> Result<Option<f64>> {
     Ok(sqlx::query_scalar!(
-        r#"SELECT COALESCE(c.covered::float8 * 100 / NULLIF(c.lines, 0), pipeline_log_coverage(x.id)) AS coverage
-             FROM ci_pipelines x JOIN projects p ON p.id = x.project_id
-             LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id
-            WHERE x.project_id = $1 AND x.status IN ('success', 'failed')
-              AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')
-              AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)
-            ORDER BY x.id DESC LIMIT 1"#,
+        // the last one with a coverage, or one of a newer commit made since that one's first
+        r#"WITH last AS (
+              SELECT x.id, commit_order(x.id, x.first_pipeline_id) AS place
+                FROM ci_pipelines x JOIN projects p ON p.id = x.project_id
+                LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id
+               WHERE x.project_id = $1 AND x.status IN ('success', 'failed')
+                 AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')
+                 AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)
+               ORDER BY x.id DESC LIMIT 1
+           )
+           SELECT COALESCE(c.covered::float8 * 100 / NULLIF(c.lines, 0), pipeline_log_coverage(x.id)) AS coverage
+                FROM ci_pipelines x JOIN projects p ON p.id = x.project_id
+                LEFT JOIN ci_pipeline_coverage c ON c.pipeline_id = x.id
+               WHERE x.project_id = $1 AND x.status IN ('success', 'failed')
+                 AND analytics_pipeline(x.source, x.tag, x.merge_request_id, x.ref, p.default_branch, 'default')
+                 AND (c.lines IS NOT NULL OR pipeline_log_coverage(x.id) IS NOT NULL)
+                 AND x.id BETWEEN (SELECT place FROM last) AND (SELECT id FROM last)
+               ORDER BY commit_order(x.id, x.first_pipeline_id) DESC, x.id DESC LIMIT 1"#,
         project_id
     )
     .fetch_optional(e)

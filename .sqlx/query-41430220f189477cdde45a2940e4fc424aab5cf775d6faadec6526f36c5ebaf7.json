@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM registry_tags t JOIN registry_manifests m ON m.id = t.manifest_id\n                               WHERE t.repository_id = $1 AND coalesce(m.kind, 'image') = CASE WHEN $2 THEN 'image' ELSE 'chart' END) AS \"both!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "both!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "41430220f189477cdde45a2940e4fc424aab5cf775d6faadec6526f36c5ebaf7"
+}

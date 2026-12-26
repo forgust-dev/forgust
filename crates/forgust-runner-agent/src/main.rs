@@ -655,14 +655,8 @@ impl Agent {
     fn step_env(&self, step: &Step) -> Result<Vec<(String, String)>, String> {
         let mut env = self.env.clone();
         if !self.path.is_empty() {
-            let base = env
-                .iter()
-                .rev()
-                .find(|(k, _)| k == "PATH")
-                .map(|(_, v)| v.clone())
-                .or_else(|| std::env::var("PATH").ok())
-                .unwrap_or_else(|| "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into());
-            env.push(("PATH".into(), format!("{}:{base}", self.path.join(":"))));
+            let path = format!("{}:{}", self.path.join(":"), path_of(&env));
+            env.push(("PATH".into(), path));
         }
         for v in &step.env {
             let value = self.render(&v.value, &env).map_err(|e| format!("`env.{}`: {e}", v.name))?;
@@ -1283,6 +1277,8 @@ impl Scope for RunScope<'_> {
             RuntimeRef::RunnerOs => text("Linux"),
             RuntimeRef::RunnerArch => text(runner_arch()),
             RuntimeRef::RunnerTemp => text(&std::env::temp_dir().display().to_string()),
+            RuntimeRef::RunnerToolCache => text(&tool_cache().display().to_string()),
+            RuntimeRef::RunnerDebug => Val::Null,
             RuntimeRef::NeedsOutput { job, name } => a.job.needs.get(job).and_then(|n| n.outputs.get(name)).map_or(Val::Null, |v| text(v)),
             RuntimeRef::NeedsResult(job) => a.job.needs.get(job).map_or(Val::Null, |n| text(&n.result)),
         })
@@ -1297,6 +1293,12 @@ impl Scope for RunScope<'_> {
             _ => true,
         }))
     }
+}
+
+/// The `PATH` a step with `env` has: its own, else the image's.
+fn path_of(env: &[(String, String)]) -> String {
+    let set = env.iter().rev().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone());
+    set.or_else(|| std::env::var("PATH").ok()).unwrap_or_else(|| "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into())
 }
 
 /// What GitHub's runner sets for every step: the workspace, and the runner's.

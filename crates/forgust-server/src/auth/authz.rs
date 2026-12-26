@@ -22,17 +22,14 @@ pub enum ProjectAction {
     ReadInternal,
     /// Push (protected branches are checked again in the pre-receive hook).
     Push,
+    /// Pull its images and charts.
+    PullImages,
+    /// Push them, and delete them.
+    PushImages,
     /// Manage members, protected branches, deploy keys, tokens.
     Admin,
     /// Rename the path, transfer, delete.
     Own,
-}
-
-impl ProjectAction {
-    /// Only reads: an administrator's bypass for it is not audited.
-    fn reads(self) -> bool {
-        matches!(self, ProjectAction::Read | ProjectAction::ReadCode | ProjectAction::ReadInternal)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,9 +48,27 @@ pub struct ProjectRole {
     /// Membership level (0 = none). Admins get Owner via bypass.
     pub level: i16,
     pub bypass: bool,
+    /// The membership level alone, without the bypass.
+    own: i16,
     pub can_read: bool,
     pub can_read_code: bool,
     pub can_push: bool,
+    pub can_pull_images: bool,
+    pub can_push_images: bool,
+}
+
+impl ProjectRole {
+    /// Whether `action`, allowed, is so by an administrator's rights alone: their own role would
+    /// not have been enough. Never for what only reads, which is not audited.
+    fn bypassed_for(&self, action: ProjectAction) -> bool {
+        let needed = match action {
+            ProjectAction::Read | ProjectAction::ReadCode | ProjectAction::ReadInternal | ProjectAction::PullImages => return false,
+            ProjectAction::Push | ProjectAction::PushImages => DEVELOPER,
+            ProjectAction::Admin => MAINTAINER,
+            ProjectAction::Own => OWNER,
+        };
+        self.bypass && self.own < needed
+    }
 }
 
 fn visible_by_visibility(principal: &Principal, visibility: i16) -> bool {
@@ -66,7 +81,16 @@ fn visible_by_visibility(principal: &Principal, visibility: i16) -> bool {
 
 pub async fn project_role(state: &AppState, principal: &Principal, project: &Project) -> ApiResult<ProjectRole> {
     let open = visible_by_visibility(principal, project.visibility);
-    let mut role = ProjectRole { level: 0, bypass: false, can_read: open, can_read_code: open, can_push: false };
+    let mut role = ProjectRole {
+        level: 0,
+        bypass: false,
+        own: 0,
+        can_read: open,
+        can_read_code: open,
+        can_push: false,
+        can_pull_images: open,
+        can_push_images: false,
+    };
     match principal {
         Principal::Anonymous => {}
         Principal::User { user, scopes } => {
@@ -77,6 +101,7 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
                 return Err(ApiError::TwoFactorRequired);
             }
             role.level = level;
+            role.own = level;
             if principal.is_admin() && level < OWNER {
                 role.level = OWNER;
                 role.bypass = true;
@@ -84,17 +109,23 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
             role.can_read |= role.level >= GUEST;
             role.can_read_code |= role.level >= REPORTER;
             role.can_push = role.level >= DEVELOPER;
+            // the same role for the images; a token's scopes open each apart
+            role.can_pull_images = role.can_read_code;
+            role.can_push_images = role.can_push;
             if let Some(scopes) = scopes {
-                // token scopes narrow what the user could do (said in words by `doesOf`,
-                // web/src/components/MachineAccess.tsx)
-                let read_ok =
-                    scopes.iter().any(|s| matches!(s.as_str(), "api" | "read_api" | "read_repository" | "write_repository" | "mcp"));
+                // token scopes narrow what the user could do (what an access token opens is said by
+                // `opens`, web/src/components/machineRights.ts)
+                let any = |of: &[&str]| scopes.iter().any(|s| of.contains(&s.as_str()));
+                role.can_read_code &= any(&["api", "read_api", "read_repository", "write_repository", "mcp"]);
                 // `mcp_write` (OAuth consent for an MCP client): REST refuses it (see
-                // `Viewer`), so it writes through MCP's tools and git (code mode's
+                // `Viewer`), so it writes through MCP's tools, git and the registry (code mode's
                 // `execute_api` calls REST as `api` instead, see `mcp::Caller::api_principal`)
-                let write_ok = scopes.iter().any(|s| matches!(s.as_str(), "api" | "write_repository" | "mcp_write"));
-                role.can_read_code &= read_ok;
-                role.can_push &= write_ok;
+                role.can_push &= any(&["api", "write_repository", "mcp_write"]);
+                let pulls = any(&["api", "read_api", "read_registry", "write_registry", "mcp"]);
+                // `docker login` is one sign-in for the whole registry: what anyone pulls without
+                // one is not refused to a token for the scope it lacks
+                role.can_pull_images &= pulls || project.visibility == PUBLIC;
+                role.can_push_images &= pulls && any(&["api", "write_registry", "mcp_write"]);
             }
         }
         Principal::DeployKey { key_id } => {
@@ -107,10 +138,13 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
         Principal::DeployToken { token } => {
             let applies = token.project_id == Some(project.id) || token.namespace_id.is_some_and(|ns| project.traversal_ids.contains(&ns));
             if applies {
-                let read = token.scopes.iter().any(|s| s == "read_repository" || s == "write_repository");
+                let any = |of: &[&str]| token.scopes.iter().any(|s| of.contains(&s.as_str()));
+                let read = any(&["read_repository", "write_repository"]);
                 role.can_read |= read;
                 role.can_read_code |= read;
-                role.can_push = token.scopes.iter().any(|s| s == "write_repository");
+                role.can_push = any(&["write_repository"]);
+                role.can_pull_images |= any(&["read_registry", "write_registry"]);
+                role.can_push_images = any(&["write_registry"]);
             }
         }
         Principal::Job { project_id, user, .. } => {
@@ -124,12 +158,16 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
                 let level = forgust_db::authz::project_level(&state.db, user.id, project.id).await?.unwrap_or(0);
                 role.can_read = own || level > 0 || open;
                 role.can_read_code = level >= REPORTER || open || (own && user.is_admin);
+                role.can_pull_images = role.can_read_code;
+                // to its own project's images alone, when its user may push
+                role.can_push_images = own && (level >= DEVELOPER || user.is_admin);
             }
         }
     }
     // archived: read-only for everyone (its Owner may still unarchive, transfer, delete)
     if project.archived() {
         role.can_push = false;
+        role.can_push_images = false;
     }
     Ok(role)
 }
@@ -149,6 +187,8 @@ pub fn allows(principal: &Principal, role: &ProjectRole, action: ProjectAction, 
         ProjectAction::ReadCode => role.can_read_code,
         ProjectAction::ReadInternal => principal.direct_user().is_some() && role.level >= REPORTER,
         ProjectAction::Push => role.can_push,
+        ProjectAction::PullImages => role.can_pull_images,
+        ProjectAction::PushImages => role.can_push_images,
         ProjectAction::Admin => principal.direct_user().is_some() && role.level >= MAINTAINER && !project.archived(),
         ProjectAction::Own => principal.direct_user().is_some() && role.level >= OWNER,
     }
@@ -158,7 +198,7 @@ pub fn allows(principal: &Principal, role: &ProjectRole, action: ProjectAction, 
 pub async fn can_project(state: &AppState, principal: &Principal, action: ProjectAction, project: &Project) -> ApiResult<bool> {
     let role = project_role(state, principal, project).await?;
     let ok = allows(principal, &role, action, project);
-    if ok && role.bypass && !action.reads() {
+    if ok && role.bypassed_for(action) {
         audit_bypass(state, principal, "project", project.id, &format!("{action:?}")).await;
     }
     Ok(ok)
@@ -195,7 +235,7 @@ pub async fn readable<'a>(
 pub async fn require_project(state: &AppState, principal: &Principal, action: ProjectAction, project: &Project) -> ApiResult<()> {
     let role = project_role(state, principal, project).await?;
     if allows(principal, &role, action, project) {
-        if role.bypass && !action.reads() {
+        if role.bypassed_for(action) {
             audit_bypass(state, principal, "project", project.id, &format!("{action:?}")).await;
         }
         return Ok(());
@@ -203,7 +243,7 @@ pub async fn require_project(state: &AppState, principal: &Principal, action: Pr
     if action != ProjectAction::Read && allows(principal, &role, ProjectAction::Read, project) {
         return Err(if matches!(principal, Principal::Anonymous) {
             ApiError::Unauthorized
-        } else if project.archived() && matches!(action, ProjectAction::Push | ProjectAction::Admin) {
+        } else if project.archived() && matches!(action, ProjectAction::Push | ProjectAction::PushImages | ProjectAction::Admin) {
             ApiError::forbidden(ARCHIVED)
         } else {
             ApiError::forbidden("insufficient permissions")
@@ -212,23 +252,31 @@ pub async fn require_project(state: &AppState, principal: &Principal, action: Pr
     Err(ApiError::NotFound)
 }
 
-pub async fn group_level(state: &AppState, principal: &Principal, ns: &Namespace) -> ApiResult<(i16, bool)> {
-    let Some(user) = principal.direct_user() else { return Ok((0, false)) };
+/// The principal's level in `ns` and, when an administrator's rights raised it, their own.
+pub async fn group_level(state: &AppState, principal: &Principal, ns: &Namespace) -> ApiResult<(i16, Option<i16>)> {
+    let Some(user) = principal.direct_user() else { return Ok((0, None)) };
     let (level, require_2fa) = forgust_db::authz::namespace_level_and_2fa(&state.db, user.id, ns.id, ns.root_id()).await?;
     let level = level.unwrap_or(0);
     if level > 0 && require_2fa && !user.is_bot() && !user.two_factor() && !user.is_admin {
         return Err(ApiError::TwoFactorRequired);
     }
     if principal.is_admin() && level < OWNER {
-        return Ok((OWNER, true));
+        return Ok((OWNER, Some(level)));
     }
-    Ok((level, false))
+    Ok((level, None))
+}
+
+/// Whether `action`, allowed, is so by an administrator's rights alone (`own`: from
+/// [`group_level`]). Never for a read, which is not audited.
+async fn group_bypassed(state: &AppState, principal: &Principal, action: GroupAction, ns: &Namespace, own: Option<i16>) -> ApiResult<bool> {
+    let Some(own) = own.filter(|_| action != GroupAction::Read) else { return Ok(false) };
+    Ok(!group_allows(state, principal, action, ns, own).await?)
 }
 
 pub async fn can_group(state: &AppState, principal: &Principal, action: GroupAction, ns: &Namespace) -> ApiResult<bool> {
-    let (level, bypass) = group_level(state, principal, ns).await?;
+    let (level, own) = group_level(state, principal, ns).await?;
     let ok = group_allows(state, principal, action, ns, level).await?;
-    if ok && bypass && action != GroupAction::Read {
+    if ok && group_bypassed(state, principal, action, ns, own).await? {
         audit_bypass(state, principal, "namespace", ns.id, &format!("{action:?}")).await;
     }
     Ok(ok)
@@ -255,8 +303,8 @@ async fn group_allows(state: &AppState, principal: &Principal, action: GroupActi
         }
         GroupAction::CreateProject => {
             if !ns.is_group() {
-                // personal namespace: only its owner
-                principal.direct_user().is_some_and(|u| ns.owner_id == Some(u.id)) || principal.is_admin()
+                // personal namespace: only its owner (or an administrator, whose level is Owner)
+                principal.direct_user().is_some_and(|u| ns.owner_id == Some(u.id)) || level >= OWNER
             } else {
                 level >= root_policy().await?.0.max(DEVELOPER)
             }
@@ -271,9 +319,9 @@ async fn group_allows(state: &AppState, principal: &Principal, action: GroupActi
 
 pub async fn require_group(state: &AppState, principal: &Principal, action: GroupAction, ns: &Namespace) -> ApiResult<()> {
     // the level worked out once, for the action and for the 404/403 choice
-    let (level, bypass) = group_level(state, principal, ns).await?;
+    let (level, own) = group_level(state, principal, ns).await?;
     if group_allows(state, principal, action, ns, level).await? {
-        if bypass && action != GroupAction::Read {
+        if group_bypassed(state, principal, action, ns, own).await? {
             audit_bypass(state, principal, "namespace", ns.id, &format!("{action:?}")).await;
         }
         return Ok(());
@@ -285,8 +333,18 @@ pub async fn require_group(state: &AppState, principal: &Principal, action: Grou
 }
 
 tokio::task_local! {
-    /// The request being served only reads ([`is_read`]): set by [`read_or_write`].
-    static READ_ONLY_REQUEST: bool;
+    /// An administrator's bypass is audited once an hour, not each time: a request that only
+    /// reads ([`read_or_write`]), one of many alike changes ([`one_of_many`]).
+    static BYPASS_ONCE_AN_HOUR: bool;
+    /// Rights are only asked about, not used: set by [`asking`].
+    static ASKING: ();
+}
+
+/// Run a check that only tells what the principal could do (a page's `can_edit`, `can_stop`...):
+/// an administrator's bypass in it is not audited, as they did nothing with it. Never around the
+/// check that lets something happen.
+pub async fn asking<F: Future>(check: F) -> F::Output {
+    ASKING.scope((), check).await
 }
 
 /// A request that only reads, by its method (GET, HEAD, OPTIONS).
@@ -295,11 +353,40 @@ pub fn is_read(method: &axum::http::Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
+/// Run a check for one of many alike changes (each file of an upload): an administrator's bypass in
+/// it is audited once an hour, as a read's.
+pub async fn one_of_many<F: Future>(check: F) -> F::Output {
+    BYPASS_ONCE_AN_HOUR.scope(true, check).await
+}
+
 /// Middleware: serve a request knowing whether it only reads. What an administrator only looks
 /// at with rights their role lacks is audited once an hour, not on each page load (a page asks
 /// again on each event: a mirror's, at each update); what they change, every time.
-pub async fn read_or_write(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
-    READ_ONLY_REQUEST.scope(is_read(req.method()), next.run(req)).await
+/// It also keeps the client's address, for the audit log ([`super::request_ip`]).
+pub async fn read_or_write(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let from = super::Requester::new(super::ClientIp::of(&state, req.headers(), req.extensions()));
+    super::REQUESTER.scope(from, BYPASS_ONCE_AN_HOUR.scope(is_read(req.method()), next.run(req))).await
+}
+
+/// A rule beyond [`can_project`]'s (a protected branch, a role a review asks for) that let the
+/// principal through: audited when it took an administrator's rights, `enough` saying whether a
+/// role would have been. `right`: what they were used for.
+pub async fn past_rule(state: &AppState, principal: &Principal, project_id: i64, right: &str, enough: impl Fn(i16) -> bool) {
+    let Some(user) = principal.direct_user().filter(|_| principal.is_admin() && ASKING.try_with(|()| ()).is_err()) else { return };
+    match forgust_db::authz::project_level(&state.db, user.id, project_id).await {
+        Ok(own) if enough(own.unwrap_or(0)) => {}
+        // not known: better one row too many
+        _ => audit_bypass(state, principal, "project", project_id, right).await,
+    }
+}
+
+/// [`past_rule`] for one that asks for a role alone.
+pub async fn past_role(state: &AppState, principal: &Principal, project_id: i64, right: &str, role: i16) {
+    past_rule(state, principal, project_id, right, |own| own >= role).await;
 }
 
 /// How long a read with an administrator's rights stands for the same reads after it.
@@ -309,14 +396,26 @@ const READ_BYPASS_SECONDS: i64 = 3600;
 /// administrator made of the same target within the hour is already there; outside a request
 /// (a job) it is written every time.
 async fn audit_bypass(state: &AppState, principal: &Principal, target_type: &str, target_id: i64, action: &str) {
-    if READ_ONLY_REQUEST.try_with(|r| *r).unwrap_or(false)
+    if ASKING.try_with(|()| ()).is_ok() {
+        return;
+    }
+    if BYPASS_ONCE_AN_HOUR.try_with(|r| *r).unwrap_or(false)
         && let Some(id) = principal.id()
         && forgust_db::audit::bypassed_lately(&state.db, id, target_type, target_id, action, READ_BYPASS_SECONDS).await.unwrap_or(false)
     {
         return;
     }
     let details = json!({ "action": action });
-    crate::services::write_audit(state, "admin", principal.id(), "admin_bypass", Some((target_type, target_id)), details, None).await;
+    crate::services::write_audit(
+        state,
+        "admin",
+        principal.id(),
+        "admin_bypass",
+        Some((target_type, target_id)),
+        details,
+        super::request_ip(principal).as_deref(),
+    )
+    .await;
 }
 
 /// Members may grant at most their own level; only owners grant Owner.

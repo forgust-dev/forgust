@@ -130,15 +130,12 @@ pub async fn update(
     if visibility == forgust_db::visibility::PUBLIC && (p.visibility != visibility || branch_moved.is_some()) {
         crate::services::install::queue_read(state, p.id).await;
     }
-    audit(
-        state,
-        principal,
-        "project_updated",
-        Some(("project", p.id)),
-        json!({ "visibility": visibility, "previous_visibility": p.visibility }),
-        None,
-    )
-    .await;
+    let mut details = json!({ "visibility": visibility, "previous_visibility": p.visibility });
+    if let Some(b) = branch_moved {
+        details["default_branch"] = b.into();
+        details["previous_default_branch"] = p.default_branch.as_deref().into();
+    }
+    audit(state, principal, "project_updated", Some(("project", p.id)), details, None).await;
     Ok(())
 }
 

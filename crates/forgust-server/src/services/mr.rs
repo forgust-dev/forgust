@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 
 use super::audit;
 use crate::auth::Principal;
-use crate::auth::authz::{ProjectAction, can_project, project_role, require_project};
+use crate::auth::authz::{ProjectAction, can_project, past_role, past_rule, project_role, require_project};
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
 use crate::jobs::{PostReceive, RefUpdate};
@@ -372,8 +372,13 @@ pub struct MergeStatus {
     pub head_sha: Option<String>,
     pub target_sha: Option<String>,
     pub user_can_merge: bool,
-    /// Status of the newest pipeline for the source head (MR or branch pipeline).
+    /// What the source head's pipelines say together (the merge request's or
+    /// its branch's): every workflow's newest must pass.
     pub pipeline_status: Option<String>,
+    /// The newest of them that tells it, where a link leads.
+    pub pipeline_iid: Option<i64>,
+    /// Those pipelines, one per workflow, by its name.
+    pub pipelines: Vec<forgust_db::ci::WorkflowPipeline>,
     pub pipeline_required: bool,
     /// The project merges through merge trains.
     pub merge_trains_enabled: bool,
@@ -406,8 +411,19 @@ pub async fn branch_rights(state: &AppState, principal: &Principal, p: &Project,
     if matching.is_empty() {
         return Ok(true);
     }
-    let allows = |lvl: i16| lvl > 0 && role.level >= lvl.max(DEVELOPER);
-    Ok(matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))
+    let ok = branch_allows(&matching, role.level, or_push);
+    // running on it (merging says it itself, once done): below Developer, `can_project` said it
+    if ok && or_push {
+        past_rule(state, principal, p.id, "Push", |own| own < DEVELOPER || branch_allows(&matching, own, or_push)).await;
+    }
+    Ok(ok)
+}
+
+/// Whether the rules matching a branch let a role merge into it (or, with `or_push`, push to it).
+fn branch_allows(matching: &[&forgust_db::protected_branches::ProtectedBranch], level: i16, or_push: bool) -> bool {
+    let allows = |lvl: i16| lvl > 0 && level >= lvl.max(DEVELOPER);
+    level >= DEVELOPER
+        && (matching.is_empty() || matching.iter().any(|r| allows(r.merge_access_level) || (or_push && allows(r.push_access_level))))
 }
 
 /// Developer+ and, on a protected tag, a matching rule's level to create it.
@@ -420,8 +436,12 @@ pub async fn tag_rights(state: &AppState, principal: &Principal, p: &Project, ta
         return Ok(false);
     }
     let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
-    let mut matching = rules.iter().filter(|r| r.matches(tag)).peekable();
-    Ok(matching.peek().is_none() || matching.any(|r| r.allows(role.level)))
+    let allows = |level: i16| forgust_db::protected_branches::tag_refusal(&rules, tag, level).is_none();
+    let ok = allows(role.level);
+    if ok {
+        past_rule(state, principal, p.id, "Push", |own| own < DEVELOPER || allows(own)).await;
+    }
+    Ok(ok)
 }
 
 /// For one who may not merge into `branch`: who may, in the words of the protected branches'
@@ -531,20 +551,18 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
     }
     let members = can_project(state, principal, ProjectAction::ReadInternal, p).await?;
     let unresolved_threads = mrdb::unresolved_threads(&state.db, mr.id, members).await?;
-    // "pipelines must succeed": the newest pipeline for the source head
-    let mut pipeline_status = None;
-    if let Some(h) = &head {
-        pipeline_status = forgust_db::ci::latest_status_for_sha(&state.db, p.id, h, mr.id).await?;
-    }
-    // on a merge train, the train's pipeline is the one that counts
-    if let Some(car) = forgust_db::merge_trains::of_mr(&state.db, mr.id).await?
-        && car.pipeline_id.is_some()
-    {
-        pipeline_status = car.pipeline_status;
-    }
+    // "pipelines must succeed": the newest of each workflow for the source head
+    let car = forgust_db::merge_trains::of_mr(&state.db, mr.id).await?;
+    let pipelines = match (&car, &head) {
+        // on a merge train, the train's pipelines are those that count
+        (Some(car), _) if car.pipeline_id.is_some() => forgust_db::merge_trains::car_pipelines(&state.db, car).await?,
+        (_, Some(h)) => forgust_db::ci::ci_for_merge_request(&state.db, p.id, h, mr.id).await?.map(|c| c.pipelines).unwrap_or_default(),
+        _ => vec![],
+    };
+    let (pipeline_iid, pipeline_status) = forgust_db::ci::told(pipelines.iter().map(|p| (p.iid, p.id, p.status.as_str()))).unzip();
     let settings = forgust_db::ci::settings(&state.db, p.id).await?;
     if settings.only_merge_if_pipeline_succeeds {
-        match pipeline_status.as_deref() {
+        match pipeline_status {
             Some("success") => {}
             Some(s) => blockers.push(format!("the pipeline must succeed (it is {s})")),
             None => blockers.push("the pipeline must succeed (no pipeline ran for the latest commit)".into()),
@@ -578,7 +596,7 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
     if !user_can_merge && !p.archived() {
         blockers.push(merge_rule(state, principal, p, &mr.target_branch).await?);
     }
-    let train_position = match forgust_db::merge_trains::of_mr(&state.db, mr.id).await? {
+    let train_position = match &car {
         Some(car) => forgust_db::merge_trains::cars(&state.db, p.id, Some(&car.target_branch))
             .await?
             .iter()
@@ -588,7 +606,9 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
     };
     Ok(MergeStatus {
         can_merge: blockers.is_empty(),
-        pipeline_status,
+        pipeline_status: pipeline_status.map(str::to_owned),
+        pipeline_iid,
+        pipelines,
         pipeline_required: settings.only_merge_if_pipeline_succeeds,
         merge_trains_enabled: settings.merge_trains_enabled,
         train_position,
@@ -652,11 +672,23 @@ pub async fn merge(
             tracing::warn!(mr = mr.id, error = %e, "merge: the source's new commits not recorded");
         }
     }
+    // on the target already: a train's merge that failed before it was
+    // recorded. Only the record is left to make, whatever changed since
+    let landed = match opts.train {
+        Some((train, _)) => match branch_head(state, p.id, &mr.target_branch).await? {
+            Some(target) => state.storage.is_ancestor(p.id, train, &target).await?,
+            None => false,
+        },
+        None => false,
+    };
     let status = merge_status(state, principal, p, mr).await?;
-    if !status.can_merge {
+    if !status.can_merge && !landed {
         return Err(ApiError::conflict(status.blockers.join("; ")));
     }
-    let head = status.head_sha.clone().ok_or(ApiError::NotFound)?;
+    let head = match opts.expected_head {
+        Some(h) if landed => h.to_owned(),
+        _ => status.head_sha.clone().ok_or(ApiError::NotFound)?,
+    };
     if opts.expected_head.is_some_and(|e| e != head) {
         return Err(ApiError::conflict("the source branch changed since you loaded the page; review the new changes first"));
     }
@@ -675,10 +707,10 @@ pub async fn merge(
         return Err(ApiError::conflict("the merge request's branches changed meanwhile: look at it again"));
     }
     // the source may have moved between the status check and the lock
-    if branch_head(state, p.id, &mr.source_branch).await?.as_deref() != Some(head.as_str()) {
+    if !landed && branch_head(state, p.id, &mr.source_branch).await?.as_deref() != Some(head.as_str()) {
         return Err(ApiError::conflict("the source branch changed while merging; review the new changes first"));
     }
-    let target_old = branch_head(state, p.id, &mr.target_branch).await?.ok_or(ApiError::NotFound)?;
+    let mut target_old = branch_head(state, p.id, &mr.target_branch).await?.ok_or(ApiError::NotFound)?;
     let author = identity(&user);
     let bot = committer(state);
     let target_ref = format!("refs/heads/{}", mr.target_branch);
@@ -688,7 +720,10 @@ pub async fn merge(
     // set when a rebase-merge rewrites the source branch
     let mut source_rewrite: Option<RefUpdate> = None;
     let new_target = if let Some((train, base)) = opts.train {
-        if target_old != base {
+        if landed {
+            // the push to follow up is the one that moved it
+            target_old = base.to_string();
+        } else if target_old != base {
             return Err(ApiError::conflict("the target branch moved: the merge train is rebuilt"));
         }
         train.to_string()
@@ -737,67 +772,46 @@ pub async fn merge(
         }
     };
 
-    if let Err(e) = state.storage.update_ref(p.id, &target_ref, &new_target, Some(&target_old)).await {
+    if !landed && let Err(e) = state.storage.update_ref(p.id, &target_ref, &new_target, Some(&target_old)).await {
         // the source was rewritten all the same: it gets a push's follow-up (a
         // version, its pipeline), or the merge request would show the old commits
-        if let Some(u) = source_rewrite {
-            let mut conn = state.db.acquire().await?;
-            let job = PostReceive::pushed(p.id, vec![u], principal.encode());
-            state.jobs.enqueue(&mut conn, job.request()).await?;
-        }
+        follow_up(state, p, principal, source_rewrite.into_iter().collect()).await?;
         return Err(conflict_error(e));
     }
     pin(state, p.id, &head).await;
     // the next layer of a stack now targets the trunk (ADR-0019)
     let next = super::stack::after_merge(state, principal, p, mr, &head, &new_target).await;
-    // in the transaction that holds the state lock (a second one would take
-    // another connection for the whole merge): committed, the next state
-    // change may look
-    let mut tx = guard;
-    mrdb::set_merged(&mut *tx, mr.id, &target_old, &new_target, user.id).await?;
-    mrdb::add_note(
-        &mut *tx,
-        mr.id,
-        Some(user.id),
-        None,
-        &format!("merged into `{}` ({})", mr.target_branch, &new_target[..8]),
-        true,
-        false,
-        Position::default(),
-    )
-    .await?;
-    let mut updates = vec![RefUpdate { old: target_old.clone(), new: new_target.clone(), name: target_ref.clone() }];
-    // a rebase-merge rewrote the source: that is a push to it too
-    updates.extend(source_rewrite);
+    // a rebase-merge rewrote the source, and a stack's layers moved: those are pushes too
+    let mut moved: Vec<RefUpdate> = source_rewrite.into_iter().collect();
     if let Some((_, ups, _)) = &next {
-        updates.extend(ups.iter().cloned());
+        moved.extend(ups.iter().cloned());
     }
-    // a branch other open MRs still target stays (they would lose their base)
-    let still_used = mrdb::open_with_target(&state.db, p.id, &mr.source_branch)
-        .await?
-        .iter()
-        .any(|o| next.as_ref().is_none_or(|(n, _, _)| n.id != o.id) && o.id != mr.id);
-    // nor is the default branch deleted (a merge request from it into another)
-    let is_default = p.default_branch.as_deref() == Some(mr.source_branch.as_str());
-    if opts.remove_source_branch && !still_used && !is_default {
+    let pushed = RefUpdate { old: target_old, new: new_target.clone(), name: target_ref };
+    let recorded = record_merge(state, principal, p, mr, guard, pushed, &moved, next.as_ref().map(|(n, _, _)| n.id), &opts, &head).await;
+    let delete = match recorded {
+        Ok(d) => d,
+        Err(e) => {
+            // those moved all the same; a merge tried again finds nothing to move
+            if let Err(e) = follow_up(state, p, principal, moved).await {
+                tracing::warn!(mr = mr.id, error = %e, "merge: moved branches not followed up");
+            }
+            return Err(e);
+        }
+    };
+    // once the merge is recorded: one that failed can still be tried again
+    if delete {
         let source_ref = format!("refs/heads/{}", mr.source_branch);
-        let current = branch_head(state, p.id, &mr.source_branch).await?;
-        let protected = forgust_db::protected_branches::list(&state.db, p.id).await?.iter().any(|r| r.matches(&mr.source_branch));
-        if let Some(cur) = current.filter(|_| !protected)
-            && state.storage.delete_ref(p.id, &source_ref, Some(&cur)).await.is_ok()
-        {
-            // gone: a rewrite of it just before is no push to follow up
-            updates.retain(|u| u.name != source_ref);
-            updates.push(RefUpdate { old: cur, new: ZERO_OID.into(), name: source_ref });
+        let deleted = match branch_head(state, p.id, &mr.source_branch).await {
+            Ok(Some(cur)) if state.storage.delete_ref(p.id, &source_ref, Some(&cur)).await.is_ok() => {
+                vec![RefUpdate { old: cur, new: ZERO_OID.into(), name: source_ref }]
+            }
+            // still there: what moved it is followed up after all
+            _ => moved.into_iter().filter(|u| u.name == source_ref).collect(),
+        };
+        if let Err(e) = follow_up(state, p, principal, deleted).await {
+            tracing::warn!(mr = mr.id, error = %e, "merge: the source branch's end not followed up");
         }
     }
-    // same follow-up a push gets (events, default branch, maintenance, webhooks)
-    state.jobs.enqueue(&mut tx, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
-    // the backports asked for meanwhile
-    if state.cfg.bot.enabled {
-        state.jobs.enqueue(&mut tx, super::bot::backports::Backport { project_id: p.id, iid: mr.iid }.request()).await?;
-    }
-    tx.commit().await?;
 
     let merged = mrdb::find(&state.db, p.id, mr.iid).await?.ok_or(ApiError::NotFound)?;
     if let Some((n, _, n_head)) = &next {
@@ -807,6 +821,13 @@ pub async fn merge(
         state.events.publish(Event::MergeRequest { project_id: p.id, iid: n.iid });
         // the next layer may have been waiting for this one to auto-merge
         super::auto_merge::poke(state, p.id, n.iid).await;
+    }
+    // merged already: rules that can't be read must not fail it
+    if principal.is_admin()
+        && let Ok(rules) = forgust_db::protected_branches::list(&state.db, p.id).await
+    {
+        let matching = forgust_db::protected_branches::matching(&rules, &mr.target_branch);
+        past_rule(state, principal, p.id, "Merge", |own| branch_allows(&matching, own, false)).await;
     }
     audit(
         state,
@@ -823,6 +844,61 @@ pub async fn merge(
         super::refs::close_issues(state, p, &user, mr.iid, &mr.description).await;
     }
     Ok(merged)
+}
+
+/// Record that `mr` landed, by the push `pushed` of its target, in the
+/// transaction `tx` that holds the state lock (a second one would take another
+/// connection for the whole merge): committed, the next state change may look.
+/// Whether its source branch is to be deleted.
+#[allow(clippy::too_many_arguments)]
+async fn record_merge(
+    state: &AppState,
+    principal: &Principal,
+    p: &Project,
+    mr: &MergeRequest,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    pushed: RefUpdate,
+    moved: &[RefUpdate],
+    next: Option<i64>,
+    opts: &MergeOptions<'_>,
+    head: &str,
+) -> ApiResult<bool> {
+    let user = principal.direct_user().map(|u| u.id).ok_or(ApiError::Unauthorized)?;
+    let source_ref = format!("refs/heads/{}", mr.source_branch);
+    // a branch other open MRs still target stays (they would lose their base),
+    // so does the default one (a merge request from it into another), and one
+    // with commits that did not land
+    let source = branch_head(state, p.id, &mr.source_branch).await?;
+    let landed = |s: &String| s == head || moved.iter().any(|u| u.name == source_ref && u.new == *s);
+    let delete = opts.remove_source_branch
+        && source.as_ref().is_some_and(landed)
+        && p.default_branch.as_deref() != Some(mr.source_branch.as_str())
+        && !mrdb::open_with_target(&state.db, p.id, &mr.source_branch).await?.iter().any(|o| Some(o.id) != next && o.id != mr.id)
+        && !forgust_db::protected_branches::list(&state.db, p.id).await?.iter().any(|r| r.matches(&mr.source_branch));
+    mrdb::set_merged(&mut *tx, mr.id, &pushed.old, &pushed.new, user).await?;
+    let body = format!("merged into `{}` ({})", mr.target_branch, &pushed.new[..8]);
+    mrdb::add_note(&mut *tx, mr.id, Some(user), None, &body, true, false, Position::default()).await?;
+    let mut updates = vec![pushed];
+    // about to go: a rewrite of the source is no push to follow up
+    updates.extend(moved.iter().filter(|u| !(delete && u.name == source_ref)).cloned());
+    // same follow-up a push gets (events, default branch, maintenance, webhooks)
+    state.jobs.enqueue(&mut tx, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
+    // the backports asked for meanwhile
+    if state.cfg.bot.enabled {
+        state.jobs.enqueue(&mut tx, super::bot::backports::Backport { project_id: p.id, iid: mr.iid }.request()).await?;
+    }
+    tx.commit().await?;
+    Ok(delete)
+}
+
+/// What a push gets (events, versions, pipelines, webhooks), for refs moved here.
+async fn follow_up(state: &AppState, p: &Project, principal: &Principal, updates: Vec<RefUpdate>) -> ApiResult<()> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let mut conn = state.db.acquire().await?;
+    state.jobs.enqueue(&mut conn, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
+    Ok(())
 }
 
 pub(crate) fn conflict_error(e: StorageError) -> ApiError {
@@ -981,6 +1057,7 @@ pub async fn approve(state: &AppState, principal: &Principal, p: &Project, mr: &
     if mr.state != "opened" {
         return Err(ApiError::conflict("only open merge requests can be approved"));
     }
+    past_role(state, principal, p.id, "Review", forgust_db::access::REPORTER).await;
     if approve {
         let new = mrdb::approve(&state.db, mr.id, user.id).await?;
         super::people::reviewed(state, mr, user.id, super::people::ReviewAction::Approved).await;
@@ -1106,6 +1183,9 @@ pub async fn add_note(
     }
     if internal && !members {
         return Err(ApiError::forbidden("internal comments need at least the Reporter role"));
+    }
+    if internal {
+        past_role(state, principal, p.id, "Internal", forgust_db::access::REPORTER).await;
     }
     let id = mrdb::add_note(&state.db, mr.id, Some(user.id), parent_id, body, false, internal, pos).await?;
     mrdb::touch(&state.db, mr.id).await?;

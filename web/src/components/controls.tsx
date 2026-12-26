@@ -1,6 +1,6 @@
 // Form controls on Base UI primitives (keyboard, focus and ARIA handled there),
 // styled by `styles.css` (`.select`, `.switch`, `.segmented`, `.choices`, `.dropdown`).
-import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Autocomplete as BAutocomplete } from "@base-ui/react/autocomplete";
 import { Combobox as BCombobox } from "@base-ui/react/combobox";
@@ -329,13 +329,12 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
   );
 }
 
-/** Radio cards: a few options, each with a line of detail under its name, and the icon of what it is about
- *  when they are about several things (`pairs`: two to a row, those about the same thing side by side).
- *  Enter sends their form, as on any field. */
-export function Choices<T extends string>({ value, onChange, options, label, pairs }: { value: T; onChange: (v: T) => void; options: (Option & { value: T; icon?: ReactNode })[]; label: string; pairs?: boolean }) {
+/** Radio cards: a few options, each with a line of detail under its name. Enter sends their form, as on
+ *  any field. */
+export function Choices<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: (Option & { value: T })[]; label: string }) {
   return (
     <RadioGroup
-      className={`choices${pairs ? " pairs" : ""}`}
+      className="choices"
       aria-label={label}
       value={value}
       onValueChange={(v) => onChange(v as T)}
@@ -345,7 +344,6 @@ export function Choices<T extends string>({ value, onChange, options, label, pai
     >
       {options.map((o) => (
         <Radio.Root key={o.value} value={o.value} className="choice" disabled={o.disabled}>
-          {o.icon}
           <span className="choice-label">{o.label}</span>
           {o.hint && <span className="choice-hint">{o.hint}</span>}
         </Radio.Root>
@@ -354,35 +352,110 @@ export function Choices<T extends string>({ value, onChange, options, label, pai
   );
 }
 
-/** An entry of a `Menu`: an action, a page to open (`to`: a link, which opens in a new tab too), or a rule. */
+/** What it says, or why not now, while it is `shut`: `unless` in its place, both there and one hidden, so
+ *  that nothing moves from one to the other. */
+type Shuts = { unless?: string; shut?: boolean };
+/** A line of `Boxes`: what its boxes are about (its icon, its name, what that covers), then the boxes. `one`:
+ *  one of them is chosen, not as many as one likes. A line is shut with all its boxes, or a box alone. `why`:
+ *  what a box may come ticked with; `came`: it did. */
+export type BoxLine = Shuts & {
+  icon: ReactNode;
+  name: string;
+  about: string;
+  one?: boolean;
+  boxes: (Shuts & { label: string; hint: string; checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; why?: string; came?: boolean })[];
+};
+
+const either = (says: string, { unless, shut }: Shuts) =>
+  unless ? (
+    <span className="either">
+      <span className={shut ? "away" : undefined}>{says}</span>
+      <span className={shut ? undefined : "away"}>{unless}</span>
+    </span>
+  ) : (
+    says
+  );
+
+/** Boxes to tick, as cards three to a line, each with whom it is for: all of them always there, at their
+ *  place, whatever is ticked. */
+export function Boxes({ lines }: { lines: BoxLine[] }) {
+  const id = useId();
+  return (
+    <div className="boxes">
+      {lines.map((l) => (
+        <fieldset key={l.name} role={l.one ? "radiogroup" : undefined}>
+          <legend>
+            {l.icon}
+            {l.name} <small>{either(l.about, l)}</small>
+          </legend>
+          <div className="box-line">
+            {l.boxes.map((b) => (
+              <label key={b.label} className={`choice box${b.came ? " came" : ""}`} title={b.came ? b.why : undefined}>
+                <input
+                  type={l.one ? "radio" : "checkbox"}
+                  name={l.one ? id : undefined}
+                  checked={b.checked}
+                  disabled={l.shut || b.shut || b.disabled}
+                  onChange={(e) => b.onChange(e.target.checked)}
+                />
+                <span className="choice-label">{b.label}</span>
+                <span className="choice-hint">{either(b.hint, b)}</span>
+                {b.why && <span className="box-why">{b.why}</span>}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
+    </div>
+  );
+}
+
+/** An entry of a `Menu`: an action, a page to open (`to`: a link, which opens in a new tab too), one to
+ *  come (`soon`: what it says at its end; greyed, and read as unavailable), or a rule. */
 export type MenuItem =
   | { label: ReactNode; icon?: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean }
   | { label: ReactNode; icon?: ReactNode; to: string }
+  | { label: ReactNode; icon?: ReactNode; soon: string }
   | "separator";
 
-/** A dropdown menu opened by `trigger` (a button, or a component that passes its props and ref to one). */
-export function Menu({ trigger, items, align = "end" }: { trigger: ReactElement; items: MenuItem[]; align?: "start" | "end" }) {
+/** A dropdown menu opened by `trigger` (a button, or a component that passes its props and ref to one),
+ *  under a `title` where its entries alone don't say what they do. */
+export function Menu({ trigger, items, align = "end", title }: { trigger: ReactElement; items: MenuItem[]; align?: "start" | "end"; title?: string }) {
   const layer = usePositioner();
+  const entries = items.map((it, i) =>
+    it === "separator" ? (
+      <BMenu.Separator key={i} className="dropdown-sep" />
+    ) : "to" in it ? (
+      <BMenu.LinkItem key={i} className="dropdown-item" closeOnClick render={<Link to={it.to} />}>
+        {it.icon}
+        {it.label}
+      </BMenu.LinkItem>
+    ) : "soon" in it ? (
+      <BMenu.Item key={i} className="dropdown-item" disabled>
+        {it.icon}
+        <span className="grow">{it.label}</span>
+        <span className="small">{it.soon}</span>
+      </BMenu.Item>
+    ) : (
+      <BMenu.Item key={i} className={`dropdown-item ${it.danger ? "danger" : ""}`} onClick={() => it.onSelect()} disabled={it.disabled}>
+        {it.icon}
+        {it.label}
+      </BMenu.Item>
+    ),
+  );
   return (
     <BMenu.Root modal={false}>
       <BMenu.Trigger render={trigger} />
       <BMenu.Portal>
         <BMenu.Positioner className={layer} align={align} sideOffset={6}>
           <BMenu.Popup className="dropdown">
-            {items.map((it, i) =>
-              it === "separator" ? (
-                <BMenu.Separator key={i} className="dropdown-sep" />
-              ) : "to" in it ? (
-                <BMenu.LinkItem key={i} className="dropdown-item" closeOnClick render={<Link to={it.to} />}>
-                  {it.icon}
-                  {it.label}
-                </BMenu.LinkItem>
-              ) : (
-                <BMenu.Item key={i} className={`dropdown-item ${it.danger ? "danger" : ""}`} onClick={() => it.onSelect()} disabled={it.disabled}>
-                  {it.icon}
-                  {it.label}
-                </BMenu.Item>
-              ),
+            {title ? (
+              <BMenu.Group>
+                <BMenu.GroupLabel className="select-label">{title}</BMenu.GroupLabel>
+                {entries}
+              </BMenu.Group>
+            ) : (
+              entries
             )}
           </BMenu.Popup>
         </BMenu.Positioner>

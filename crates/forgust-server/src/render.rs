@@ -7,8 +7,8 @@ use std::sync::{Arc, LazyLock};
 
 use ammonia::UrlRelative;
 use syntect::highlighting::{Color, FontStyle, Theme, ThemeSet};
-use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
-use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
+use syntect::html::{ClassStyle, css_for_theme_with_class_style, line_tokens_to_classed_spans};
+use syntect::parsing::{ParseState, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
 
 const CLASS_STYLE: ClassStyle = ClassStyle::SpacedPrefixed { prefix: "hl-" };
 /// Files longer than this are shown without highlighting.
@@ -28,6 +28,17 @@ static EXTRA: LazyLock<SyntaxSet> = LazyLock::new(|| {
 /// TOML's grammar, and the set it belongs to.
 fn toml() -> Option<(&'static SyntaxReference, &'static SyntaxSet)> {
     EXTRA.find_syntax_by_extension("toml").map(|s| (s, &*EXTRA))
+}
+
+/// The extension whose grammar does for one that syntect's grammars leave out.
+fn kin(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "xsd" | "xslt" => "xml",
+        "inc" | "tpl" => "html",
+        "fish" => "sh",
+        "Rprofile" => "R",
+        _ => return None,
+    })
 }
 
 #[derive(Clone)]
@@ -212,11 +223,7 @@ impl Highlighter {
         };
         let syntax = special
             .or_else(|| self.syntaxes.find_syntax_by_extension(ext))
-            .or_else(|| match ext {
-                "tsx" | "ts" | "mjs" | "cjs" => self.syntaxes.find_syntax_by_extension("js"),
-                "yml" => self.syntaxes.find_syntax_by_extension("yaml"),
-                _ => None,
-            })
+            .or_else(|| self.syntaxes.find_syntax_by_extension(kin(ext)?))
             .or_else(|| self.syntaxes.find_syntax_by_first_line(first_line))
             .unwrap_or_else(|| self.syntaxes.find_syntax_plain_text());
         (syntax, &self.syntaxes)
@@ -235,13 +242,11 @@ impl Highlighter {
             l if l.starts_with("suggestion") => return None,
             "toml" => return toml(),
             "sh" | "shell" | "console" | "zsh" | "bash" | "shellscript" => "bash",
-            "ts" | "tsx" | "typescript" | "mjs" | "cjs" | "jsx" => "js",
-            "yml" => "yaml",
             "dockerfile" | "containerfile" => "Dockerfile",
             "golang" => "go",
             "py" | "python3" => "python",
             "rs" => "rust",
-            l => l,
+            l => kin(l).unwrap_or(l),
         };
         let syntax = self
             .syntaxes
@@ -272,11 +277,27 @@ fn classed_html(syntax: &SyntaxReference, set: &SyntaxSet, text: &str) -> Option
     if text.lines().count() > MAX_HIGHLIGHT_LINES {
         return None;
     }
-    let mut generator = ClassedHTMLGenerator::new_with_class_style(syntax, set, CLASS_STYLE);
+    // Parsed whole, then written: a line can change how the ones before it read (TSX's generics and tags),
+    // which syntect's own ClassedHTMLGenerator leaves out, to fail further down.
+    let mut state = ParseState::new(syntax);
+    let mut parsed = Vec::new();
     for line in syntect::util::LinesWithEndings::from(text) {
-        generator.parse_html_for_line_which_includes_newline(line).ok()?;
+        let output = state.parse_line(line, set).ok()?;
+        parsed.push((line, output.ops));
+        for (number, ops) in output.replayed {
+            parsed.get_mut(number.checked_sub(1)?)?.1 = ops;
+        }
     }
-    Some(generator.finalize())
+    let (mut html, mut stack, mut open) = (String::with_capacity(text.len() * 4), ScopeStack::new(), 0);
+    for (line, ops) in parsed {
+        let (spans, opened) = line_tokens_to_classed_spans(line, &ops, CLASS_STYLE, &mut stack).ok()?;
+        html.push_str(&spans);
+        open += opened;
+    }
+    for _ in 0..open {
+        html.push_str("</span>");
+    }
+    Some(html)
 }
 
 /// Split highlighted HTML into self-contained lines, closing spans at the end of
@@ -1014,6 +1035,83 @@ mod tests {
         assert!(lines[3].contains("hl-constant hl-numeric"), "{}", lines[3]);
         // and in Markdown's fenced blocks
         assert!(h.highlight_block("toml", "a = true\n").is_some_and(|b| b.contains("hl-boolean")));
+    }
+
+    #[test]
+    fn languages_by_extension() {
+        let h = Highlighter::new();
+        for (path, language) in [
+            ("a.js", "JavaScript"),
+            ("a.mjs", "JavaScript"),
+            ("a.cjs", "JavaScript"),
+            ("a.jsx", "JSX"),
+            ("a.ts", "TypeScript"),
+            ("a.tsx", "TSX"),
+            ("a.yml", "YAML"),
+            ("a.xsd", "XML"),
+            ("a.tpl", "HTML"),
+            ("a.fish", "Bash"),
+            ("a.r", "R"),
+            ("Makefile", "Makefile"),
+        ] {
+            assert_eq!(h.language(path, ""), language, "{path}");
+        }
+        for lang in ["ts", "tsx", "typescript", "js", "javascript", "mjs", "cjs", "jsx", "yml", "sh", "zsh", "fish", "py", "rs", "golang"] {
+            assert!(h.highlight_block(lang, "x = 1\n").is_some_and(|b| b.contains("hl-")), "{lang}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_changes_the_ones_before_it_keeps_the_colors() {
+        let h = Highlighter::new();
+        let code = "const a = b ? (\n  c\n) : (\n  <Trans\n    t={t}\n  />\n);\n";
+        let lines = h.highlight_lines("a.tsx", code);
+        assert_eq!(lines.iter().map(|l| strip_tags(l)).collect::<Vec<_>>(), code.lines().map(escape_html).collect::<Vec<_>>());
+        assert!(lines[0].contains("hl-keyword") && lines[3].contains("hl-tag") && lines[4].contains("hl-attribute-name"), "{lines:#?}");
+    }
+
+    /// syntect 5.3.0 never finished this one's last line. In a process of its own: a thread that loops
+    /// can't be stopped, and this one takes ever more memory.
+    #[test]
+    fn a_line_that_looped_ends() {
+        const CHILD: &str = "FORGUST_TEST_HIGHLIGHT";
+        const CODE: &str = r#"seAct(() => {
+ate(() => {
+  map((id) => {
+urn [rawn.map((e) => {
+     rn line(
+  useEffect(() => {ne(() => {
+function LView({ i={{ tr: `tranx, ${return (
+function Details({ ct= "part" ? history?.since?.get(linkKey({urn (
+ ul     {mt d = by (
+   seMemo(ilter((wners.some((o) => o.toLowerC
+"#;
+        if std::env::var_os(CHILD).is_some() {
+            let h = Highlighter::new();
+            for path in ["a.js", "a.ts", "a.tsx"] {
+                assert_eq!(h.highlight_lines(path, CODE).len(), CODE.lines().count(), "{path}");
+            }
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "render::tests::a_line_that_looped_ends"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if start.elapsed() > std::time::Duration::from_secs(20) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(status.expect("still highlighting after 20 s").success());
     }
 
     #[test]
