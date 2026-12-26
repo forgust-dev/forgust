@@ -108,6 +108,7 @@ async fn the_scan_reports_what_nothing_references(pool: sqlx::PgPool) {
         ("registry", format!("registry/blobs/sha256/{}", "d".repeat(64))),
         ("registry_uploads", "registry/uploads/6f1c2a52-6e3b-4b1f-9a51-0c6a2a7e1f00/0".into()),
         ("ci", "ci/traces/9/8.log".into()),
+        ("packages", "packages/1/lost".into()),
         ("uploads", "uploads/1/lost".into()),
         ("avatars", "avatars/user/987654.png".into()),
         ("tmp", "tmp/lfs-x-y".into()),

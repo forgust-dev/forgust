@@ -11,6 +11,7 @@ import { SecretField } from "../../components/SecretField";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select } from "../../components/controls";
 import { MachineAccess } from "../../components/MachineAccess";
+import { indexName } from "../../components/packages";
 import { ApprovalRules, Webhooks } from "../../components/Webhooks";
 import type { Ctx } from "./Project";
 import { HostRules } from "../../components/HostRules";
@@ -361,6 +362,7 @@ function MachineAccessSettings({ ctx }: { ctx: Ctx }) {
           httpUrl: p.http_url,
           sshUrl: p.ssh_url,
           registry: p.registry,
+          packages: p.packages && { address: p.packages.python, index: indexName(p.path) },
           apiUrl: `${window.location.origin}/api/v1/projects/${p.id}`,
           bots: true,
           jobTokens: `${ctx.web}/-/settings/ci_cd#job-token-access`,
@@ -1132,6 +1134,7 @@ function StorageUse({ ctx }: { ctx: Ctx }) {
           { name: t("storage.kind.artifacts"), few: t("storage.in.artifacts"), bytes: u.artifacts_bytes },
           { name: t("storage.kind.lfs"), few: t("storage.in.lfs"), bytes: u.lfs_bytes },
           { name: t("storage.kind.images"), few: t("storage.in.images"), bytes: u.registry_bytes },
+          { name: t("storage.kind.packages"), few: t("storage.in.packages"), bytes: u.packages_bytes },
         ];
         const held = kinds.filter((k) => k.bytes > 0);
         const empty = kinds.filter((k) => k.bytes <= 0).map((k) => k.few);

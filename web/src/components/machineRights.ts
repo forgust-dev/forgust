@@ -3,17 +3,17 @@
 import { LEVELS } from "../api/client";
 
 /** How far on each line, counting its boxes from the left, 0 for none: the code (pull, push, protected
- *  branches), the registries (pull, push and delete), the whole project (read, change, its settings).
+ *  branches), the registries (pull, push and delete), the packages (install, publish), the whole project (read, change, its settings).
  *  A protected branch whose own rule lets Developers push lets in a bot that pushes too: it is one. */
-export type Rights = { code: number; images: number; project: number };
+export type Rights = { code: number; images: number; packages: number; project: number };
 export type Line = keyof Rights;
-export const NONE: Rights = { code: 0, images: 0, project: 0 };
+export const NONE: Rights = { code: 0, images: 0, packages: 0, project: 0 };
 
 export type Credential = { kind: "deploy_token" | "access_token"; scopes: string[]; role?: string };
 
 /** The narrowest credential that opens them all: a deploy token, or a bot with a role where it takes one. */
-export function pick({ code, images, project }: Rights): Credential | null {
-  if (!code && !images && !project) return null;
+export function pick({ code, images, packages, project }: Rights): Credential | null {
+  if (!code && !images && !packages && !project) return null;
   const scopes =
     project > 1
       ? ["api"]
@@ -21,9 +21,10 @@ export function pick({ code, images, project }: Rights): Credential | null {
           project && "read_api",
           code > 1 ? "write_repository" : code && !project && "read_repository",
           images > 1 ? "write_registry" : images && !project && "read_registry",
+          packages > 1 ? "write_package_registry" : packages && !project && "read_package_registry",
         ].filter((s) => typeof s === "string");
   if (!project && code < 3) return { kind: "deploy_token", scopes };
-  return { kind: "access_token", scopes, role: LEVELS[Math.max(1, code, images, project)] };
+  return { kind: "access_token", scopes, role: LEVELS[Math.max(1, code, images, packages, project)] };
 }
 
 /** What a credential opens. A deploy token has no role: it pushes as a Developer does. */
@@ -35,6 +36,7 @@ export function opens({ kind, scopes, role }: Credential): Rights {
   return {
     code: far(any("read_api", "read_repository", "mcp"), any("api", "write_repository"), 3),
     images: far(any("read_api", "read_registry", "mcp"), any("api", "write_registry"), 2),
+    packages: far(any("read_api", "read_package_registry", "mcp"), any("api", "write_package_registry"), 2),
     project: far(any("read_api"), any("api"), 3),
   };
 }
@@ -58,7 +60,7 @@ export const tied = (r: Rights): boolean => r.project === 3;
 
 /** Whether an SSH key opens them all: it opens the code alone, and a protected branch takes its pushes by
  *  that branch's own rule. */
-export const keyOpens = (r: Rights): boolean => r.code < 3 && !r.images && !r.project;
+export const keyOpens = (r: Rights): boolean => r.code < 3 && !r.images && !r.packages && !r.project;
 
 /** A box was ticked or unticked: its line now goes as far as `level`. */
 export function turn(r: Rights, line: Line, level: number): Rights {
@@ -74,5 +76,5 @@ export function turn(r: Rights, line: Line, level: number): Rights {
 export function boxesOf(c: Credential): Rights {
   const all = opens(c);
   const beyond = (line: Line) => (all[line] > within(all, line) ? all[line] : 0);
-  return { code: beyond("code"), images: beyond("images"), project: all.project };
+  return { code: beyond("code"), images: beyond("images"), packages: beyond("packages"), project: all.project };
 }

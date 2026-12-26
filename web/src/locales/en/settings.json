@@ -292,20 +292,22 @@
     "unlock_body": "@{{name}}'s lock goes: others can push changes to it again."
   },
   "storage": {
-    "description": "What this project keeps: its repository, uploaded files, CI artifacts and logs, Git LFS objects and container images; and its storage quotas, if any.",
+    "description": "What this project keeps: its repository, uploaded files, CI artifacts and logs, Git LFS objects, container images and packages; and its storage quotas, if any.",
     "kind": {
       "repository": "Repository",
       "uploads": "Uploads",
       "artifacts": "CI artifacts and logs",
       "lfs": "Git LFS",
-      "images": "Container images"
+      "images": "Container images",
+      "packages": "Packages"
     },
     "in": {
       "repository": "the repository",
       "uploads": "uploads",
       "artifacts": "CI artifacts and logs",
       "lfs": "Git LFS",
-      "images": "container images"
+      "images": "container images",
+      "packages": "packages"
     },
     "files_one": "{{count}} file",
     "files_many": "{{count}} files",
@@ -316,7 +318,7 @@
     "stored": "<strong>{{size}}</strong> <muted>stored</muted>",
     "nothing_in": "Nothing in {{what}}.",
     "or": "{{list}} or {{last}}",
-    "when_full": "Once a quota is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; reading, deleting and CI jobs carry on. Administrators set quotas."
+    "when_full": "Once a quota is full, new pushes, commits, merges, LFS files, CI artifacts, images, packages and uploads are refused; reading, deleting and CI jobs carry on. Administrators set quotas."
   },
   "keys": {
     "key": "Public key"
@@ -464,6 +466,8 @@
       "code_3": "Pulls and pushes code, protected branches too",
       "images_1": "Pulls images and charts",
       "images_2": "Pulls, pushes and deletes images and charts",
+      "packages_1": "Installs packages",
+      "packages_2": "Installs and publishes packages",
       "project_1": "Reads the whole project",
       "project_1_settings": "Reads the whole project and its settings",
       "project_2": "Changes the whole project",
@@ -495,10 +499,14 @@
         "name": "Registries",
         "about": "container images, Helm charts"
       },
+      "packages": {
+        "name": "Packages",
+        "about": "Python packages"
+      },
       "project": {
         "name": "Whole project",
         "names": "Whole projects",
-        "about": "the two above, issues, merge requests, pipelines",
+        "about": "all the above, issues, merge requests, pipelines",
         "about_code": "the code, issues, merge requests, pipelines"
       }
     },
@@ -521,6 +529,14 @@
       },
       "images_2": {
         "name": "Push and delete",
+        "for": "A build outside Forgust"
+      },
+      "packages_1": {
+        "name": "Install",
+        "for": "pip, uv"
+      },
+      "packages_2": {
+        "name": "Publish",
         "for": "A build outside Forgust"
       },
       "project_1": {
@@ -586,6 +602,7 @@
       "docker": "Docker",
       "helm": "Helm",
       "kubernetes": "Kubernetes",
+      "python": "Python",
       "api": "API",
       "assistant": "Assistant"
     },
@@ -596,11 +613,14 @@
       "helm_push": "<code>helm package .</code> makes the file to push.",
       "helm_pull": "Replace <code>CHART</code> with the chart's name.",
       "kubernetes": "Then name <code>{{secret}}</code> under <code>imagePullSecrets</code> in the pod.",
+      "python_publish": "<code>uv build</code> makes the files to publish.",
+      "python_install": "Replace <code>PACKAGE</code> with the package's name.",
       "api": "The same header works on every address of the API.",
       "assistant": "Other assistants take the same address and the same header."
     },
     "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
     "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",
+    "replace_project_id": "Replace <code>PROJECT</code> with the project's path in the group; write <code>/</code> as <code>%2F</code>.",
     "rotate": "Rotate",
     "rotate_name": "Rotate {{name}}",
     "rotate_title": "Rotate “{{name}}”",

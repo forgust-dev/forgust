@@ -134,6 +134,8 @@ pub struct GroupDetail {
     pub can_admin: bool,
     /// Where the images of its projects are, `image` being what each starts with; none while the registry is off.
     pub registry: Option<RegistryAddress>,
+    /// The package registry is on: its projects publish packages.
+    pub packages: bool,
 }
 
 /// Where a project's images are pushed and pulled.
@@ -143,6 +145,13 @@ pub struct RegistryAddress {
     pub host: String,
     /// `CI_REGISTRY_IMAGE`.
     pub image: String,
+}
+
+/// Where a project's packages are published and installed.
+#[derive(Serialize, ToSchema)]
+pub struct PackageAddresses {
+    /// Python: where twine and uv publish; pip and uv install from its index, `simple/` below.
+    pub python: String,
 }
 
 /// The URL of a project's avatar, versioned by when it was set; none without one.
@@ -248,7 +257,9 @@ pub struct ProjectDetail {
     pub starred: bool,
     /// Where its images are; none while the registry is off.
     pub registry: Option<RegistryAddress>,
-    /// What its registry holds: nothing for who can't read its code.
+    /// Where its packages are; none while the package registry is off.
+    pub packages: Option<PackageAddresses>,
+    /// What its registries hold: nothing for who can't read its code.
     pub registry_parts: Vec<forgust_db::registry::RegistryPart>,
 }
 

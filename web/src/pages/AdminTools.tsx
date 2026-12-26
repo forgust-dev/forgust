@@ -231,6 +231,7 @@ const KINDS: { key: keyof S["StorageKinds"]; store?: "disk" | "blobs" }[] = [
   { key: "job_logs_archived", store: "blobs" },
   { key: "job_logs_live" },
   { key: "registry", store: "blobs" },
+  { key: "packages", store: "blobs" },
   { key: "uploads", store: "blobs" },
 ];
 
@@ -328,6 +329,7 @@ export function AdminStorage() {
                     {t("storage.ci_files")}
                   </th>
                   <th className="num">{t("words.registry")}</th>
+                  <th className="num">{t("storage.kinds.packages")}</th>
                   <th className="num">{t("words.uploads")}</th>
                   <th className="num">{t("words.total")}</th>
                   <th className="num">{t("words.quota")}</th>
@@ -350,6 +352,9 @@ export function AdminStorage() {
                     </td>
                     <td className="num" data-label={t("words.registry")}>
                       {size(p.registry)}
+                    </td>
+                    <td className="num" data-label={t("storage.kinds.packages")}>
+                      {size(p.packages)}
                     </td>
                     <td className="num" data-label={t("words.uploads")}>
                       {size(p.uploads)}

@@ -75,20 +75,24 @@ test("what the boxes show is what the access opens, no more and no less", async 
       expect.soft(boxes.slice(n < 0 ? boxes.length : n), "none after the first refused").not.toContain(true);
       return n < 0 ? boxes.length : n;
     };
-    const [pulls, sends, images, reads, changes, sets, settings] = await Promise.all([
+    const python = `${origin}/api/v4/projects/${project.id}/packages/pypi`;
+    const [pulls, sends, images, installs, publishes, reads, changes, sets, settings] = await Promise.all([
       ok(`${project.http_url}/info/refs?service=git-upload-pack`, { headers: basic }),
       ok(`${project.http_url}/info/refs?service=git-receive-pack`, { headers: basic }),
       granted(origin, project.full_path, username, token),
+      ok(`${python}/simple/`, { headers: basic }),
+      // an empty form: refused for what it lacks, once they may publish
+      fetch(python, { method: "POST", headers: basic, body: new FormData() }).then((r) => ![401, 403, 404].includes(r.status)),
       call("GET", "/issues"),
       call("POST", "/repository/branches", { branch: `b-${username.replaceAll("+", "-")}`, ref: "main" }),
       call("POST", "/protected_branches", { name: `rule-${username}`, push_access_level: "maintainer", merge_access_level: "maintainer" }),
       call("GET", "/variables"),
     ]);
-    return { code: far(pulls, sends, sends && pushes()), images: far(images.includes("pull"), images.includes("push") && images.includes("delete")), project: far(reads, changes, sets), settings };
+    return { code: far(pulls, sends, sends && pushes()), images: far(images.includes("pull"), images.includes("push") && images.includes("delete")), packages: far(installs, publishes), project: far(reads, changes, sets), settings };
   };
 
   // every way the boxes can be left, by ticking and unticking them one after the other
-  const BOXES: [Line, number][] = [["code", 1], ["code", 2], ["code", 3], ["images", 1], ["images", 2], ["project", 1], ["project", 2], ["project", 3]];
+  const BOXES: [Line, number][] = [["code", 1], ["code", 2], ["code", 3], ["images", 1], ["images", 2], ["packages", 1], ["packages", 2], ["project", 1], ["project", 2], ["project", 3]];
   const ways = new Map([[JSON.stringify(NONE), NONE]]);
   for (const r of ways.values()) {
     for (const [line, n] of BOXES) {
@@ -128,29 +132,31 @@ test("ticking a box moves nothing; what comes with it is ticked for all to see",
     const form = page.getByRole("dialog");
     await still(form);
     const before = await places(form);
-    expect(await ticks(form)).toBe("--- -- ---");
+    expect(await ticks(form)).toBe("--- -- -- ---");
     await expect(form.getByRole("button", { name: "Give access" })).toBeDisabled();
     for (const [line, name, then] of [
       // to push takes to pull
-      ["Repository", "Push", "xx- -- ---"],
-      ["Repository", "Protected branches", "xxx -- ---"],
-      // the whole project holds the two above it: in grey, nothing to tick again
-      ["Whole project", "Read", "oxx o- x--"],
+      ["Repository", "Push", "xx- -- -- ---"],
+      ["Repository", "Protected branches", "xxx -- -- ---"],
+      // the whole project holds the three above it: in grey, nothing to tick again
+      ["Whole project", "Read", "oxx o- o- x--"],
       // one role pushes to protected branches and changes the settings: the two go together, both ways
-      ["Whole project", "Make changes", "oox oo xxx"],
-      ["Whole project", "Change settings", "oo- oo xx-"],
-      ["Repository", "Protected branches", "oox oo xxx"],
+      ["Whole project", "Make changes", "oox oo oo xxx"],
+      ["Whole project", "Change settings", "oo- oo oo xx-"],
+      ["Repository", "Protected branches", "oox oo oo xxx"],
       // without it, what was ticked before is there again
-      ["Whole project", "Read", "xxx -- ---"],
-      ["Repository", "Clone and pull", "--- -- ---"],
-      ["Registries", "Push and delete", "--- xx ---"],
-      ["Registries", "Pull", "--- -- ---"],
-      ["Whole project", "Change settings", "oox oo xxx"],
+      ["Whole project", "Read", "xxx -- -- ---"],
+      ["Repository", "Clone and pull", "--- -- -- ---"],
+      ["Registries", "Push and delete", "--- xx -- ---"],
+      ["Registries", "Pull", "--- -- -- ---"],
+      ["Packages", "Publish", "--- -- xx ---"],
+      ["Packages", "Install", "--- -- -- ---"],
+      ["Whole project", "Change settings", "oox oo oo xxx"],
     ]) {
       await box(form, line, name).click();
       expect(await ticks(form), `${line}: ${name}`).toBe(then);
       // to push to protected branches takes a Maintainer's role, which reads the settings too: said where one reads
-      await expect(box(form, "Whole project", "Read"), `${line}: ${name}`).toHaveAccessibleName(then === "oxx o- x--" ? "Read Settings included" : "Read An AI assistant");
+      await expect(box(form, "Whole project", "Read"), `${line}: ${name}`).toHaveAccessibleName(then === "oxx o- o- x--" ? "Read Settings included" : "Read An AI assistant");
       expect(await places(form), `${line}: ${name}`).toEqual(before);
     }
     // each says what it came with: its tip, or its line on a phone
@@ -232,7 +238,7 @@ test("a server pulls code: from the Clone menu to a clone, then a new secret", a
     const form = page.getByRole("dialog");
     // its box is ticked, and the window starts there
     await expect(box(form, "Repository", "Clone and pull")).toBeFocused();
-    expect(await ticks(form)).toBe("x-- -- ---");
+    expect(await ticks(form)).toBe("x-- -- -- ---");
     await form.getByLabel("Name").fill("prod-1");
     // Enter sends, as in any form
     await page.keyboard.press("Enter");
@@ -316,7 +322,7 @@ test("what is handed over works as pasted: the images, the API, an assistant", a
       return (await command.innerText()).trim();
     };
     await expect(box(form, "Registries", "Pull")).toBeFocused();
-    expect(await ticks(form)).toBe("--- x- ---");
+    expect(await ticks(form)).toBe("--- x- -- ---");
     await form.getByLabel("Name").fill("Cluster 1");
     await form.getByRole("button", { name: "Give access" }).click();
     await expect(tabs).toHaveText(["Docker", "Helm", "Kubernetes"]);
@@ -374,7 +380,7 @@ test("the list says what each access does, with the window's icons, older ones t
     await expect(does("terraform")).toHaveText(["Changes the whole project and its settings"]);
     await expect(does("changelog")).toHaveText(["Pulls and pushes code, protected branches too", "Reads the whole project and its settings"]);
     await expect(does("triage")).toHaveText(["Reads the whole project", "Reads and changes through the API"]);
-    await expect(does("chat")).toHaveText(["Pulls code", "Pulls images and charts", "Reads over MCP"]);
+    await expect(does("chat")).toHaveText(["Pulls code", "Pulls images and charts", "Installs packages", "Reads over MCP"]);
     const listed = [await icon(does("build-farm").first()), await icon(does("build-farm").last()), await icon(does("terraform"))];
     if (isMobile(page)) {
       // what it does has the whole row, its buttons under it
@@ -383,8 +389,8 @@ test("the list says what each access does, with the window's icons, older ones t
     }
     await page.getByRole("button", { name: "Give access" }).click();
     const lines = page.getByRole("dialog").getByRole("group");
-    await expect(lines).toHaveCount(3);
-    expect([await icon(lines.nth(0)), await icon(lines.nth(1)), await icon(lines.nth(2))]).toEqual(listed);
+    await expect(lines).toHaveCount(4);
+    expect([await icon(lines.nth(0)), await icon(lines.nth(1)), await icon(lines.nth(3))]).toEqual(listed);
     expect(new Set(listed).size).toBe(3);
   } finally {
     await remove();
@@ -423,18 +429,18 @@ test("a key opens the repository alone: chosen in the same window, made here or 
     await expect(publicKey).toBeDisabled();
     // what a key does not open is grey, and says why, all of it where it was; a token opens it all again
     await way("New SSH key").click();
-    expect(await shut()).toBe("++------");
+    expect(await shut()).toBe("++--------");
     await expect(box(form, "Repository", "Protected branches")).toHaveAccessibleName(/Depends on their rule$/);
     await expect(form.getByRole("group", { name: "Registries not with an SSH key" })).toBeVisible();
     await expect(form.getByRole("group", { name: "Whole project not with an SSH key" })).toBeVisible();
     await expect(publicKey).toBeDisabled();
     expect(await places(form)).toEqual(before);
     await way("Existing SSH key").click();
-    expect(await shut()).toBe("++------");
+    expect(await shut()).toBe("++--------");
     await expect(publicKey).toBeEnabled();
     expect(await places(form)).toEqual(before);
     await way("Token").click();
-    expect(await shut()).toBe("++++++++");
+    expect(await shut()).toBe("++++++++++");
     await expect(form.getByRole("group", { name: "Registries container images, Helm charts" })).toBeVisible();
     // and the other way round
     for (const [line, name] of [["Registries", "Pull"], ["Whole project", "Read"], ["Repository", "Protected branches"]]) {
@@ -552,7 +558,7 @@ test("a group gives access to all its projects; a person's own space has no bots
     await expect(form).not.toContainText(/SSH|key/);
     await box(form, "Repositories", "Clone and pull").click();
     await box(form, "Whole projects", "Make changes").click();
-    expect(await ticks(form)).toBe("oo- oo xx-");
+    expect(await ticks(form)).toBe("oo- oo oo xx-");
     await form.getByLabel("Name").fill("backup");
     await form.getByRole("button", { name: "Give access" }).click();
     await expect(form.locator("pre", { hasText: "git clone" })).toContainText(`/machines-${k}/PROJECT.git`);
@@ -563,19 +569,19 @@ test("a group gives access to all its projects; a person's own space has no bots
     // deploy tokens alone: no role, so nothing that takes one
     await page.goto(`/${ADMIN}/-/settings/machine_access`);
     await page.getByRole("button", { name: "Give access" }).click();
-    expect(await ticks(form)).toBe("-- --");
+    expect(await ticks(form)).toBe("-- -- --");
     await expect(form).not.toContainText(/Protected branches|Whole project/);
   } finally {
     await api("delete", `/groups/${group.id}`);
   }
 });
 
-test("without a registry, nothing about images", async ({ page }) => {
+test("without registries, nothing about images and packages", async ({ page }) => {
   const { web, remove } = await freshProject(page, "machine-code", { "README.md": "# Code\n" });
   try {
     await page.route(/\/api\/v1\/projects\/[^/?]+$/, async (route) => {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), registry: null } });
+      await route.fulfill({ response, json: { ...(await response.json()), registry: null, packages: null } });
     });
     // a link kept from when there was one ticks nothing
     await page.goto(`${web}/-/settings/machine_access?give=pull_images`);

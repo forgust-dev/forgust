@@ -110,6 +110,7 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
         ancestors: ancestors.iter().map(|a| Breadcrumb { id: a.id, name: a.name.clone(), full_path: a.full_path.clone() }).collect(),
         policy,
         registry: crate::registry::address(&state, &ns.full_path),
+        packages: state.cfg.packages.enabled,
         group: GroupDto::from(&ns, &state.cfg),
     }))
 }
@@ -414,7 +415,8 @@ pub struct CreateAccessToken {
     pub name: String,
     pub access_level: String,
     /// `api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the
-    /// registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads).
+    /// registry's images and charts alone, `read_registry` or `write_registry`; the packages alone,
+    /// `read_package_registry` or `write_package_registry`; `mcp` (an AI assistant that only reads).
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }
@@ -685,7 +687,8 @@ pub async fn revoke_access_token(
 #[derive(Deserialize, ToSchema)]
 pub struct CreateDeployToken {
     pub name: String,
-    /// `read_repository`, `write_repository`, `read_registry`, `write_registry`.
+    /// `read_repository`, `write_repository`, `read_registry`, `write_registry`, `read_package_registry`,
+    /// `write_package_registry`.
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }
@@ -699,9 +702,10 @@ pub async fn create_deploy(
 ) -> ApiResult<NewToken> {
     services::paths::validate_name(&req.name)?;
     check_expiry(req.expires_at)?;
-    const DEPLOY_SCOPES: &[&str] = &["read_repository", "write_repository", "read_registry", "write_registry"];
+    const DEPLOY_SCOPES: &[&str] =
+        &["read_repository", "write_repository", "read_registry", "write_registry", "read_package_registry", "write_package_registry"];
     if req.scopes.is_empty() || req.scopes.iter().any(|s| !DEPLOY_SCOPES.contains(&s.as_str())) {
-        return Err(ApiError::bad("deploy token scopes are read_repository, write_repository, read_registry and write_registry"));
+        return Err(ApiError::bad(format!("deploy token scopes are {}", DEPLOY_SCOPES.join(", "))));
     }
     let token = crypto::random_token(crypto::prefix::DEPLOY);
     let username = format!("forgust+deploy-token-{}", crypto::random_urlsafe(6).to_lowercase().replace(['-', '_'], "x"));

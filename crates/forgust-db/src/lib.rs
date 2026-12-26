@@ -38,6 +38,7 @@ pub mod mirrors;
 pub mod namespaces;
 pub mod notifications;
 pub mod oauth;
+pub mod packages;
 pub mod pages;
 pub mod people;
 pub mod project_metrics;

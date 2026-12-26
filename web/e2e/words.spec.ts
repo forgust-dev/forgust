@@ -222,7 +222,7 @@ test("issues, labels and milestones say nothing outside the catalogs", async ({ 
  *  scopes, events, variables, keys, commits, and what the other specs leave behind (`e2e-…`). */
 const TYPED = [/^(docker pull|helm install) .+/g, /\b[0-9a-f]{8}\b/g, /\be2e-[\w./-]+/g, /SHA256:\S+|sha256=HMAC\(.*?\)|ssh-ed25519 \S+|\bwhsec_/g, /\^\(.*/g, /\S*[a-z0-9][_/@=.:\\|]+[a-z0-9]\S*/gi, /\$\w+/g, /-----[A-Z ]+-----/g, /@\w+\S*/g];
 /** Said the same in every language: products, the examples of a form, an event's name. */
-const NAMES = /\b(UTC|SSH|X-Forgust-Signature|docker|linux|login|Claude Code|GitLab|Git|Vim|Web IDE|Playwright|SHA|HMAC|HH|MM|Acme|Marketplace|you|AAAA)\b/g;
+const NAMES = /\b(UTC|SSH|X-Forgust-Signature|docker|twine|gitlab-ci-token|linux|login|Claude Code|GitLab|Git|Vim|Web IDE|Playwright|SHA|HMAC|HH|MM|Acme|Marketplace|you|AAAA)\b/g;
 
 /** Reads each page and, with `forms`, the window each of its "Add …" buttons opens. */
 async function reads(page: Page, paths: string[], forms = false) {
@@ -317,6 +317,7 @@ test("what a registry holds says nothing outside the catalogs", async ({ page, r
   const [image, both, chart] = [await at(false, ""), await at(false, id), await at(true, id)];
   const images = [`new`, image, `${image}/${id}`, both, `${both}?by=sha`, `${both}/main-e37a083f`].map((x) => `container_registry/${x}`);
   await reads(page, [...images, `helm_charts`, `helm_charts/new`, `helm_charts/${chart}`, `helm_charts/${chart}/0.1.0`].map((x) => `${P}/-/${x}`));
+  await reads(page, [`python_packages`, `python_packages/new`].map((x) => `${P}/-/${x}`));
 });
 
 test.describe("signed out", () => {

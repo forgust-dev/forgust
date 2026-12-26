@@ -26,6 +26,10 @@ pub enum ProjectAction {
     PullImages,
     /// Push them, and delete them.
     PushImages,
+    /// Install its packages.
+    PullPackages,
+    /// Publish them, and yank them.
+    PushPackages,
     /// Manage members, protected branches, deploy keys, tokens.
     Admin,
     /// Rename the path, transfer, delete.
@@ -55,6 +59,8 @@ pub struct ProjectRole {
     pub can_push: bool,
     pub can_pull_images: bool,
     pub can_push_images: bool,
+    pub can_pull_packages: bool,
+    pub can_push_packages: bool,
 }
 
 impl ProjectRole {
@@ -62,8 +68,12 @@ impl ProjectRole {
     /// not have been enough. Never for what only reads, which is not audited.
     fn bypassed_for(&self, action: ProjectAction) -> bool {
         let needed = match action {
-            ProjectAction::Read | ProjectAction::ReadCode | ProjectAction::ReadInternal | ProjectAction::PullImages => return false,
-            ProjectAction::Push | ProjectAction::PushImages => DEVELOPER,
+            ProjectAction::Read
+            | ProjectAction::ReadCode
+            | ProjectAction::ReadInternal
+            | ProjectAction::PullImages
+            | ProjectAction::PullPackages => return false,
+            ProjectAction::Push | ProjectAction::PushImages | ProjectAction::PushPackages => DEVELOPER,
             ProjectAction::Admin => MAINTAINER,
             ProjectAction::Own => OWNER,
         };
@@ -90,6 +100,8 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
         can_push: false,
         can_pull_images: open,
         can_push_images: false,
+        can_pull_packages: open,
+        can_push_packages: false,
     };
     match principal {
         Principal::Anonymous => {}
@@ -109,9 +121,11 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
             role.can_read |= role.level >= GUEST;
             role.can_read_code |= role.level >= REPORTER;
             role.can_push = role.level >= DEVELOPER;
-            // the same role for the images; a token's scopes open each apart
+            // the same role for the images and the packages; a token's scopes open each apart
             role.can_pull_images = role.can_read_code;
             role.can_push_images = role.can_push;
+            role.can_pull_packages = role.can_read_code;
+            role.can_push_packages = role.can_push;
             if let Some(scopes) = scopes {
                 // token scopes narrow what the user could do (what an access token opens is said by
                 // `opens`, web/src/components/machineRights.ts)
@@ -126,6 +140,10 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
                 // one is not refused to a token for the scope it lacks
                 role.can_pull_images &= pulls || project.visibility == PUBLIC;
                 role.can_push_images &= pulls && any(&["api", "write_registry", "mcp_write"]);
+                // one pair of scopes for the packages of every format
+                let installs = any(&["api", "read_api", "read_package_registry", "write_package_registry", "mcp"]);
+                role.can_pull_packages &= installs || project.visibility == PUBLIC;
+                role.can_push_packages &= installs && any(&["api", "write_package_registry", "mcp_write"]);
             }
         }
         Principal::DeployKey { key_id } => {
@@ -145,6 +163,8 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
                 role.can_push = any(&["write_repository"]);
                 role.can_pull_images |= any(&["read_registry", "write_registry"]);
                 role.can_push_images = any(&["write_registry"]);
+                role.can_pull_packages |= any(&["read_package_registry", "write_package_registry"]);
+                role.can_push_packages = any(&["write_package_registry"]);
             }
         }
         Principal::Job { project_id, user, .. } => {
@@ -159,8 +179,10 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
                 role.can_read = own || level > 0 || open;
                 role.can_read_code = level >= REPORTER || open || (own && user.is_admin);
                 role.can_pull_images = role.can_read_code;
-                // to its own project's images alone, when its user may push
+                role.can_pull_packages = role.can_read_code;
+                // to its own project's images and packages alone, when its user may push
                 role.can_push_images = own && (level >= DEVELOPER || user.is_admin);
+                role.can_push_packages = role.can_push_images;
             }
         }
     }
@@ -168,6 +190,7 @@ pub async fn project_role(state: &AppState, principal: &Principal, project: &Pro
     if project.archived() {
         role.can_push = false;
         role.can_push_images = false;
+        role.can_push_packages = false;
     }
     Ok(role)
 }
@@ -189,6 +212,8 @@ pub fn allows(principal: &Principal, role: &ProjectRole, action: ProjectAction, 
         ProjectAction::Push => role.can_push,
         ProjectAction::PullImages => role.can_pull_images,
         ProjectAction::PushImages => role.can_push_images,
+        ProjectAction::PullPackages => role.can_pull_packages,
+        ProjectAction::PushPackages => role.can_push_packages,
         ProjectAction::Admin => principal.direct_user().is_some() && role.level >= MAINTAINER && !project.archived(),
         ProjectAction::Own => principal.direct_user().is_some() && role.level >= OWNER,
     }
@@ -243,7 +268,9 @@ pub async fn require_project(state: &AppState, principal: &Principal, action: Pr
     if action != ProjectAction::Read && allows(principal, &role, ProjectAction::Read, project) {
         return Err(if matches!(principal, Principal::Anonymous) {
             ApiError::Unauthorized
-        } else if project.archived() && matches!(action, ProjectAction::Push | ProjectAction::PushImages | ProjectAction::Admin) {
+        } else if project.archived()
+            && matches!(action, ProjectAction::Push | ProjectAction::PushImages | ProjectAction::PushPackages | ProjectAction::Admin)
+        {
             ApiError::forbidden(ARCHIVED)
         } else {
             ApiError::forbidden("insufficient permissions")

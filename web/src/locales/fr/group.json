@@ -92,7 +92,7 @@
   "storage": {
     "description": "Ce que conservent les projets de l’organisation (dépôts, LFS, artefacts et journaux CI, images, fichiers téléversés), par rapport à son quota de stockage.",
     "quota": "Quota de {{group}}, partagé par tous ses projets",
-    "full": "Une fois le quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements sont refusés dans tous les projets de {{group}}. Les quotas sont fixés par l’administration.",
+    "full": "Une fois le quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images, paquets et téléversements sont refusés dans tous les projets de {{group}}. Les quotas sont fixés par l’administration.",
     "no_quota": "{{group}} conserve <strong>{{size}}</strong>. Aucun quota de stockage."
   }
 }

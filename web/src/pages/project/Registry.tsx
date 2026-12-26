@@ -8,7 +8,7 @@ import { ago, moment, size } from "../../words";
 import { AS_TYPED, Commands, CopyCommand, CopyIcon, Empty, ErrorBox, Field, FilterTabs, ListHead, NotFound, Pager, Q, SearchField, useCopy, useDebounced, useListed, UserLink } from "../../components/ui";
 import { DetailHead } from "../../components/DetailHead";
 import { FormActions, FormDialog } from "../../components/FormDialog";
-import { KindIcon, partOf, platformsText, registryLink, TagChip, TagChips, TagIcon, takeCommand, type RegistryPart } from "../../components/registry";
+import { KindIcon, partOf, platformsText, registryLink, TagChip, TagChips, TagIcon, takeCommand, type ImagePart } from "../../components/registry";
 import type { Ctx } from "./Project";
 import { useListAddress } from "../../components/listAddress";
 import { giveAccessLink } from "../../machineAccessLink";
@@ -29,13 +29,13 @@ type Policy = S["CleanupPolicy"];
 const images = (ctx: Ctx) => ["registry", ctx.p.id];
 
 /** The commands that take it, whole: only what a public project holds is taken without signing in. */
-const takeLines = (ctx: Ctx, part: RegistryPart, location: string, command: string) =>
+const takeLines = (ctx: Ctx, part: ImagePart, location: string, command: string) =>
   // not words: commands
   (ctx.p.visibility === "public" ? "" : `${part === "helm" ? "helm registry" : "docker"} login ${location.split("/")[0]}\n`) + command;
 
 /** One of a project's registries (`container_registry`, `helm_charts`): what it holds, how to push to it
  *  (`/new`, over the list), an image or a chart (`/<image>`), one of its tags (`/<image>/<tag>`). */
-export function RegistryRoute({ ctx, part, more }: { ctx: Ctx; part: RegistryPart; more: string[] }) {
+export function RegistryRoute({ ctx, part, more }: { ctx: Ctx; part: ImagePart; more: string[] }) {
   const push = more.length === 1 && more[0] === "new";
   if (more.length === 0 || push) return <Images key={part} ctx={ctx} part={part} push={push} />;
   if (!/^\d+$/.test(more[0]) || more.length > 2) return <NotFound />;
@@ -44,7 +44,7 @@ export function RegistryRoute({ ctx, part, more }: { ctx: Ctx; part: RegistryPar
   return more[1] ? <TagPage key={`${part}:${id}:${more[1]}`} {...at} name={more[1]} /> : <ImagePage key={`${part}:${id}`} {...at} />;
 }
 
-const listOf = (ctx: Ctx, part: RegistryPart) =>
+const listOf = (ctx: Ctx, part: ImagePart) =>
   queryOptions({ queryKey: [...images(ctx), part], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry${qs({ charts: part === "helm" })}`) });
 
 /** The history entry of the window opened from the list itself: closing it goes back to that one. */
@@ -52,7 +52,7 @@ const OVER_LIST = "over-list";
 
 /** The project's container images (ADR-0022), or its Helm charts: each and its newest tag, how to push
  *  one, the cleanup. */
-function Images({ ctx, part, push }: { ctx: Ctx; part: RegistryPart; push: boolean }) {
+function Images({ ctx, part, push }: { ctx: Ctx; part: ImagePart; push: boolean }) {
   const { t } = useTranslation(["project", "nav", "common"]);
   const q = useQuery(listOf(ctx, part));
   const can = ctx.p.can_push && !ctx.p.archived;
@@ -128,7 +128,7 @@ function Images({ ctx, part, push }: { ctx: Ctx; part: RegistryPart; push: boole
 }
 
 /** The commands that push one, and who they sign in as. */
-function HowToPush({ part, info }: { part: RegistryPart; info: S["RegistryInfo"] }) {
+function HowToPush({ part, info }: { part: ImagePart; info: S["RegistryInfo"] }) {
   const { t } = useTranslation("project");
   const lines =
     part === "helm"
@@ -149,7 +149,7 @@ const RowTime = ({ at }: { at: string }) => (
   </span>
 );
 
-function ImageRow({ ctx, part, repo }: { ctx: Ctx; part: RegistryPart; repo: Repo }) {
+function ImageRow({ ctx, part, repo }: { ctx: Ctx; part: ImagePart; repo: Repo }) {
   const { t } = useTranslation("project");
   const name = imageName(repo);
   const cut = name.lastIndexOf("/") + 1;
@@ -179,7 +179,7 @@ function ImageRow({ ctx, part, repo }: { ctx: Ctx; part: RegistryPart; repo: Rep
 }
 
 /** How many names it has, and how many shas: facts of a line, each its own. */
-function Counts({ part, repo }: { part: RegistryPart; repo: Repo }) {
+function Counts({ part, repo }: { part: ImagePart; repo: Repo }) {
   const { t } = useTranslation("project");
   const names = repo.tags_count - repo.shas_count;
   return (
@@ -223,7 +223,7 @@ const PER_PAGE = 50;
 /** An image, or a chart: how to take it, and all that was pushed under its name, the last first, each with
  *  all its names (`1.3.0`, `latest`). An image pushed at each commit would bury them: those are a list of
  *  their own, by the sha. */
-function ImagePage({ ctx, part, id }: { ctx: Ctx; part: RegistryPart; id: number }) {
+function ImagePage({ ctx, part, id }: { ctx: Ctx; part: ImagePart; id: number }) {
   const { t } = useTranslation(["project", "common"]);
   const { going, remove } = useRemove(ctx);
   const q = useQuery({ ...imageQuery(ctx.p.id, id, part), enabled: !going });
@@ -329,7 +329,7 @@ function ImagePage({ ctx, part, id }: { ctx: Ctx; part: RegistryPart; id: number
 
 /** One image, by its names or by its sha: what it runs on, its size, where it comes from. A tag is deleted
  *  from its own page. */
-function BuildRow({ ctx, part, repo, image, by }: { ctx: Ctx; part: RegistryPart; repo: Repo; image: Image; by: By }) {
+function BuildRow({ ctx, part, repo, image, by }: { ctx: Ctx; part: ImagePart; repo: Repo; image: Image; by: By }) {
   const { t } = useTranslation("project");
   const tags = by === "sha" ? image.shas : image.names;
   const [tag] = tags;
@@ -384,7 +384,7 @@ function Platforms({ of }: { of: Image }) {
 }
 
 /** Who pushed it, or the job that did. */
-function PushedBy({ ctx, image }: { ctx: Ctx; image: Pick<Image, "job_id" | "job_name" | "pushed_by"> }) {
+export function PushedBy({ ctx, image }: { ctx: Ctx; image: Pick<Image, "job_id" | "job_name" | "pushed_by"> }) {
   const { t } = useTranslation("project");
   if (image.job_id != null)
     return (
@@ -401,7 +401,7 @@ function PushedBy({ ctx, image }: { ctx: Ctx; image: Pick<Image, "job_id" | "job
 }
 
 /** The commit it is of, by its sha; by its title beside a tag that says the sha already. */
-function OfCommit({ ctx, image, said }: { ctx: Ctx; image: Pick<Image, "sha" | "commit_title">; said?: boolean }) {
+export function OfCommit({ ctx, image, said }: { ctx: Ctx; image: Pick<Image, "sha" | "commit_title">; said?: boolean }) {
   if (!image.sha) return null;
   const to = `${ctx.web}/-/commit/${image.sha}`;
   if (said && image.commit_title)
@@ -418,7 +418,7 @@ function OfCommit({ ctx, image, said }: { ctx: Ctx; image: Pick<Image, "sha" | "
 }
 
 /** A tag: how to take it, what is in it for each platform, where it comes from. */
-function TagPage({ ctx, part, id, name }: { ctx: Ctx; part: RegistryPart; id: number; name: string }) {
+function TagPage({ ctx, part, id, name }: { ctx: Ctx; part: ImagePart; id: number; name: string }) {
   const { t } = useTranslation("project");
   const { going, remove } = useRemove(ctx);
   // its name, for the head and the crumbs
@@ -501,7 +501,7 @@ function ChartView({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: S["ImageTagD
 }
 
 /** The other tags on the same image: its names, then its shas. */
-function SameAs({ ctx, part, repo, tag }: { ctx: Ctx; part: RegistryPart; repo: Repo; tag: S["ImageTagDetail"] }) {
+function SameAs({ ctx, part, repo, tag }: { ctx: Ctx; part: ImagePart; repo: Repo; tag: S["ImageTagDetail"] }) {
   const { t } = useTranslation("project");
   const lines = [
     { tags: tag.same_as, sha: false },
@@ -615,7 +615,7 @@ function Layers({ image }: { image: S["ImageDetail"] }) {
   );
 }
 
-function Fact({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
+export function Fact({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
   return (
     <div>
       <dt>
@@ -714,7 +714,7 @@ const previewOf = (ctx: Ctx, policy: Policy) =>
   });
 
 /** What the cleanup does each day, in words, for whoever pushes here; a Maintainer changes it in a window. */
-function Cleanup({ ctx, part }: { ctx: Ctx; part: RegistryPart }) {
+function Cleanup({ ctx, part }: { ctx: Ctx; part: ImagePart }) {
   const { t } = useTranslation("project");
   const q = useQuery(cleanupOf(ctx));
   return (
@@ -739,11 +739,12 @@ function Cleanup({ ctx, part }: { ctx: Ctx; part: RegistryPart }) {
 const ANY = ".*";
 
 /** What a policy keeps and removes, a sentence each; its patterns only when it has some. */
-function PolicySays({ ctx, part, policy: p }: { ctx: Ctx; part: RegistryPart; policy: Policy }) {
+function PolicySays({ ctx, part, policy: p }: { ctx: Ctx; part: ImagePart; policy: Policy }) {
   const { t } = useTranslation("project");
   if (!p.name_regex) return <>{t("cleanup.no_names")}</>;
   // one policy for both: what the project has, or is about to
-  const of = ctx.p.registry_parts.length > 1 ? "both" : (ctx.p.registry_parts.at(0) ?? part);
+  const parts = ctx.p.registry_parts.filter((p) => p !== "python");
+  const of = parts.length > 1 ? "both" : (parts.at(0) ?? part);
   const [keep, days] = [p.keep_n ?? 0, p.older_than_days ?? 0];
   return (
     <>

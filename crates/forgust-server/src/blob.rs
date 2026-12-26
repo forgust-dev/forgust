@@ -340,9 +340,20 @@ pub enum StreamError {
 /// On any error nothing is left under `key`.
 pub async fn stream_field(
     blobs: &Arc<dyn BlobStore>,
+    field: axum::extract::multipart::Field<'_>,
+    key: &str,
+    limit: u64,
+) -> Result<u64, StreamError> {
+    stream_field_seen(blobs, field, key, limit, |_| {}).await
+}
+
+/// [`stream_field`], `seen` given each piece as it comes (to hash it).
+pub async fn stream_field_seen(
+    blobs: &Arc<dyn BlobStore>,
     mut field: axum::extract::multipart::Field<'_>,
     key: &str,
     limit: u64,
+    mut seen: impl FnMut(&[u8]) + Send,
 ) -> Result<u64, StreamError> {
     // the field borrows the request; the store wants a 'static stream
     let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(4);
@@ -360,6 +371,7 @@ pub async fn stream_field(
                     let _ = tx.send(Err(std::io::Error::other("too large"))).await;
                     break;
                 }
+                seen(&chunk);
                 if tx.send(Ok(chunk)).await.is_err() {
                     break;
                 }

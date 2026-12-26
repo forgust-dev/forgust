@@ -144,6 +144,7 @@ tree-sitter-php = "0.25"
 # the MCP server's code mode: a sandbox for the scripts an assistant writes
 # (QuickJS: no file, network or process access unless given; memory and time limits)
 rquickjs = "0.15"
+pep440_rs = "0.7.3"
 
 [dev-dependencies]
 # speaks to it as a runner of before would

@@ -100,6 +100,7 @@
     "mirror": "Verified: {{registry}} names {{address}}, which this project mirrors",
     "import": "Verified: {{registry}} names {{address}}, where this project was imported from",
     "own": "Verified: {{registry}} names this project as the package's source",
+    "hosted": "Verified: published in this project's own registry",
     "pending": "Not verified: waiting for {{registry}}'s answer.",
     "not_asked": "Not verified: this instance does not ask {{registry}}.",
     "failing": "Not verified: {{registry}} has not answered.",

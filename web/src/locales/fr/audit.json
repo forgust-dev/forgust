@@ -427,6 +427,11 @@
     "registry_cleanup_many": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} de tags supprimés",
     "registry_cleanup_other": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} tags supprimés",
     "registry_cleanup_policy_changed": "<who/> a modifié le nettoyage du registre<in> de <about/></in>",
+    "package_published": "<who/> a publié {{file}}<in> dans <about/></in>",
+    "package_yanked": "<who/> a retiré le paquet {{package}} {{version}}<in> dans <about/></in><why> : {{reason}}</why>",
+    "package_unyanked": "<who/> a rétabli le paquet {{package}} {{version}}<in> dans <about/></in>",
+    "package_version_deleted": "<who/> a supprimé le paquet {{package}} {{version}}<in> dans <about/></in>",
+    "package_deleted": "<who/> a supprimé le paquet {{package}} et toutes ses versions<in> dans <about/></in>",
     "renovate_enabled": "<who/> a activé Renovate<in> dans <about/></in>",
     "renovate_disabled": "<who/> a désactivé Renovate<in> dans <about/></in>",
     "renovate_group_default": {

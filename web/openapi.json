@@ -6801,6 +6801,132 @@
         }
       }
     },
+    "/api/v1/projects/{id}/packages": {
+      "get": {
+        "tags": [
+          "packages"
+        ],
+        "summary": "The project's Python packages, each with the version an install picks, and the address to publish them at.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackagesInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/packages/{package_id}": {
+      "get": {
+        "tags": [
+          "packages"
+        ],
+        "summary": "One of the project's packages, with all its versions.",
+        "operationId": "show",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "packages"
+        ],
+        "summary": "Delete a package with all its versions (Maintainers): their files' names cannot be published again.",
+        "operationId": "delete",
+        "responses": {
+          "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/packages/{package_id}/files/{file_id}": {
+      "get": {
+        "tags": [
+          "packages"
+        ],
+        "summary": "Download a file of a package.",
+        "operationId": "file",
+        "responses": {
+          "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/packages/{package_id}/versions/{version}": {
+      "get": {
+        "tags": [
+          "packages"
+        ],
+        "summary": "A version of a package: what it says of itself, its README, its files.",
+        "operationId": "version",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageVersionDetail"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "packages"
+        ],
+        "summary": "Delete a version with its files (Maintainers): their names cannot be published again. Yanking is enough for one that is only broken.",
+        "operationId": "delete_version",
+        "responses": {
+          "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/packages/{package_id}/versions/{version}/unyank": {
+      "post": {
+        "tags": [
+          "packages"
+        ],
+        "summary": "Offer a yanked version again (Developers).",
+        "operationId": "unyank",
+        "responses": {
+          "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/packages/{package_id}/versions/{version}/yank": {
+      "post": {
+        "tags": [
+          "packages"
+        ],
+        "summary": "Yank a version (Developers): installs no longer pick it, only who asks for that very version gets it. Again, with another reason, to change the reason.",
+        "operationId": "yank",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YankPackage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {}
+        }
+      }
+    },
     "/api/v1/projects/{id}/pages": {
       "get": {
         "tags": [
@@ -15638,7 +15764,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the\nregistry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only reads)."
+            "description": "`api` (everything its role may do), `read_api`; the code alone, `read_repository` or `write_repository`; the\nregistry's images and charts alone, `read_registry` or `write_registry`; the packages alone,\n`read_package_registry` or `write_package_registry`; `mcp` (an AI assistant that only reads)."
           }
         }
       },
@@ -15664,7 +15790,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`read_repository`, `write_repository`, `read_registry`, `write_registry`."
+            "description": "`read_repository`, `write_repository`, `read_registry`, `write_registry`, `read_package_registry`,\n`write_package_registry`."
           }
         }
       },
@@ -16013,7 +16139,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the\nregistry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only\nreads); `admin_mode`, for an administrator's."
+            "description": "`api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the\nregistry's images and charts alone, `read_registry` or `write_registry`; the packages alone,\n`read_package_registry` or `write_package_registry`; `mcp` (an AI assistant that only reads); `admin_mode`, for\nan administrator's."
           }
         }
       },
@@ -17782,7 +17908,8 @@
               "access_level",
               "can_create_project",
               "can_create_subgroup",
-              "can_admin"
+              "can_admin",
+              "packages"
             ],
             "properties": {
               "access_level": {
@@ -17803,6 +17930,10 @@
               },
               "can_create_subgroup": {
                 "type": "boolean"
+              },
+              "packages": {
+                "type": "boolean",
+                "description": "The package registry is on: its projects publish packages."
               },
               "policy": {
                 "oneOf": [
@@ -19321,7 +19452,8 @@
         "enum": [
           "project",
           "import",
-          "mirror"
+          "mirror",
+          "hosted"
         ]
       },
       "InstanceCounts": {
@@ -24488,6 +24620,307 @@
           }
         }
       },
+      "Package": {
+        "type": "object",
+        "required": [
+          "id",
+          "format",
+          "name",
+          "display_name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "As its last upload writes it (`My_Tool`)."
+          },
+          "format": {
+            "type": "string",
+            "description": "`pypi`."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "As its format compares names (`my-tool`)."
+          }
+        }
+      },
+      "PackageAddresses": {
+        "type": "object",
+        "description": "Where a project's packages are published and installed.",
+        "required": [
+          "python"
+        ],
+        "properties": {
+          "python": {
+            "type": "string",
+            "description": "Python: where twine and uv publish; pip and uv install from its index, `simple/` below."
+          }
+        }
+      },
+      "PackageDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Package"
+          },
+          {
+            "type": "object",
+            "required": [
+              "latest",
+              "versions"
+            ],
+            "properties": {
+              "latest": {
+                "type": "string",
+                "description": "The version an install picks."
+              },
+              "versions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PackageVersion"
+                },
+                "description": "The newest first, by the format's own order."
+              }
+            }
+          }
+        ]
+      },
+      "PackageFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "size",
+          "sha256",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PackageSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Package"
+          },
+          {
+            "type": "object",
+            "required": [
+              "latest",
+              "versions_count",
+              "size"
+            ],
+            "properties": {
+              "latest": {
+                "$ref": "#/components/schemas/PackageVersion",
+                "description": "The version an install picks: the newest one neither yanked nor a pre-release, else the newest there is."
+              },
+              "size": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Bytes of all its files."
+              },
+              "versions_count": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "PackageUrl": {
+        "type": "object",
+        "description": "A link a package gives (`Homepage`, `Source`).",
+        "required": [
+          "label",
+          "url"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "PackageVersion": {
+        "type": "object",
+        "description": "A version of a package, as a list says it.",
+        "required": [
+          "id",
+          "version",
+          "created_at",
+          "files_count",
+          "size"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "files_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The CI job that did."
+          },
+          "job_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who published it: a username, theirs too when a job did."
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit that job ran on."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes of its files."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the package says it is, in a line."
+          },
+          "version": {
+            "type": "string"
+          },
+          "yanked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Yanked: installed only by who asks for this very version."
+          },
+          "yanked_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PackageVersionDetail": {
+        "type": "object",
+        "required": [
+          "package",
+          "version",
+          "latest",
+          "about",
+          "files"
+        ],
+        "properties": {
+          "about": {
+            "$ref": "#/components/schemas/PythonMetadata"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageFile"
+            }
+          },
+          "latest": {
+            "type": "string",
+            "description": "The version an install picks."
+          },
+          "package": {
+            "$ref": "#/components/schemas/Package"
+          },
+          "python": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it is published; its index is at `simple/` below. None while the package registry is off."
+          },
+          "readme_html": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its README, rendered."
+          },
+          "version": {
+            "$ref": "#/components/schemas/PackageVersion"
+          }
+        }
+      },
+      "PackagesInfo": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "packages"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "packages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageSummary"
+            },
+            "description": "The last published first."
+          },
+          "python": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where Python packages are published; their index is at `simple/` below."
+          }
+        }
+      },
       "PagesDeployment": {
         "type": "object",
         "required": [
@@ -25362,6 +25795,17 @@
               "empty_repo": {
                 "type": "boolean"
               },
+              "packages": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PackageAddresses",
+                    "description": "Where its packages are; none while the package registry is off."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "pull_mirror": {
                 "type": [
                   "string",
@@ -25392,7 +25836,7 @@
                 "items": {
                   "$ref": "#/components/schemas/RegistryPart"
                 },
-                "description": "What its registry holds: nothing for who can't read its code."
+                "description": "What its registries hold: nothing for who can't read its code."
               },
               "starred": {
                 "type": "boolean",
@@ -25653,6 +26097,7 @@
           "lfs",
           "artifacts",
           "registry",
+          "packages",
           "uploads",
           "total"
         ],
@@ -25668,6 +26113,11 @@
           "lfs": {
             "type": "integer",
             "format": "int64"
+          },
+          "packages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files of its packages."
           },
           "project_id": {
             "type": "integer",
@@ -26070,6 +26520,71 @@
         ],
         "description": "An image, or a chart, a job pushed."
       },
+      "PythonMetadata": {
+        "type": "object",
+        "description": "What a Python package says of itself.",
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "extras": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its optional sets of dependencies (`http`).",
+            "default": []
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "license": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The packages it depends on (`httpx>=0.27; extra == \"http\"`).",
+            "default": []
+          },
+          "requires_python": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Python versions it runs on (`>=3.10`).",
+            "default": null
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageUrl"
+            },
+            "default": []
+          }
+        }
+      },
       "QueueTime": {
         "type": "object",
         "description": "How long jobs waited for a runner (from pending to picked up), by the tags they asked for.",
@@ -26426,7 +26941,8 @@
         "description": "Of a project's registry, what it holds something of.",
         "enum": [
           "containers",
-          "helm"
+          "helm",
+          "python"
         ]
       },
       "RelatedMr": {
@@ -29242,6 +29758,7 @@
           "job_logs_archived",
           "job_logs_live",
           "registry",
+          "packages",
           "uploads"
         ],
         "properties": {
@@ -29268,6 +29785,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Each LFS object once, however many projects use it."
+          },
+          "packages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files of packages."
           },
           "registry": {
             "type": "integer",
@@ -29375,7 +29897,8 @@
           "uploads_count",
           "artifacts_bytes",
           "lfs_bytes",
-          "registry_bytes"
+          "registry_bytes",
+          "packages_bytes"
         ],
         "properties": {
           "artifacts_bytes": {
@@ -29385,6 +29908,11 @@
           "lfs_bytes": {
             "type": "integer",
             "format": "int64"
+          },
+          "packages_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files of its packages."
           },
           "registry_bytes": {
             "type": "integer",
@@ -31269,6 +31797,18 @@
           }
         }
       },
+      "YankPackage": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Shown to who installs it all the same (`broken on Windows`)."
+          }
+        }
+      },
       "YourBrokenBlock": {
         "type": "object",
         "description": "A part you know that is broken now.",
@@ -31320,6 +31860,9 @@
     },
     {
       "name": "registry"
+    },
+    {
+      "name": "packages"
     }
   ]
 }

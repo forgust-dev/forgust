@@ -219,7 +219,7 @@ function CodeOverview({ ctx }: { ctx: Ctx }) {
   const image = useQuery({
     queryKey: ["registry", p.id, "newest"],
     queryFn: () => api.get<S["NewestPush"] | null>(`/projects/${p.id}/registry/newest`),
-    enabled: p.registry_parts.length > 0,
+    enabled: p.registry_parts.some((part) => part !== "python"),
   });
   const milestones = useMilestones(p.id, "active");
   const environments = useEnvironments(p.id);
@@ -940,6 +940,7 @@ function unverifiedText(l: S["InstallLine"]) {
  *  told where to write the project's address when the registry names none. */
 function verificationText(l: S["InstallLine"], hidden: boolean, maintainer: boolean) {
   if (l.verified) {
+    if (l.via === "hosted") return say("verification.hosted");
     if (l.via === "mirror") return say("verification.mirror", { registry: l.registry, address: l.address });
     if (l.via === "import") return say("verification.import", { registry: l.registry, address: l.address });
     return say("verification.own", { registry: l.registry });

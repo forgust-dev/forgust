@@ -427,6 +427,11 @@
     "registry_cleanup_many": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tags removed",
     "registry_cleanup_other": "<who/> ran the registry's cleanup<in> in <about/></in>: {{count, number}} tags removed",
     "registry_cleanup_policy_changed": "<who/> changed the registry's cleanup<in> in <about/></in>",
+    "package_published": "<who/> published {{file}}<in> in <about/></in>",
+    "package_yanked": "<who/> yanked the package {{package}} {{version}}<in> in <about/></in><why>: {{reason}}</why>",
+    "package_unyanked": "<who/> offered the yanked package {{package}} {{version}} again<in> in <about/></in>",
+    "package_version_deleted": "<who/> deleted the package {{package}} {{version}}<in> in <about/></in>",
+    "package_deleted": "<who/> deleted the package {{package}} and all its versions<in> in <about/></in>",
     "renovate_enabled": "<who/> turned Renovate on<in> in <about/></in>",
     "renovate_disabled": "<who/> turned Renovate off<in> in <about/></in>",
     "renovate_group_default": {

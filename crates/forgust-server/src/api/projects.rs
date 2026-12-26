@@ -144,6 +144,14 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
     let empty = state.storage.is_empty(proj.id).await.unwrap_or(true);
     let pull_mirror = if role.can_read_code { forgust_db::project_mirrors::pulled_from(&state.db, proj.id).await? } else { None };
     let registry = crate::registry::address(&state, &proj.full_path);
+    let packages = crate::packages::python_address(&state, proj.id).map(|python| super::dto::PackageAddresses { python });
+    let mut registry_parts = Vec::new();
+    if role.can_read_code && registry.is_some() {
+        registry_parts = forgust_db::registry::parts(&state.db, proj.id).await?;
+    }
+    if role.can_pull_packages && packages.is_some() && forgust_db::packages::any(&state.db, proj.id, forgust_db::packages::PYPI).await? {
+        registry_parts.push(forgust_db::registry::RegistryPart::Python);
+    }
     Ok(Json(ProjectDetail {
         access_level: forgust_db::access::name(if role.bypass { 0 } else { role.level }).into(),
         can_read_code: role.can_read_code,
@@ -165,11 +173,9 @@ pub async fn show(State(state): State<AppState>, Viewer(p): Viewer, Path(id): Pa
             Some(u) => forgust_db::stars::starred(&state.db, u.id, proj.id).await?,
             None => false,
         },
-        registry_parts: match role.can_read_code && registry.is_some() {
-            true => forgust_db::registry::parts(&state.db, proj.id).await?,
-            false => vec![],
-        },
+        registry_parts,
         registry,
+        packages,
         project: ProjectDto::with_stars(&state.db, &proj, &state.cfg).await?,
     }))
 }
@@ -823,7 +829,12 @@ pub async fn storage(
         None => None,
     };
     Ok(Json(super::dto::ProjectStorageUse {
-        repository_bytes: total - kinds.uploads_bytes - kinds.artifacts_bytes - kinds.lfs_bytes - kinds.registry_bytes,
+        repository_bytes: total
+            - kinds.uploads_bytes
+            - kinds.artifacts_bytes
+            - kinds.lfs_bytes
+            - kinds.registry_bytes
+            - kinds.packages_bytes,
         total_bytes: total,
         quota: limits.project_quota.map(|q| super::dto::QuotaUse { name: proj.full_path.clone(), used: total, quota: q }),
         namespace,
