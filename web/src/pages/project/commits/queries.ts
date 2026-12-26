@@ -68,13 +68,13 @@ export function useGraphLive(pid: number) {
 
 /** What is asked of commits once they are there, a page of them at a time, told by commit: what was known
  *  of one stays while it is asked again. */
-function useOfCommits<A, T, K extends QueryKey>(pages: string[][], query: (shas: string[]) => UseQueryOptions<A, Error, A, K>, read: (a: A) => Iterable<[string, T]>): ReadonlyMap<string, T> {
+function useOfCommits<A, T, K extends QueryKey>(pages: string[][], query: (shas: string[]) => UseQueryOptions<A, Error, A, K>, read: (a: A, shas: string[]) => Iterable<[string, T]>): ReadonlyMap<string, T> {
   const asked = useQueries({ queries: pages.map(query) });
   const known = useRef<ReadonlyMap<string, T>>(new Map());
   const at = asked.map((q) => q.dataUpdatedAt).join();
   return useMemo(() => {
     const all = new Map(known.current);
-    for (const q of asked) if (q.data !== undefined) for (const [sha, of] of read(q.data)) all.set(sha, of);
+    for (const [i, q] of asked.entries()) if (q.data !== undefined) for (const [sha, of] of read(q.data, pages[i])) all.set(sha, of);
     return (known.current = all);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `at` says when one of them was read
   }, [at]);
@@ -93,14 +93,14 @@ export function useBlocks(ctx: Ctx, pages: string[][]) {
     (shas) => ({
       // told by the Smart View's map: read again with it (useMapLive), not with each push
       queryKey: ["graph-blocks", ctx.p.id, shas.join()],
+      // none was found: there are still those to choose from
       queryFn: () => withLogos(api.get<S["GraphBlocks"]>(`${ctx.base}/graph/blocks${qs({ commits: shas.join() })}`), (a) => a.changed.length),
-      enabled: shas.length > 0,
       staleTime: Infinity,
       meta: { later: true },
     }),
-    (a) => {
+    (a, shas) => {
       all.current = a.all;
-      const by = new Map<string, S["MrBlock"][]>(pages.flat().map((sha) => [sha, []]));
+      const by = new Map<string, S["MrBlock"][]>(shas.map((sha) => [sha, []]));
       for (const { block, commits } of a.changed) for (const c of commits) by.get(c.sha)?.push({ block, files: c.files });
       return by;
     },
@@ -108,10 +108,11 @@ export function useBlocks(ctx: Ctx, pages: string[][]) {
   return { of, all: all.current };
 }
 
-/** The blocks each open merge request changes: as their list asks. */
+/** The blocks each open merge request changes: as their list asks. One that goes in keeps its own. */
 export function useMrBlocksOf(ctx: Ctx, iids: number[]) {
-  const q = useQuery({ ...mrLinesQuery(ctx, iids), meta: { later: true } });
-  return useMemo(() => q.data && new Map(q.data.map((l) => [l.iid, l.blocks.blocks])), [q.data]);
+  const { data } = useQuery({ ...mrLinesQuery(ctx, iids), meta: { later: true } });
+  const known = useRef<ReadonlyMap<number, S["MrBlock"][]>>(undefined);
+  return useMemo(() => (known.current = data ? new Map([...(known.current ?? []), ...data.map((l) => [l.iid, l.blocks.blocks] as const)]) : known.current), [data]);
 }
 
 /** What each merge unfolded brought to the branch, by the merge. */

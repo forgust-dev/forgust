@@ -1213,7 +1213,8 @@ async fn what_is_coming_into_a_branch(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
 
     let open = owner.ok_get(&format!("{graph}/open")).await;
-    assert_eq!(open["total"], 4);
+    // four into main, and the layer
+    assert_eq!(open["total"], 5);
     let of =
         |iid: i64| open["merge_requests"].as_array().unwrap().iter().find(|m| m["iid"] == iid).unwrap_or_else(|| panic!("!{iid}: {open}"));
     let own = |m: &Value| m["commits"].as_array().unwrap().iter().map(|c| c["subject"].as_str().unwrap().to_string()).collect::<Vec<_>>();
@@ -1247,8 +1248,9 @@ async fn what_is_coming_into_a_branch(pool: sqlx::PgPool) {
     };
     let (total, five) = shown("").await;
     assert_eq!((total, five.len(), five.contains(&base)), (9, 5, false));
-    let with = shown(&format!("?also={base}")).await.1;
+    let (total, with) = shown(&format!("?also={base}")).await;
     assert!(with.contains(&base) && with.contains(&layer), "the one asked for, and what is stacked on it: {with:?}");
+    assert_eq!((total, with.len()), (10, 7));
     // when that commit was made: where the line goes among commits it is not one of
     let made = chrono::DateTime::parse_from_rfc3339(m["base_at"].as_str().unwrap()).unwrap().timestamp();
     assert_eq!(must(git(&work, &["show", "-s", "--format=%ct", &start]).await), made.to_string());

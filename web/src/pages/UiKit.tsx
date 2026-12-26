@@ -28,6 +28,9 @@ import { SmartLine, StillRead } from "./project/MrSmartLine";
 import { PushedLine } from "./project/MrStack";
 import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
+import { Flow, Fold, type FlowProps } from "./project/commits/Flow";
+import { CardBody } from "./project/commits/OpenCard";
+import type { Commit, Coming, Line } from "./project/commits/rows";
 import { ApiError, bytes, type S } from "../api/client";
 
 const LABELS: S["Label"][] = (
@@ -228,6 +231,123 @@ const MR_SMART = readSmart(
     },
   },
 );
+
+/** The shop's branch on a Tuesday of December, and what is coming into it: every case its commits draw. */
+const FLOW = (() => {
+  const on = (days: number, h: number, m: number) => new Date(2026, 11, 22 - days, h, m).getTime();
+  const iso = (at: number) => new Date(at).toISOString();
+  const names: Record<string, string> = { alice: "Alice Martin", bob: "Bob Nguyen", carol: "Carol Diaz", dave: "Dave Okafor", renovate: "Renovate" };
+  const commit = (id: string, subject: string, by: string, at: number, more: Partial<Commit> = {}): Commit => {
+    const who = { name: names[by], username: by, email: `${by}@example.com`, time: at / 1000 };
+    return { id: id.padEnd(40, "0"), subject, author: who, committer: who, parents: [], breaking: /^\w+!:/.test(subject), ...more };
+  };
+  // what came, the newest first: each with its merge request, but for one that was pushed
+  const merged = [
+    { iid: 37, sha: ["5d0c91e2"], title: "fix: the total on a phone", by: "carol", at: on(0, 15, 21), from: "phone-total" },
+    { iid: 31, sha: ["b83fa706"], title: "fix: refunds of half a cent", by: "alice", at: on(0, 14, 52), from: "half-a-cent" },
+    { iid: 30, sha: ["e19c4d57", "7c1e04ab", "f5a8f310"], title: "feat!: refunds by the API", by: "bob", at: on(0, 14, 20), from: "refunds" },
+    { sha: ["c2f0c6a1"], title: "docs: how to ask for a refund", by: "dave", at: on(0, 11, 5) },
+    { iid: 29, sha: ["00e687a3"], title: "chore(deps): bump vite to 8.1", by: "renovate", at: on(0, 9, 12), from: "renovate/vite" },
+    { iid: 28, sha: ["13875b9a"], title: "chore(deps): bump axum to 0.9", by: "renovate", at: on(0, 9, 10), from: "renovate/axum" },
+    { iid: 27, sha: ["f6f9ba4d"], title: "feat: gift cards", by: "carol", at: on(1, 17, 40), from: "gift-cards", brought: 3 },
+    { iid: 26, sha: ["2ec41cea"], title: "chore: release 1.4.0", by: "carol", at: on(1, 10, 0), from: "release" },
+    { iid: 25, sha: ["36615159"], title: "fix: a cart kept for a month", by: "bob", at: on(4, 16, 30), from: "kept-cart" },
+    { iid: 24, sha: ["6a3bf4c2"], title: "feat!: prices with their taxes", by: "alice", at: on(4, 11, 2), from: "taxes" },
+    { iid: 23, sha: ["e4e19b68"], title: "perf: the catalog is read once", by: "bob", at: on(4, 9, 48), from: "catalog" },
+  ];
+  const commits = merged.flatMap(({ iid, sha, title, by, at, brought }, i) =>
+    sha.map((id, k) => commit(id, k ? ["refunds: tests", "refunds: a route"][k - 1] : title, by, at, { merge_request: iid, brought, in_production: i > 6 })),
+  );
+  const [head, , broke] = commits;
+  const env = (id: number, name: string, commit: string, at: number) => ({ id, name, tier: name, commit, deployed_at: iso(at) });
+  const release = commits[9];
+  const live = env(1, "production", release.id, on(1, 10, 20));
+  const line: Line = {
+    head: head.id,
+    branch: true,
+    commits,
+    merged: new Map(merged.flatMap(({ iid, title, by, at, from }) => (iid ? [[iid, { iid, title, author_name: names[by], author_username: by, breaking: /^\w+!:/.test(title), merged_at: iso(at), source_branch: from! }]] : []))),
+    released: new Map([[release.id, [{ commit: release.id, tag: "v1.4.0", name: "1.4.0", released_at: iso(on(1, 10, 5)) }]]]),
+    environments: [live, env(2, "staging", head.id, on(0, 15, 24))],
+    ahead: { environment: live, since: release.id, commits: 9, breaking: 1 },
+    named: false,
+    whole: false,
+  };
+  // what is coming
+  const coming = (iid: number, title: string, by: string, source_branch: string, own: [id: string, subject: string, at: number][], left: string | undefined, status: Partial<S["MergeStatus"]>, more: Partial<Coming> = {}): Coming => ({
+    iid,
+    title,
+    source_branch,
+    target_branch: "main",
+    author_username: by,
+    author_name: names[by],
+    draft: false,
+    breaking: /^\w+!:/.test(title),
+    approvals: 0,
+    behind: 2,
+    created_at: iso(own.at(-1)![2]),
+    updated_at: iso(own[0][2]),
+    base: left?.padEnd(40, "0"),
+    base_at: iso(on(9, 9, 0)),
+    commits: own.map(([id, subject, at]) => commit(id, subject, by, at)),
+    status: { approval_rules: [], blockers: [], can_merge: true, conflicts: [], fast_forward: false, merge_trains_enabled: false, pipeline_required: true, pipeline_status: "success", pipelines: [], unresolved_threads: 0, user_can_merge: true, ...status },
+    ...more,
+  });
+  const waits = { can_merge: false, blockers: ["merge !35 first: a stack merges from the bottom up"] };
+  const mrs = [
+    coming(35, "feat!: a mail for each order", "dave", "order-mail", [["a1c4e7f0", "feat!: a mail for each order", on(0, 10, 15)]], "13875b9a", {}),
+    coming(36, "Say thanks in the mail", "dave", "thanks", [["b2d5f8a1", "Say thanks in the mail", on(0, 13, 5)]], undefined, waits, { on: 35 }),
+    coming(32, "Show what is left in stock", "bob", "stock-left", [["c3e6a9b2", "Show what is left in stock", on(0, 12, 40)]], "f6f9ba4d", {}),
+    coming(33, "Show when it arrives", "carol", "arrives", [["d4f7bac3", "Show when it arrives", on(0, 14, 5)], ["e5a8cbd4", "The days it takes, by carrier", on(1, 16, 0)]], "2ec41cea", { unresolved_threads: 1 }),
+    coming(34, "Wrap it as a gift", "alice", "gift-wrap", [["f6b9dce5", "A ribbon, too", on(1, 11, 30)]], undefined, { can_merge: false }, { draft: true }),
+  ];
+  const branch = { name: "dark-mail", commits: [commit("a7caedf6", "Try the mail in the dark", "alice", on(0, 15, 2))], base: broke.id, base_at: iso(on(0, 14, 20)) };
+  const ran = (c: Commit, status: string, pipeline_iid: number): [string, S["CommitStatus"]] => [c.id, { sha: c.id, status, pipeline_iid, pipelines: [] }];
+  const its = (...blocks: S["MapBlock"][]) => blocks.map((block, i) => ({ block, files: 9 - i }));
+  return {
+    web: "#ui",
+    branch: "main",
+    now: on(0, 15, 30),
+    line,
+    open: { head: head.id, total: 8, merge_requests: mrs, branches: [branch] },
+    conflicts: [{ iids: [32, 33], files: ["web/src/Cart.tsx"] }],
+    statuses: new Map([ran(head, "running", 62), ran(commits[1], "success", 61), ran(broke, "failed", 60), ran(commits[5], "success", 58), ran(commits[8], "success", 57)]),
+    blocks: new Map([[head.id, its(SHOP_WEB)], [commits[1].id, its(SHOP_API)], [broke.id, its(SHOP_API, SHOP_WORKER)], [commits[5].id, its(SHOP_API)], [commits[8].id, its(SHOP_WEB, SHOP_API, SHOP_DB)]]),
+    mrBlocks: new Map([[35, its(SHOP_WORKER, SHOP_API)], [36, its(SHOP_WORKER)], [32, its(SHOP_WEB)], [33, its(SHOP_WEB, SHOP_API)], [34, its(SHOP_WEB)]]),
+    seen: { head: commits[6].id, at: on(0, 9, 45) },
+    brought: new Map([[commits[8].id, ["gift cards: the mail", "gift cards: a balance", "gift cards: the code"].map((subject, i) => ({ ...commit(`${i}b4bab63`, subject, "carol", on(2, 10, i)), body: "" }))]]),
+  } satisfies Partial<FlowProps>;
+})();
+
+/** That branch, in the tree, then in the list. */
+function CommitsDemo() {
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set(FLOW.brought.keys()));
+  const props: Omit<FlowProps, "tree"> = {
+    ...FLOW,
+    unfolded,
+    onFold: ({ key }) => setUnfolded((had) => (had.has(key) ? new Set([...had].filter((k) => k !== key)) : new Set([...had, key]))),
+    card: (m, closing) => (
+      <Fold closing={closing}>
+        <CardBody m={m} branch="main" to="#ui" status={m.status ?? undefined} about="How its description starts: what it changes, and for whom." changes={{ additions: 214, deletions: 38, summary: [["web/src/Cart.tsx", 120, 30], ["web/src/Stock.tsx", 88, 0], ["web/src/styles.css", 6, 8]].map(([path, additions, deletions]) => ({ old_path: path, new_path: path, additions, deletions })) as S["Diff"]["summary"] }}>
+          <button type="button" className="btn">
+            Merge
+          </button>
+        </CardBody>
+      </Fold>
+    ),
+    older: (
+      <button type="button" className="btn small">
+        Older
+      </button>
+    ),
+  };
+  return (
+    <div className="ui-kit-rows">
+      <Flow {...props} tree />
+      <Flow {...props} tree={false} />
+    </div>
+  );
+}
 
 /** something copied, as its button shows it: idle, copied, refused */
 const COPY_STATES: Copied[] = [null, "copied", "failed"];
@@ -716,6 +836,10 @@ export function UiKit() {
           </div>
           <MapCard s={MR_SMART} to={() => "#ui"} file="#ui" ask={() => <Ask who={[{ id: 1, username: "carol", name: "Carol Diaz" }]} waited={[]} onAsk={() => {}} />} />
         </div>
+      </Section>
+
+      <Section title="A branch's commits" description="Where a branch stands, a row each merge request (pages/project/commits: Flow, rows of text and one drawing behind them, lines.ts). Tree has what is coming over now, the next one to get in the closest to it, and below what came; List has what came alone, said the same way. An open branch has one of six tones to tell it from the others, never a state; what is merged is neutral. A dashed line goes to where it will get in; one without a merge request starts at now; a layer of a stack leaves the one it is on; two that cannot both land are tied, in amber. On the branch: a dot each, longer for several (a rebase, updates that follow one another, a past day), a face for what was pushed without a merge request, a tag for a release, red from the commit that broke it to the one that fixed it, a dot that turns while its pipeline runs, grey for what production has. A row says only what is out of the ordinary: neither a pipeline that passed nor a signature that holds.">
+        <CommitsDemo />
       </Section>
 
       <Section title="Charts" description="Numbers over time (components/charts.tsx, drawn by Recharts): columns for counts, side by side, or stacked when they are the parts of a whole (pipelines by outcome); a line for durations and percentages, washed when it is alone; a grey bar per part for a breakdown in its own order, dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; the axis' values are round; a step's values show in one tip on hover, on a tap, or with the arrow keys. No hex colors, no motion.">

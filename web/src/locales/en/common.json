@@ -9,6 +9,7 @@
   "dismiss": "Dismiss",
   "undo": "Undo",
   "just_now": "just now",
+  "date_time": "{{day}}, {{time}}",
   "day_time": "{{day}} {{time}}",
   "not_found": {
     "title": "Not found",

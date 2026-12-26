@@ -9,6 +9,7 @@
   "dismiss": "Fermer",
   "undo": "Annuler",
   "just_now": "à l’instant",
+  "date_time": "le {{day}} à {{time}}",
   "day_time": "{{day}} à {{time}}",
   "not_found": {
     "title": "Page introuvable",

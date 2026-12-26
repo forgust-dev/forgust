@@ -404,7 +404,7 @@ pub struct OpenQuery {
 pub struct GraphOpen {
     /// The commit the branch is at.
     pub head: String,
-    /// The open merge requests into it.
+    /// How many are open: those into it, and the ones stacked on those below.
     pub total: i64,
     /// Those of them updated last (five), those asked for (`also`), and the ones stacked on them.
     pub merge_requests: Vec<ComingMergeRequest>,
@@ -492,6 +492,7 @@ pub async fn open(
             }
         }
     }
+    let total = total + mrs.iter().filter(|m| m.target_branch != name).count() as i64;
     let (merge_requests, branches) = tokio::join!(coming(&branch, &v, &p, mrs), working(&branch, &p));
     // beside the merge requests, never in their place
     let branches = branches.unwrap_or_else(|e| {

@@ -1,0 +1,313 @@
+import { test, expect, freshProject, isMobile } from "./fixtures";
+import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
+import type { Page } from "@playwright/test";
+
+// A branch's commits: List says where it stands, a row each merge request; Tree says the same, and
+// draws what is coming into it. What the server answers of each (the ways to merge, a stack, conflicts)
+// is in crates/forgust-server/tests/m3_merge_requests.rs; here, what the page makes of it.
+
+type Fresh = Awaited<ReturnType<typeof freshProject>>;
+
+const titles = (page: Page, rows: string) => page.locator(`${rows} .flow-name`);
+/** The row, or the open one, that a title is on. */
+const row = (page: Page, title: string, rows = ".flow-came") => page.locator(rows, { has: page.getByRole("link", { name: title, exact: true }) });
+const says = (page: Page) => page.locator(".flow-now").getByRole("status");
+
+/** A branch from `main` as it is now, with a commit for each of `files`, pushed. */
+function branch({ git, commit }: Fresh, name: string, files: [message: string, file: string, content: string][], from = "origin/main") {
+  git("fetch", "-q", "origin");
+  git("checkout", "-q", "--no-track", "-b", name, from);
+  for (const [message, file, content] of files) commit(message, { [file]: content });
+  git("push", "-q", "origin", name);
+}
+/** What is pushed to `main` itself. */
+function onMain({ git }: Fresh, make: () => void) {
+  git("fetch", "-q", "origin");
+  git("checkout", "-q", "-B", "main", "origin/main");
+  make();
+  git("push", "-q", "origin", "main");
+}
+async function open({ api, project }: Fresh, source_branch: string, title: string, more: { description?: string; stack_on_iid?: number } = {}): Promise<number> {
+  const { iid } = await api("post", `/projects/${project.id}/merge_requests`, { source_branch, title, ...more });
+  // a layer waits for the one it is on
+  await expect.poll(async () => (await api("get", `/projects/${project.id}/merge_requests/${iid}/merge_status`)).can_merge).toBe(!more.stack_on_iid);
+  return iid;
+}
+const merge = ({ api, project }: Fresh, iid: number, method: string) => api("post", `/projects/${project.id}/merge_requests/${iid}/merge`, { method });
+
+test("each way into a branch has its row, which unfolds what it put there", async ({ page }) => {
+  test.slow();
+  const on = await freshProject(page, "ways", { "README.md": "# Ways\n" });
+  const { web, git, commit, remove } = on;
+  try {
+    const came = async (name: string, method: string) => {
+      branch(on, name, [[`${name}: one`, `${name}/one.txt`, "1"], [`${name}: two`, `${name}/two.txt`, "2"]]);
+      await merge(on, await open(on, name, `Came by ${name}`), method);
+    };
+    await came("merge", "merge");
+    await came("squash", "squash");
+    await came("rebase", "rebase");
+    onMain(on, () => {
+      commit("docs: a typo", { "README.md": "# Way\n" });
+      git("checkout", "-q", "-b", "side");
+      commit("on the side", { "side.txt": "1" });
+      git("checkout", "-q", "main");
+      git("merge", "-q", "--no-ff", "side", "-m", "Merge the side");
+    });
+    await came("fast", "fast_forward");
+
+    await page.goto(`${web}/-/commits/main`);
+    const all = ["Came by fast", "Merge the side", "docs: a typo", "Came by rebase", "Came by squash", "Came by merge", "init"];
+    await expect(titles(page, ".flow-came")).toHaveText(all);
+    // one goes to its merge request, a commit without one to itself
+    await expect(row(page, "Came by squash").getByRole("link", { name: "Came by squash" })).toHaveAttribute("href", `${web}/-/merge_requests/2`);
+    await expect(row(page, "docs: a typo").getByRole("link", { name: "docs: a typo" })).toHaveAttribute("href", new RegExp(`${web}/-/commit/[0-9a-f]{40}$`));
+    await expect(row(page, "Came by squash").getByRole("button", { name: /commit/ })).toHaveCount(0);
+    const unfolds = async (title: string, name: string, its: string[]) => {
+      const button = row(page, title).getByRole("button", { name });
+      await button.click();
+      await expect(button).toHaveAttribute("aria-expanded", "true");
+      await expect(titles(page, ".flow-sub")).toHaveText(its);
+      await button.click();
+      await expect(page.locator(".flow-sub")).toHaveCount(0);
+    };
+    await unfolds("Came by merge", "2 commits", ["merge: two", "merge: one"]);
+    await unfolds("Came by rebase", "2 commits", ["rebase: two", "rebase: one"]);
+    await unfolds("Came by fast", "2 commits", ["fast: two", "fast: one"]);
+    await unfolds("Merge the side", "1 commit", ["on the side"]);
+
+    // the tree says it the same, by the keyboard; the address says which one, and this browser keeps it
+    await page.getByRole("radio", { name: "List" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page).toHaveURL(/\?view=tree$/);
+    await expect(page.getByText("Nothing is waiting. A new merge request shows here.")).toBeVisible();
+    await expect(titles(page, ".flow-came")).toHaveText(all);
+    await page.goto(`${web}/-/commits/main`);
+    await expect(page.locator(".flow.tree")).toBeVisible();
+    // a link says which one it shows, whatever is kept
+    await page.goto(`${web}/-/commits/main?view=list`);
+    await expect(page.locator(".flow.flat")).toBeVisible();
+
+    // a file's history is a commit a line
+    await page.goto(`${web}/-/commits/main/README.md`);
+    await expect(page.locator(".commit-row")).toHaveCount(2);
+    // nothing comes into a commit: its list alone
+    await page.goto(`${web}/-/commits/${git("rev-parse", "side")}`);
+    await expect(titles(page, ".flow-came").first()).toHaveText("on the side");
+    await expect(page.getByRole("radio", { name: "Tree" })).toHaveCount(0);
+  } finally {
+    await remove();
+  }
+});
+
+test("the tree draws what is coming into a branch, reviews one in its place and lets it in", async ({ page }) => {
+  test.slow();
+  const on = await freshProject(page, "coming", { "README.md": "# Coming\n", "words.txt": "hello\n" });
+  const { web, git, remove } = on;
+  try {
+    branch(on, "cart", [["feat!: a cart", "src/cart.ts", "export const cart = [];\n"], ["test: the cart", "src/cart.test.ts", "cart;\n"]]);
+    const cart = await open(on, "cart", "A cart", { description: "It holds what one **buys**.\n\nAnd more." });
+    // on it, a layer; beside, two that change the same line, and a branch without a merge request
+    branch(on, "pay", [["feat: pay", "src/pay.ts", "export const pay = 1;\n"]], "cart");
+    const pay = await open(on, "pay", "Pay for it", { stack_on_iid: cart });
+    branch(on, "bonjour", [["Say bonjour", "words.txt", "bonjour\n"]]);
+    const bonjour = await open(on, "bonjour", "In French");
+    branch(on, "hola", [["Say hola", "words.txt", "hola\n"]]);
+    const hola = await open(on, "hola", "In Spanish");
+    branch(on, "idea", [["An idea", "idea.txt", "?\n"]]);
+
+    await page.goto(`${web}/-/commits/main?view=tree`);
+    // the next one to get in is the closest to now, a layer after what it is on
+    const next = titles(page, ".flow-next");
+    await expect(next).toHaveText(["Pay for it", "In Spanish", "In French", "A cart"]);
+    await expect(row(page, "Pay for it", ".flow-next")).toContainText("2/2");
+    await expect(row(page, "A cart", ".flow-next")).toContainText("Breaking");
+    await expect(row(page, "A cart", ".flow-next")).toContainText("Ready to merge");
+    await expect(page.locator(".flow-clash")).toHaveText("Only one can land as it is: both change words.txt");
+    // their own commits, each on its branch: one without a merge request too, its line from now
+    const pushed = titles(page, ".flow-push");
+    await expect(pushed).toHaveCount(5);
+    expect((await pushed.allTextContents()).sort()).toEqual(["An idea", "Say bonjour", "Say hola", "feat: pay", "test: the cart"]);
+    await expect(row(page, "An idea", ".flow-push").locator(".flow-branch")).toHaveText("idea");
+    await expect(page.locator(".flow-lines .flow-lane .live[d^=M]")).toHaveCount(5);
+
+    // one open in its place: its start, its files, where it stands; Esc closes it, the keys back on its button
+    const review = page.getByRole("button", { name: `Review !${cart}` });
+    await review.focus();
+    await page.keyboard.press("Enter");
+    const card = row(page, "A cart", ".flow-next");
+    await expect(card.getByText("It holds what one buys.")).toBeVisible();
+    await expect(card.locator(".flow-file")).toHaveCount(2);
+    await expect(card.getByText("Up to date")).toBeVisible();
+    await expect(card.getByRole("link", { name: "Open the changes" })).toHaveAttribute("href", `${web}/-/merge_requests/${cart}/diffs`);
+    await expect(card.getByRole("button", { name: /Rebase|Reset|Cherry/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(card.getByText("It holds what one buys.")).toHaveCount(0);
+    await expect(review).toBeFocused();
+
+    // it gets in: under now, and what was on it is next; nobody had to reload
+    await review.click();
+    await card.getByRole("button", { name: "Merge", exact: true }).click();
+    await expect(titles(page, ".flow-came").first()).toHaveText("A cart");
+    await expect(next).toHaveCount(3);
+    await expect(next).toHaveText(["In Spanish", "In French", "Pay for it"]);
+    // by somebody else too, and the other one of the two is in conflict from then on
+    await merge(on, bonjour, "squash");
+    await expect(titles(page, ".flow-came").first()).toHaveText("In French");
+    await expect(row(page, "In Spanish", ".flow-next")).toContainText("Conflicts with main");
+    await expect(page.locator(".flow-clash")).toHaveCount(0);
+    await page.getByRole("button", { name: `Review !${hola}` }).click();
+    await expect(row(page, "In Spanish", ".flow-next").getByRole("button", { name: "Merge", exact: true })).toBeDisabled();
+    await expect(row(page, "In Spanish", ".flow-next")).toContainText("Resolve its conflicts with main first");
+    expect(pay).toBeGreaterThan(cart);
+    // a push to one that is open shows by itself
+    git("checkout", "-q", "idea");
+    on.commit("A better idea", { "idea.txt": "!\n" });
+    git("push", "-q", "origin", "idea");
+    await expect(pushed.first()).toHaveText("A better idea");
+  } finally {
+    await remove();
+  }
+});
+
+test("a branch broken then fixed, what production lacks, and what is new since the last visit", async ({ page }) => {
+  test.slow();
+  const ci = (jobs: string) => `on: push\ndefaults: { image: alpine }\njobs:\n  test: { steps: [{ run: make test }] }\n${jobs}`;
+  const on = await freshProject(page, "stands", { ".forgust/workflows/ci.yml": ci("  deploy: { needs: [test], environment: production, steps: [{ run: make deploy }] }\n") });
+  const { project, web, api, commit, remove } = on;
+  const { token } = await api("post", `/projects/${project.id}/runners`, { description: "commits" });
+  const runner = await FakeForgustRunner.start(page.request, E2E_URL, token);
+  const job = async (name: string, outcome: "success" | "failed") => {
+    const given = await runner.next();
+    expect(given.name).toBe(name);
+    await runner.finish(given, outcome);
+  };
+  try {
+    await job("test", "success");
+    await job("deploy", "success");
+    await page.goto(`${web}/-/commits/main`);
+    await expect(says(page)).toContainText("Everything is in production since today");
+    await expect(page.locator(".flow-mark")).toHaveCount(0);
+    // that visit was hours ago: said from another page, this one keeps its own as it leaves
+    await page.goto(web);
+    await page.evaluate((key) => {
+      const all = JSON.parse(localStorage.getItem(key)!);
+      all.main.now.at -= 5 * 3_600_000;
+      localStorage.setItem(key, JSON.stringify(all));
+    }, `forgust.commits.seen.${project.id}`);
+    await page.goto(`${web}/-/commits/main`);
+    await expect(says(page)).toContainText("Everything is in production");
+
+    onMain(on, () => commit("feat!: another way", { ".forgust/workflows/ci.yml": ci("") }));
+    await job("test", "failed");
+    await expect(says(page)).toContainText("1 commit not in production yet");
+    await expect(says(page)).toContainText("1 breaking");
+    await expect(row(page, "feat!: another way").getByRole("link", { name: "Broke main", exact: true })).toHaveAttribute("href", `${web}/-/pipelines/2`);
+    onMain(on, () => commit("fix: that way", { "fix.txt": "1" }));
+    const fixing = await runner.next();
+    // it runs: its dot turns
+    await expect(row(page, "fix: that way").locator(".st")).toBeVisible();
+    await expect(page.locator(".flow-lines .turning")).toHaveCount(1);
+    await runner.finish(fixing, "success");
+    await expect(row(page, "feat!: another way")).toContainText(/Broke main for \d+s/);
+    await expect(page.locator(".flow-lines .turning")).toHaveCount(0);
+
+    // back today: the lines where this browser left it, and above what production has
+    await page.reload();
+    const rows = page.locator(".flow-rows > .flow-row");
+    await expect(rows.filter({ hasText: /new in main since your last visit/ })).toHaveText(isMobile(page) ? /^2 new in main since your last visit$/ : /^2 new in main since your last visit, (today|yesterday) \d\d:\d\d$/);
+    await expect(rows.filter({ hasText: /^In production since today/ })).toBeVisible();
+    const order = async () => (await rows.allTextContents()).map((x) => /fix: that way|another way|since your last visit|In production|init/.exec(x)?.[0]).filter(Boolean);
+    expect(await order()).toEqual(["fix: that way", "another way", "since your last visit", "In production", "init"]);
+    // to open a commit and come back is the same visit
+    await row(page, "fix: that way").getByRole("link", { name: "fix: that way" }).click();
+    await expect(page.locator(".flow")).toHaveCount(0);
+    await page.goBack();
+    await expect(page.getByText("since your last visit")).toBeVisible();
+    // the tree says the same
+    await page.getByRole("radio", { name: "Tree" }).check({ force: true });
+    await expect(page.locator(".flow.tree")).toBeVisible();
+    expect(await order()).toEqual(["fix: that way", "another way", "since your last visit", "In production", "init"]);
+  } finally {
+    runner.close();
+    await remove();
+  }
+});
+
+test("without a production it counts from the last release; a filter and a block keep what they name", async ({ page }) => {
+  test.slow();
+  const crate = (name: string) => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2024"\n`;
+  const on = await freshProject(page, "found", {
+    "Cargo.toml": '[workspace]\nmembers = ["api", "store"]\n',
+    "api/Cargo.toml": crate("api"),
+    "api/src/main.rs": "fn main() {}\n",
+    "store/Cargo.toml": crate("store"),
+    "store/src/lib.rs": "pub fn get() {}\n",
+  });
+  const { project, web, api, commit, remove } = on;
+  try {
+    await page.goto(`${web}/-/commits/main`);
+    await expect(says(page)).toContainText("Last commit just now");
+    await api("post", `/projects/${project.id}/releases`, { tag_name: "v1.0.0", ref: "main", name: "First" });
+    let sha = "";
+    onMain(on, () => {
+      commit("feat: webhooks", { "api/src/main.rs": "fn main() { store::get() }\n" });
+      sha = commit("fix: read twice", { "store/src/lib.rs": "pub fn get() { get() }\n" });
+      commit("fix: a webhook is sent once\n\nBREAKING CHANGE: retries are gone", { "api/src/main.rs": "fn main() {}\n", "README.md": "# Found\n" });
+    });
+    await page.goto(`${web}/-/commits/main`);
+    await expect(says(page)).toContainText("3 commits since First");
+    await expect(says(page).getByRole("link", { name: "First" })).toHaveAttribute("href", `${web}/-/releases/v1.0.0`);
+    await expect(page.locator(".flow-mark")).toHaveCount(0);
+    await expect(row(page, "init").getByRole("link", { name: "v1.0.0" })).toBeVisible();
+    await expect(row(page, "fix: a webhook is sent once")).toContainText("Breaking");
+
+    // words of a message, wherever they are; the address keeps them
+    const filter = page.getByRole("searchbox", { name: "Filter commits" });
+    await filter.fill("WEBHOOK");
+    await expect(titles(page, ".flow-came")).toHaveText(["fix: a webhook is sent once", "feat: webhooks"]);
+    await expect(says(page)).toHaveText("2 commits say “WEBHOOK”");
+    await expect(page).toHaveURL(/\?search=WEBHOOK$/);
+    // the start of a sha, and one that is not there
+    await filter.fill(sha.slice(0, 8));
+    await expect(titles(page, ".flow-came")).toHaveText(["fix: read twice"]);
+    await expect(says(page)).toContainText(`${sha.slice(0, 8)} is in main`);
+    await filter.fill("!99");
+    await expect(says(page)).toContainText("!99 is not in main");
+    await expect(page.locator(".flow-came")).toHaveCount(0);
+    await filter.fill("");
+    await expect(page.locator(".flow-came")).toHaveCount(4);
+
+    // the Smart View's blocks: each row names its own, until one is chosen
+    await api("put", `/projects/${project.id}/smart_view`, { enabled: true });
+    await expect.poll(async () => (await api("get", `/projects/${project.id}/repository/map`)).map?.blocks.length, { timeout: 30_000 }).toBeGreaterThan(1);
+    await page.goto(`${web}/-/commits/main`);
+    const pick = page.getByRole("combobox", { name: "Block of the Smart View" });
+    if (!isMobile(page)) await expect(row(page, "fix: read twice").getByRole("link", { name: "store" })).toBeVisible();
+    await pick.click();
+    await page.getByRole("option", { name: "store" }).click();
+    await expect(page).toHaveURL(/\?block=store$/);
+    await expect(titles(page, ".flow-came")).toHaveText(["fix: read twice", "init"]);
+    await expect(says(page)).toContainText("1 of 3 commits since First changes store");
+    await expect(row(page, "fix: read twice").getByRole("link", { name: "store" })).toHaveCount(0);
+    await page.reload();
+    await expect(titles(page, ".flow-came")).toHaveText(["fix: read twice", "init"]);
+
+    // forty at a time: what is older comes under them, which stay as they are
+    onMain(on, () => {
+      for (let i = 1; i <= 40; i++) commit(`chore: step ${i}`, { "api/steps.txt": `${i}` });
+    });
+    await page.goto(`${web}/-/commits/main`);
+    await expect(titles(page, ".flow-came")).toHaveCount(40);
+    const named = row(page, "chore: step 40").getByRole("link", { name: "api" });
+    await expect(named).toHaveCount(isMobile(page) ? 0 : 1);
+    await page.getByRole("button", { name: "Older" }).click();
+    await expect(titles(page, ".flow-came")).toHaveCount(44);
+    await expect(titles(page, ".flow-came").last()).toHaveText("init");
+    await expect(row(page, "fix: read twice").getByRole("link", { name: "store" })).toHaveCount(isMobile(page) ? 0 : 1);
+    await expect(named).toHaveCount(isMobile(page) ? 0 : 1);
+    await expect(page.getByRole("button", { name: "Older" })).toHaveCount(0);
+  } finally {
+    await remove();
+  }
+});

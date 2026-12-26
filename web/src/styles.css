@@ -9477,14 +9477,14 @@ a.row-title:hover,
 }
 /* the dot in the part's padding, out of its flow: a part on two lines has both under its first
    word, and a link's underline leaves the dot out */
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
   position: relative;
   min-width: 0;
   margin-left: calc(-1 * var(--sep));
   padding-left: var(--sep);
   overflow-wrap: anywhere;
 }
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
   content: "·";
   position: absolute;
   left: 0;
@@ -9493,7 +9493,7 @@ a.row-title:hover,
   font-weight: 400;
   text-align: center;
 }
-:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)) {
+:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)) {
   margin-right: calc(8px - var(--sep));
 }
 /* what only a phone shows: on a wider screen it stands elsewhere in the row; a badge among the
@@ -9833,7 +9833,7 @@ a.row-title:hover,
   stroke-width: 8;
   stroke-linecap: butt;
 }
-.flow-lane :is(.link, .dash, .live, .node, .pour) {
+.flow-lane :is(.link, .dash, .live, .node, .end, .pour) {
   stroke: var(--c);
 }
 .flow-lane .link {
@@ -9849,7 +9849,7 @@ a.row-title:hover,
 .flow-lane .live {
   stroke-width: 2.25;
 }
-.flow-lane .node {
+.flow-lane :is(.node, .end) {
   fill: var(--bg);
   stroke-width: 2.25;
 }
@@ -9929,6 +9929,13 @@ a.row-title:hover,
   z-index: 1;
   flex: none;
 }
+/* a long title never cuts them: each has its share */
+.flow-title > .ref-chip {
+  max-width: min(200px, 40%);
+}
+.flow-title > .flow-env {
+  max-width: min(200px, 30%);
+}
 .flow-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -9966,14 +9973,18 @@ span.flow-name {
   pointer-events: auto;
 }
 /* the branch's chip says whose they are: no dot after it */
+.flow-row .row-meta > .flow-branch {
+  margin-right: calc(8px - var(--sep));
+}
 .flow-row .row-meta > .flow-branch + *::before {
   content: none;
 }
-.flow-row .row-meta > .flow-branch + * {
-  margin-left: calc(8px - 2 * var(--sep));
-}
-.flow-row .row-meta > .flow-branch + .badge {
-  margin-left: calc(8px - var(--sep));
+/* a long name is cut rather than left out, and leaves their room to the commits it did */
+.flow:not(.small) .flow-row .row-meta > .user-link {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* an open branch, by its name in its tone */
 .flow-branch {
@@ -10219,6 +10230,14 @@ a.flow-block:hover {
 .flow-head h2 .section-count {
   margin-left: 4px;
 }
+.flow.tree:not(.small) .flow-chip {
+  max-width: calc(var(--tx) + var(--end) - 2 * var(--x0) - 12px);
+}
+.flow.tree:not(.small) .flow-head h2 {
+  position: absolute;
+  left: var(--tx);
+  margin: 0;
+}
 
 /* now, between what is coming and what came; and the two lines across what came: where you left it,
    and what production has. What they say stands on its line */
@@ -10283,14 +10302,33 @@ a.flow-block:hover {
 .flow-row.seen .flow-says strong {
   color: var(--accent);
 }
-.flow-says + .pill {
+/* where else the branch is, at the end of its line: the names give way, never the words */
+.flow-envs {
+  display: flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
   margin-left: auto;
 }
-:is(.flow-now, .flow-mark) > .pill {
+.flow-envs:empty {
+  display: none;
+}
+.flow-env {
+  flex: 0 1 auto;
+  min-width: 48px;
+  max-width: 200px;
+}
+.flow-envs > * {
   background: var(--bg);
 }
-:is(.flow-now, .flow-mark) > .pill + .pill {
-  margin-left: 6px;
+.flow-envs > .more-count {
+  padding: 0 4px;
+}
+/* room for the letters that go under the line */
+.flow :is(.ref-chip, .pill) > .ellipsis {
+  line-height: 18px;
 }
 .flow-clock {
   position: absolute;
@@ -10360,6 +10398,20 @@ a.flow-block:hover {
 .flow-stands > .ready-ring {
   width: 20px;
   height: 20px;
+}
+/* among its facts, where it has no column of its own: beside its number, cut rather than left out */
+.row-meta > .flow-stands {
+  max-width: calc(100% - 84px);
+}
+.row-meta > .flow-stands > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-meta > .flow-stands > .ready-ring {
+  flex: none;
+  width: 15px;
+  height: 15px;
 }
 .flow-stands .track {
   stroke: var(--border-strong);
@@ -10562,6 +10614,10 @@ a.flow-block:hover {
     overflow: hidden;
     animation: flow-enter 300ms var(--ease-out);
   }
+  .flow-push.gone {
+    overflow: hidden;
+    animation: flow-enter 300ms var(--ease-out) reverse both;
+  }
 }
 .flow-lane .pour {
   stroke-width: 3;
@@ -10598,12 +10654,13 @@ a.flow-block:hover {
 }
 @keyframes flow-enter {
   from {
-    height: 0;
     min-height: 0;
+    max-height: 0;
+    padding-block: 0;
     opacity: 0;
   }
   to {
-    height: 46px;
+    max-height: var(--tallest, 46px);
   }
 }
 
@@ -10618,6 +10675,7 @@ a.flow-block:hover {
   padding-right: 12px;
 }
 .flow.small :is(.flow-came, .flow-push) {
+  --tallest: 100px;
   padding-block: 10px;
 }
 .flow.small .flow-row.leads::before {
@@ -10636,6 +10694,7 @@ a.flow-block:hover {
   -webkit-line-clamp: 2;
 }
 .flow.small .row-meta {
+  --sep: 15px;
   height: auto;
   clip-path: inset(-8px -8px -8px -3px);
 }

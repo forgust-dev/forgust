@@ -39,7 +39,7 @@ const profile = chunk(withWords(["account", "project", "settings"], () => import
 const oauth = chunk(withWords(["account"], () => import("./pages/OAuthAuthorize")));
 const imports = chunk(withWords(["import"], () => import("./pages/Import")));
 const admin = chunk(withWords(["account", "admin", "audit", "ci", "settings"], () => import("./pages/Admin")));
-const uiKit = chunk(withWords(["account", "ci", "code", "mergeRequests", "milestones", "overview", "smartView"], () => import("./pages/UiKit")));
+const uiKit = chunk(withWords(["account", "ci", "code", "commits", "mergeRequests", "milestones", "overview", "smartView"], () => import("./pages/UiKit")));
 const runners = chunk(withWords(["ci"], () => import("./pages/RunnerPage")));
 const Profile = profile.page((m) => m.Profile);
 const OAuthAuthorize = oauth.page((m) => m.OAuthAuthorize);

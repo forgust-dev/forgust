@@ -70,10 +70,7 @@ const dated = (at: number, now: number) => ({ day: "numeric", month: "short", ye
 export const dayName = (at: number, now = Date.now()) => near(at, now) ?? inLocale(new Date(at), dated(at, now));
 
 /** A day and its time, as one says them now: "yesterday 18:10", "Dec 23, 14:12". */
-export function dayTime(at: number, now = Date.now()): string {
-  const day = near(at, now);
-  return day ? i18next.t("day_time", { day, time: clock(at) }) : inLocale(new Date(at), { ...dated(at, now), ...ON_24_HOURS });
-}
+export const dayTime = (at: number, now = Date.now()) => i18next.t(near(at, now) ? "day_time" : "date_time", { day: dayName(at, now), time: clock(at) });
 
 /** Several things named in a row: "a, b and c". */
 export const listed = (xs: string[]) => (xs.length < 2 ? xs.join("") : i18next.t("and", { list: xs.slice(0, -1).join(", "), last: xs.at(-1) }));

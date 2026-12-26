@@ -8,9 +8,6 @@ import { leaves, type Clash, type Health, type Lane, type Place, type Row, type 
  *  row's node is, from the row's top. */
 export type Geometry = { small: boolean; x0: number; twig: number; lane: number; step: number; text: number; turn: number; round: number; node: number; at: Record<Row["kind"], number> };
 
-/** Under this width, a row takes several lines and the branch is close to the edge. */
-export const SMALL = 640;
-
 /** As many open branches as are always given their room: fewer leave the text where it is. */
 const LANES = 5;
 /** More than this many get closer to one another, in the same room. */
@@ -21,16 +18,17 @@ export function geometryOf(tree: boolean, small: boolean, lanes: number): Geomet
   if (small) {
     const at = { more: 14, next: 29, clash: 18, none: 29, now: tree ? 28 : 24, day: 0, seen: 19, live: 19, push: 21, came: 21, sub: 13 };
     const room = { small, turn: 20, round: 5, node: 4.5, at };
-    return tree ? { ...room, x0: 20, twig: 28, lane: 35, step: 38 / (Math.max(lanes, LANES) - 1), text: 86 } : { ...room, x0: 18, twig: 27, lane: 0, step: 0, text: 46 };
+    return tree ? { ...room, x0: 20, twig: 28, lane: 35, step: 38 / (Math.max(lanes, LANES) - 1), text: 89 } : { ...room, x0: 18, twig: 27, lane: 0, step: 0, text: 46 };
   }
   const at = { more: 14, next: 33, clash: 14, none: 33, now: tree ? 29 : 26, day: 0, seen: 20, live: 20, push: 23, came: tree ? 23 : 21, sub: 14 };
   const room = { small, x0: 96, twig: 112, turn: 23, round: 9, node: 5, at };
   if (!tree) return { ...room, lane: 0, step: 0, text: 130 };
   const wide = Math.min(Math.max(lanes, LANES), MOST) - 1;
-  return { ...room, lane: 128, step: (23 * wide) / Math.max(lanes - 1, wide), text: 142 + 23 * wide };
+  return { ...room, lane: 128, step: (23 * wide) / Math.max(lanes - 1, wide), text: 148 + 23 * wide };
 }
 
-export type LaneDrawn = { id: string; link: string; cut: string; dash: string; live: string; pour: string; node: string };
+/** `node`: where it will get in, `end` where its row starts. */
+export type LaneDrawn = { id: string; link: string; cut: string; dash: string; live: string; pour: string; node: string; end: string };
 
 export type Drawn = {
   /** From now up, to what is coming. */
@@ -88,11 +86,11 @@ export function linesOf({ rows, lanes, places, geometry: g, health, tree, whole,
   // ---- the branch
   // each commit there is a dot for, a row that stands for several having one of its own
   const dotted = rows.filter((r): r is RowOf<"came"> | RowOf<"sub"> => r.kind === "came" || (r.kind === "sub" && !r.beside));
-  // its first commit is there: it starts from it
+  // its first commit is there: it starts from it; nothing is under now: nor does it go there
   const first = whole && !looked ? dotted.at(-1) : undefined;
-  const foot = first ? y(first) : height;
+  const foot = first ? y(first) : rows.at(-1)!.kind === "now" ? now : height;
   const old = of("live")[0] ?? came.find(isOld);
-  const cut = old ? y(old) : foot;
+  const cut = !old ? foot : old.key === came[0]?.key ? now : y(old);
   if (tree) drawn.soon = `M${x0},${now}V42`;
   drawn.trunk = `M${x0},${now}V${cut}`;
   if (cut < foot) drawn.old = `M${x0},${cut}V${foot}`;
@@ -103,7 +101,7 @@ export function linesOf({ rows, lanes, places, geometry: g, health, tree, whole,
     const at = y(r);
     const sick = health.red.has(top.id);
     if (sick && !looked) drawn.red += `M${x0},${at}V${dotted[i - 1] ? y(dotted[i - 1]) : now}`;
-    const faced = r.kind === "came" && hasFace(r);
+    const faced = r.kind === "came" && hasFace(r, !tree && !g.small);
     const small = r.kind === "sub";
     if (its.some((c) => health.runs.has(c.id))) drawn.turning.push({ x: x0, y: at, r: faced ? FACE : small ? 3.5 : 4.5 });
     if (faced) return;
@@ -155,7 +153,8 @@ export function linesOf({ rows, lanes, places, geometry: g, health, tree, whole,
       dash: coming ? `M${x0},${top + g.node}V${turn - q}a${q},${q} 0 0 0 ${q},${q}H${x - q}a${q},${q} 0 0 1 ${q},${q}V${last}` : "",
       live: `M${x},${coming ? last : top}V${home - p}a${p},${p} 0 0 1 ${-p},${p}H${into + p}a${p},${p} 0 0 0 ${-p},${p}${lane.on && into !== x0 ? `V${home + 24}` : ""}`,
       pour: coming && pouring.has(lane.id) ? `M${x},${last}V${turn + q}a${q},${q} 0 0 0 ${-q},${-q}H${x0 + q}a${q},${q} 0 0 1 ${-q},${-q}V${top + g.node}` : "",
-      node: coming ? ring(x0, top, g.node) + (g.small ? "" : ring(g.text - 9, top, 2.75)) : ring(x, top, 2.75),
+      node: coming ? ring(x0, top, g.node) : "",
+      end: !coming ? ring(x, top, 2.75) : g.small ? "" : ring(g.text - 9, top, 2.75),
     });
   }
   drawn.clash = of("clash").map((r) => bracket(r.clash, rows, y, g)).join("");
@@ -168,8 +167,9 @@ const isOld = (r: RowOf<"came">) => {
   return live ?? r.its.some((l) => l.releases.length > 0);
 };
 
-/** Whoever pushed to the branch itself stands on it, and a release has its tag there. */
-export const hasFace = (r: RowOf<"came">) => r.as === "one" && (r.its[0].releases.length > 0 || !r.its[0].mr);
+/** Whoever pushed to the branch itself stands on it, unless faces have a column of theirs; a release has
+ *  its tag there. */
+export const hasFace = (r: RowOf<"came">, column: boolean) => r.as === "one" && (r.its[0].releases.length > 0 || (!column && !r.its[0].mr));
 
 /** Where a branch left: just over its commit, or over the next one down when that one is not among those
  *  shown. None: further down than what was read. */
@@ -178,11 +178,13 @@ function homeOf(lane: Lane, came: RowOf<"came">[], y: (r: Row) => number): numbe
   return base && y(base) - 18;
 }
 
-/** What ties those that cannot all land, left of the branch. */
+/** Where what ties those that cannot all land goes down, left of the branch: a second one beside the first. */
+export const clashAt = (clash: Clash, g: Geometry) => g.x0 - (g.small ? 9 + 3 * clash.at : 20 + 9 * clash.at);
+
 function bracket(clash: Clash, rows: Row[], y: (r: Row) => number, g: Geometry): string {
   const [a, ...others] = clash.iids.flatMap((iid) => rows.filter((r) => r.kind === "next" && r.mr.iid === iid)).map(y);
   if (!others.length) return "";
-  const x = g.x0 - (g.small ? 9 : 20);
+  const x = clashAt(clash, g);
   const e = g.x0 - g.node - 4;
   const q = Math.min(g.round, e - x);
   const z = others.pop()!;

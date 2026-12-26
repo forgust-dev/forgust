@@ -31,7 +31,6 @@ const FILES = 3;
 /** A merge request opened in its place: how its description starts, the files it changes most, where it
  *  stands, and the two ways on: its changes, or the branch. It opens once it has all that. */
 export function OpenCard({ ctx, m, branch, closing }: { ctx: Ctx; m: Coming; branch: string; closing: boolean }) {
-  const { t, i18n } = useTranslation("commits");
   const mr = useQuery(mrQuery(ctx, m.iid));
   const changes = useQuery(changesQuery(ctx, m.iid));
   const status = useQuery(statusQuery(ctx, m.iid));
@@ -40,12 +39,28 @@ export function OpenCard({ ctx, m, branch, closing }: { ctx: Ctx; m: Coming; bra
   if (error)
     return (
       <Fold closing={closing}>
-        <ErrorBox error={error} />
+        <div className="flow-acts">
+          <ErrorBox error={error} />
+        </div>
       </Fold>
     );
   if (!mr.data || !changes.data) return null;
-  const s = status.data ?? m.status;
-  const { summary, additions, deletions } = changes.data;
+  const s = status.data ?? m.status ?? undefined;
+  return (
+    <Fold closing={closing}>
+      <CardBody m={m} branch={branch} about={text} changes={changes.data} status={s} to={`${ctx.web}/-/merge_requests/${m.iid}/diffs`}>
+        {s && <MergeButton ctx={ctx} m={m} mr={mr.data} s={s} branch={branch} />}
+      </CardBody>
+    </Fold>
+  );
+}
+
+const scoreOn = (m: Coming, s: S["MergeStatus"]) => readinessScore(readinessChecks(s, undefined, m.approvals));
+
+/** What it says, once read. `children`: Merge, after what opens its changes. */
+export function CardBody({ m, branch, about, changes, status: s, to, children }: { m: Coming; branch: string; about?: string; changes: Pick<S["Diff"], "summary" | "additions" | "deletions">; status?: S["MergeStatus"]; to: string; children?: ReactNode }) {
+  const { t, i18n } = useTranslation("commits");
+  const { summary, additions, deletions } = changes;
   // a file that is no text has no lines to count
   const most = summary
     .map((f) => ({ path: f.new_path || f.old_path, add: f.additions ?? 0, del: f.deletions ?? 0 }))
@@ -54,11 +69,9 @@ export function OpenCard({ ctx, m, branch, closing }: { ctx: Ctx; m: Coming; bra
   const names = shortest(most.map((f) => f.path));
   const widest = Math.max(1, ...most.map((f) => f.add + f.del));
   const n = (v: number) => v.toLocaleString(i18n.language);
-  const to = `${ctx.web}/-/merge_requests/${m.iid}/diffs`;
-  const score = s && readinessScore(readinessChecks(s, undefined, m.approvals));
   return (
-    <Fold closing={closing}>
-      {text && <p className="flow-about">{text}</p>}
+    <>
+      {about && <p className="flow-about">{about}</p>}
       {most.length > 0 && (
         <div className="flow-files">
           {most.map(({ path, add, del }, i) => (
@@ -80,7 +93,7 @@ export function OpenCard({ ctx, m, branch, closing }: { ctx: Ctx; m: Coming; bra
         </div>
       )}
       <dl className="flow-facts">
-        {score && <Fact name={t("card.checks")}>{t("card.pass", score)}</Fact>}
+        {s && <Fact name={t("card.checks")}>{t("card.pass", scoreOn(m, s))}</Fact>}
         <Fact name={t("card.lines")}>
           <span className="stat-add">+{n(additions)}</span> <span className="stat-del">−{n(deletions)}</span>
         </Fact>
@@ -91,9 +104,9 @@ export function OpenCard({ ctx, m, branch, closing }: { ctx: Ctx; m: Coming; bra
         <Link className="btn primary" to={to}>
           {t("card.changes")}
         </Link>
-        {s && <MergeButton ctx={ctx} m={m} mr={mr.data} s={s} branch={branch} left={score!.total - score!.passed} />}
+        {children}
       </div>
-    </Fold>
+    </>
   );
 }
 
@@ -114,7 +127,7 @@ const opening = (html: string) => {
 
 /** Merge, by the rules of the merge request's own page (the same method, the version that was read), and
  *  why it cannot. */
-function MergeButton({ ctx, m, mr, s, branch, left }: { ctx: Ctx; m: Coming; mr: S["MrDetail"]; s: S["MergeStatus"]; branch: string; left: number }) {
+function MergeButton({ ctx, m, mr, s, branch }: { ctx: Ctx; m: Coming; mr: S["MrDetail"]; s: S["MergeStatus"]; branch: string }) {
   const { t } = useTranslation("commits");
   const qc = useQueryClient();
   const act = useMrAct(ctx, m.iid);
@@ -126,6 +139,7 @@ function MergeButton({ ctx, m, mr, s, branch, left }: { ctx: Ctx; m: Coming; mr:
   const train = s.merge_trains_enabled;
   const can = train ? !trainBlockers(s).length && pipeline !== "failed" && pipeline !== "canceled" : s.can_merge && !runs;
   const rule = mergeRule(s);
+  const { passed, total } = scoreOn(m, s);
   const [other] = s.blockers;
   const why = s.conflicts.length
     ? t("card.conflicts", { branch })
@@ -137,8 +151,8 @@ function MergeButton({ ctx, m, mr, s, branch, left }: { ctx: Ctx; m: Coming; mr:
           ? mr.squash && m.commits.length > 1 && t("card.squash", { count: m.commits.length })
           : runs
             ? t("card.running")
-            : left
-              ? t("card.left", { count: left })
+            : passed < total
+              ? t("card.left", { count: total - passed })
               : other;
   const send = async () => {
     setBusy(true);

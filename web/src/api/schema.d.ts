@@ -9117,7 +9117,7 @@ export interface components {
             merge_requests: components["schemas"]["ComingMergeRequest"][];
             /**
              * Format: int64
-             * @description The open merge requests into it.
+             * @description How many are open: those into it, and the ones stacked on those below.
              */
             total: number;
         };

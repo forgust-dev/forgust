@@ -18,7 +18,7 @@ export const dayBefore = (day: number) => dayOf(day - 1);
 // ------------------------------------------------------------------ what was read
 
 /** A branch's commits, its pages end to end, and what is said of it whole. */
-export type Line = Pick<S["Graph"], "head" | "ahead" | "named"> & {
+export type Line = Pick<S["Graph"], "head" | "branch" | "ahead" | "named"> & {
   commits: Commit[];
   merged: Map<number, S["GraphMergeRequest"]>;
   released: Map<string, S["GraphRelease"][]>;
@@ -30,9 +30,10 @@ export type Line = Pick<S["Graph"], "head" | "ahead" | "named"> & {
 export function lineOf(pages: S["Graph"][]): Line {
   const released: Line["released"] = new Map();
   for (const r of pages.flatMap((p) => p.releases)) released.set(r.commit, [...(released.get(r.commit) ?? []), r]);
-  const [{ head, ahead, named }] = pages;
+  const [{ head, branch, ahead, named }] = pages;
   return {
     head,
+    branch,
     ahead,
     named,
     commits: pages.flatMap((p) => p.commits),
@@ -46,6 +47,9 @@ export function lineOf(pages: S["Graph"][]): Line {
 /** What came to the branch at once: a merge request, with its commits when a rebase put them there, or a
  *  commit pushed to it. */
 export type Landed = { commits: Commit[]; mr?: S["GraphMergeRequest"]; releases: S["GraphRelease"][]; at: number };
+
+/** What a commit says it does: one without a message, its sha. */
+export const subjectOf = (c: { id: string; subject: string }) => c.subject || c.id.slice(0, 8);
 
 export const breaks = (l: Landed) => !!l.mr?.breaking || l.commits.some((c) => c.breaking);
 
@@ -167,8 +171,8 @@ export function stackOf(m: Coming, open: Coming[]): Pick<S["StackBadge"], "posit
 }
 
 /** Open merge requests that cannot all land as they are, in the order they are shown, and the files they
- *  disagree on. */
-export type Clash = { iids: number[]; files: string[] };
+ *  disagree on. `at`: how many others it is drawn beside. */
+export type Clash = { iids: number[]; files: string[]; at: number };
 
 /** `shown`: from the top. Those tied by one another make one clash. */
 export function clashesOf(pairs: S["GraphConflict"][], shown: number[]): Clash[] {
@@ -176,10 +180,13 @@ export function clashesOf(pairs: S["GraphConflict"][], shown: number[]): Clash[]
   for (const p of pairs) {
     if (!p.iids.every((n) => shown.includes(n))) continue;
     const met = out.filter((c) => c.iids.some((n) => p.iids.includes(n)));
-    const all = { iids: [...new Set([...met.flatMap((c) => c.iids), ...p.iids])], files: [...new Set([...met.flatMap((c) => c.files), ...p.files])] };
+    const all = { iids: [...new Set([...met.flatMap((c) => c.iids), ...p.iids])], files: [...new Set([...met.flatMap((c) => c.files), ...p.files])], at: 0 };
     out.splice(0, out.length, ...out.filter((c) => !met.includes(c)), all);
   }
   for (const c of out) c.iids.sort((a, b) => shown.indexOf(a) - shown.indexOf(b));
+  const ends = (c: Clash) => [shown.indexOf(c.iids[0]), shown.indexOf(c.iids.at(-1)!)];
+  out.sort((a, b) => ends(a)[0] - ends(b)[0]);
+  for (const [i, c] of out.entries()) c.at = out.slice(0, i).filter((o) => ends(o)[1] > ends(c)[0]).length;
   return out;
 }
 

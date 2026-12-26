@@ -806,7 +806,7 @@ export function Avatar({ name, ok, title, username, src, className }: { name: st
   const url = src !== undefined ? src : !own || known === undefined ? null : known === null ? own : known[username!] ? `${own}?v=${known[username!]}` : null;
   return (
     <span className={`avatar ${ok ? "ok" : ""} ${className ?? ""}`} title={title} style={{ "--h": hue(username || name) } as React.CSSProperties} aria-hidden={title ? undefined : true}>
-      {(name[0] ?? "?").toUpperCase()}
+      {([...name][0] ?? "?").toUpperCase()}
       <Photo key={url ?? ""} src={url} />
     </span>
   );

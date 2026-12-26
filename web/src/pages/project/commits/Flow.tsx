@@ -2,8 +2,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { flushSync } from "react-dom";
 import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { ArrowUp, ChevronDown, CircleX, GitBranch, Globe, Plus, Tag } from "lucide-react";
-import { filesLink, qs, type S } from "../../../api/client";
+import { ArrowUp, ChevronDown, CircleX, GitBranch, GitCommitHorizontal, Globe, Plus, Tag } from "lucide-react";
+import { filesLink, qs, refName, type S } from "../../../api/client";
 import { Ring } from "../../../components/decide";
 import { span } from "../../../components/numbers";
 import { isReady, readinessChecks, readinessScore } from "../../../components/readiness";
@@ -14,7 +14,7 @@ import { blockTitle, isWhole } from "../blocks";
 import { StackChip } from "../MrStack";
 import { SignatureBadge } from "../Signatures";
 import { StatusIcon, isActive, statusWord } from "../ci/Status";
-import { geometryOf, hasFace, laneAt, linesOf, SMALL, type Drawn, type Geometry } from "./lines";
+import { clashAt, geometryOf, hasFace, laneAt, linesOf, type Drawn, type Geometry } from "./lines";
 import {
   breaks,
   clashesOf,
@@ -30,6 +30,7 @@ import {
   placesOf,
   rowsOf,
   stackOf,
+  subjectOf,
   type Coming,
   type Commit,
   type Health,
@@ -54,6 +55,7 @@ export type Landing = {
 export type FlowProps = {
   /** The project's address. */
   web: string;
+  /** Or a tag, or a commit. */
   branch: string;
   tree: boolean;
   now: number;
@@ -95,7 +97,9 @@ export function Flow(props: FlowProps) {
   const { commits, head, ahead } = line;
   const { t, i18n } = useTranslation("commits");
   const [box, setBox] = useState<HTMLDivElement | null>(null);
-  const small = useSmall(box);
+  const room = useRoom(box);
+  const small = room === "small";
+  const tight = room !== "wide";
   const looked = !!search || !!block;
 
   // ---- what is coming
@@ -167,11 +171,15 @@ export function Flow(props: FlowProps) {
   }, [gone]);
 
   const geometry = useMemo(() => geometryOf(tree, small, Math.max(0, ...[...places.values()].map((p) => p.at + 1))), [tree, small, places]);
-  const common = { web, branch, tree, small, now };
+  const named = refName(branch);
+  // the page says it whole: in a row, what matters is what it did
+  const short = named.length > 24 ? `${named.slice(0, 23)}…` : named;
+  const common = { web, branch: short, tree, small, tight, now };
+  const Kind = line.branch ? GitBranch : head.startsWith(branch) ? GitCommitHorizontal : Tag;
   const chip = (
     <span className="flow-chip">
       <Link className="ref-chip" to={filesLink(web, branch)} title={branch}>
-        <GitBranch size={12} aria-hidden /> <span className="ellipsis">{branch}</span>
+        <Kind size={12} aria-hidden /> <span className="ellipsis">{named}</span>
       </Link>
     </span>
   );
@@ -208,12 +216,12 @@ export function Flow(props: FlowProps) {
           </div>
         );
       case "now": {
-        const here = <Environments web={web} of={line.environments.filter((e) => e.commit === head && e.id !== ahead?.environment?.id)} />;
+        const here = <Environments web={web} of={line.environments.filter((e) => e.commit === head && e.id !== ahead?.environment?.id)} most={small ? 3 : 2} />;
         return (
           <div key={r.key} className="flow-row flow-now" data-row={r.key}>
             {tree ? <span className="flow-clock">{clock(now)}</span> : chip}
-            <Says {...props}>{small && here}</Says>
-            {!small && here}
+            <Says {...props}>{tight && here}</Says>
+            {!tight && <span className="flow-envs">{here}</span>}
           </div>
         );
       }
@@ -239,7 +247,11 @@ export function Flow(props: FlowProps) {
               <span className="flow-says">
                 <Trans t={t} i18nKey="mark.live" values={{ when: dayTime(Date.parse(e.deployed_at), now) }} components={{ b: <strong /> }} />
               </span>
-              {!small && <Environments web={web} of={[e]} />}
+              {!small && (
+                <span className="flow-envs">
+                  <Environments web={web} of={[e]} />
+                </span>
+              )}
             </div>
           )
         );
@@ -254,7 +266,7 @@ export function Flow(props: FlowProps) {
   };
   return (
     <div
-      className={["flow", tree ? "tree" : "flat", small && "small", older && "more", card ? "focus" : lit && "hot"].filter(Boolean).join(" ")}
+      className={["flow", tree ? "tree" : "flat", room, older && "more", card ? "focus" : lit && "hot"].filter(Boolean).join(" ")}
       style={{ "--x0": `${geometry.x0}px`, "--tx": `${geometry.text}px` } as CSSProperties}
       lang={i18n.language}
     >
@@ -264,7 +276,7 @@ export function Flow(props: FlowProps) {
           <div className="flow-head">
             {chip}
             <h2>
-              {t("coming.title")} {open && <span className="section-count">{looked ? mrs.length || "" : open.total || ""}</span>}
+              {t("coming.title")} {open && <span className="section-count">{((looked ? mrs.length : open.total) || "").toLocaleString(i18n.language)}</span>}
             </h2>
           </div>
         )}
@@ -284,18 +296,22 @@ const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 /** The end of `fold` in styles.css. */
 const FOLD_MS = 165;
 
-/** Whether the rows have little room: the one measure the styles and the drawing go by. */
-function useSmall(box: HTMLElement | null) {
-  const [small, setSmall] = useState(() => window.innerWidth < SMALL);
+/** How much room the rows have: little, and a row takes several lines, the branch close to the edge; not
+ *  enough for all that may stand beside a title, and what matters least leaves it whole. */
+const roomOf = (width: number) => (width < 700 ? "small" : width < 900 ? "tight" : "wide");
+
+/** The one measure the styles and the drawing go by. */
+function useRoom(box: HTMLElement | null) {
+  const [room, setRoom] = useState(() => roomOf(window.innerWidth));
   useLayoutEffect(() => {
     if (!box) return;
-    const measure = () => setSmall(box.clientWidth < SMALL);
+    const measure = () => setRoom(roomOf(box.clientWidth));
     measure();
     const eye = new ResizeObserver(measure);
     eye.observe(box);
     return () => eye.disconnect();
   }, [box]);
-  return small;
+  return room;
 }
 
 // ------------------------------------------------------------------ the drawing
@@ -376,6 +392,7 @@ const Lines = memo(function Lines({
         <g key={l.id} className={cls(l.id)}>
           <path className="pour" pathLength={1} d={l.pour} />
           <path className="node" d={l.node} />
+          <path className="end" d={l.end} />
         </g>
       ))}
     </svg>
@@ -435,13 +452,41 @@ function together(all: BlockFiles[]): BlockFiles[] {
   return [...sum.values()].sort((a, b) => b.files - a.files);
 }
 
-function Environments({ web, of }: { web: string; of?: S["GraphEnvironment"][] }) {
-  return of?.map((e) => (
-    <Link key={e.id} className="pill" to={`${web}/-/environments/${e.id}`} title={moment(e.deployed_at)}>
-      <Globe size={12} aria-hidden /> {e.name}
-    </Link>
-  ));
+/** The environments a commit is on: the first ones, and how many more. */
+function Environments({ web, of = [], most = 1 }: { web: string; of?: S["GraphEnvironment"][]; most?: number }) {
+  return (
+    <>
+      {of.slice(0, most).map((e) => (
+        <Link key={e.id} className="pill flow-env" to={`${web}/-/environments/${e.id}`} title={`${e.name} · ${moment(e.deployed_at)}`}>
+          <Globe size={12} aria-hidden /> <span className="ellipsis">{e.name}</span>
+        </Link>
+      ))}
+      <Others of={of.slice(most).map((e) => e.name)} />
+    </>
+  );
 }
+
+/** A commit's releases: the last one made, and how many more. */
+function Releases({ web, of }: { web: string; of: S["GraphRelease"][] }) {
+  const [last, ...others] = [...of].sort((a, b) => b.released_at.localeCompare(a.released_at));
+  if (!last) return null;
+  return (
+    <>
+      <Link className="ref-chip" to={`${web}/-/releases/${encodeURIComponent(last.tag)}`} title={last.name}>
+        <span className="ellipsis">{last.tag}</span>
+      </Link>
+      <Others of={others.map((r) => r.tag)} />
+    </>
+  );
+}
+
+/** How many more there are, their names in its tip. */
+const Others = ({ of }: { of: string[] }) =>
+  of.length > 0 && (
+    <span className="more-count" title={listed(of)}>
+      +{of.length}
+    </span>
+  );
 
 /** The one block a row names, the most changed; the others in its tip. It chooses it, as a label does in a
  *  list. */
@@ -492,7 +537,14 @@ function Marks({ row, web, branch, breaking, extra }: { row?: RowOf<"came">; web
 type Person = { name: string; username?: string | null };
 const personOf = (l: Landed): Person => (l.mr ? { name: l.mr.author_name ?? l.mr.author_username ?? "ghost", username: l.mr.author_username } : gitPerson(l.commits[0]));
 const gitPerson = (c: Commit): Person => ({ name: c.author.name || (c.author.username ?? ""), username: c.author.username });
-const Who = ({ p }: { p: Person }) => (p.username ? <UserLink username={p.username}>{p.name}</UserLink> : <span>{p.name}</span>);
+const Who = ({ p }: { p: Person }) => (p.username ? <UserLink username={p.username}>{p.name}</UserLink> : <span className="user-link">{p.name}</span>);
+/** Who made what a row stands for: the first three by name. */
+const People = ({ all }: { all: Person[] }) => (
+  <span className="user-link" title={all.length > 3 ? listed(all.map((p) => p.name)) : undefined}>
+    <bdi>{all.slice(0, 3).map((p) => p.name).join(", ")}</bdi>
+    {all.length > 3 && ` +${all.length - 3}`}
+  </span>
+);
 const Face = ({ p, className }: { p: Person; className?: string }) => <Avatar name={p.name} username={p.username} title={p.name} className={className} />;
 
 const commitLink = (web: string, sha: string) => `${web}/-/commit/${sha}`;
@@ -501,7 +553,7 @@ const landedLink = (web: string, l: Landed) => (l.mr ? mrLink(web, l.mr.iid) : c
 
 // ------------------------------------------------------------------ the rows
 
-type Common = { web: string; branch: string; tree: boolean; small: boolean; now: number };
+type Common = { web: string; branch: string; tree: boolean; small: boolean; tight: boolean; now: number };
 
 /** When it was, left of the branch. */
 function At({ when, now }: { when?: { at: number; day?: boolean }; now: number }) {
@@ -538,14 +590,14 @@ function Folder({ row, onFold }: { row: RowOf<"came">; onFold: (row: RowOf<"came
 const numbersOf = (its: Landed[]) => its.slice(0, its.length > 5 ? 3 : 5).map((l) => `!${l.mr!.iid}`).join(" ") + (its.length > 5 ? ` +${its.length - 3}` : "");
 
 /** What came to the branch: a merge request, a commit pushed to it, or several on one row. */
-const Came = memo(function Came({ web, branch, tree, small, now, row, extra, fresh, onFold }: Common & { row: RowOf<"came">; extra?: Extra; fresh: boolean; onFold: (row: RowOf<"came">) => void }) {
+const Came = memo(function Came({ web, branch, tree, small, tight, now, row, extra, fresh, onFold }: Common & { row: RowOf<"came">; extra?: Extra; fresh: boolean; onFold: (row: RowOf<"came">) => void }) {
   const { t } = useTranslation("commits");
   const [one] = row.its;
   const alone = row.as === "one";
   const people = [...new Map(row.its.map(personOf).map((p) => [p.username ?? p.name, p])).values()];
   const breaking = row.its.filter(breaks).length;
   const merged = row.its.filter((l) => l.mr).length;
-  const title = alone ? (one.mr?.title ?? one.commits[0].subject) : row.as === "updates" ? t("row.updates", { count: row.its.length }) : t(merged === row.its.length ? "row.merged" : merged ? "row.changes" : "row.pushed", { count: row.its.length });
+  const title = alone ? (one.mr?.title ?? subjectOf(one.commits[0])) : row.as === "updates" ? t("row.updates", { count: row.its.length }) : t(merged === row.its.length ? "row.merged" : merged ? "row.changes" : "row.pushed", { count: row.its.length });
   const marks = <Marks row={row} web={web} branch={branch} breaking={breaking} extra={extra} />;
   const facts = tree || small;
   const sha = one.commits[0].id;
@@ -557,7 +609,7 @@ const Came = memo(function Came({ web, branch, tree, small, now, row, extra, fre
           <Tag size={13} />
         </span>
       ) : (
-        hasFace(row) && (
+        hasFace(row, !facts) && (
           <span className="flow-spot trunk" aria-hidden="true">
             <Face p={personOf(one)} />
           </span>
@@ -574,11 +626,7 @@ const Came = memo(function Came({ web, branch, tree, small, now, row, extra, fre
       <div className="flow-text">
         <div className="flow-title">
           {!facts && alone && one.mr && <span className="flow-num">!{one.mr.iid}</span>}
-          {one.releases.map((r) => (
-            <Link key={r.tag} className="ref-chip" to={`${web}/-/releases/${encodeURIComponent(r.tag)}`} title={r.name}>
-              {r.tag}
-            </Link>
-          ))}
+          <Releases web={web} of={one.releases} />
           {alone ? (
             <Link className="flow-name" to={landedLink(web, one)}>
               {title}
@@ -593,9 +641,7 @@ const Came = memo(function Came({ web, branch, tree, small, now, row, extra, fre
         {facts && (
           <div className="row-meta">
             {alone && one.mr && <span>!{one.mr.iid}</span>}
-            {people.length === 1 ? <Who p={people[0]} /> : <span>{people.map((p) => p.name).join(", ")}</span>}
-            {small && marks}
-            {small && <Environments web={web} of={extra?.environments} />}
+            {people.length === 1 ? <Who p={people[0]} /> : <People all={people} />}
             {foldsOf(row) > 0 && (
               <span>
                 <Folder row={row} onFold={onFold} />
@@ -607,14 +653,18 @@ const Came = memo(function Came({ web, branch, tree, small, now, row, extra, fre
               </span>
             )}
             {small && <Moment at={row.at} tree={tree} now={now} />}
+            {small && marks}
+            {small && <Environments web={web} of={extra?.environments} />}
           </div>
         )}
       </div>
       {!facts && (
         <>
-          <span className="flow-where">
-            <Block of={extra?.blocks} />
-          </span>
+          {!tight && (
+            <span className="flow-where">
+              <Block of={extra?.blocks} />
+            </span>
+          )}
           <span className="flow-sha">{alone && <ShaCopy sha={sha} to={commitLink(web, sha)} />}</span>
         </>
       )}
@@ -637,7 +687,7 @@ const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & 
             <span>{t("row.rest", { count: rest })}</span>
           ) : (
             <Link className="flow-name" to={landed ? landedLink(web, landed) : commitLink(web, commit!.id)}>
-              {landed ? (landed.mr?.title ?? landed.commits[0].subject) : commit!.subject}
+              {landed ? (landed.mr?.title ?? subjectOf(landed.commits[0])) : subjectOf(commit!)}
             </Link>
           )}
           <Marks web={web} branch={branch} breaking={Number(landed ? breaks(landed) : !!commit?.breaking)} extra={extra} />
@@ -653,14 +703,14 @@ const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & 
 });
 
 /** What was pushed to an open branch: whoever did it stands on its line. */
-const Pushed = memo(function Pushed({ web, tree, small, now, row, at, tone, own }: Common & { row: RowOf<"push">; at: number; tone: number; own: boolean }) {
+const Pushed = memo(function Pushed({ web, tree, small, tight, now, row, at, tone, own }: Common & { row: RowOf<"push">; at: number; tone: number; own: boolean }) {
   const { t } = useTranslation("commits");
   const { lane, commits, opened } = row.push;
   const p = gitPerson(commits[0]);
   const verb = opened ? t("row.opened") : t("row.pushed_to");
   const Verb = opened ? Plus : ArrowUp;
   return (
-    <div className={`flow-row flow-push leads branch-${tone}${own ? " own" : ""}`} data-row={row.key} data-lane={lane.id}>
+    <div className={`flow-row flow-push leads branch-${tone}${own ? " own" : ""}${lane.gone ? " gone" : ""}`} data-row={row.key} data-lane={lane.id}>
       {!small && <At when={row.when} now={now} />}
       <span className="flow-spot" style={{ left: at }} aria-hidden="true">
         <Face p={p} />
@@ -668,11 +718,11 @@ const Pushed = memo(function Pushed({ web, tree, small, now, row, at, tone, own 
       <div className="flow-text">
         <div className="flow-title">
           <Link className="flow-name" to={commitLink(web, commits[0].id)}>
-            {commits[0].subject}
+            {subjectOf(commits[0])}
           </Link>
         </div>
         <div className="row-meta">
-          <Branch lane={lane} small={small} />
+          <Branch lane={lane} short={tight} />
           <Who p={p} />
           <span>{t("row.commits", { count: commits.length })}</span>
           {small && <Moment at={row.push.at} tree={tree} now={now} />}
@@ -688,9 +738,9 @@ const Pushed = memo(function Pushed({ web, tree, small, now, row, at, tone, own 
 });
 
 /** An open branch, in its tone: its name, or its merge request's number where there is no room for it. */
-const Branch = ({ lane, small }: { lane: Lane; small: boolean }) => (
+const Branch = ({ lane, short }: { lane: Lane; short: boolean }) => (
   <span className="flow-branch" title={lane.name}>
-    {small && lane.mr ? `!${lane.mr.iid}` : lane.name}
+    {short && lane.mr ? `!${lane.mr.iid}` : lane.name}
   </span>
 );
 
@@ -708,6 +758,7 @@ const Next = memo(function Next({
   web,
   branch,
   small,
+  tight,
   row,
   tone,
   extra,
@@ -744,8 +795,9 @@ const Next = memo(function Next({
               {!small && <Marks web={web} branch={branch} breaking={Number(mr.breaking)} />}
             </div>
             <div className="row-meta">
-              <Branch lane={lane} small={small} />
-              {!small && <span>!{mr.iid}</span>}
+              <Branch lane={lane} short={tight} />
+              {!tight && <span>!{mr.iid}</span>}
+              {tight && !small && stands}
               <StackChip stack={stack} />
               <Who p={p} />
               <span>{t("row.commits", { count: lane.commits.length })}</span>
@@ -758,7 +810,7 @@ const Next = memo(function Next({
             </div>
             {small && stands}
           </div>
-          {!small && stands}
+          {!tight && stands}
           {small ? (
             <button {...press} className="icon-btn" title={says}>
               <ChevronDown size={17} aria-hidden />
@@ -794,11 +846,13 @@ function Stands({ m, branch }: { m: Coming; branch: string }) {
           ? t("coming.checks", { passed, total })
           : isReady(s)
             ? t("coming.ready")
-            : t("coming.not_ready");
+            : m.on != null
+              ? t("coming.after", { iid: m.on })
+              : t("coming.not_ready");
   return (
     <span className="flow-stands">
       <Ring mini done={passed} total={total} care={clash} title={t("card.pass", { passed, total })} />
-      {says}
+      <span>{says}</span>
     </span>
   );
 }
@@ -821,7 +875,7 @@ function ClashRow({ row, geometry }: { row: RowOf<"clash">; geometry: Geometry }
   const [a, b] = iids.map((n) => `!${n}`);
   return (
     <div className="flow-row flow-clash" data-row={row.key}>
-      <span className="flow-bang" style={{ left: geometry.x0 - (geometry.small ? 9 : 20) }} aria-hidden="true" />
+      <span className="flow-bang" style={{ left: clashAt(row.clash, geometry) }} aria-hidden="true" />
       <span title={files.join("\n")}>
         <Trans
           t={t}
@@ -872,7 +926,7 @@ function Says({ web, branch, now, line, search, block, older, children }: FlowPr
     // of what was found, how much waits for production
     const waits = line.commits.filter((c) => c.in_production === false).length;
     const known = line.commits.some((c) => c.in_production != null);
-    if (named) parts.push(<Trans t={t} i18nKey={found ? "found.here" : "found.not_here"} values={{ what: search, branch }} components={{ b }} />);
+    if (named) parts.push(<Trans t={t} i18nKey={found ? "found.here" : "found.not_here"} values={{ what: search, branch: refName(branch) }} components={{ b }} />);
     else if (!found) parts.push(<Trans t={t} i18nKey={older ? "found.none_yet" : "found.none"} values={{ search }} components={{ b }} />);
     else parts.push(<Trans t={t} i18nKey={older ? "found.over" : "found.words"} count={found} values={{ search }} components={{ b }} />);
     if (found && known) parts.push(!waits ? t("found.live") : waits < found ? t("found.some_not_live", { count: waits }) : t("found.not_live"));
