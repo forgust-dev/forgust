@@ -41,6 +41,7 @@ const WORDS: usize = 200;
 // ------------------------------------------------------------------ the branch
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct GraphQuery {
     /// Branch, tag or commit; the default branch without one.
     #[serde(rename = "ref")]
@@ -654,25 +655,20 @@ async fn working(branch: &Branch<'_>, p: &Project, is_kept: impl Fn(&str) -> boo
         .collect();
     let names: Vec<String> = recent.iter().map(|(name, _)| name.clone()).collect();
     let theirs = mrdb::from_branches(&state.db, p.id, &names).await?;
-    let mut out = Vec::new();
-    for (name, sha) in recent {
-        // one with a merge request, open or that took it as it is, and one kept for good (a release's)
-        let told = theirs.iter().any(|(b, open, head)| *b == name && (*open || head.as_ref() == Some(&sha)));
-        if told || is_kept(&name) {
-            continue;
-        }
-        let mut own = own_commits(branch, &sha).await?;
+    // not one with a merge request, open or that took it as it is, nor one kept for good (a release's)
+    let told = |name: &str, sha: &str| theirs.iter().any(|(b, open, head)| b == name && (*open || head.as_deref() == Some(sha)));
+    let alone: Vec<(String, String)> = recent.into_iter().filter(|(name, sha)| !told(name, sha) && !is_kept(name)).collect();
+    // none for one that is all in the branch, or whose commits are gone
+    let read = async |(name, sha): (String, String)| {
+        let mut own = own_commits(branch, &sha).await.ok()?;
         own.retain(|c| c.parents.len() < 2);
-        let Some(oldest) = own.last().map(|c| c.id.clone()) else { continue };
-        let (_, base) = branch.beside(&oldest).await?;
+        let (_, base) = branch.beside(&own.last()?.id).await.ok()?;
         crate::services::people::link_commits(state, &mut own).await;
-        let base_at = base.as_ref().and_then(made_at);
-        out.push(ComingBranch { name, base_at, base: base.map(|c| c.id), commits: own.into_iter().map(GraphCommit::new).collect() });
-        if out.len() == BRANCHES {
-            break;
-        }
-    }
-    Ok(out)
+        let commits = own.into_iter().map(GraphCommit::new).collect();
+        Some(ComingBranch { name, base_at: base.as_ref().and_then(made_at), base: base.map(|c| c.id), commits })
+    };
+    let read = stream::iter(alone.into_iter().map(read)).buffered(AT_ONCE);
+    Ok(read.filter_map(async |b| b).take(BRANCHES).collect().await)
 }
 
 // ------------------------------------------------------------------ what clashes

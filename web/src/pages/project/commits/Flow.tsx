@@ -858,7 +858,7 @@ function Stands({ m, branch }: { m: Coming; branch: string }) {
       : m.draft
         ? t("coming.draft")
         : passed < total
-          ? t("coming.checks", { passed, total })
+          ? t("coming.checks", { count: passed, total })
           : isReady(s)
             ? t("coming.ready")
             : m.on != null
@@ -866,7 +866,7 @@ function Stands({ m, branch }: { m: Coming; branch: string }) {
               : t("coming.not_ready");
   return (
     <span className="flow-stands">
-      <Ring mini done={passed} total={total} care={clash} title={t("card.pass", { passed, total })} />
+      <Ring mini done={passed} total={total} care={clash} title={t("card.pass", { count: passed, total })} />
       <span>{says}</span>
     </span>
   );

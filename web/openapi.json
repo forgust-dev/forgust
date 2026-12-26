@@ -8409,62 +8409,47 @@
         "parameters": [
           {
             "name": "ref",
-            "in": "path",
+            "in": "query",
             "description": "Branch, tag or commit; the default branch without one.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "from",
-            "in": "path",
+            "in": "query",
             "description": "The commit to go on from: the `next` of the page before.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "block",
-            "in": "path",
+            "in": "query",
             "description": "Only what changes this block of the Smart View, by its id.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "q",
-            "in": "path",
+            "in": "query",
             "description": "Only the commits whose message has these words, a merge request (`!12`), or a commit by the start of its SHA.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "seen",
-            "in": "path",
+            "in": "query",
             "description": "The commit the branch was at when it was last looked at: `unseen` tells those that came since.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],

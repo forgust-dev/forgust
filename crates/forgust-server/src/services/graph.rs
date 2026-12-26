@@ -365,14 +365,16 @@ impl Branch<'_> {
     /// What production, or the last release, does not have of the branch. None without either.
     pub async fn ahead(&self) -> ApiResult<Option<Ahead>> {
         let production = forgust_db::environments::running(&self.state.db, self.project, &[]).await?;
-        let mut furthest: Option<(Running, Vec<String>)> = None;
-        for env in production {
+        let behind = async |env: Running| {
             // a commit git no longer has says nothing of the branch
-            let Ok(behind) = self.without(Some(&env.sha), &TrunkFilter::default()).await else { continue };
-            if furthest.as_ref().is_none_or(|(e, b)| (behind.len(), env.deployed_at) > (b.len(), e.deployed_at)) {
-                furthest = Some((env, behind));
-            }
-        }
+            let behind = self.without(Some(&env.sha), &TrunkFilter::default()).await.ok()?;
+            Some((env, behind))
+        };
+        let further = async |a: Option<(Running, Vec<String>)>, b: (Running, Vec<String>)| {
+            let rank = |(env, behind): &(Running, Vec<String>)| (behind.len(), env.deployed_at);
+            Some(a.filter(|a| rank(a) >= rank(&b)).unwrap_or(b))
+        };
+        let furthest = stream::iter(production.into_iter().map(behind)).buffered(AT_ONCE).filter_map(async |e| e).fold(None, further).await;
         let mut ahead = match furthest {
             Some((env, commits)) => {
                 Ahead { since: env.deployed_at, commit: env.sha.clone(), environment: Some(env), release: None, commits, breaking: 0 }

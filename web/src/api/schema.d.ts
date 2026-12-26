@@ -21086,20 +21086,20 @@ export interface operations {
     };
     show: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Branch, tag or commit; the default branch without one. */
-                ref: string | null;
+                ref?: string;
                 /** @description The commit to go on from: the `next` of the page before. */
-                from: string | null;
+                from?: string;
                 /** @description Only what changes this block of the Smart View, by its id. */
-                block: string | null;
+                block?: string;
                 /** @description Only the commits whose message has these words, a merge request (`!12`), or a commit by the start of its SHA. */
-                q: string | null;
+                q?: string;
                 /** @description The commit the branch was at when it was last looked at: `unseen` tells those that came since. */
-                seen: string | null;
+                seen?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

@@ -172,10 +172,10 @@ test("the tree draws what is coming into a branch, reviews one in its place and 
 
 test("a branch broken then fixed, what production lacks, and what is new since the last visit", async ({ page }) => {
   test.slow();
-  const ci = (jobs: string) => `on: push\ndefaults: { image: alpine }\njobs:\n  test: { steps: [{ run: make test }] }\n${jobs}`;
+  const ci = (jobs: string) => `on: push\ndefaults: { image: alpine, runs-on: [e2e-commits] }\njobs:\n  test: { steps: [{ run: make test }] }\n${jobs}`;
   const on = await freshProject(page, "stands", { ".forgust/workflows/ci.yml": ci("  deploy: { needs: [test], environment: production, steps: [{ run: make deploy }] }\n") });
   const { project, web, api, commit, remove } = on;
-  const { token } = await api("post", `/projects/${project.id}/runners`, { description: "commits" });
+  const { token } = await api("post", `/projects/${project.id}/runners`, { description: "e2e commits", tags: ["e2e-commits"], run_untagged: false });
   const runner = await FakeForgustRunner.start(page.request, E2E_URL, token);
   const job = async (name: string, outcome: "success" | "failed") => {
     const given = await runner.next();

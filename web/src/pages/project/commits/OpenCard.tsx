@@ -61,6 +61,7 @@ const scoreOn = (m: Coming, s: S["MergeStatus"]) => readinessScore(readinessChec
 export function CardBody({ m, branch, about, changes, status: s, to, children }: { m: Coming; branch: string; about?: string; changes: Pick<S["Diff"], "summary" | "additions" | "deletions">; status?: S["MergeStatus"]; to: string; children?: ReactNode }) {
   const { t, i18n } = useTranslation("commits");
   const { summary, additions, deletions } = changes;
+  const score = s && scoreOn(m, s);
   // a file that is no text has no lines to count
   const most = summary
     .map((f) => ({ path: f.new_path || f.old_path, add: f.additions ?? 0, del: f.deletions ?? 0 }))
@@ -93,7 +94,7 @@ export function CardBody({ m, branch, about, changes, status: s, to, children }:
         </div>
       )}
       <dl className="flow-facts">
-        {s && <Fact name={t("card.checks")}>{t("card.pass", scoreOn(m, s))}</Fact>}
+        {score && <Fact name={t("card.checks")}>{t("card.pass", { count: score.passed, total: score.total })}</Fact>}
         <Fact name={t("card.lines")}>
           <span className="stat-add">+{n(additions)}</span> <span className="stat-del">−{n(deletions)}</span>
         </Fact>
