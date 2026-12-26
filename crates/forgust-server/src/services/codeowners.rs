@@ -275,6 +275,10 @@ pub async fn for_merge_request(state: &AppState, p: &Project, mr: &forgust_db::m
         v.dedup();
         v
     };
+    let author = match mr.author_id {
+        Some(id) => forgust_db::users::find(&state.db, id).await?.map(|u| u.username),
+        None => None,
+    };
     let approvals = forgust_db::merge_requests::approvals(&state.db, mr.id, p.id).await?;
     let approvers: BTreeSet<&str> = approvals.iter().map(|a| a.username.as_str()).collect();
     let mut reports = Vec::new();
@@ -283,11 +287,12 @@ pub async fn for_merge_request(state: &AppState, p: &Project, mr: &forgust_db::m
         if files.is_empty() {
             continue;
         }
-        let owners = names(&owner_refs);
+        // the author never approves their own: one who waits for them would wait forever
+        let owners: Vec<String> = names(&owner_refs).into_iter().filter(|o| Some(o) != author.as_ref()).collect();
         all_owners.extend(owners.iter().cloned());
         let approved_by: Vec<String> = owners.iter().filter(|o| approvers.contains(o.as_str())).cloned().collect();
-        // no eligible owner at all: nobody could ever approve, so (as in GitLab)
-        // the section does not block
+        // no eligible owner at all (or only the author): nobody could ever approve,
+        // so (as in GitLab) the section does not block
         let satisfied = s.optional || owners.is_empty() || approved_by.len() as u32 >= s.approvals.min(owners.len() as u32);
         reports.push(SectionReport {
             name: s.name.clone(),
@@ -299,14 +304,10 @@ pub async fn for_merge_request(state: &AppState, p: &Project, mr: &forgust_db::m
             satisfied,
         });
     }
-    let author = match mr.author_id {
-        Some(id) => forgust_db::users::find(&state.db, id).await?.map(|u| u.username),
-        None => None,
-    };
     let reviewers: BTreeSet<String> =
         forgust_db::people::mr_reviewers(&state.db, &[mr.id]).await?.into_iter().map(|(_, r)| r.user.username).collect();
     let mut suggested_reviewers = Vec::new();
-    for name in all_owners.into_iter().filter(|o| Some(o) != author.as_ref() && !reviewers.contains(o)) {
+    for name in all_owners.into_iter().filter(|o| !reviewers.contains(o)) {
         if let Some(u) = forgust_db::users::find_by_username(&state.db, &name).await? {
             suggested_reviewers.push(forgust_db::people::UserBrief { id: u.id, username: u.username, name: u.name });
         }

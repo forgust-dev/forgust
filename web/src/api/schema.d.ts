@@ -12466,6 +12466,11 @@ export interface components {
         };
         Reviewer: components["schemas"]["UserBrief"] & {
             /**
+             * @description The changes they requested hold the merge, also once the author asked them to look again:
+             *     until they approve, or someone other than the author asks them again or removes them.
+             */
+            changes_pending: boolean;
+            /**
              * Format: int64
              * @description The comment changes were requested with (when `state` is requested_changes).
              */

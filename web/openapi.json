@@ -27674,9 +27674,14 @@
           {
             "type": "object",
             "required": [
-              "state"
+              "state",
+              "changes_pending"
             ],
             "properties": {
+              "changes_pending": {
+                "type": "boolean",
+                "description": "The changes they requested hold the merge, also once the author asked them to look again:\nuntil they approve, or someone other than the author asks them again or removes them."
+              },
               "review_note_id": {
                 "type": [
                   "integer",

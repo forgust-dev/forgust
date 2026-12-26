@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO merge_request_reviewers (merge_request_id, user_id, state, review_note_id, changes_pending)\n         VALUES ($1, $2, $3, $4, $3 = 'requested_changes')\n         ON CONFLICT (merge_request_id, user_id) DO UPDATE SET state = EXCLUDED.state, review_note_id = EXCLUDED.review_note_id,\n                                                              changes_pending = EXCLUDED.changes_pending, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a1fd6638b4c1a578fd827d053e27ab871200720dc7cf03e5c0d8a407e03a4f60"
+}

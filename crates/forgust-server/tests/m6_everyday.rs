@@ -89,13 +89,22 @@ async fn assignees_and_reviewers(pool: sqlx::PgPool) {
     assert_eq!(state_of("rita"), "reviewed");
     assert_eq!(state_of("olivia"), "approved");
 
-    // requested changes block the merge until re-requested
+    // requested changes block the merge: asked again by the author, they still do, and the review waits
     rep.ok_post(&format!("{path}/request_changes"), json!({})).await;
-    let st = dev.ok_get(&format!("{path}/merge_status")).await;
-    assert!(st["blockers"].as_array().unwrap().iter().any(|b| b == "@rita requested changes"), "{st}");
+    let blocked = |st: &serde_json::Value| st["blockers"].as_array().unwrap().iter().any(|b| b == "@rita requested changes");
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
     dev.ok_post(&format!("{path}/reviewers/{rita}/rerequest"), json!({})).await;
-    let st = dev.ok_get(&format!("{path}/merge_status")).await;
-    assert!(!st["blockers"].as_array().unwrap().iter().any(|b| b == "@rita requested changes"), "{st}");
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    let d = dev.ok_get(&path).await;
+    let r = d["reviewers"].as_array().unwrap().iter().find(|r| r["username"] == "rita").unwrap().clone();
+    assert_eq!((r["state"].as_str(), r["changes_pending"].as_bool()), (Some("unreviewed"), Some(true)));
+    // nor does the author remove them; their comment is no approval
+    assert_eq!(dev.put(&path, json!({ "reviewer_ids": [olivia] })).await.0, 403);
+    rep.ok_post(&format!("{path}/notes"), json!({ "body": "not yet" })).await;
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    // someone else who may edit it lifts it
+    owner.ok_post(&format!("{path}/reviewers/{rita}/rerequest"), json!({})).await;
+    assert!(!blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
 
     // with a comment: it says what to change, carries the verdict, and the
     // review request points at it (no separate "requested changes" note)
@@ -120,6 +129,16 @@ async fn assignees_and_reviewers(pool: sqlx::PgPool) {
     assert_eq!(names(&mine[0]["assignees"]), vec!["dave", "rita"]);
     let none = dev.ok_get(&format!("/api/v1/projects/{proj}/merge_requests?assignee_id={olivia}")).await;
     assert_eq!(none.as_array().unwrap().len(), 0);
+
+    // who asked for changes can review here no more: the author gets someone else too, and the
+    // changes still hold until someone else lifts them
+    sqlx::query("UPDATE users SET state = 'blocked' WHERE username = 'rita'").execute(&srv.state.db).await.unwrap();
+    assert_eq!(dev.put(&path, json!({ "reviewer_ids": [olivia] })).await.0, 403);
+    dev.ok_put(&path, json!({ "reviewer_ids": [olivia, rita] })).await;
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    owner.ok_put(&path, json!({ "reviewer_ids": [olivia] })).await;
+    assert!(!blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    sqlx::query("UPDATE users SET state = 'active' WHERE username = 'rita'").execute(&srv.state.db).await.unwrap();
 
     // the author is never asked to review their own merge request: left out, not refused (GitLab's clients may name them)
     let (code, _) = dev.put(&path, json!({ "reviewer_ids": [olivia, rita, dave] })).await;
