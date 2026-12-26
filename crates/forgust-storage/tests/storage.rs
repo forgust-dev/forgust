@@ -207,13 +207,13 @@ async fn empty_repo_bundle_is_skipped() {
 }
 
 /// main: init, b first, direct b, the merge of feat (feat: one, feat: deep), last b.
-async fn with_a_merge() -> (tempfile::TempDir, LocalStorage) {
+async fn with_a_merge(format: RefFormat, object: ObjectFormat) -> (tempfile::TempDir, LocalStorage) {
     let root = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let storage = LocalStorage::new(LocalStorageConfig::new(root.path()));
-    storage.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ..Default::default() }).await.unwrap();
+    storage.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ref_format: format, object_format: object }).await.unwrap();
     let w = work.path();
-    git(w, &["init", "-q", "-b", "main"]);
+    git(w, &["init", "-q", "-b", "main", &format!("--object-format={}", object.as_str())]);
     let commit = |file: &str, message: &[&str]| {
         let path = w.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -240,7 +240,16 @@ async fn with_a_merge() -> (tempfile::TempDir, LocalStorage) {
 
 #[tokio::test]
 async fn a_branch_s_own_line_of_commits() {
-    let (_root, st) = with_a_merge().await;
+    own_line_of_commits(RefFormat::Files, ObjectFormat::Sha1).await;
+}
+
+#[tokio::test]
+async fn a_branch_s_own_line_of_commits_as_git_3_makes_repositories() {
+    own_line_of_commits(RefFormat::Reftable, ObjectFormat::Sha256).await;
+}
+
+async fn own_line_of_commits(format: RefFormat, object: ObjectFormat) {
+    let (_root, st) = with_a_merge(format, object).await;
     let long = std::time::Duration::from_secs(60);
     let subjects = |p: &TrunkPage| p.commits.iter().map(|c| c.subject.clone()).collect::<Vec<_>>();
     let filter = |only: &[&str], except: &[&str], words: Option<&str>| TrunkFilter {
