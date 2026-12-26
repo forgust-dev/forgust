@@ -40,6 +40,7 @@
     "none_direct": "Aucun membre direct : l’accès peut être hérité des groupes parents.",
     "bot": "bot",
     "since": "accès donné {{when}}",
+    "ends": "jusqu'au {{date}}",
     "above": "Hérités des groupes parents",
     "above_description": {
       "group": "Les membres des groupes parents ont aussi accès à ce groupe et à ses projets, avec le rôle qu’ils y ont. Il se change dans le groupe en question.",

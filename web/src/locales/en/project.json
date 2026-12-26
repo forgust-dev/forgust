@@ -40,6 +40,7 @@
     "none_direct": "No direct members: access may be inherited from parent groups.",
     "bot": "bot",
     "since": "since {{when}}",
+    "ends": "until {{date}}",
     "above": "From the groups above",
     "above_description": {
       "group": "Members of the groups above reach this group and its projects too, with their role there. It is changed in that group.",

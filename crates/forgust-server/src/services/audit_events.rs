@@ -257,6 +257,13 @@ pub const EVENTS: &[EventType] = &[
         &["version", "values", "unreadable"],
         "The stored secrets were re-encrypted with a new data key (principal `system`; `values`: how many, `unreadable`: those no key opens).",
     ),
+    e(
+        "secrets_forgotten",
+        ADMIN,
+        NONE,
+        &["values"],
+        "Stored secrets whose key was lost were removed with `forgust admin forget-secrets` (principal `system`; `values`: how many).",
+    ),
     e("security_scanning_settings", ADMIN, NONE, &[], "Security scanning settings changed."),
     e(
         "vulnerability_db_stored",

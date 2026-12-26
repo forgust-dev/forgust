@@ -18,27 +18,30 @@ pub struct Member {
     pub created_at: DateTime<Utc>,
 }
 
-/// Insert or update a membership.
+/// Insert or update a membership. `expires_at`: `Some(None)` for no end; `None` leaves the end it
+/// has, if not past (a new membership then has none).
 pub async fn upsert(
     e: impl PgExecutor<'_>,
     source_type: &str,
     source_id: i64,
     user_id: i64,
     level: i16,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Option<DateTime<Utc>>>,
     created_by: Option<i64>,
 ) -> Result<()> {
     sqlx::query!(
         "INSERT INTO members (source_type, source_id, user_id, access_level, expires_at, created_by)
          VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (source_type, source_id, user_id)
-         DO UPDATE SET access_level = EXCLUDED.access_level, expires_at = EXCLUDED.expires_at",
+         DO UPDATE SET access_level = EXCLUDED.access_level,
+             expires_at = CASE WHEN $7 THEN EXCLUDED.expires_at WHEN members.expires_at > now() THEN members.expires_at END",
         source_type,
         source_id,
         user_id,
         level,
-        expires_at,
-        created_by
+        expires_at.flatten(),
+        created_by,
+        expires_at.is_some()
     )
     .execute(e)
     .await?;
@@ -101,11 +104,30 @@ pub async fn list(e: impl PgExecutor<'_>, source_type: &str, source_id: i64) -> 
     .await
 }
 
-pub async fn count_owners(e: impl PgExecutor<'_>, source_type: &str, source_id: i64) -> Result<i64> {
+/// Whether a group still has an Owner, its own or a group's above, without this membership: one
+/// whose access has no end, if this one's has none.
+pub async fn owned_without(e: impl PgExecutor<'_>, namespace_id: i64, user_id: i64) -> Result<bool> {
     sqlx::query_scalar!(
-        r#"SELECT count(*) AS "n!" FROM members WHERE source_type = $1 AND source_id = $2 AND access_level = 50"#,
+        r#"SELECT EXISTS (
+               SELECT 1 FROM namespaces n
+               JOIN members m ON m.source_type = 'namespace' AND m.source_id = n.id AND m.user_id = $2
+               JOIN members o ON o.source_type = 'namespace' AND o.source_id = ANY (n.traversal_ids) AND o.id <> m.id
+               WHERE n.id = $1 AND o.access_level = 50 AND (o.expires_at IS NULL OR m.expires_at IS NOT NULL)) AS "e!""#,
+        namespace_id,
+        user_id
+    )
+    .fetch_one(e)
+    .await
+}
+
+/// Whether this membership has an end.
+pub async fn ends(e: impl PgExecutor<'_>, source_type: &str, source_id: i64, user_id: i64) -> Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM members WHERE source_type = $1 AND source_id = $2 AND user_id = $3
+                          AND expires_at IS NOT NULL) AS "e!""#,
         source_type,
-        source_id
+        source_id,
+        user_id
     )
     .fetch_one(e)
     .await
@@ -124,11 +146,22 @@ pub async fn level_of(e: impl PgExecutor<'_>, source_type: &str, source_id: i64,
 
 /// Memberships and shares past their `expires_at` go, and the access of
 /// whoever they gave it to is recomputed (effective access is materialised, so
-/// an expiry does nothing by itself). Returns the users whose access changed.
+/// an expiry does nothing by itself). A group's last Owner stays, without an end, unless a group
+/// above has one: nobody could manage it any more. Returns the users whose access changed.
 pub async fn expire(conn: &mut PgConnection) -> Result<Vec<i64>> {
     let mut tx = sqlx::Connection::begin(&mut *conn).await?;
-    let mut users: Vec<i64> =
-        sqlx::query_scalar!("DELETE FROM members WHERE expires_at <= now() RETURNING user_id").fetch_all(&mut *tx).await?;
+    let mut users: Vec<i64> = sqlx::query_scalar!(
+        "UPDATE members m SET expires_at = NULL FROM namespaces n
+         WHERE m.expires_at <= now() AND m.source_type = 'namespace' AND m.access_level = 50 AND n.id = m.source_id
+           AND NOT EXISTS (
+               SELECT 1 FROM members o
+               WHERE o.source_type = 'namespace' AND o.access_level = 50 AND o.source_id = ANY (n.traversal_ids)
+                 AND (o.source_id <> m.source_id OR o.expires_at IS NULL OR (o.expires_at, o.id) > (m.expires_at, m.id)))
+         RETURNING m.user_id"
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    users.extend(sqlx::query_scalar!("DELETE FROM members WHERE expires_at <= now() RETURNING user_id").fetch_all(&mut *tx).await?);
     // a share's invited group: its members and those of its ancestors
     users.extend(
         sqlx::query_scalar!(

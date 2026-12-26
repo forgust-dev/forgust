@@ -40,7 +40,11 @@ backend = "local"          # or "s3"
 # s3_endpoint = "http://minio:9000"
 
 [security]
-# base64 of 32 random bytes; generated into <data_dir>/secret.key when empty
+# base64 of 32 random bytes; generated into <data_dir>/secret.key when empty. It seals the
+# stored secrets (CI/CD variables, two-factor codes, tokens of mirrors, webhooks...): back it
+# up with the database, but not in the same place. Lost for good: back up the database, stop
+# the servers, set a new one here (`openssl rand -base64 32`), and run
+# `forgust admin forget-secrets`, which lists what to enter again
 secret_key = ""
 cookie_secure = false   # cookies are Secure anyway when external_url is https
 # Markdown images from other sites load through /-/image/ (viewers' addresses

@@ -12047,7 +12047,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the access ends. Left out, a change keeps the end there is; null takes it away."
           },
           "user_id": {
             "type": [
@@ -29240,7 +29241,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the access ends. Left out, a change keeps the end there is; null takes it away."
           },
           "group_id": {
             "type": "integer",

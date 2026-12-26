@@ -59,7 +59,7 @@ pub async fn may_set(state: &AppState, principal: &Principal, source: Source<'_>
     let (st, sid) = source.key();
     let previous = forgust_db::members::level_of(&state.db, st, sid, user_id).await?;
     if let Some(existing) = previous {
-        if existing == OWNER && level < OWNER && st == "namespace" && forgust_db::members::count_owners(&state.db, st, sid).await? <= 1 {
+        if existing == OWNER && level < OWNER && st == "namespace" && !forgust_db::members::owned_without(&state.db, sid, user_id).await? {
             return Err(ApiError::conflict("a group needs at least one owner"));
         }
         if !authz::may_grant(mine, existing) {
@@ -69,16 +69,26 @@ pub async fn may_set(state: &AppState, principal: &Principal, source: Source<'_>
     Ok(previous)
 }
 
+/// Add a member or change their role. `expires_at`: None keeps the end they have, `Some(None)` takes it away.
 pub async fn add(
     state: &AppState,
     principal: &Principal,
     source: Source<'_>,
     user_id: i64,
     level: i16,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Option<DateTime<Utc>>>,
 ) -> ApiResult<()> {
     let previous = may_set(state, principal, source, user_id, level).await?;
     let (st, sid) = source.key();
+    // an Owner with an end is no Owner for long: one without stays
+    if previous == Some(OWNER)
+        && st == "namespace"
+        && expires_at.flatten().is_some()
+        && !forgust_db::members::ends(&state.db, st, sid, user_id).await?
+        && !forgust_db::members::owned_without(&state.db, sid, user_id).await?
+    {
+        return Err(ApiError::conflict("a group needs at least one owner whose access does not end"));
+    }
     let mut tx = state.db.begin().await?;
     forgust_db::members::upsert(&mut *tx, st, sid, user_id, level, expires_at, principal.id()).await?;
     forgust_db::members::refresh_authorizations(&mut tx, &[user_id]).await?;
@@ -98,7 +108,7 @@ pub async fn remove(state: &AppState, principal: &Principal, source: Source<'_>,
             return Err(ApiError::forbidden("you cannot remove a member above you"));
         }
     }
-    if existing == OWNER && st == "namespace" && forgust_db::members::count_owners(&state.db, st, sid).await? <= 1 {
+    if existing == OWNER && st == "namespace" && !forgust_db::members::owned_without(&state.db, sid, user_id).await? {
         return Err(ApiError::conflict("a group needs at least one owner"));
     }
     let mut tx = state.db.begin().await?;
@@ -109,14 +119,14 @@ pub async fn remove(state: &AppState, principal: &Principal, source: Source<'_>,
     Ok(())
 }
 
-/// Share a project or group with another group, capped at `max`.
+/// Share a project or group with another group, capped at `max`; `expires_at` as in [`add`].
 pub async fn share(
     state: &AppState,
     principal: &Principal,
     source: Source<'_>,
     with_group: &Namespace,
     max: i16,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Option<DateTime<Utc>>>,
 ) -> ApiResult<()> {
     if !with_group.is_group() {
         return Err(ApiError::bad("you can only share with a group"));

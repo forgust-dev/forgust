@@ -53,6 +53,16 @@ pub async fn check_visibility(state: &AppState, parent: Option<&Namespace>, want
     }
 }
 
+/// Whether they may have an organization of this path. An external user is a guest here: they work
+/// in the groups they are invited to.
+fn check_top_level(principal: &Principal, path: &str) -> ApiResult<()> {
+    if principal.direct_user().is_some_and(|u| u.is_external) {
+        return Err(ApiError::forbidden("external users cannot create organizations"));
+    }
+    paths::validate_top_level(path)?;
+    Ok(())
+}
+
 pub async fn create(state: &AppState, principal: &Principal, req: CreateGroup<'_>) -> ApiResult<Namespace> {
     let user = principal.direct_user().ok_or(ApiError::Unauthorized)?;
     if user.is_bot() {
@@ -73,7 +83,7 @@ pub async fn create(state: &AppState, principal: &Principal, req: CreateGroup<'_
             Some(p)
         }
         None => {
-            paths::validate_top_level(req.path)?;
+            check_top_level(principal, req.path)?;
             None
         }
     };
@@ -253,7 +263,7 @@ pub async fn transfer(state: &AppState, principal: &Principal, ns: &Namespace, n
             Some(p)
         }
         None => {
-            paths::validate_top_level(&ns.path)?;
+            check_top_level(principal, &ns.path)?;
             None
         }
     };
@@ -280,7 +290,7 @@ pub async fn transfer(state: &AppState, principal: &Principal, ns: &Namespace, n
     if let Some(user) = principal.direct_user() {
         let level = forgust_db::authz::namespace_level(&mut *tx, user.id, ns.id).await?.unwrap_or(0);
         if level < OWNER && !principal.is_admin() {
-            forgust_db::members::upsert(&mut *tx, "namespace", ns.id, user.id, OWNER, None, Some(user.id)).await?;
+            forgust_db::members::upsert(&mut *tx, "namespace", ns.id, user.id, OWNER, Some(None), Some(user.id)).await?;
             forgust_db::members::refresh_authorizations(&mut tx, &[user.id]).await?;
         }
     }

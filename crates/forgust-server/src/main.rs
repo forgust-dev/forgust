@@ -73,6 +73,14 @@ enum AdminCommand {
     /// directory, to stop using it. Stop the servers first. Lists the references
     /// left to replace before [secret_storage] is removed.
     UnwrapKey,
+    /// When the secret key is lost for good and security.secret_key is a new one: take away the
+    /// stored secrets it cannot open, to enter them again. Lists them and asks first. Stop the
+    /// servers first.
+    ForgetSecrets {
+        /// Do not ask.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Store one of Trivy's databases from its file, for installs that cannot
     /// reach ghcr.io (`oras pull ghcr.io/aquasecurity/trivy-db:2` on a machine
     /// that can gives `db.tar.gz`). Turn mirroring on in Admin > Security
@@ -234,6 +242,41 @@ async fn run(command: Command, cfg: Config, in_config: Vec<String>) -> anyhow::R
             }
             println!("Workflows that read `secrets:` from it need CI/CD variables instead.");
             println!("Then remove [secret_storage] from the configuration and restart the servers.");
+        }
+        Command::Admin { command: AdminCommand::ForgetSecrets { yes } } => {
+            let (store, pool) = store_and_db(&cfg).await?;
+            if !forgust_db::data_keys::any_sealed(&pool).await? {
+                println!("No secret is stored.");
+                return Ok(());
+            }
+            let secrets = services::data_keys::load(&cfg, &pool, store.as_ref()).await?;
+            services::data_keys::wait_for_servers_to_stop(&pool).await?;
+            let found = services::data_keys::unreadable(&pool, &secrets, false).await?;
+            if found.is_empty() {
+                println!("The secret key opens every stored secret: there is nothing to forget.");
+                return Ok(());
+            }
+            println!("The secret key does not open these:");
+            for what in &found.what {
+                println!("  {what}");
+            }
+            if found.others > 0 {
+                println!("  and {} value(s) of pipelines, running jobs and imports", found.others);
+            }
+            println!("It opens {} other(s), which stay.", found.readable);
+            println!("Forgotten, they cannot be read again, even with the old key put back. Back up the database first.");
+            if !yes {
+                println!("Stop the servers, then type `forget` to go on:");
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                anyhow::ensure!(answer.trim() == "forget", "nothing was changed");
+            }
+            let gone = services::data_keys::unreadable(&pool, &secrets, true).await?;
+            println!(
+                "{} secret(s) forgotten. Start the servers, then enter again those listed above.",
+                gone.what.len() as u64 + gone.others
+            );
+            println!("People whose two-factor codes were turned off sign in with their password, and set them up again.");
         }
         Command::Admin { command: AdminCommand::LocalSignIn { state } } => {
             telemetry::init_cli();
