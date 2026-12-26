@@ -206,8 +206,7 @@ pub async fn on_job_status(state: &AppState, b: &Build, status: &str) -> anyhow:
 pub async fn may_deploy(state: &AppState, b: &Build) -> anyhow::Result<bool> {
     let Some(env) = env_of(b) else { return Ok(true) };
     let rules = edb::protected(&state.db, b.project_id).await?;
-    let matching: Vec<_> = rules.iter().filter(|r| r.matches(&env.name)).collect();
-    if matching.is_empty() {
+    if !rules.iter().any(|r| r.matches(&env.name)) {
         return Ok(true);
     }
     let Some(user_id) = b.user_id else { return Ok(false) };
@@ -216,7 +215,26 @@ pub async fn may_deploy(state: &AppState, b: &Build) -> anyhow::Result<bool> {
         return Ok(true);
     }
     let level = forgust_db::authz::project_level(&state.db, user.id, b.project_id).await?.unwrap_or(0);
-    Ok(matching.iter().all(|r| level >= r.deploy_access_level))
+    Ok(may_deploy_to(&rules, &env.name, level))
+}
+
+/// A job was let run ([`may_deploy`]): audited when its environment is protected and an
+/// administrator's rights alone let its user deploy there.
+pub async fn deploys(state: &AppState, b: &Build) -> anyhow::Result<()> {
+    let (Some(env), Some(user_id)) = (env_of(b), b.user_id) else { return Ok(()) };
+    let rules = edb::protected(&state.db, b.project_id).await?;
+    if !rules.iter().any(|r| r.matches(&env.name)) {
+        return Ok(());
+    }
+    let Some(user) = forgust_db::users::find(&state.db, user_id).await? else { return Ok(()) };
+    let principal = crate::auth::Principal::User { user, scopes: None };
+    crate::auth::authz::past_rule(state, &principal, b.project_id, "Deploy", |own| may_deploy_to(&rules, &env.name, own)).await;
+    Ok(())
+}
+
+/// Whether a role may deploy to an environment (and stop it), by the rules that match it.
+pub fn may_deploy_to(rules: &[edb::ProtectedEnvironment], name: &str, level: i16) -> bool {
+    rules.iter().filter(|r| r.matches(name)).all(|r| level >= r.deploy_access_level)
 }
 
 /// Stop an environment: run its `on_stop` job (as `user_id`) at once, or mark

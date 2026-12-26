@@ -306,6 +306,13 @@ async fn lfs_locks_keep_others_off_locked_files(pool: sqlx::PgPool) {
     assert_eq!(s, 403, "someone else's lock needs force");
     let (s, body) = lfs(&srv, "dave", M::POST, &format!("locks/{id}/unlock"), json!({ "force": true })).await;
     assert_eq!(s, 200, "{body}");
+    let removed = srv.audit_events("lfs_lock_removed").await;
+    assert_eq!(removed.len(), 1, "someone else's lock, removed by git-lfs");
+    assert_eq!(removed[0].2, json!({ "path": "src/main.rs", "user_id": srv.user_id("olivia").await }));
+    // one's own, from the page: nothing to trace
+    let (_, own) = lfs(&srv, "olivia", M::POST, "locks", json!({ "path": "own.bin" })).await;
+    let (s, _) = owner.delete(&format!("/api/v1/projects/{project}/lfs_locks/{}", own["lock"]["id"].as_str().unwrap())).await;
+    assert_eq!((s, srv.audit_events("lfs_lock_removed").await.len()), (200, 1));
     assert!(owner.ok_get(&format!("/api/v1/projects/{project}/lfs_locks")).await.as_array().unwrap().is_empty());
 }
 

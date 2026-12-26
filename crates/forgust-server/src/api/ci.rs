@@ -19,6 +19,7 @@ use crate::auth::{Admin, Principal, SignedIn, Viewer};
 use crate::ci::{forgust_runner, pipeline as pl, trace};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
+use crate::services;
 use crate::state::AppState;
 
 // ================================================================ runners
@@ -190,8 +191,29 @@ fn new_token(state: &AppState, id: i64, token: &str) -> NewRunnerToken {
     NewRunnerToken { id, token, url }
 }
 
+/// What a runner takes, for the audit log.
+fn runner_rules(r: &Runner) -> serde_json::Value {
+    json!({
+        "runner": r.id,
+        "kind": r.kind,
+        "name": r.description,
+        "tags": r.tags,
+        "run_untagged": r.run_untagged,
+        "protected_only": r.protected_only,
+        "paused": r.paused,
+        "maximum_timeout_secs": r.maximum_timeout_secs,
+        "host": r.host,
+    })
+}
+
+async fn audit_runner(state: &AppState, p: &Principal, action: &str, r: &Runner) {
+    let details = json!({ "runner": r.id, "name": r.description, "kind": r.kind });
+    services::audit(state, p, action, services::owner_target(r.project_id, r.group_id), details, None).await;
+}
+
 async fn create_runner(
     state: &AppState,
+    p: &Principal,
     kind: &str,
     group_id: Option<i64>,
     project_id: Option<i64>,
@@ -220,6 +242,9 @@ async fn create_runner(
         },
     )
     .await?;
+    if let Some(r) = cidb::runner(&state.db, id).await? {
+        audit_runner(state, p, "runner_added", &r).await;
+    }
     Ok(new_token(state, id, &token))
 }
 
@@ -238,7 +263,7 @@ pub async fn create_instance_runner(
     Json(b): Json<RunnerBody>,
 ) -> ApiResult<Json<NewRunnerToken>> {
     p.may_mint_credentials()?;
-    Ok(Json(create_runner(&state, "instance", None, None, me.id, b).await?))
+    Ok(Json(create_runner(&state, &p, "instance", None, None, me.id, b).await?))
 }
 
 /// The group's own runners (group Owners).
@@ -267,7 +292,7 @@ pub async fn create_group_runner(
     if g.kind != "group" {
         return Err(ApiError::bad("runners belong to groups, not personal namespaces"));
     }
-    Ok(Json(create_runner(&state, "group", Some(g.id), None, me.id, b).await?))
+    Ok(Json(create_runner(&state, &p, "group", Some(g.id), None, me.id, b).await?))
 }
 
 /// Runners the project can use (its own, its groups', the instance's).
@@ -307,7 +332,7 @@ pub async fn create_project_runner(
     p.may_mint_credentials()?;
     super::user::require_confirmed(&state, &me)?;
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
-    Ok(Json(create_runner(&state, "project", None, Some(proj.id), me.id, b).await?))
+    Ok(Json(create_runner(&state, &p, "project", None, Some(proj.id), me.id, b).await?))
 }
 
 async fn may_manage_runner(state: &AppState, p: &Principal, r: &Runner) -> ApiResult<bool> {
@@ -367,7 +392,10 @@ pub async fn update_runner(
         },
     )
     .await?;
+    let before = runner_rules(&r);
     let r = cidb::runner(&state.db, id).await?.ok_or(ApiError::NotFound)?;
+    let details = services::settings_change(&before, &runner_rules(&r));
+    services::audit(&state, &p, "runner_changed", services::owner_target(r.project_id, r.group_id), details, None).await;
     Ok(Json(runner_dto(&state, &p, r).await?))
 }
 
@@ -382,6 +410,7 @@ pub async fn delete_runner(
     cidb::delete_runner(&state.db, r.id).await?;
     // a Forgust runner connected to this server process: its session ends
     state.forgust_runners.disconnect(r.id);
+    audit_runner(&state, &p, "runner_removed", &r).await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -452,6 +481,7 @@ pub async fn reset_runner_token(
     // the runner is unregistered: its key no longer connects
     let token = forgust_runner::rotate_token(&state, r.id).await?;
     state.forgust_runners.disconnect(r.id);
+    audit_runner(&state, &p, "runner_token_reset", &r).await;
     Ok(Json(new_token(&state, r.id, &token)))
 }
 
@@ -679,7 +709,7 @@ async fn summaries(state: &AppState, list: Vec<Pipeline>) -> ApiResult<Vec<Pipel
 async fn pipeline_detail(state: &AppState, p: &Principal, proj: &Project, pipeline: Pipeline) -> ApiResult<PipelineDetail> {
     let builds = cidb::builds_of_pipeline(&state.db, pipeline.id).await?;
     let live: Vec<&Build> = builds.iter().filter(|b| !b.retried).collect();
-    let can_run = crate::ci::may_run(state, p, proj, &pipeline.git_ref, pipeline.tag).await?;
+    let can_run = crate::auth::authz::asking(crate::ci::may_run(state, p, proj, &pipeline.git_ref, pipeline.tag)).await?;
     let mut jobs: Vec<JobDto> = builds.iter().map(JobDto::from).collect();
     enrich(state, &mut jobs, proj.id).await?;
     let covered: Vec<f64> = jobs.iter().filter(|j| !j.retried).filter_map(|j| j.coverage).collect();
@@ -1181,7 +1211,7 @@ pub async fn show_job(
     let attempts = cidb::attempt_ids(&state.db, b.pipeline_id, &b.name).await?;
     // the log is not an artifact to list
     let artifacts = cidb::artifacts_of_build(&state.db, b.id).await?.into_iter().filter(|a| a.file_type != "trace").collect();
-    let can_run = crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag).await?;
+    let can_run = crate::auth::authz::asking(crate::ci::may_run(&state, &v, &proj, &pipeline.git_ref, pipeline.tag)).await?;
     let planned = crate::ci::workflows::planned_job(&b);
     let image = planned.as_ref().and_then(|job| job.image.as_ref()).map(|i| i.name.clone());
     let mut job = [JobDto::from(&b)];
@@ -1498,7 +1528,10 @@ pub async fn update_ci_settings(
     if s.merge_trains_enabled && !s.only_merge_if_pipeline_succeeds {
         return Err(ApiError::bad("merge trains need \"pipelines must succeed\" (a train merges what its pipeline tested)"));
     }
+    let before = cidb::settings(&state.db, proj.id).await?;
     cidb::update_settings(&state.db, &s).await?;
+    let details = services::settings_change(&before, &s);
+    services::audit(&state, &p, "ci_settings_changed", Some(("project", proj.id)), details, None).await;
     Ok(Json(s))
 }
 
@@ -1564,7 +1597,7 @@ async fn variable_dtos(state: &AppState, project_id: Option<i64>, group_id: Opti
     forgust_db::ci_variables::list(&state.db, project_id, group_id).await?.into_iter().map(|v| to_dto(state, v)).collect()
 }
 
-async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Option<i64>, b: VariableBody) -> ApiResult<()> {
+async fn save_variable(state: &AppState, p: &Principal, project_id: Option<i64>, group_id: Option<i64>, b: VariableBody) -> ApiResult<()> {
     check_variable_name(&b.key)?;
     if !["env_var", "file"].contains(&b.variable_type.as_str()) {
         return Err(ApiError::bad("variable_type is env_var or file"));
@@ -1616,6 +1649,12 @@ async fn save_variable(state: &AppState, project_id: Option<i64>, group_id: Opti
         },
     )
     .await?;
+    let rules = |source: &str, kind: &str, protected: bool, masked: bool| json!({ "source": source, "type": kind, "protected": protected, "masked": masked });
+    let mut details = rules(source, &b.variable_type, protected, masked);
+    details["key"] = b.key.as_str().into();
+    details["value_entered"] = b.value.is_some().into();
+    details["previous"] = existing.as_ref().map(|e| rules(&e.source, &e.variable_type, e.protected, e.masked)).into();
+    services::audit(state, p, "ci_variable_set", services::owner_target(project_id, group_id), details, None).await;
     Ok(())
 }
 
@@ -1639,7 +1678,7 @@ pub async fn set_project_variable(
     Json(b): Json<VariableBody>,
 ) -> ApiResult<Json<Vec<VariableDto>>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
-    save_variable(&state, Some(proj.id), None, b).await?;
+    save_variable(&state, &p, Some(proj.id), None, b).await?;
     Ok(Json(variable_dtos(&state, Some(proj.id), None).await?))
 }
 
@@ -1654,6 +1693,7 @@ pub async fn delete_project_variable(
     if !forgust_db::ci_variables::delete(&state.db, Some(proj.id), None, &key).await? {
         return Err(ApiError::NotFound);
     }
+    services::audit(&state, &p, "ci_variable_removed", Some(("project", proj.id)), json!({ "key": key }), None).await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -1677,7 +1717,7 @@ pub async fn set_group_variable(
     Json(b): Json<VariableBody>,
 ) -> ApiResult<Json<Vec<VariableDto>>> {
     let g = group_for(&state, &p, &id, GroupAction::Admin).await?;
-    save_variable(&state, None, Some(g.id), b).await?;
+    save_variable(&state, &p, None, Some(g.id), b).await?;
     Ok(Json(variable_dtos(&state, None, Some(g.id)).await?))
 }
 
@@ -1692,6 +1732,7 @@ pub async fn delete_group_variable(
     if !forgust_db::ci_variables::delete(&state.db, None, Some(g.id), &key).await? {
         return Err(ApiError::NotFound);
     }
+    services::audit(&state, &p, "ci_variable_removed", Some(("namespace", g.id)), json!({ "key": key }), None).await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -1729,6 +1770,8 @@ pub async fn allow_job_token(
         return Err(ApiError::bad("a project's own jobs always have access"));
     }
     cidb::allow(&state.db, proj.id, source.id).await?;
+    let details = json!({ "project": source.full_path, "project_id": source.id });
+    services::audit(&state, &p, "job_token_access_added", Some(("project", proj.id)), details, None).await;
     Ok(Json(cidb::allowlist(&state.db, proj.id).await?))
 }
 
@@ -1743,6 +1786,9 @@ pub async fn disallow_job_token(
     if !cidb::disallow(&state.db, proj.id, source_id).await? {
         return Err(ApiError::NotFound);
     }
+    let source = forgust_db::projects::find(&state.db, source_id).await?;
+    let details = json!({ "project": source.map(|s| s.full_path), "project_id": source_id });
+    services::audit(&state, &p, "job_token_access_removed", Some(("project", proj.id)), details, None).await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -1809,6 +1855,28 @@ async fn schedule_dto(state: &AppState, s: forgust_db::ci::Schedule, owner: bool
         last_pipeline,
         schedule: s,
     })
+}
+
+/// What a schedule runs and when, for the audit log (never its variables).
+fn schedule_rules(s: &cidb::Schedule) -> serde_json::Value {
+    json!({
+        "schedule": s.id,
+        "name": s.description,
+        "ref": s.git_ref,
+        "cron": s.cron,
+        "cron_timezone": s.cron_timezone,
+        "active": s.active,
+        "workflow": s.workflow,
+        "owner_id": s.owner_id,
+    })
+}
+
+async fn audit_schedule(state: &AppState, p: &Principal, action: &str, s: &cidb::Schedule, before: Option<&cidb::Schedule>) {
+    let details = match before {
+        Some(b) => services::settings_change(&schedule_rules(b), &schedule_rules(s)),
+        None => schedule_rules(s),
+    };
+    services::audit(state, p, action, Some(("project", s.project_id)), details, None).await;
 }
 
 async fn schedule_input<'a>(
@@ -1896,6 +1964,7 @@ pub async fn create_schedule(
     let input = schedule_input(&state, &p, &proj, &b, &mut enc).await?;
     let sid = cidb::create_schedule(&state.db, proj.id, me.id, input).await?;
     let s = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
+    audit_schedule(&state, &p, "schedule_added", &s, None).await;
     Ok(Json(schedule_dto(&state, s, true).await?))
 }
 
@@ -1926,6 +1995,7 @@ pub async fn update_schedule(
     let input = schedule_input(&state, &p, &proj, &b, &mut enc).await?;
     cidb::update_schedule(&state.db, sid, me.id, input).await?;
     let s = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
+    audit_schedule(&state, &p, "schedule_changed", &s, Some(&current)).await;
     Ok(Json(schedule_dto(&state, s, true).await?))
 }
 
@@ -1944,6 +2014,7 @@ pub async fn delete_schedule(
         return Err(ApiError::forbidden("only the owner or a maintainer can delete this schedule"));
     }
     cidb::delete_schedule(&state.db, proj.id, sid).await?;
+    audit_schedule(&state, &p, "schedule_removed", &s, None).await;
     Ok(Json(json!({ "deleted": true })))
 }
 

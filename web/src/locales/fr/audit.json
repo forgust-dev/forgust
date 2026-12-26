@@ -34,7 +34,14 @@
     "Own": "renommer, déplacer ou supprimer",
     "CreateProject": "créer des projets",
     "CreateSubgroup": "créer des sous-groupes",
-    "ManageMembers": "membres"
+    "ManageMembers": "membres",
+    "Merge": "fusion",
+    "Review": "relecture",
+    "Assign": "assignation des tickets",
+    "Comments": "suppression de commentaires",
+    "Deploy": "environnements protégés",
+    "Findings": "failles de sécurité",
+    "Internal": "commentaires internes et tickets confidentiels"
   },
   "visibility": {
     "private": "privé",
@@ -300,7 +307,7 @@
     "group_transferred": "<who/> a déplacé le groupe {{from}} vers <about/>",
     "group_deleted": "<who/> a supprimé le groupe {{path}}",
     "project_created": "<who/> a créé le projet <about/>",
-    "project_updated": "<who/> a modifié les paramètres de <about/><now>, désormais {{visibility}}</now>",
+    "project_updated": "<who/> a modifié les paramètres de <about/><now>, désormais {{visibility}}</now><main>, branche par défaut désormais <ref>{{main}}</ref></main>",
     "project_path_changed": "<who/> a renommé {{from}} en <about/>",
     "project_transferred": "<who/> a déplacé {{from}} vers <about/>",
     "project_archived": "<who/> a archivé <about/>",
@@ -359,6 +366,15 @@
     "approval_rule_removed": "<who/> a supprimé la règle d’approbation « {{name}} »<in> dans <about/></in>",
     "push_rules_changed": "<who/> a modifié les règles de push<in> de <about/></in>",
     "webhook_added": "<who/> a ajouté un webhook vers {{url}}<in> dans <about/></in>",
+    "webhook_removed": "<who/> a supprimé le webhook vers {{url}}<in> dans <about/></in>",
+    "ci_variable_set": {
+      "added": "<who/> a ajouté la variable CI/CD <code>{{key}}</code><in> dans <about/></in>",
+      "changed": "<who/> a modifié la variable CI/CD <code>{{key}}</code><in> dans <about/></in>"
+    },
+    "ci_variable_removed": "<who/> a supprimé la variable CI/CD <code>{{key}}</code><in> dans <about/></in>",
+    "job_token_access_added": "<who/> a autorisé les jobs CI de {{project}} à lire <about/>",
+    "job_token_access_removed": "<who/> n’autorise plus les jobs CI de {{project}} à lire <about/>",
+    "ci_settings_changed": "<who/> a modifié les paramètres CI/CD<in> de <about/></in>",
     "branch_created": "<who/> a créé la branche <ref>{{branch}}</ref><in> dans <about/></in>",
     "branch_deleted": "<who/> a supprimé la branche <ref>{{branch}}</ref><in> dans <about/></in>",
     "tag_created": "<who/> a créé le tag <ref>{{tag}}</ref><in> dans <about/></in>",
@@ -387,6 +403,22 @@
       "git": "<who/> a cloné ou récupéré <about/> en {{protocol}}"
     },
     "environment_stopped": "<who/> a arrêté l’environnement {{environment}}<in> dans <about/></in>",
+    "runner_added": "<who/> a ajouté le runner « {{name}} »<in> dans <about/></in>",
+    "runner_changed": {
+      "paused": "<who/> a mis en pause le runner « {{name}} »<in> dans <about/></in>",
+      "resumed": "<who/> a relancé le runner « {{name}} »<in> dans <about/></in>",
+      "changed": "<who/> a modifié le runner « {{name}} »<in> dans <about/></in>"
+    },
+    "runner_removed": "<who/> a supprimé le runner « {{name}} »<in> dans <about/></in>",
+    "runner_token_reset": "<who/> a donné un nouveau jeton au runner « {{name}} »<in> dans <about/></in>",
+    "schedule_added": "<who/> a ajouté la planification de pipeline « {{name}} »<in> dans <about/></in>",
+    "schedule_changed": {
+      "paused": "<who/> a mis en pause la planification de pipeline « {{name}} »<in> dans <about/></in>",
+      "resumed": "<who/> a relancé la planification de pipeline « {{name}} »<in> dans <about/></in>",
+      "changed": "<who/> a modifié la planification de pipeline « {{name}} »<in> dans <about/></in>"
+    },
+    "schedule_removed": "<who/> a supprimé la planification de pipeline « {{name}} »<in> dans <about/></in>",
+    "environment_deleted": "<who/> a supprimé l’environnement {{environment}}<in> dans <about/></in>",
     "registry_tag_deleted": "<who/> a supprimé l’image {{repository}}:{{tag}}<in> dans <about/></in>",
     "registry_repository_deleted": "<who/> a supprimé les images de {{repository}}<in> dans <about/></in>",
     "registry_chart_deleted": "<who/> a supprimé le chart Helm {{repository}}<in> dans <about/></in>",

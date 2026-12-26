@@ -104,8 +104,7 @@ impl Principal {
     pub fn kind(&self) -> &'static str {
         match self {
             Principal::Anonymous => "anonymous",
-            Principal::User { user, .. } if user.is_bot() => "bot",
-            Principal::User { .. } => "user",
+            Principal::User { user, .. } => user_kind(user),
             Principal::DeployKey { .. } => "deploy_key",
             Principal::DeployToken { .. } => "deploy_token",
             Principal::Job { .. } => "job",
@@ -209,6 +208,14 @@ impl Refusal {
 }
 
 pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resolved, ApiError> {
+    let resolved = find_token(state, token).await?;
+    if let Resolved::Live(p, _) = &resolved {
+        requested_by(p);
+    }
+    Ok(resolved)
+}
+
+async fn find_token(state: &AppState, token: &str) -> Result<Resolved, ApiError> {
     let hash = crypto::token_hash(token);
     if token.starts_with(crypto::prefix::PERSONAL) {
         if let Some((t, user)) = forgust_db::tokens::find_pat_with_user(&state.db, &hash).await? {
@@ -299,6 +306,7 @@ enum Credential {
 
 async fn identify(parts: &Parts, state: &AppState) -> Result<Option<Credential>, ApiError> {
     if let Some(InProcess(p)) = parts.extensions.get::<InProcess>() {
+        requested_by(p);
         return Ok(Some(Credential::Token(p.clone())));
     }
     if let Some(token) = header_token(&parts.headers) {
@@ -311,6 +319,7 @@ async fn identify(parts: &Parts, state: &AppState) -> Result<Option<Credential>,
     if let Some(c) = session_cookie(&state.cfg, &jar)
         && let Some((user, csrf, impersonator)) = session::lookup(state, c, is_active(&parts.headers)).await?
     {
+        requested_as(user_kind(&user), Some(user.id));
         return Ok(Some(Credential::Session { user, csrf, impersonator }));
     }
     Ok(None)
@@ -486,6 +495,45 @@ async fn refused(state: &AppState, parts: &Parts, p: &Principal, action: &str, r
     let ip = ClientIp::of(state, &parts.headers, &parts.extensions).text();
     let target = p.direct_user().map(|u| ("user", u.id));
     crate::services::audit_throttled(state, p, action, target, details, ip.as_deref()).await;
+}
+
+tokio::task_local! {
+    /// Who makes the request being served, set by [`authz::read_or_write`].
+    static REQUESTER: Requester;
+}
+
+/// The client of a request, and whom its credentials are (kind and id), once they are read.
+struct Requester {
+    ip: ClientIp,
+    who: std::sync::OnceLock<(&'static str, Option<i64>)>,
+}
+
+impl Requester {
+    fn new(ip: ClientIp) -> Self {
+        Requester { ip, who: Default::default() }
+    }
+}
+
+/// The request being served carries `principal`'s credentials.
+pub(crate) fn requested_by(principal: &Principal) {
+    requested_as(principal.kind(), principal.id());
+}
+
+fn requested_as(kind: &'static str, id: Option<i64>) {
+    let _ = REQUESTER.try_with(|r| r.who.set((kind, id)));
+}
+
+/// The kind of a principal that is this user.
+fn user_kind(user: &User) -> &'static str {
+    if user.is_bot() { "bot" } else { "user" }
+}
+
+/// The address `principal` makes the request being served from, for the audit log. None outside a
+/// request (a job, a git hook, SSH), and for anyone else: a request can also set off what another
+/// person asked for before (their auto-merge, their job that waited for its turn).
+pub fn request_ip(principal: &Principal) -> Option<String> {
+    let theirs = |r: &Requester| r.who.get() == Some(&(principal.kind(), principal.id()));
+    REQUESTER.try_with(|r| theirs(r).then(|| r.ip.text())).ok().flatten().flatten()
 }
 
 /// The client's address (rate limits, audit, sessions): the TCP peer or, when

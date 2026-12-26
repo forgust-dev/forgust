@@ -134,7 +134,7 @@ async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Pro
     let (c, pusher, head, review, describe, working_on) = tokio::try_join!(
         async { svc::config(state).await.map_err(ApiError::Internal) },
         // where the code goes and why a run failed are for who can push
-        can_project(state, principal, ProjectAction::Push, p),
+        crate::auth::authz::asking(can_project(state, principal, ProjectAction::Push, p)),
         async { Ok(forgust_db::merge_requests::latest_diff(&state.db, mr.id).await?.map(|d| d.head_sha)) },
         async { Ok(runs::latest(&state.db, mr.id, Command::Review.name()).await?) },
         async { Ok(runs::latest(&state.db, mr.id, Command::Describe.name()).await?) },
@@ -169,7 +169,10 @@ async fn status_of(state: &AppState, principal: &crate::auth::Principal, p: &Pro
         Some(r) => {
             let (_, shown) = shown_state(state, &r).await?;
             let applied = r.applied_at.is_some();
-            let can_apply = r.state == "posted" && !applied && open && crate::services::mr::may_edit(state, principal, p, mr).await.is_ok();
+            let can_apply = r.state == "posted"
+                && !applied
+                && open
+                && crate::auth::authz::asking(crate::services::mr::may_edit(state, principal, p, mr)).await.is_ok();
             Some(AiDescription {
                 can_apply,
                 note_id: r.suggestion_note_id,

@@ -21,10 +21,10 @@ type Details = Record<string, unknown>;
  *  (`<why>: {{reason}}</why>`): those it has. */
 type Way = { way?: string; count?: number; values?: Record<string, string>; parts?: Partial<Record<Part, boolean>> };
 type Part = (typeof PARTS)[number];
-const PARTS = ["now", "push", "vouched", "why"] as const;
+const PARTS = ["main", "now", "push", "vouched", "why"] as const;
 
 /** The details a sentence can say as they are (`{{name}}`). */
-const SAID = ["branch", "client", "command", "direction", "environment", "from", "group", "host", "issue", "method", "name", "path", "provider", "reason", "repository", "tag", "task", "text", "title", "tool", "url"] as const;
+const SAID = ["branch", "client", "command", "direction", "environment", "from", "group", "host", "issue", "key", "method", "name", "path", "project", "provider", "reason", "repository", "tag", "task", "text", "title", "tool", "url"] as const;
 
 // in the language chosen as it is called: what shows it renders again when that changes
 const t = i18next.getFixedT(null, "audit");
@@ -47,6 +47,12 @@ function branchRule(d: Details) {
   return t(`rule.${who}${d.force_push ? "_force" : ""}`, { push: role(d.push), merge: role(d.merge) });
 }
 
+/** A runner or a schedule by the name someone gave it, else by its number. */
+const named = (d: Details): Way => ({ values: { name: s(d.name) || `#${s(d.runner ?? d.schedule)}` } });
+/** What a change replaced. */
+const was = (d: Details) => (d.previous ?? {}) as Details;
+/** Paused or resumed when that changed (`before` is there), else changed. */
+const switched = (on: boolean, before: unknown) => (before === undefined ? "changed" : on ? "resumed" : "paused");
 const visibilityWord = (d: Details): Way => ({
   values: { visibility: t(`visibility.${s(d.visibility) as "private"}`, { defaultValue: s(d.visibility) }) },
   parts: { now: !!d.visibility && d.visibility !== d.previous_visibility },
@@ -100,11 +106,14 @@ const WAYS: Record<string, (d: Details, self: boolean) => Way> = {
 
   // groups and projects
   group_updated: visibilityWord,
-  project_updated: visibilityWord,
+  project_updated: (d) => {
+    const { values, parts } = visibilityWord(d);
+    return { values: { ...values, main: s(d.default_branch) }, parts: { ...parts, main: !!d.default_branch } };
+  },
   import_started: (d) => ({ count: n(d.projects), values: { origin: s(d.source) } }),
   mirror_changed: (d) => {
-    const was = (d.previous ?? {}) as Details;
-    return { way: d.enabled === false && was.enabled !== false ? "paused" : d.enabled === true && was.enabled === false ? "resumed" : "changed" };
+    const before = was(d).enabled;
+    return { way: d.enabled === false && before !== false ? "paused" : d.enabled === true && before === false ? "resumed" : "changed" };
   },
 
   // access
@@ -117,12 +126,20 @@ const WAYS: Record<string, (d: Details, self: boolean) => Way> = {
   tag_protected: (d) => byRole(d.create),
   environment_protected: (d) => byRole(d.level),
   approval_rule_set: (d) => ({ count: n(d.required) }),
+  ci_variable_set: (d) => ({ way: d.previous == null ? "added" : "changed" }),
 
   // code
   web_commit: (d) => (d.files != null ? { way: "files", count: n(d.files) } : { way: "plain" }),
   repository_read: (d) => (d.via === "archive" ? { way: "archive" } : { way: "git", values: { protocol: d.via === "ssh" ? "SSH" : "HTTPS" } }),
 
   // built-in tools
+  runner_added: named,
+  runner_changed: (d) => ({ way: switched(!d.paused, was(d).paused), ...named(d) }),
+  runner_removed: named,
+  runner_token_reset: named,
+  schedule_added: named,
+  schedule_changed: (d) => ({ way: switched(!!d.active, was(d).active), ...named(d) }),
+  schedule_removed: named,
   registry_manifest_deleted: (d) => ({ values: { digest: s(d.digest).slice(0, 19) } }),
   registry_cleanup: (d) => ({ count: n(d.removed) }),
   renovate_group_default: byEnabled,

@@ -85,7 +85,9 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
     }
     if password.starts_with(crypto::prefix::DEPLOY) {
         let token = deploy_token(state, password, Some(username)).await?.ok_or(ApiError::Unauthorized)?;
-        return Ok(Principal::DeployToken { token });
+        let principal = Principal::DeployToken { token };
+        crate::auth::requested_by(&principal);
+        return Ok(principal);
     }
     // a token that doesn't sign in here, or no longer (a job that ended; GitLab's,
     // in a script from before an import): no one's password, nor a guess at one
@@ -115,7 +117,9 @@ pub async fn basic_principal(state: &AppState, headers: &HeaderMap, ip: ClientIp
     if !user.is_active() || user.two_factor() {
         return Err(ApiError::Unauthorized);
     }
-    Ok(Principal::User { user, scopes: None })
+    let principal = Principal::User { user, scopes: None };
+    crate::auth::requested_by(&principal);
+    Ok(principal)
 }
 
 pub fn unauthorized() -> Response {
@@ -199,7 +203,12 @@ async fn handle_inner(state: AppState, full_path: String, route: GitRoute, req: 
         GitRoute::Lfs(_) => unreachable!(),
     };
     let action = if service == GitService::ReceivePack { ProjectAction::Push } else { ProjectAction::ReadCode };
-    if !can_project(&state, &principal, action, &project).await? {
+    // a push asks for the refs first, and a large one sends an empty request (`0000`) to try its
+    // credentials: only the request with the push in it uses an administrator's rights
+    let asks = route == GitRoute::InfoRefs || req.headers().get(header::CONTENT_LENGTH).is_some_and(|l| l == "4");
+    let check = can_project(&state, &principal, action, &project);
+    let allowed = if asks { crate::auth::authz::asking(check).await? } else { check.await? };
+    if !allowed {
         if matches!(principal, Principal::Anonymous) {
             return Err(ApiError::Unauthorized);
         }

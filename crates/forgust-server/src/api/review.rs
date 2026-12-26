@@ -40,16 +40,10 @@ pub async fn set_push_rule(
 ) -> ApiResult<Json<PushRules>> {
     let p = project_for(&state, &principal, &id, ProjectAction::Admin).await?;
     services::push_rules::validate(&rules)?;
+    let before = forgust_db::push_rules::get(&state.db, p.id).await?;
     forgust_db::push_rules::set(&state.db, p.id, &rules).await?;
-    services::audit(
-        &state,
-        &principal,
-        "push_rules_changed",
-        Some(("project", p.id)),
-        serde_json::to_value(&rules).unwrap_or_default(),
-        None,
-    )
-    .await;
+    let details = services::settings_change(&before, &rules);
+    services::audit(&state, &principal, "push_rules_changed", Some(("project", p.id)), details, None).await;
     Ok(Json(forgust_db::push_rules::get(&state.db, p.id).await?))
 }
 
@@ -178,15 +172,6 @@ pub async fn unlock(
             ApiError::forbidden(format!("{} is locked by @{}; only they or a Maintainer can unlock it", lock.path, lock.owner_username))
         })?;
     }
-    forgust_db::lfs_locks::delete(&state.db, p.id, lock_id).await?;
-    services::audit(
-        &state,
-        &principal,
-        "lfs_lock_removed",
-        Some(("project", p.id)),
-        json!({ "path": lock.path, "user_id": lock.owner_id }),
-        None,
-    )
-    .await;
+    services::remove_lfs_lock(&state, &principal, &lock, u.id).await?;
     Ok(Json(json!({ "ok": true })))
 }

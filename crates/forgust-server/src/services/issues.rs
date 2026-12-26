@@ -13,7 +13,7 @@ use forgust_db::merge_requests::next_iid;
 use forgust_db::projects::Project;
 
 use crate::auth::Principal;
-use crate::auth::authz::{ProjectAction, can_project, require_project};
+use crate::auth::authz::{ProjectAction, can_project, past_role, require_project};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -188,7 +188,8 @@ pub async fn update(state: &AppState, principal: &Principal, p: &Project, issue:
     // the confidential switch is the author's, an assignee's or a Reporter's;
     // the rest the author's or a Developer's
     let confidential = req.confidential.filter(|c| *c != issue.confidential);
-    if confidential.is_none() || req.title.is_some() || req.description.is_some() || req.open.is_some() || req.labels.is_some() {
+    let edits = req.title.is_some() || req.description.is_some() || req.open.is_some() || req.labels.is_some();
+    if confidential.is_none() || edits {
         may_edit(state, principal, p, issue).await?;
     }
     if confidential.is_some() {
@@ -197,6 +198,10 @@ pub async fn update(state: &AppState, principal: &Principal, p: &Project, issue:
         let members = can_project(state, principal, ProjectAction::ReadInternal, p).await?;
         if !may_set_confidential(state, principal, issue, members).await? {
             return Err(ApiError::forbidden("only the author, an assignee or a Reporter can change whether an issue is confidential"));
+        }
+        // edited too: `may_edit` said it
+        if !edits && !may_set_confidential(state, principal, issue, false).await? {
+            past_role(state, principal, p.id, "Internal", forgust_db::access::REPORTER).await;
         }
     }
     let user = principal.direct_user().ok_or(ApiError::Unauthorized)?;
@@ -304,6 +309,9 @@ pub async fn add_note(
     }
     if internal && !members {
         return Err(ApiError::forbidden("internal comments need at least the Reporter role"));
+    }
+    if internal {
+        past_role(state, principal, p.id, "Internal", forgust_db::access::REPORTER).await;
     }
     let mut tx = state.db.begin().await?;
     let id = idb::add_note(
