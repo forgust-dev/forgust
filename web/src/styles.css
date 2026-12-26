@@ -1065,6 +1065,24 @@ div.field .hint {
   color: var(--text-muted);
   font-size: 12px;
 }
+/* an image and, beside it, the choice of its version (ImageInput) */
+.image-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 600px;
+}
+.image-input > input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.image-input > .btn {
+  flex: none;
+}
+.image-input > .select {
+  flex: 0 1 160px;
+  width: auto;
+}
 /* the box in the column of the fields above it, on the first line of what it says */
 label.check {
   display: flex;

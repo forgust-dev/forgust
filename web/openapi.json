@@ -413,6 +413,36 @@
         }
       }
     },
+    "/api/v1/admin/image_versions": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The versions its registry has of an image the instance's own jobs run in, asked from the server (administrators only).",
+        "operationId": "image_versions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageVersionsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageVersions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/jobs": {
       "get": {
         "tags": [
@@ -18636,6 +18666,42 @@
             }
           }
         ]
+      },
+      "ImageVersions": {
+        "type": "object",
+        "required": [
+          "versions",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean",
+            "description": "Older ones were left out."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags, the newest version first."
+          }
+        }
+      },
+      "ImageVersionsBody": {
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "An image as the settings take it, `registry/name:tag`: its registry is asked. The\nversions are of the same variant as its tag (`-full`, `-fips`)."
+          },
+          "renovate": {
+            "type": "boolean",
+            "description": "It is dependency updates' image: ask with the credentials saved there to pull it."
+          }
+        }
       },
       "ImagesPage": {
         "type": "object",

@@ -205,6 +205,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/image_versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The versions its registry has of an image the instance's own jobs run in, asked from the server (administrators only). */
+        post: operations["image_versions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/jobs": {
         parameters: {
             query?: never;
@@ -9166,6 +9183,21 @@ export interface components {
             /** @description Its other tags that say a commit's sha, the shortest first (`e37a083f`, `main-e37a083f`). */
             same_shas: string[];
         };
+        ImageVersions: {
+            /** @description Older ones were left out. */
+            more: boolean;
+            /** @description Tags, the newest version first. */
+            versions: string[];
+        };
+        ImageVersionsBody: {
+            /**
+             * @description An image as the settings take it, `registry/name:tag`: its registry is asked. The
+             *     versions are of the same variant as its tag (`-full`, `-fips`).
+             */
+            image: string;
+            /** @description It is dependency updates' image: ask with the credentials saved there to pull it. */
+            renovate?: boolean;
+        };
         ImagesPage: {
             /** @description What they are listed by. */
             by: components["schemas"]["ListedBy"];
@@ -13998,6 +14030,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    image_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageVersionsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageVersions"];
+                };
             };
         };
     };

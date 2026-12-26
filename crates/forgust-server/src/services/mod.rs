@@ -18,6 +18,7 @@ pub mod data_keys;
 pub mod edits;
 pub mod emails;
 pub mod groups;
+pub mod image_versions;
 pub mod images;
 pub mod install;
 pub mod instance_keys;
