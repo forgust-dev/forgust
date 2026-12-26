@@ -20,11 +20,10 @@ use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 
 use super::parse::Kind;
-use super::{Outcome, refused, said};
+use super::{Outcome, code, refused, said};
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::{JobRequest, PostReceive, RefUpdate};
-use crate::services::auto_merge::note;
 use crate::services::mr;
 use crate::state::AppState;
 
@@ -36,12 +35,8 @@ pub const MAX_BRANCHES: usize = 10;
 const MAX_TITLE: usize = 255;
 /// At most this many files named in a comment.
 const MAX_FILES: usize = 20;
-
-/// Something of a user's inside a code span: it cannot close it.
-pub(super) fn code(s: &str) -> String {
-    let s: String = s.chars().map(|c| if c == '`' { '\'' } else { c }).filter(|c| !c.is_control()).collect();
-    format!("`{s}`")
-}
+/// Goes on with a cherry-pick once its conflicts are resolved.
+const PICK_ON: &str = "git cherry-pick --continue";
 
 /// The branches these labels ask for a backport to.
 pub(super) fn asked_by(labels: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
@@ -108,7 +103,7 @@ async fn request(
     if asked {
         audit(state, p, "backport_requested", json!({ "merge_request": m.iid, "branch": branch, "by": user.id, "label": by_label })).await;
         if !merged {
-            note(state, m, Some(user.id), &format!("asked for a backport to {} once this is merged", code(branch))).await;
+            mr::activity(state, m, Some(user.id), &format!("asked for a backport to {} once this is merged", code(branch))).await;
         }
     }
     Ok(Ok(()))
@@ -150,9 +145,7 @@ pub(crate) async fn on_labels(state: &AppState, principal: &Principal, p: &Proje
         }
         let Some(user) = principal.direct_user() else { return Ok(()) };
         if !removed.is_empty() {
-            for branch in forgust_db::bot::cancel_label_backports(&state.db, m.id, &removed).await? {
-                note(state, m, Some(user.id), &format!("canceled the backport to {}", code(&branch))).await;
-            }
+            cancel(state, m, user.id, &removed).await?;
         }
         // the bot's own labels, by its rules; a `/label` is asked by its writer ([`super::Ctx`])
         if user.is_builtin_bot() {
@@ -170,6 +163,14 @@ pub(crate) async fn on_labels(state: &AppState, principal: &Principal, p: &Proje
     if let Err(e) = done {
         tracing::warn!(project_id = p.id, iid = m.iid, error = ?e, "bot: backport labels not read");
     }
+}
+
+/// The labels that asked for these went: what still waits for them is canceled, by `by`.
+async fn cancel(state: &AppState, m: &MergeRequest, by: i64, branches: &[String]) -> ApiResult<()> {
+    for branch in forgust_db::bot::cancel_label_backports(&state.db, m.id, branches).await? {
+        mr::activity(state, m, Some(by), &format!("canceled the backport to {}", code(&branch))).await;
+    }
+    Ok(())
 }
 
 /// Ask for a backport to each of these branches, by label: what was refused, and why.
@@ -246,11 +247,11 @@ async fn run(state: &AppState, project_id: i64, iid: i64, last: bool) -> ApiResu
         let who = user.as_ref().map(|u| format!("@{} ", u.username)).unwrap_or_default();
         let failed = match one(state, &p, &m, &w, user, &brought).await {
             Ok(Ok(opened)) => {
-                forgust_db::bot::backport_done(&state.db, w.id, Some(opened.id)).await?;
+                forgust_db::bot::backport_done(&state.db, w.id, opened.id).await?;
                 let details = json!({ "merge_request": iid, "branch": w.branch, "by": w.user_id, "backport": opened.iid });
                 audit(state, &p, "backport_opened", details).await;
                 let bot = super::account(state).await?.id;
-                note(state, &m, Some(bot), &format!("opened !{}, the backport to {}", opened.iid, code(&w.branch))).await;
+                mr::activity(state, &m, Some(bot), &format!("opened !{}, the backport to {}", opened.iid, code(&w.branch))).await;
                 continue;
             }
             Ok(Err(f)) => f,
@@ -263,7 +264,10 @@ async fn run(state: &AppState, project_id: i64, iid: i64, last: bool) -> ApiResu
                 }
             },
         };
-        forgust_db::bot::backport_done(&state.db, w.id, None).await?;
+        // canceled meanwhile, or taken over by somebody whose own run follows: not theirs to hear
+        if !forgust_db::bot::backport_failed(&state.db, &w).await? {
+            continue;
+        }
         let details = json!({ "merge_request": iid, "branch": w.branch, "by": w.user_id, "reason": failed.why, "files": failed.files() });
         audit(state, &p, "backport_failed", details).await;
         comment(state, &p, &m, &format!("{who}I could not backport this to {}: {}", code(&w.branch), failed.text())).await;
@@ -283,18 +287,19 @@ async fn still_labeled(state: &AppState, m: &MergeRequest, waiting: Vec<WaitingB
     if !gone.is_empty() {
         let bot = super::account(state).await?.id;
         let gone: Vec<String> = gone.into_iter().map(|w| w.branch).collect();
-        for branch in forgust_db::bot::cancel_label_backports(&state.db, m.id, &gone).await? {
-            note(state, m, Some(bot), &format!("canceled the backport to {}", code(&branch))).await;
-        }
+        cancel(state, m, bot, &gone).await?;
     }
     Ok(kept)
 }
+
+/// Said to nobody: `backport_failed` finds it is no longer that asker's.
+const NOT_THEIRS: &str = "it was canceled or asked for by somebody else meanwhile";
 
 /// Why a backport was not made.
 #[derive(Debug)]
 struct Failed {
     why: String,
-    /// The files in conflict, and the commands to do it by hand.
+    /// The files in conflict, and how to do it by hand.
     conflict: Option<(Vec<String>, String)>,
 }
 
@@ -309,7 +314,7 @@ impl Failed {
 
     fn text(&self) -> String {
         let mut out = self.why.clone();
-        if let Some((files, commands)) = &self.conflict {
+        if let Some((files, steps)) = &self.conflict {
             out.push_str(" in:\n");
             for f in files.iter().take(MAX_FILES) {
                 out.push_str(&format!("\n- {}", code(f)));
@@ -317,7 +322,7 @@ impl Failed {
             if files.len() > MAX_FILES {
                 out.push_str(&format!("\n- and {} more", files.len() - MAX_FILES));
             }
-            out.push_str(&format!("\n\nNothing was pushed. To do it by hand:\n\n```sh\n{commands}\n```"));
+            out.push_str(&format!("\n\nNothing was pushed. To do it by hand:\n\n{steps}"));
         }
         out
     }
@@ -330,21 +335,18 @@ struct Landed {
     head: String,
     /// No merge among its commits: they are replayed one by one, else as one.
     linear: bool,
-    /// The command that picks the same.
-    pick: String,
+    /// The command that picks the same, and the one that goes on once its conflicts are resolved.
+    pick: (String, &'static str),
 }
 
 /// None: the repository lacks it (imported without its commits).
 async fn landed(state: &AppState, p: &Project, m: &MergeRequest) -> ApiResult<Option<Landed>> {
     let Some(sha) = m.merge_commit_sha.clone() else { return Ok(None) };
-    if state.storage.resolve(p.id, &sha).await?.is_none() {
-        return Ok(None);
-    }
-    let parents = state.storage.log(p.id, &sha, None, 0, 1).await?.into_iter().next().map(|c| c.parents).unwrap_or_default();
-    let (base, head, pick) = match (mrdb::merged_onto(&state.db, m.id).await?, &parents[..]) {
+    let Some(commit) = state.storage.commits_named(p.id, std::slice::from_ref(&sha)).await?.pop() else { return Ok(None) };
+    let (base, head, pick) = match (mrdb::merged_onto(&state.db, m.id).await?, &commit.parents[..]) {
         // a merge commit: its own commits
         (Some(onto), [first, second]) if *first == onto => {
-            let pick = Some(format!("git cherry-pick -x -m 1 {sha}"));
+            let pick = Some((format!("git cherry-pick -x -m 1 {sha}"), PICK_ON));
             match state.storage.merge_base(p.id, first, second).await? {
                 Some(base) => (base, second.clone(), pick),
                 None => (onto, sha, pick),
@@ -369,11 +371,11 @@ async fn landed(state: &AppState, p: &Project, m: &MergeRequest) -> ApiResult<Op
         let fetch = if head == *m.merge_commit_sha.as_deref().unwrap_or_default() {
             String::new()
         } else {
-            format!("git fetch origin refs/merge-requests/{}/head\n", m.iid)
+            format!("git fetch origin {} &&\n", mr::head_ref(m.iid))
         };
         match linear {
-            true => format!("{fetch}git cherry-pick -x {base}..{head}"),
-            false => format!("{fetch}git diff --binary {base} {head} | git apply --3way\ngit commit"),
+            true => (format!("{fetch}git cherry-pick -x {base}..{head}"), PICK_ON),
+            false => (format!("{fetch}git diff --binary {base} {head} | git apply --3way"), "git commit"),
         }
     });
     Ok(Some(Landed { base, head, linear, pick }))
@@ -396,55 +398,73 @@ async fn one(
         return Ok(Err(Failed::because(format!("you are not allowed to merge into {}", code(&w.branch)))));
     }
     let source = source_branch(m.iid, &w.branch);
-    match mr::branch_head(state, p.id, &source).await? {
+    let resumed = match mr::branch_head(state, p.id, &source).await? {
         // an earlier run was cut short after its branch: go on from there
         Some(head) if w.head_sha.as_deref() == Some(head.as_str()) => {
             if !w.pushed {
                 let mut tx = state.db.begin().await?;
-                follow_push(state, &mut tx, &principal, p, w, &source, &head).await?;
+                if !follow_push(state, &mut tx, &principal, p, w, &source, &head).await? {
+                    return Ok(Err(Failed::because(NOT_THEIRS)));
+                }
                 tx.commit().await?;
             }
-            if let Some(iid) = mrdb::open_exists(&state.db, p.id, &source, &w.branch).await? {
-                let opened = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
-                // it may have been cut short before its first version
-                if let Some(start) = mr::branch_head(state, p.id, &w.branch).await? {
-                    mr::add_version(state, p.id, opened.id, iid, &start, &head).await?;
-                }
-                dress(state, &principal, p, m, &opened).await;
-                return Ok(Ok(opened));
+            match mrdb::open_exists(&state.db, p.id, &source, &w.branch).await? {
+                Some(iid) => Some(reopened(state, &principal, &user, p, w, iid, &head).await?),
+                None => None,
             }
         }
         Some(_) => {
             return Ok(Err(Failed::because(format!("the branch {} exists already: delete it, then ask again", code(&source)))));
         }
         None => {
-            if let Err(f) = push(state, &principal, &user, p, m, w, &source, brought).await? {
+            if let Err(f) = push(state, &principal, &user, p, m, w, brought).await? {
                 return Ok(Err(f));
             }
+            None
         }
-    }
-    let opened = mr::create(
-        state,
-        &principal,
-        p,
-        mr::CreateMr {
-            source_branch: &source,
-            target_branch: &w.branch,
-            title: short_title(&m.title),
-            description: &format!("Backport of !{} to {}.", m.iid, code(&w.branch)),
-            draft: false,
-            squash: false,
-            stack_on: None,
-            remove_source_branch: true,
-        },
-    )
-    .await?;
+    };
+    let opened = match resumed {
+        Some(opened) => opened,
+        None => {
+            let req = mr::CreateMr {
+                source_branch: &source,
+                target_branch: &w.branch,
+                title: short_title(&m.title),
+                description: &format!("Backport of !{} to {}.", m.iid, code(&w.branch)),
+                draft: false,
+                squash: false,
+                stack_on: None,
+                remove_source_branch: true,
+            };
+            mr::create(state, &principal, p, req).await?
+        }
+    };
     dress(state, &principal, p, m, &opened).await;
     Ok(Ok(opened))
 }
 
-/// Replay the merge request on `w.branch` and push that as `source`, a new branch.
-#[allow(clippy::too_many_arguments)]
+/// The merge request `iid` an earlier run opened from `head`. Cut short before its first version,
+/// it gets that and what follows an opening.
+async fn reopened(
+    state: &AppState,
+    principal: &Principal,
+    user: &User,
+    p: &Project,
+    w: &WaitingBackport,
+    iid: i64,
+    head: &str,
+) -> ApiResult<MergeRequest> {
+    let opened = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
+    let Some(start) = mr::branch_head(state, p.id, &w.branch).await? else { return Ok(opened) };
+    if mr::add_version(state, p.id, opened.id, iid, &start, head).await?.is_none_or(|d| d.version != 1) {
+        return Ok(opened);
+    }
+    let opened = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
+    mr::after_open(state, principal, p, user, &opened).await;
+    Ok(opened)
+}
+
+/// Replay the merge request on `w.branch` and push that as its [`source_branch`], a new one.
 async fn push(
     state: &AppState,
     principal: &Principal,
@@ -452,9 +472,9 @@ async fn push(
     p: &Project,
     m: &MergeRequest,
     w: &WaitingBackport,
-    source: &str,
     brought: &OnceCell<Option<Landed>>,
 ) -> ApiResult<Result<(), Failed>> {
+    let source = source_branch(m.iid, &w.branch);
     crate::services::repo_mirrors::require_write(state, principal, p).await?;
     crate::services::quotas::check_write(state, p.id, 0).await?;
     let Some(Landed { base, head, linear, pick }) = brought.get_or_try_init(|| landed(state, p, m)).await? else {
@@ -483,7 +503,7 @@ async fn push(
     let new = match replayed {
         Ok(new) => new,
         Err(StorageError::Conflict(files)) => {
-            return Ok(Err(Failed { why: "there are conflicts".into(), conflict: Some((files, by_hand(source, &w.branch, pick))) }));
+            return Ok(Err(Failed { why: "there are conflicts".into(), conflict: Some((files, by_hand(&source, &w.branch, pick))) }));
         }
         Err(e) => return Err(e.into()),
     };
@@ -496,12 +516,14 @@ async fn push(
     crate::services::edits::allowed(state, principal, p.id, vec![update]).await?;
     forgust_db::bot::backport_head(&state.db, w.id, &new).await?;
     let mut tx = state.db.begin().await?;
-    follow_push(state, &mut tx, principal, p, w, source, &new).await?;
+    if !follow_push(state, &mut tx, principal, p, w, &source, &new).await? {
+        return Ok(Err(Failed::because(NOT_THEIRS)));
+    }
     if let Err(e) = state.storage.update_ref(p.id, &name, &new, Some(ZERO_OID)).await {
         return match in_the_way(state, p, &name).await? {
             Some(branch) => Ok(Err(Failed::because(format!(
                 "git cannot have the branch {} beside {}: rename that one, then ask again",
-                code(source),
+                code(&source),
                 code(&branch)
             )))),
             None => Err(e.into()),
@@ -511,17 +533,16 @@ async fn push(
     Ok(Ok(()))
 }
 
-/// The branch git cannot have beside the ref `name`: `backport` and `backport/12` are a file and
-/// a folder of the same name.
+/// The branch git cannot have beside the ref `name` of a [`source_branch`]: `backport` and
+/// `backport/12` are a file and a folder of the same name.
 async fn in_the_way(state: &AppState, p: &Project, name: &str) -> ApiResult<Option<String>> {
-    const HEADS: &str = "refs/heads/";
-    let top = name.strip_prefix(HEADS).and_then(|b| b.split('/').next()).unwrap_or_default();
-    let found = state.storage.ref_targets(p.id, &[&format!("{HEADS}{top}")]).await?;
+    let found = state.storage.ref_targets(p.id, &["refs/heads/backport"]).await?;
     let under = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
-    Ok(found.into_iter().find(|(n, _)| under(name, n) || under(n, name)).map(|(n, _)| n.trim_start_matches(HEADS).to_string()))
+    Ok(found.into_iter().find(|(n, _)| under(name, n) || under(n, name)).map(|(n, _)| n.trim_start_matches("refs/heads/").to_string()))
 }
 
-/// Queue what follows a push for the new branch `source`, once.
+/// Queue what follows a push for the new branch `source`, once. False when the backport was
+/// canceled or taken over meanwhile: `tx` is not to be committed.
 async fn follow_push(
     state: &AppState,
     tx: &mut sqlx::PgConnection,
@@ -530,11 +551,13 @@ async fn follow_push(
     w: &WaitingBackport,
     source: &str,
     head: &str,
-) -> ApiResult<()> {
+) -> ApiResult<bool> {
+    if !forgust_db::bot::backport_pushed(&mut *tx, w).await? {
+        return Ok(false);
+    }
     let update = RefUpdate { old: ZERO_OID.into(), new: head.into(), name: format!("refs/heads/{source}") };
     state.jobs.enqueue(tx, PostReceive::pushed(p.id, vec![update], principal.encode()).request()).await?;
-    forgust_db::bot::backport_pushed(tx, w.id).await?;
-    Ok(())
+    Ok(true)
 }
 
 /// The original's labels and its author as the assignee. It is opened whatever happens here: a
@@ -559,11 +582,10 @@ async fn copy_labels(state: &AppState, principal: &Principal, p: &Project, m: &M
     let ruled: Vec<String> =
         forgust_db::bot::auto_labels(&state.db, m.id).await?.into_iter().filter(|(_, ours)| *ours).map(|(n, _)| n).collect();
     let mut names = labels(opened.id).await?;
-    let before = names.len();
-    names.extend(labels(m.id).await?.into_iter().filter(|n| !n.starts_with(LABEL) && !ruled.contains(n)));
-    names.sort();
-    names.dedup();
-    if names.len() > before {
+    let mut more = labels(m.id).await?;
+    more.retain(|n| !n.starts_with(LABEL) && !ruled.contains(n) && !names.contains(n));
+    if !more.is_empty() {
+        names.append(&mut more);
         mr::set_labels(state, principal, p, opened, &names).await?;
     }
     Ok(())
@@ -582,9 +604,14 @@ fn quoted(s: &str) -> String {
     }
 }
 
-fn by_hand(source: &str, target: &str, pick: &str) -> String {
+/// Two blocks, each safe to paste whole: the first stops at the conflicts, and nothing is pushed
+/// before they are resolved.
+fn by_hand(source: &str, target: &str, (pick, go_on): &(String, &str)) -> String {
     let (branch, from) = (quoted(source), quoted(&format!("origin/{target}")));
-    format!("git fetch origin\ngit switch --no-track -c {branch} {from}\n{pick}\ngit push -u origin {branch}")
+    format!(
+        "```sh\ngit fetch origin &&\ngit switch --no-track -c {branch} {from} &&\n{pick}\n```\n\n\
+         Resolve the conflicts and `git add` the files, then:\n\n```sh\n{go_on} &&\ngit push -u origin {branch}\n```"
+    )
 }
 
 // ---------------------------------------------------------------- what it says
@@ -616,9 +643,10 @@ mod tests {
     #[test]
     fn commands_to_do_it_by_hand() {
         assert_eq!(
-            by_hand(&source_branch(12, "release/1.2"), "release/1.2", "git cherry-pick -x abc"),
-            "git fetch origin\ngit switch --no-track -c backport/12/release/1.2 origin/release/1.2\n\
-             git cherry-pick -x abc\ngit push -u origin backport/12/release/1.2"
+            by_hand(&source_branch(12, "release/1.2"), "release/1.2", &("git cherry-pick -x abc".into(), PICK_ON)),
+            "```sh\ngit fetch origin &&\ngit switch --no-track -c backport/12/release/1.2 origin/release/1.2 &&\n\
+             git cherry-pick -x abc\n```\n\nResolve the conflicts and `git add` the files, then:\n\n\
+             ```sh\ngit cherry-pick --continue &&\ngit push -u origin backport/12/release/1.2\n```"
         );
         // a branch's name runs nothing where it is pasted
         assert_eq!(quoted("a;$(id)"), "'a;$(id)'");
@@ -638,7 +666,7 @@ mod tests {
         assert!(
             text.starts_with("there are conflicts in:\n\n- `a'0`\n")
                 && text.contains("\n- and 2 more\n\nNothing was pushed.")
-                && text.ends_with("```sh\ngit x\n```"),
+                && text.ends_with("To do it by hand:\n\ngit x"),
             "{text}"
         );
     }

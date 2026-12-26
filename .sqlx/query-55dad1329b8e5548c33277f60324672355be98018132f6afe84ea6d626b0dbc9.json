@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE merge_request_backports SET pushed = true\n          WHERE id = $1 AND state = 'waiting' AND user_id IS NOT DISTINCT FROM $2 AND by_label = $3 AND as_admin = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55dad1329b8e5548c33277f60324672355be98018132f6afe84ea6d626b0dbc9"
+}

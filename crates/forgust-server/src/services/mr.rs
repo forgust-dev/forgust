@@ -130,19 +130,24 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: C
         super::stack::stack_on(state, principal, p, &mr, parent).await?;
         mr = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     }
-    audit(state, principal, "merge_request_opened", Some(("project", p.id)), json!({ "iid": iid }), None).await;
-    after_change(state, p, &mr, "open", Some(&user)).await;
-    super::refs::on_write(state, p, &user, mr_target(&mr), &mr.description, None, false).await;
-    super::notify::new_merge_request(state, p, &mr, &user).await;
+    after_open(state, principal, p, &user, &mr).await;
+    Ok(mr)
+}
+
+/// What follows the opening of a merge request, once it has its first version.
+pub(crate) async fn after_open(state: &AppState, principal: &Principal, p: &Project, user: &User, mr: &MergeRequest) {
+    audit(state, principal, "merge_request_opened", Some(("project", p.id)), json!({ "iid": mr.iid }), None).await;
+    after_change(state, p, mr, "open", Some(user)).await;
+    super::refs::on_write(state, p, user, mr_target(mr), &mr.description, None, false).await;
+    super::notify::new_merge_request(state, p, mr, user).await;
     // a merge request pipeline, when the config has jobs for them, and when the
     // author may run pipelines on the source (a protected one has protected variables)
     if crate::ci::may_run(state, principal, p, &mr.source_branch, false).await.unwrap_or(false)
-        && let Err(e) = crate::ci::on_merge_request(state, p.id, &mr, user.id).await
+        && let Err(e) = crate::ci::on_merge_request(state, p.id, mr, user.id).await
     {
         tracing::warn!(project_id = p.id, iid = mr.iid, error = %e, "merge request pipeline not created");
     }
     super::bot::on_merge_request(state, p, mr.iid, super::bot::MrChange { labels: true, reviewers: true }).await;
-    Ok(mr)
 }
 
 /// GitLab's draft prefixes of a title, lowercase.
@@ -899,6 +904,20 @@ async fn follow_up(state: &AppState, p: &Project, principal: &Principal, updates
     let mut conn = state.db.acquire().await?;
     state.jobs.enqueue(&mut conn, PostReceive::pushed(p.id, updates, principal.encode()).request()).await?;
     Ok(())
+}
+
+/// A line of the merge request's activity.
+pub(crate) async fn activity(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) {
+    let r: anyhow::Result<()> = async {
+        mrdb::add_note(&state.db, m.id, author, None, text, true, false, Position::default()).await?;
+        mrdb::touch(&state.db, m.id).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(e) = r {
+        tracing::warn!(mr = m.id, error = %e, "activity note not added");
+    }
+    state.events.publish(Event::MergeRequest { project_id: m.project_id, iid: m.iid });
 }
 
 pub(crate) fn conflict_error(e: StorageError) -> ApiError {

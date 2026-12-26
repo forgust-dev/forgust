@@ -350,6 +350,12 @@ fn said(e: ApiError) -> ApiResult<String> {
     }
 }
 
+/// Something of a user's inside a code span: it cannot close it.
+fn code(s: &str) -> String {
+    let s: String = s.chars().map(|c| if c == '`' { '\'' } else { c }).filter(|c| !c.is_control()).collect();
+    format!("`{s}`")
+}
+
 fn refused(why: impl Into<String>) -> Outcome {
     Ok(Err(why.into()))
 }
@@ -540,7 +546,7 @@ impl Ctx<'_> {
             }
             match forgust_db::users::find_by_username(&self.state.db, a).await? {
                 Some(u) => ids.push(u.id),
-                None => return Ok(Err(format!("there is no user `{}`", a.replace('`', "'")))),
+                None => return Ok(Err(format!("there is no user {}", code(a)))),
             }
         }
         Ok(Ok(ids))
@@ -564,7 +570,7 @@ impl Ctx<'_> {
         // `/milestone 1.0 beta`, written without quotes
         let title = args.join(" ");
         let found = forgust_db::milestones::ids_by_title(&self.state.db, self.p.id).await?.into_iter().find(|(t, _)| *t == title);
-        Ok(found.map(|(_, id)| id).ok_or_else(|| format!("there is no milestone `{}` in this project", title.replace('`', "'"))))
+        Ok(found.map(|(_, id)| id).ok_or_else(|| format!("there is no milestone {} in this project", code(&title))))
     }
 
     /// A triage command, carried out as the bot once the commenter may run it.
@@ -611,14 +617,7 @@ impl Ctx<'_> {
                     Target::Issue(i) => forgust_db::issues::labels_of_issues(&state.db, &[i.id]).await?,
                     Target::MergeRequest(m) => forgust_db::issues::labels_of_mrs(&state.db, &[m.id]).await?,
                 };
-                let current: Vec<String> = current.into_iter().map(|(_, l)| l.name).collect();
-                // the bot puts it on, its writer asks for the backport
-                let backports = match add {
-                    // on already too: whoever put it on may have been refused
-                    true => backports::asked_by(&c.args),
-                    false => Vec::new(),
-                };
-                let names = Self::changed(current, &c.args, add);
+                let names = Self::changed(current.into_iter().map(|(_, l)| l.name).collect(), &c.args, add);
                 match target {
                     Target::Issue(i) => {
                         let change = super::issues::UpdateIssue { labels: Some(&names), ..Default::default() };
@@ -626,9 +625,14 @@ impl Ctx<'_> {
                     }
                     Target::MergeRequest(m) => {
                         super::mr::set_labels(state, bot, p, m, &names).await?;
-                        let refusals = backports::labeled(state, self.principal, self.user, p, m, &backports).await?;
-                        if !refusals.is_empty() {
-                            return refused(format!("labeled, without the backport: {}", refusals.join("; ")));
+                        if add {
+                            // the bot puts it on, its writer asks for the backport: on already
+                            // too, whoever put it on may have been refused
+                            let asked = backports::asked_by(&c.args);
+                            let refusals = backports::labeled(state, self.principal, self.user, p, m, &asked).await?;
+                            if !refusals.is_empty() {
+                                return refused(format!("labeled, without the backport: {}", refusals.join("; ")));
+                            }
                         }
                     }
                 }
@@ -730,7 +734,7 @@ impl Ctx<'_> {
             }
             Kind::Backport => {
                 if c.args.is_empty() {
-                    let known = self.rules.backport_branches.iter().map(|b| backports::code(b)).collect::<Vec<_>>().join(", ");
+                    let known = self.rules.backport_branches.iter().map(|b| code(b)).collect::<Vec<_>>().join(", ");
                     return refused(match known.is_empty() {
                         true => "to which branch? `/backport release/1.2`".to_string(),
                         false => format!("to which branch? The supported ones are {known}"),

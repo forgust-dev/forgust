@@ -671,8 +671,12 @@ async fn backports_by_label_and_what_stops_them(pool: sqlx::PgPool) {
     merge(&srv, &owner, &mr, "merge").await;
     say(&srv, &dev, &mr, "/backport release/1.2").await;
     let reply = last_reply(&dev, &mr).await;
-    for part in ["@dave I could not backport this to `release/1.2`: there are conflicts in:", "- `src/main.rs`", "git cherry-pick -x -m 1 "]
-    {
+    for part in [
+        "@dave I could not backport this to `release/1.2`: there are conflicts in:",
+        "- `src/main.rs`",
+        "git cherry-pick -x -m 1 ",
+        "then:\n\n```sh\ngit cherry-pick --continue &&\ngit push -u origin backport/11/release/1.2\n```",
+    ] {
         assert!(reply.contains(part), "{part}: {reply}");
     }
     assert_eq!(count().await, n + 1);
@@ -693,7 +697,7 @@ async fn backports_by_label_and_what_stops_them(pool: sqlx::PgPool) {
     merge(&srv, &owner, &mr, "fast_forward").await;
     say(&srv, &dev, &mr, "/backport release/1.2").await;
     let reply = last_reply(&dev, &mr).await;
-    assert!(reply.contains("git diff --binary") && !reply.contains("-m 1"), "{reply}");
+    assert!(reply.contains("git diff --binary") && reply.contains("git commit &&\n") && !reply.contains("-m 1"), "{reply}");
 
     // no longer allowed when it is merged
     let mr = propose(&srv, &dev, &base, &work, "fix/e", &[("e.txt", "e\n", "e")]).await;
@@ -704,16 +708,21 @@ async fn backports_by_label_and_what_stops_them(pool: sqlx::PgPool) {
     assert_eq!(count().await, n);
     assert!(last_reply(&owner, &mr).await.contains("you are not allowed to merge into `release/1.2`"));
 
-    // asked for by somebody else since: theirs
-    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
-    let mr = propose(&srv, &dev, &base, &work, "fix/both", &[("both.txt", "b\n", "both")]).await;
-    label(&mr, true).await;
-    say(&srv, &owner, &mr, "/backport release/1.2").await;
-    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "reporter" })).await;
-    let n = count().await;
-    merge(&srv, &owner, &mr, "merge").await;
-    let b = owner.ok_get(&format!("{base}/merge_requests/{}", n + 1)).await;
-    assert_eq!((&b["author_username"], &b["target_branch"]), (&json!("olivia"), &json!("release/1.2")), "{b}");
+    // asked for by somebody else since, by a label too: theirs
+    let mut last = None;
+    for (name, again) in [("fix/label", "/label ~backport/release/1.2"), ("fix/both", "/backport release/1.2")] {
+        owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+        let mr = propose(&srv, &dev, &base, &work, name, &[(&format!("{}.txt", &name[4..]), "b\n", name)]).await;
+        label(&mr, true).await;
+        say(&srv, &owner, &mr, again).await;
+        owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "dave", "access_level": "reporter" })).await;
+        let n = count().await;
+        merge(&srv, &owner, &mr, "merge").await;
+        let b = owner.ok_get(&format!("{base}/merge_requests/{}", n + 1)).await;
+        assert_eq!((&b["author_username"], &b["target_branch"]), (&json!("olivia"), &json!("release/1.2")), "{again}: {b}");
+        last = Some((mr, n, b));
+    }
+    let (mr, n, b) = last.unwrap();
 
     // cut short after its merge request was opened: the next run goes on from there
     sqlx::query(
@@ -724,6 +733,8 @@ async fn backports_by_label_and_what_stops_them(pool: sqlx::PgPool) {
     .await
     .unwrap();
     let id = b["id"].as_i64().unwrap();
+    let opened = async || srv.audit_events("merge_request_opened").await.iter().filter(|e| e.2["iid"] == b["iid"]).count();
+    assert_eq!(opened().await, 1);
     for q in
         ["DELETE FROM merge_request_diffs WHERE merge_request_id = $1", "DELETE FROM merge_request_assignees WHERE merge_request_id = $1"]
     {
@@ -736,6 +747,7 @@ async fn backports_by_label_and_what_stops_them(pool: sqlx::PgPool) {
     drop(conn);
     wait_jobs(&srv.state).await;
     assert_eq!(count().await, n + 1);
+    assert_eq!(opened().await, 2, "what follows an opening was cut too");
     let b = owner.ok_get(&format!("{base}/merge_requests/{}", n + 1)).await;
     assert_eq!(names(&b["assignees"], "username"), vec!["dave"]);
     let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM merge_request_diffs WHERE merge_request_id = $1")
@@ -806,6 +818,40 @@ async fn backports_at_the_edges(pool: sqlx::PgPool) {
     let rules = owner.ok_get(&format!("{base}/protected_branches")).await;
     let rule = rules.as_array().unwrap().iter().find(|r| r["name"] == "backport/*").unwrap()["id"].clone();
     assert_eq!(owner.delete(&format!("{base}/protected_branches/{rule}")).await.0, 200);
+
+    // canceled while it is replayed: nothing is pushed, opened or said
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:refs/heads/release/1.4"]).await);
+    wait_jobs(&srv.state).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION cancel_it() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN DELETE FROM merge_request_backports WHERE id = NEW.id; RETURN NULL; END $$;
+         CREATE TRIGGER cancel_it AFTER UPDATE OF head_sha ON merge_request_backports FOR EACH ROW EXECUTE FUNCTION cancel_it()",
+    )
+    .execute(&srv.state.db)
+    .await
+    .unwrap();
+    let (n, said, failed) = (count().await, replies(&dev, &mr).await, srv.audit_events("backport_failed").await.len());
+    say(&srv, &owner, &mr, "/backport release/1.4").await;
+    assert_eq!((count().await, srv.audit_events("backport_failed").await.len()), (n, failed));
+    assert_eq!(replies(&dev, &mr).await, said, "{}", last_reply(&dev, &mr).await);
+    assert!(srv.state.storage.resolve(proj, "refs/heads/backport/3/release/1.4").await.unwrap().is_none());
+    sqlx::raw_sql("DROP TRIGGER cancel_it ON merge_request_backports").execute(&srv.state.db).await.unwrap();
+
+    // taken over meanwhile, it is the other's; once its branch is pushed, nobody else's
+    let (olivia, dave) = (srv.user_id("olivia").await, srv.user_id("dave").await);
+    let id = owner.ok_get(&mr).await["id"].as_i64().unwrap();
+    let db = &srv.state.db;
+    let waiting = async || forgust_db::bot::waiting_backports(db, id).await.unwrap().pop().unwrap();
+    assert!(forgust_db::bot::ask_backport(db, id, "release/1.4", (dave, false), true).await.unwrap());
+    let old = waiting().await;
+    assert!(forgust_db::bot::ask_backport(db, id, "release/1.4", (olivia, false), true).await.unwrap());
+    assert!(!forgust_db::bot::backport_pushed(db, &old).await.unwrap() && !forgust_db::bot::backport_failed(db, &old).await.unwrap());
+    let new = waiting().await;
+    assert_eq!(new.user_id, Some(olivia));
+    assert!(forgust_db::bot::backport_pushed(db, &new).await.unwrap());
+    assert!(!forgust_db::bot::ask_backport(db, id, "release/1.4", (dave, false), false).await.unwrap());
+    assert!(forgust_db::bot::cancel_label_backports(db, id, &["release/1.4".into()]).await.unwrap().is_empty());
+    assert!(forgust_db::bot::backport_failed(db, &new).await.unwrap());
 
     // a branch git cannot have beside the backport's is named
     must(
