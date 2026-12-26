@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n               SELECT 1 FROM namespaces n\n               JOIN members m ON m.source_type = 'namespace' AND m.source_id = n.id AND m.user_id = $2\n               JOIN members o ON o.source_type = 'namespace' AND o.source_id = ANY (n.traversal_ids) AND o.id <> m.id\n               WHERE n.id = $1 AND o.access_level = 50 AND (o.expires_at IS NULL OR m.expires_at IS NOT NULL)) AS \"e!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "e!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e0c2d9a6191799087e30f464204540a08ce3a912859a3ab7c1e08b5f993118de"
+}

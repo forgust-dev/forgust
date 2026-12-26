@@ -713,6 +713,177 @@ async fn memberships_and_shares_expire(pool: sqlx::PgPool) {
     assert!(forgust_db::members::expire(&mut conn).await.unwrap().is_empty(), "once");
 }
 
+/// A role changed without an end keeps the one there is (a share's too); null takes it away.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_role_change_keeps_the_end(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    srv.user("tim", false).await;
+    let (org, _sub, p) = org_project(&owner).await;
+    let other = owner.ok_post("/api/v1/groups", json!({ "name": "Partners", "path": "partners" })).await["id"].as_i64().unwrap();
+    for base in [format!("/api/v1/groups/{org}"), format!("/api/v1/projects/{p}")] {
+        for (list, who, role) in
+            [("members", json!({ "username": "tim" }), "access_level"), ("shares", json!({ "group_id": other }), "max_access_level")]
+        {
+            let url = format!("{base}/{list}");
+            let set = |level: &str, end: Option<serde_json::Value>| {
+                let mut b = who.clone();
+                b[role] = level.into();
+                if let Some(end) = end {
+                    b["expires_at"] = end;
+                }
+                b
+            };
+            let end = || async {
+                let l = owner.ok_get(&url).await;
+                let of = |x: &&serde_json::Value| x["username"] == "tim" || x["group_id"] == other;
+                l.as_array().unwrap().iter().find(of).unwrap()["expires_at"].clone()
+            };
+            owner.ok_post(&url, set("reporter", Some("2099-01-01T00:00:00Z".into()))).await;
+            owner.ok_post(&url, set("developer", None)).await;
+            assert_eq!(end().await, "2099-01-01T00:00:00Z", "{url}");
+            owner.ok_post(&url, set("developer", Some(serde_json::Value::Null))).await;
+            assert!(end().await.is_null(), "{url}");
+        }
+    }
+}
+
+/// A group keeps an Owner whose access does not end.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_group_keeps_a_lasting_owner(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let temp = srv.user("tim", false).await;
+    let (org, sub, _p) = org_project(&owner).await;
+    let members = format!("/api/v1/groups/{org}/members");
+    let until = |who: &str| json!({ "username": who, "access_level": "owner", "expires_at": "2099-01-01T00:00:00Z" });
+    owner.ok_post(&members, until("tim")).await;
+    // tim's access ends: olivia neither leaves, nor steps down, nor gets an end
+    let olivia = srv.user_id("olivia").await;
+    assert_eq!(owner.delete(&format!("{members}/{olivia}")).await.0, 409);
+    assert_eq!(owner.post(&members, json!({ "username": "olivia", "access_level": "developer" })).await.0, 409);
+    assert_eq!(owner.post(&members, until("olivia")).await.0, 409);
+
+    // Owners with an end, in a group whose organization has one without: their end moves, and they go
+    let inner = format!("/api/v1/groups/{sub}/members");
+    srv.user("pat", false).await;
+    owner.ok_post(&inner, until("tim")).await;
+    owner.ok_post(&inner, until("pat")).await;
+    owner.ok_post(&inner, json!({ "username": "tim", "access_level": "owner", "expires_at": "2098-01-01T00:00:00Z" })).await;
+    assert_eq!(owner.delete(&format!("{inner}/{}", srv.user_id("pat").await)).await.0, 200);
+    // the organization's own temporary Owner too, while it keeps olivia
+    owner.ok_post(&members, json!({ "username": "tim", "access_level": "owner", "expires_at": "2098-01-01T00:00:00Z" })).await;
+
+    // a group left with such Owners only (before that was refused) keeps the one who ends last
+    sqlx::query("UPDATE members SET expires_at = now() - interval '2 hours'").execute(&srv.state.db).await.unwrap();
+    sqlx::query("UPDATE members SET expires_at = now() - interval '1 hour' WHERE user_id = $1")
+        .bind(srv.user_id("tim").await)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let mut conn = srv.state.db.acquire().await.unwrap();
+    forgust_db::members::expire(&mut conn).await.unwrap();
+    let left: Vec<(i64, bool)> = sqlx::query_as("SELECT source_id, expires_at IS NULL FROM members WHERE source_type = 'namespace'")
+        .fetch_all(&srv.state.db)
+        .await
+        .unwrap();
+    assert_eq!(left, [(org, true)], "the subgroup has the organization's");
+    assert_eq!(temp.get(&members).await.0, 200);
+    assert_eq!(owner.get(&members).await.0, 404);
+}
+
+/// An external user makes no organization, nor turns a group into one.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn external_users_make_no_organization(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let ext = srv.user("ext", false).await;
+    let (org, sub, _p) = org_project(&owner).await;
+    sqlx::query("UPDATE users SET is_external = true WHERE username = 'ext'").execute(&srv.state.db).await.unwrap();
+    owner.ok_post(&format!("/api/v1/groups/{org}/members"), json!({ "username": "ext", "access_level": "owner" })).await;
+    assert_eq!(ext.post("/api/v1/groups", json!({ "name": "Mine", "path": "mine" })).await.0, 403);
+    assert_eq!(ext.post(&format!("/api/v1/groups/{sub}/transfer"), json!({ "parent_id": null })).await.0, 403);
+    ext.ok_post("/api/v1/groups", json!({ "name": "Under", "path": "under", "parent_id": org })).await;
+}
+
+/// A lost secret.key is not replaced once something is sealed with it.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_lost_secret_key_stops_the_start(pool: sqlx::PgPool) {
+    use forgust_server::services::data_keys;
+    let fresh = |dir: &std::path::Path| {
+        let mut c = forgust_server::config::Config::default();
+        c.server.data_dir = dir.into();
+        c
+    };
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    data_keys::load(&fresh(first.path()), &pool, None).await.unwrap();
+    assert!(first.path().join("secret.key").exists(), "made on the first start");
+
+    let srv = TestServer::start(pool.clone()).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/variables"), json!({ "key": "TOKEN", "value": "kept-all-along" })).await;
+    let e = data_keys::load(&fresh(second.path()), &pool, None).await.unwrap_err().to_string();
+    assert!(e.contains("is missing") && e.contains("forget-secrets"), "{e}");
+    assert!(!second.path().join("secret.key").exists());
+
+    // lost for good: what a new key cannot open is listed, then forgotten
+    let tess = srv.user("tess", false).await;
+    let secret = tess.ok_post("/api/v1/user/two_factor/setup", json!({ "password": password("tess") })).await["secret"].clone();
+    let code = totp_code(secret.as_str().unwrap());
+    tess.ok_post("/api/v1/user/two_factor/enable", json!({ "code": code, "password": password("tess") })).await;
+    assert_eq!(owner.get("/oauth/discovery/keys").await.0, 200);
+    sqlx::query(
+        "INSERT INTO ci_pipeline_schedules (project_id, description, ref, cron, active, variables_enc)
+         VALUES ($1, 'nightly', 'main', '0 0 * * *', true, 'v1:lost')",
+    )
+    .bind(p)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let new = forgust_server::crypto::SecretBox::from_base64(&forgust_server::crypto::SecretBox::generate_key()).unwrap();
+    // entered since, with the new key
+    sqlx::query("INSERT INTO ci_variables (project_id, key, value_enc) VALUES ($1, 'NEW', $2)")
+        .bind(p)
+        .bind(new.encrypt(b"entered since").unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let found = data_keys::unreadable(&pool, &new, false).await.unwrap();
+    for what in ["acme/platform/api: CI/CD variable TOKEN", "acme/platform/api: schedule \"nightly\"", "@tess: two-factor", "ci_id_tokens"]
+    {
+        assert!(found.what.iter().any(|w| w.contains(what)), "{what}: {:?}", found.what);
+    }
+    assert_eq!(found.readable, 1);
+    assert_eq!(data_keys::unreadable(&pool, &new, false).await.unwrap().what, found.what, "only listed so far");
+    data_keys::unreadable(&pool, &new, true).await.unwrap();
+    let left = data_keys::unreadable(&pool, &new, false).await.unwrap();
+    assert!(left.is_empty() && left.readable == 1);
+    let (codes, recovery, active): (bool, i64, bool) = sqlx::query_as(
+        "SELECT (SELECT totp_enabled FROM users WHERE username = 'tess'), (SELECT count(*) FROM recovery_codes),
+                (SELECT active FROM ci_pipeline_schedules)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((codes, recovery, active), (false, 0, false));
+
+    // every sealed column can be described and forgotten: a row goes when the value cannot be null
+    for column in forgust_db::data_keys::SEALED {
+        let mut conn = pool.acquire().await.unwrap();
+        forgust_db::data_keys::describe(&mut *conn, *column, "(0,999)").await.unwrap();
+        forgust_db::data_keys::forget(&mut conn, *column, "(0,999)", "none").await.unwrap();
+        let nullable: String =
+            sqlx::query_scalar("SELECT is_nullable::text FROM information_schema.columns WHERE table_name = $1 AND column_name = $2")
+                .bind(column.0)
+                .bind(column.1)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(nullable == "NO", forgust_db::data_keys::is_the_row(column.0), "{column:?}");
+    }
+}
+
 /// Every task Admin > Jobs can run now actually runs, and the scheduled ones
 /// run with the payloads the queue gives them (they take no arguments; cron
 /// hands them `{}`, which a unit struct used to refuse).

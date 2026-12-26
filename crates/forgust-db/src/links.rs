@@ -15,20 +15,23 @@ pub struct ShareLink {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
+/// `expires_at`: as [`crate::members::upsert`] takes it.
 pub async fn share_project(
     e: impl PgExecutor<'_>,
     project_id: i64,
     group_id: i64,
     max: i16,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Option<DateTime<Utc>>>,
 ) -> Result<()> {
     sqlx::query!(
         "INSERT INTO project_group_links (project_id, group_id, max_access_level, expires_at) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (project_id, group_id) DO UPDATE SET max_access_level = EXCLUDED.max_access_level, expires_at = EXCLUDED.expires_at",
+         ON CONFLICT (project_id, group_id) DO UPDATE SET max_access_level = EXCLUDED.max_access_level,
+             expires_at = CASE WHEN $5 THEN EXCLUDED.expires_at WHEN project_group_links.expires_at > now() THEN project_group_links.expires_at END",
         project_id,
         group_id,
         max,
-        expires_at
+        expires_at.flatten(),
+        expires_at.is_some()
     )
     .execute(e)
     .await?;
@@ -55,20 +58,23 @@ pub async fn project_shares(e: impl PgExecutor<'_>, project_id: i64) -> Result<V
     .await
 }
 
+/// `expires_at`: as [`crate::members::upsert`] takes it.
 pub async fn share_group(
     e: impl PgExecutor<'_>,
     shared_group: i64,
     with_group: i64,
     max: i16,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Option<DateTime<Utc>>>,
 ) -> Result<()> {
     sqlx::query!(
         "INSERT INTO group_group_links (shared_group_id, shared_with_group_id, max_access_level, expires_at) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (shared_group_id, shared_with_group_id) DO UPDATE SET max_access_level = EXCLUDED.max_access_level, expires_at = EXCLUDED.expires_at",
+         ON CONFLICT (shared_group_id, shared_with_group_id) DO UPDATE SET max_access_level = EXCLUDED.max_access_level,
+             expires_at = CASE WHEN $5 THEN EXCLUDED.expires_at WHEN group_group_links.expires_at > now() THEN group_group_links.expires_at END",
         shared_group,
         with_group,
         max,
-        expires_at
+        expires_at.flatten(),
+        expires_at.is_some()
     )
     .execute(e)
     .await?;

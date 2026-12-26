@@ -6997,7 +6997,10 @@ export interface components {
         };
         AddMember: {
             access_level: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the access ends. Left out, a change keeps the end there is; null takes it away.
+             */
             expires_at?: string | null;
             /** Format: int64 */
             user_id?: number | null;
@@ -13042,7 +13045,10 @@ export interface components {
             max_access_level: string;
         };
         ShareRequest: {
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the access ends. Left out, a change keeps the end there is; null takes it away.
+             */
             expires_at?: string | null;
             /** Format: int64 */
             group_id: number;

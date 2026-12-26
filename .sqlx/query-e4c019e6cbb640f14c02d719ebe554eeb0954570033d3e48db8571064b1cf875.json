@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO group_group_links (shared_group_id, shared_with_group_id, max_access_level, expires_at) VALUES ($1, $2, $3, $4)\n         ON CONFLICT (shared_group_id, shared_with_group_id) DO UPDATE SET max_access_level = EXCLUDED.max_access_level,\n             expires_at = CASE WHEN $5 THEN EXCLUDED.expires_at WHEN group_group_links.expires_at > now() THEN group_group_links.expires_at END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int2",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4c019e6cbb640f14c02d719ebe554eeb0954570033d3e48db8571064b1cf875"
+}
