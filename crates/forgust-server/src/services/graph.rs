@@ -3,7 +3,6 @@
 //!
 //! What git says of commits is kept by their ids; what the database says is read each time.
 
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -16,6 +15,7 @@ use forgust_storage::{CommitInfo, TrunkFilter, TrunkPage};
 use futures::{StreamExt, stream};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use utoipa::ToSchema;
 
 use super::bot::labels::is_breaking;
 use crate::error::{ApiError, ApiResult};
@@ -27,7 +27,7 @@ pub const AT_ONCE: usize = 8;
 const SEARCH: Duration = Duration::from_secs(3);
 /// The commits read one by one: a merge request's, those production does not have.
 pub const MANY: usize = 1000;
-/// The commits of a line that are counted.
+/// The commits of a line that are counted, and read at once.
 const LINE: usize = 20_000;
 /// The releases among which the branch's last one is looked for.
 const RELEASES: i64 = 20;
@@ -75,6 +75,19 @@ impl Line {
     }
 }
 
+/// What a filter that names one thing (a merge request, a commit) found of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = GraphNamed)]
+pub enum Named {
+    /// Its commits on the branch's own line.
+    Here,
+    /// The branch has it, and it changes nothing of the block asked about.
+    Outside,
+    /// The branch does not have it.
+    Absent,
+}
+
 /// What production, or without one the last release, does not have of the branch yet.
 pub struct Ahead {
     /// The production environment the furthest behind.
@@ -97,6 +110,12 @@ type Own = Vec<(String, String)>;
 /// A commit of a merge request as the branch has it: itself, or the one a rebase wrote again.
 fn is_same(c: &CommitInfo, (id, title): &(String, String)) -> bool {
     c.id == *id || c.subject == *title
+}
+
+/// Whether the commits of a merge request may be on the line under the one it was merged as: not
+/// when that is a merge, which has them beside it.
+fn may_follow(m: &Merged, tip: &CommitInfo) -> bool {
+    m.head_sha.as_ref() == Some(&m.merge_commit_sha) || tip.parents.len() == 1
 }
 
 /// How many of the commits `below` came with the merge request whose last one is `tip`: a rebase
@@ -133,7 +152,7 @@ impl Branch<'_> {
     }
 
     /// The commits of the line that `not` does not have, newest first; those of these paths alone.
-    async fn without(&self, not: Option<&str>, paths: &TrunkFilter) -> ApiResult<Vec<String>> {
+    pub async fn without(&self, not: Option<&str>, paths: &TrunkFilter) -> ApiResult<Vec<String>> {
         let key = self.key("trunk-ids", &[self.head, not.unwrap_or(""), &paths.only.join("\0"), &paths.except.join("\0")]);
         kept(self.state, key, async { Ok(self.state.storage.trunk_ids(self.project, self.head, not, paths, LINE).await?) }).await
     }
@@ -182,9 +201,8 @@ impl Branch<'_> {
         let end = line.commits.len();
         let several = (0..end).filter_map(|i| {
             let m = &line.merged[line.by[i]?];
-            let as_it_was = m.head_sha.as_ref() == Some(&m.merge_commit_sha);
             let under = if i + 1 == end { line.next.is_some() } else { line.by[i + 1].is_none() };
-            (m.commits_count > 1 && under && (as_it_was || line.commits[i].parents.len() == 1)).then_some((i, m))
+            (m.commits_count > 1 && under && may_follow(m, &line.commits[i])).then_some((i, m))
         });
         let reads: Vec<_> = several.map(|(i, m)| async move { (i, self.own(m).await) }).collect();
         let own: Vec<(usize, Own)> = stream::iter(reads).buffered(AT_ONCE).collect().await;
@@ -234,19 +252,25 @@ impl Branch<'_> {
             let above = |i: usize| at.get(line.commits[i].id.as_str()).map_or(&[][..], |x| &ids[x.saturating_sub(MANY / 10)..*x]);
             let near: HashSet<&String> = alone.iter().flat_map(|i| above(*i)).collect();
             let near = self.merged_as(&near.into_iter().cloned().collect::<Vec<_>>()).await?;
-            let mut own: HashMap<i64, Own> = HashMap::new();
+            // the nearest merge request above each, and how many commits stand between the two
+            let mut under: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
             for i in alone {
-                let last = above(i).iter().rev().enumerate().find_map(|(far, id)| Some((far, near.get(id)?)));
-                let Some((far, m)) = last.filter(|(far, m)| far + 1 < m.commits_count as usize) else { continue };
-                let own = match own.entry(m.iid) {
-                    Entry::Occupied(known) => known.into_mut(),
-                    Entry::Vacant(new) => new.insert(self.own(m).await),
-                };
-                if own.iter().skip(far + 1).any(|o| is_same(&line.commits[i], o)) {
-                    tips.insert(i, m.merge_commit_sha.clone());
+                let last = above(i).iter().rev().enumerate().find_map(|(far, id)| Some((far, near.get_key_value(id)?)));
+                if let Some((far, (tip, m))) = last
+                    && far + 1 < m.commits_count as usize
+                {
+                    under.entry(tip).or_default().push((i, far));
                 }
             }
-            merged.extend(near);
+            let near = &near;
+            let reads = under.into_iter().map(|(tip, its)| async move {
+                let down = its.iter().map(|(_, far)| far + 1).max().unwrap_or(0);
+                let came = self.came(&near[tip], down).await;
+                its.into_iter().filter(|(_, far)| *far < came).map(|(i, _)| (i, tip.to_string())).collect::<Vec<_>>()
+            });
+            let reads: Vec<_> = reads.collect();
+            tips = stream::iter(reads).buffered(AT_ONCE).collect::<Vec<_>>().await.into_iter().flatten().collect();
+            merged.extend(near.iter().map(|(tip, m)| (tip.clone(), m.clone())));
         }
         let mut places: HashMap<String, usize> = HashMap::new();
         for (i, c) in line.commits.iter().enumerate() {
@@ -260,9 +284,19 @@ impl Branch<'_> {
         Ok(line)
     }
 
+    /// How many of the `down` commits right under the one `m` was merged as came with it; none when git
+    /// no longer has what it was.
+    async fn came(&self, m: &Merged, down: usize) -> usize {
+        let Ok(line) = self.trunk(&m.merge_commit_sha, &TrunkFilter::default(), down + 1).await else { return 0 };
+        match line.commits.split_first() {
+            Some((tip, below)) if may_follow(m, tip) => came_with(&self.own(m).await, tip, below).0,
+            _ => 0,
+        }
+    }
+
     /// What a filter that names one thing finds: a merge request (`!12`), or a commit by the start of
     /// its id. None: it is words.
-    pub async fn named(&self, q: &str, paths: &TrunkFilter) -> ApiResult<Option<Line>> {
+    pub async fn named(&self, q: &str, paths: &TrunkFilter) -> ApiResult<Option<(Named, Line)>> {
         let mr = q.strip_prefix('!').and_then(|n| n.parse::<i64>().ok());
         // `cafe` and `2026` are words, `969a` is the start of an id
         let is_id = q.len() <= 64
@@ -276,9 +310,9 @@ impl Branch<'_> {
             },
             None => return Ok(None),
         };
-        let nothing = Some(Line::default());
-        let Some(commit) = commit else { return Ok(nothing) };
-        let Some(here) = self.holds(&commit).await? else { return Ok(nothing) };
+        let nothing = |found: Named| Ok(Some((found, Line::default())));
+        let Some(commit) = commit else { return nothing(Named::Absent) };
+        let Some(here) = self.holds(&commit).await? else { return nothing(Named::Absent) };
         let mut line = match mr {
             // all of it, when it is several commits of the line
             Some(_) if here == commit => self.line(&here, 1).await?,
@@ -293,28 +327,39 @@ impl Branch<'_> {
             line.commits.retain(|_| *kept.next().unwrap_or(&false));
             let mut kept = keep.iter();
             line.by.retain(|_| *kept.next().unwrap_or(&false));
+            if line.commits.is_empty() {
+                return nothing(Named::Outside);
+            }
         }
-        Ok(Some(line))
+        Ok(Some((Named::Here, line)))
     }
 
     /// The commit of the line that brought `commit` to the branch: itself, or the merge that did. None when
     /// the branch does not have it.
     async fn holds(&self, commit: &str) -> ApiResult<Option<String>> {
-        let ids = self.without(None, &TrunkFilter::default()).await?;
-        if ids.iter().any(|id| id == commit) {
-            return Ok(Some(commit.to_string()));
+        let mut from = self.head.to_string();
+        loop {
+            let ids = Branch { head: &from, ..*self }.without(None, &TrunkFilter::default()).await?;
+            if ids.iter().any(|id| id == commit) {
+                return Ok(Some(commit.to_string()));
+            }
+            let has = async |i: usize| self.state.storage.is_ancestor(self.project, commit, &ids[i]).await;
+            if ids.is_empty() || !has(0).await? {
+                return Ok(None);
+            }
+            // a longer line than what is read at once, whose last one here has it too: it is further down
+            if ids.len() == LINE && has(LINE - 1).await? {
+                from = ids[LINE - 1].clone();
+                continue;
+            }
+            // from the one that brought it up, all have it
+            let (mut has_it, mut has_not) = (0, ids.len());
+            while has_not - has_it > 1 {
+                let mid = has_it + (has_not - has_it) / 2;
+                if has(mid).await? { has_it = mid } else { has_not = mid }
+            }
+            return Ok(Some(ids[has_it].clone()));
         }
-        let has = async |i: usize| self.state.storage.is_ancestor(self.project, commit, &ids[i]).await;
-        if ids.is_empty() || !has(0).await? {
-            return Ok(None);
-        }
-        // from the one that brought it up, all have it
-        let (mut has_it, mut has_not) = (0, ids.len());
-        while has_not - has_it > 1 {
-            let mid = has_it + (has_not - has_it) / 2;
-            if has(mid).await? { has_it = mid } else { has_not = mid }
-        }
-        Ok(Some(ids[has_it].clone()))
     }
 
     /// What production, or the last release, does not have of the branch. None without either.

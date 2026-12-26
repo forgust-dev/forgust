@@ -17,11 +17,11 @@ import { usePageTitle } from "../../shell/title";
 import { chunk } from "../../lazy";
 import { withWords } from "../../i18n";
 
-/** Latest pipeline status per commit, for lists (200 at a time). */
-export const commitStatusesQuery = (ctx: Ctx, shas: string[]) =>
+/** Latest pipeline status per commit, for lists (200 at a time); `on` a branch, what its own say too. */
+export const commitStatusesQuery = (ctx: Ctx, shas: string[], on?: string) =>
   queryOptions({
-    queryKey: ["commit-statuses", ctx.p.id, shas.join(",")],
-    queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: shas.join(",") })}`),
+    queryKey: ["commit-statuses", ctx.p.id, shas.join(","), on],
+    queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: shas.join(","), ref: on })}`),
     enabled: shas.length > 0 && ctx.p.can_read_code,
     staleTime: 10_000,
     // a mark at the end of a row: its page does not wait for it

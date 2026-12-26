@@ -988,10 +988,12 @@ pub async fn retry_pipeline(
 #[derive(Deserialize)]
 pub struct ShaQuery {
     shas: String,
+    #[serde(rename = "ref")]
+    git_ref: Option<String>,
 }
 
 /// What the workflows of each commit say, together and each (commit lists, branch lists).
-#[utoipa::path(get, path = "/api/v1/projects/{id}/commit_statuses", responses((status = 200, body = [cidb::CommitStatus])), tag = "ci")]
+#[utoipa::path(get, path = "/api/v1/projects/{id}/commit_statuses", params(("shas" = String, Query, description = "Whole SHAs, `,` between them: 200 at most"), ("ref" = Option<String>, Query, description = "A branch: `on_ref` tells what its own pipelines say, those a push to it started")), responses((status = 200, body = [cidb::CommitStatus])), tag = "ci")]
 pub async fn commit_statuses(
     State(state): State<AppState>,
     Viewer(v): Viewer,
@@ -1000,7 +1002,17 @@ pub async fn commit_statuses(
 ) -> ApiResult<Json<Vec<cidb::CommitStatus>>> {
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let shas: Vec<String> = q.shas.split(',').filter(|s| forgust_storage::is_valid_oid(s)).take(200).map(String::from).collect();
-    Ok(Json(cidb::statuses_for_shas(&state.db, p.id, &shas).await?))
+    let on_ref = async {
+        match &q.git_ref {
+            Some(branch) => cidb::statuses_on_ref(&state.db, p.id, &shas, branch).await,
+            None => Ok(Default::default()),
+        }
+    };
+    let (mut all, mut on_ref) = tokio::try_join!(cidb::statuses_for_shas(&state.db, p.id, &shas), on_ref)?;
+    for s in &mut all {
+        s.on_ref = on_ref.remove(&s.sha);
+    }
+    Ok(Json(all))
 }
 
 /// The merge request's 20 latest pipelines: its own and its source branch's (anyone who can read the code).

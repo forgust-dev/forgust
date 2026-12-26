@@ -4456,6 +4456,26 @@
         ],
         "summary": "What the workflows of each commit say, together and each (commit lists, branch lists).",
         "operationId": "commit_statuses",
+        "parameters": [
+          {
+            "name": "shas",
+            "in": "query",
+            "description": "Whole SHAs, `,` between them: 200 at most",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch: `on_ref` tells what its own pipelines say, those a push to it started",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -8427,6 +8447,18 @@
             "name": "q",
             "in": "path",
             "description": "Only the commits whose message has these words, a merge request (`!12`), or a commit by the start of its SHA.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "seen",
+            "in": "path",
+            "description": "The commit the branch was at when it was last looked at: `unseen` tells those that came since.",
             "required": true,
             "schema": {
               "type": [
@@ -15206,7 +15238,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The open merge request it is on: its line leaves that one's."
+            "description": "The open merge request it is on, never in a circle: its line leaves that one's."
           },
           "source_branch": {
             "type": "string"
@@ -15337,6 +15369,17 @@
           "pipelines"
         ],
         "properties": {
+          "on_ref": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefStatus",
+                "description": "With `ref`: what the pipelines of its push there say, none where that started none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pipeline_iid": {
             "type": "integer",
             "format": "int64",
@@ -18082,7 +18125,6 @@
         "required": [
           "head",
           "branch",
-          "named",
           "commits",
           "merge_requests",
           "releases",
@@ -18129,8 +18171,15 @@
             "description": "The merge requests these commits came by."
           },
           "named": {
-            "type": "boolean",
-            "description": "Whether `q` named one thing (a merge request, a commit): the commits it is on the line, not\nthose that say it."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GraphNamed",
+                "description": "What `q` found when it names one thing (a merge request, a commit): the commits it is on the\nline, not those that say it. None: it is words, or nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "next": {
             "type": [
@@ -18283,6 +18332,13 @@
           },
           "subject": {
             "type": "string"
+          },
+          "unseen": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "With `seen`: whether it came since; none when that commit is gone."
           }
         }
       },
@@ -18385,6 +18441,15 @@
             "type": "string"
           }
         }
+      },
+      "GraphNamed": {
+        "type": "string",
+        "description": "What a filter that names one thing (a merge request, a commit) found of it.",
+        "enum": [
+          "here",
+          "outside",
+          "absent"
+        ]
       },
       "GraphOpen": {
         "type": "object",
@@ -26946,6 +27011,24 @@
             "type": "string"
           },
           "ref": {
+            "type": "string"
+          }
+        }
+      },
+      "RefStatus": {
+        "type": "object",
+        "description": "What the workflows a push to a branch started at a commit say together.",
+        "required": [
+          "status",
+          "pipeline_iid"
+        ],
+        "properties": {
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The newest pipeline that tells it, where a link leads."
+          },
+          "status": {
             "type": "string"
           }
         }

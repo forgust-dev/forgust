@@ -1591,6 +1591,9 @@ async fn a_branch_is_read_for_a_block(pool: sqlx::PgPool) {
     let sha = must(git(&work, &["rev-parse", "HEAD~3"]).await);
     assert_eq!(read(&format!("block={web}&q={}", &sha[..9])).await.0, ["feat!: a page"]);
     assert_eq!(read(&format!("block={api}&q={}", &sha[..9])).await.0, [""; 0]);
+    // the branch has it, whatever the block
+    let named = async |block: &str| owner.ok_get(&format!("{graph}?block={block}&q={}", &sha[..9])).await["named"].clone();
+    assert_eq!((named(&web).await, named(&api).await), (json!("here"), json!("outside")));
     assert_eq!(owner.get(&format!("{graph}?block=nowhere")).await.0, 404);
 
     // what each commit changes, and the blocks to choose from

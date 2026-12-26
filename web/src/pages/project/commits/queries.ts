@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, qs, type S } from "../../../api/client";
 import { keepPreviousData, useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "../../../api/query";
+import { keys } from "../../../prefetch";
 import { useProjectEvents } from "../../../shell/live";
 import { readPref, usePref, writePref } from "../../../shell/theme";
 import { withLogos } from "../blockMark";
@@ -14,15 +15,32 @@ import type { Coming, Line } from "./rows";
 // What the commits page asks for. By the branch's name, not by its commit: it moves, and the pages
 // loaded, what is unfolded and what is open stay.
 
-/** A branch's commits, 40 at a time: all of them, a block's, those a search finds. */
-export const useLine = (ctx: Ctx, gitRef: string, block: string, search: string) =>
-  useInfiniteQuery({
+/** A branch's commits, 40 at a time: all of them, a block's, those a search finds. `seen`: where it was at
+ *  the last visit, which tells those that came since. */
+export function useLine(ctx: Ctx, gitRef: string, block: string, search: string, seen: string | undefined) {
+  const qc = useQueryClient();
+  const line = useInfiniteQuery({
     queryKey: ["graph", ctx.p.id, "line", gitRef, block, search],
-    queryFn: ({ pageParam }) => api.get<S["Graph"]>(`${ctx.base}/graph${qs({ ref: gitRef, from: pageParam, block, q: search })}`),
+    queryFn: async ({ pageParam }) => {
+      const page = await api.get<S["Graph"]>(`${ctx.base}/graph${qs({ ref: gitRef, from: pageParam, block, q: search, seen })}`);
+      // the menu's Files stays on the branch read here, which nothing else resolves (ProjectNav)
+      qc.setQueryData<S["RefResolved"]>(keys.resolve(ctx.p.id, gitRef), { ref: gitRef, path: "", commit: page.head });
+      return page;
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next ?? undefined,
     placeholderData: keepPreviousData,
   });
+  // a page left open until a new visit begins: read again in its place, as far down as it was
+  const { refetch } = line;
+  const since = useRef(seen);
+  useEffect(() => {
+    if (since.current === seen) return;
+    since.current = seen;
+    void refetch();
+  }, [seen, refetch]);
+  return line;
+}
 
 /** What is coming into it, and which of them cannot all land. */
 export function useOpen(ctx: Ctx, gitRef: string, tree: boolean) {
@@ -86,8 +104,13 @@ function useOfCommits<A, T, K extends QueryKey>(pages: string[][], query: (shas:
   }, [at]);
 }
 
-export const useStatuses = (ctx: Ctx, pages: string[][]) =>
-  useOfCommits(pages, (shas) => commitStatusesQuery(ctx, shas), (all) => all.map((s): [string, S["CommitStatus"]] => [s.sha, s]));
+/** Commits by the hundred, the most that can be asked about at once: a page may end with all those of a
+ *  large merge request. */
+export const inHundreds = (shas: string[]) => Array.from({ length: Math.ceil(shas.length / 100) }, (_, i) => shas.slice(i * 100, (i + 1) * 100));
+
+/** `on`: the branch whose own pipelines are told apart from the others of its commits. */
+export const useStatuses = (ctx: Ctx, pages: string[][], on: string | undefined) =>
+  useOfCommits(pages, (shas) => commitStatusesQuery(ctx, shas, on), (all) => all.map((s): [string, S["CommitStatus"]] => [s.sha, s]));
 
 export const useSignaturesOf = (ctx: Ctx, pages: string[][]) => useOfCommits(pages, (shas) => signaturesQuery(ctx, shas), (all) => Object.entries(all));
 
@@ -116,17 +139,24 @@ export function useBlocks(ctx: Ctx, pages: string[][]) {
 
 /** The blocks each open merge request changes: as their list asks. One that goes in keeps its own. */
 export function useMrBlocksOf(ctx: Ctx, iids: number[]) {
-  const { data } = useQuery({ ...mrLinesQuery(ctx, iids), meta: { later: true } });
+  const { data, isPlaceholderData } = useQuery({ ...mrLinesQuery(ctx, iids), meta: { later: true } });
   const known = useRef<ReadonlyMap<number, S["MrBlock"][]>>(undefined);
-  return useMemo(() => (known.current = data ? new Map([...(known.current ?? []), ...data.map((l) => [l.iid, l.blocks.blocks] as const)]) : known.current), [data]);
+  return useMemo(() => {
+    if (!data || isPlaceholderData) return known.current;
+    // one it says nothing of changes none
+    const told = new Map(data.map((l) => [l.iid, l.blocks.blocks]));
+    return (known.current = new Map([...(known.current ?? []), ...iids.map((iid) => [iid, told.get(iid) ?? []] as const)]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- those asked for, by their numbers: another answer comes with them
+  }, [data, isPlaceholderData]);
 }
 
-/** What each merge unfolded brought to the branch, by the merge. */
+/** What each merge unfolded brought to the branch, by the merge; not the merges in it, which its count
+ *  leaves out. */
 export function useBrought(ctx: Ctx, merges: { id: string; parents: string[] }[]): ReadonlyMap<string, S["CommitInfo"][]> {
   const asked = useQueries({
     queries: merges.map(({ id, parents: [base, tip] }) => ({
       queryKey: ["graph-brought", ctx.p.id, id],
-      queryFn: () => api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: tip, not: base, per_page: 100 })}`),
+      queryFn: async () => (await api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: tip, not: base, per_page: 100 })}`)).filter((c) => c.parents.length < 2),
       staleTime: Infinity,
       meta: { later: true },
     })),
@@ -149,21 +179,28 @@ const AWAY = 3_600_000;
 /** The branches whose visits are kept, those looked at last. */
 const KEPT = 20;
 
-/** What the visits of a branch become, seen at `head` now. */
-const visited = (had: Visits[string] | undefined, now: Visit): Visits[string] => (!had ? { now } : now.at - had.now.at > AWAY ? { now, was: had.now } : { now, was: had.was });
+const visitsKey = (pid: number) => `commits.seen.${pid}`;
+/** The visit before the one that is going on at this moment. */
+const before = (had: Visits[string] | undefined, at: number) => (had && at - had.now.at > AWAY ? had.now : had?.was);
 
 /** Where the branch was at the last visit, in this browser: none the first time. Opening a commit and
  *  coming back is the same visit; an hour away, or a tab left for as long, begins another. */
-export function useLastVisit(pid: number, branch: string, head: string | undefined): Visit | undefined {
-  const key = `commits.seen.${pid}`;
-  const [all] = usePref<Visits>(key, {});
-  // as it will be once it is kept: said from the first draw on
+export function useLastVisit(pid: number, branch: string): Visit | undefined {
+  const [all] = usePref<Visits>(visitsKey(pid), {});
+  // as it will be once this visit is kept (useLooked): said from the first draw on
   const [came] = useState(Date.now);
+  return before(all[branch], came);
+}
+
+/** Keeps that the branch is looked at, where it is now, for as long as it is. */
+export function useLooked(pid: number, branch: string, head: string | undefined) {
   useEffect(() => {
+    const key = visitsKey(pid);
     if (!head) return;
     const look = () => {
       const had = readPref<Visits>(key, {});
-      const next = { ...had, [branch]: visited(had[branch], { head, at: Date.now() }) };
+      const now = { head, at: Date.now() };
+      const next: Visits = { ...had, [branch]: { now, was: before(had[branch], now.at) } };
       const kept = Object.entries(next).sort(([, a], [, b]) => b.now.at - a.now.at);
       writePref(key, Object.fromEntries(kept.slice(0, KEPT)));
     };
@@ -178,8 +215,7 @@ export function useLastVisit(pid: number, branch: string, head: string | undefin
       document.removeEventListener("visibilitychange", look);
       window.removeEventListener("pagehide", look);
     };
-  }, [key, branch, head]);
-  return head ? visited(all[branch], { head, at: came }).was : undefined;
+  }, [pid, branch, head]);
 }
 
 /** The time, again each minute: a page left open goes from a day to the next. */

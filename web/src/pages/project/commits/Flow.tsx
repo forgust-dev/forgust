@@ -73,8 +73,8 @@ export type FlowProps = {
   signatures?: ReadonlyMap<string, S["Verification"]>;
   blocks?: ReadonlyMap<string, BlockFiles[]>;
   mrBlocks?: ReadonlyMap<number, BlockFiles[]>;
-  /** Where the branch was at the last visit. */
-  seen?: { head: string; at: number };
+  /** When it was looked at last: the commits say which came since. */
+  seen?: { at: number };
   unfolded: ReadonlySet<string>;
   onFold: (row: RowOf<"came">) => void;
   brought?: ReadonlyMap<string, S["CommitInfo"][]>;
@@ -113,8 +113,8 @@ export function Flow(props: FlowProps) {
     if (card) mrs = [...mrs].sort((a, b) => placeIn(order.current, a.iid) - placeIn(order.current, b.iid));
     const all = [...mrs.map((m) => ({ ...laneOfMr(m, mrs), gone: gone.includes(m) })), ...open.branches.map(laneOfBranch)];
     return all.flatMap((l) => {
-      // what its block is may be still asked: it stays until then
-      const its = l.mr ? mrBlocks?.get(l.mr.iid) : l.commits.flatMap((c) => blocks?.get(c.id) ?? []);
+      // what its blocks are may be still asked: it stays until then
+      const its = l.mr ? mrBlocks?.get(l.mr.iid) : blocks?.has(l.commits[0].id) ? l.commits.flatMap((c) => blocks.get(c.id) ?? []) : undefined;
       if (block && its && !its.some((b) => b.block.id === block.id)) return [];
       return (search ? findIn(l, search) : l) ?? [];
     });
@@ -129,11 +129,10 @@ export function Flow(props: FlowProps) {
   const clashes = useMemo(() => clashesOf(conflicts ?? [], lanes.flatMap((l) => (l.mr && !l.gone ? l.mr.iid : [])).reverse()), [conflicts, lanes]);
 
   // ---- what came
-  // the first it had already; the branch rewritten since, the first from before
-  const seenAt = !seen || search || seen.head === head ? -1 : first(commits, (c) => c.id === seen.head) ?? first(commits, (c) => c.committer.time * 1000 <= seen.at) ?? -1;
+  const seenAt = seen && !search ? commits.findIndex((c) => c.unseen === false) : -1;
   const liveAt = first(commits, (c) => !!c.in_production) ?? (ahead?.environment && line.whole && looked ? commits.length : -1);
   const landed = useMemo(() => landings(line, [commits[seenAt]?.id, commits[liveAt]?.id], now), [line, commits, seenAt, liveAt, now]);
-  const health = useMemo(() => healthOf(landed, new Map([...statuses].map(([sha, s]) => [sha, s.status])), line.whole, looked), [landed, statuses, line.whole, looked]);
+  const health = useMemo(() => healthOf(landed, statuses, line.whole, looked), [landed, statuses, line.whole, looked]);
   const rows = useMemo(
     () =>
       rowsOf({
@@ -235,7 +234,7 @@ export function Flow(props: FlowProps) {
         return (
           <div key={r.key} className="flow-row flow-mark seen" data-row={r.key}>
             <span className="flow-says">
-              <Trans t={t} i18nKey={small ? "mark.new" : "mark.seen"} count={seenAt} values={{ branch, when: dayTime(seen!.at, now) }} components={{ b: <strong /> }} />
+              <Trans t={t} i18nKey={small ? "mark.new" : "mark.seen"} count={seenAt} values={{ branch: block?.name ?? branch, when: dayTime(seen!.at, now) }} components={{ b: <strong /> }} />
             </span>
           </div>
         );
@@ -402,9 +401,9 @@ const Lines = memo(function Lines({
 /** What a row says that came after it, or that only some have. */
 type Extra = {
   /** Its pipeline, when it runs or failed. */
-  ci?: S["CommitStatus"];
+  ci?: S["RefStatus"];
   /** It broke the branch, and for how long (`undefined`: it still is). */
-  broke?: { secs?: number; by: S["CommitStatus"] };
+  broke?: { secs?: number; by: S["RefStatus"] };
   /** Whose signature does not hold. */
   unsure?: S["Verification"];
   blocks?: BlockFiles[];
@@ -416,11 +415,13 @@ function extrasOf(rows: Row[], { statuses, signatures, blocks, mrBlocks, block, 
   const elsewhere = line.environments.filter((e) => e.commit !== line.head && e.id !== line.ahead?.environment?.id);
   const of = (commits: { id: string }[], alone: boolean): Extra => {
     const by = commits.find((c) => health.broke.has(c.id));
-    const broken = by && statuses?.get(by.id);
-    const ci = alone ? statuses?.get(commits[0].id) : undefined;
+    const broken = by && statuses?.get(by.id)?.on_ref;
     const secs = by && health.broke.get(by.id);
+    // the branch's own; where a push to it started none, whatever ran for that commit
+    const status = alone ? statuses?.get(commits[0].id) : undefined;
+    const ci = status?.on_ref ?? status;
     return {
-      broke: broken && { secs: secs === undefined ? undefined : secs / 1000, by: broken },
+      broke: broken ? { secs: secs === undefined ? undefined : secs / 1000, by: broken } : undefined,
       ci: ci && ci !== broken && (ci.status === "failed" || isActive(ci.status)) ? ci : undefined,
       unsure: commits.map((c) => signatures?.get(c.id)).find((v) => v && v.verification_status !== "verified"),
       environments: elsewhere.filter((e) => commits.some((c) => c.id === e.commit)),
@@ -940,7 +941,7 @@ function Says({ web, branch, now, line, search, block, older, children }: FlowPr
     // of what was found, how much waits for production
     const waits = line.commits.filter((c) => c.in_production === false).length;
     const known = line.commits.some((c) => c.in_production != null);
-    if (named) parts.push(<Trans t={t} i18nKey={found ? "found.here" : "found.not_here"} values={{ what: search, branch: refName(branch) }} components={{ b }} />);
+    if (named) parts.push(<Trans t={t} i18nKey={`found.${named}`} values={{ what: search, branch: refName(branch), block: block?.name }} components={{ b }} />);
     else if (!found) parts.push(<Trans t={t} i18nKey={older ? "found.none_yet" : "found.none"} values={{ search }} components={{ b }} />);
     else parts.push(<Trans t={t} i18nKey={older ? "found.over" : "found.words"} count={found} values={{ search }} components={{ b }} />);
     if (found && known) parts.push(!waits ? t("found.live") : waits < found ? t("found.some_not_live", { count: waits }) : t("found.not_live"));

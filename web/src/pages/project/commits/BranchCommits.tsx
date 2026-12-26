@@ -12,7 +12,7 @@ import { useLiveUpdates } from "../mrQueries";
 import type { Ctx } from "../Project";
 import { Flow } from "./Flow";
 import { askCard, OpenCard } from "./OpenCard";
-import { useBlocks, useBrought, useGraphLive, useLanding, useLastVisit, useLine, useMinute, useMrBlocksOf, useOpen, useSignaturesOf, useStatuses } from "./queries";
+import { inHundreds, useBlocks, useBrought, useGraphLive, useLanding, useLastVisit, useLine, useLooked, useMinute, useMrBlocksOf, useOpen, useSignaturesOf, useStatuses } from "./queries";
 import { lineOf, type RowOf } from "./rows";
 
 type View = "list" | "tree";
@@ -28,22 +28,27 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const view: View = asked === "tree" || asked === "list" ? asked : last;
   const block = params.get("block") ?? "";
 
-  const line = useLine(ctx, gitRef, block, search);
+  const seen = useLastVisit(pid, gitRef);
+  const line = useLine(ctx, gitRef, block, search, seen?.head);
   const branch = line.data?.pages[0].branch;
   const { open, conflicts } = useOpen(ctx, gitRef, view === "tree" && branch !== false);
   // what is on screen, and what it was asked for: they change together
   const listed = useListed(line, { search, block });
   const read = useMemo(() => line.data && lineOf(line.data.pages), [line.data]);
   const settled = !line.isFetching && !open.isFetching;
+  useLooked(pid, gitRef, branch ? read?.head : undefined);
 
-  const pages = useMemo(() => line.data?.pages.map((p) => p.commits.map((c) => c.id)) ?? [], [line.data]);
+  const pages = useMemo(() => line.data?.pages.flatMap((p) => inHundreds(p.commits.map((c) => c.id))) ?? [], [line.data]);
+  // those of the branches without a merge request, by their last hundred: a block chosen leaves out the
+  // ones that do not change it, and no other list tells it of them
+  const theirs = block ? (open.data?.branches.map((b) => inHundreds(b.commits.map((c) => c.id))[0]) ?? []) : [];
   useCiLive(pid);
   useMapLive(pid);
   useLiveUpdates(pid);
   useGraphLive(pid);
-  const statuses = useStatuses(ctx, pages);
+  const statuses = useStatuses(ctx, pages, branch ? gitRef : undefined);
   const signatures = useSignaturesOf(ctx, pages);
-  const blocks = useBlocks(ctx, pages);
+  const blocks = useBlocks(ctx, [...pages, ...theirs]);
   const mrBlocks = useMrBlocksOf(ctx, open.data?.merge_requests.map((m) => m.iid) ?? []);
   const nameOf = (id: string) => blocks.all.find((b) => b.id === id)?.name ?? id;
 
@@ -57,7 +62,6 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   }, []);
   const brought = useBrought(ctx, read?.commits.filter((c) => c.brought && unfolded.has(c.id)) ?? []);
 
-  const seen = useLastVisit(pid, gitRef, branch ? read?.head : undefined);
   const now = useMinute();
   const qc = useQueryClient();
   const onAsk = useCallback((iid: number) => askCard(qc, ctx, iid), [qc, ctx]);

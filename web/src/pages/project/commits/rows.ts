@@ -238,15 +238,16 @@ export type Health = {
   runs: Set<string>;
 };
 
-/** `looked`: some of its commits alone (a search, a block), each telling its own pipeline. A canceled
+/** By the pipelines a push to it started (`on_ref`): a tag's that failed, or another branch's, did not break
+ *  it. `looked`: some of its commits alone (a search, a block), each telling its own pipeline. A canceled
  *  pipeline, or none, changes nothing; who broke it is said once a commit before is known to have passed. */
-export function healthOf(landed: Landed[], status: ReadonlyMap<string, string>, whole: boolean, looked: boolean): Health {
+export function healthOf(landed: Landed[], statuses: ReadonlyMap<string, S["CommitStatus"]>, whole: boolean, looked: boolean): Health {
   const health: Health = { red: new Set(), broke: new Map(), runs: new Set() };
   let stood: "fine" | "broken" | undefined = whole ? "fine" : undefined;
   let by: { id: string; at: number } | undefined;
   for (const l of [...landed].reverse()) {
     for (const c of [...l.commits].reverse()) {
-      const s = status.get(c.id);
+      const s = statuses.get(c.id)?.on_ref?.status;
       if (s && isActive(s)) health.runs.add(c.id);
       if (looked) {
         if (s === "failed") health.red.add(c.id);

@@ -15,13 +15,13 @@ use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::folder_block::of_files;
+use super::folder_block::{of_file, stand_for};
 use super::repo::{commit_of, readable};
 use super::smart_view::{MapBlock, ShownMap, kept_if_on};
 use crate::auth::{ClientIp, Principal, Viewer, heavy_read_allowed};
 use crate::error::{ApiError, ApiResult};
 use crate::services::bot::labels::is_breaking;
-use crate::services::graph::{AT_ONCE, Ahead, Branch, Line, MANY, kept};
+use crate::services::graph::{AT_ONCE, Ahead, Branch, Line, MANY, Named, kept};
 use crate::services::mr::{MergeStatus, conflicts_between, merge_status};
 use crate::state::{AppState, ResponseCache};
 
@@ -51,6 +51,8 @@ pub struct GraphQuery {
     block: Option<String>,
     /// Only the commits whose message has these words, a merge request (`!12`), or a commit by the start of its SHA.
     q: Option<String>,
+    /// The commit the branch was at when it was last looked at: `unseen` tells those that came since.
+    seen: Option<String>,
 }
 
 /// A page of a branch's own line of commits, newest first: a merge is one commit.
@@ -60,9 +62,9 @@ pub struct Graph {
     pub head: String,
     /// Whether it is a branch (else a tag or a commit): what can be coming into it is told by `graph/open`.
     pub branch: bool,
-    /// Whether `q` named one thing (a merge request, a commit): the commits it is on the line, not
-    /// those that say it.
-    pub named: bool,
+    /// What `q` found when it names one thing (a merge request, a commit): the commits it is on the
+    /// line, not those that say it. None: it is words, or nothing.
+    pub named: Option<Named>,
     pub commits: Vec<GraphCommit>,
     /// `from` of the next page; none once the whole line was read. With `q` or `block`, a page that
     /// is not full and has one is a search that ran out of time there.
@@ -92,6 +94,8 @@ pub struct GraphCommit {
     pub brought: Option<usize>,
     /// Whether production has it; none without one.
     pub in_production: Option<bool>,
+    /// With `seen`: whether it came since; none when that commit is gone.
+    pub unseen: Option<bool>,
 }
 
 impl GraphCommit {
@@ -107,6 +111,7 @@ impl GraphCommit {
             breaking,
             brought: None,
             in_production: None,
+            unseen: None,
         }
     }
 }
@@ -195,13 +200,13 @@ pub async fn show(
     let line = async {
         let line = match words {
             Some(w) => match branch.named(&w, &paths).await? {
-                Some(line) => return Ok((line, true)),
+                Some((found, line)) => return Ok((line, Some(found))),
                 None => branch.found(&from, &TrunkFilter { words: Some(w), ..paths.clone() }, PER_PAGE).await?,
             },
             None if !paths.is_empty() => branch.found(&from, &paths, PER_PAGE).await?,
             None => branch.line(&from, PER_PAGE).await?,
         };
-        Ok((line, false))
+        Ok((line, None))
     };
     // beside the commits, never in their place
     let ahead = async {
@@ -215,8 +220,13 @@ pub async fn show(
         };
         Ok(ahead.map(|a| (a, in_block)))
     };
+    let unseen = async {
+        let seen = q.seen.as_deref().filter(|s| forgust_storage::is_valid_oid(s))?;
+        // it may be gone (the branch rewritten): nothing is said then
+        Some(branch.without(Some(seen), &TrunkFilter::default()).await.ok()?.into_iter().collect::<HashSet<String>>())
+    };
     let is_branch = async { ApiResult::Ok(crate::services::edits::qualify(&state, p.id, &name).await?.starts_with("refs/heads/")) };
-    let ((line, named), ahead, is_branch) = tokio::try_join!(line, ahead, is_branch)?;
+    let ((line, named), ahead, is_branch, unseen) = tokio::try_join!(line, ahead, is_branch, async { Ok(unseen.await) })?;
     let Line { mut commits, by, merged, next } = line;
     let ids: Vec<String> = commits.iter().map(|c| c.id.clone()).collect();
     let merges = commits.iter().filter(|c| c.parents.len() > 1).map(|c| (c.id.clone(), c.parents.clone())).collect();
@@ -231,7 +241,8 @@ pub async fn show(
     let mut out = Vec::with_capacity(commits.len());
     for (c, by) in commits.into_iter().zip(by) {
         let (brought, in_production) = (brought.get(&c.id).copied(), missing.as_ref().map(|m| !m.contains(&c.id)));
-        out.push(GraphCommit { merge_request: by.map(|m| merged[m].iid), brought, in_production, ..GraphCommit::new(c) });
+        let unseen = unseen.as_ref().map(|u| u.contains(&c.id));
+        out.push(GraphCommit { merge_request: by.map(|m| merged[m].iid), brought, in_production, unseen, ..GraphCommit::new(c) });
     }
     let here: HashSet<&String> = ids.iter().collect();
     Ok(Json(Graph {
@@ -294,15 +305,19 @@ async fn releases_on(state: &AppState, p: &Project, commits: &[String]) -> ApiRe
 
 // ------------------------------------------------------------------ its blocks
 
-/// The files and folders of a block of the Smart View, without those of the blocks inside it. None:
-/// no such block, or one without files of its own (a service).
+/// The files and folders of a block of the Smart View, without those of the blocks inside it; what
+/// stands for it (the file of its image) with them, as a commit's row counts it. None: no such block,
+/// or one without files of its own (a service).
 fn paths_of(shown: &ShownMap, block: &str) -> Option<TrunkFilter> {
     let b = shown.map.blocks.iter().find(|b| b.id == block && !b.roots.is_empty())?;
+    let stands = stand_for(&shown.map);
+    let (its, others): (Vec<&MapBlock>, Vec<&MapBlock>) =
+        shown.map.blocks.iter().partition(|o| o.id == b.id || stands.get(o.id.as_str()) == Some(&b.id.as_str()));
     let whole = b.roots.iter().any(|r| r.path == ".");
-    let only: Vec<String> = if whole { Vec::new() } else { b.roots.iter().map(|r| r.path.clone()).collect() };
+    let roots = |of: &[&MapBlock]| of.iter().flat_map(|o| &o.roots).map(|r| r.path.clone()).collect::<Vec<String>>();
+    let only = if whole { Vec::new() } else { roots(&its) };
     let inside = |path: &str| whole || only.iter().any(|o| path.strip_prefix(o.as_str()).is_some_and(|rest| rest.starts_with('/')));
-    let others = shown.map.blocks.iter().filter(|o| o.id != b.id).flat_map(|o| &o.roots);
-    let except = others.map(|r| r.path.clone()).filter(|path| path != "." && inside(path)).collect();
+    let except = roots(&others).into_iter().filter(|path| path != "." && inside(path)).collect();
     Some(TrunkFilter { only, except, words: None })
 }
 
@@ -368,11 +383,12 @@ pub async fn blocks(
     let commits: Vec<String> = q.commits.split(',').filter(|c| forgust_storage::is_valid_oid(c)).take(200).map(str::to_string).collect();
     let key = ResponseCache::key(p.id, "files-changed", &[&commits.join(",")]);
     let files: Vec<(String, Vec<String>)> = kept(&state, key, async { Ok(state.storage.files_changed(p.id, &commits).await?) }).await?;
+    let stands = stand_for(&shown.map);
     let mut changed: Vec<ChangedBlock> = Vec::new();
     let mut places: HashMap<&str, usize> = HashMap::new();
     for (sha, paths) in &files {
         let mut counts: Vec<(&MapBlock, usize)> = Vec::new();
-        for b in of_files(&shown, &paths.iter().map(String::as_str).collect::<Vec<_>>()).into_iter().flatten() {
+        for b in paths.iter().filter_map(|path| of_file(&shown, &stands, path)) {
             match counts.iter_mut().find(|(x, _)| x.id == b.id) {
                 Some((_, n)) => *n += 1,
                 None => counts.push((b, 1)),
@@ -425,7 +441,7 @@ pub struct ComingMergeRequest {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub breaking: bool,
-    /// The open merge request it is on: its line leaves that one's.
+    /// The open merge request it is on, never in a circle: its line leaves that one's.
     pub on: Option<i64>,
     /// The commit of the branch its line leaves, else the one the merge request it is on leaves.
     pub base: Option<String>,
@@ -470,10 +486,11 @@ pub async fn open(
     let branch = Branch { state: &state, project: p.id, name: &name, head: &head };
     let into = [name.clone()];
     let also: Vec<i64> = q.also.split(',').filter_map(|x| x.trim().parse().ok()).take(10).collect();
-    let (mut mrs, total, asked) = tokio::try_join!(
+    let (mut mrs, total, asked, rules) = tokio::try_join!(
         mrdb::open_into(&state.db, p.id, &into, SHOWN),
         mrdb::count_open_into(&state.db, p.id, &name),
-        mrdb::opened_by_iids(&state.db, p.id, &also)
+        mrdb::opened_by_iids(&state.db, p.id, &also),
+        forgust_db::protected_branches::list(&state.db, p.id)
     )?;
     let known = |mrs: &[MergeRequest], m: &MergeRequest| mrs.iter().any(|x| x.id == m.id);
     for m in asked {
@@ -481,19 +498,22 @@ pub async fn open(
             mrs.push(m);
         }
     }
-    // the layers of a stack, each on the branch of the one below
+    // the layers of a stack, each on the branch of the one below; not what goes into a branch kept for
+    // good (`develop`), which lands there whenever it is ready, nor this one on its way into another
+    let is_kept = |b: &str| !forgust_db::protected_branches::matching(&rules, b).is_empty();
     let mut under = 0;
     while under < mrs.len() && mrs.len() < LANES {
-        let sources: Vec<String> = mrs[under..].iter().map(|m| m.source_branch.clone()).filter(|b| *b != name).collect();
+        let below = mrs[under..].iter().filter(|m| m.stack_id.is_some() || !is_kept(&m.source_branch));
+        let sources: Vec<String> = below.map(|m| m.source_branch.clone()).collect();
         under = mrs.len();
         for m in mrdb::open_into(&state.db, p.id, &sources, LANES as i64).await? {
-            if mrs.len() < LANES && !known(&mrs, &m) {
+            if mrs.len() < LANES && m.source_branch != name && !known(&mrs, &m) {
                 mrs.push(m);
             }
         }
     }
     let total = total + mrs.iter().filter(|m| m.target_branch != name).count() as i64;
-    let (merge_requests, branches) = tokio::join!(coming(&branch, &v, &p, mrs), working(&branch, &p));
+    let (merge_requests, branches) = tokio::join!(coming(&branch, &v, &p, mrs), working(&branch, &p, is_kept));
     // beside the merge requests, never in their place
     let branches = branches.unwrap_or_else(|e| {
         tracing::warn!(project_id = p.id, error = ?e, "the branches without a merge request not read");
@@ -547,16 +567,16 @@ async fn coming(branch: &Branch<'_>, v: &Principal, p: &Project, mrs: Vec<MergeR
         })
         .collect();
     let read: Vec<(Option<String>, Vec<CommitInfo>)> = stream::iter(reads).buffered(AT_ONCE).collect().await;
+    // the one each is on: its head is among its commits, else it is meant to go into that one's branch
+    let below = |i: usize| {
+        let head_of = |c: &CommitInfo| (0..mrs.len()).find(|j| *j != i && read[*j].0.as_ref() == Some(&c.id));
+        let into = || mrs.iter().position(|x| x.id != mrs[i].id && x.source_branch == mrs[i].target_branch);
+        read[i].1.iter().skip(1).find_map(head_of).or_else(into)
+    };
+    let below = straight((0..mrs.len()).map(below).collect());
     let mut out = Vec::with_capacity(mrs.len());
     for (i, m) in mrs.iter().enumerate() {
-        let (tip, commits) = &read[i];
-        // on another: its head is among these commits, else it is meant to go into that one's branch
-        let head_of = |c: &CommitInfo| (0..mrs.len()).find(|j| *j != i && read[*j].0.as_ref() == Some(&c.id));
-        let on = commits
-            .iter()
-            .skip(1)
-            .find_map(head_of)
-            .or_else(|| mrs.iter().position(|x| x.id != m.id && x.source_branch == m.target_branch));
+        let ((tip, commits), on) = (&read[i], below[i]);
         let theirs: HashSet<&str> = on.iter().flat_map(|j| &read[*j].1).map(|c| c.id.as_str()).collect();
         // its layer's commits start above what the one below was then, whatever became of it since
         let start = m.stack_base_sha.as_ref().filter(|_| on.is_some()).and_then(|b| commits.iter().position(|c| c.id == *b));
@@ -612,9 +632,16 @@ async fn coming(branch: &Branch<'_>, v: &Principal, p: &Project, mrs: Vec<MergeR
     Ok(stream::iter(reads).buffered(AT_ONCE).collect().await)
 }
 
+/// What each is on, without the circles two branches make when each is to go into the other: those are
+/// on nothing.
+fn straight(on: Vec<Option<usize>>) -> Vec<Option<usize>> {
+    let back = |i: usize| std::iter::successors(on[i], |j| on[*j]).take(on.len()).any(|j| j == i);
+    (0..on.len()).map(|i| on[i].filter(|_| !back(i))).collect()
+}
+
 /// The branches pushed lately without a merge request, the newest first: a push is not dated, its
 /// last commit is.
-async fn working(branch: &Branch<'_>, p: &Project) -> ApiResult<Vec<ComingBranch>> {
+async fn working(branch: &Branch<'_>, p: &Project, is_kept: impl Fn(&str) -> bool) -> ApiResult<Vec<ComingBranch>> {
     let state = branch.state;
     let since = Utc::now().timestamp() - RECENT_DAYS * 24 * 3600;
     let refs = state.storage.refs(p.id, "refs/heads/").await?;
@@ -626,13 +653,12 @@ async fn working(branch: &Branch<'_>, p: &Project) -> ApiResult<Vec<ComingBranch
         .take(50)
         .collect();
     let names: Vec<String> = recent.iter().map(|(name, _)| name.clone()).collect();
-    let (theirs, rules) =
-        tokio::try_join!(mrdb::from_branches(&state.db, p.id, &names), forgust_db::protected_branches::list(&state.db, p.id))?;
+    let theirs = mrdb::from_branches(&state.db, p.id, &names).await?;
     let mut out = Vec::new();
     for (name, sha) in recent {
         // one with a merge request, open or that took it as it is, and one kept for good (a release's)
         let told = theirs.iter().any(|(b, open, head)| *b == name && (*open || head.as_ref() == Some(&sha)));
-        if told || !forgust_db::protected_branches::matching(&rules, &name).is_empty() {
+        if told || is_kept(&name) {
             continue;
         }
         let mut own = own_commits(branch, &sha).await?;
@@ -720,7 +746,28 @@ pub async fn conflicts(
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::*;
+    use crate::api::folder_block::tests::shop;
+
+    #[test]
+    fn a_block_is_read_with_what_stands_for_it() {
+        let shown = shop();
+        let paths = |block: &str| paths_of(&shown, block).map(|f| (f.only.join(" "), f.except.join(" ")));
+        let of = |only: &str, except: &str| Some((only.to_string(), except.to_string()));
+        // its image's file is in its folder; the tables are another block's
+        assert_eq!(paths("api"), of("crates/api crates/api/Dockerfile", "crates/api/migrations"));
+        // the image's is elsewhere
+        assert_eq!(paths("worker"), of("worker docker/worker.Dockerfile", ""));
+        assert_eq!(paths("image-all"), of("docker/all.Dockerfile", ""));
+        assert_eq!((paths("db"), paths("nowhere")), (None, None));
+    }
+
+    #[test]
+    fn two_that_go_into_each_other_are_on_nothing() {
+        // the first is on the second, and back; the third is on the first; the fourth is alone, the last on it
+        assert_eq!(straight(vec![Some(1), Some(0), Some(0), None, Some(3)]), [None, None, Some(0), None, Some(3)]);
+        assert_eq!(straight(vec![Some(1), Some(2), Some(0)]), [None; 3]);
+    }
 
     #[test]
     fn what_one_types_is_one_line() {

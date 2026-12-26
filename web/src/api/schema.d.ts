@@ -8058,7 +8058,7 @@ export interface components {
             iid: number;
             /**
              * Format: int64
-             * @description The open merge request it is on: its line leaves that one's.
+             * @description The open merge request it is on, never in a circle: its line leaves that one's.
              */
             on?: number | null;
             source_branch: string;
@@ -8094,6 +8094,7 @@ export interface components {
         };
         /** @description A commit's status for commit lists. */
         CommitStatus: {
+            on_ref?: components["schemas"]["RefStatus"] | null;
             /**
              * Format: int64
              * @description The newest pipeline that tells it, where a link leads.
@@ -9023,11 +9024,7 @@ export interface components {
             head: string;
             /** @description The merge requests these commits came by. */
             merge_requests: components["schemas"]["GraphMergeRequest"][];
-            /**
-             * @description Whether `q` named one thing (a merge request, a commit): the commits it is on the line, not
-             *     those that say it.
-             */
-            named: boolean;
+            named?: components["schemas"]["GraphNamed"] | null;
             /**
              * @description `from` of the next page; none once the whole line was read. With `q` or `block`, a page that
              *     is not full and has one is a search that ran out of time there.
@@ -9076,6 +9073,8 @@ export interface components {
             merge_request?: number | null;
             parents: string[];
             subject: string;
+            /** @description With `seen`: whether it came since; none when that commit is gone. */
+            unseen?: boolean | null;
         };
         /** @description Two open merge requests of which only one can merge as it is. */
         GraphConflict: {
@@ -9107,6 +9106,11 @@ export interface components {
             source_branch: string;
             title: string;
         };
+        /**
+         * @description What a filter that names one thing (a merge request, a commit) found of it.
+         * @enum {string}
+         */
+        GraphNamed: "here" | "outside" | "absent";
         /** @description What is coming into a branch. */
         GraphOpen: {
             /** @description The branches pushed lately without a merge request. */
@@ -12142,6 +12146,15 @@ export interface components {
             commit: string;
             path: string;
             ref: string;
+        };
+        /** @description What the workflows a push to a branch started at a commit say together. */
+        RefStatus: {
+            /**
+             * Format: int64
+             * @description The newest pipeline that tells it, where a link leads.
+             */
+            pipeline_iid: number;
+            status: string;
         };
         Reference: {
             /**
@@ -17618,7 +17631,12 @@ export interface operations {
     };
     commit_statuses: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Whole SHAs, `,` between them: 200 at most */
+                shas: string;
+                /** @description A branch: `on_ref` tells what its own pipelines say, those a push to it started */
+                ref?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -21079,6 +21097,8 @@ export interface operations {
                 block: string | null;
                 /** @description Only the commits whose message has these words, a merge request (`!12`), or a commit by the start of its SHA. */
                 q: string | null;
+                /** @description The commit the branch was at when it was last looked at: `unseen` tells those that came since. */
+                seen: string | null;
             };
             cookie?: never;
         };

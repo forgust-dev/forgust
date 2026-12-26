@@ -84,17 +84,19 @@ fn is_whole(b: &MapBlock) -> bool {
 /// made of. Never the whole repository's: each file would say the same.
 pub(super) fn of_files<'a>(shown: &'a ShownMap, paths: &[&str]) -> Vec<Option<&'a MapBlock>> {
     let stands = stand_for(&shown.map);
-    let one = |path: &str| {
-        let id = shown.block_of(path)?.id.as_str();
-        let id = stands.get(id).copied().unwrap_or(id);
-        shown.map.blocks.iter().find(|b| b.id == id).filter(|b| !is_whole(b))
-    };
-    paths.iter().map(|p| one(p)).collect()
+    paths.iter().map(|p| of_file(shown, &stands, p).filter(|b| !is_whole(b))).collect()
+}
+
+/// The block a file is in, `stands` ([`stand_for`]) said in place of it.
+pub(super) fn of_file<'a>(shown: &'a ShownMap, stands: &HashMap<&str, &str>, path: &str) -> Option<&'a MapBlock> {
+    let id = shown.block_of(path)?.id.as_str();
+    let id = stands.get(id).copied().unwrap_or(id);
+    shown.map.blocks.iter().find(|b| b.id == id)
 }
 
 /// Those that stand for another here: an image for the block it is made of (the one it lies in when
 /// it builds it, else the only one it builds), a service for the one its image is.
-fn stand_for(map: &RepoMap) -> HashMap<&str, &str> {
+pub(super) fn stand_for(map: &RepoMap) -> HashMap<&str, &str> {
     let mut links: HashMap<(&str, MapLinkKind), Vec<&str>> = HashMap::new();
     for l in map.links.iter().filter(|l| matches!(l.kind, MapLinkKind::Builds | MapLinkKind::Runs)) {
         links.entry((&l.from, l.kind)).or_default().push(&l.to);
@@ -145,7 +147,7 @@ fn around<'a>(map: &'a RepoMap, b: &MapBlock) -> (NearBlocks, NearBlocks) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::api::smart_view::MapLink;
     use crate::api::smart_view::tests::{a_block, a_map};
@@ -160,7 +162,7 @@ mod tests {
 
     /// An API and its library, a worker, each with its image and the service that runs it; a database;
     /// one image more, that ships both.
-    fn shop() -> ShownMap {
+    pub(in crate::api) fn shop() -> ShownMap {
         let image = |id, root, parent| of_kind(MapKind::Docker, parent, a_block(id, root, &[]));
         let service = |id| MapBlock { roots: Vec::new(), ..of_kind(MapKind::Service, None, a_block(id, "", &[])) };
         let mut shown = a_map(vec![

@@ -231,6 +231,20 @@ test("a branch broken then fixed, what production lacks, and what is new since t
     await page.getByRole("radio", { name: "Tree" }).check({ force: true });
     await expect(page.locator(".flow.tree")).toBeVisible();
     expect(await order()).toEqual(["fix: that way", "another way", "since your last visit", "In production", "init"]);
+
+    // a branch that starts there has the commit that failed, and was not broken by it
+    onMain(on, () => on.git("push", "-q", "origin", "HEAD:refs/heads/later"));
+    await page.goto(`${web}/-/commits/later?view=list`);
+    const another = row(page, "feat!: another way");
+    await expect(another.getByRole("link", { name: /failed/i })).toHaveAttribute("href", `${web}/-/pipelines/2`);
+    await expect(another).not.toContainText("Broke");
+    // what runs there says nothing of main, either
+    await expect(row(page, "fix: that way").locator(".st")).toBeVisible();
+    // the menu's Files follows the branch
+    if (!isMobile(page)) await expect(page.locator("nav").getByRole("link", { name: "Files" })).toHaveAttribute("href", `${web}/-/tree/later`);
+    await page.goto(`${web}/-/commits/main?view=list`);
+    await expect(another).toContainText(/Broke main for \d+s/);
+    await expect(row(page, "fix: that way").locator(".st")).toHaveCount(0);
   } finally {
     runner.close();
     await remove();
@@ -252,9 +266,9 @@ test("without a production it counts from the last release; a filter and a block
     await page.goto(`${web}/-/commits/main`);
     await expect(says(page)).toContainText("Last commit just now");
     await api("post", `/projects/${project.id}/releases`, { tag_name: "v1.0.0", ref: "main", name: "First" });
-    let sha = "";
+    let [hooks, sha] = ["", ""];
     onMain(on, () => {
-      commit("feat: webhooks", { "api/src/main.rs": "fn main() { store::get() }\n" });
+      hooks = commit("feat: webhooks", { "api/src/main.rs": "fn main() { store::get() }\n" });
       sha = commit("fix: read twice", { "store/src/lib.rs": "pub fn get() { get() }\n" });
       commit("fix: a webhook is sent once\n\nBREAKING CHANGE: retries are gone", { "api/src/main.rs": "fn main() {}\n", "README.md": "# Found\n" });
     });
@@ -293,6 +307,11 @@ test("without a production it counts from the last release; a filter and a block
     await expect(titles(page, ".flow-came")).toHaveText(["fix: read twice", "init"]);
     await expect(says(page)).toContainText("1 of 3 commits since First changes store");
     await expect(row(page, "fix: read twice").getByRole("link", { name: "store" })).toHaveCount(0);
+    // one that is there, and has nothing to do with it
+    await filter.fill(hooks.slice(0, 8));
+    await expect(says(page)).toHaveText(`${hooks.slice(0, 8)} is in main, but changes nothing in store`);
+    await filter.fill("");
+    await expect(page).toHaveURL(/\?block=store$/);
     await page.reload();
     await expect(titles(page, ".flow-came")).toHaveText(["fix: read twice", "init"]);
 

@@ -1133,22 +1133,35 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
     deployed(&srv, proj, "us", "production", 8, &ahead, "success").await;
     assert_eq!(owner.ok_get(&graph).await["ahead"]["commits"], 0);
 
+    // what came since somebody looked at it, from there or from beside it
+    let unseen = async |seen: &str| {
+        let g = owner.ok_get(&format!("{graph}?seen={seen}")).await;
+        g["commits"].as_array().unwrap().iter().map(|c| c["unseen"].as_bool()).collect::<Vec<_>>()
+    };
+    let since = |n: usize| (0..11).map(|i| Some(i < n)).collect::<Vec<_>>();
+    assert_eq!(unseen(&rebased).await, since(4));
+    assert_eq!(unseen(side).await, since(3));
+    assert_eq!(unseen(&"9".repeat(40)).await, [None; 11], "a commit that is gone");
+
     // by words, in the whole message; each still told by its merge request, whose last commit may not say them
     let found = async |q: &str| {
         let g = owner.ok_get(&format!("{graph}?q={q}")).await;
-        assert_eq!(g["named"], q.starts_with('!') || q.len() >= 8 && q.chars().all(|c| c.is_ascii_hexdigit()), "{q}");
-        rows(&g).into_iter().map(|(title, mr, _)| (title, mr)).collect::<Vec<_>>()
+        (g["named"].clone(), rows(&g).into_iter().map(|(title, mr, _)| (title, mr)).collect::<Vec<_>>())
     };
     let one_row = |title: &str, mr: Option<i64>| vec![(title.to_string(), mr)];
-    assert_eq!(found("THREE%20A").await, one_row("feat: three a", Some(three)));
-    assert_eq!(found("not%20at%20all").await, one_row("docs: typo", None));
-    assert_eq!(found("nowhere").await, []);
-    assert_eq!(found("!2").await, one_row("Title of two", Some(two)));
-    assert_eq!(found("!3").await.len(), 3);
-    assert_eq!(found("!99").await, []);
-    assert_eq!(found(&squashed[..8]).await, one_row("Title of two", Some(two)));
+    let (words, here, absent) = (json!(null), json!("here"), json!("absent"));
+    assert_eq!(found("THREE%20A").await, (words.clone(), one_row("feat: three a", Some(three))));
+    assert_eq!(found("not%20at%20all").await, (words.clone(), one_row("docs: typo", None)));
+    assert_eq!(found("nowhere").await, (words.clone(), vec![]));
+    assert_eq!(found("!2").await, (here.clone(), one_row("Title of two", Some(two))));
+    assert_eq!(found("!3").await.1.len(), 3);
+    assert_eq!(found("!99").await, (absent.clone(), vec![]));
+    assert_eq!(found(&squashed[..8]).await, (here.clone(), one_row("Title of two", Some(two))));
+    // squashed: what it was made of never came
+    let was = must(git(&work, &["rev-parse", "two"]).await);
+    assert_eq!(found(&was[..8]).await, (absent, vec![]));
     // a commit beside the branch: the merge that brought it
-    assert_eq!(found(&side[..10]).await, one_row("Merge the side", None));
+    assert_eq!(found(&side[..10]).await, (here, one_row("Merge the side", None)));
 
     // a page never ends in the middle of a rebase
     push_main(&srv, &work, async || {
@@ -1169,6 +1182,13 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
     let second = owner.ok_get(&format!("{graph}?from={squashed}")).await;
     assert_eq!((rows(&second).len(), &second["next"]), (4, &json!(null)));
     assert_eq!(owner.get(&format!("{graph}?from=main")).await.0, 400);
+
+    // pushed in the words of a commit of the merge request that came after it: its own, that one was squashed
+    push_main(&srv, &work, async || commit_file(&work, "five.md", "x", "five a").await).await;
+    let five = opened(&srv, &owner, proj, &work, "five", "main", &["five a", "five b"], "main").await;
+    merge(five, "squash").await;
+    let (_, rows_of_five) = found("five%20a").await;
+    assert!(rows_of_five.contains(&("five a".to_string(), None)), "{rows_of_five:?}");
 
     // a private project is not there for the others
     let stranger = srv.user("sam", false).await;
@@ -1256,4 +1276,17 @@ async fn what_is_coming_into_a_branch(pool: sqlx::PgPool) {
     assert_eq!(must(git(&work, &["show", "-s", "--format=%ct", &start]).await), made.to_string());
     // only branches have something coming
     assert_eq!(owner.get(&format!("{graph}/open?ref={start}")).await.0, 404);
+
+    // two branches that go into each other: main's way into `develop` is not coming into main
+    let develop = opened(&srv, &owner, proj, &work, "develop", "main", &["develop a"], "main").await;
+    let feature = opened(&srv, &owner, proj, &work, "feature", "develop", &["feature a"], "develop").await;
+    push_main(&srv, &work, async || commit_file(&work, "main.md", "3", "main moves once more").await).await;
+    let back = json!({ "source_branch": "main", "target_branch": "develop", "title": "Take main back" });
+    let back = owner.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), back).await["iid"].as_i64().unwrap();
+    let iids = shown("").await.1;
+    assert!(iids.contains(&develop) && iids.contains(&feature) && !iids.contains(&back), "{iids:?}");
+    // once `develop` is kept for good, what goes into it does not wait for it to land
+    owner.ok_post(&format!("/api/v1/projects/{proj}/protected_branches"), json!({ "name": "develop" })).await;
+    let iids = shown("").await.1;
+    assert!(iids.contains(&develop) && !iids.contains(&feature), "{iids:?}");
 }

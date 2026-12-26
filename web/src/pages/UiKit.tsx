@@ -256,7 +256,7 @@ const FLOW = (() => {
     { iid: 23, sha: ["e4e19b68"], title: "perf: the catalog is read once", by: "bob", at: on(4, 9, 48), from: "catalog" },
   ];
   const commits = merged.flatMap(({ iid, sha, title, by, at, brought }, i) =>
-    sha.map((id, k) => commit(id, k ? ["refunds: tests", "refunds: a route"][k - 1] : title, by, at, { merge_request: iid, brought, in_production: i > 6 })),
+    sha.map((id, k) => commit(id, k ? ["refunds: tests", "refunds: a route"][k - 1] : title, by, at, { merge_request: iid, brought, in_production: i > 6, unseen: i < 6 })),
   );
   const [head, , broke] = commits;
   const env = (id: number, name: string, commit: string, at: number) => ({ id, name, tier: name, commit, deployed_at: iso(at) });
@@ -270,7 +270,6 @@ const FLOW = (() => {
     released: new Map([[release.id, [{ commit: release.id, tag: "v1.4.0", name: "1.4.0", released_at: iso(on(1, 10, 5)) }]]]),
     environments: [live, env(2, "staging", head.id, on(0, 15, 24))],
     ahead: { environment: live, since: release.id, commits: 9, breaking: 1 },
-    named: false,
     whole: false,
   };
   // what is coming
@@ -302,7 +301,7 @@ const FLOW = (() => {
     coming(34, "Wrap it as a gift", "alice", "gift-wrap", [["f6b9dce5", "A ribbon, too", on(1, 11, 30)]], undefined, { can_merge: false }, { draft: true }),
   ];
   const branch = { name: "dark-mail", commits: [commit("a7caedf6", "Try the mail in the dark", "alice", on(0, 15, 2))], base: broke.id, base_at: iso(on(0, 14, 20)) };
-  const ran = (c: Commit, status: string, pipeline_iid: number): [string, S["CommitStatus"]] => [c.id, { sha: c.id, status, pipeline_iid, pipelines: [] }];
+  const ran = (c: Commit, status: string, pipeline_iid: number): [string, S["CommitStatus"]] => [c.id, { sha: c.id, status, pipeline_iid, pipelines: [], on_ref: { status, pipeline_iid } }];
   const its = (...blocks: S["MapBlock"][]) => blocks.map((block, i) => ({ block, files: 9 - i }));
   return {
     web: "#ui",
@@ -314,7 +313,7 @@ const FLOW = (() => {
     statuses: new Map([ran(head, "running", 62), ran(commits[1], "success", 61), ran(broke, "failed", 60), ran(commits[5], "success", 58), ran(commits[8], "success", 57)]),
     blocks: new Map([[head.id, its(SHOP_WEB)], [commits[1].id, its(SHOP_API)], [broke.id, its(SHOP_API, SHOP_WORKER)], [commits[5].id, its(SHOP_API)], [commits[8].id, its(SHOP_WEB, SHOP_API, SHOP_DB)]]),
     mrBlocks: new Map([[35, its(SHOP_WORKER, SHOP_API)], [36, its(SHOP_WORKER)], [32, its(SHOP_WEB)], [33, its(SHOP_WEB, SHOP_API)], [34, its(SHOP_WEB)]]),
-    seen: { head: commits[6].id, at: on(0, 9, 45) },
+    seen: { at: on(0, 9, 45) },
     brought: new Map([[commits[8].id, ["gift cards: the mail", "gift cards: a balance", "gift cards: the code"].map((subject, i) => ({ ...commit(`${i}b4bab63`, subject, "carol", on(2, 10, i)), body: "" }))]]),
   } satisfies Partial<FlowProps>;
 })();
