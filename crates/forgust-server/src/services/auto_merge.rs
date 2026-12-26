@@ -77,6 +77,9 @@ pub async fn enable(
     if !status.conflicts.is_empty() {
         return Err(ApiError::conflict("there are merge conflicts: resolve them first"));
     }
+    if status.merge_trains_enabled {
+        return Err(super::mr::use_the_train());
+    }
     let waiting = status.pipeline_status.as_deref().is_some_and(|s| ACTIVE.contains(&s));
     if status.can_merge && !waiting {
         mr::merge(

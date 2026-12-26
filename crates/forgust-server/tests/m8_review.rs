@@ -349,7 +349,7 @@ async fn code_owners_must_approve_when_the_branch_says_so(pool: sqlx::PgPool) {
     assert_eq!(co["file_owners"]["README.md"], json!(["dave", "olivia"]));
     let default = co["sections"].as_array().unwrap().iter().find(|s| s["name"] == "").unwrap();
     assert_eq!(default["files"], json!(["README.md", "src/main.rs"]));
-    assert_eq!(default["owners"], json!(["alice", "olivia"]));
+    assert_eq!(default["owners"], json!(["alice"]), "olivia is the author: her approval is not waited for");
     let docs = co["sections"].as_array().unwrap().iter().find(|s| s["name"] == "Docs").unwrap();
     assert_eq!(docs["optional"], true);
     let suggested: Vec<&str> = co["suggested_reviewers"].as_array().unwrap().iter().map(|u| u["username"].as_str().unwrap()).collect();
@@ -363,6 +363,15 @@ async fn code_owners_must_approve_when_the_branch_says_so(pool: sqlx::PgPool) {
     assert!(!status["blockers"].as_array().unwrap().iter().any(|b| b.as_str().unwrap().contains("Code owners")), "{status}");
     let rule = status["approval_rules"].as_array().unwrap().iter().find(|r| r["name"] == "Code owners").unwrap().clone();
     assert_eq!((rule["given"].as_i64(), rule["satisfied"].as_bool()), (Some(1), Some(true)));
+
+    // an author who is the only owner of what they change waits for nobody
+    must(git(&work, &["checkout", "-q", "-b", "alone", "main"]).await);
+    commit_file(&work, "Makefile", "all:\n", "make").await;
+    must(push(&srv, &work, "olivia", "alone").await);
+    let mrs = format!("/api/v1/projects/{project}/merge_requests");
+    let mr = owner.ok_post(&mrs, json!({ "source_branch": "alone", "title": "Alone" })).await;
+    let status = owner.ok_get(&format!("{mrs}/{}/merge_status", mr["iid"])).await;
+    assert_eq!(status["can_merge"], true, "{status}");
 }
 
 /// A SHA-256 commit carries its signature in `gpgsig-sha256`: verified all the same.

@@ -555,7 +555,7 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
         }
     }
     for (_, r) in forgust_db::people::mr_reviewers(&state.db, &[mr.id]).await? {
-        if r.state == "requested_changes" {
+        if r.changes_pending {
             blockers.push(format!("@{} requested changes", r.user.username));
         }
     }
@@ -660,6 +660,11 @@ pub struct MergeOptions<'a> {
     pub train: Option<(&'a str, &'a str)>,
 }
 
+/// Merged beside the train, it would land untested with what is ahead.
+pub(super) fn use_the_train() -> ApiError {
+    ApiError::conflict("this project merges through merge trains: add the merge request to the train")
+}
+
 pub async fn merge(
     state: &AppState,
     principal: &Principal,
@@ -694,6 +699,10 @@ pub async fn merge(
     let status = merge_status(state, principal, p, mr).await?;
     if !status.can_merge && !landed {
         return Err(ApiError::conflict(status.blockers.join("; ")));
+    }
+    // merged beside the train, it would land untested with what is ahead
+    if status.merge_trains_enabled && opts.train.is_none() {
+        return Err(use_the_train());
     }
     let head = match opts.expected_head {
         Some(h) if landed => h.to_owned(),
