@@ -31,7 +31,7 @@ import { ReactionBar, reactionsOf } from "../../components/Reactions";
 import { MrCoverage, MrTestSummary, mrCoverage, mrTests } from "./ci/Tests";
 import { MrSecurity, mrSecurity } from "./Security";
 import { StackChip, StackMap, RecentBranchBanner, StackOnFact, openMrsOf, useOpenMrs, useStackTargets } from "./MrStack";
-import { useBranches } from "./Code";
+import { useBranches, useBranchPage } from "./Code";
 import { Markdown } from "../../components/Markdown";
 import { Ring } from "../../components/decide";
 import { readinessChecks, readinessScore } from "../../components/readiness";
@@ -217,11 +217,7 @@ export function NewMergeRequest({ ctx }: { ctx: Ctx }) {
   // what each branch has that the default one has not (the Branches page's counts), asked only
   // then: one already in it is passed over (yours, the server passes over)
   const counted = !from && !yours && !!into && into === ctx.p.default_branch;
-  const details = useQuery({
-    queryKey: ["branches", ctx.p.id, "", "details"],
-    queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ search: "", per_page: 100, details: true })}`),
-    enabled: counted && !!attention.data && !!branches.data,
-  });
+  const details = useBranchPage(ctx, "", 1, counted && !!attention.data && !!branches.data);
   const merged = new Set(counted ? (details.data ?? []).filter((b) => b.ahead === 0).map((b) => b.name) : []);
   const latest = (branches.data ?? [])
     .filter((b) => free(b.name) && !merged.has(b.name))

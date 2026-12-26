@@ -80,13 +80,32 @@ export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: str
   );
 }
 
-/** A project's branches and tags (the first 100), shared by every page that offers them. `later`: what a
+/** A project's branches and tags, shared by every page that offers them. `later`: what a
  *  list still closed offers, which its page does not wait for. */
 export const useBranches = (ctx: Ctx, { enabled = true, later = false } = {}) =>
-  // every picker shares this list; the Branches page asks for its details on its own key
-  useQuery({ queryKey: ["branches", ctx.p.id, ""], queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ per_page: 100 })}`), enabled, meta: { later } });
+  // a thousand at most: a menu of more is no use, their pages search
+  useQuery({ queryKey: ["branches", ctx.p.id, ""], queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches?per_page=1000`), enabled, meta: { later } });
 export const useTags = (ctx: Ctx, { enabled = true, later = false } = {}) =>
-  useQuery({ queryKey: ["tags", ctx.p.id], queryFn: () => api.get<S["TagDto"][]>(`${ctx.base}/tags${qs({ per_page: 100 })}`), enabled, meta: { later } });
+  useQuery({ queryKey: ["tags", ctx.p.id], queryFn: () => api.get<S["TagDto"][]>(`${ctx.base}/tags?per_page=1000`), enabled, meta: { later } });
+
+/** How many of them a page of their lists has. */
+export const REFS_PER_PAGE = 100;
+
+/** A page of the branches of that name, with their details, and of the tags. */
+export const useBranchPage = (ctx: Ctx, search = "", page = 1, enabled = true) =>
+  useQuery({
+    queryKey: ["branches", ctx.p.id, search, "details", page],
+    queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ search, per_page: REFS_PER_PAGE, page, details: true })}`),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+export const useTagPage = (ctx: Ctx, search: string, page = 1, enabled = true) =>
+  useQuery({
+    queryKey: ["tags", ctx.p.id, search, page],
+    queryFn: () => api.get<S["TagDto"][]>(`${ctx.base}/tags${qs({ search, per_page: REFS_PER_PAGE, page })}`),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
 
 /**
  * Where to change the code, for those who can commit to it (not a pull mirror): the web IDE, in

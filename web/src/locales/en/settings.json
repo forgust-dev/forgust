@@ -5,7 +5,7 @@
     "about": "Protected branches and tags, push rules, locked files and mirrors."
   },
   "automation": {
-    "sub": "Built-in security scanning, dependency updates, AI review and the Forgust bot."
+    "sub": "The Smart View, built-in security scanning, dependency updates, AI review and the Forgust bot."
   },
   "integrations": {
     "about": "Webhooks for other services, and this project's analytics in the Prometheus metrics."
@@ -202,7 +202,8 @@
     "picture_where": "in lists and on the project's page",
     "description": "Name, description, who can see the project, and the branch it opens on.",
     "name": "Name",
-    "default_branch": "Default branch"
+    "default_branch": "Default branch",
+    "visibility_owner": "Only an Owner changes who sees the project."
   },
   "place": {
     "description": "Where the project lives: its address, and the group or namespace it belongs to.",

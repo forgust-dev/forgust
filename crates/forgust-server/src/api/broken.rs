@@ -242,24 +242,37 @@ pub(crate) async fn project_states(state: &AppState, projects: &[&Project]) -> A
     let reads: Vec<_> = may.iter().map(|p| failing_now(state, p)).collect();
     let found: Vec<_> = stream::iter(reads).buffered(PROJECTS_AT_ONCE).collect().await;
     for (p, found) in may.iter().zip(found) {
-        match found {
-            Ok(Some((branch, job))) => {
-                if let Some(s) = states.iter_mut().find(|s| s.project_id == p.id) {
-                    s.pipeline_iid = Some(job.pipeline_iid);
-                    s.pipeline_status = Some("failed".into());
-                    s.pipeline_ref = Some(branch);
-                    s.pipeline_created_at = Some(job.pipeline_created_at);
-                }
-            }
-            Ok(None) => {}
-            // one that cannot be read is as its newest commit's pipelines say
-            Err(ApiError::Internal(e)) => {
-                tracing::warn!(project = p.id, error = %format!("{e:#}"), "what fails on its default branch could not be read")
-            }
-            Err(_) => {}
+        if let Some((branch, job)) = found.unwrap_or_else(|e| unread(p, e))
+            && let Some(s) = states.iter_mut().find(|s| s.project_id == p.id)
+        {
+            s.pipeline_iid = Some(job.pipeline_iid);
+            s.pipeline_status = Some("failed".into());
+            s.pipeline_ref = Some(branch);
+            s.pipeline_created_at = Some(job.pipeline_created_at);
         }
     }
     Ok(states)
+}
+
+/// Whether [`project_states`] tells a project's default branch as failed: asked on each of its
+/// pages, so its jobs are read only when its newest pipelines do not say it already.
+pub(crate) async fn default_branch_fails(state: &AppState, p: &Project) -> ApiResult<bool> {
+    let newest = cidb::branch_pipelines(&state.db, &[p.id]).await?;
+    if cidb::told(newest.iter().map(|p| ((), p.id, p.status.as_str()))).is_some_and(|(_, status)| status == "failed") {
+        return Ok(true);
+    }
+    if cidb::may_fail_on_default_branch(&state.db, &[p.id]).await?.is_empty() {
+        return Ok(false);
+    }
+    Ok(failing_now(state, p).await.unwrap_or_else(|e| unread(p, e)).is_some())
+}
+
+/// A project whose failing jobs cannot be read is as its newest commit's pipelines say.
+fn unread(p: &Project, e: ApiError) -> Option<(String, LastJob)> {
+    if let ApiError::Internal(e) = e {
+        tracing::warn!(project = p.id, error = %format!("{e:#}"), "what fails on its default branch could not be read");
+    }
+    None
 }
 
 /// The default branch and the newest of its jobs that fail now, when one does.

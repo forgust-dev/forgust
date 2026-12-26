@@ -63,6 +63,8 @@ fn repo_format<F: Default>(given: Option<&str>, parse: fn(&str) -> Option<F>, er
 }
 
 /// Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).
+/// In a group you get the Maintainer role on it, or keep a higher one you have there: its visibility, its path and its
+/// deletion stay with the group's Owners.
 #[utoipa::path(post, path = "/api/v1/projects", request_body = CreateProject, responses((status = 200, body = ProjectDto)), tag = "projects")]
 pub async fn create(
     State(state): State<AppState>,

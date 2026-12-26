@@ -1022,6 +1022,9 @@ async fn a_branch_fails_while_a_job_failed_at_its_last_run(pool: sqlx::PgPool) {
         let page = fx.owner.ok_get(own).await;
         let one = |s: &Value| json!([s["pipeline_iid"], s["pipeline_status"], s["pipeline_ref"]]);
         assert_eq!((one(&mine[0]), one(&group[0])), (one(&page), one(&page)), "{mine} {group} {page}");
+        // and its menu
+        let menu = fx.owner.ok_get(&format!("/api/v1/projects/{}/attention", fx.project)).await;
+        assert_eq!(menu["default_branch_failed"], page["pipeline_status"] == "failed", "{menu} {page}");
         one(&page)
     }
     // runs the jobs that wait (the runner, once connected, takes them at once), failing those named;

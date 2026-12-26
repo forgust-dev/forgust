@@ -182,10 +182,12 @@ pub async fn set_policy(state: &AppState, principal: &Principal, ns: &Namespace,
             return Err(ApiError::bad("some groups or projects are more visible than the new maximum; restrict them first"));
         }
     }
-    for lvl in [p.project_creation_level, p.subgroup_creation_level] {
-        if ![30, 40, 50].contains(&lvl) {
-            return Err(ApiError::bad("creation levels must be developer, maintainer or owner"));
-        }
+    if ![30, 40, 50].contains(&p.project_creation_level) {
+        return Err(ApiError::bad("the project creation level must be developer, maintainer or owner"));
+    }
+    // a subgroup needs Maintainer in any case (`can_group`)
+    if ![40, 50].contains(&p.subgroup_creation_level) {
+        return Err(ApiError::bad("the subgroup creation level must be maintainer or owner"));
     }
     forgust_db::namespaces::update_policy(
         &state.db,

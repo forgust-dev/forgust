@@ -410,7 +410,7 @@
     "title": "To share",
     "why": "Blocks only one person knows, and no one else is named for: what most depends on them first. A second person who knows them makes them safer to change.",
     "none": "Every block one person knows has someone else named for it.",
-    "reach_one": "{{count, number}} block depend on it",
+    "reach_one": "{{count, number}} block depends on it",
     "reach_many": "{{count, number}} blocks depend on it",
     "reach_other": "{{count, number}} blocks depend on it",
     "no_reach": "nothing depends on it",

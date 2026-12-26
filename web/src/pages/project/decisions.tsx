@@ -293,10 +293,9 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
   if (!ctx.p.can_push || !tags.data || (latest && !since.data)) return { decision: null, pending };
   const commits = since.data?.commits ?? [];
   if (fresh.length === 0 && commits.length === 0) return { decision: null, pending };
-  // the commit list stops at 250
-  const some = { count: commits.length, n: commits.length >= 250 ? "250+" : String(commits.length) };
+  const total = since.data?.commit_count ?? 0;
   const commitRows = commits.slice(0, 4);
-  const hidden = commits.length - commitRows.length;
+  const hidden = total - commitRows.length;
   const rows: DecideRow[] = commitRows.map((c) => ({
     key: c.id,
     icon: <GitCommitHorizontal size={15} className="row-ic" />,
@@ -311,10 +310,10 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
       icon: Package,
       eyebrow: t("decide.unreleased"),
       // the title says what the button does: release the tag, else what the branch gained
-      title: first ? (fresh.length === 1 ? t("decide.no_release", { name: first.name }) : t("decide.tags_no_release", { count: fresh.length })) : t("decide.on_since", { ...some, ref, tag: latest!.tag_name }),
+      title: first ? (fresh.length === 1 ? t("decide.no_release", { name: first.name }) : t("decide.tags_no_release", { count: fresh.length })) : t("decide.on_since", { count: total, ref, tag: latest!.tag_name }),
       sub: latest
         ? first && commits.length > 0
-          ? t("decide.in_since", { ...some, name: first.name, tag: latest.tag_name, when: ago(latest.released_at) })
+          ? t("decide.in_since", { count: total, name: first.name, tag: latest.tag_name, when: ago(latest.released_at) })
           : t("decide.was_released", { name: latest.name, when: ago(latest.released_at) })
         : t("decide.give_notes"),
       act: { label: first ? t("decide.release", { name: first.name }) : t("decide.create"), to: `${ctx.web}/-/releases/new${first ? `?tag=${enc(first.name)}` : ""}` },
