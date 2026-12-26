@@ -601,6 +601,12 @@ input[type="radio"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* nothing chosen yet: an invitation, not a value */
+.select-value.none {
+  color: var(--text-muted);
+  font-family: var(--sans);
+  font-weight: 500;
+}
 .select-icon {
   display: inline-flex;
   color: var(--text-muted);
@@ -9868,33 +9874,15 @@ a.row-title:hover,
   font-weight: 500;
 }
 
-/* compare */
-.compare-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
-}
-.compare-form > svg {
-  margin-bottom: 9px;
-}
-.compare-ref {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 240px;
+/* compare: two refs in a sentence, a line each where they don't fit on one */
+.compare-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   max-width: 100%;
-}
-.compare-ref span {
   color: var(--text-muted);
-  font: 600 12px var(--sans);
-  text-transform: none;
-  letter-spacing: 0;
-}
-.compare-ref input {
-  font-family: var(--mono);
-  font-size: 13px;
-  font-variant-ligatures: none;
+  white-space: nowrap;
 }
 .compare-summary {
   display: flex;
@@ -13805,13 +13793,15 @@ mark {
   padding: 6px 10px;
   color: var(--text-faint);
 }
+/* "nothing matches" is always there for assistive tech; empty, it takes no room */
+.combo-empty:empty {
+  display: none;
+}
 /* a field's suggestions (Suggest): a picture, the name over what tells it apart, and on the
    right what it already is here; no check, nothing is chosen in a list of suggestions */
 .suggest-item {
   padding-left: 8px;
 }
-/* "nothing matches" is always there for assistive tech; empty, it takes no room */
-.suggest .combo-empty:empty,
 .suggest.quiet[data-empty] {
   display: none;
 }

@@ -1,7 +1,7 @@
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "../../api/query";
-import { api, type S } from "../../api/client";
+import { api, byHundreds, type S } from "../../api/client";
 import type { Ctx } from "./Project";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 
@@ -9,7 +9,7 @@ import { ShieldAlert, ShieldCheck } from "lucide-react";
 export function useSignatures(ctx: Ctx, shas: string[]) {
   const q = useQuery({
     queryKey: ["signatures", ctx.p.id, shas.join(",")],
-    queryFn: () => api.post<Record<string, S["Verification"]>>(`/projects/${ctx.p.id}/repository/signatures`, { shas }),
+    queryFn: async (): Promise<Record<string, S["Verification"]>> => Object.assign({}, ...(await byHundreds(shas, (some) => api.post<object>(`/projects/${ctx.p.id}/repository/signatures`, { shas: some })))),
     enabled: shas.length > 0 && ctx.p.can_read_code,
     staleTime: 60_000,
     // a mark at the end of a row: its page does not wait for it

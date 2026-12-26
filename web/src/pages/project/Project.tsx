@@ -131,6 +131,8 @@ const SECTIONS: Record<string, string> = {
   smart_view: menu.smart_view,
   commits: menu.commits,
   commit: menu.commits,
+  // two refs compared are read as commits
+  compare: menu.commits,
   branches: menu.branches,
   tags: menu.tags,
   releases: menu.releases,
@@ -138,7 +140,6 @@ const SECTIONS: Record<string, string> = {
   helm_charts: menu.helm,
   security: menu.security,
   audit: menu.audit_log,
-  compare: menu.compare,
   members: menu.members,
   merge_requests: menu.merge_requests,
   issues: menu.issues,
@@ -190,10 +191,11 @@ function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
   const web = `/${p.full_path}`;
   // the audit log is shown under Security
   if (section === "audit") crumbs.push({ label: menu.security, to: `${web}/-/security` });
-  if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" || section === "blame" ? filesLink(web, gitRef ?? p.default_branch ?? "main") : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
+  if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" || section === "compare" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" || section === "blame" ? filesLink(web, gitRef ?? p.default_branch ?? "main") : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
   if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? t("crumb.new") : `!${more[0]}` });
   if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? t("crumb.new") : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
+  if (section === "compare") crumbs.push({ label: menu.compare, to: `${web}/-/compare` });
   if (section === "pipelines" && more[0] && more[0] !== "new") crumbs.push({ label: more[0] === "lint" ? t("project:crumb.lint") : `#${more[0]}` });
   if (section === "jobs" && more[0]) {
     // under its pipeline, once the job page has read it

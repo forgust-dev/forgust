@@ -1,7 +1,8 @@
 {
   "ref": {
     "label": "Branch or tag",
-    "commit": "Commit"
+    "commit": "Commit",
+    "typed": "As typed"
   },
   "edit_on": "Edit in the web IDE, on {{ref}}",
   "edit_in_ide": "Edit in the web IDE",
@@ -214,19 +215,22 @@
   },
   "compare": {
     "title": "Compare",
-    "sub": "The changes in one branch, tag or commit since it left another.",
-    "base": "Base",
-    "other": "Compare",
-    "example": "branch, tag or commit",
-    "swap": "Swap",
-    "swap_label": "Swap base and compare",
+    "page_title": "{{from}}...{{to}} · Compare",
+    "two": "<a><to/></a> <b>compared with <from/></b>",
+    "with": "Compared with",
+    "choose": "Choose…",
+    "choose_what": "Choose a branch, a tag or a commit to compare {{ref}} with.",
+    "example": "Branch, tag or commit",
+    "unknown": "{{ref}} is not a branch, a tag or a commit of this project.",
+    "swap": "Swap the two",
+    "back": "Back to commits",
     "nothing": "<code>{{to}}</code> has nothing that is not already in <code>{{from}}</code>.",
-    "summary_one": "<strong>{{count}}</strong> commit in <code>{{to}}</code> not in <code>{{from}}</code>.",
-    "summary_many": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>.",
-    "summary_other": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>.",
-    "summary_base_one": "<strong>{{count}}</strong> commit in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
-    "summary_base_many": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
-    "summary_base_other": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
+    "summary_one": "<strong>{{n}}</strong> commit in <code>{{to}}</code> not in <code>{{from}}</code>.",
+    "summary_many": "<strong>{{n}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>.",
+    "summary_other": "<strong>{{n}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>.",
+    "summary_base_one": "<strong>{{n}}</strong> commit in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
+    "summary_base_many": "<strong>{{n}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
+    "summary_base_other": "<strong>{{n}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
     "open_mr": "Open a merge request"
   },
   "releases": {

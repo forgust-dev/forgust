@@ -3,7 +3,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "../../api/query";
 import { Clock3, GitCommitHorizontal, Package, Play, RotateCcw, ShieldAlert, XCircle, type LucideIcon } from "lucide-react";
-import { api, enc, qs, type S } from "../../api/client";
+import { api, compareLink, enc, qs, type S } from "../../api/client";
 import { ago } from "../../words";
 import { DecideCard, type DecideRow } from "../../components/decide";
 import { awaiting } from "../../components/ui";
@@ -319,7 +319,7 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
         : t("decide.give_notes"),
       act: { label: first ? t("decide.release", { name: first.name }) : t("decide.create"), to: `${ctx.web}/-/releases/new${first ? `?tag=${enc(first.name)}` : ""}` },
       more: latest && commits.length > 0 && (
-        <Link to={`${ctx.web}/-/compare/${latest.tag_name}...${to}`}>{t("decide.compare", { from: latest.tag_name, to })}</Link>
+        <Link to={compareLink(ctx.web, latest.tag_name, to)}>{t("decide.compare", { from: latest.tag_name, to })}</Link>
       ),
       rowsTitle: commitRows.length > 0 ? (first ? t("decide.in", { name: first.name }) : t("decide.latest_on", { ref })) : undefined,
       rows,

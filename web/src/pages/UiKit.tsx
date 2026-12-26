@@ -7,7 +7,7 @@ import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { DetailHead } from "../components/DetailHead";
 import { LabelChip, LabelLine } from "../components/labels";
-import { Boxes, Choices, Menu, RowActions, Segmented, Select, Suggest } from "../components/controls";
+import { Boxes, Choices, Combobox, Menu, RowActions, Segmented, Select, Suggest } from "../components/controls";
 import { TagChips } from "../components/registry";
 import { DecideCard, Ring } from "../components/decide";
 import { Visibility, VisibilityBadge } from "../components/visibility";
@@ -1027,11 +1027,12 @@ function FieldsDemo() {
   const [code, setCode] = useState(0);
   const [whole, setWhole] = useState(false);
   const [ssh, setSsh] = useState(false);
+  const [ref, setRef] = useState("v1.3.0");
   const pull = code > 0 || whole;
   return (
     <Section
       title="Fields"
-      description="What is typed is lighter than its label; a text area takes the fields' font, mono for what a machine reads. A box stands on the first line of its words. A segment too long for its share keeps its own width. Choices that each need a line of detail are cards. Rights are cards with a box each, three to a line, under what the line is about: all of them always there, at their place; one that comes with another is ticked in grey, its tip saying which (on a phone, its line). What folds opens by its chevron."
+      description="What is typed is lighter than its label; a text area takes the fields' font, mono for what a machine reads. A box stands on the first line of its words. A segment too long for its share keeps its own width. Choices that each need a line of detail are cards. Rights are cards with a box each, three to a line, under what the line is about: all of them always there, at their place; one that comes with another is ticked in grey, its tip saying which (on a phone, its line). A list too long to scan has a filter, and may take what is typed there as it is (a commit). What folds opens by its chevron."
     >
       <div className="stack">
         <Field label="Description">
@@ -1064,6 +1065,21 @@ function FieldsDemo() {
               ]}
             />
           </FieldGroup>
+        </div>
+        <div>
+          <Combobox
+            label="Compared with"
+            style={{ width: 170 }}
+            value={ref}
+            onChange={setRef}
+            filter="Branch, tag or commit"
+            options={[
+              { value: "main", label: "main", group: "Branches" },
+              { value: "release/1.2", label: "release/1.2", group: "Branches" },
+              { value: "v1.3.0", label: "v1.3.0", group: "Tags" },
+            ]}
+            typed={(q) => (/^[0-9a-f]{4,}$/.test(q) ? { value: q, label: q, group: "Commit" } : undefined)}
+          />
         </div>
         <div style={{ maxWidth: 576 }}>
           <Boxes

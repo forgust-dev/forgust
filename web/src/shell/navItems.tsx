@@ -224,7 +224,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         { to: filesLink(web, ref), ...named("files"), icon: <FolderOpen size={16} />, match: files, words: "repository tree" },
         // a map of the code: with the ways to read it
         { to: `${web}/-/smart_view`, ...named("smart_view"), icon: <Boxes size={16} />, match: sec("smart_view"), words: "map blocks architecture dependencies people owners experts" },
-        { to: refLink(web, "commits", ref), ...named("commits"), icon: <GitCommitHorizontal size={16} />, match: sec("commits?"), words: "history" },
+        { to: refLink(web, "commits", ref), ...named("commits"), icon: <GitCommitHorizontal size={16} />, match: sec("commits?|compare"), words: "history" },
         { to: `${web}/-/branches`, ...named("branches"), icon: <GitBranch size={16} />, match: sec("branches") },
         { to: `${web}/-/tags`, ...named("tags"), icon: <Tag size={16} />, match: sec("tags") },
       ],
