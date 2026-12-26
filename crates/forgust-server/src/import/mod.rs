@@ -762,9 +762,9 @@ impl<'a> Runner<'a> {
             for (aside, real) in [("refs/import/heads/", "refs/heads/"), ("refs/import/tags/", "refs/tags/")] {
                 for r in self.state.storage.refs(p.id, aside).await.map_err(other)? {
                     let name = format!("{real}{}", r.name.strip_prefix(aside).unwrap_or(&r.name));
-                    // only where nothing is: an existing branch or tag stays as it is
+                    // only where nothing is, nor in the way: an existing branch or tag stays as it is
                     match self.state.storage.update_ref(p.id, &name, &r.target, Some(forgust_storage::ZERO_OID)).await {
-                        Ok(()) | Err(forgust_storage::StorageError::RefChanged(_)) => {}
+                        Ok(()) | Err(forgust_storage::StorageError::RefChanged(_) | forgust_storage::StorageError::RefInTheWay { .. }) => {}
                         Err(e) => return Err(other(e)),
                     }
                 }

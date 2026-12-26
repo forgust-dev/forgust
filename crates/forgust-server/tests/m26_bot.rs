@@ -788,7 +788,10 @@ async fn backports_at_the_edges(pool: sqlx::PgPool) {
     say(&srv, &owner, &mr, "/label ~backport/release/1.2").await;
     owner.ok_put(&mr, json!({ "title": "é".repeat(200) })).await;
     // nor does a name that is no branch pass as a new target
-    assert_eq!(owner.put(&mr, json!({ "target_branch": "main~1" })).await.0, 400);
+    let sha = srv.state.storage.resolve(proj, "refs/heads/main").await.unwrap().unwrap();
+    for name in ["main~1".to_string(), format!("release/1.2-1-g{}", &sha[..8])] {
+        assert_eq!(owner.put(&mr, json!({ "target_branch": name })).await.0, 400, "{name}");
+    }
     merge(&srv, &owner, &mr, "merge").await;
     let b = owner.ok_get(&format!("{base}/merge_requests/2")).await;
     assert_eq!((&b["title"], &b["author_username"]), (&json!("é".repeat(127)), &json!("olivia")));
@@ -872,4 +875,11 @@ async fn backports_at_the_edges(pool: sqlx::PgPool) {
     say(&srv, &owner, &mr, "/backport release/1.2").await;
     let reply = last_reply(&dev, &mr).await;
     assert!(reply.contains("cannot have the branch `backport/3/release/1.2` beside `backport`"), "{reply}");
+    // as it is for a branch a person makes
+    for (branch, name) in
+        [("backport/x", "the branch `backport/x` beside `backport`"), ("release", "the branch `release` beside `release/1.")]
+    {
+        let (status, said) = owner.post(&format!("{base}/repository/branches"), json!({ "branch": branch, "ref": "main" })).await;
+        assert!(status == 409 && said.to_string().contains(name), "{status}: {said}");
+    }
 }

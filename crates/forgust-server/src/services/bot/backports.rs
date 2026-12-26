@@ -48,16 +48,6 @@ fn source_branch(iid: i64, target: &str) -> String {
     format!("backport/{iid}/{target}")
 }
 
-/// Whether `name` is a branch, to the letter: git also reads `release/1.2-1-gabc1234` as a
-/// commit, a name the rules of protected branches would not know.
-async fn is_branch(state: &AppState, p: &Project, name: &str) -> ApiResult<bool> {
-    if mr::branch_head(state, p.id, name).await?.is_none() {
-        return Ok(false);
-    }
-    let full = format!("refs/heads/{name}");
-    Ok(state.storage.ref_targets(p.id, &[&full]).await?.iter().any(|(n, _)| *n == full))
-}
-
 // -------------------------------------------------------------------- asking
 
 /// Ask for the backport of `m` to `branch`: now if it is merged, else once it is.
@@ -80,7 +70,7 @@ async fn request(
     if !mr::branch_rights(state, principal, p, branch, false).await? {
         return refused(format!("you are not allowed to merge into {}", code(branch)));
     }
-    if !is_branch(state, p, branch).await? {
+    if mr::branch_head(state, p.id, branch).await?.is_none() {
         return refused(format!("there is no branch {}", code(branch)));
     }
     if let Some((iid, was, source)) = forgust_db::bot::backport_opened(&state.db, m.id, branch).await? {
@@ -519,26 +509,9 @@ async fn push(
     if !follow_push(state, &mut tx, principal, p, w, &source, &new).await? {
         return Ok(Err(Failed::because(NOT_THEIRS)));
     }
-    if let Err(e) = state.storage.update_ref(p.id, &name, &new, Some(ZERO_OID)).await {
-        return match in_the_way(state, p, &name).await? {
-            Some(branch) => Ok(Err(Failed::because(format!(
-                "git cannot have the branch {} beside {}: rename that one, then ask again",
-                code(&source),
-                code(&branch)
-            )))),
-            None => Err(e.into()),
-        };
-    }
+    state.storage.update_ref(p.id, &name, &new, Some(ZERO_OID)).await?;
     tx.commit().await?;
     Ok(Ok(()))
-}
-
-/// The branch git cannot have beside the ref `name` of a [`source_branch`]: `backport` and
-/// `backport/12` are a file and a folder of the same name.
-async fn in_the_way(state: &AppState, p: &Project, name: &str) -> ApiResult<Option<String>> {
-    let found = state.storage.ref_targets(p.id, &["refs/heads/backport"]).await?;
-    let under = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
-    Ok(found.into_iter().find(|(n, _)| under(name, n) || under(n, name)).map(|(n, _)| n.trim_start_matches("refs/heads/").to_string()))
 }
 
 /// Queue what follows a push for the new branch `source`, once. False when the backport was

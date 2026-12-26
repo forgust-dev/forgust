@@ -112,6 +112,15 @@ impl From<StorageError> for ApiError {
         match e {
             StorageError::RepoNotFound(_) | StorageError::RevisionNotFound(_) | StorageError::PathNotFound(_) => ApiError::NotFound,
             StorageError::Invalid(m) => ApiError::BadRequest(m),
+            StorageError::RefInTheWay { name, existing } => {
+                let (kind, prefix) = if name.starts_with("refs/tags/") { ("tag", "refs/tags/") } else { ("branch", "refs/heads/") };
+                let short = |r: &str| r.strip_prefix(prefix).unwrap_or(r).replace('`', "'");
+                ApiError::Conflict(format!(
+                    "git cannot have the {kind} `{}` beside `{}`: rename or delete that one first",
+                    short(&name),
+                    short(&existing)
+                ))
+            }
             StorageError::RepoExists(_) => ApiError::Conflict("repository already exists".into()),
             e @ (StorageError::Busy | StorageError::Signing(_)) => ApiError::Unavailable(e.to_string()),
             other => ApiError::Internal(other.into()),
