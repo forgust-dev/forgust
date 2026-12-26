@@ -9724,6 +9724,7 @@ a.row-title:hover,
 .flow {
   position: relative;
   isolation: isolate;
+  min-width: 0;
   overflow: clip;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
