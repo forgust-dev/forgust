@@ -140,7 +140,7 @@ pub async fn create(
     svc::ensure_labels(&state, &v, &p, &names).await?;
     crate::api::issues::check_plan(&state, &v, &p, req.milestone_id, req.due_date.as_deref()).await?;
     let assignees = req.assignee_ids.as_ref().or(req.assignee_id.as_ref()).map(Ids::ids);
-    crate::services::people::check(&state, &p, assignees.as_deref().unwrap_or_default()).await?;
+    crate::services::people::check(&state, &p, assignees.as_deref().unwrap_or_default(), &[]).await?;
     let i = svc::create(
         &state,
         &v,
