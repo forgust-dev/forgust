@@ -470,7 +470,7 @@
     "image_hint": "Par défaut, la version avec laquelle la CI est testée",
     "at_once": "Exécutions simultanées",
     "pull": "Identifiants de téléchargement de l’image",
-    "pull_about": "Quand l’image de Renovate est dans un registre privé ou un miroir : transmis au runner (DOCKER_AUTH_CONFIG), masqués.",
+    "pull_use": "Quand l’image de Renovate est dans un registre qui demande une connexion : le runner la télécharge avec eux, et le job ne peut pas les lire.",
     "remove_pull": "Supprimer les identifiants",
     "config": "Configuration",
     "config_about": "Ce que propose la merge request d’initialisation, et ce que reçoit chaque exécution.",

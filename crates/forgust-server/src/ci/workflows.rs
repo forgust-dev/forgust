@@ -1268,6 +1268,18 @@ pub async fn runner_job(
     job.registry_credentials = registry_credentials(own, docker_auth.as_deref());
     if let Some(image) = &mut job.image {
         image.credentials = credentials_for(&job.registry_credentials, &image.name);
+        // Renovate's own: for the runner's pull alone, out of what the job can read
+        if image.credentials.is_none() && pipeline.source == crate::services::renovate::SOURCE {
+            let registry = registry_of(&image.name);
+            image.credentials = crate::services::renovate::pull_credentials(state, registry).await?.map(|c| {
+                forgust_runner_protocol::job::RegistryCredentials {
+                    // Docker Hub as Docker names it
+                    registry: if registry == "docker.io" { "https://index.docker.io/v1/" } else { registry }.to_owned(),
+                    username: c.username,
+                    password: c.password,
+                }
+            });
+        }
     }
     for s in &mut job.services {
         s.image.credentials = credentials_for(&job.registry_credentials, &s.image.name);

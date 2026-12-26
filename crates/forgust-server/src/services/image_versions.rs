@@ -11,7 +11,6 @@ use forgust_oci::{Client, Credentials, ImageRef};
 
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
-use crate::services::stored_secrets::{Owner, open};
 use crate::state::AppState;
 
 /// The most versions given, the newest first (renovate/renovate has some 48,000 tags).
@@ -29,7 +28,11 @@ pub async fn list(state: &AppState, principal: &Principal, image: &str, renovate
             .map_err(ApiError::Internal)?
             .ok_or_else(|| ApiError::bad(format!("this instance's registry has no image {}", image.name())))?
     } else {
-        let credentials = if renovate { renovate_credentials(state, &image.registry).await? } else { None };
+        let credentials = if renovate {
+            super::renovate::pull_credentials(state, &image.registry).await.map_err(|e| ApiError::bad(format!("{e:#}")))?
+        } else {
+            None
+        };
         let asked = tokio::time::timeout(TIMEOUT, ask(&image, credentials)).await;
         asked
             .unwrap_or_else(|_| Err(anyhow::anyhow!("no answer within {} seconds", TIMEOUT.as_secs())))
@@ -50,17 +53,6 @@ async fn ask(image: &ImageRef, credentials: Option<Credentials>) -> anyhow::Resu
 /// A registry on this machine speaks http, as Docker has it.
 fn loopback(registry: &str) -> bool {
     url::Url::parse(&format!("http://{registry}")).is_ok_and(|u| crate::oauth::is_loopback(&u))
-}
-
-/// The credentials Renovate's image is pulled with, for the registry they were saved for only.
-async fn renovate_credentials(state: &AppState, registry: &str) -> ApiResult<Option<Credentials>> {
-    let saved = super::renovate::config(state).await.map_err(ApiError::Internal)?.image;
-    if !forgust_oci::registry_of(&saved).eq_ignore_ascii_case(registry) {
-        return Ok(None);
-    }
-    let Some((username, sealed)) = forgust_db::renovate::image_pull(&state.db).await? else { return Ok(None) };
-    let password = open(state, Owner::Instance, &sealed).await.map_err(|e| ApiError::bad(format!("{e:#}")))?;
-    Ok(Some(Credentials { username, password }))
 }
 
 /// The words a pre-release's suffix starts with.

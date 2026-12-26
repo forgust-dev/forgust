@@ -449,7 +449,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
       <Section
         id="image-pull"
         title={t("updates.pull")}
-        description={t("updates.pull_about")}
+        description={t("updates.pull_use")}
       >
         <form className="stack" onSubmit={pull.submit}>
           <ErrorBox error={pull.error} />

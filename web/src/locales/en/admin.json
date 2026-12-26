@@ -470,7 +470,7 @@
     "image_hint": "The version CI tests against is the default",
     "at_once": "Runs at once",
     "pull": "Image pull credentials",
-    "pull_about": "When Renovate's image is in a private registry or a mirror: given to the runner (DOCKER_AUTH_CONFIG), masked.",
+    "pull_use": "When Renovate's image is in a registry that asks for a login: the runner pulls it with them, and the job can't read them.",
     "remove_pull": "Remove the credentials",
     "config": "Configuration",
     "config_about": "What the onboarding merge request proposes, and what every run is given.",
