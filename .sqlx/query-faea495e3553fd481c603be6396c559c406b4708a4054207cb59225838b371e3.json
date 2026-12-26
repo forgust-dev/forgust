@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id AS tid, t.project_id, t.user_id, u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state,\n                  u.namespace_id, u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at\n             FROM ci_job_tokens t JOIN users u ON u.id = t.user_id\n            WHERE t.token_hash = $1 AND t.expires_at > now()",
+  "query": "SELECT t.id AS tid, t.project_id, t.user_id,\n                  EXISTS (SELECT 1 FROM ci_builds b JOIN ci_pipelines p ON p.id = b.pipeline_id\n                           WHERE b.id = t.build_id AND p.protected) AS \"protected!\",\n                  u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state,\n                  u.namespace_id, u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at\n             FROM ci_job_tokens t JOIN users u ON u.id = t.user_id\n            WHERE t.token_hash = $1 AND t.expires_at > now()",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,12 @@
       },
       {
         "ordinal": 3,
+        "name": "protected!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
         "name": "id",
         "type_info": "Int8",
         "origin": {
@@ -48,7 +54,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "username",
         "type_info": "Text",
         "origin": {
@@ -59,7 +65,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "email",
         "type_info": "Text",
         "origin": {
@@ -70,7 +76,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -81,7 +87,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "user_type",
         "type_info": "Text",
         "origin": {
@@ -92,7 +98,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "is_admin",
         "type_info": "Bool",
         "origin": {
@@ -103,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "is_external",
         "type_info": "Bool",
         "origin": {
@@ -114,7 +120,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "state",
         "type_info": "Text",
         "origin": {
@@ -125,7 +131,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "namespace_id",
         "type_info": "Int8",
         "origin": {
@@ -136,7 +142,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "totp_enabled",
         "type_info": "Bool",
         "origin": {
@@ -147,7 +153,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "security_keys_enabled",
         "type_info": "Bool",
         "origin": {
@@ -158,7 +164,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -169,7 +175,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "email_verified_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -180,7 +186,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "unconfirmed_email",
         "type_info": "Text",
         "origin": {
@@ -191,7 +197,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "avatar_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -211,6 +217,7 @@
       false,
       false,
       false,
+      null,
       false,
       false,
       false,
@@ -228,5 +235,5 @@
       true
     ]
   },
-  "hash": "7cf172cc32d0b4c1e3d6b842ad566a5953803a7bf59198c68e3bcec641fb15be"
+  "hash": "faea495e3553fd481c603be6396c559c406b4708a4054207cb59225838b371e3"
 }
