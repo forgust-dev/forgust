@@ -161,7 +161,7 @@ function PackageRow({ ctx, address, k }: { ctx: Ctx; address: string; k: S["Pack
       <span className="row-time" title={moment(k.latest.created_at)}>
         {ago(k.latest.created_at)}
       </span>
-      <CopyCommand text={uvAdd(indexName(ctx.p.path), address, k.name)} of={k.display_name} />
+      <CopyCommand text={uvAdd(indexName(ctx.p.full_path), address, k.name)} of={k.display_name} />
     </section>
   );
 }
@@ -340,7 +340,7 @@ function Install({ ctx, address, name, version }: { ctx: Ctx; address: string; n
   const [by, setBy] = useState<"uv" | "pip">("uv");
   const open = ctx.p.visibility === "public";
   const what = version ? `${name}==${version}` : name;
-  const index = indexName(ctx.p.path);
+  const index = indexName(ctx.p.full_path);
   // not words: what stands for one's own
   const [user, token] = ["USERNAME", "TOKEN"];
   const uv = `${open ? "" : `${uvSignIn(index, user, token)}\n`}${uvAdd(index, address, what)}`;

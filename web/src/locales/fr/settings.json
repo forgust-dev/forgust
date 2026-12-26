@@ -620,7 +620,7 @@
     },
     "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
     "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
-    "replace_project_id": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe ; écrivez <code>/</code> sous la forme <code>%2F</code>.",
+    "replace_project_id": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe. Un <code>/</code> s’écrit <code>%2F</code> dans l’adresse et <code>-</code> dans le nom de l’index ; dans les variables, utilisez des majuscules et <code>_</code>.",
     "rotate": "Renouveler",
     "rotate_name": "Renouveler {{name}}",
     "rotate_title": "Renouveler « {{name}} »",

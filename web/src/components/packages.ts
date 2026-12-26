@@ -1,7 +1,8 @@
 // How a project's Python packages are published and installed: the commands, by the address the server gives.
 // Not words: commands, and the names their tools read.
 
-/** The name an index goes by in uv: from its project's path. The server names it so too (services/install.rs). */
+/** The name an index goes by in uv: from its project's full path, as
+ *  one file may name several. The server names it so too (services/install.rs). */
 export const indexName = (path: string) => path.replace(/[^A-Za-z0-9._-]/g, "-");
 
 /** A name as uv writes it in its environment's variables. */

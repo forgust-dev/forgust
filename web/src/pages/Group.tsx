@@ -310,7 +310,7 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
               // not words: the part to replace
               httpUrl: `${group.web_url}/PROJECT.git`,
               registry: group.registry && { host: group.registry.host, image: `${group.registry.image}/PROJECT` },
-              packages: group.packages ? { address: `${window.location.origin}/api/v4/projects/${enc(`${group.full_path}/PROJECT`)}/packages/pypi`, index: indexName(group.path) } : undefined,
+              packages: group.packages ? { address: `${window.location.origin}/api/v4/projects/${enc(`${group.full_path}/PROJECT`)}/packages/pypi`, index: indexName(`${group.full_path}/PROJECT`) } : undefined,
               apiUrl: `${window.location.origin}/api/v1/groups/${group.id}`,
               bots: group.kind === "group",
             }}

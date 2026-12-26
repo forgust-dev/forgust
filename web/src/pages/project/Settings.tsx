@@ -362,7 +362,7 @@ function MachineAccessSettings({ ctx }: { ctx: Ctx }) {
           httpUrl: p.http_url,
           sshUrl: p.ssh_url,
           registry: p.registry,
-          packages: p.packages && { address: p.packages.python, index: indexName(p.path) },
+          packages: p.packages && { address: p.packages.python, index: indexName(p.full_path) },
           apiUrl: `${window.location.origin}/api/v1/projects/${p.id}`,
           bots: true,
           jobTokens: `${ctx.web}/-/settings/ci_cd#job-token-access`,

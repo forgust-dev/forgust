@@ -620,7 +620,7 @@
     },
     "replace_project": "Replace <code>PROJECT</code> with the project's path in the group.",
     "replace_project_image": "Replace <code>PROJECT</code> with the project's path in the group, in lower case.",
-    "replace_project_id": "Replace <code>PROJECT</code> with the project's path in the group; write <code>/</code> as <code>%2F</code>.",
+    "replace_project_id": "Replace <code>PROJECT</code> with the project's path in the group. A <code>/</code> in it is <code>%2F</code> in the address and <code>-</code> in the index's name; in the variables, use capitals and <code>_</code>.",
     "rotate": "Rotate",
     "rotate_name": "Rotate {{name}}",
     "rotate_title": "Rotate “{{name}}”",

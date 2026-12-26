@@ -15,6 +15,8 @@ use crate::state::AppState;
 const MAX_METADATA: u64 = 4 << 20;
 /// How much of a source distribution is unpacked to find its metadata, which may come last.
 const MAX_UNPACKED: u64 = 2 << 30;
+/// The largest record of a tar that says something of its next file (a long name).
+const MAX_RECORD: u64 = 64 << 10;
 /// The longest file name, package name and version taken.
 const MAX_FILE_NAME: usize = 255;
 const MAX_WORD: usize = 200;
@@ -215,18 +217,31 @@ pub fn core(raw: &[u8]) -> Result<Core, String> {
 }
 
 /// The metadata file of the wheel or the source distribution at `key`; what is wrong otherwise.
-pub async fn read(state: &AppState, key: &str, kind: Kind, package: &str) -> anyhow::Result<Result<Vec<u8>, String>> {
+pub async fn read(state: &AppState, key: &str, size: u64, kind: Kind, package: &str) -> anyhow::Result<Result<Vec<u8>, String>> {
     match kind {
-        Kind::Wheel => wheel(state, key, package).await,
+        Kind::Wheel => wheel(state, key, size, package).await,
         Kind::Source => source(state, key).await,
     }
 }
 
-async fn wheel(state: &AppState, key: &str, package: &str) -> anyhow::Result<Result<Vec<u8>, String>> {
+/// Whether the store failed, not the file read from it: ours to repair, and to log.
+fn of_the_store(e: &(dyn std::error::Error + 'static)) -> bool {
+    e.is::<object_store::Error>()
+        // what an io::Error was made of is not its source
+        || e.downcast_ref::<std::io::Error>().and_then(|e| e.get_ref()).is_some_and(|e| of_the_store(e))
+        || e.source().is_some_and(of_the_store)
+}
+
+/// What is wrong with the file, in words; an error when it is the store that failed.
+fn unreadable(what: &str, e: anyhow::Error) -> anyhow::Result<Result<Vec<u8>, String>> {
+    if of_the_store(e.as_ref()) { Err(e) } else { Ok(Err(format!("the {what} cannot be read: {e}"))) }
+}
+
+async fn wheel(state: &AppState, key: &str, size: u64, package: &str) -> anyhow::Result<Result<Vec<u8>, String>> {
     use futures::TryStreamExt;
     let (entries, more) = match crate::ci::archive::entries(state, key).await {
         Ok(found) => found,
-        Err(e) => return Ok(Err(format!("the wheel cannot be read: {e}"))),
+        Err(e) => return unreadable("wheel", e),
     };
     if more {
         return Ok(Err(format!("the wheel holds more than {} files", crate::ci::archive::MAX_ENTRIES)));
@@ -244,49 +259,116 @@ async fn wheel(state: &AppState, key: &str, package: &str) -> anyhow::Result<Res
     if entry.size > MAX_METADATA {
         return Ok(Err(format!("the wheel's METADATA is over {} MB", MAX_METADATA >> 20)));
     }
+    // past the end of the file, the store would be the one to refuse
+    if entry.offset.checked_add(entry.compressed).is_none_or(|end| end > size) {
+        return Ok(Err("the wheel is damaged".into()));
+    }
     let read =
         async { crate::ci::archive::open(state, key, entry).await?.map_ok(|b| b.to_vec()).try_concat().await.map_err(anyhow::Error::from) };
-    Ok(match read.await {
-        Ok(raw) if raw.len() as u64 == entry.size => Ok(raw),
-        Ok(_) => Err("the wheel is damaged".into()),
-        Err(e) => Err(format!("the wheel cannot be read: {e}")),
-    })
+    match read.await {
+        Ok(raw) if raw.len() as u64 == entry.size => Ok(Ok(raw)),
+        Ok(_) => Ok(Err("the wheel is damaged".into())),
+        Err(e) => unreadable("wheel", e),
+    }
 }
 
 async fn source(state: &AppState, key: &str) -> anyhow::Result<Result<Vec<u8>, String>> {
     let Some((_, stream)) = state.blobs.get(key).await? else { anyhow::bail!("the file just stored is gone") };
     let bridge = tokio_util::io::SyncIoBridge::new(tokio_util::io::StreamReader::new(stream));
-    Ok(tokio::task::spawn_blocking(move || pkg_info(bridge)).await?)
+    match tokio::task::spawn_blocking(move || pkg_info(bridge)).await? {
+        Ok(found) => Ok(found),
+        Err(e) => unreadable("source distribution", e.into()),
+    }
 }
 
 /// The `PKG-INFO` of a source distribution: in its one folder, not one of a folder below.
-fn pkg_info(gz: impl Read) -> Result<Vec<u8>, String> {
-    let bad = |e: std::io::Error| format!("the source distribution cannot be read: {e}");
+fn pkg_info(gz: impl Read) -> std::io::Result<Result<Vec<u8>, String>> {
     let unpacked = flate2::read::MultiGzDecoder::new(std::io::BufReader::new(gz)).take(MAX_UNPACKED);
     let mut tar = tar::Archive::new(unpacked);
-    for entry in tar.entries().map_err(bad)? {
-        let entry = entry.map_err(bad)?;
-        let wanted = {
-            let path = entry.path_bytes();
-            let path = path.strip_prefix(b"./").unwrap_or(&path);
-            path.strip_suffix(b"/PKG-INFO").is_some_and(|dir| !dir.is_empty() && !dir.contains(&b'/'))
-        };
-        if !wanted || !entry.header().entry_type().is_file() {
+    // the name a record gives the next file, when it is too long for its header
+    let mut long: Option<Vec<u8>> = None;
+    // raw: the records too, which tar would otherwise read whole, however large they say they are
+    for entry in tar.entries()?.raw(true) {
+        let mut entry = entry?;
+        let kind = entry.header().entry_type();
+        if kind.is_gnu_longname() || kind.is_gnu_longlink() || kind.is_pax_local_extensions() {
+            if entry.size() > MAX_RECORD {
+                return Ok(Err("a name in the source distribution is too long".into()));
+            }
+            let mut record = Vec::new();
+            entry.read_to_end(&mut record)?;
+            if kind.is_gnu_longname() {
+                record.truncate(record.iter().position(|b| *b == 0).unwrap_or(record.len()));
+                long = Some(record);
+            } else if kind.is_pax_local_extensions() {
+                let path = tar::PaxExtensions::new(&record).flatten().find(|e| e.key_bytes() == b"path").map(|e| e.value_bytes().to_vec());
+                long = path.or(long);
+            }
+            continue;
+        }
+        let path = long.take().unwrap_or_else(|| entry.path_bytes().into_owned());
+        let path = path.strip_prefix(b"./").unwrap_or(&path);
+        let wanted = path.strip_suffix(b"/PKG-INFO").is_some_and(|dir| !dir.is_empty() && !dir.contains(&b'/'));
+        if !wanted || !kind.is_file() {
             continue;
         }
         if entry.size() > MAX_METADATA {
-            return Err(format!("the source distribution's PKG-INFO is over {} MB", MAX_METADATA >> 20));
+            return Ok(Err(format!("the source distribution's PKG-INFO is over {} MB", MAX_METADATA >> 20)));
         }
         let mut raw = Vec::new();
-        entry.take(MAX_METADATA).read_to_end(&mut raw).map_err(bad)?;
-        return Ok(raw);
+        entry.read_to_end(&mut raw)?;
+        return Ok(Ok(raw));
     }
-    Err("the source distribution has no PKG-INFO in its folder".into())
+    Ok(Err("the source distribution has no PKG-INFO in its folder".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A source distribution of these entries: their type, name and content.
+    fn sdist(entries: &[(tar::EntryType, &str, &[u8])]) -> Vec<u8> {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        for (kind, name, data) in entries {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(*kind);
+            h.set_size(data.len() as u64);
+            h.set_mode(0o644);
+            // writes a long name's own record
+            tar.append_data(&mut h, name, *data).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn metadata_of_a_source_distribution() {
+        use tar::EntryType as T;
+        let read = |entries: &[(T, &str, &[u8])]| pkg_info(&sdist(entries)[..]).unwrap();
+        let below = (T::Regular, "tool-1.0/tool.egg-info/PKG-INFO", &b"below"[..]);
+        assert_eq!(read(&[below, (T::Regular, "tool-1.0/PKG-INFO", b"it")]).unwrap(), b"it");
+        assert!(read(&[below]).is_err() && read(&[(T::Regular, "PKG-INFO", b"it")]).is_err());
+        // a name too long for its header, in a record of its own or in a pax one
+        let folder = format!("{}-1.0/PKG-INFO", "long".repeat(40));
+        assert_eq!(read(&[(T::Regular, &folder, b"it")]).unwrap(), b"it");
+        let line = format!(" path={folder}\n");
+        let pax = format!("{}{line}", line.len() + 3);
+        assert_eq!(read(&[(T::XHeader, "pax", pax.as_bytes()), (T::Regular, "cut", b"it")]).unwrap(), b"it");
+        // a record as large as it likes is not read
+        for kind in [T::GNULongName, T::GNULongLink, T::XHeader] {
+            let why = read(&[(kind, "x", &vec![0; MAX_RECORD as usize + 1])]).unwrap_err();
+            assert!(why.contains("too long"), "{why}");
+        }
+        assert!(pkg_info(&b"not a gzip"[..]).is_err());
+    }
+
+    #[test]
+    fn a_failure_of_the_store() {
+        let failed = || object_store::Error::Generic { store: "S3", source: "503".into() };
+        let through = std::io::Error::other(std::io::Error::other(failed()));
+        assert!(unreadable("wheel", failed().into()).is_err());
+        assert!(unreadable("wheel", through.into()).is_err());
+        assert!(unreadable("wheel", std::io::Error::other("corrupt deflate stream").into()).unwrap().is_err());
+    }
 
     #[test]
     fn names() {
@@ -358,23 +440,5 @@ mod tests {
         assert_eq!((old.readme.as_deref(), old.about.license), (Some("One\nTwo"), None));
         assert!(core(b"Name: t\n").is_err());
         assert!(core(b"Name: a/b\nVersion: 1\n").is_err());
-    }
-
-    #[test]
-    fn a_source_distribution() {
-        let pack = |files: &[(&str, &str)]| {
-            let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
-            for (path, text) in files {
-                let mut h = tar::Header::new_gnu();
-                h.set_size(text.len() as u64);
-                h.set_mode(0o644);
-                tar.append_data(&mut h, path, text.as_bytes()).unwrap();
-            }
-            tar.into_inner().unwrap().finish().unwrap()
-        };
-        let sdist = pack(&[("tool-1.0/src/tool.egg-info/PKG-INFO", "below"), ("tool-1.0/a.py", ""), ("tool-1.0/PKG-INFO", "Name: tool")]);
-        assert_eq!(pkg_info(&sdist[..]).unwrap(), b"Name: tool");
-        assert!(pkg_info(&pack(&[("PKG-INFO", "x")])[..]).is_err());
-        assert!(pkg_info(&b"not a gzip"[..]).is_err());
     }
 }

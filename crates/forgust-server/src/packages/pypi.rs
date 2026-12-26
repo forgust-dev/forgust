@@ -2,6 +2,9 @@
 //! and the upload twine and uv send. A name the project does not have is not found: it is never
 //! looked for on PyPI, where anyone may take it.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Request, State};
@@ -296,35 +299,44 @@ async fn file(
 async fn upload(State(state): State<AppState>, ip: ClientIp, Path(id): Path<String>, req: Request) -> Response {
     // a body is not shared between threads: nothing borrows the request while waiting
     let headers = req.headers().clone();
-    let allowed = async {
-        let (p, principal) = access(&state, &headers, ip, &id, ProjectAction::PushPackages).await?;
-        let largest = state.cfg.packages.max_file_bytes;
-        let room = services::quotas::cap(&state, p.id, largest).await?;
-        let room = room.map_err(|full| Refused(StatusCode::PAYLOAD_TOO_LARGE, full))?;
-        Ok::<_, Refused>((p, principal, room))
-    };
-    match allowed.await {
-        Ok((p, principal, room)) => receive(&state, &principal, &p, room, req).await.unwrap_or_else(IntoResponse::into_response),
+    match access(&state, &headers, ip, &id, ProjectAction::PushPackages).await {
+        Ok((p, principal)) => {
+            // apart from the request, which stops where it is once its sender leaves: the file would stay in the store
+            let done = tokio::spawn(async move { receive(&state, &principal, &p, req).await });
+            match done.await {
+                Ok(done) => done.unwrap_or_else(IntoResponse::into_response),
+                Err(e) => Refused::from(anyhow::Error::from(e)).into_response(),
+            }
+        }
         Err(refused) => {
-            drain(req.into_body()).await;
+            let mut chunks = req.into_body().into_data_stream();
+            let left = Budget::new(MAX_DRAINED);
+            drain(async { while chunks.next().await.is_some_and(|c| c.is_ok_and(|c| left.take(c.len()))) {} }).await;
             refused.into_response()
         }
     }
 }
 
 /// Read what a refused upload still sends, for a while.
-async fn drain(body: Body) {
-    let read = async {
-        let mut left = MAX_DRAINED;
-        let mut chunks = body.into_data_stream();
-        while let Some(Ok(chunk)) = chunks.next().await {
-            left = left.saturating_sub(chunk.len() as u64);
-            if left == 0 {
-                break;
-            }
-        }
-    };
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), read).await;
+async fn drain(rest: impl Future<Output = ()>) {
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), rest).await;
+}
+
+/// How many bytes may still come.
+#[derive(Clone)]
+struct Budget(Arc<AtomicU64>);
+
+impl Budget {
+    fn new(bytes: u64) -> Self {
+        Budget(Arc::new(AtomicU64::new(bytes)))
+    }
+    fn set(&self, bytes: u64) {
+        self.0.store(bytes, Ordering::Relaxed);
+    }
+    /// Whether these still fit.
+    fn take(&self, bytes: usize) -> bool {
+        self.0.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(bytes as u64)).is_ok()
+    }
 }
 
 /// The form around the file, as far as it is checked against it.
@@ -336,26 +348,38 @@ struct Form {
     sha256: Option<String>,
 }
 
-/// The file sent, in the store already.
+/// The file sent.
 struct Sent {
     name: String,
     size: u64,
     sha256: String,
+    /// It is in the store; else its name was published already, with this sha256.
+    stored: Result<(), String>,
 }
 
-async fn receive(state: &AppState, principal: &Principal, p: &Project, room: u64, req: Request) -> Result<Response, Refused> {
+async fn receive(state: &AppState, principal: &Principal, p: &Project, req: Request) -> Result<Response, Refused> {
     let (parts, body) = req.into_parts();
-    let whole = usize::try_from(room.saturating_add(MAX_FORM)).unwrap_or(usize::MAX);
-    let req = Request::from_parts(parts, Body::new(http_body_util::Limited::new(body, whole)));
+    let left = Budget::new(state.cfg.packages.max_file_bytes.saturating_add(MAX_FORM));
+    let budget = left.clone();
+    let body = body.into_data_stream().map(move |chunk| match chunk {
+        Ok(c) if !budget.take(c.len()) => Err(axum::Error::new("too large")),
+        chunk => chunk,
+    });
+    let req = Request::from_parts(parts, Body::from_stream(body));
     let mut form = Multipart::from_request(req, &()).await.map_err(|e| Refused::bad(format!("not an upload: {e}")))?;
     let key = format!("packages/{}/{}", p.id, hex::encode(rand::random::<[u8; 16]>()));
     let mut sent = None;
     let done = async {
-        let form = read_form(state, room, &mut form, &key, &mut sent).await?;
+        let form = read_form(state, p, &mut form, &key, &mut sent).await?;
         let sent = sent.as_ref().ok_or_else(|| Refused::bad("the form has no file (`content`)"))?;
         publish(state, principal, p, &form, sent, &key).await
     }
     .await;
+    if done.is_err() {
+        // its sender reads the answer once all is sent
+        left.set(MAX_DRAINED);
+        drain(async { while let Ok(Some(_)) = form.next_field().await {} }).await;
+    }
     match done {
         Ok(Published::New { .. }) => {
             super::changed(state, p.id);
@@ -363,7 +387,7 @@ async fn receive(state: &AppState, principal: &Principal, p: &Project, room: u64
         }
         // kept as it was: this copy goes
         done => {
-            if sent.is_some()
+            if sent.is_some_and(|s| s.stored.is_ok())
                 && let Err(e) = state.blobs.delete(&key).await
             {
                 tracing::warn!(key, error = %e, "a refused package's file not deleted");
@@ -381,7 +405,7 @@ async fn receive(state: &AppState, principal: &Principal, p: &Project, room: u64
     }
 }
 
-async fn read_form(state: &AppState, room: u64, form: &mut Multipart, key: &str, sent: &mut Option<Sent>) -> Result<Form, Refused> {
+async fn read_form(state: &AppState, p: &Project, form: &mut Multipart, key: &str, sent: &mut Option<Sent>) -> Result<Form, Refused> {
     let broken = |e: axum::extract::multipart::MultipartError| Refused::bad(format!("the upload broke off: {e}"));
     let mut read = Form::default();
     while let Some(mut field) = form.next_field().await.map_err(broken)? {
@@ -393,17 +417,30 @@ async fn read_form(state: &AppState, room: u64, form: &mut Multipart, key: &str,
                 let name = field.file_name().unwrap_or_default().to_string();
                 // before it is stored: a name that cannot be taken
                 python::file_name(&name).map_err(Refused::bad)?;
+                let largest = state.cfg.packages.max_file_bytes;
                 let mut hash = sha2::Sha256::new();
+                // published already (a job run again): compared, not stored, so it takes no room
+                if let Some(there) = pdb::stored(&state.db, p.id, PYPI, &name).await? {
+                    let mut size = 0;
+                    while let Some(chunk) = field.chunk().await.map_err(broken)? {
+                        size += chunk.len() as u64;
+                        hash.update(&chunk);
+                    }
+                    *sent = Some(Sent { name, size, sha256: hex::encode(hash.finalize()), stored: Err(there.sha256) });
+                    continue;
+                }
+                let room = services::quotas::cap(state, p.id, largest).await?;
+                let room = room.map_err(|full| Refused(StatusCode::PAYLOAD_TOO_LARGE, full))?;
                 let size = crate::blob::stream_field_seen(&state.blobs, field, key, room, |chunk| hash.update(chunk)).await;
                 let size = size.map_err(|e| match e {
-                    StreamError::TooLarge if room < state.cfg.packages.max_file_bytes => {
+                    StreamError::TooLarge if room < largest => {
                         Refused(StatusCode::PAYLOAD_TOO_LARGE, "the file is larger than what the storage quota leaves".into())
                     }
                     StreamError::TooLarge => Refused(StatusCode::PAYLOAD_TOO_LARGE, format!("files are limited to {} MB", room >> 20)),
                     StreamError::Interrupted(e) => Refused::bad(format!("the upload broke off: {e}")),
                     StreamError::Store(e) => e.into(),
                 })?;
-                *sent = Some(Sent { name, size, sha256: hex::encode(hash.finalize()) });
+                *sent = Some(Sent { name, size, sha256: hex::encode(hash.finalize()), stored: Ok(()) });
                 continue;
             }
             ":action" => &mut read.action,
@@ -433,8 +470,11 @@ async fn publish(state: &AppState, principal: &Principal, p: &Project, form: &Fo
     if form.sha256.as_deref().is_some_and(|s| !s.eq_ignore_ascii_case(&sent.sha256)) {
         return Err(Refused::bad("the file is not the one its sha256 says: it changed on the way"));
     }
+    if let Err(there) = &sent.stored {
+        return Ok(if *there == sent.sha256 { Published::Same } else { Published::Taken { deleted: false } });
+    }
     let named = python::file_name(&sent.name).map_err(Refused::bad)?;
-    let raw = python::read(state, key, named.kind, &named.package).await?.map_err(Refused::bad)?;
+    let raw = python::read(state, key, sent.size, named.kind, &named.package).await?.map_err(Refused::bad)?;
     let core = python::core(&raw).map_err(Refused::bad)?;
     let same = |what: &str, name: Option<&str>, version: Option<&pep440_rs::Version>| {
         if name.is_some_and(|n| normalized(n) != normalized(&core.name)) || version.is_some_and(|v| *v != core.version) {

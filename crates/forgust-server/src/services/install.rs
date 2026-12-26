@@ -797,7 +797,7 @@ fn hosted_line(state: &AppState, p: &Project, l: &forgust_db::install::Line, u: 
         name: l.name.clone(),
         usage: l.usage.clone(),
         // named: uv then takes the package from this index alone
-        command: format!("{verb} --index {}={} {}", crate::blob::ascii_name(&p.path), h.index, l.name),
+        command: format!("{verb} --index {}={} {}", crate::blob::ascii_name(&p.full_path), h.index, l.name),
         registry: crate::registry::host(state),
         url: Some(state.cfg.web_url(&format!("{}/-/python_packages/{}", p.full_path, h.package_id))),
         version: Some(h.version.clone()),

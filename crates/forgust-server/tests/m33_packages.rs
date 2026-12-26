@@ -219,6 +219,43 @@ async fn what_is_not_a_package_is_refused(pool: sqlx::PgPool) {
     admin.ok_put(&format!("/api/v1/admin/projects/{p}/quota"), json!({ "bytes": 10 })).await;
     let (s, why) = publish(&srv, p, me, "My_Tool-1.1-py3-none-any.whl", &good, &[]).await;
     assert!(s == 413 && why.contains("quota"), "{s} {why}");
+    // a job run again sends what is there already: it takes no more room
+    assert_eq!(publish(&srv, p, me, TOOL, &good, &[]).await, (200, "Published already\n".into()));
+    assert_eq!(publish(&srv, p, me, TOOL, &evil, &[]).await.0, 400);
+    assert_eq!(srv.state.blobs.list().count().await, 1);
+}
+
+/// An upload refused while it is sent gets its answer; one whose sender leaves keeps nothing.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn uploads_cut_short(pool: sqlx::PgPool) {
+    use tokio::io::AsyncWriteExt;
+    let srv = TestServer::start_with(pool, |c| c.packages.max_file_bytes = 32 << 20).await;
+    let owner = srv.user("olivia", false).await;
+    let (_, _, p) = org_project(&owner).await;
+    let pw = password("olivia");
+    let me = Some(("olivia", pw.as_str()));
+    // more than the connection holds on the way
+    let (s, why) = publish(&srv, p, me, TOOL, &vec![0; 64 << 20], &[]).await;
+    assert!(s == 413 && why.contains("limited to 32 MB"), "{s} {why}");
+    let (s, why) = publish(&srv, p, me, "tool-1.0.zip", &vec![0; 24 << 20], &[]).await;
+    assert!(s == 400 && why.contains("only wheels"), "{s} {why}");
+
+    let mut c = tokio::net::TcpStream::connect(srv.base.trim_start_matches("http://")).await.unwrap();
+    let auth = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(format!("olivia:{pw}"))
+    };
+    let head = format!(
+        "POST /api/v4/projects/{p}/packages/pypi HTTP/1.1\r\nhost: x\r\nauthorization: Basic {auth}\r\ncontent-type: multipart/form-data; boundary=b\r\ncontent-length: 9000000\r\n\r\n--b\r\ncontent-disposition: form-data; name=\"content\"; filename=\"{TOOL}\"\r\n\r\n"
+    );
+    c.write_all(head.as_bytes()).await.unwrap();
+    c.write_all(&vec![0; 4 << 20]).await.unwrap();
+    // it is being stored
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    drop(c);
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(srv.state.blobs.list().count().await, 0, "nothing is left of it");
+    assert_eq!(owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"], json!([]));
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -407,7 +444,7 @@ async fn on_the_install_card(pool: sqlx::PgPool) {
     assert_eq!(publish(&srv, p, Some(("olivia", pw.as_str())), TOOL, &data, &fields).await.0, 201);
     let l = line(Client::new(&srv.base).ok_get(&card).await).expect("shown to all");
     let index = format!("{}/api/v4/projects/{p}/packages/pypi/simple/", srv.base);
-    assert_eq!(l["command"], format!("uv add --index tools={index} my-tool"));
+    assert_eq!(l["command"], format!("uv add --index olivia-tools={index} my-tool"));
     assert_eq!((&l["via"], &l["verified"], &l["version"]), (&json!("hosted"), &json!(true), &json!("1.0")));
     let id = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await["packages"][0]["id"].as_i64().unwrap();
     assert_eq!(l["url"], format!("{}/olivia/tools/-/python_packages/{id}", srv.base));

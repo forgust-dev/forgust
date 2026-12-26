@@ -1,4 +1,4 @@
-//! A project's packages (ADR-0034): Python's, for pip, uv and twine, at GitLab's addresses under
+//! A project's packages (ADR-0034): Python's, for pip, uv and twine, under
 //! `/api/v4/projects/{id}/packages/pypi`. What a file says of itself is read from the file, never
 //! believed of whoever sends it; a file name is used once, so what was installed is never replaced.
 
