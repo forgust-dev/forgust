@@ -11113,7 +11113,7 @@ a.flow-block:hover {
   font-weight: 500;
 }
 
-/* compare: two refs in a sentence, a line each where they don't fit on one */
+/* compare: two refs in a sentence, a line each where they don't fit on one, then what one does next */
 .compare-side {
   display: inline-flex;
   align-items: center;

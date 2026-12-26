@@ -74,8 +74,11 @@ export function Compare({ ctx, spec }: { ctx: Ctx; spec: string }) {
           }}
         />
         <div className="spacer" />
-        {against && <MergeRequestLink ctx={ctx} from={from} to={to} branch={line.data!.pages[0].branch} against={against} />}
-        {named && back}
+        {/* the two together, under the refs where they don't fit beside them */}
+        <span className="compare-side">
+          {against && <MergeRequestLink ctx={ctx} from={from} to={to} branch={line.data!.pages[0].branch} against={against} />}
+          {named && back}
+        </span>
       </div>
       {ready ? (
         <Compared key={`${from}...${to}`} ctx={ctx} from={from} to={to} line={line} changes={changes} linkTo={linkTo} />
