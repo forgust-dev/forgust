@@ -69,3 +69,45 @@ test("dependency updates: the administrator's settings", async ({ page }) => {
   await expect(page.locator("#runs").getByLabel("Runs at once")).toBeVisible();
   await expect(page.locator("#configuration").getByLabel("More variables")).not.toHaveValue(/E2E_NOT_SAVED/);
 });
+
+test("dependency updates: the administrator chooses a version, or types it", async ({ page }) => {
+  // the registry's answers: none here (the first), as in an air-gapped install, then its versions
+  let asked = 0;
+  let answers = false;
+  let sent = "registry.example.com:5000/renovate:44.1.0";
+  await page.route("**/api/v1/admin/image_versions", (route) => {
+    asked++;
+    expect(route.request().postDataJSON()).toEqual({ image: sent, renovate: true });
+    return route.fulfill(answers ? { json: { versions: ["45.0.0", "44.1.0"], more: true } } : { status: 200, json: { versions: [], more: false } });
+  });
+  await page.goto("/admin/dependency-updates");
+  const runs = page.locator("#runs");
+  const image = runs.getByLabel("Renovate image");
+  await image.fill("registry.example.com:5000/renovate:44.1.0");
+  expect(asked, "nothing is asked before the button").toBe(0);
+  await runs.getByRole("button", { name: "Choose a version" }).click();
+  await expect(runs.getByText("The registry has no version of this image.")).toBeVisible();
+  await expect(image).toHaveValue("registry.example.com:5000/renovate:44.1.0");
+
+  answers = true;
+  await runs.getByRole("button", { name: "Choose a version" }).click();
+  await runs.getByRole("combobox", { name: "Version", exact: true }).click();
+  await page.getByRole("option", { name: "45.0.0" }).click();
+  await expect(image).toHaveValue("registry.example.com:5000/renovate:45.0.0");
+  await expect(runs.getByText("Only the newest versions are listed")).toBeVisible();
+  // a pinned one: its digest was the other version's, and the page says it goes
+  const pinned = `registry.example.com:5000/renovate:44.1.0@sha256:${"a".repeat(64)}`;
+  sent = pinned;
+  await image.fill(pinned);
+  await runs.getByRole("button", { name: "Choose a version" }).click();
+  await runs.getByRole("combobox", { name: "Version", exact: true }).click();
+  await page.getByRole("option", { name: "45.0.0" }).click();
+  await expect(image).toHaveValue("registry.example.com:5000/renovate:45.0.0");
+  await expect(runs.getByText("was removed: add this version's")).toBeVisible();
+  // another image typed: its versions are not these
+  await image.fill("registry.example.com:5000/other:1");
+  await expect(runs.getByRole("button", { name: "Choose a version" })).toBeVisible();
+  // left without saving
+  page.once("dialog", (d) => d.accept());
+  await page.reload();
+});

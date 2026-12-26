@@ -658,8 +658,7 @@ impl<'a> Pinner<'a> {
             Ok(i) => i,
             Err(e) => return Ok(Err(format!("`uses: {r}`: {e}"))),
         };
-        let ours = self.state.cfg.registry.enabled && crate::registry::host(self.state).eq_ignore_ascii_case(&image.registry);
-        if ours {
+        if crate::registry::is_ours(self.state, &image) {
             return Ok(crate::registry::pinned_digest(self.state, self.user, &image)
                 .await?
                 .ok_or_else(|| format!("`uses: {r}`: no such image in this instance's registry, or the pipeline's user can't pull it")));

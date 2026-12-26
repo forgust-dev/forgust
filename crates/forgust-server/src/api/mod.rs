@@ -402,6 +402,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/pipeline_schedules/{sid}/play", post(ci::play_schedule))
         // instance administration
         .route("/admin/overview", get(admin::overview))
+        .route("/admin/image_versions", post(admin::image_versions))
         .route("/admin/storage", get(admin::storage))
         .route("/admin/projects", get(admin::projects))
         .route("/admin/projects/{id}/maintenance", post(admin::project_maintenance))

@@ -1027,3 +1027,91 @@ async fn health_says_how_backups_go(pool: sqlx::PgPool) {
     assert!(detail.starts_with("the last one failed, ") && detail.contains("pg_dump failed"), "{detail}");
     assert!(detail.ends_with(&format!(" · the newest that worked is from {}", recent.format("%Y-%m-%d %H:%M UTC"))), "{detail}");
 }
+
+/// A registry that asks for a token, and gives its tags in pages: `(host, the Authorization headers its token endpoint got)`.
+async fn tags_registry() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use axum::extract::{Query, Request};
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+    type Params = std::collections::HashMap<String, String>;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = l.local_addr().unwrap().to_string();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (log, realm) = (seen.clone(), format!("http://{host}/token"));
+    let app = axum::Router::new()
+        .route(
+            "/token",
+            axum::routing::get(move |r: Request| async move {
+                let who = r.headers().get(header::AUTHORIZATION).map(|v| v.to_str().unwrap().to_owned());
+                log.lock().unwrap().push(who.unwrap_or_default());
+                axum::Json(json!({ "token": "pull-token" }))
+            }),
+        )
+        .route(
+            "/v2/mirror/renovate/tags/list",
+            axum::routing::get(move |Query(q): Query<Params>, r: Request| async move {
+                if r.headers().get(header::AUTHORIZATION).is_none_or(|v| v != "Bearer pull-token") {
+                    let challenge = format!(r#"Bearer realm="{realm}",service="fake""#);
+                    return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, challenge)]).into_response();
+                }
+                // no page larger than its own
+                if q.get("n").is_some_and(|n| n != "2") {
+                    return StatusCode::BAD_REQUEST.into_response();
+                }
+                match q.get("last").map(String::as_str) {
+                    None => (
+                        [(header::LINK, r#"</v2/mirror/renovate/tags/list?last=44.10.0&n=2>; rel="next""#)],
+                        axum::Json(json!({ "name": "mirror/renovate", "tags": ["44.10.0", "44.10.0-full", "44.9.1"] })),
+                    )
+                        .into_response(),
+                    Some("44.10.0") => axum::Json(json!({ "tags": ["45.0.0", "latest", "sha256-ab.sig"] })).into_response(),
+                    Some(other) => panic!("page after {other}"),
+                }
+            }),
+        );
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (host, seen)
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn the_versions_of_an_image_come_from_the_registry_it_names(pool: sqlx::PgPool) {
+    let (host, tokens) = tags_registry().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let admin = srv.user("root", true).await;
+    let url = "/api/v1/admin/image_versions";
+    let image = format!("{host}/mirror/renovate:44.9.1");
+    assert_eq!(owner.post(url, json!({ "image": image })).await.0, 403);
+    assert_eq!(admin.post(url, json!({ "image": "not an image" })).await.0, 400);
+
+    // every page, the newest first, of the same variant
+    let v = admin.ok_post(url, json!({ "image": image })).await;
+    assert_eq!(v, json!({ "versions": ["45.0.0", "44.10.0", "44.9.1"], "more": false }));
+    let v = admin.ok_post(url, json!({ "image": format!("{host}/mirror/renovate:44.0.0-full") })).await;
+    assert_eq!(v["versions"], json!(["44.10.0-full"]));
+
+    // the credentials saved to pull Renovate's image: for its registry, when it is its image
+    let mut r = admin.ok_get("/api/v1/admin/renovate").await;
+    r["image_pull_username"] = json!("puller");
+    r["image_pull_password"] = json!("s3cret");
+    admin.ok_put("/api/v1/admin/renovate", r.clone()).await;
+    admin.ok_post(url, json!({ "image": image, "renovate": true })).await;
+    assert!(tokens.lock().unwrap().iter().all(String::is_empty), "saved for Docker Hub: not sent to another registry");
+    r["image"] = json!(image);
+    r.as_object_mut().unwrap().remove("image_pull_password");
+    admin.ok_put("/api/v1/admin/renovate", r).await;
+    admin.ok_post(url, json!({ "image": image })).await;
+    assert!(tokens.lock().unwrap().iter().all(String::is_empty), "another image's versions are asked without them");
+    admin.ok_post(url, json!({ "image": image, "renovate": true })).await;
+    assert!(tokens.lock().unwrap().last().unwrap().starts_with("Basic "));
+
+    // no registry there, as without the internet: said, and the image can still be saved
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let gone = format!("127.0.0.1:{port}/mirror/trivy:0.76.2");
+    let (s, e) = admin.post(url, json!({ "image": gone })).await;
+    assert_eq!(s, 400);
+    assert!(e.to_string().contains("did not give its versions"), "{e}");
+    let mut c = admin.ok_get("/api/v1/admin/security/scanning").await["settings"].clone();
+    c["trivy_image"] = json!(gone);
+    assert_eq!(admin.ok_put("/api/v1/admin/security/scanning", c).await["settings"]["trivy_image"], gone);
+}
