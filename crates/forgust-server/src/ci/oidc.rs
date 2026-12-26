@@ -261,11 +261,25 @@ pub async fn project_token(state: &AppState, p: &forgust_db::projects::Project, 
     state.ci_signer.sign(state, &claims).await
 }
 
+/// The ref of the commit a merge train's pipeline tests; None for any other pipeline.
+async fn train_ref(state: &AppState, pl: &forgust_db::ci::Pipeline) -> anyhow::Result<Option<String>> {
+    let Some(mr) = pl.merge_request_id else { return Ok(None) };
+    if !forgust_db::ci::is_merge_train(&state.db, pl.id).await? {
+        return Ok(None);
+    }
+    let mr = forgust_db::merge_requests::find_by_id(&state.db, mr).await?.ok_or_else(|| anyhow::anyhow!("merge request vanished"))?;
+    Ok(Some(crate::services::merge_train::train_ref(mr.iid)))
+}
+
 /// One token per `id_tokens` entry: (variable name, JWT).
 pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<String>)]) -> anyhow::Result<Vec<(String, String)>> {
     let now = chrono::Utc::now().timestamp();
-    let ref_type = if f.pipeline.tag { "tag" } else { "branch" };
-    let ref_path = format!("refs/{}/{}", if f.pipeline.tag { "tags" } else { "heads" }, f.pipeline.git_ref);
+    let (ref_type, git_ref, ref_path) = match train_ref(state, f.pipeline).await? {
+        // not the source branch's commit, but its merge with the target: never named as the branch
+        Some(r) => ("merge_train", r.clone(), r),
+        None if f.pipeline.tag => ("tag", f.pipeline.git_ref.clone(), format!("refs/tags/{}", f.pipeline.git_ref)),
+        None => ("branch", f.pipeline.git_ref.clone(), format!("refs/heads/{}", f.pipeline.git_ref)),
+    };
     let visibility = match f.project.visibility {
         forgust_db::visibility::PUBLIC => "public",
         forgust_db::visibility::INTERNAL => "internal",
@@ -274,7 +288,7 @@ pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<S
     let claims = |aud: &[String]| {
         let mut c = json!({
             "iss": state.cfg.server.external_url,
-            "sub": format!("project_path:{}:ref_type:{ref_type}:ref:{}", f.project.full_path, f.pipeline.git_ref),
+            "sub": format!("project_path:{}:ref_type:{ref_type}:ref:{git_ref}", f.project.full_path),
             "aud": if aud.len() == 1 { Value::String(aud[0].clone()) } else { json!(aud) },
             "iat": now, "nbf": now - 5, "exp": now + f.timeout_secs.clamp(300, MAX_LIFETIME_SECS),
             "jti": crate::crypto::random_urlsafe(16),
@@ -287,7 +301,7 @@ pub async fn tokens(state: &AppState, f: &JobFacts<'_>, wanted: &[(String, Vec<S
             "pipeline_id": f.pipeline.id.to_string(),
             "pipeline_source": f.pipeline.source,
             "job_id": f.job_id.to_string(),
-            "ref": f.pipeline.git_ref,
+            "ref": git_ref,
             "ref_type": ref_type,
             "ref_path": ref_path,
             "ref_protected": f.pipeline.protected.to_string(),
