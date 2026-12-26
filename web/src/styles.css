@@ -9724,7 +9724,7 @@ a.row-title:hover,
 .flow {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
+  overflow: clip;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg);
@@ -10426,7 +10426,8 @@ a.flow-block:hover {
 .flow-unfold > div {
   min-height: 0;
   padding-left: 47px;
-  overflow: hidden;
+  /* never scrolled, by a focus or a click that comes while it opens: what one aims at stays there */
+  overflow: clip;
 }
 .flow-about {
   display: -webkit-box;
@@ -10608,14 +10609,14 @@ a.flow-block:hover {
     animation: flow-leave 300ms var(--ease-out) both;
   }
   .flow-next.gone > .flow-card {
-    overflow: hidden;
+    overflow: clip;
   }
   .flow-row.fresh {
-    overflow: hidden;
+    overflow: clip;
     animation: flow-enter 300ms var(--ease-out);
   }
   .flow-push.gone {
-    overflow: hidden;
+    overflow: clip;
     animation: flow-enter 300ms var(--ease-out) reverse both;
   }
 }

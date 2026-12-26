@@ -268,7 +268,6 @@ export function Flow(props: FlowProps) {
     <div
       className={["flow", tree ? "tree" : "flat", room, older && "more", card ? "focus" : lit && "hot"].filter(Boolean).join(" ")}
       style={{ "--x0": `${geometry.x0}px`, "--tx": `${geometry.text}px` } as CSSProperties}
-      lang={i18n.language}
     >
       <div className="flow-rows" ref={setBox} onPointerOver={tree ? point : undefined} onPointerLeave={() => setOver(undefined)} onFocus={tree ? point : undefined} onBlur={() => setOver(undefined)}>
         <Lines box={box} rows={rows} lanes={lanes} places={places} geometry={geometry} health={health} tree={tree} whole={line.whole} looked={looked} pouring={landing.pouring} lit={lit} />
