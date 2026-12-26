@@ -187,7 +187,7 @@ pub async fn create(
 ) -> ApiResult<Json<IssueDto>> {
     let p = project_for(&state, &p0, &id, ProjectAction::Read).await?;
     check_plan(&state, &p0, &p, req.milestone_id, req.due_date.as_deref()).await?;
-    crate::services::people::check(&state, &p, &req.assignee_ids).await?;
+    crate::services::people::check(&state, &p, &req.assignee_ids, &[]).await?;
     let i = issues::create(
         &state,
         &p0,

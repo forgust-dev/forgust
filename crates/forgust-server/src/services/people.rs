@@ -22,24 +22,25 @@ use crate::state::AppState;
 
 const MAX: usize = 20;
 
-/// The users behind `ids`, each active with Reporter+ on the project.
-pub async fn check(state: &AppState, p: &Project, ids: &[i64]) -> ApiResult<Vec<User>> {
+/// Whether these may be on a list that has `there`: the people added are active, with Reporter+ on
+/// the project. Those already there stay though they could not be added any more, as taking them
+/// off is a choice of its own. Returns the ids, each once.
+pub async fn check(state: &AppState, p: &Project, ids: &[i64], there: &[i64]) -> ApiResult<Vec<i64>> {
     let mut ids = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();
-    if ids.len() > MAX {
+    let new: Vec<i64> = ids.iter().copied().filter(|id| !there.contains(id)).collect();
+    // requesting changes makes one a reviewer past the limit: such a list can still be cut
+    if !new.is_empty() && ids.len() > MAX {
         return Err(ApiError::bad(format!("at most {MAX} people")));
     }
-    let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
-        let u = forgust_db::users::find(&state.db, id).await?.filter(|u| u.is_active());
-        let level = forgust_db::authz::project_level(&state.db, id, p.id).await?.unwrap_or(0);
-        match u {
-            Some(u) if level >= REPORTER => out.push(u),
-            _ => return Err(ApiError::bad(format!("user {id} cannot be assigned: they need at least the Reporter role here"))),
+    for id in new {
+        let active = forgust_db::users::find(&state.db, id).await?.is_some_and(|u| u.is_active());
+        if !active || forgust_db::authz::project_level(&state.db, id, p.id).await?.unwrap_or(0) < REPORTER {
+            return Err(ApiError::bad(format!("user {id} cannot be assigned: they need at least the Reporter role here")));
         }
     }
-    Ok(out)
+    Ok(ids)
 }
 
 fn mentions(users: &[User], ids: &[i64]) -> String {
@@ -88,26 +89,19 @@ fn review_note(c: &Change, users: &[User]) -> Option<String> {
 
 /// The reviewers behind `ids`, chosen by `actor`. The author is left out, not refused (GitLab's
 /// clients may name them): they never approve their own merge request, which would wait forever.
-async fn reviewers_from(state: &AppState, p: &Project, m: &MergeRequest, actor: i64, ids: &[i64]) -> ApiResult<Vec<User>> {
-    let mut ids: Vec<i64> = ids.iter().copied().filter(|id| Some(*id) != m.author_id).collect();
-    let mut held = Vec::new();
-    // the author does not get past the changes someone requested by removing them: they stay, even
-    // when they can review here no more, which `check` would refuse
-    if m.author_id == Some(actor) {
-        for (_, r) in pdb::mr_reviewers(&state.db, &[m.id]).await?.into_iter().filter(|(_, r)| r.changes_pending) {
-            if !ids.contains(&r.user.id) {
-                return Err(ApiError::forbidden(format!(
-                    "@{} requested changes: the author cannot remove them from the reviewers",
-                    r.user.username
-                )));
-            }
-            ids.retain(|id| *id != r.user.id);
-            held.push(forgust_db::users::find(&state.db, r.user.id).await?.ok_or(ApiError::NotFound)?);
-        }
+async fn reviewers_from(state: &AppState, p: &Project, m: &MergeRequest, actor: i64, ids: &[i64]) -> ApiResult<Vec<i64>> {
+    let ids: Vec<i64> = ids.iter().copied().filter(|id| Some(*id) != m.author_id).collect();
+    let there: Vec<_> = pdb::mr_reviewers(&state.db, &[m.id]).await?.into_iter().map(|(_, r)| r).collect();
+    // the author does not get past the changes someone requested by removing them
+    if m.author_id == Some(actor)
+        && let Some(r) = there.iter().find(|r| r.changes_pending && !ids.contains(&r.user.id))
+    {
+        return Err(ApiError::forbidden(format!(
+            "@{} requested changes: the author cannot remove them from the reviewers",
+            r.user.username
+        )));
     }
-    let mut list = check(state, p, &ids).await?;
-    list.extend(held);
-    Ok(list)
+    check(state, p, &ids, &there.iter().map(|r| r.user.id).collect::<Vec<_>>()).await
 }
 
 /// Replace an MR's assignees and/or reviewers (`None` leaves that list alone).
@@ -125,7 +119,10 @@ pub async fn set_mr(
     super::mr::may_edit(state, principal, p, m).await?;
     let actor = principal.direct_user().ok_or(ApiError::Unauthorized)?.clone();
     let new_assignees = match assignees {
-        Some(ids) => Some(check(state, p, ids).await?),
+        Some(ids) => {
+            let there: Vec<i64> = pdb::mr_assignees(&state.db, &[m.id]).await?.into_iter().map(|(_, u)| u.id).collect();
+            Some(check(state, p, ids, &there).await?)
+        }
         None => None,
     };
     let new_reviewers = match reviewers {
@@ -136,10 +133,10 @@ pub async fn set_mr(
     let mut assigned = Change::default();
     let mut requested = Change::default();
     if let Some(list) = &new_assignees {
-        assigned = pdb::set_mr_assignees(&mut tx, m.id, &list.iter().map(|u| u.id).collect::<Vec<_>>()).await?;
+        assigned = pdb::set_mr_assignees(&mut tx, m.id, list).await?;
     }
     if let Some(list) = &new_reviewers {
-        requested = pdb::set_mr_reviewers(&mut tx, m.id, &list.iter().map(|u| u.id).collect::<Vec<_>>()).await?;
+        requested = pdb::set_mr_reviewers(&mut tx, m.id, list).await?;
     }
     let everyone = users_of(&mut tx, &[&assigned.added[..], &assigned.removed, &requested.added, &requested.removed].concat()).await?;
     for text in [assign_note(&assigned, &everyone), review_note(&requested, &everyone)].into_iter().flatten() {
@@ -279,10 +276,11 @@ pub async fn set_issue(state: &AppState, principal: &Principal, p: &Project, i: 
     if !may_assign_issue(level, i, actor.id) {
         return Err(ApiError::forbidden("assigning issues needs at least the Reporter role"));
     }
-    let list = check(state, p, assignees).await?;
+    let there: Vec<i64> = pdb::issue_assignees(&state.db, &[i.id]).await?.into_iter().map(|(_, u)| u.id).collect();
+    let list = check(state, p, assignees, &there).await?;
     past_rule(state, principal, p.id, "Assign", |own| may_assign_issue(own, i, actor.id)).await;
     let mut tx = state.db.begin().await?;
-    let c = forgust_db::people::set_issue_assignees(&mut tx, i.id, &list.iter().map(|u| u.id).collect::<Vec<_>>()).await?;
+    let c = forgust_db::people::set_issue_assignees(&mut tx, i.id, &list).await?;
     let everyone = users_of(&mut tx, &[&c.added[..], &c.removed].concat()).await?;
     if let Some(text) = assign_note(&c, &everyone) {
         forgust_db::issues::add_note(

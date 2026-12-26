@@ -136,9 +136,41 @@ async fn assignees_and_reviewers(pool: sqlx::PgPool) {
     assert_eq!(dev.put(&path, json!({ "reviewer_ids": [olivia] })).await.0, 403);
     dev.ok_put(&path, json!({ "reviewer_ids": [olivia, rita] })).await;
     assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    // whoever edits the list, they stay on it until taken off, as an assignee does; nobody adds them
+    owner.ok_put(&path, json!({ "reviewer_ids": [rita], "assignee_ids": [dave, rita] })).await;
+    let d = dev.ok_get(&path).await;
+    assert!(names(&d["reviewers"]) == ["rita"] && names(&d["assignees"]).contains(&"rita".to_string()), "{d}");
+    assert!(blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
+    owner.ok_put(&path, json!({ "assignee_ids": [dave] })).await;
+    assert_eq!(owner.put(&path, json!({ "assignee_ids": [dave, rita] })).await.0, 400);
+    let issues = format!("/api/v1/projects/{proj}/issues");
+    let made = owner.ok_post(&issues, json!({ "title": "Kept", "assignee_ids": [dave] })).await;
+    let issue = format!("{issues}/{}", made["iid"]);
+    sqlx::query("UPDATE users SET state = 'blocked' WHERE username = 'dave'").execute(&srv.state.db).await.unwrap();
+    owner.ok_put(&issue, json!({ "assignee_ids": [dave, olivia] })).await;
+    assert_eq!(owner.put(&issue, json!({ "assignee_ids": [olivia, rita] })).await.0, 400);
+    sqlx::query("UPDATE users SET state = 'active' WHERE username = 'dave'").execute(&srv.state.db).await.unwrap();
     owner.ok_put(&path, json!({ "reviewer_ids": [olivia] })).await;
     assert!(!blocked(&dev.ok_get(&format!("{path}/merge_status")).await));
     sqlx::query("UPDATE users SET state = 'active' WHERE username = 'rita'").execute(&srv.state.db).await.unwrap();
+
+    // requesting changes takes the list past its limit: it can still be cut, not added to
+    let mut many = Vec::new();
+    for n in 0..22 {
+        srv.user(&format!("many{n}"), false).await;
+        many.push(srv.user_id(&format!("many{n}")).await);
+    }
+    let mr_id = dev.ok_get(&path).await["id"].as_i64().unwrap();
+    sqlx::query("INSERT INTO merge_request_reviewers (merge_request_id, user_id) SELECT $1, unnest($2::bigint[])")
+        .bind(mr_id)
+        .bind(&many)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    dev.ok_put(&path, json!({ "reviewer_ids": many[1..] })).await;
+    let mut more = many[1..].to_vec();
+    more.push(olivia);
+    assert_eq!(dev.put(&path, json!({ "reviewer_ids": more })).await.0, 400);
 
     // the author is never asked to review their own merge request: left out, not refused (GitLab's clients may name them)
     let (code, _) = dev.put(&path, json!({ "reviewer_ids": [olivia, rita, dave] })).await;
