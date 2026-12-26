@@ -7417,6 +7417,8 @@ export interface components {
         };
         AutoMergeBody: {
             method?: components["schemas"]["MergeMethod"] | null;
+            /** @description A pipeline that fails cancels it, even where the project does not require one to succeed. */
+            needs_pipeline?: boolean;
             /** @description Default: the MR's own choice. */
             remove_source_branch?: boolean | null;
             /** @description The source head the user reviewed (from merge_status.head_sha). */
@@ -10717,6 +10719,8 @@ export interface components {
             approval_rules: components["schemas"]["RuleStatus"][];
             /** @description Human-readable reasons it cannot be merged yet. */
             blockers: string[];
+            /** @description On a train, and the viewer may take it off: they added it, or may merge. */
+            can_leave_train: boolean;
             /** @description True when every check passes and the viewer may merge. */
             can_merge: boolean;
             conflicts: string[];
@@ -12203,7 +12207,7 @@ export interface components {
          */
         RegistryPart: "containers" | "helm";
         RelatedMr: {
-            /** @description Its description closes this issue when it merges (`Closes #12`). */
+            /** @description Its description closes this issue when it merges (`Closes #12`), into the default branch. */
             closes: boolean;
             /** Format: int64 */
             iid: number;

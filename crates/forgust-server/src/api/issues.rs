@@ -226,7 +226,7 @@ pub struct RelatedMr {
     pub title: String,
     /// opened, merged, closed or locked
     pub state: String,
-    /// Its description closes this issue when it merges (`Closes #12`).
+    /// Its description closes this issue when it merges (`Closes #12`), into the default branch.
     pub closes: bool,
 }
 
@@ -242,10 +242,16 @@ async fn related_mrs(state: &AppState, p: &Project, i: &Issue, members: bool) ->
     let rows = forgust_db::merge_requests::referencing_issue(&state.db, p.id, i.iid, &mentioned).await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(iid, title, state, description)| {
-            let closes = crate::services::refs::closing_issues(&description).contains(&i.iid);
-            let refs = crate::render::refs_in_prose(&format!("{title}\n\n{description}"));
-            (closes || mentioned.contains(&iid) || refs.issues.contains(&i.iid)).then_some(RelatedMr { iid, title, state, closes })
+        .filter_map(|m| {
+            let named = crate::services::refs::closing_issues(&m.description).contains(&i.iid);
+            let closes = crate::services::refs::closes(p, &m.lands_on, &m.description).contains(&i.iid);
+            let refs = crate::render::refs_in_prose(&format!("{}\n\n{}", m.title, m.description));
+            (named || mentioned.contains(&m.iid) || refs.issues.contains(&i.iid)).then_some(RelatedMr {
+                iid: m.iid,
+                title: m.title,
+                state: m.state,
+                closes,
+            })
         })
         .collect())
 }

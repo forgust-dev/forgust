@@ -345,9 +345,17 @@ pub fn closing_issues(text: &str) -> Vec<i64> {
     out
 }
 
-/// After a merge into the default branch: close the issues its description names.
-pub async fn close_issues(state: &AppState, p: &Project, actor: &User, mr_iid: i64, description: &str) {
-    for iid in closing_issues(description) {
+/// The issues a merge request that lands on `branch` closes: only one into the default branch does.
+pub fn closes(p: &Project, branch: &str, description: &str) -> Vec<i64> {
+    match p.default_branch.as_deref() == Some(branch) {
+        true => closing_issues(description),
+        false => Vec::new(),
+    }
+}
+
+/// After a merge into `branch`: close the issues its description names.
+pub async fn close_issues(state: &AppState, p: &Project, actor: &User, mr_iid: i64, branch: &str, description: &str) {
+    for iid in closes(p, branch, description) {
         let Ok(Some(issue)) = idb::find(&state.db, p.id, iid).await else { continue };
         if issue.state != "opened" {
             continue;

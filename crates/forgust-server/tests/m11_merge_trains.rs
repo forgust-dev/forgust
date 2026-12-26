@@ -99,6 +99,10 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     assert_eq!(train[0]["merge_request"]["iid"], 1);
     assert_eq!(owner.ok_get(&format!("{}/merge_status", mrp(2))).await["train_position"], 2);
     assert_eq!(owner.post(&format!("{}/merge_train", mrp(1)), json!({})).await.0, 409, "already on it");
+    // the page offers to take it off to those who may
+    for (who, may) in [(&owner, true), (&dev, false)] {
+        assert_eq!(who.ok_get(&format!("{}/merge_status", mrp(2))).await["can_leave_train"], may);
+    }
 
     // car 2 is built on car 1
     let cars = owner.ok_get(&format!("/api/v1/projects/{project}/merge_trains?target_branch=main")).await;
