@@ -417,6 +417,8 @@ async fn ci_changes_are_recorded_never_a_value(pool: sqlx::PgPool) {
     owner.ok_post(&at("hooks"), json!({ "url": secret, "events": ["push"] })).await;
     let hook: i64 = sqlx::query_scalar("SELECT max(id) FROM webhooks").fetch_one(&srv.state.db).await.unwrap();
     assert_eq!(last(&srv, "webhook_added").await.1["url"], "https://8.8.8.8");
+    owner.ok_put(&at(&format!("hooks/{hook}/secret")), json!({ "secret": "hunter2hunter2" })).await;
+    assert_eq!(last(&srv, "webhook_secret_changed").await, (Some(project), json!({ "url": "https://8.8.8.8" })));
     assert_eq!(owner.delete(&at(&format!("hooks/{hook}"))).await.0, 200);
     assert_eq!(last(&srv, "webhook_removed").await, (Some(project), json!({ "url": "https://8.8.8.8", "events": ["push"] })));
 

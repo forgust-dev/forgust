@@ -208,7 +208,7 @@ pub fn is_the_row(table: &str) -> bool {
 pub async fn describe(e: impl PgExecutor<'_>, (table, column): (&'static str, &'static str), row: &str) -> Result<Option<String>> {
     let (project, group, what) = match table {
         "ci_variables" => ("t.project_id", "t.group_id", "'CI/CD variable ' || t.key"),
-        "webhooks" => ("t.project_id", "t.namespace_id", "'webhook ' || t.url || ' (its secret)'"),
+        "webhooks" => ("t.project_id", "t.namespace_id", "'webhook ' || t.url || ' (its secret; it is turned off)'"),
         "project_mirrors" => ("t.project_id", "NULL", "'mirror ' || t.url"),
         "renovate_host_rules" => ("t.project_id", "NULL", "'Renovate registry ' || t.match_host"),
         "ci_pipeline_schedules" => ("t.project_id", "NULL", "'schedule \"' || t.description || '\" (its variables; it is turned off)'"),
@@ -234,7 +234,8 @@ pub async fn describe(e: impl PgExecutor<'_>, (table, column): (&'static str, &'
 }
 
 /// Take a value away, unless it changed since it was read, with what makes no sense without it: a
-/// person's two-factor codes are off, a schedule does not run without its variables.
+/// person's two-factor codes are off, a schedule does not run without its variables, a webhook
+/// sends nothing unsigned.
 pub async fn forget(c: &mut PgConnection, (table, column): (&'static str, &'static str), row: &str, old: &str) -> Result<()> {
     if table == "users" {
         let id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE ctid = $1::tid AND totp_secret_enc = $2")
@@ -251,8 +252,10 @@ pub async fn forget(c: &mut PgConnection, (table, column): (&'static str, &'stat
     q.push(table);
     if !is_the_row(table) {
         q.push(" SET ").push(column).push(" = NULL");
-        if table == "ci_pipeline_schedules" {
-            q.push(", active = false");
+        match table {
+            "ci_pipeline_schedules" => _ = q.push(", active = false"),
+            "webhooks" => _ = q.push(", enabled = false"),
+            _ => {}
         }
     }
     q.push(" WHERE ctid = ").push_bind(row).push("::tid AND ").push(column).push(" = ").push_bind(old);

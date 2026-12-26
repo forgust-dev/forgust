@@ -826,11 +826,7 @@ pub async fn create_hook(
         return Err(ApiError::bad(format!("format must be one of {}", crate::services::chat::FORMATS.join(", "))));
     }
     let sealed = match req.secret.as_deref().filter(|s| !s.is_empty()) {
-        Some(s) => {
-            let owner = pid.map_or(Owner::Group, Owner::Project);
-            let valid = |secret: &str| crate::services::webhooks::standard_key(secret).map(drop);
-            Some(stored_secrets::seal_if(&state, owner, s, valid).await?)
-        }
+        Some(s) => Some(seal_hook_secret(&state, pid, s).await?),
         None => None,
     };
     forgust_db::webhooks::create(&state.db, pid, nid, &req.url, sealed.as_deref(), &req.events, format).await?;
@@ -838,6 +834,35 @@ pub async fn create_hook(
     let details = json!({ "url": hook_site(&req.url), "events": req.events, "format": format });
     crate::services::audit(&state, &p0, "webhook_added", target, details, None).await;
     Ok(Json(forgust_db::webhooks::list(&state.db, pid, nid).await?))
+}
+
+async fn seal_hook_secret(state: &AppState, project_id: Option<i64>, secret: &str) -> ApiResult<String> {
+    let valid = |secret: &str| crate::services::webhooks::standard_key(secret).map(drop);
+    stored_secrets::seal_if(state, project_id.map_or(Owner::Group, Owner::Project), secret, valid).await
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct HookSecretBody {
+    pub secret: String,
+}
+
+/// Give a webhook another secret, which turns it on if it was off (`{kind}`: `projects` or `groups`; admins).
+#[utoipa::path(put, path = "/api/v1/{kind}/{id}/hooks/{hook_id}/secret", request_body = HookSecretBody, responses((status = 200, body = Webhook)), tag = "projects")]
+pub async fn set_hook_secret(
+    State(state): State<AppState>,
+    SignedIn(_, p0): SignedIn,
+    Path((kind, id, hook_id)): Path<(String, String, i64)>,
+    Json(req): Json<HookSecretBody>,
+) -> ApiResult<Json<Webhook>> {
+    let (pid, nid) = hook_owner(&state, &p0, &kind, &id).await?;
+    if req.secret.is_empty() {
+        return Err(ApiError::bad("a secret is needed"));
+    }
+    let sealed = seal_hook_secret(&state, pid, &req.secret).await?;
+    let hook = forgust_db::webhooks::set_secret(&state.db, hook_id, pid, nid, &sealed).await?.ok_or(ApiError::NotFound)?;
+    let target = crate::services::owner_target(pid, nid);
+    crate::services::audit(&state, &p0, "webhook_secret_changed", target, json!({ "url": hook_site(&hook.url) }), None).await;
+    Ok(Json(hook))
 }
 
 /// Where a webhook goes, for the audit log: its site alone, as a chat app's whole address lets

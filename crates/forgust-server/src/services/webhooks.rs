@@ -315,6 +315,11 @@ pub async fn deliver(state: &AppState, delivery_id: i64) -> anyhow::Result<()> {
     let Some(d) = forgust_db::webhooks::pending_delivery(&state.db, delivery_id).await? else { return Ok(()) };
     let (event, payload) = (d.event, d.payload);
     let Some(hook) = forgust_db::webhooks::find(&state.db, d.webhook_id).await? else { return Ok(()) };
+    // turned off since it was queued
+    if !hook.enabled {
+        let why = Some("not sent: the webhook is off");
+        return Ok(forgust_db::webhooks::record_attempt(&state.db, delivery_id, false, true, None, why, 0).await?);
+    }
     // a chat app gets one message, and nothing for what would only be noise
     let body = if hook.format == "generic" {
         serde_json::to_vec(&payload)?

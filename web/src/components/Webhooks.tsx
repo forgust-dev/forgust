@@ -7,7 +7,7 @@ import { ago, listed } from "../words";
 import { AS_TYPED, ErrorBox, Field, levelName, NewSecret, Q, StateBadge } from "./ui";
 import { Select } from "./controls";
 import { EmptyRow, ListSection } from "./settings";
-import { FormActions, useJustAdded } from "./FormDialog";
+import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
 import { useConfirm } from "../shell/dialog";
 import { SecretField } from "./SecretField";
 import { CircleCheck, CircleX, Clock, RefreshCw, Trash2 } from "lucide-react";
@@ -39,6 +39,73 @@ const KEYS = "/.well-known/http-message-signatures-directory"; // not words: a p
 /** A new Standard Webhooks secret: `whsec_` and 32 random bytes in base64. */
 const newSecret = () => "whsec_" + btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
+/** A webhook's secret, typed or made here (`onGenerate`: it is then shown, once saved). */
+function HookSecret({ base, value, onChange, onGenerate }: { base: string; value: string; onChange: (v: string) => void; onGenerate: (v: string) => void }) {
+  const { t } = useTranslation("settings");
+  return (
+    <div className="stack">
+      <SecretField label={t("webhooks.secret")} hint={t("webhooks.secret_signs", { header: SIGNATURE, prefix: "whsec_" })} whose={base.startsWith("/projects/") ? "projects" : undefined} value={value} onChange={(e) => onChange(e.target.value)} />
+      <div>
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            const made = newSecret();
+            onGenerate(made);
+            onChange(made);
+          }}
+        >
+          <RefreshCw size={13} aria-hidden /> {t("webhooks.generate_secret")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The window that gives the webhook `id`, off since its secret was lost, another: it is on again. */
+function RenewSecret({ base, id, onClose }: { base: string; id: number | null; onClose: () => void }) {
+  const { t } = useTranslation("settings");
+  const qc = useQueryClient();
+  const [secret, setSecret] = useState("");
+  const [generated, setGenerated] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.put(`${base}/hooks/${id}/secret`, { secret }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["hooks", base] });
+      // one made here is shown first
+      if (secret !== generated) close();
+    },
+  });
+  const close = () => {
+    onClose();
+    setSecret("");
+    setGenerated("");
+    save.reset();
+  };
+  return (
+    <FormDialog
+      open={id != null}
+      onClose={close}
+      title={t("webhooks.new_secret")}
+      keep={save.isPending}
+      result={save.isSuccess && <NewSecret token={generated} note={t("webhooks.copy_secret")} />}
+    >
+      <form
+        className="stack"
+        aria-label={t("webhooks.new_secret")}
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <ErrorBox error={save.error} />
+        <HookSecret base={base} value={secret} onChange={setSecret} onGenerate={setGenerated} />
+        <FormActions label={t("webhooks.save_secret")} disabled={!secret} busy={save.isPending} keep onCancel={close} />
+      </form>
+    </FormDialog>
+  );
+}
+
 /** Webhooks of a project (`/projects/:id`) or group (`/groups/:id`). */
 export function Webhooks({ base, title, description }: { base: string; title: string; description: ReactNode }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -54,6 +121,8 @@ export function Webhooks({ base, title, description }: { base: string; title: st
   const [events, setEvents] = useState<string[]>(["push", "merge_request"]);
   const [format, setFormat] = useState("generic");
   const [open, setOpen] = useState<number | null>(null);
+  // the webhook given another secret
+  const [renewing, setRenewing] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const fresh = useJustAdded();
   const [error, setError] = useState<unknown>(null);
@@ -106,22 +175,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
           <Field label={t("webhooks.url")} hint={t("webhooks.url_hint")}>
             <input inputMode="url" {...AS_TYPED} placeholder="https://ci.example.com/hooks/forgust" value={url} onChange={(e) => setUrl(e.target.value)} />
           </Field>
-          <div className="stack">
-            <SecretField label={t("webhooks.secret")} hint={t("webhooks.secret_signs", { header: SIGNATURE, prefix: "whsec_" })} whose={base.startsWith("/projects/") ? "projects" : undefined} value={secret} onChange={(e) => setSecret(e.target.value)} />
-            <div>
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => {
-                  const made = newSecret();
-                  setGenerated(made);
-                  setSecret(made);
-                }}
-              >
-                <RefreshCw size={13} aria-hidden /> {t("webhooks.generate_secret")}
-              </button>
-            </div>
-          </div>
+          <HookSecret base={base} value={secret} onChange={setSecret} onGenerate={setGenerated} />
         </div>
         <Field
           label={t("webhooks.posts")}
@@ -143,6 +197,7 @@ export function Webhooks({ base, title, description }: { base: string; title: st
       </form>
       }
     >
+      <RenewSecret base={base} id={renewing} onClose={() => setRenewing(null)} />
       <Q q={list}>
         {(hooks) =>
           hooks.length === 0 ? (
@@ -159,8 +214,14 @@ export function Webhooks({ base, title, description }: { base: string; title: st
                       <div className="small muted">
                         {t(h.format === "generic" ? "webhooks.called_on" : "webhooks.posts_on", { app: formatName(h.format), events: listed(h.events.map(eventWords)) })}
                       </div>
+                      {!h.enabled && <div className="small">{t("webhooks.off")}</div>}
                     </div>
                     <div className="row" style={{ flex: "none", gap: 6 }}>
+                      {!h.enabled && (
+                        <button className="btn small" onClick={() => setRenewing(h.id)}>
+                          {t("webhooks.new_secret")}
+                        </button>
+                      )}
                       <button className="btn small" onClick={() => setOpen(open === h.id ? null : h.id)}>
                         {t("webhooks.deliveries")}
                       </button>

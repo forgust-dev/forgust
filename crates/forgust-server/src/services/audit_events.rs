@@ -372,6 +372,13 @@ pub const EVENTS: &[EventType] = &[
     e("approval_rule_removed", ACCESS, P, &["id", "name", "previous"], "An approval rule was removed."),
     e("push_rules_changed", ACCESS, P, &["*"], "Push rules changed; `details` holds them, `previous` those it changed."),
     e("webhook_added", ACCESS, PN, &["url", "events", "format"], "A webhook was added (`url`: its site alone, the rest can be a secret)."),
+    e(
+        "webhook_secret_changed",
+        ACCESS,
+        PN,
+        &["url"],
+        "A webhook was given another secret, which turns it on if it was off (`url`: its site alone).",
+    ),
     e("webhook_removed", ACCESS, PN, &["url", "events"], "A webhook was removed (`url`: its site alone)."),
     e(
         "ci_variable_set",

@@ -15,6 +15,7 @@ pub struct Webhook {
     #[serde(skip)]
     pub secret_enc: Option<String>,
     pub events: Vec<String>,
+    /// Off when its secret was lost (`forgust admin forget-secrets`): nothing is sent until it has another.
     pub enabled: bool,
     pub created_at: DateTime<Utc>,
     /// `generic` (the JSON payload), or a chat app: `slack`, `mattermost`,
@@ -61,6 +62,28 @@ pub async fn find(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Webhook>> {
         Webhook,
         "SELECT id, project_id, namespace_id, url, secret_enc, events, enabled, created_at, format FROM webhooks WHERE id = $1",
         id
+    )
+    .fetch_optional(e)
+    .await
+}
+
+/// Give a webhook another secret, and turn it on if it was off. None: it is not there.
+pub async fn set_secret(
+    e: impl PgExecutor<'_>,
+    id: i64,
+    project_id: Option<i64>,
+    namespace_id: Option<i64>,
+    sealed: &str,
+) -> Result<Option<Webhook>> {
+    sqlx::query_as!(
+        Webhook,
+        "UPDATE webhooks SET secret_enc = $4, enabled = true
+         WHERE id = $1 AND project_id IS NOT DISTINCT FROM $2 AND namespace_id IS NOT DISTINCT FROM $3
+         RETURNING id, project_id, namespace_id, url, secret_enc, events, enabled, created_at, format",
+        id,
+        project_id,
+        namespace_id,
+        sealed
     )
     .fetch_optional(e)
     .await

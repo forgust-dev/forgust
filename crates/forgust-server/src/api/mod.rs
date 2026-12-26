@@ -369,6 +369,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/approval_rules/{rule_id}", delete(mr::delete_rule))
         .route("/{kind}/{id}/hooks", get(mr::list_hooks).post(mr::create_hook))
         .route("/{kind}/{id}/hooks/{hook_id}", delete(mr::delete_hook))
+        .route("/{kind}/{id}/hooks/{hook_id}/secret", put(mr::set_hook_secret))
         .route("/{kind}/{id}/hooks/{hook_id}/deliveries", get(mr::hook_deliveries))
         .route("/events", get(mr::events))
         // CI/CD (M4)
