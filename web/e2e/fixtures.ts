@@ -72,8 +72,14 @@ export async function apiCall(page: Page) {
 
 /** A project of its own (settings other specs must not see), with a first
  * commit on `main` pushed over git; `files` are its content. Delete it after.
- * A public one is the signed-in user's own: the suite's group is private. */
-export async function freshProject(page: Page, prefix: string, files: Record<string, string | Uint8Array>, opts: { visibility?: "public" } = {}) {
+ * A public one is the signed-in user's own: the suite's group is private.
+ * `more`: what else is made before the push (commits, branches, tags): all of it goes. */
+export async function freshProject(
+  page: Page,
+  prefix: string,
+  files: Record<string, string | Uint8Array>,
+  opts: { visibility?: "public"; more?: (git: (...args: string[]) => Buffer) => void } = {},
+) {
   const csrf = await csrfHeaders(page);
   const call = await apiCall(page);
   const group = await call("get", `/resolve?path=${SEED.group}`);
@@ -86,16 +92,19 @@ export async function freshProject(page: Page, prefix: string, files: Record<str
   const dir = mkdtempSync(join(tmpdir(), `forgust-e2e-${prefix}-`));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
   git("init", "-q", "-b", "main");
+  git("config", "user.name", "E2E");
+  git("config", "user.email", "e2e@example.com");
   for (const [f, content] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, f)), { recursive: true });
     writeFileSync(join(dir, f), content);
   }
   git("add", ".");
-  git("-c", "user.name=E2E", "-c", "user.email=e2e@example.com", "commit", "-q", "-m", "init");
+  git("commit", "-q", "-m", "init");
+  opts.more?.(git);
   const url = new URL(project.http_url);
   url.username = ADMIN;
   url.password = token;
-  git("push", "-q", url.toString(), "main");
+  git("push", "-q", url.toString(), "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*");
   // the page leaves first: what it still asks of the project would fail as the project goes
   // (a git command on a repository being removed), and count as the page's error
   const remove = async () => {

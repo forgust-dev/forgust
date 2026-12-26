@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, useAhead, useQuery } from "../../api/query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
-import { api, encPath, qs, refName, type S } from "../../api/client";
+import { api, byHundreds, encPath, qs, refName, type S } from "../../api/client";
 import { ago, inLocale } from "../../words";
 import { Avatar, Empty, GitPerson, ListHead, Q, ShaCopy, Pager, StateBadge } from "../../components/ui";
 import { useListAddress } from "../../components/listAddress";
@@ -20,7 +20,7 @@ export function useCommitStatuses(ctx: Ctx, shas: string[]) {
   useCiLive(ctx.p.id);
   const q = useQuery({
     queryKey: ["commit-statuses", ctx.p.id, shas.join(",")],
-    queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: shas.join(",") })}`),
+    queryFn: async () => (await byHundreds(shas, (some) => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: some.join(",") })}`))).flat(),
     enabled: shas.length > 0 && ctx.p.can_read_code,
     staleTime: 10_000,
     // a mark at the end of a row: its page does not wait for it

@@ -154,9 +154,10 @@ test.describe("in French", () => {
     await page.goto("/e2e/shop/-/issues/new");
     await expect(crumbs.getByRole("link", { name: "Tickets" })).toHaveCount(1);
     await expect(crumbs).not.toContainText("Issues");
-    // and one the menu leaves out
+    // and one the menu leaves out, under the entry that opens it
     await page.goto("/e2e/shop/-/compare");
-    await expect(crumbs).toHaveText("Comparer");
+    await expect(crumbs.getByRole("link")).toHaveText("Commits");
+    await expect(crumbs).toContainText("Comparer");
   });
 
   test("Ctrl+K finds a page by its French name, without its accents, and by its English one", async ({ page }) => {

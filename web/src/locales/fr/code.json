@@ -1,7 +1,8 @@
 {
   "ref": {
     "label": "Branche ou tag",
-    "commit": "Commit"
+    "commit": "Commit",
+    "typed": "Tel quel"
   },
   "edit_on": "Modifier dans l’IDE web, sur {{ref}}",
   "edit_in_ide": "Modifier dans l’IDE web",
@@ -214,19 +215,22 @@
   },
   "compare": {
     "title": "Comparer",
-    "sub": "Les modifications d’une branche, d’un tag ou d’un commit depuis qu’il s’est séparé d’un autre.",
-    "base": "Base",
-    "other": "À comparer",
-    "example": "branche, tag ou commit",
-    "swap": "Inverser",
-    "swap_label": "Inverser les deux références",
+    "page_title": "{{from}}...{{to}} · Comparer",
+    "two": "<a><to/></a> <b>par rapport à <from/></b>",
+    "with": "Par rapport à",
+    "choose": "Choisir…",
+    "choose_what": "Choisissez une branche, un tag ou un commit pour y comparer {{ref}}.",
+    "example": "Branche, tag ou commit",
+    "unknown": "{{ref}} n’est ni une branche, ni un tag, ni un commit de ce projet.",
+    "swap": "Inverser les deux",
+    "back": "Revenir aux commits",
     "nothing": "<code>{{to}}</code> n’a rien qui ne soit déjà dans <code>{{from}}</code>.",
-    "summary_one": "<strong>{{count}}</strong> commit dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
-    "summary_many": "<strong>{{count}}</strong> de commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
-    "summary_other": "<strong>{{count}}</strong> commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
-    "summary_base_one": "<strong>{{count}}</strong> commit dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparé depuis leur base de fusion.",
-    "summary_base_many": "<strong>{{count}}</strong> de commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparés depuis leur base de fusion.",
-    "summary_base_other": "<strong>{{count}}</strong> commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparés depuis leur base de fusion.",
+    "summary_one": "<strong>{{n}}</strong> commit dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
+    "summary_many": "<strong>{{n}}</strong> de commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
+    "summary_other": "<strong>{{n}}</strong> commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
+    "summary_base_one": "<strong>{{n}}</strong> commit dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparé depuis leur base de fusion.",
+    "summary_base_many": "<strong>{{n}}</strong> de commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparés depuis leur base de fusion.",
+    "summary_base_other": "<strong>{{n}}</strong> commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparés depuis leur base de fusion.",
     "open_mr": "Ouvrir une merge request"
   },
   "releases": {
