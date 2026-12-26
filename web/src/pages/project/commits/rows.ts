@@ -25,8 +25,9 @@ export type Line = Pick<S["Graph"], "head" | "branch" | "ahead" | "named" | "aga
   environments: S["GraphEnvironment"][];
   /** There is nothing before the oldest of them. */
   whole: boolean;
-  /** Compared with another one: under the oldest of them is what both have. */
-  met?: boolean;
+  /** Compared with another one, what is under the oldest of them: that one, or, when it went on, where
+   *  the two split. */
+  foot?: "base" | "split";
 };
 
 export function lineOf(pages: S["Graph"][]): Line {
@@ -45,7 +46,7 @@ export function lineOf(pages: S["Graph"][]): Line {
     released,
     environments: [...new Map(pages.flatMap((p) => p.environments).map((e) => [e.id, e])).values()],
     whole: all && !against?.base,
-    met: all && !!against?.base,
+    foot: all && against?.base ? (against.behind ? "split" : "base") : undefined,
   };
 }
 
@@ -292,8 +293,8 @@ export type Row =
   | { kind: "live"; key: string }
   | { kind: "push"; key: string; push: Push; when?: When }
   | { kind: "came"; key: string; its: Landed[]; as: As; at: number; when?: When; open: boolean }
-  /** The one it is compared with, at the last commit both have. */
-  | { kind: "base"; key: string }
+  /** The one it is compared with; or the last commit both have, when that one went on. */
+  | { kind: "base" | "split"; key: string }
   /** One of those a row stands for, once unfolded: `beside` the branch, what a merge brought. */
   | { kind: "sub"; key: string; of: string; landed?: Landed; commit?: { id: string; subject: string; breaking?: boolean }; rest?: number; beside?: boolean };
 
@@ -303,7 +304,7 @@ export type Shown = {
   tree: boolean;
   landed: Landed[];
   whole: boolean;
-  met?: boolean;
+  foot?: Line["foot"];
   /** The nearest to now first; branches without a merge request after them. */
   lanes: Lane[];
   clashes: Clash[];
@@ -431,7 +432,7 @@ export function rowsOf(shown: Shown): Row[] {
     }
     rows.push({ kind: "came", key, its, as, at, when, open: subs.length > 0 }, ...subs);
   }
-  if (shown.met) rows.push({ kind: "base", key: "base" });
+  if (shown.foot) rows.push({ kind: shown.foot, key: shown.foot });
   return rows;
 }
 

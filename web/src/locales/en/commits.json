@@ -166,9 +166,9 @@
     "lacks_one": "<b>{{count, number}} commit</b> {{name}} doesn't have",
     "lacks_many": "<b>{{count, number}} commits</b> {{name}} doesn't have",
     "lacks_other": "<b>{{count, number}} commits</b> {{name}} doesn't have",
-    "behind_one": "{{name}} has {{count, number}} more commit",
-    "behind_many": "{{name}} has {{count, number}} more commits",
-    "behind_other": "{{name}} has {{count, number}} more commits",
-    "split": "the two split here"
+    "behind_one": "{{name}} has {{count, number}} commit of its own",
+    "behind_many": "{{name}} has {{count, number}} commits of its own",
+    "behind_other": "{{name}} has {{count, number}} commits of its own",
+    "split": "{{one}} and {{other}} split here"
   }
 }

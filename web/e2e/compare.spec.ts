@@ -59,8 +59,8 @@ test("from the commits to a comparison and back", async ({ page }) => {
     // the other way round there is nothing, and what there is this way is one click away
     await page.getByRole("button", { name: "Swap the two" }).click();
     await expect(boxes(page)).toHaveText(["v1.0", "main"]);
-    await expect(page.getByText("v1.0 has nothing that is not already in main.")).toBeVisible();
-    await page.getByRole("link", { name: "See the 2 commits only main has" }).click();
+    await expect(page.getByText("main already has everything v1.0 has.")).toBeVisible();
+    await page.getByRole("link", { name: "See the 2 commits v1.0 doesn't have" }).click();
     await expect(titles(page)).toHaveCount(2);
     // the boxes follow the address
     await page.goBack();
@@ -92,7 +92,7 @@ test("both ways, its code beside its commits, and the merge request that is open
     await page.goto(`${web}/-/compare/main...feat`);
     await expect(titles(page)).toHaveText(["feat: c", "feat: b"]);
     await expect(stands(page)).toContainText("2 commits main doesn't have");
-    await expect(foot(page)).toHaveText(/main\s*the two split here/);
+    await expect(foot(page)).toHaveText(/^feat and main split here/);
     await expect(tab(page, "Commits")).toHaveText("Commits 2");
     await expect(tab(page, "Changes")).toHaveText("Changes 3");
     await expect(page.getByRole("link", { name: "Open a merge request" })).toHaveAttribute("href", `${web}/-/merge_requests/new?source=feat&target=main`);
@@ -102,13 +102,13 @@ test("both ways, its code beside its commits, and the merge request that is open
     await expect(page).toHaveURL(/main\.\.\.feat\?view=changes$/);
     await expect(page.getByText("Only what feat changed since the two split")).toBeVisible();
     await expect(page.locator(".diff-facts")).toContainText("3 files changed");
-    await page.getByRole("link", { name: "main has 1 more commit" }).click();
+    await page.getByRole("link", { name: "main has 1 commit of its own" }).click();
     await expect(page).toHaveURL(/feat\.\.\.main\?view=changes$/);
     await expect(tab(page, "Changes")).toHaveText("Changes 1");
     await expect(page.locator(".diff-facts")).toContainText("1 file changed");
     await tab(page, "Commits").click();
     await expect(titles(page)).toHaveText(["fix: a"]);
-    await expect(stands(page)).toContainText("feat has 2 more commits");
+    await expect(stands(page)).toContainText("feat has 2 commits of its own");
 
     // opened, it is there to go to, instead of a form that would be refused
     const { iid } = await api("post", `/projects/${project.id}/merge_requests`, { source_branch: "feat", target_branch: "main", title: "B, c and d" });
@@ -119,8 +119,8 @@ test("both ways, its code beside its commits, and the merge request that is open
     // two that share nothing: no foot to go down to, and all that differs
     await page.goto(`${web}/-/compare/main...pages`);
     await expect(titles(page)).toHaveText(["the site"]);
-    await expect(stands(page)).toContainText("main has 2 more commits");
-    await expect(page.getByText("the two split here")).toHaveCount(0);
+    await expect(stands(page)).toContainText("main has 2 commits of its own");
+    await expect(page.getByText("split here")).toHaveCount(0);
     await tab(page, "Changes").click();
     await expect(page.getByText("The two share no commit: this is all that differs between them")).toBeVisible();
     // one and the same

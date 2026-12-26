@@ -10301,6 +10301,10 @@ a.flow-block:hover {
 .flat .flow-now::after {
   content: none;
 }
+.flow-split {
+  color: var(--text-muted);
+  font-size: 13px;
+}
 .flow-rows > .flow-row.flow-mark {
   min-height: 40px;
 }
@@ -10791,6 +10795,20 @@ a.flow-block:hover {
 .flow.small .flow-row.flow-mark {
   min-height: 38px;
 }
+/* how it stands beside another one is longer to say: across, under its name */
+.flow.small .flow-row.flow-now.under {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding-block: 13px 2px;
+}
+.flow.small .flow-now.under > .flow-chip {
+  max-width: calc(100% - 8px);
+}
+.flow.small .flow-row.flow-split {
+  align-items: center;
+  min-height: 42px;
+}
 .flow.small .flow-now::after {
   left: 20px;
 }
@@ -10809,6 +10827,9 @@ a.flow-block:hover {
 }
 .flow.small.flat .flow-now > .flow-says {
   margin-left: 2px;
+}
+.flow.small.flat .flow-now.under > .flow-says {
+  margin-left: calc(var(--tx) - 8px);
 }
 .flow.small .flow-row.flow-next {
   padding-right: 8px;

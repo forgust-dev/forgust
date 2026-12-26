@@ -150,9 +150,9 @@ export function Flow(props: FlowProps) {
         unfolded,
         brought,
         now,
-        met: line.met,
+        foot: line.foot,
       }),
-    [tree, landed, line.whole, line.met, lanes, clashes, open, search, commits, seenAt, liveAt, unfolded, brought, now],
+    [tree, landed, line.whole, line.foot, lanes, clashes, open, search, commits, seenAt, liveAt, unfolded, brought, now],
   );
   const extras = useExtras(useMemo(() => extrasOf(rows, props, health), [rows, health, statuses, props.signatures, blocks, mrBlocks, block?.id, line]));
 
@@ -211,7 +211,7 @@ export function Flow(props: FlowProps) {
       case "now": {
         const here = <Environments web={web} of={line.environments.filter((e) => e.commit === head && e.id !== ahead?.environment?.id)} most={small ? 3 : 2} />;
         return (
-          <div key={r.key} className="flow-row flow-now" data-row={r.key}>
+          <div key={r.key} className={`flow-row flow-now${small && against ? " under" : ""}`} data-row={r.key}>
             {tree ? <span className="flow-clock">{clock(now)}</span> : chip}
             <Says {...props}>{tight && here}</Says>
             {!tight && <span className="flow-envs">{here}</span>}
@@ -260,7 +260,20 @@ export function Flow(props: FlowProps) {
           against && (
             <div key={r.key} className="flow-row flow-now" data-row={r.key}>
               <Chip web={web} name={props.compared!.name} branch={against.branch} commit={against.commit} />
-              <span className="flow-says">{against.behind ? t("against.split") : ago(against.base_at!)}</span>
+              <span className="flow-says">{ago(against.base_at!)}</span>
+            </div>
+          )
+        );
+      case "split":
+        return (
+          against && (
+            <div key={r.key} className="flow-row flow-split" data-row={r.key}>
+              <span className="flow-text">{t("against.split", { one: shortName(branch), other: shortName(props.compared!.name) })}</span>
+              {!small && (
+                <span className="flow-sha">
+                  <ShaCopy sha={against.base!} to={commitLink(web, against.base!)} />
+                </span>
+              )}
             </div>
           )
         );

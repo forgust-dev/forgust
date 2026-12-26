@@ -16,11 +16,11 @@ const MOST = 8;
 /** `lanes`: how many places the open ones take. */
 export function geometryOf(tree: boolean, small: boolean, lanes: number): Geometry {
   if (small) {
-    const at = { more: 14, next: 29, clash: 18, none: 29, now: tree ? 28 : 24, day: 0, seen: 19, live: 19, push: 21, came: 21, base: 24, sub: 13 };
+    const at = { more: 14, next: 29, clash: 18, none: 29, now: tree ? 28 : 24, day: 0, seen: 19, live: 19, push: 21, came: 21, base: 24, split: 21, sub: 13 };
     const room = { small, turn: 20, round: 5, node: 4.5, at };
     return tree ? { ...room, x0: 20, twig: 28, lane: 35, step: 38 / (Math.max(lanes, LANES) - 1), text: 89 } : { ...room, x0: 18, twig: 27, lane: 0, step: 0, text: 46 };
   }
-  const at = { more: 14, next: 33, clash: 14, none: 33, now: tree ? 29 : 26, day: 0, seen: 20, live: 20, push: 23, came: tree ? 23 : 21, base: 26, sub: 14 };
+  const at = { more: 14, next: 33, clash: 14, none: 33, now: tree ? 29 : 26, day: 0, seen: 20, live: 20, push: 23, came: tree ? 23 : 21, base: 26, split: 21, sub: 14 };
   const room = { small, x0: 96, twig: 112, turn: 23, round: 9, node: 5, at };
   if (!tree) return { ...room, lane: 0, step: 0, text: 130 };
   const wide = Math.min(Math.max(lanes, LANES), MOST) - 1;
@@ -91,13 +91,15 @@ export function linesOf({ rows, lanes, places, geometry: g, health, tree, whole,
   // its first commit is there: it starts from it, or from the one it is compared with; nothing is under
   // now: nor does it go there
   const last = rows.at(-1)!;
-  const first = last.kind === "base" ? last : whole && !looked ? dotted.at(-1) : undefined;
+  const met = last.kind === "base" || last.kind === "split";
+  const first = met ? last : whole && !looked ? dotted.at(-1) : undefined;
   const foot = first ? y(first) : last.kind === "now" ? now : height;
   const old = compared ? undefined : (of("live")[0] ?? came.find(isOld));
   const cut = !old ? foot : old.key === came[0]?.key ? now : y(old);
   if (tree) drawn.soon = `M${x0},${now}V42`;
   drawn.trunk = `M${x0},${now}V${cut}`;
   if (cut < foot) drawn.old = `M${x0},${cut}V${foot}`;
+  if (last.kind === "split") drawn.was = ring(x0, foot, 4.5);
   dotted.forEach((r, i) => {
     const its = r.kind === "came" ? r.its.flatMap((l) => l.commits) : r.landed ? r.landed.commits : r.commit ? [r.commit] : [];
     const [top] = its;

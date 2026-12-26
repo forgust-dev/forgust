@@ -4,6 +4,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { ArrowLeftRight, GitMerge } from "lucide-react";
 import { api, ApiError, compareLink, qs, refLink, refName, type S } from "../../../api/client";
 import { keepPreviousData, useQuery } from "../../../api/query";
+import { mrLook, StateMark } from "../../../components/states";
 import { Empty, ListHead, Q, readError, Spinner, Tabs, useNamed } from "../../../components/ui";
 import { unlessLeft } from "../../../shell/arrive";
 import { useCiLive, useMapLive } from "../../../shell/live";
@@ -103,7 +104,7 @@ function MergeRequestLink({ ctx, from, to, branch, against }: { ctx: Ctx; from: 
   if (!iid && !(branch && against.branch && against.commits && ctx.p.can_push)) return null;
   return (
     <Link className="btn" to={`${ctx.web}/-/merge_requests/${iid ?? `new${qs({ source: to, target: from })}`}`}>
-      <GitMerge size={15} /> {iid ? t("compare.its_mr", { iid }) : t("compare.open_mr")}
+      {iid ? <StateMark look={mrLook("opened")} size={15} /> : <GitMerge size={15} />} {iid ? t("compare.its_mr", { iid }) : t("compare.open_mr")}
     </Link>
   );
 }
@@ -189,7 +190,7 @@ function Nothing({ from, to, linkTo, behind }: Sides & { behind: number }) {
       </p>
       {behind > 0 && (
         <Link className="btn" to={linkTo(to, from)}>
-          {t("compare.see_other", { count: behind, ref: refName(from) })}
+          {t("compare.see_other", { count: behind, ref: refName(to) })}
         </Link>
       )}
     </div>
