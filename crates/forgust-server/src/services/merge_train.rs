@@ -52,6 +52,12 @@ pub async fn add(state: &AppState, principal: &Principal, p: &Project, m: &Merge
     if !status.user_can_merge {
         return Err(ApiError::forbidden(format!("you are not allowed to merge into `{}`", m.target_branch)));
     }
+    if !crate::ci::may_run(state, principal, p, &m.source_branch, false).await? {
+        return Err(ApiError::forbidden(format!(
+            "the merge train runs a pipeline for `{0}`: you may not run pipelines on `{0}`",
+            m.source_branch
+        )));
+    }
     let blockers: Vec<&String> = status.blockers.iter().filter(|b| !train_handles(b)).collect();
     if !blockers.is_empty() {
         return Err(ApiError::conflict(blockers.iter().map(|b| b.as_str()).collect::<Vec<_>>().join("; ")));
@@ -211,6 +217,14 @@ async fn rebuild(state: &AppState, p: &Project, target: &str, last: bool) -> any
                 base = t.clone();
                 continue;
             }
+            // the train's pipeline runs for its source branch, as who added it
+            if !may_run_source(state, p, &m, &car).await? {
+                to_leave.push((
+                    car,
+                    "removed this merge request from the merge train: who added it may no longer run pipelines on its source branch".into(),
+                ));
+                continue;
+            }
             // rebased: its own commits on top of what is ahead (none needed when
             // it already sits on it); a conflict sends it off the train
             if car.rebase {
@@ -284,6 +298,15 @@ async fn rebuild(state: &AppState, p: &Project, target: &str, last: bool) -> any
         return leave(state, p, &car, None, &why).await;
     }
     merge_or_leave(state, p, target, last).await
+}
+
+/// Whether who added the car may (still) run pipelines on its source branch: its commit is the
+/// source merged with the target, whose workflows run, and someone else may have written those.
+async fn may_run_source(state: &AppState, p: &Project, m: &MergeRequest, car: &Car) -> anyhow::Result<bool> {
+    let Some(id) = car.user_id else { return Ok(false) };
+    let Some(user) = forgust_db::users::find(&state.db, id).await?.filter(|u| u.is_active()) else { return Ok(false) };
+    let principal = Principal::User { user, scopes: None };
+    Ok(crate::auth::authz::asking(crate::ci::may_run(state, &principal, p, &m.source_branch, false)).await?)
 }
 
 /// Point the car's ref at the commit it would land, and start its pipeline

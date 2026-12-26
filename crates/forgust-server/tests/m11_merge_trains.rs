@@ -791,3 +791,72 @@ async fn a_failure_on_the_train_is_followed(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     assert_eq!(forgust_db::ci::pipeline(&srv.state.db, id).await.unwrap().unwrap().status, "success", "not canceled as the car left");
 }
+
+/// The train tests a merge of both branches, so the workflows of either: only who may run pipelines
+/// on the source puts it there (a Developer's branch must not run as protected `main`), and the
+/// jobs' tokens name the train, never the branch.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_train_runs_as_no_branch_its_rider_may_not_run(pool: sqlx::PgPool) {
+    use base64::Engine;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let dev = srv.user("dave", false).await;
+    let (_org, _sub, project) = org_project(&owner).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    let mut runner = Runner::start(&srv, &owner, project).await;
+    let work = srv.work_dir("mt-source");
+    push_ci(&srv, &work, REPO, "on: push\njobs: { t: { image: alpine, steps: [{ run: echo }] } }\n", "sha1").await;
+    owner
+        .ok_put(
+            &format!("/api/v1/projects/{project}/ci/settings"),
+            json!({ "instance_runners_enabled": true, "only_merge_if_pipeline_succeeds": true, "job_token_scope_enabled": true, "auto_cancel_redundant": false,
+                    "merge_trains_enabled": true }),
+        )
+        .await;
+    // the Developer's branch, with a workflow of theirs, and `main` a commit further
+    let theirs = "on: merge_request\njobs:\n  steal: { image: alpine, id-tokens: { T: { aud: cloud } }, steps: [{ run: echo }] }\n";
+    must(git(&work, &["checkout", "-q", "-b", "mine", "main"]).await);
+    commit_file(&work, ".forgust/workflows/mine.yml", theirs, "mine").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "mine"]).await);
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    commit_file(&work, "more.txt", "more\n", "more").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    wait_jobs(&srv.state).await;
+    let mrs = format!("/api/v1/projects/{project}/merge_requests");
+    dev.ok_post(&mrs, json!({ "source_branch": "main", "target_branch": "mine", "title": "Update mine" })).await;
+    wait_jobs(&srv.state).await;
+    let (s, body) = dev.post(&format!("{mrs}/1/merge_train"), json!({})).await;
+    assert_eq!(s, 403, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("you may not run pipelines on `main`"), "{body}");
+
+    // who may run main's pipelines puts it there: the token is a train's
+    owner.ok_post(&format!("{mrs}/1/merge_train"), json!({})).await;
+    let job = train_job(&srv, &mut runner, 1).await;
+    let jwt = job.get("T").unwrap();
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(jwt.split('.').nth(1).unwrap()).unwrap();
+    let claims: serde_json::Value = serde_json::from_slice(&claims).unwrap();
+    let train = "refs/merge-requests/1/train";
+    assert_eq!((&claims["ref"], &claims["ref_path"], &claims["ref_type"]), (&json!(train), &json!(train), &json!("merge_train")));
+    assert_eq!(claims["sub"], format!("project_path:{REPO}:ref_type:merge_train:ref:{train}"));
+    assert_eq!(claims["ref_protected"], "false");
+
+    // rights lost since: the car leaves when the train is rebuilt
+    must(git(&work, &["checkout", "-q", "-b", "feature"]).await);
+    commit_file(&work, "feature.txt", "x\n", "feature").await;
+    must(git(&work, &["push", "-q", &srv.http_url("dave", REPO), "main:side", "feature"]).await);
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "feature", "target_branch": "side", "title": "Feature" })).await;
+    dev.ok_post(&format!("{mrs}/2/merge_train"), json!({})).await;
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{project}/protected_branches"),
+            json!({ "name": "feature", "push_access_level": "maintainer", "merge_access_level": "maintainer" }),
+        )
+        .await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    commit_file(&work, "side.txt", "x\n", "side").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main:side"]).await);
+    wait_jobs(&srv.state).await;
+    let notes = owner.ok_get(&format!("{mrs}/2/notes")).await;
+    assert!(notes.to_string().contains("who added it may no longer run pipelines on its source branch"), "{notes}");
+}
