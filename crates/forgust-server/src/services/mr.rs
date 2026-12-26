@@ -199,6 +199,11 @@ pub async fn update_details(state: &AppState, principal: &Principal, p: &Project
         }
     }
     mrdb::update_details(&mut *tx, m.id, title, description, draft, target).await?;
+    if retarget {
+        // they were for what it brought to the old target: against another, the same head may
+        // bring commits nobody looked at
+        mrdb::reset_approvals(&mut *tx, m.id).await?;
+    }
     tx.commit().await?;
     if let Some(user) = principal.direct_user()
         && description != m.description

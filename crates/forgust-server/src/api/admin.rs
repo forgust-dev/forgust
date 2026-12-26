@@ -1226,7 +1226,9 @@ pub async fn update_user(
         crate::api::auth::require_local_sign_in(&state).await?;
         users::validate_password(pw)?;
         forgust_db::users::set_password(&state.db, id, &crate::crypto::hash_password_gated(pw).await?).await?;
-        // whoever was signed in with the old password is not anymore
+        // whoever was signed in with the old password is not anymore, and an address they asked
+        // for does not take over the account
+        forgust_db::users::set_unconfirmed_email(&state.db, id, None).await?;
         forgust_db::sessions::delete_for_user(&state.db, id).await?;
         services::audit(&state, &p, "password_reset", Some(("user", id)), json!({}), None).await;
     }

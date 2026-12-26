@@ -220,7 +220,11 @@ pipeline fails when it is created:
 the instance's (`secret_storage.ci_role`). The server reads the secrets as it hands
 out the job, signed in with an ID token of that job's: the role's
 `bound_claims` (`project_path`, `ref`, `ref_protected`, `environment`…) decide
-what it may read, and runners need no access to the secret storage. When one can't be
+what it may read, and runners need no access to the secret storage. Bind `ref_protected`
+for what only protected branches and tags may read: `ref` alone says a branch's name, and a
+merge request's pipeline has its source's. A merge train's pipeline tests a merge, not a
+branch: its `ref_type` is `merge_train` and its `ref` is `refs/merge-requests/<iid>/train`.
+When one can't be
 read, the job fails and its log says why. A job reads at most 50. They win over
 CI variables of the same name. A CI variable can also be a reference to
 the secret storage, set in the project's or the group's settings: it is read the same way,

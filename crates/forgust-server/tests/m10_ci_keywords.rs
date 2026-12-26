@@ -1173,3 +1173,35 @@ async fn an_administrators_deployment_is_recorded_once(pool: sqlx::PgPool) {
     root.ok_post(&format!("{envs}/{id}/stop"), json!({})).await;
     assert_eq!(rows().await[1..], [("Deploy".to_string(), true)]);
 }
+
+/// A job runs what its commit says as whoever started it: a Maintainer's, on a branch anyone may
+/// push to, makes no protected tag (which would run that commit with the protected variables),
+/// by `release:` or with its token. One on a protected branch does.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn only_protected_pipelines_release_protected_tags(pool: sqlx::PgPool) {
+    let ci = workflow("  release:\n    release: { tag-name: \"v-${{ ref }}\" }\n    steps: [{ run: echo }]\n")
+        .replace("on: push\n", "on: { push: { branches: ['**'] } }\n");
+    let mut fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    let project = fx.project;
+    fx.owner
+        .ok_post(&format!("/api/v1/projects/{project}/protected_tags"), json!({ "name": "v*", "create_access_level": "maintainer" }))
+        .await;
+    let tag = async |fx: &Fx, name: &str| fx.srv.state.storage.resolve(project, &format!("refs/tags/{name}")).await.unwrap().is_some();
+    let url = format!("{}/api/v4/projects/{project}/releases", fx.srv.base);
+    let by_token = async |job: &RunningJob, tag: &str| {
+        let body = json!({ "tag_name": tag, "ref": "main" });
+        reqwest::Client::new().post(&url).header("JOB-TOKEN", &job.job.token).json(&body).send().await.unwrap().status().as_u16()
+    };
+    let main = fx.next().await;
+    assert_eq!(by_token(&main, "v-token").await, 201);
+    main.complete(&fx.srv, &[], Outcome::Success).await;
+    assert!(tag(&fx, "v-main").await);
+
+    must(git(&fx.work, &["push", "-q", &fx.srv.http_url("olivia", REPO), "main:topic"]).await);
+    wait_jobs(&fx.srv.state).await;
+    let topic = fx.next().await;
+    assert_eq!(by_token(&topic, "v-stolen").await, 403);
+    assert_eq!(by_token(&topic, "nightly").await, 201, "a tag no rule protects");
+    topic.complete(&fx.srv, &[], Outcome::Success).await;
+    assert!(!tag(&fx, "v-topic").await && !tag(&fx, "v-stolen").await);
+}

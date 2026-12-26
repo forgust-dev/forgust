@@ -355,7 +355,7 @@ async fn tags_uploads_and_releases(pool: sqlx::PgPool) {
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
-    // on a protected tag, as whoever ran it may: a Maintainer's job, not a Developer's
+    // on a protected tag, none of a pipeline that is not protected, whoever ran it (m10 has one that is)
     owner.ok_post(&format!("/api/v1/projects/{proj}/protected_tags"), json!({ "name": "p*", "create_access_level": "maintainer" })).await;
     let olivia = owner.ok_get("/api/v1/user").await["id"].as_i64().unwrap();
     let release = async |user: i64, method: reqwest::Method, path: &str, body: serde_json::Value| {
@@ -364,12 +364,13 @@ async fn tags_uploads_and_releases(pool: sqlx::PgPool) {
     };
     use reqwest::Method;
     assert_eq!(release(dave, Method::POST, "", json!({ "tag_name": "p1", "ref": "main" })).await, 403);
-    assert_eq!(release(olivia, Method::POST, "", json!({ "tag_name": "p1", "ref": "main" })).await, 201);
+    assert_eq!(release(olivia, Method::POST, "", json!({ "tag_name": "p1", "ref": "main" })).await, 403);
+    v4.ok_post(&format!("/api/v4/projects/{proj}/releases"), json!({ "tag_name": "p1", "ref": "main" })).await;
     let link = json!({ "name": "app", "url": "https://example.com/app" });
     assert_eq!(release(dave, Method::POST, "/p1/assets/links", link.clone()).await, 403);
-    assert_eq!(release(olivia, Method::POST, "/p1/assets/links", link).await, 201);
+    assert_eq!(release(olivia, Method::POST, "/p1/assets/links", link).await, 403);
     assert_eq!(release(dave, Method::PUT, "/p1", json!({ "description": "Mine" })).await, 403);
-    assert_eq!(release(olivia, Method::PUT, "/p1", json!({ "description": "Ours" })).await, 200);
+    assert_eq!(release(olivia, Method::PUT, "/p1", json!({ "description": "Ours" })).await, 403);
     assert_eq!(release(dave, Method::DELETE, "/p1", json!({})).await, 403);
     let jt = job(rita).await; // a Reporter's job cannot
     let r = reqwest::Client::new()

@@ -302,3 +302,40 @@ async fn an_unconfirmed_address_holds_back_nobody(pool: sqlx::PgPool) {
     assert_eq!(mallory.ok_get("/api/v1/user/emails").await.as_array().unwrap().len(), 0);
     assert_eq!(extra_links("bob@home.example").await, 0);
 }
+
+/// An address asked for by someone who was in the account does not take it over once the password
+/// changes, whoever changes it: its link moves nothing, even opened by the account itself.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_new_password_drops_the_address_waiting(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let admin = srv.user("root", true).await;
+    let anon = Client::new(&srv.base);
+    let new = "the-owners-password-1";
+    for (name, how) in [("rose", "reset"), ("carl", "change"), ("ada", "admin")] {
+        let intruder = srv.user(name, false).await;
+        let mail = format!("{name}@evil.example");
+        let me = intruder.ok_get("/api/v1/user").await;
+        intruder.ok_put("/api/v1/user", json!({ "name": name, "email": mail, "current_password": password(name) })).await;
+        wait_jobs(&srv.state).await;
+        let link = link_token(&last_mail_to(&srv, &mail).unwrap().body, "verify-email");
+        match how {
+            "reset" => {
+                anon.ok_post("/api/v1/auth/password/forgot", json!({ "login": name })).await;
+                wait_jobs(&srv.state).await;
+                let reset = link_token(&last_mail_to(&srv, me["email"].as_str().unwrap()).unwrap().body, "reset-password");
+                anon.ok_post("/api/v1/auth/password/reset", json!({ "token": reset, "password": new })).await;
+            }
+            "change" => {
+                intruder.ok_put("/api/v1/user/password", json!({ "current": password(name), "new": new })).await;
+            }
+            _ => {
+                admin.ok_put(&format!("/api/v1/admin/users/{}", me["id"]), json!({ "password": new })).await;
+            }
+        }
+        let mut owner = Client::new(&srv.base);
+        owner.login(name, new).await;
+        assert!(owner.ok_get("/api/v1/user").await["unconfirmed_email"].is_null(), "{how}");
+        assert_eq!(owner.post("/api/v1/auth/email/confirm", json!({ "token": link })).await.0, 400, "{how}");
+        assert_eq!(owner.ok_get("/api/v1/user").await["email"], me["email"], "{how}");
+    }
+}

@@ -93,7 +93,7 @@ pub async fn update_me(
                 &u.email,
                 "Your email address is being changed",
                 &format!(
-                    "Hello {},\n\nSomeone signed in as you asked to move your Forgust account to {email}. It moves once that address confirms.\n\nIf it was not you, change your password now: that ends every other session.\n",
+                    "Hello {},\n\nSomeone signed in as you asked to move your Forgust account to {email}. It moves once that address confirms.\n\nIf it was not you, change your password now: that ends every other session, and the address does not change.\n",
                     u.username
                 ),
             )
@@ -199,6 +199,8 @@ pub async fn change_password(
     users::validate_password(&req.new)?;
     forgust_db::users::set_password(&state.db, u.id, &crypto::hash_password_gated(&req.new).await?).await?;
     reauthed.spend(&state).await?;
+    // nor does an address they asked for take over the account once its link is opened
+    forgust_db::users::set_unconfirmed_email(&state.db, u.id, None).await?;
     // whoever else is signed in (perhaps with the old password) is signed out
     forgust_db::sessions::delete_others(&state.db, u.id, &current_token_hash(&state, &jar)).await?;
     services::audit(&state, &p, "password_changed", Some(("user", u.id)), json!({}), None).await;

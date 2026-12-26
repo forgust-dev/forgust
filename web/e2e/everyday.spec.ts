@@ -453,6 +453,17 @@ test("forgot password, reset and email links", async ({ browser }) => {
   await ctx.close();
 });
 
+test("a confirmation link asks before it confirms", async ({ page }) => {
+  let asked = 0;
+  await page.route("**/api/v1/auth/email/confirm", (r) => (asked++, r.fulfill({ json: { email: "new@example.com" } })));
+  await page.goto("/verify-email?token=some-token");
+  await expect(page.getByText("Give @root the address this link was sent to?")).toBeVisible();
+  expect(asked).toBe(0);
+  await page.getByRole("button", { name: "Confirm the address" }).click();
+  await expect(page.getByText("new@example.com is confirmed.")).toBeVisible();
+  expect(asked).toBe(1);
+});
+
 // a 2x2 red PNG
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGO4o6YGRAwQCgAjRgSh7v9IEwAAAABJRU5ErkJggg==",

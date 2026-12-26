@@ -28,11 +28,11 @@ pub struct Gitea {
 
 impl Gitea {
     /// `api` is the checked `/api/v1/` root.
-    pub fn new(kind: Kind, api: Url, addrs: Vec<std::net::SocketAddr>, token: &str) -> Result<Gitea> {
+    pub fn new(kind: Kind, api: Url, addrs: Vec<std::net::SocketAddr>, token: &str, max_list: usize) -> Result<Gitea> {
         // no token: public repositories only
         let auth =
             if token.is_empty() { reqwest::header::HeaderMap::new() } else { Http::header("authorization", &format!("token {token}"))? };
-        let http = Http::new(api, addrs, auth)?.page_param("limit");
+        let http = Http::new(api, addrs, auth, max_list)?.page_param("limit");
         Ok(Gitea { kind, http, token: token.to_string(), comments: Default::default() })
     }
 
