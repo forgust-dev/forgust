@@ -104,6 +104,7 @@ pub async fn handle(state: AppState, project: Project, rest: String, req: Reques
         match access(&state, &project, req.headers(), ClientIp::of(&state, req.headers(), req.extensions())).await {
             Ok(a) => a,
             Err(ApiError::Unauthorized) => return Ok(lfs_error(StatusCode::UNAUTHORIZED, "Credentials needed")),
+            Err(ApiError::TokenRefused(why)) => return Ok(lfs_error(StatusCode::UNAUTHORIZED, why)),
             Err(ApiError::NotFound) => return Ok(lfs_error(StatusCode::NOT_FOUND, "Repository not found")),
             Err(e) => return Err(e),
         };
@@ -228,11 +229,15 @@ async fn locks(
             }
         }
         (Method::POST, "locks/verify") => {
-            let Some(u) = user else { return Ok(lfs_error(StatusCode::FORBIDDEN, "You cannot push to this repository")) };
+            if !write {
+                return Ok(lfs_error(StatusCode::FORBIDDEN, "You cannot push to this repository"));
+            }
+            // a deploy key holds no lock: they are all someone else's
+            let me = user.map(|u| u.id);
             let (after, limit) = page(body.cursor.as_deref(), body.limit);
             let list = forgust_db::lfs_locks::list(&state.db, project.id, None, None, after, limit + 1).await?;
             let next = (list.len() as i64 > limit).then(|| list[limit as usize - 1].id.to_string());
-            let (ours, theirs): (Vec<_>, Vec<_>) = list.iter().take(limit as usize).partition(|l| l.owner_id == u.id);
+            let (ours, theirs): (Vec<_>, Vec<_>) = list.iter().take(limit as usize).partition(|l| Some(l.owner_id) == me);
             Ok(json_lfs(json!({
                 "ours": ours.into_iter().map(lock_json).collect::<Vec<_>>(),
                 "theirs": theirs.into_iter().map(lock_json).collect::<Vec<_>>(),

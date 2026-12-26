@@ -18,7 +18,8 @@ pub struct Verification {
     /// `PGP`, `SSH` or `X509`.
     pub signature_type: String,
     /// `verified`; `unverified` (good signature, but the committer email is not
-    /// the key owner's confirmed address); `unknown_key` (no user registered
+    /// the key owner's confirmed address, or the key was revoked, or had expired
+    /// when it signed); `unknown_key` (no user registered
     /// the key for signing); `bad_signature`; `unsupported` (X.509).
     pub verification_status: String,
     /// The key's fingerprint (OpenPGP: primary key, hex; SSH: `SHA256:...`).
@@ -27,11 +28,15 @@ pub struct Verification {
     pub signer: Option<String>,
     /// Forgust made the commit (a merge, an edit in the browser) and signed it.
     pub by_forgust: bool,
-    /// The SSH key has expired. What it signed stays verified, but a push rule
-    /// requiring signed commits no longer takes it: an SSH signature carries no
-    /// trusted time that would tell the commits signed before from those after.
+    /// The key has expired. What it signed stays verified, but a push rule
+    /// requiring signed commits no longer takes it: a signature carries no
+    /// trusted time (SSH's none, OpenPGP's the signer's word) that would tell
+    /// the commits signed before from those after.
     #[serde(skip)]
     pub key_expired: bool,
+    /// The OpenPGP key was revoked by its owner.
+    #[serde(skip)]
+    pub key_revoked: bool,
 }
 
 impl Verification {
@@ -134,6 +139,7 @@ pub async fn verify(state: &AppState, ours: &ForgustKeys, raw: &[u8]) -> Option<
         signer: None,
         by_forgust: false,
         key_expired: false,
+        key_revoked: false,
     };
     match s.kind {
         "PGP" => verify_pgp(state, &s, &mut v).await,
@@ -141,6 +147,31 @@ pub async fn verify(state: &AppState, ours: &ForgustKeys, raw: &[u8]) -> Option<
         _ => v.verification_status = "unsupported".into(),
     }
     Some(v)
+}
+
+/// When an OpenPGP key ends (seconds since 1970), and whether it was revoked. The library checks
+/// that signatures match, not what they say of the key. `subkey`: the one that signed, if not the
+/// primary key; it ends with the primary key at the latest.
+fn pgp_validity(key: &pgp::composed::SignedPublicKey, subkey: Option<&pgp::composed::SignedPublicSubKey>) -> (Option<u64>, bool) {
+    use pgp::packet::{Signature, SignatureType};
+    use pgp::types::{KeyDetails, Timestamp};
+    // the newest of a key's own signatures says when it ends
+    fn end<'a>(created: Timestamp, signatures: impl Iterator<Item = &'a Signature>) -> Option<u64> {
+        let newest = signatures.max_by_key(|s| s.created().map(|t| t.as_secs()))?;
+        let lasts = newest.key_expiration_time()?.as_secs()?;
+        Some(u64::from(created.as_secs()) + u64::from(lasts))
+    }
+    let details = &key.details;
+    let own = details.users.iter().flat_map(|u| &u.signatures).chain(&details.direct_signatures);
+    let own = own.filter(|s| s.typ() != Some(SignatureType::CertRevocation));
+    let mut ends = end(key.primary_key.created_at(), own);
+    let mut revoked = !details.revocation_signatures.is_empty();
+    if let Some(k) = subkey {
+        let bindings = k.signatures.iter().filter(|s| s.typ() == Some(SignatureType::SubkeyBinding));
+        ends = [ends, end(k.key.created_at(), bindings)].into_iter().flatten().min();
+        revoked |= k.signatures.iter().any(|s| s.typ() == Some(SignatureType::SubkeyRevocation));
+    }
+    (ends, revoked)
 }
 
 async fn verify_pgp(state: &AppState, s: &Signed, v: &mut Verification) {
@@ -159,23 +190,32 @@ async fn verify_pgp(state: &AppState, s: &Signed, v: &mut Verification) {
         let Ok(Some(row)) = forgust_db::gpg_keys::by_key_id(&state.db, &issuer).await else { continue };
         let Ok((key, _)) = SignedPublicKey::from_armor_single(std::io::Cursor::new(row.armored.as_bytes())) else { continue };
         v.key_fingerprint = Some(row.fingerprint.clone());
-        let good = if hex::encode_upper(key.primary_key.legacy_key_id().as_ref()) == issuer {
-            sig.verify(&key.primary_key, &s.payload).is_ok()
+        let by = if hex::encode_upper(key.primary_key.legacy_key_id().as_ref()) == issuer {
+            sig.verify(&key.primary_key, &s.payload).is_ok().then_some(None)
         } else {
             key.public_subkeys
                 .iter()
                 .filter(|k| hex::encode_upper(k.key.legacy_key_id().as_ref()) == issuer)
-                .any(|k| sig.verify(&k.key, &s.payload).is_ok())
+                .find(|k| sig.verify(&k.key, &s.payload).is_ok())
+                .map(Some)
         };
-        if !good {
+        let Some(subkey) = by else {
             v.verification_status = "bad_signature".into();
             return;
-        }
+        };
+        let (ends, revoked) = pgp_validity(&key, subkey);
+        v.key_revoked = revoked;
+        v.key_expired = ends.is_some_and(|t| t as i64 <= chrono::Utc::now().timestamp());
+        // (a signature that does not say when it was made: as if made now)
+        let in_time = match (ends, sig.signature.created()) {
+            (Some(end), Some(at)) => u64::from(at.as_secs()) < end,
+            _ => !v.key_expired,
+        };
         let user = forgust_db::users::find(&state.db, row.user_id).await.ok().flatten();
         v.signer = user.as_ref().map(|u| u.username.clone());
         let email = s.committer_email.to_ascii_lowercase();
-        v.verification_status =
-            if row.emails.contains(&email) && owns_email(state, user.as_ref(), &email).await { "verified" } else { "unverified" }.into();
+        let theirs = row.emails.contains(&email) && owns_email(state, user.as_ref(), &email).await;
+        v.verification_status = if theirs && in_time && !revoked { "verified" } else { "unverified" }.into();
         return;
     }
 }

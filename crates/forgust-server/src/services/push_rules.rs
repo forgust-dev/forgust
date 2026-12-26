@@ -141,9 +141,14 @@ pub async fn check(
                 }
                 if rules.reject_unsigned_commits {
                     match crate::services::signatures::verify(state, &ours, &raw).await {
-                        Some(v) if v.verified() && v.key_expired => {
+                        Some(v) if v.key_revoked => {
                             return Ok(Some(format!(
-                                "Commit {short} is signed with an SSH key that has expired. Only commits signed with a key that has not expired can be pushed: if the commit is yours, sign it again with a key on your profile; if not, its author has to sign it again."
+                                "Commit {short} is signed with a GPG key that was revoked. Only verified signed commits can be pushed: if the commit is yours, sign it again with another key on your profile."
+                            )));
+                        }
+                        Some(v) if v.key_expired => {
+                            return Ok(Some(format!(
+                                "Commit {short} is signed with a key that has expired. Only commits signed with a key that has not expired can be pushed: if the commit is yours, sign it again with a key on your profile, or add your GPG key there again if you extended it; if not, its author has to do so."
                             )));
                         }
                         Some(v) if v.verified() => {}
@@ -162,6 +167,12 @@ pub async fn check(
                                 "Commit {short}: its signature is not verified ({}). Only verified signed commits can be pushed: {fix}.",
                                 v.verification_status.replace('_', " ")
                             )));
+                        }
+                        // no quarantine: Forgust made it (an edit in the browser, a rebase, a suggestion)
+                        None if quarantine.is_none() => {
+                            return Ok(Some(
+                                "Only signed commits can be pushed to this project, and this instance does not sign the commits it makes: commit with git and sign it, or ask an administrator to set secret_storage.commit_signing_key.".into(),
+                            ));
                         }
                         None => {
                             return Ok(Some(format!("Commit {short} is not signed. Only signed commits can be pushed to this project.")));

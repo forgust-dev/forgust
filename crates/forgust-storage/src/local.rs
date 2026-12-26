@@ -423,7 +423,6 @@ impl LocalStorage {
         for (k, v) in [
             ("uploadpack.allowFilter", "true"),
             ("uploadpack.allowAnySHA1InWant", "true"),
-            ("receive.advertisePushOptions", "true"),
             ("core.logAllRefUpdates", "false"),
             ("gc.auto", "0"),
             ("forgust.repoid", &repo.to_string()),
@@ -705,6 +704,9 @@ impl Storage for LocalStorage {
             // 1M refs) on top of the `--not --all` that already covers them. `true`
             // prints none.
             c.args(["-c", "core.alternateRefsCommand=true"]);
+            // nothing reads push options: git says so to who sends some (repositories made
+            // before this advertise them in their config)
+            c.args(["-c", "receive.advertisePushOptions=false"]);
         }
         c.arg(service.subcommand());
         if opts.stateless_rpc {
