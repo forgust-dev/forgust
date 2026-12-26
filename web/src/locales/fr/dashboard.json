@@ -2,7 +2,7 @@
   "unsubscribe": {
     "title": "Ne plus recevoir d’e-mails",
     "invalid": "Ce lien n’est plus valide.",
-    "done": "Vous ne recevrez plus d’e-mails sur <project/>. Vous pouvez changer cela dans vos <a>paramètres de notification</a> ou avec la cloche sur la page du projet.",
+    "done": "Vous ne recevrez plus d’e-mails sur <project/>. Ce qui s’y passe reste visible dans l’application. Pour les recevoir à nouveau, choisissez un niveau avec la cloche sur la page du projet ; vos <a>paramètres de notification</a> valent pour tous les projets.",
     "ask": "Ne plus recevoir aucun e-mail sur <project/> ? Les autres projets ne sont pas concernés.",
     "submit": "Ne plus recevoir d’e-mails sur {{project}}"
   },

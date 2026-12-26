@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 
 use super::project_for;
 use crate::auth::Viewer;
-use crate::auth::authz::ProjectAction;
+use crate::auth::authz::{ProjectAction, can_project};
 use crate::error::{ApiError, ApiResult};
 use crate::languages::is_binary;
 use crate::render;
@@ -1160,13 +1160,15 @@ pub async fn markdown(
     Path(id): Path<String>,
     axum::Json(b): axum::Json<MarkdownBody>,
 ) -> ApiResult<axum::Json<MarkdownHtml>> {
-    let p = readable(&state, &v, &id).await?;
+    // a Guest writes issues and comments too
+    let p = project_for(&state, &v, &id, ProjectAction::Read).await?;
+    let code = can_project(&state, &v, ProjectAction::ReadCode, &p).await?;
     if b.text.len() > 200_000 {
         return Err(ApiError::TooLarge("text is too long".into()));
     }
     let r = p.default_branch.clone().unwrap_or_else(|| "main".into());
     // previews are of comments and descriptions: references link as they will
-    Ok(axum::Json(MarkdownHtml { html: crate::services::refs::render_preview(&state, &p, &b.text, &r, &v).await }))
+    Ok(axum::Json(MarkdownHtml { html: crate::services::refs::render_preview(&state, &p, &b.text, &r, code, &v).await }))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1187,7 +1189,9 @@ pub async fn templates(
 ) -> ApiResult<axum::Json<Vec<DescriptionTemplate>>> {
     const MAX: usize = 50;
     const MAX_BYTES: usize = 64 << 10;
-    let p = readable(&state, &v, &id).await?;
+    // an issue's are for whoever may write one, who may not read the code
+    let need = if kind == "issue" { ProjectAction::Read } else { ProjectAction::ReadCode };
+    let p = project_for(&state, &v, &id, need).await?;
     let (dirs, files): (&[&str], &[&str]) = match kind.as_str() {
         "merge_request" => (
             &[".gitlab/merge_request_templates", ".github/PULL_REQUEST_TEMPLATE"],

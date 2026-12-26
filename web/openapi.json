@@ -10025,7 +10025,7 @@
         "tags": [
           "user"
         ],
-        "summary": "One-click unsubscribe (RFC 8058, `List-Unsubscribe-Post`): the link's\nsignature is the authorization; the project's emails stop for that person.",
+        "summary": "One-click unsubscribe (RFC 8058, `List-Unsubscribe-Post`): the link's\nsignature is the authorization; the project's emails stop for that person,\nwho still finds what happens there in the app.",
         "operationId": "unsubscribe",
         "responses": {
           "200": {
@@ -20672,12 +20672,17 @@
         "type": "object",
         "required": [
           "level",
-          "effective"
+          "effective",
+          "emails"
         ],
         "properties": {
           "effective": {
             "type": "string",
             "description": "The level that applies (a project's `global` resolved)."
+          },
+          "emails": {
+            "type": "boolean",
+            "description": "False once the project's emails were stopped from one of them; choosing a level sends them again."
           },
           "level": {
             "type": "string"
@@ -30624,12 +30629,12 @@
         "type": "object",
         "required": [
           "project",
-          "level"
+          "emails"
         ],
         "properties": {
-          "level": {
-            "type": "string",
-            "description": "The person's level for the project now."
+          "emails": {
+            "type": "boolean",
+            "description": "Emails about it still go to the person."
           },
           "project": {
             "type": "string"

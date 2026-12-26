@@ -394,7 +394,7 @@ async fn run(
         Ok(rules) => {
             let ctx = Ctx { state, principal, user, bot: &bot, bot_id, p, rules, note_id, internal };
             for c in &parsed.commands {
-                let outcome = match ctx.command(target, c).await {
+                let outcome = match super::notify::asked_by(user.id, ctx.command(target, c)).await {
                     Ok(o) => o,
                     Err(e) => Err(said(e).unwrap_or_else(|e| {
                         tracing::warn!(project_id = p.id, command = c.kind.name(), error = ?e, "bot: command failed");

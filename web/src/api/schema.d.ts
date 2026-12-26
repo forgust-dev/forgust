@@ -5764,7 +5764,8 @@ export interface paths {
         put?: never;
         /**
          * One-click unsubscribe (RFC 8058, `List-Unsubscribe-Post`): the link's
-         *     signature is the authorization; the project's emails stop for that person.
+         *     signature is the authorization; the project's emails stop for that person,
+         *     who still finds what happens there in the app.
          */
         post: operations["unsubscribe"];
         delete?: never;
@@ -9977,6 +9978,8 @@ export interface components {
         LevelDto: {
             /** @description The level that applies (a project's `global` resolved). */
             effective: string;
+            /** @description False once the project's emails were stopped from one of them; choosing a level sends them again. */
+            emails: boolean;
             level: string;
         };
         LfsInfo: {
@@ -13585,8 +13588,8 @@ export interface components {
             path: string;
         };
         Unsubscription: {
-            /** @description The person's level for the project now. */
-            level: string;
+            /** @description Emails about it still go to the person. */
+            emails: boolean;
             project: string;
         };
         UpdateGroup: {

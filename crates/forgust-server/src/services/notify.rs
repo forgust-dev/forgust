@@ -13,7 +13,7 @@ use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::authz::{ProjectAction, can_project};
+use crate::auth::authz::{ProjectAction, asking, can_project};
 use crate::jobs::SendEmail;
 use crate::state::AppState;
 
@@ -329,10 +329,40 @@ impl Reason {
 }
 
 /// The signed one-click unsubscribe URL for a person and a project (RFC 8058):
-/// it turns that project's notifications off for them.
+/// it stops that project's emails to them.
 pub fn unsubscribe_path(state: &AppState, user_id: i64, project_id: i64) -> String {
     let sig = state.secrets.sign(&format!("unsubscribe:{user_id}:{project_id}"));
     format!("/api/v1/unsubscribe/{user_id}/{project_id}/{sig}")
+}
+
+tokio::task_local! {
+    /// Who asked for what is being done under another name (the bot, for a comment's commands).
+    static ASKED_BY: i64;
+}
+
+/// Do `f` for `user_id`, who then hears of it no more than of what they do themself.
+pub async fn asked_by<F: std::future::Future>(user_id: i64, f: F) -> F::Output {
+    ASKED_BY.scope(user_id, f).await
+}
+
+/// Whether what `actor` does is `user_id`'s own doing.
+pub fn does(actor: i64, user_id: i64) -> bool {
+    actor == user_id || ASKED_BY.try_with(|by| *by == user_id).unwrap_or(false)
+}
+
+/// Whether this person may still see what `about` tells of, in the bell, an email or a to-do
+/// (not known: no).
+pub async fn may_hear(state: &AppState, p: &Project, u: &User, about: &About) -> bool {
+    let who = crate::auth::Principal::User { user: u.clone(), scopes: None };
+    let may = |action| asking(can_project(state, &who, action, p));
+    if !may(about.target.need()).await.unwrap_or(false) || (about.internal && !may(ProjectAction::ReadInternal).await.unwrap_or(false)) {
+        return false;
+    }
+    // a confidential issue is for those who may see it
+    match about.secret_issue {
+        Some(id) => forgust_db::issues::visible(&state.db, id, who.search_viewer()).await.unwrap_or(false),
+        None => true,
+    }
 }
 
 /// The single way project notifications go out: each person once (with their
@@ -342,7 +372,7 @@ pub fn unsubscribe_path(state: &AppState, user_id: i64, project_id: i64) -> Stri
 pub async fn deliver(state: &AppState, n: Notice<'_>, people: Vec<(i64, Reason)>) {
     let mut strongest: std::collections::BTreeMap<i64, Reason> = std::collections::BTreeMap::new();
     for (id, r) in people {
-        if Some(id) == n.actor {
+        if n.actor.is_some_and(|a| does(a, id)) {
             continue;
         }
         let e = strongest.entry(id).or_insert(r);
@@ -356,7 +386,7 @@ pub async fn deliver(state: &AppState, n: Notice<'_>, people: Vec<(i64, Reason)>
     let base = state.cfg.server.external_url.clone();
     let host = url::Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "forgust".into());
     let thread_id = n.thread.as_ref().map(|t| format!("<{t}.{}@{host}>", n.project.id));
-    let allowed: Vec<i64> = levels.iter().filter(|(id, level)| allows(level, strongest[id])).map(|(id, _)| *id).collect();
+    let allowed: Vec<i64> = levels.iter().filter(|(id, level, _)| allows(level, strongest[id])).map(|(id, ..)| *id).collect();
     let users = forgust_db::users::find_many(&state.db, &allowed).await.unwrap_or_default();
     let kind = n.about.kind;
     // (not known: nobody is told, rather than people who turned it off)
@@ -374,23 +404,14 @@ pub async fn deliver(state: &AppState, n: Notice<'_>, people: Vec<(i64, Reason)>
         if !u.is_active() || u.is_bot() {
             continue;
         }
-        let who = crate::auth::Principal::User { user: u.clone(), scopes: None };
-        if !can_project(state, &who, n.about.target.need(), n.project).await.unwrap_or(false) {
-            continue;
-        }
-        if n.about.internal && !can_project(state, &who, ProjectAction::ReadInternal, n.project).await.unwrap_or(false) {
-            continue;
-        }
-        // a confidential issue: who may not see it hears nothing (unknown: nobody)
-        if let Some(id) = n.about.secret_issue
-            && !forgust_db::issues::visible(&state.db, id, who.search_viewer()).await.unwrap_or(false)
-        {
+        if !may_hear(state, n.project, &u, &n.about).await {
             continue;
         }
         if on(u.id, Channel::Web) {
             bell.push(u.id);
         }
-        if !on(u.id, Channel::Email) || !u.email_verified() {
+        let stopped = levels.iter().any(|(id, _, emails)| *id == u.id && !emails);
+        if stopped || !on(u.id, Channel::Email) || !u.email_verified() {
             continue;
         }
         // one message each: their own reason, their own unsubscribe link (ADR-0021)

@@ -624,21 +624,91 @@ async fn notification_levels_and_watching(pool: sqlx::PgPool) {
     let path = unsub.trim_matches(['<', '>']).split_once("/api/v1/").map(|(_, p)| format!("/api/v1/{p}")).unwrap();
     let anon = Client::new(&srv.base);
     // looking changes nothing (mail scanners follow links); a forged link is refused
-    assert_eq!(anon.ok_get(&path).await["level"], "watch");
+    assert_eq!(anon.ok_get(&path).await["emails"], true);
     assert_eq!(anon.get(&format!("{}x", path)).await.0, 404);
     assert_eq!(rep.ok_get(&settings).await["effective"], "watch");
     let r = anon.http.post(format!("{}{path}", srv.base)).body("List-Unsubscribe=One-Click").send().await.unwrap();
     assert_eq!(r.status(), 200);
-    assert_eq!(rep.ok_get(&settings).await["effective"], "disabled");
+    assert_eq!(anon.ok_get(&path).await["emails"], false);
+    let own = rep.ok_get(&settings).await;
+    assert_eq!((&own["effective"], &own["emails"]), (&json!("watch"), &json!(false)));
     owner.ok_post(&issues, json!({ "title": "Fourth" })).await;
     wait_jobs(&srv.state).await;
     assert_eq!(mails_to(&srv, "rita", "opened issue #4"), 0);
+    // the bell goes on, and a level chosen again sends them again
+    assert!(rep.ok_get("/api/v1/user/notifications").await.to_string().contains("Fourth"));
+    assert_eq!(rep.put(&settings, json!({ "level": "global" })).await.1["emails"], true);
+    owner.ok_post(&issues, json!({ "title": "Fifth" })).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(mails_to(&srv, "rita", "opened issue #5"), 1);
 
     // /api/v4, as GitLab
     let tok = owner.ok_post("/api/v1/user/tokens", json!({ "name": "t", "scopes": ["api"] })).await["token"].as_str().unwrap().to_string();
     let v4 = Client::with_token(&srv.base, &tok);
     assert_eq!(v4.ok_get("/api/v4/notification_settings").await["level"], "participating");
     assert_eq!(v4.put(&format!("/api/v4/projects/{proj}/notification_settings"), json!({ "level": "watch" })).await.1["level"], "watch");
+}
+
+/// Someone who sees a project without being a member hears of a mention: email, inbox and to-do.
+/// An external user does not see an internal one. What a merge closes tells who took part.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn who_sees_a_project_hears_of_it(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, rep, proj, work) = setup(&srv).await;
+    let base = format!("/api/v1/projects/{proj}");
+    let (sam, eve) = (srv.user("sam", false).await, srv.user("eve", false).await);
+    sqlx::query("UPDATE users SET is_external = true WHERE username = 'eve'").execute(&srv.state.db).await.unwrap();
+    let heard = |c: &Client| {
+        let c = c.clone();
+        async move {
+            let todos = c.ok_get("/api/v1/user/todos").await.to_string().matches("\"mentioned\"").count();
+            let count = c.ok_get("/api/v1/user/notifications").await["items"].as_array().unwrap().len();
+            (todos, count)
+        }
+    };
+    let mut expected = [0, 0];
+    for (n, (visibility, eve_too)) in [(0, false), (10, false), (20, true)].into_iter().enumerate() {
+        sqlx::query("UPDATE namespaces SET visibility = 20").execute(&srv.state.db).await.unwrap();
+        sqlx::query("UPDATE projects SET visibility = $1").bind(visibility as i16).execute(&srv.state.db).await.unwrap();
+        owner.ok_post(&format!("{base}/issues"), json!({ "title": format!("I{n}"), "description": "@sam @eve look" })).await;
+        wait_jobs(&srv.state).await;
+        expected[0] += usize::from(visibility > 0);
+        expected[1] += usize::from(eve_too);
+        assert_eq!(heard(&sam).await, (expected[0], expected[0]), "sam, visibility {visibility}");
+        assert_eq!(heard(&eve).await, (expected[1], expected[1]), "eve, visibility {visibility}");
+        assert_eq!(mails_to(&srv, "sam", "mentioned you"), expected[0]);
+    }
+    // private again: neither shows any more
+    sqlx::query("UPDATE projects SET visibility = 0").execute(&srv.state.db).await.unwrap();
+    assert_eq!(heard(&sam).await, (0, 0));
+
+    // someone who cannot be assigned: no issue is left behind
+    let before = owner.ok_get(&format!("{base}/issues")).await["issues"].as_array().unwrap().len();
+    let sam_id = srv.user_id("sam").await;
+    assert_eq!(owner.post(&format!("{base}/issues"), json!({ "title": "Orphan", "assignee_ids": [sam_id] })).await.0, 400);
+    assert_eq!(owner.ok_get(&format!("{base}/issues")).await["issues"].as_array().unwrap().len(), before);
+
+    // a Guest previews what they write, without the titles of merge requests
+    push_branch(&srv, &work, "fix", "fix.txt").await;
+    dev.ok_post(&format!("{base}/merge_requests"), json!({ "source_branch": "fix", "title": "Secret fix", "description": "Closes #1" }))
+        .await;
+    owner.ok_post(&format!("{base}/members"), json!({ "username": "sam", "access_level": "guest" })).await;
+    let preview = json!({ "text": "**bold** !1" });
+    let html = sam.ok_post(&format!("{base}/markdown"), preview.clone()).await.to_string();
+    assert!(html.contains("<strong>bold</strong>") && !html.contains("Secret fix"), "{html}");
+    assert!(dev.ok_post(&format!("{base}/markdown"), preview).await.to_string().contains("Secret fix"));
+    assert_eq!(sam.get(&format!("{base}/templates/issue")).await.0, 200);
+    assert!(matches!(sam.get(&format!("{base}/templates/merge_request")).await.0, 403 | 404));
+
+    // closed by a merge: who took part hears
+    rep.ok_post(&format!("{base}/issues/1/notes"), json!({ "body": "Seen it" })).await;
+    owner.ok_post(&format!("{base}/merge_requests/1/merge"), json!({ "method": "merge" })).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(mails_to(&srv, "rita", "closed issue #1"), 1);
+    // archived: nobody is assigned
+    assert_eq!(owner.ok_get(&format!("{base}/issues/2")).await["can_assign"], true);
+    owner.ok_post(&format!("{base}/archive"), json!({})).await;
+    assert_eq!(owner.ok_get(&format!("{base}/issues/2")).await["can_assign"], false);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

@@ -4,7 +4,6 @@
 
 use std::collections::HashSet;
 
-use forgust_db::access::{GUEST, REPORTER};
 use forgust_db::issues::{self as idb, NewIssueNote};
 use forgust_db::merge_requests::{self as mrdb, Position};
 use forgust_db::projects::Project;
@@ -13,6 +12,7 @@ use forgust_db::todos::{self, NewTodo};
 use forgust_db::users::User;
 
 use super::origin_links;
+use crate::auth::Principal;
 use crate::render::{self, RefTargets, find_refs};
 use crate::state::AppState;
 
@@ -108,10 +108,10 @@ pub async fn render_many(state: &AppState, p: &Project, texts: &[&str], git_ref:
 /// A preview of text someone is writing. Signed out, other sites' images are not proxied: the
 /// server would otherwise fetch any address an anonymous visitor writes (the page's CSP then
 /// leaves them out).
-pub async fn render_preview(state: &AppState, p: &Project, text: &str, git_ref: &str, v: &crate::auth::Principal) -> String {
-    let images = state.images.clone().filter(|_| !matches!(v, crate::auth::Principal::Anonymous));
+pub async fn render_preview(state: &AppState, p: &Project, text: &str, git_ref: &str, code: bool, v: &Principal) -> String {
+    let images = state.images.clone().filter(|_| !matches!(v, Principal::Anonymous));
     let items = vec![(text.to_string(), git_ref.to_string())];
-    render_all(state, p, items, images, true, v.search_viewer()).await.pop().unwrap_or_default()
+    render_all(state, p, items, images, code, v.search_viewer()).await.pop().unwrap_or_default()
 }
 
 /// Texts each rendered at its own ref (a release's tag), with one lookup.
@@ -197,20 +197,24 @@ pub async fn on_write(
     if !names.is_empty() {
         let ids: Vec<i64> = forgust_db::people::by_usernames(&state.db, &names).await.unwrap_or_default().iter().map(|u| u.id).collect();
         let mut users = forgust_db::users::find_many(&state.db, &ids).await.unwrap_or_default();
-        users.retain(|u| u.id != actor.id);
+        users.retain(|u| !super::notify::does(actor.id, u.id));
+        let about = super::notify::About {
+            kind: super::notify::Kind::Mention,
+            target: match target {
+                Target::MergeRequest { iid, .. } => super::notify::Target::MergeRequest(iid),
+                Target::Issue { iid, .. } => super::notify::Target::Issue(iid),
+            },
+            title: title_of(&target).to_string(),
+            summary: "mentioned you".into(),
+            internal,
+            secret_issue: match target {
+                Target::Issue { id, confidential: true, .. } => Some(id),
+                _ => None,
+            },
+        };
         for u in &users {
-            // a merge request (code) is not for a Guest: no to-do with its title and text
-            let level = forgust_db::authz::project_level(&state.db, u.id, p.id).await.ok().flatten().unwrap_or(0);
-            let need = if internal || matches!(target, Target::MergeRequest { .. }) { REPORTER } else { GUEST };
-            if level < need {
-                continue;
-            }
-            // a confidential issue, below Reporter: only who may see it (its
-            // author, an assignee, an administrator, as `notify::deliver` checks)
-            if let Target::Issue { id, confidential: true, .. } = target
-                && level < REPORTER
-                && !idb::visible(&state.db, id, Viewer { user_id: Some(u.id), admin: u.is_admin, internal: false }).await.unwrap_or(false)
-            {
+            // as its email and bell: who may not see the thing gets no to-do with its title and text
+            if !super::notify::may_hear(state, p, u, &about).await {
                 continue;
             }
             let r = todos::add(
@@ -240,20 +244,7 @@ pub async fn on_write(
             &users,
             super::notify::Reason::Mention,
             target.thread(),
-            super::notify::About {
-                kind: super::notify::Kind::Mention,
-                target: match target {
-                    Target::MergeRequest { iid, .. } => super::notify::Target::MergeRequest(iid),
-                    Target::Issue { iid, .. } => super::notify::Target::Issue(iid),
-                },
-                title: title_of(&target).to_string(),
-                summary: "mentioned you".into(),
-                internal,
-                secret_issue: match target {
-                    Target::Issue { id, confidential: true, .. } => Some(id),
-                    _ => None,
-                },
-            },
+            about,
             &format!("{} {}: {}", p.full_path, target_ref(&target), title_of(&target)),
             &format!("{} mentioned you in {}:\n\n{}\n\n{}\n", actor.username, target.label(), text.trim(), target.url(state, p)),
         )
@@ -384,6 +375,7 @@ pub async fn close_issues(state: &AppState, p: &Project, actor: &User, mr_iid: i
             continue;
         }
         if let Ok(Some(now)) = idb::find(&state.db, p.id, iid).await {
+            super::notify::issue_state(state, p, &now, false, actor).await;
             super::issues::hook(state, p, &now, actor, "close").await;
         }
     }
