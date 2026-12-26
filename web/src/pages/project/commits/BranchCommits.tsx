@@ -1,19 +1,19 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "../../../api/query";
 import { Segmented, Select } from "../../../components/controls";
 import { useListAddress } from "../../../components/listAddress";
-import { ErrorBox, ListHead, MoreFailed, Q, SearchField, Spinner, useListed } from "../../../components/ui";
+import { ErrorBox, ListHead, Q, SearchField, Spinner, useListed } from "../../../components/ui";
 import { useCiLive, useMapLive } from "../../../shell/live";
 import { usePref } from "../../../shell/theme";
 import { RefPicker } from "../Code";
 import { CompareButton } from "../History";
 import { useLiveUpdates } from "../mrQueries";
 import type { Ctx } from "../Project";
-import { Flow } from "./Flow";
+import { Flow, Older } from "./Flow";
 import { askCard, OpenCard } from "./OpenCard";
-import { inHundreds, useBlocks, useBrought, useGraphLive, useLanding, useLastVisit, useLine, useLooked, useMinute, useMrBlocksOf, useOpen, useSignaturesOf, useStatuses } from "./queries";
-import { lineOf, type RowOf } from "./rows";
+import { inHundreds, useBlocks, useGraphLive, useLanding, useLastVisit, useLine, useLooked, useMinute, useMrBlocksOf, useOpen, useSignaturesOf, useStatuses, useUnfolding } from "./queries";
+import { lineOf } from "./rows";
 
 type View = "list" | "tree";
 
@@ -52,16 +52,7 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const mrBlocks = useMrBlocksOf(ctx, open.data?.merge_requests.map((m) => m.iid) ?? []);
   const nameOf = (id: string) => blocks.all.find((b) => b.id === id)?.name ?? id;
 
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
-  const onFold = useCallback((row: RowOf<"came">) => {
-    setUnfolded((had) => {
-      const next = new Set(had);
-      if (!next.delete(row.key)) next.add(row.key);
-      return next;
-    });
-  }, []);
-  const brought = useBrought(ctx, read?.commits.filter((c) => c.brought && unfolded.has(c.id)) ?? []);
-
+  const unfolding = useUnfolding(ctx, read?.commits);
   const now = useMinute();
   const qc = useQueryClient();
   const onAsk = useCallback((iid: number) => askCard(qc, ctx, iid), [qc, ctx]);
@@ -119,19 +110,10 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
                 blocks: blocks.of,
                 mrBlocks,
                 seen,
-                unfolded,
-                onFold,
-                brought,
+                ...unfolding,
                 onAsk,
                 card: (m, closing) => <OpenCard ctx={ctx} m={m} branch={gitRef} closing={closing} />,
-                older: line.hasNextPage && (
-                  <>
-                    <MoreFailed q={line} />
-                    <button type="button" className="btn small" disabled={line.isFetchingNextPage} onClick={() => void line.fetchNextPage()}>
-                      {line.isFetchingNextPage ? t("common:loading") : t("older")}
-                    </button>
-                  </>
-                ),
+                older: line.hasNextPage && <Older q={line} />,
               }}
               // the list stays until what is coming is known
               tree={view === "tree" && !!branch}

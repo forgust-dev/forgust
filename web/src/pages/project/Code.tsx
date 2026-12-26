@@ -10,7 +10,7 @@ import { ago, moment, size } from "../../words";
 import { Avatar, Badge, COPY_FAILED_MS, CopyField, CopyIcon, GitPerson, Q, readError, useCopy, type Copied } from "../../components/ui";
 import { FilePreview } from "../../components/FilePreview";
 import { Menu as BMenu } from "@base-ui/react/menu";
-import { Popover, Segmented, Select } from "../../components/controls";
+import { Combobox, Popover, Segmented } from "../../components/controls";
 import { type Ctx } from "./Project";
 import { navAttrs } from "./CodeNav";
 import { BookOpen, ChevronDown, ChevronRight, Code2, Download, FileText, Folder, FolderOpen, History, KeyRound, Link2, MoreHorizontal, Search, WrapText, Pencil, Trash2 } from "lucide-react";
@@ -57,9 +57,12 @@ export function useResolved(ctx: Ctx, refAndPath: string, keep = false) {
   });
 }
 
-/** What a picker offers: the branches, then the tags, then what is read now when it is neither (a commit).
- *  `full`: there may be more of them than the lists hold. */
-export function useRefOptions(ctx: Ctx, current: string) {
+/** What looks like the start of a commit's id. */
+const SHA = /^[0-9a-f]{4,64}$/i;
+
+/** Chooses a branch or a tag, from a list that narrows as one types; or a commit typed there, or a name the
+ *  list is too short to hold. */
+export function RefField({ ctx, value, label, placeholder, onChange }: { ctx: Ctx; value: string; label: string; placeholder?: string; onChange: (ref: string) => void }) {
   const { t } = useTranslation("code");
   const branches = useBranches(ctx, { later: true }).data ?? [];
   const tags = useTags(ctx, { later: true }).data ?? [];
@@ -67,25 +70,29 @@ export function useRefOptions(ctx: Ctx, current: string) {
     ...branches.map((b) => ({ value: b.name, label: b.name, group: t("branches.title") })),
     ...tags.filter((x) => !branches.some((b) => b.name === x.name)).map((x) => ({ value: x.name, label: x.name, group: t("tags.title") })),
   ];
-  if (current && !options.some((o) => o.value === current)) options.unshift({ value: current, label: refName(current), group: t("ref.commit") });
-  return { options, full: Math.max(branches.length, tags.length) >= REFS };
+  // what is read now, when it is neither: a commit
+  if (value && !options.some((o) => o.value === value)) options.unshift({ value, label: refName(value), group: t("ref.commit") });
+  const full = Math.max(branches.length, tags.length) >= REFS;
+  return (
+    <Combobox
+      className="ref-picker"
+      value={value}
+      onChange={onChange}
+      options={options}
+      label={label}
+      title={value || undefined}
+      placeholder={placeholder}
+      filter={t("ref.example")}
+      typed={(q) => (SHA.test(q) ? { value: q, label: q, group: t("ref.commit") } : full ? { value: q, label: q, group: t("ref.typed") } : undefined)}
+    />
+  );
 }
 
+/** The branch, the tag or the commit a page of the code is read at. */
 export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: string; path: string; kind: "tree" | "blob" | "blame" | "commits" }) {
   const { t } = useTranslation("code");
   const nav = useNavigate();
-  const { options } = useRefOptions(ctx, current);
-  return (
-    <Select
-      className="ref-picker"
-      title={current}
-      style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}
-      value={current}
-      label={t("ref.label")}
-      onChange={(v) => nav(refLink(ctx.web, kind, v, path))}
-      options={options}
-    />
-  );
+  return <RefField ctx={ctx} value={current} label={t("ref.label")} onChange={(ref) => nav(refLink(ctx.web, kind, ref, path))} />;
 }
 
 /** The branches, and the tags, a picker holds: a menu of more is no use, their pages search. */

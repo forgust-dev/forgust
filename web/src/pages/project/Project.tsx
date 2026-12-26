@@ -19,7 +19,7 @@ import { useAboutFolder } from "./folderBlock";
 import { Overview, ProjectHeader } from "./Overview";
 import { CodeLayout } from "./FileTree";
 import { branchCommits, Commit, Commits } from "./History";
-import { Branches, Compare, Tags } from "./Refs";
+import { Branches, Tags } from "./Refs";
 import { MilestoneForm, MilestonePage, MilestonesPage } from "./Milestones";
 import { useToast } from "../../shell/toast";
 import { Members } from "../../components/Members";
@@ -58,6 +58,8 @@ const Schedules = schedules.page((m) => m.Schedules);
 const environments = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./ci/Environments")));
 const Environments = environments.page((m) => m.Environments);
 const EnvironmentPage = environments.page((m) => m.EnvironmentPage);
+const compare = chunk(withWords(["ci", "code", "commits", "mergeRequests"], () => import("./commits/Compare")));
+const Compare = compare.page((m) => m.Compare);
 const settings = chunk(withWords(["code", "project", "settings", "smartView"], () => import("./Settings")));
 const ProjectSettings = settings.page((m) => m.ProjectSettings);
 const audit = chunk(withWords(["audit"], () => import("./Audit")));
@@ -87,6 +89,8 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
   switch (section) {
     case "commits":
       return branchCommits.preload();
+    case "compare":
+      return compare.preload();
     case "merge_requests":
       return mrs.preload();
     case "issues":

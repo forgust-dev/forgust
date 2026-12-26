@@ -254,7 +254,7 @@ export function MarkdownEditor({
   const preview = useQuery({
     queryKey: ["markdown", projectId, value],
     queryFn: () =>
-      api.post<S["MarkdownHtml"]>(`/projects/${projectId}/markdown`, {
+      api.ask<S["MarkdownHtml"]>(`/projects/${projectId}/markdown`, {
         text: value,
       }),
     enabled: tab === "preview" && value.trim() !== "",

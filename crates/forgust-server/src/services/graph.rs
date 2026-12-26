@@ -73,6 +73,17 @@ impl Line {
         let change = |i: usize| self.by[i].map_or((i, false), |m| (m, true));
         (0..self.commits.len()).filter(breaks).map(change).collect::<HashSet<_>>().len()
     }
+
+    /// Down to the last of `newest`, the first commits of the branch's line: what is under them is left out.
+    pub fn within(&mut self, newest: &[String]) {
+        let newest: HashSet<&String> = newest.iter().collect();
+        let end = self.commits.iter().take_while(|c| newest.contains(&c.id)).count();
+        self.commits.truncate(end);
+        self.by.truncate(end);
+        // they are in the order of their commits
+        self.merged.truncate(self.by.iter().flatten().max().map_or(0, |last| last + 1));
+        self.next = self.next.take().filter(|id| newest.contains(id));
+    }
 }
 
 /// What a filter that names one thing (a merge request, a commit) found of it.
@@ -92,8 +103,8 @@ pub enum Named {
 pub struct Ahead {
     /// The production environment the furthest behind.
     pub environment: Option<Running>,
-    /// Without one, the last release the branch has.
-    pub release: Option<Release>,
+    /// The last release the branch has, and the commit tagged: what it is ahead of without a production.
+    pub release: Option<(Release, String)>,
     /// When it was deployed, or released.
     pub since: DateTime<Utc>,
     /// Where it stands: the commit deployed, or tagged.
@@ -102,6 +113,18 @@ pub struct Ahead {
     pub commits: Vec<String>,
     /// How many breaking changes they are, the newest thousand read.
     pub breaking: usize,
+}
+
+/// How the branch stands beside another one.
+pub struct Against {
+    /// The commits of the branch's own line the other one does not have, newest first.
+    pub commits: Vec<String>,
+    /// How many breaking changes they are, the newest thousand read.
+    pub breaking: usize,
+    /// How many commits of the other one's own line the branch does not have.
+    pub behind: usize,
+    /// The newest commit of the branch's line that both have; none when they share nothing.
+    pub base: Option<CommitInfo>,
 }
 
 /// A merge request's own commits, newest first: (id, title).
@@ -362,9 +385,18 @@ impl Branch<'_> {
         }
     }
 
+    /// The last release the branch has, among the project's latest ones, and the commit tagged.
+    async fn last_release(&self) -> ApiResult<Option<(Release, String)>> {
+        let releases = forgust_db::releases::list(&self.state.db, self.project, RELEASES, 0).await?;
+        let tags: Vec<String> = releases.iter().map(|r| r.tag_name.clone()).collect();
+        let tags: HashMap<String, String> = self.state.storage.tags_in(self.project, self.head, &tags).await?.into_iter().collect();
+        Ok(releases.into_iter().find_map(|r| Some((tags.get(&r.tag_name)?.clone(), r))).map(|(commit, r)| (r, commit)))
+    }
+
     /// What production, or the last release, does not have of the branch. None without either.
     pub async fn ahead(&self) -> ApiResult<Option<Ahead>> {
-        let production = forgust_db::environments::running(&self.state.db, self.project, &[]).await?;
+        let running = async { Ok(forgust_db::environments::running(&self.state.db, self.project, &[]).await?) };
+        let (production, release) = tokio::try_join!(running, self.last_release())?;
         let behind = async |env: Running| {
             // a commit git no longer has says nothing of the branch
             let behind = self.without(Some(&env.sha), &TrunkFilter::default()).await.ok()?;
@@ -375,27 +407,39 @@ impl Branch<'_> {
             Some(a.filter(|a| rank(a) >= rank(&b)).unwrap_or(b))
         };
         let furthest = stream::iter(production.into_iter().map(behind)).buffered(AT_ONCE).filter_map(async |e| e).fold(None, further).await;
-        let mut ahead = match furthest {
-            Some((env, commits)) => {
-                Ahead { since: env.deployed_at, commit: env.sha.clone(), environment: Some(env), release: None, commits, breaking: 0 }
+        let mut ahead = match (furthest, &release) {
+            (Some((env, commits)), _) => {
+                Ahead { since: env.deployed_at, commit: env.sha.clone(), environment: Some(env), release, commits, breaking: 0 }
             }
-            None => {
-                let releases = forgust_db::releases::list(&self.state.db, self.project, RELEASES, 0).await?;
-                let tags: Vec<String> = releases.iter().map(|r| r.tag_name.clone()).collect();
-                let tags: HashMap<String, String> = self.state.storage.tags_in(self.project, self.head, &tags).await?.into_iter().collect();
-                let last = releases.into_iter().find_map(|r| Some((tags.get(&r.tag_name)?.clone(), r)));
-                let Some((commit, release)) = last else { return Ok(None) };
-                let commits = self.without(Some(&commit), &TrunkFilter::default()).await?;
-                Ahead { since: release.released_at, commit, environment: None, release: Some(release), commits, breaking: 0 }
+            (None, Some((last, commit))) => {
+                let commits = self.without(Some(commit), &TrunkFilter::default()).await?;
+                Ahead { since: last.released_at, commit: commit.clone(), environment: None, release, commits, breaking: 0 }
             }
+            (None, None) => return Ok(None),
         };
-        if !ahead.commits.is_empty() {
-            let mut line = self.line(self.head, ahead.commits.len().min(MANY)).await?;
-            // a merge request's row may end under it: the rest of it is there already
-            line.commits.truncate(ahead.commits.len());
-            ahead.breaking = line.breaking();
-        }
+        ahead.breaking = self.breaking_in(&ahead.commits).await?;
         Ok(Some(ahead))
+    }
+
+    /// How many breaking changes the `newest` commits of the line are, a thousand of them read.
+    async fn breaking_in(&self, newest: &[String]) -> ApiResult<usize> {
+        if newest.is_empty() {
+            return Ok(0);
+        }
+        let mut line = self.line(self.head, newest.len().min(MANY)).await?;
+        // a merge request's row may end under it: the rest of it is there already
+        line.within(newest);
+        Ok(line.breaking())
+    }
+
+    /// How it stands beside the one at `other`.
+    pub async fn against(&self, other: &str) -> ApiResult<Against> {
+        let all = TrunkFilter::default();
+        let commits = self.without(Some(other), &all).await?;
+        let there = Branch { head: other, ..*self };
+        let (breaking, behind, (_, base)) =
+            tokio::try_join!(self.breaking_in(&commits), there.without(Some(self.head), &all), self.beside(other))?;
+        Ok(Against { commits, breaking, behind: behind.len(), base })
     }
 
     /// How many of the commits `ahead` counts change these paths.

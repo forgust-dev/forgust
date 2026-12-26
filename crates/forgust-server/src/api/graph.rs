@@ -54,6 +54,9 @@ pub struct GraphQuery {
     q: Option<String>,
     /// The commit the branch was at when it was last looked at: `unseen` tells those that came since.
     seen: Option<String>,
+    /// Branch, tag or commit it is compared with: only the commits that one does not have. `against` then
+    /// says how the two stand, in place of `ahead` and `environments`.
+    not: Option<String>,
 }
 
 /// A page of a branch's own line of commits, newest first: a merge is one commit.
@@ -78,6 +81,8 @@ pub struct Graph {
     pub environments: Vec<GraphEnvironment>,
     /// What production, or without one the last release, does not have yet; none without either.
     pub ahead: Option<GraphAhead>,
+    /// With `not`: how it stands beside that one.
+    pub against: Option<GraphAgainst>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -160,7 +165,7 @@ impl From<Running> for GraphEnvironment {
 pub struct GraphAhead {
     /// The production environment, the furthest behind of several.
     pub environment: Option<GraphEnvironment>,
-    /// Without a production, the last release the branch has.
+    /// The last release the branch has: without a production, what the rest is about.
     pub release: Option<GraphRelease>,
     /// When it was deployed, or released.
     pub since: DateTime<Utc>,
@@ -172,9 +177,31 @@ pub struct GraphAhead {
     pub in_block: Option<usize>,
 }
 
+/// How a branch, a tag or a commit stands beside the one it is compared with.
+#[derive(Serialize, ToSchema)]
+pub struct GraphAgainst {
+    /// The commit that one is at.
+    pub commit: String,
+    /// Whether it is a branch (else a tag or a commit).
+    pub branch: bool,
+    /// The commits it does not have (20,000 at most), those of all the pages.
+    pub commits: usize,
+    /// How many breaking changes are among them: a merge request is one.
+    pub breaking: usize,
+    /// The commits of its own line this one does not have (20,000 at most): what the same comparison
+    /// the other way round has.
+    pub behind: usize,
+    /// The newest commit of this one's line that both have; none when they share nothing.
+    pub base: Option<String>,
+    /// When that commit was made.
+    pub base_at: Option<DateTime<Utc>>,
+    /// The open merge request of this branch into that one.
+    pub merge_request: Option<i64>,
+}
+
 /// A branch's own line of commits, 40 a page, each with the merge request it came by, what was
 /// released and deployed of them, and how far production is behind. By words, by block of the
-/// Smart View.
+/// Smart View. With `not`, what another one does not have, and how the two stand.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph", params(GraphQuery), responses((status = 200, body = Graph)), tag = "repository")]
 pub async fn show(
     State(state): State<AppState>,
@@ -197,6 +224,10 @@ pub async fn show(
         Some(b) => paths_of(&*kept_if_on(&state, &p, None).await?.ok_or(ApiError::NotFound)?, b).ok_or(ApiError::NotFound)?,
         None => TrunkFilter::default(),
     };
+    let not = match q.not.as_deref().filter(|n| !n.is_empty()) {
+        Some(n) => Some(commit_of(&state, &p, Some(n)).await?),
+        None => None,
+    };
     let words = q.q.as_deref().map(words).filter(|w| !w.is_empty());
     let line = async {
         let line = match words {
@@ -211,6 +242,9 @@ pub async fn show(
     };
     // beside the commits, never in their place
     let ahead = async {
+        if not.is_some() {
+            return Ok(None);
+        }
         let ahead = branch.ahead().await.unwrap_or_else(|e| {
             tracing::warn!(project_id = p.id, error = ?e, "what production has of a branch not read");
             None
@@ -226,14 +260,40 @@ pub async fn show(
         // it may be gone (the branch rewritten): nothing is said then
         Some(branch.without(Some(seen), &TrunkFilter::default()).await.ok()?.into_iter().collect::<HashSet<String>>())
     };
-    let is_branch = async { ApiResult::Ok(crate::services::edits::qualify(&state, p.id, &name).await?.starts_with("refs/heads/")) };
-    let ((line, named), ahead, is_branch, unseen) = tokio::try_join!(line, ahead, is_branch, async { Ok(unseen.await) })?;
+    let is_branch = async |name: &str| ApiResult::Ok(crate::services::edits::qualify(&state, p.id, name).await?.starts_with("refs/heads/"));
+    let against = async {
+        let Some((other, commit)) = &not else { return Ok(None) };
+        let (stands, branch) = tokio::try_join!(branch.against(commit), is_branch(other))?;
+        Ok(Some((other, commit, stands, branch)))
+    };
+    let ((mut line, named), ahead, branch_here, unseen, against) =
+        tokio::try_join!(line, ahead, is_branch(&name), async { Ok(unseen.await) }, against)?;
+    let against = match against {
+        Some((other, commit, stands, branch)) => {
+            line.within(&stands.commits);
+            let merge_request = if branch_here && branch { mrdb::open_exists(&state.db, p.id, &name, other).await? } else { None };
+            Some(GraphAgainst {
+                commit: commit.clone(),
+                branch,
+                commits: stands.commits.len(),
+                breaking: stands.breaking,
+                behind: stands.behind,
+                base_at: stands.base.as_ref().and_then(made_at),
+                base: stands.base.map(|c| c.id),
+                merge_request,
+            })
+        }
+        None => None,
+    };
     let Line { mut commits, by, merged, next } = line;
     let ids: Vec<String> = commits.iter().map(|c| c.id.clone()).collect();
     let merges = commits.iter().filter(|c| c.parents.len() > 1).map(|c| (c.id.clone(), c.parents.clone())).collect();
     let (releases, running, brought, ()) = tokio::join!(
         releases_on(&state, &p, &ids),
-        forgust_db::environments::running(&state.db, p.id, &ids),
+        async {
+            // a comparison says what differs, not where it runs
+            if not.is_some() { Ok(Vec::new()) } else { forgust_db::environments::running(&state.db, p.id, &ids).await }
+        },
         branch.brought(merges),
         crate::services::people::link_commits(&state, &mut commits)
     );
@@ -248,7 +308,7 @@ pub async fn show(
     let here: HashSet<&String> = ids.iter().collect();
     Ok(Json(Graph {
         head,
-        branch: is_branch,
+        branch: branch_here,
         named,
         commits: out,
         next,
@@ -267,13 +327,14 @@ pub async fn show(
         releases: releases?,
         environments: running?.into_iter().filter(|e| here.contains(&e.sha)).map(Into::into).collect(),
         ahead: ahead.map(|(a, in_block)| told(a, in_block)),
+        against,
     }))
 }
 
 fn told(a: Ahead, in_block: Option<usize>) -> GraphAhead {
     GraphAhead {
         environment: a.environment.map(Into::into),
-        release: a.release.map(|r| GraphRelease { tag: r.tag_name, name: r.name, released_at: r.released_at, commit: a.commit }),
+        release: a.release.map(|(r, commit)| GraphRelease { tag: r.tag_name, name: r.name, released_at: r.released_at, commit }),
         since: a.since,
         commits: a.commits.len(),
         breaking: a.breaking,

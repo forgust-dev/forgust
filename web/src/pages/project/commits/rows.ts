@@ -18,29 +18,34 @@ export const dayBefore = (day: number) => dayOf(day - 1);
 // ------------------------------------------------------------------ what was read
 
 /** A branch's commits, its pages end to end, and what is said of it whole. */
-export type Line = Pick<S["Graph"], "head" | "branch" | "ahead" | "named"> & {
+export type Line = Pick<S["Graph"], "head" | "branch" | "ahead" | "named" | "against"> & {
   commits: Commit[];
   merged: Map<number, S["GraphMergeRequest"]>;
   released: Map<string, S["GraphRelease"][]>;
   environments: S["GraphEnvironment"][];
   /** There is nothing before the oldest of them. */
   whole: boolean;
+  /** Compared with another one: under the oldest of them is what both have. */
+  met?: boolean;
 };
 
 export function lineOf(pages: S["Graph"][]): Line {
   const released: Line["released"] = new Map();
   for (const r of pages.flatMap((p) => p.releases)) released.set(r.commit, [...(released.get(r.commit) ?? []), r]);
-  const [{ head, branch, ahead, named }] = pages;
+  const [{ head, branch, ahead, named, against }] = pages;
+  const all = !pages.at(-1)?.next;
   return {
     head,
     branch,
     ahead,
     named,
+    against,
     commits: pages.flatMap((p) => p.commits),
     merged: new Map(pages.flatMap((p) => p.merge_requests).map((m) => [m.iid, m])),
     released,
     environments: [...new Map(pages.flatMap((p) => p.environments).map((e) => [e.id, e])).values()],
-    whole: !pages.at(-1)?.next,
+    whole: all && !against?.base,
+    met: all && !!against?.base,
   };
 }
 
@@ -287,6 +292,8 @@ export type Row =
   | { kind: "live"; key: string }
   | { kind: "push"; key: string; push: Push; when?: When }
   | { kind: "came"; key: string; its: Landed[]; as: As; at: number; when?: When; open: boolean }
+  /** The one it is compared with, at the last commit both have. */
+  | { kind: "base"; key: string }
   /** One of those a row stands for, once unfolded: `beside` the branch, what a merge brought. */
   | { kind: "sub"; key: string; of: string; landed?: Landed; commit?: { id: string; subject: string; breaking?: boolean }; rest?: number; beside?: boolean };
 
@@ -296,6 +303,7 @@ export type Shown = {
   tree: boolean;
   landed: Landed[];
   whole: boolean;
+  met?: boolean;
   /** The nearest to now first; branches without a merge request after them. */
   lanes: Lane[];
   clashes: Clash[];
@@ -423,6 +431,7 @@ export function rowsOf(shown: Shown): Row[] {
     }
     rows.push({ kind: "came", key, its, as, at, when, open: subs.length > 0 }, ...subs);
   }
+  if (shown.met) rows.push({ kind: "base", key: "base" });
   return rows;
 }
 

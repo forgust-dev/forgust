@@ -4253,6 +4253,9 @@ details[open] > summary:not(.markdown *)::before {
   flex: 4 1 112px;
   width: auto;
   max-width: max-content;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
 }
 .select.ref-picker .select-value {
   max-width: 220px;
@@ -11099,12 +11102,21 @@ a.flow-block:hover {
   color: var(--text-muted);
   white-space: nowrap;
 }
-.compare-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-muted);
+/* what its code is of, over the diff */
+.compare-says {
+  margin: 0 0 14px;
+  font-size: 13px;
+}
+.row-meta .compare-other {
+  color: var(--accent);
+}
+.compare-nothing {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+}
+.compare-nothing p {
+  margin: 0;
 }
 /* its button stands beside the title while both fit whole, else under it; the sentence, which
    wraps, does not count, but for the room it takes to be read */

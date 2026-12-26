@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, qs, type S } from "../../../api/client";
 import { keepPreviousData, useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "../../../api/query";
 import { keys } from "../../../prefetch";
@@ -10,14 +10,14 @@ import { commitStatusesQuery } from "../History";
 import { mrLinesQuery } from "../mrQueries";
 import { signaturesQuery } from "../Signatures";
 import type { Landing } from "./Flow";
-import type { Coming, Line } from "./rows";
+import type { Coming, Line, RowOf } from "./rows";
 
 // What the commits page asks for. By the branch's name, not by its commit: it moves, and the pages
 // loaded, what is unfolded and what is open stay.
 
 /** A branch's commits, 40 at a time: all of them, a block's, those a search finds. `seen`: where it was at
  *  the last visit, which tells those that came since. */
-export function useLine(ctx: Ctx, gitRef: string, block: string, search: string, seen: string | undefined) {
+export function useLine(ctx: Ctx, gitRef: string, block: string, search: string, seen: string | undefined, enabled = true) {
   const qc = useQueryClient();
   const line = useInfiniteQuery({
     queryKey: ["graph", ctx.p.id, "line", gitRef, block, search],
@@ -30,6 +30,7 @@ export function useLine(ctx: Ctx, gitRef: string, block: string, search: string,
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next ?? undefined,
     placeholderData: keepPreviousData,
+    enabled,
   });
   // a page left open until a new visit begins: read again in its place, as far down as it was
   const { refetch } = line;
@@ -37,10 +38,20 @@ export function useLine(ctx: Ctx, gitRef: string, block: string, search: string,
   useEffect(() => {
     if (since.current === seen) return;
     since.current = seen;
-    void refetch();
-  }, [seen, refetch]);
+    if (enabled) void refetch();
+  }, [seen, refetch, enabled]);
   return line;
 }
+
+/** What a branch, a tag or a commit has that another one has not, 40 at a time, and how the two stand. */
+export const useCompared = (ctx: Ctx, from: string, to: string, enabled: boolean) =>
+  useInfiniteQuery({
+    queryKey: ["graph", ctx.p.id, "against", to, from],
+    queryFn: ({ pageParam }) => api.get<S["Graph"]>(`${ctx.base}/graph${qs({ ref: to, not: from, from: pageParam })}`),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next ?? undefined,
+    enabled,
+  });
 
 /** What is coming into it, and which of them cannot all land. */
 export function useOpen(ctx: Ctx, gitRef: string, tree: boolean) {
@@ -150,9 +161,23 @@ export function useMrBlocksOf(ctx: Ctx, iids: number[]) {
   }, [data, isPlaceholderData]);
 }
 
+/** The rows unfolded, and what each merge among them brought. */
+export function useUnfolding(ctx: Ctx, commits: S["GraphCommit"][] = []) {
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
+  const onFold = useCallback((row: RowOf<"came">) => {
+    setUnfolded((had) => {
+      const next = new Set(had);
+      if (!next.delete(row.key)) next.add(row.key);
+      return next;
+    });
+  }, []);
+  const brought = useBrought(ctx, commits.filter((c) => c.brought && unfolded.has(c.id)));
+  return { unfolded, onFold, brought };
+}
+
 /** What each merge unfolded brought to the branch, by the merge; not the merges in it, which its count
  *  leaves out. */
-export function useBrought(ctx: Ctx, merges: { id: string; parents: string[] }[]): ReadonlyMap<string, S["CommitInfo"][]> {
+function useBrought(ctx: Ctx, merges: { id: string; parents: string[] }[]): ReadonlyMap<string, S["CommitInfo"][]> {
   const asked = useQueries({
     queries: merges.map(({ id, parents: [base, tip] }) => ({
       queryKey: ["graph-brought", ctx.p.id, id],

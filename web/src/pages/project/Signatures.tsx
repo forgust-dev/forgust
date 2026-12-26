@@ -9,7 +9,7 @@ import { ShieldAlert, ShieldCheck } from "lucide-react";
 export const signaturesQuery = (ctx: Ctx, shas: string[]) =>
   queryOptions({
     queryKey: ["signatures", ctx.p.id, shas.join(",")],
-    queryFn: async (): Promise<Record<string, S["Verification"]>> => Object.assign({}, ...(await byHundreds(shas, (some) => api.post<object>(`/projects/${ctx.p.id}/repository/signatures`, { shas: some })))),
+    queryFn: async (): Promise<Record<string, S["Verification"]>> => Object.assign({}, ...(await byHundreds(shas, (some) => api.ask<object>(`/projects/${ctx.p.id}/repository/signatures`, { shas: some })))),
     enabled: shas.length > 0 && ctx.p.can_read_code,
     staleTime: 60_000,
     // a mark at the end of a row: its page does not wait for it

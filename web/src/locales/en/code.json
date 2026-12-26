@@ -2,7 +2,8 @@
   "ref": {
     "label": "Branch or tag",
     "commit": "Commit",
-    "typed": "As typed"
+    "typed": "As typed",
+    "example": "Branch, tag or commit"
   },
   "edit_on": "Edit in the web IDE, on {{ref}}",
   "edit_in_ide": "Edit in the web IDE",
@@ -220,18 +221,18 @@
     "with": "Compared with",
     "choose": "Choose…",
     "choose_what": "Choose a branch, a tag or a commit to compare {{ref}} with.",
-    "example": "Branch, tag or commit",
     "unknown": "{{ref}} is not a branch, a tag or a commit of this project.",
     "swap": "Swap the two",
     "back": "Back to commits",
     "nothing": "<code>{{to}}</code> has nothing that is not already in <code>{{from}}</code>.",
-    "summary_one": "<strong>{{count}}</strong> commit in <code>{{to}}</code> not in <code>{{from}}</code>.",
-    "summary_many": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>.",
-    "summary_other": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>.",
-    "summary_base_one": "<strong>{{count}}</strong> commit in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
-    "summary_base_many": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
-    "summary_base_other": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
-    "newest": "The newest {{n}} are listed.",
+    "same": "<code>{{to}}</code> and <code>{{from}}</code> are on the same commit.",
+    "see_other_one": "See the commit only {{ref}} has",
+    "see_other_many": "See the {{count, number}} commits only {{ref}} has",
+    "see_other_other": "See the {{count, number}} commits only {{ref}} has",
+    "changes": "Changes",
+    "only": "Only what {{to}} changed since the two split",
+    "all": "The two share no commit: this is all that differs between them",
+    "its_mr": "Merge request !{{iid}}",
     "open_mr": "Open a merge request"
   },
   "releases": {

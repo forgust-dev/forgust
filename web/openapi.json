@@ -8563,7 +8563,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "A branch's own line of commits, 40 a page, each with the merge request it came by, what was\nreleased and deployed of them, and how far production is behind. By words, by block of the\nSmart View.",
+        "summary": "A branch's own line of commits, 40 a page, each with the merge request it came by, what was\nreleased and deployed of them, and how far production is behind. By words, by block of the\nSmart View. With `not`, what another one does not have, and how the two stand.",
         "operationId": "show",
         "parameters": [
           {
@@ -8606,6 +8606,15 @@
             "name": "seen",
             "in": "query",
             "description": "The commit the branch was at when it was last looked at: `unseen` tells those that came since.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "not",
+            "in": "query",
+            "description": "Branch, tag or commit it is compared with: only the commits that one does not have. `against` then\nsays how the two stand, in place of `ahead` and `environments`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -18288,6 +18297,17 @@
           "environments"
         ],
         "properties": {
+          "against": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GraphAgainst",
+                "description": "With `not`: how it stands beside that one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ahead": {
             "oneOf": [
               {
@@ -18354,6 +18374,65 @@
           }
         }
       },
+      "GraphAgainst": {
+        "type": "object",
+        "description": "How a branch, a tag or a commit stands beside the one it is compared with.",
+        "required": [
+          "commit",
+          "branch",
+          "commits",
+          "breaking",
+          "behind"
+        ],
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The newest commit of this one's line that both have; none when they share nothing."
+          },
+          "base_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When that commit was made."
+          },
+          "behind": {
+            "type": "integer",
+            "description": "The commits of its own line this one does not have (20,000 at most): what the same comparison\nthe other way round has.",
+            "minimum": 0
+          },
+          "branch": {
+            "type": "boolean",
+            "description": "Whether it is a branch (else a tag or a commit)."
+          },
+          "breaking": {
+            "type": "integer",
+            "description": "How many breaking changes are among them: a merge request is one.",
+            "minimum": 0
+          },
+          "commit": {
+            "type": "string",
+            "description": "The commit that one is at."
+          },
+          "commits": {
+            "type": "integer",
+            "description": "The commits it does not have (20,000 at most), those of all the pages.",
+            "minimum": 0
+          },
+          "merge_request": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The open merge request of this branch into that one."
+          }
+        }
+      },
       "GraphAhead": {
         "type": "object",
         "description": "What production, or the last release, does not have of a branch.",
@@ -18396,7 +18475,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/GraphRelease",
-                "description": "Without a production, the last release the branch has."
+                "description": "The last release the branch has: without a production, what the rest is about."
               },
               {
                 "type": "null"
