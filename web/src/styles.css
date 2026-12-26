@@ -10576,14 +10576,19 @@ a.flow-block:hover {
 .flow.focus .flow-lane:not(.lit) {
   opacity: 0.16;
 }
-.flow.focus :is(.flow-row:not(.sel, .own, .flow-now) > :not(.flow-spot, .flow-tag), .flow-row:not(.own) > .flow-spot > *, .flow-head > h2) {
+.flow.focus :is(.flow-row:not(.sel, .own, .flow-now, .flow-mark) > :not(.flow-spot, .flow-tag), .flow-row:not(.own) > .flow-spot > *, .flow-head > h2, .flow-mark > .flow-envs),
+.flow.focus .flow-mark::after {
   opacity: 0.3;
 }
 .flow.focus .flow-lines :is(.clash, .twig, .buds) {
   opacity: 0.25;
 }
-.flow.focus .flow-now :is(.flow-says, .flow-says *, .pill) {
+/* words on a line hide it: they fade by their color, not with what is behind them */
+.flow.focus :is(.flow-now, .flow-mark) :is(.flow-says, .flow-says *, .pill) {
   color: color-mix(in srgb, var(--text) 34%, var(--bg));
+}
+.flow.focus .flow-mark.seen .flow-says strong {
+  color: color-mix(in srgb, var(--accent) 45%, var(--bg));
 }
 
 /* what moves: one that opens or closes in its place, and one that gets in (commits/queries.ts, `useLanding`):
