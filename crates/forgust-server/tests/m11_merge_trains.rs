@@ -473,8 +473,12 @@ async fn a_merge_the_server_failed_is_tried_again(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     owner.ok_post(&format!("/api/v1/projects/{project}/merge_requests"), json!({ "source_branch": "a", "title": "Add a" })).await;
     let mrp = format!("/api/v1/projects/{project}/merge_requests/1");
+    must(git(&work, &["push", "-q", &url, "main:release/1.0"]).await);
+    owner.ok_post(&format!("{mrp}/notes"), json!({ "body": "/backport release/1.0" })).await;
+    wait_jobs(&srv.state).await;
     owner.ok_post(&format!("{mrp}/merge_train"), json!({ "remove_source_branch": true })).await;
     let train = srv.state.storage.resolve(project, "refs/merge-requests/1/train").await.unwrap().unwrap();
+    let before = srv.state.storage.resolve(project, "refs/heads/main").await.unwrap().unwrap();
     // the first two merges recorded fail; a sequence counts even when rolled back
     sqlx::raw_sql(
         "CREATE SEQUENCE tries;
@@ -504,6 +508,17 @@ async fn a_merge_the_server_failed_is_tried_again(pool: sqlx::PgPool) {
     assert_eq!(tries, 3);
     let notes = owner.ok_get(&format!("{mrp}/notes")).await;
     assert!(!notes.to_string().contains("removed this merge request"), "{notes}");
+    // its backport is made once, of what the train brought
+    let backport = eventually("the backport", std::time::Duration::from_secs(30), || async {
+        let all = owner.ok_get(&format!("/api/v1/projects/{project}/merge_requests?state=all")).await;
+        let made: Vec<_> = all.as_array().unwrap().iter().filter(|m| m["target_branch"] == "release/1.0").cloned().collect();
+        assert!(made.len() < 2, "{all}");
+        made.into_iter().next()
+    })
+    .await;
+    assert_eq!(backport["source_branch"], "backport/1/release/1.0", "{backport}");
+    let onto = forgust_db::merge_requests::merged_onto(&srv.state.db, merged["id"].as_i64().unwrap()).await.unwrap();
+    assert_eq!(onto.as_deref(), Some(before.as_str()), "where the target was before the train");
 }
 
 /// With auto-cancel of redundant pipelines on, a car's train pipeline (same

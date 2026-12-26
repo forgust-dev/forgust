@@ -200,3 +200,146 @@ pub async fn review_loads(e: impl PgExecutor<'_>, project_id: i64, user_ids: &[i
     .map(|r| (r.user_id, r.n))
     .collect())
 }
+
+// ----------------------------------------------------------------- backports
+
+/// A backport to do once its merge request is merged.
+#[derive(Debug)]
+pub struct WaitingBackport {
+    pub id: i64,
+    pub branch: String,
+    pub user_id: Option<i64>,
+    /// Asked with an administrator's powers.
+    pub as_admin: bool,
+    /// Asked by the label alone.
+    pub by_label: bool,
+    /// What its branch was made at, when an earlier run got that far.
+    pub head_sha: Option<String>,
+    /// What follows a push was queued for it.
+    pub pushed: bool,
+}
+
+/// Ask for the backport of a merge request to `branch`; false when it waits already. The last to
+/// ask takes over one that waits, until its branch is pushed: a command from a label too (it no
+/// longer goes with it), a label not from a command.
+pub async fn ask_backport(
+    e: impl PgExecutor<'_>,
+    merge_request_id: i64,
+    branch: &str,
+    (user_id, as_admin): (i64, bool),
+    by_label: bool,
+) -> Result<bool> {
+    let n = sqlx::query!(
+        "INSERT INTO merge_request_backports AS b (merge_request_id, branch, user_id, by_label, as_admin) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (merge_request_id, branch) DO UPDATE
+            SET state = 'waiting', user_id = excluded.user_id, by_label = excluded.by_label, as_admin = excluded.as_admin,
+                opened_id = NULL, pushed = b.pushed AND b.state <> 'opened'
+          WHERE b.state <> 'waiting'
+             OR (NOT b.pushed AND (b.by_label OR NOT excluded.by_label)
+                 AND (b.by_label <> excluded.by_label OR b.user_id IS DISTINCT FROM excluded.user_id
+                      OR (excluded.as_admin AND NOT b.as_admin)))",
+        merge_request_id,
+        branch,
+        user_id,
+        by_label,
+        as_admin
+    )
+    .execute(e)
+    .await?
+    .rows_affected();
+    Ok(n > 0)
+}
+
+/// The merge request that already backports this one to `branch`: its number, state and source branch.
+pub async fn backport_opened(e: impl PgExecutor<'_>, merge_request_id: i64, branch: &str) -> Result<Option<(i64, String, String)>> {
+    Ok(sqlx::query!(
+        "SELECT m.iid, m.state, m.source_branch FROM merge_request_backports b JOIN merge_requests m ON m.id = b.opened_id
+          WHERE b.merge_request_id = $1 AND b.branch = $2 AND b.state = 'opened'",
+        merge_request_id,
+        branch
+    )
+    .fetch_optional(e)
+    .await?
+    .map(|r| (r.iid, r.state, r.source_branch)))
+}
+
+pub async fn waiting_backports(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Vec<WaitingBackport>> {
+    sqlx::query_as!(
+        WaitingBackport,
+        "SELECT id, branch, user_id, as_admin, by_label, head_sha, pushed FROM merge_request_backports
+          WHERE merge_request_id = $1 AND state = 'waiting' ORDER BY id",
+        merge_request_id
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// Its branch is about to be made at `sha`.
+pub async fn backport_head(e: impl PgExecutor<'_>, id: i64, sha: &str) -> Result<()> {
+    sqlx::query!("UPDATE merge_request_backports SET head_sha = $2, pushed = false WHERE id = $1", id, sha).execute(e).await?;
+    Ok(())
+}
+
+/// Its branch is pushed with this transaction: from then on nobody cancels it or takes it over.
+/// False when somebody did since `w` was read.
+pub async fn backport_pushed(e: impl PgExecutor<'_>, w: &WaitingBackport) -> Result<bool> {
+    let n = sqlx::query!(
+        "UPDATE merge_request_backports SET pushed = true
+          WHERE id = $1 AND state = 'waiting' AND user_id IS NOT DISTINCT FROM $2 AND by_label = $3 AND as_admin = $4",
+        w.id,
+        w.user_id,
+        w.by_label,
+        w.as_admin
+    )
+    .execute(e)
+    .await?
+    .rows_affected();
+    Ok(n > 0)
+}
+
+/// Done: it opened this merge request.
+pub async fn backport_done(e: impl PgExecutor<'_>, id: i64, opened_id: i64) -> Result<()> {
+    sqlx::query!("UPDATE merge_request_backports SET opened_id = $2, state = 'opened' WHERE id = $1", id, opened_id).execute(e).await?;
+    Ok(())
+}
+
+/// It failed. False when it was canceled or taken over since `w` was read: it is no longer that one's.
+pub async fn backport_failed(e: impl PgExecutor<'_>, w: &WaitingBackport) -> Result<bool> {
+    let n = sqlx::query!(
+        "UPDATE merge_request_backports SET state = 'failed'
+          WHERE id = $1 AND state = 'waiting' AND user_id IS NOT DISTINCT FROM $2 AND by_label = $3 AND as_admin = $4",
+        w.id,
+        w.user_id,
+        w.by_label,
+        w.as_admin
+    )
+    .execute(e)
+    .await?
+    .rows_affected();
+    Ok(n > 0)
+}
+
+/// The labels that asked for them went: those of `branches` that waited for no other reason, forgotten.
+pub async fn cancel_label_backports(e: impl PgExecutor<'_>, merge_request_id: i64, branches: &[String]) -> Result<Vec<String>> {
+    sqlx::query_scalar!(
+        "DELETE FROM merge_request_backports WHERE merge_request_id = $1 AND branch = ANY ($2) AND by_label
+            AND state = 'waiting' AND NOT pushed
+         RETURNING branch",
+        merge_request_id,
+        branches
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// The bot is turned off: what waited is forgotten.
+pub async fn cancel_project_backports(e: impl PgExecutor<'_>, project_id: i64) -> Result<()> {
+    sqlx::query!(
+        "DELETE FROM merge_request_backports b USING merge_requests m
+          WHERE m.id = b.merge_request_id AND m.project_id = $1 AND b.state = 'waiting' AND NOT b.pushed",
+        project_id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}

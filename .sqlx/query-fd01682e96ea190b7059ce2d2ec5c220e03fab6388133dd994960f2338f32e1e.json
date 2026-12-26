@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM merge_request_backports WHERE merge_request_id = $1 AND branch = ANY ($2) AND by_label\n            AND state = 'waiting' AND NOT pushed\n         RETURNING branch",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_request_backports",
+            "name": "branch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fd01682e96ea190b7059ce2d2ec5c220e03fab6388133dd994960f2338f32e1e"
+}

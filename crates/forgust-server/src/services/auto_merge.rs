@@ -10,7 +10,7 @@
 //! thread, the draft flag, the layer below in a stack merging. The CI sweep
 //! re-checks every waiting MR each minute in case an event was missed.
 
-use forgust_db::merge_requests::{self as mrdb, MergeRequest, Position};
+use forgust_db::merge_requests::{self as mrdb, MergeRequest};
 use forgust_db::projects::Project;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -18,7 +18,6 @@ use utoipa::ToSchema;
 use super::mr::{self, MergeMethod, MergeOptions};
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
-use crate::events::Event;
 use crate::jobs::JobRequest;
 use crate::state::AppState;
 
@@ -92,7 +91,7 @@ pub async fn enable(
     }
     mrdb::set_auto_merge(&state.db, m.id, Some(user.id), Some(method_name(method)), Some(&head), remove_source, Some(&m.target_branch))
         .await?;
-    note(state, m, Some(user.id), "set auto-merge: it merges when every check passes").await;
+    mr::activity(state, m, Some(user.id), "set auto-merge: it merges when every check passes").await;
     // a check that passed in between still counts
     poke(state, p.id, m.iid).await;
     Ok(Outcome::Waiting)
@@ -115,25 +114,12 @@ pub async fn disable(state: &AppState, principal: &Principal, p: &Project, m: &M
     Ok(())
 }
 
-async fn note(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) {
-    let r: anyhow::Result<()> = async {
-        mrdb::add_note(&state.db, m.id, author, None, text, true, false, Position::default()).await?;
-        mrdb::touch(&state.db, m.id).await?;
-        Ok(())
-    }
-    .await;
-    if let Err(e) = r {
-        tracing::warn!(mr = m.id, error = %e, "auto-merge note not added");
-    }
-    state.events.publish(Event::MergeRequest { project_id: m.project_id, iid: m.iid });
-}
-
 async fn cancel(state: &AppState, m: &MergeRequest, author: Option<i64>, text: &str) {
     if let Err(e) = mrdb::set_auto_merge(&state.db, m.id, None, None, None, false, None).await {
         tracing::warn!(mr = m.id, error = %e, "auto-merge not canceled");
         return;
     }
-    note(state, m, author, text).await;
+    mr::activity(state, m, author, text).await;
 }
 
 /// Enqueue a check when the MR waits to auto-merge (cheap otherwise).
