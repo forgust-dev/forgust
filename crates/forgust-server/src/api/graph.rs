@@ -501,7 +501,7 @@ pub async fn open(
     }
     // the layers of a stack, each on the branch of the one below; not what goes into a branch kept for
     // good (`develop`), which lands there whenever it is ready, nor this one on its way into another
-    let is_kept = |b: &str| !forgust_db::protected_branches::matching(&rules, b).is_empty();
+    let is_kept = forgust_db::protected_branches::any_matching(&rules);
     let mut under = 0;
     while under < mrs.len() && mrs.len() < LANES {
         let below = mrs[under..].iter().filter(|m| m.stack_id.is_some() || !is_kept(&m.source_branch));
