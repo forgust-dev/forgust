@@ -559,9 +559,9 @@ export const VISIBILITY_OPTIONS: { value: string; label: string; hint: string }[
   },
 }));
 
-export function VisibilitySelect({ value, onChange, label }: { value: string; onChange: (v: string) => void; label?: string }) {
+export function VisibilitySelect({ value, onChange, label, disabled }: { value: string; onChange: (v: string) => void; label?: string; disabled?: boolean }) {
   useTranslation();
-  return <Select value={value} onChange={onChange} options={VISIBILITY_OPTIONS} label={label} />;
+  return <Select value={value} onChange={onChange} options={VISIBILITY_OPTIONS} label={label} disabled={disabled} />;
 }
 
 /**

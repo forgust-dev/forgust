@@ -257,6 +257,13 @@ pub const EVENTS: &[EventType] = &[
         &["version", "values", "unreadable"],
         "The stored secrets were re-encrypted with a new data key (principal `system`; `values`: how many, `unreadable`: those no key opens).",
     ),
+    e(
+        "secrets_forgotten",
+        ADMIN,
+        NONE,
+        &["values"],
+        "Stored secrets whose key was lost were removed with `forgust admin forget-secrets` (principal `system`; `values`: how many).",
+    ),
     e("security_scanning_settings", ADMIN, NONE, &[], "Security scanning settings changed."),
     e(
         "vulnerability_db_stored",
@@ -351,7 +358,7 @@ pub const EVENTS: &[EventType] = &[
         "A branch rule was added or changed (`previous`: the rule it replaced). Levels as stored: 0 no one, 30 developer, 40 maintainer.",
     ),
     e("branch_unprotected", ACCESS, P, &["id", "name", "previous"], "A branch rule was removed."),
-    e("tag_protected", ACCESS, P, &["name", "create", "previous_create"], "A tag rule was added or changed."),
+    e("tag_protected", ACCESS, P, &["name", "create", "deploy_keys", "previous_create"], "A tag rule was added or changed."),
     e("tag_unprotected", ACCESS, P, &["id", "name", "previous_create"], "A tag rule was removed."),
     e("environment_protected", ACCESS, P, &["name", "level", "previous_level"], "An environment rule was added or changed."),
     e("environment_unprotected", ACCESS, P, &["id", "name", "previous_level"], "An environment rule was removed."),

@@ -411,3 +411,38 @@ async fn sha256_project_browses_through_git_processes(pool: sqlx::PgPool) {
     let branches = owner.ok_get(&format!("{base}/branches")).await;
     assert_eq!(branches.as_array().unwrap().len(), 1, "{branches}");
 }
+
+/// Lists that go past a page: the tag of exactly the name searched comes first, and a comparison
+/// counts the commits it does not list.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn long_lists_are_told_whole(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let c = srv.user("olivia", false).await;
+    let (_org, _sub, proj) = org_project(&c).await;
+    let work = srv.work_dir("long");
+    seed_repo(&work).await;
+    // 260 commits, and a tag on each, in one go
+    let mut stream = String::new();
+    for n in 1..=260 {
+        let from = if n == 1 { "from refs/heads/main^0\n" } else { "" };
+        stream.push_str(&format!(
+            "commit refs/heads/long\nmark :{n}\ncommitter T <t@example.com> {} +0000\ndata 1\nx\n{from}\n",
+            1_800_000_000 + n
+        ));
+        stream.push_str(&format!("reset refs/tags/v{n}\nfrom :{n}\n\n"));
+    }
+    std::fs::write(work.join(".git/stream"), stream).unwrap();
+    let out = std::process::Command::new("sh").arg("-c").arg("git fast-import --quiet < .git/stream").current_dir(&work).status().unwrap();
+    assert!(out.success());
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main", "long", "--tags"]).await);
+    let base = format!("/api/v1/projects/{proj}/repository");
+    let cmp = c.ok_get(&format!("{base}/compare?from=main&to=long&limit=1")).await;
+    assert_eq!((cmp["commits"].as_array().unwrap().len(), &cmp["commit_count"]), (250, &serde_json::json!(260)));
+    let short = c.ok_get(&format!("{base}/compare?from=v1&to=v3&limit=1")).await;
+    assert_eq!(short["commit_count"], 2);
+    let found = c.ok_get(&format!("{base}/tags?search=v1&per_page=5")).await;
+    assert_eq!((&found[0]["name"], found.as_array().unwrap().len()), (&serde_json::json!("v1"), 5));
+    assert_eq!(c.ok_get(&format!("{base}/tags?per_page=100&page=3")).await.as_array().unwrap().len(), 60);
+    // a menu's: whole, in one request
+    assert_eq!(c.ok_get(&format!("{base}/tags?per_page=1000")).await.as_array().unwrap().len(), 260);
+}

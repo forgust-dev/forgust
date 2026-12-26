@@ -13860,6 +13860,11 @@ span.ide-deleted {
   flex: none;
   padding-top: 2px;
 }
+.notif-stopped {
+  max-width: 32ch;
+  margin: 0;
+  padding: 6px 10px 8px;
+}
 .notif-hint {
   display: block;
   white-space: normal;

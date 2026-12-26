@@ -72,8 +72,8 @@ pub async fn add_gpg_key(State(state): State<AppState>, SignedIn(u, p): SignedIn
     }
     let (fingerprint, ids, emails) = signatures::parse_gpg_key(&req.key).map_err(ApiError::BadRequest)?;
     let id = forgust_db::gpg_keys::insert(&state.db, u.id, req.key.trim(), &fingerprint, &ids, &emails)
-        .await
-        .map_err(|e| if forgust_db::is_unique_violation(&e) { ApiError::conflict("this key is already in use") } else { e.into() })?;
+        .await?
+        .ok_or_else(|| ApiError::conflict("this key is already in use"))?;
     services::audit(&state, &p, "gpg_key_added", Some(("user", u.id)), json!({ "fingerprint": fingerprint }), None).await;
     let keys = forgust_db::gpg_keys::list_for_user(&state.db, u.id).await?;
     Ok(Json(keys.into_iter().find(|k| k.id == id).ok_or(ApiError::NotFound)?))

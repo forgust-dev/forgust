@@ -63,6 +63,8 @@ fn repo_format<F: Default>(given: Option<&str>, parse: fn(&str) -> Option<F>, er
 }
 
 /// Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).
+/// In a group you get the Maintainer role on it, or keep a higher one you have there: its visibility, its path and its
+/// deletion stay with the group's Owners.
 #[utoipa::path(post, path = "/api/v1/projects", request_body = CreateProject, responses((status = 200, body = ProjectDto)), tag = "projects")]
 pub async fn create(
     State(state): State<AppState>,
@@ -758,11 +760,18 @@ pub struct ProtectedTagDto {
     pub name: String,
     /// `no_one`, `developer` or `maintainer`.
     pub create_access_level: String,
+    /// Deploy keys that may push create them too.
+    pub allow_deploy_keys: bool,
 }
 
 impl From<forgust_db::protected_branches::ProtectedTag> for ProtectedTagDto {
     fn from(t: forgust_db::protected_branches::ProtectedTag) -> Self {
-        ProtectedTagDto { id: t.id, name: t.name, create_access_level: crate::api::dto::push_level_name(t.create_access_level).into() }
+        ProtectedTagDto {
+            id: t.id,
+            name: t.name,
+            create_access_level: crate::api::dto::push_level_name(t.create_access_level).into(),
+            allow_deploy_keys: t.allow_deploy_keys,
+        }
     }
 }
 
@@ -773,6 +782,9 @@ pub struct ProtectTag {
     /// `no_one`, `developer` or `maintainer`.
     #[serde(default = "maintainer")]
     pub create_access_level: String,
+    /// Deploy keys that may push create them too.
+    #[serde(default)]
+    pub allow_deploy_keys: bool,
 }
 
 /// The project's tag protection rules (who may read the code).
@@ -795,7 +807,8 @@ pub async fn protect_tag(
     Json(req): Json<ProtectTag>,
 ) -> ApiResult<Json<Vec<ProtectedTagDto>>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Admin).await?;
-    services::protected_refs::protect_tag(&state, &p, &proj, &req.name, push_level(&req.create_access_level)?).await?;
+    let level = push_level(&req.create_access_level)?;
+    services::protected_refs::protect_tag(&state, &p, &proj, &req.name, level, Some(req.allow_deploy_keys)).await?;
     Ok(Json(forgust_db::protected_branches::tags(&state.db, proj.id).await?.into_iter().map(Into::into).collect()))
 }
 

@@ -2098,7 +2098,11 @@ export interface paths {
         /** Public projects, and internal ones for signed-in users, most recently active first; `search` filters by path. */
         get: operations["explore"];
         put?: never;
-        /** Create a project in a namespace (your own by default) with its default branch protected (who may create projects there). */
+        /**
+         * Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).
+         *     In a group you get the Maintainer role on it, or keep a higher one you have there: its visibility, its path and its
+         *     deletion stay with the group's Owners.
+         */
         post: operations["create"];
         delete?: never;
         options?: never;
@@ -5849,7 +5853,8 @@ export interface paths {
         put?: never;
         /**
          * One-click unsubscribe (RFC 8058, `List-Unsubscribe-Post`): the link's
-         *     signature is the authorization; the project's emails stop for that person.
+         *     signature is the authorization; the project's emails stop for that person,
+         *     who still finds what happens there in the app.
          */
         post: operations["unsubscribe"];
         delete?: never;
@@ -7082,7 +7087,10 @@ export interface components {
         };
         AddMember: {
             access_level: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the access ends. Left out, a change keeps the end there is; null takes it away.
+             */
             expires_at?: string | null;
             /** Format: int64 */
             user_id?: number | null;
@@ -7499,6 +7507,8 @@ export interface components {
         };
         AutoMergeBody: {
             method?: components["schemas"]["MergeMethod"] | null;
+            /** @description A pipeline that fails cancels it, even where the project does not require one to succeed. */
+            needs_pipeline?: boolean;
             /** @description Default: the MR's own choice. */
             remove_source_branch?: boolean | null;
             /** @description The source head the user reviewed (from merge_status.head_sha). */
@@ -8241,6 +8251,12 @@ export interface components {
             id: string;
         };
         CompareResponse: {
+            /**
+             * Format: int64
+             * @description How many there are, listed or not.
+             */
+            commit_count: number;
+            /** @description The newest 250. */
             commits: components["schemas"]["CommitInfo"][];
             diff: components["schemas"]["Diff"];
             from: string;
@@ -10239,6 +10255,8 @@ export interface components {
         LevelDto: {
             /** @description The level that applies (a project's `global` resolved). */
             effective: string;
+            /** @description False once the project's emails were stopped from one of them; choosing a level sends them again. */
+            emails: boolean;
             level: string;
         };
         LfsInfo: {
@@ -10981,6 +10999,8 @@ export interface components {
             approval_rules: components["schemas"]["RuleStatus"][];
             /** @description Human-readable reasons it cannot be merged yet. */
             blockers: string[];
+            /** @description On a train, and the viewer may take it off: they added it, or may merge. */
+            can_leave_train: boolean;
             /** @description True when every check passes and the viewer may merge. */
             can_merge: boolean;
             conflicts: string[];
@@ -12240,6 +12260,8 @@ export interface components {
             name: string;
         };
         ProtectTag: {
+            /** @description Deploy keys that may push create them too. */
+            allow_deploy_keys?: boolean;
             /** @description `no_one`, `developer` or `maintainer`. */
             create_access_level?: string;
             /** @description Tag name or glob, e.g. `v*`. */
@@ -12264,6 +12286,8 @@ export interface components {
             name: string;
         };
         ProtectedTagDto: {
+            /** @description Deploy keys that may push create them too. */
+            allow_deploy_keys: boolean;
             /** @description `no_one`, `developer` or `maintainer`. */
             create_access_level: string;
             /** Format: int64 */
@@ -12472,7 +12496,7 @@ export interface components {
          */
         RegistryPart: "containers" | "helm";
         RelatedMr: {
-            /** @description Its description closes this issue when it merges (`Closes #12`). */
+            /** @description Its description closes this issue when it merges (`Closes #12`), into the default branch. */
             closes: boolean;
             /** Format: int64 */
             iid: number;
@@ -12738,6 +12762,11 @@ export interface components {
             token?: string | null;
         };
         Reviewer: components["schemas"]["UserBrief"] & {
+            /**
+             * @description The changes they requested hold the merge, also once the author asked them to look again:
+             *     until they approve, or someone other than the author asks them again or removes them.
+             */
+            changes_pending: boolean;
             /**
              * Format: int64
              * @description The comment changes were requested with (when `state` is requested_changes).
@@ -13318,7 +13347,10 @@ export interface components {
             max_access_level: string;
         };
         ShareRequest: {
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the access ends. Left out, a change keeps the end there is; null takes it away.
+             */
             expires_at?: string | null;
             /** Format: int64 */
             group_id: number;
@@ -13842,8 +13874,8 @@ export interface components {
             path: string;
         };
         Unsubscription: {
-            /** @description The person's level for the project now. */
-            level: string;
+            /** @description Emails about it still go to the person. */
+            emails: boolean;
             project: string;
         };
         UpdateGroup: {
@@ -14091,7 +14123,8 @@ export interface components {
             signer?: string | null;
             /**
              * @description `verified`; `unverified` (good signature, but the committer email is not
-             *     the key owner's confirmed address); `unknown_key` (no user registered
+             *     the key owner's confirmed address, or the key was revoked, or had expired
+             *     when it signed); `unknown_key` (no user registered
              *     the key for signing); `bad_signature`; `unsupported` (X.509).
              */
             verification_status: string;
@@ -21938,11 +21971,11 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Part of the name. */
+                /** @description Part of the name (the one of exactly that name comes first). */
                 search: string;
                 /** @description Page, from 1. */
                 page: number;
-                /** @description At most 100; 40 by default. */
+                /** @description At most 1000 (100 with `details`); 40 by default. */
                 per_page: number;
                 /**
                  * @description Branches only: each one's distance from the default branch, latest pipeline and open

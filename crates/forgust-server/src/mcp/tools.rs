@@ -1763,9 +1763,10 @@ async fn run_more(c: &Caller, name: &str, a: &Value) -> R {
         "merge_merge_request" => {
             let id = project_arg(a)?;
             let iid = iid_arg(a, "merge_request_iid", "merge_requests")?;
-            let common =
+            let mut common =
                 json!({ "method": s(a, "method"), "sha": s(a, "sha"), "remove_source_branch": a["remove_source_branch"].as_bool() });
             if a["when_pipeline_succeeds"].as_bool() == Some(true) {
+                common["needs_pipeline"] = json!(true);
                 return call_api(api::mr::auto_merge(st(c), signed(c), Path((id, iid)), j(common)?).await).await;
             }
             let mut body = common;

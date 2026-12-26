@@ -62,7 +62,10 @@ async fn the_index_follows_the_default_branch(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     assert_eq!(indexed(&srv, "feature branch"), vec![format!("{p}:feature.txt")]);
 
-    // a history rewritten under the index is indexed from the new head
+    // a history rewritten under the index is indexed from the new head (the branch took over main's
+    // protection: its rule has to let force pushes in)
+    let rule = json!({ "name": "feature", "allow_force_push": true });
+    owner.ok_post(&format!("/api/v1/projects/{p}/protected_branches"), rule).await;
     must(git(&work, &["checkout", "-q", "--orphan", "fresh"]).await);
     must(git(&work, &["rm", "-rqf", "."]).await);
     commit_file(&work, "new.txt", "a fresh start\n", "fresh").await;

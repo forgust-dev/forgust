@@ -18,6 +18,8 @@ pub struct GpgKey {
     pub created_at: DateTime<Utc>,
 }
 
+/// Add a key, or replace the owner's copy of it (its end moved, another address, revoked). None: it
+/// is there as it is, or someone else's.
 pub async fn insert(
     e: impl PgExecutor<'_>,
     user_id: i64,
@@ -25,16 +27,19 @@ pub async fn insert(
     fingerprint: &str,
     key_ids: &[String],
     emails: &[String],
-) -> Result<i64> {
+) -> Result<Option<i64>> {
     sqlx::query_scalar!(
-        "INSERT INTO gpg_keys (user_id, armored, fingerprint, key_ids, emails) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        "INSERT INTO gpg_keys (user_id, armored, fingerprint, key_ids, emails) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (fingerprint) DO UPDATE SET armored = EXCLUDED.armored, key_ids = EXCLUDED.key_ids, emails = EXCLUDED.emails
+             WHERE gpg_keys.user_id = EXCLUDED.user_id AND gpg_keys.armored <> EXCLUDED.armored
+         RETURNING id",
         user_id,
         armored,
         fingerprint,
         key_ids,
         emails
     )
-    .fetch_one(e)
+    .fetch_optional(e)
     .await
 }
 

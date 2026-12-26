@@ -5,7 +5,7 @@
     "about": "Protected branches and tags, push rules, locked files and mirrors."
   },
   "automation": {
-    "sub": "Built-in security scanning, dependency updates, AI review and the Forgust bot."
+    "sub": "The Smart View, built-in security scanning, dependency updates, AI review and the Forgust bot."
   },
   "integrations": {
     "about": "Webhooks for other services, and this project's analytics in the Prometheus metrics."
@@ -100,6 +100,7 @@
     "name": "Branch or pattern",
     "name_hint": "<code>main</code>, or <code>release/*</code> for every branch it matches",
     "allowed": "Allowed to push",
+    "allowed_merge": "Allowed to merge",
     "allow_force": "Allow force push",
     "allow_keys": "Allow deploy keys to push",
     "require_owners": "Require approval from code owners",
@@ -118,6 +119,8 @@
     "name": "Tag or pattern",
     "name_hint": "e.g. v1.0 or v*",
     "allowed": "Allowed to create",
+    "allow_keys": "Allow deploy keys to create them",
+    "keys_create": "deploy keys can create them",
     "protect": "Protect tags",
     "empty": "No protected tags.",
     "unprotect": "Unprotect the tag {{name}}?",
@@ -128,6 +131,7 @@
     "description": "Checks every push (and every commit made in the browser) must pass.",
     "secrets": "Refuse files that look like secrets (private keys, credentials)",
     "signed": "Accept only verified signed commits",
+    "signed_hint": "Commits made in the browser pass only when this instance signs them (an administrator sets that up).",
     "max_size": "Largest file (MB)",
     "max_size_hint": "0: no limit (Git LFS files do not count)",
     "advanced": "Advanced rules: patterns for commit messages, author emails and branch names",
@@ -198,7 +202,8 @@
     "picture_where": "in lists and on the project's page",
     "description": "Name, description, who can see the project, and the branch it opens on.",
     "name": "Name",
-    "default_branch": "Default branch"
+    "default_branch": "Default branch",
+    "visibility_owner": "Only an Owner changes who sees the project."
   },
   "place": {
     "description": "Where the project lives: its address, and the group or namespace it belongs to.",

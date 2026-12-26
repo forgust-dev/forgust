@@ -56,6 +56,18 @@ fn create_local_key(cfg: &Config) -> anyhow::Result<String> {
     Ok(key)
 }
 
+/// A lost key must not be replaced in silence: what it sealed would be unreadable.
+async fn not_lost(cfg: &Config, pool: &PgPool) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !forgust_db::data_keys::any_sealed(pool).await?,
+        "secrets are stored, but the key that sealed them is missing (security.secret_key or {}): put it back from a backup. \
+         If it is lost for good, set security.secret_key to a new one (`openssl rand -base64 32`), then run `forgust admin \
+         forget-secrets`: it lists what has to be entered again, and asks before it removes anything",
+        key_file(cfg).display()
+    );
+    Ok(())
+}
+
 /// The secret storage, when it wraps the keys.
 fn wrapper(store: Option<&SecretStorage>) -> Option<&SecretStorage> {
     store.filter(|s| s.key_name(TransitKey::Root).is_some())
@@ -77,7 +89,10 @@ pub async fn load(cfg: &Config, pool: &PgPool, store: Option<&SecretStorage>) ->
         }
         let secrets = SecretBox::from_base64(&match local {
             Some(k) => k,
-            None => create_local_key(cfg)?,
+            None => {
+                not_lost(cfg, pool).await?;
+                create_local_key(cfg)?
+            }
         })?;
         // the local key may be another than the one the secret storage wraps
         if !keys.is_empty() {
@@ -92,12 +107,7 @@ pub async fn load(cfg: &Config, pool: &PgPool, store: Option<&SecretStorage>) ->
             tracing::warn!("the secret key is not in the secret storage yet: run `forgust admin wrap-key`");
             return SecretBox::from_base64(&local);
         }
-        // a lost key must not be replaced in silence
-        anyhow::ensure!(
-            !forgust_db::data_keys::any_sealed(pool).await?,
-            "secrets are stored, but the key that sealed them is missing (security.secret_key or {})",
-            key_file(cfg).display()
-        );
+        not_lost(cfg, pool).await?;
         let wrapped = store.wrap(&SecretBox::generate_key()).await.context("wrapping a new data key with the secret storage")?;
         forgust_db::data_keys::insert_first(pool, &wrapped).await?;
         // two processes at once: whoever wrote first wins
@@ -216,6 +226,65 @@ pub async fn unwrap_to_local(cfg: &Config, pool: &PgPool, store: Option<&SecretS
     };
     tx.commit().await?;
     Ok(Unwrapped { key: at, unreadable: sealed.unreadable, rotated: version > 1 })
+}
+
+/// The stored secrets a key does not open.
+#[derive(Default)]
+pub struct Unreadable {
+    /// Those someone has to enter again, in words.
+    pub what: Vec<String>,
+    /// The others (past pipelines' variables, running jobs' tokens, imports' tokens).
+    pub others: u64,
+    /// The secrets the key opens: they stay.
+    pub readable: u64,
+}
+
+impl Unreadable {
+    pub fn is_empty(&self) -> bool {
+        self.what.is_empty() && self.others == 0
+    }
+}
+
+/// `forgust admin forget-secrets`: what the key does not open, taken away when `forget` (all of it
+/// or nothing). For a key lost for good: a new one alone leaves pages, sign-ins with a code and
+/// CI's ID tokens failing on what it cannot open.
+pub async fn unreadable(pool: &PgPool, secrets: &SecretBox, forget: bool) -> anyhow::Result<Unreadable> {
+    use forgust_db::data_keys as kdb;
+    let mut found = Unreadable::default();
+    let mut tx = pool.begin().await?;
+    for column in kdb::SEALED {
+        let pages = kdb::pages(&mut *tx, column.0).await?;
+        for from in (0..pages).step_by(PAGES) {
+            for (row, sealed) in kdb::sealed_otherwise(&mut *tx, *column, 0, from, from + PAGES as i64).await? {
+                if secrets.decrypt(&sealed).is_ok() {
+                    found.readable += 1;
+                    continue;
+                }
+                match kdb::describe(&mut *tx, *column, &row).await? {
+                    Some(what) => found.what.push(what),
+                    None => found.others += 1,
+                }
+                if forget {
+                    kdb::forget(&mut tx, *column, &row, &sealed).await?;
+                }
+            }
+        }
+    }
+    found.what.sort();
+    if forget && !found.is_empty() {
+        let event = forgust_db::audit::NewEvent {
+            principal_kind: "system",
+            principal_id: None,
+            action: "secrets_forgotten",
+            target_type: None,
+            target_id: None,
+            details: serde_json::json!({ "values": found.what.len() as u64 + found.others }),
+            ip: None,
+        };
+        forgust_db::audit::insert(&mut *tx, event).await?;
+    }
+    tx.commit().await?;
+    Ok(found)
 }
 
 fn recently(seen: &Option<(chrono::DateTime<chrono::Utc>, f64)>) -> bool {

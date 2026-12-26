@@ -394,7 +394,7 @@ async fn run(
         Ok(rules) => {
             let ctx = Ctx { state, principal, user, bot: &bot, bot_id, p, rules, note_id, internal };
             for c in &parsed.commands {
-                let outcome = match ctx.command(target, c).await {
+                let outcome = match super::notify::asked_by(user.id, ctx.command(target, c)).await {
                     Ok(o) => o,
                     Err(e) => Err(said(e).unwrap_or_else(|e| {
                         tracing::warn!(project_id = p.id, command = c.kind.name(), error = ?e, "bot: command failed");
@@ -755,7 +755,9 @@ impl Ctx<'_> {
                 } else {
                     // no train here: merge when every check passes (now, when they do)
                     let method = if m.squash { super::mr::MergeMethod::Squash } else { super::mr::MergeMethod::Merge };
-                    super::auto_merge::enable(state, principal, p, m, method, None, m.remove_source_branch).await?;
+                    let wanted =
+                        super::auto_merge::Wanted { method, sha: None, remove_source: m.remove_source_branch, needs_pipeline: false };
+                    super::auto_merge::enable(state, principal, p, m, wanted).await?;
                 }
             }
             Kind::Retest => {

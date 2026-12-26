@@ -227,6 +227,7 @@
     "summary_base_one": "<strong>{{count}}</strong> commit dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparé depuis leur base de fusion.",
     "summary_base_many": "<strong>{{count}}</strong> de commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparés depuis leur base de fusion.",
     "summary_base_other": "<strong>{{count}}</strong> commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparés depuis leur base de fusion.",
+    "newest": "Les {{n}} plus récents sont listés.",
     "open_mr": "Ouvrir une merge request"
   },
   "releases": {

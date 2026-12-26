@@ -458,6 +458,13 @@ pub async fn lock_state(conn: &mut PgConnection, mr_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Hold a stack for the rest of the transaction: a merge does, while it moves the layers above
+/// it. Taken after [`lock_state`], never before.
+pub async fn lock_stack(conn: &mut PgConnection, stack_id: i64) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(format!("mr-stack:{stack_id}")).execute(&mut *conn).await?;
+    Ok(())
+}
+
 // ------------------------------------------------------------------ notes
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -986,29 +993,41 @@ pub async fn titles(e: impl PgExecutor<'_>, project_id: i64, iids: &[i64]) -> Re
     Ok(rows.into_iter().map(|r| (r.iid, r.title, r.state)).collect())
 }
 
+/// A merge request that may name an issue.
+pub struct Referencing {
+    pub iid: i64,
+    pub title: String,
+    pub state: String,
+    pub description: String,
+    /// The branch it ends up on: its target, or its stack's trunk.
+    pub lands_on: String,
+}
+
 /// Merge requests whose title or description may reference issue `#iid`
 /// (the caller checks the Markdown), and those listed by iid (`also`).
-pub async fn referencing_issue(
-    e: impl PgExecutor<'_>,
-    project_id: i64,
-    iid: i64,
-    also: &[i64],
-) -> Result<Vec<(i64, String, String, String)>> {
-    let rows = sqlx::query!(
-        r#"SELECT iid, title, state, description FROM merge_requests
-           WHERE project_id = $1
-             AND (iid = ANY($3) OR (title || ' ' || description) ~ ('#' || $2::bigint::text || '([^[:digit:]]|$)'))
-           ORDER BY iid"#,
+pub async fn referencing_issue(e: impl PgExecutor<'_>, project_id: i64, iid: i64, also: &[i64]) -> Result<Vec<Referencing>> {
+    sqlx::query_as!(
+        Referencing,
+        r#"SELECT m.iid, m.title, m.state, m.description, COALESCE(s.trunk, m.target_branch) AS "lands_on!"
+           FROM merge_requests m LEFT JOIN merge_request_stacks s ON s.id = m.stack_id
+           WHERE m.project_id = $1
+             AND (m.iid = ANY($3) OR (m.title || ' ' || m.description) ~ ('#' || $2::bigint::text || '([^[:digit:]]|$)'))
+           ORDER BY m.iid"#,
         project_id,
         iid,
         also
     )
     .fetch_all(e)
-    .await?;
-    Ok(rows.into_iter().map(|r| (r.iid, r.title, r.state, r.description)).collect())
+    .await
+}
+
+/// Whether a pending auto-merge waits for the pipeline to succeed, required by the project or not.
+pub async fn auto_merge_needs_pipeline(e: impl PgExecutor<'_>, mr_id: i64) -> Result<bool> {
+    sqlx::query_scalar!("SELECT auto_merge_needs_pipeline FROM merge_requests WHERE id = $1", mr_id).fetch_one(e).await
 }
 
 /// Turn auto-merge on (with the reviewed head) or off (`by` None).
+#[allow(clippy::too_many_arguments)]
 pub async fn set_auto_merge(
     e: impl PgExecutor<'_>,
     mr_id: i64,
@@ -1017,17 +1036,19 @@ pub async fn set_auto_merge(
     sha: Option<&str>,
     remove_source: bool,
     target: Option<&str>,
+    needs_pipeline: bool,
 ) -> Result<()> {
     sqlx::query!(
         "UPDATE merge_requests SET auto_merge_by = $2, auto_merge_method = $3, auto_merge_sha = $4, auto_merge_remove_source = $5,
-                auto_merge_target = $6
+                auto_merge_target = $6, auto_merge_needs_pipeline = $7
          WHERE id = $1",
         mr_id,
         by,
         method,
         sha,
         remove_source,
-        target
+        target,
+        needs_pipeline
     )
     .execute(e)
     .await?;
@@ -1050,6 +1071,20 @@ pub async fn retarget_auto_merge(e: impl PgExecutor<'_>, mr_id: i64, target: &st
     sqlx::query!("UPDATE merge_requests SET auto_merge_target = $2 WHERE id = $1 AND auto_merge_by IS NOT NULL", mr_id, target)
         .execute(e)
         .await?;
+    Ok(())
+}
+
+/// The server rebased the branch (the layer below it in a stack merged): the same commits,
+/// so a pending auto-merge set for `from` holds for `to`.
+pub async fn follow_auto_merge(e: impl PgExecutor<'_>, mr_id: i64, from: &str, to: &str) -> Result<()> {
+    sqlx::query!(
+        "UPDATE merge_requests SET auto_merge_sha = $3 WHERE id = $1 AND auto_merge_by IS NOT NULL AND auto_merge_sha = $2",
+        mr_id,
+        from,
+        to
+    )
+    .execute(e)
+    .await?;
     Ok(())
 }
 

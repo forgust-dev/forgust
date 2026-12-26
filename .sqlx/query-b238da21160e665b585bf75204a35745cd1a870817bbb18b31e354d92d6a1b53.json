@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT level FROM notification_settings WHERE user_id = $1 AND project_id = $2",
+  "query": "SELECT level, emails FROM notification_settings WHERE user_id = $1 AND project_id = $2",
   "describe": {
     "columns": [
       {
@@ -13,6 +13,17 @@
             "name": "level"
           }
         }
+      },
+      {
+        "ordinal": 1,
+        "name": "emails",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "notification_settings",
+            "name": "emails"
+          }
+        }
       }
     ],
     "parameters": {
@@ -22,8 +33,9 @@
       ]
     },
     "nullable": [
+      true,
       false
     ]
   },
-  "hash": "bcc2661f3ddf34b4679da740886d85b6c554e327a7b68a7d26b9037f4734e0d9"
+  "hash": "b238da21160e665b585bf75204a35745cd1a870817bbb18b31e354d92d6a1b53"
 }

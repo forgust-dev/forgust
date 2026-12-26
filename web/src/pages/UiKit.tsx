@@ -289,7 +289,7 @@ const FLOW = (() => {
     base: left?.padEnd(40, "0"),
     base_at: iso(on(9, 9, 0)),
     commits: own.map(([id, subject, at]) => commit(id, subject, by, at)),
-    status: { approval_rules: [], blockers: [], can_merge: true, conflicts: [], fast_forward: false, merge_trains_enabled: false, pipeline_required: true, pipeline_status: "success", pipelines: [], unresolved_threads: 0, user_can_merge: true, ...status },
+    status: { approval_rules: [], blockers: [], can_leave_train: false, can_merge: true, conflicts: [], fast_forward: false, merge_trains_enabled: false, pipeline_required: true, pipeline_status: "success", pipelines: [], unresolved_threads: 0, user_can_merge: true, ...status },
     ...more,
   });
   const waits = { can_merge: false, blockers: ["merge !35 first: a stack merges from the bottom up"] };

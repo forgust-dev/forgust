@@ -91,10 +91,12 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
 
     // each part on its own: asked together, the answer waits for the slowest, not their sum
     let default_branch_failed = async {
-        let Some(branch) = p.default_branch.as_deref().filter(|_| code) else { return Ok(false) };
-        // what its workflows say together, as its badge: one that passed does not hide another's failure
-        let status = forgust_db::ci::badge_status(&state.db, p.id, branch, None).await?;
-        Ok::<_, ApiError>(status.as_deref() == Some("failed"))
+        if !code {
+            return Ok(false);
+        }
+        // as beside the project in a list, and as the Smart View says where it is broken: a job
+        // that failed at its last run counts, though a newer pipeline passed without it
+        super::broken::default_branch_fails(&state, &p).await
     };
     let production = async {
         if !code {

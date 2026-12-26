@@ -21,6 +21,9 @@ pub struct Reviewer {
     pub state: String,
     /// The comment changes were requested with (when `state` is requested_changes).
     pub review_note_id: Option<i64>,
+    /// The changes they requested hold the merge, also once the author asked them to look again:
+    /// until they approve, or someone other than the author asks them again or removes them.
+    pub changes_pending: bool,
 }
 
 /// What a replace changed: users added and users removed.
@@ -50,7 +53,8 @@ pub async fn mr_assignees(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<
 
 pub async fn mr_reviewers(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<(i64, Reviewer)>> {
     let rows = sqlx::query!(
-        "SELECT r.merge_request_id, r.state, r.review_note_id, u.id, u.username, u.name FROM merge_request_reviewers r JOIN users u ON u.id = r.user_id
+        "SELECT r.merge_request_id, r.state, r.review_note_id, r.changes_pending, u.id, u.username, u.name
+         FROM merge_request_reviewers r JOIN users u ON u.id = r.user_id
          WHERE r.merge_request_id = ANY($1) ORDER BY r.created_at, u.username",
         mr_ids
     )
@@ -65,6 +69,7 @@ pub async fn mr_reviewers(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<
                     user: UserBrief { id: r.id, username: r.username, name: r.name },
                     review_note_id: if r.state == "requested_changes" { r.review_note_id } else { None },
                     state: r.state,
+                    changes_pending: r.changes_pending,
                 },
             )
         })
@@ -126,7 +131,8 @@ set_people!(
 /// Returns whether the user is a reviewer whose state changed.
 pub async fn set_review_state(e: impl PgExecutor<'_>, mr_id: i64, user_id: i64, state: &str, only_from: Option<&str>) -> Result<bool> {
     let n = sqlx::query!(
-        "UPDATE merge_request_reviewers SET state = $3, updated_at = now()
+        "UPDATE merge_request_reviewers SET state = $3, updated_at = now(),
+                changes_pending = $3 = 'requested_changes' OR (changes_pending AND $3 <> 'approved')
          WHERE merge_request_id = $1 AND user_id = $2 AND state <> $3 AND ($4::text IS NULL OR state = $4)",
         mr_id,
         user_id,
@@ -137,6 +143,14 @@ pub async fn set_review_state(e: impl PgExecutor<'_>, mr_id: i64, user_id: i64, 
     .await?
     .rows_affected();
     Ok(n > 0)
+}
+
+/// The changes a reviewer requested no longer hold the merge.
+pub async fn lift_changes(e: impl PgExecutor<'_>, mr_id: i64, user_id: i64) -> Result<()> {
+    sqlx::query!("UPDATE merge_request_reviewers SET changes_pending = false WHERE merge_request_id = $1 AND user_id = $2", mr_id, user_id)
+        .execute(e)
+        .await?;
+    Ok(())
 }
 
 /// Active users with at least `min_level` on the project, matching `search`
@@ -159,9 +173,10 @@ pub async fn project_users(e: impl PgExecutor<'_>, project_id: i64, min_level: i
 /// A review request in `state`, with the comment it came with (if any).
 pub async fn upsert_review(e: impl PgExecutor<'_>, mr_id: i64, user_id: i64, state: &str, note_id: Option<i64>) -> Result<()> {
     sqlx::query!(
-        "INSERT INTO merge_request_reviewers (merge_request_id, user_id, state, review_note_id) VALUES ($1, $2, $3, $4)
+        "INSERT INTO merge_request_reviewers (merge_request_id, user_id, state, review_note_id, changes_pending)
+         VALUES ($1, $2, $3, $4, $3 = 'requested_changes')
          ON CONFLICT (merge_request_id, user_id) DO UPDATE SET state = EXCLUDED.state, review_note_id = EXCLUDED.review_note_id,
-                                                              updated_at = now()",
+                                                              changes_pending = EXCLUDED.changes_pending, updated_at = now()",
         mr_id,
         user_id,
         state,

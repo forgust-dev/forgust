@@ -423,7 +423,7 @@ pub async fn protect_tag(
     let b = body.map(|Json(b)| b).unwrap_or_default();
     let name = q.name.or(b.name).ok_or_else(|| ApiError::bad("name is missing"))?;
     let level = q.create_access_level.or(b.create_access_level).unwrap_or(40);
-    crate::services::protected_refs::protect_tag(&state, &v, &p, &name, level).await?;
+    crate::services::protected_refs::protect_tag(&state, &v, &p, &name, level, None).await?;
     let list = forgust_db::protected_branches::tags(&state.db, p.id).await?;
     let t = list.iter().find(|t| t.name == name.trim()).ok_or(ApiError::NotFound)?;
     Ok((StatusCode::CREATED, Json(protected_tag_json(t))).into_response())

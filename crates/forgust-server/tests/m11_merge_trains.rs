@@ -99,6 +99,10 @@ async fn merge_trains_merge_in_order_and_drop_failures(pool: sqlx::PgPool) {
     assert_eq!(train[0]["merge_request"]["iid"], 1);
     assert_eq!(owner.ok_get(&format!("{}/merge_status", mrp(2))).await["train_position"], 2);
     assert_eq!(owner.post(&format!("{}/merge_train", mrp(1)), json!({})).await.0, 409, "already on it");
+    // the page offers to take it off to those who may
+    for (who, may) in [(&owner, true), (&dev, false)] {
+        assert_eq!(who.ok_get(&format!("{}/merge_status", mrp(2))).await["can_leave_train"], may);
+    }
 
     // car 2 is built on car 1
     let cars = owner.ok_get(&format!("/api/v1/projects/{project}/merge_trains?target_branch=main")).await;
@@ -361,6 +365,14 @@ async fn closing_a_car_takes_it_off_the_train(pool: sqlx::PgPool) {
     }
     wait_jobs(&srv.state).await;
     let mrp = |iid: i64| format!("/api/v1/projects/{project}/merge_requests/{iid}");
+    // beside the train, nothing merges
+    sqlx::query("UPDATE ci_project_settings SET only_merge_if_pipeline_succeeds = false").execute(&srv.state.db).await.unwrap();
+    for how in ["merge", "auto_merge"] {
+        let (code, e) = owner.post(&format!("{}/{how}", mrp(1)), json!({})).await;
+        assert_eq!(code, 409, "{how}: {e}");
+        assert!(e.to_string().contains("merge trains"), "{how}: {e}");
+    }
+    sqlx::query("UPDATE ci_project_settings SET only_merge_if_pipeline_succeeds = true").execute(&srv.state.db).await.unwrap();
     owner.ok_post(&format!("{}/merge_train", mrp(1)), json!({})).await;
     // the box unticked when joining: the branch stays, whatever the MR said
     let car = owner.ok_post(&format!("{}/merge_train", mrp(2)), json!({ "remove_source_branch": false })).await;

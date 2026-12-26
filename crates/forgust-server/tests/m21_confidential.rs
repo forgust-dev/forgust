@@ -332,6 +332,15 @@ async fn confidential_issues_and_internal_notes(pool: sqlx::PgPool) {
     let iids = |v: Value| v["closes_issues"].as_array().unwrap().iter().map(|i| i["iid"].as_i64().unwrap()).collect::<Vec<_>>();
     assert_eq!(iids(owner.ok_get(&format!("{base}/merge_requests/1")).await), vec![1, 2]);
     assert_eq!(iids(gus.ok_get(&format!("{base}/merge_requests/1")).await), vec![1], "#2 is confidential");
+    // against another branch than the default, it closes none
+    owner.ok_post(&format!("{base}/repository/branches"), json!({ "branch": "next", "ref": "main" })).await;
+    let closes = |v: Value| v["merge_requests"].as_array().unwrap().iter().map(|m| m["closes"] == true).collect::<Vec<_>>();
+    assert_eq!(closes(owner.ok_get(&format!("{base}/issues/1")).await), vec![true]);
+    owner.ok_put(&format!("{base}/merge_requests/1"), json!({ "target_branch": "next" })).await;
+    assert!(iids(owner.ok_get(&format!("{base}/merge_requests/1")).await).is_empty());
+    assert_eq!(closes(owner.ok_get(&format!("{base}/issues/1")).await), vec![false], "still related");
+    owner.ok_put(&format!("{base}/merge_requests/1"), json!({ "target_branch": "main" })).await;
+    wait_jobs(&srv.state).await;
 
     // an issue closed by a merge tells the `issue` hook
     owner.ok_put(&format!("{base}/merge_requests/1"), json!({ "description": "Closes #1" })).await;

@@ -187,6 +187,7 @@ pub async fn create(
 ) -> ApiResult<Json<IssueDto>> {
     let p = project_for(&state, &p0, &id, ProjectAction::Read).await?;
     check_plan(&state, &p0, &p, req.milestone_id, req.due_date.as_deref()).await?;
+    crate::services::people::check(&state, &p, &req.assignee_ids).await?;
     let i = issues::create(
         &state,
         &p0,
@@ -226,7 +227,7 @@ pub struct RelatedMr {
     pub title: String,
     /// opened, merged, closed or locked
     pub state: String,
-    /// Its description closes this issue when it merges (`Closes #12`).
+    /// Its description closes this issue when it merges (`Closes #12`), into the default branch.
     pub closes: bool,
 }
 
@@ -242,10 +243,16 @@ async fn related_mrs(state: &AppState, p: &Project, i: &Issue, members: bool) ->
     let rows = forgust_db::merge_requests::referencing_issue(&state.db, p.id, i.iid, &mentioned).await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(iid, title, state, description)| {
-            let closes = crate::services::refs::closing_issues(&description).contains(&i.iid);
-            let refs = crate::render::refs_in_prose(&format!("{title}\n\n{description}"));
-            (closes || mentioned.contains(&iid) || refs.issues.contains(&i.iid)).then_some(RelatedMr { iid, title, state, closes })
+        .filter_map(|m| {
+            let named = crate::services::refs::closing_issues(&m.description).contains(&i.iid);
+            let closes = crate::services::refs::closes(p, &m.lands_on, &m.description).contains(&i.iid);
+            let refs = crate::render::refs_in_prose(&format!("{}\n\n{}", m.title, m.description));
+            (named || mentioned.contains(&m.iid) || refs.issues.contains(&i.iid)).then_some(RelatedMr {
+                iid: m.iid,
+                title: m.title,
+                state: m.state,
+                closes,
+            })
         })
         .collect())
 }
@@ -257,7 +264,7 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
     let can_edit = v.direct_user().is_some() && crate::auth::authz::asking(issues::may_edit(&state, &v, &p, &i)).await.is_ok();
     let can_label = v.direct_user().is_some() && crate::auth::authz::asking(can_project(&state, &v, ProjectAction::Push, &p)).await?;
     let can_comment_internal = can_project(&state, &v, ProjectAction::ReadInternal, &p).await?;
-    let can_assign = can_comment_internal || v.direct_user().is_some_and(|u| i.author_id == Some(u.id));
+    let can_assign = !p.archived() && (can_comment_internal || v.direct_user().is_some_and(|u| i.author_id == Some(u.id)));
     let can_set_confidential = !p.archived() && issues::may_set_confidential(&state, &v, &i, can_comment_internal).await?;
     let description_html = render_for(&state, &v, &p, &[&i.description]).await.pop().unwrap_or_default();
     // MR titles are for readers of the code (a Guest sees none)

@@ -227,6 +227,7 @@
     "summary_base_one": "<strong>{{count}}</strong> commit in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
     "summary_base_many": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
     "summary_base_other": "<strong>{{count}}</strong> commits in <code>{{to}}</code> not in <code>{{from}}</code>, diffed from their merge base.",
+    "newest": "The newest {{n}} are listed.",
     "open_mr": "Open a merge request"
   },
   "releases": {

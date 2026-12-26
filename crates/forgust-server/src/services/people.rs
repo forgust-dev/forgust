@@ -86,6 +86,30 @@ fn review_note(c: &Change, users: &[User]) -> Option<String> {
     }
 }
 
+/// The reviewers behind `ids`, chosen by `actor`. The author is left out, not refused (GitLab's
+/// clients may name them): they never approve their own merge request, which would wait forever.
+async fn reviewers_from(state: &AppState, p: &Project, m: &MergeRequest, actor: i64, ids: &[i64]) -> ApiResult<Vec<User>> {
+    let mut ids: Vec<i64> = ids.iter().copied().filter(|id| Some(*id) != m.author_id).collect();
+    let mut held = Vec::new();
+    // the author does not get past the changes someone requested by removing them: they stay, even
+    // when they can review here no more, which `check` would refuse
+    if m.author_id == Some(actor) {
+        for (_, r) in pdb::mr_reviewers(&state.db, &[m.id]).await?.into_iter().filter(|(_, r)| r.changes_pending) {
+            if !ids.contains(&r.user.id) {
+                return Err(ApiError::forbidden(format!(
+                    "@{} requested changes: the author cannot remove them from the reviewers",
+                    r.user.username
+                )));
+            }
+            ids.retain(|id| *id != r.user.id);
+            held.push(forgust_db::users::find(&state.db, r.user.id).await?.ok_or(ApiError::NotFound)?);
+        }
+    }
+    let mut list = check(state, p, &ids).await?;
+    list.extend(held);
+    Ok(list)
+}
+
 /// Replace an MR's assignees and/or reviewers (`None` leaves that list alone).
 pub async fn set_mr(
     state: &AppState,
@@ -105,9 +129,7 @@ pub async fn set_mr(
         None => None,
     };
     let new_reviewers = match reviewers {
-        // the author never approves their own merge request: asked to review it, they would keep it
-        // waiting forever. GitLab's clients may still name them, so they are left out, not refused
-        Some(ids) => Some(check(state, p, &ids.iter().copied().filter(|id| Some(*id) != m.author_id).collect::<Vec<_>>()).await?),
+        Some(ids) => Some(reviewers_from(state, p, m, actor.id, ids).await?),
         None => None,
     };
     let mut tx = state.db.begin().await?;
@@ -123,7 +145,7 @@ pub async fn set_mr(
     for text in [assign_note(&assigned, &everyone), review_note(&requested, &everyone)].into_iter().flatten() {
         mrdb::add_note(&mut *tx, m.id, Some(actor.id), None, &text, true, false, Position::default()).await?;
     }
-    let notify = |ids: &[i64]| everyone.iter().filter(|u| ids.contains(&u.id) && u.id != actor.id).cloned().collect::<Vec<_>>();
+    let notify = |ids: &[i64]| everyone.iter().filter(|u| ids.contains(&u.id)).cloned().collect::<Vec<_>>();
     todo(&mut tx, p, "merge_request", m.iid, "assigned", actor.id, &notify(&assigned.added)).await?;
     todo(&mut tx, p, "merge_request", m.iid, "review_requested", actor.id, &notify(&requested.added)).await?;
     mrdb::touch(&mut *tx, m.id).await?;
@@ -160,7 +182,8 @@ pub async fn set_mr(
     Ok(())
 }
 
-/// Ask a reviewer to look again: their state goes back to `unreviewed`.
+/// Ask a reviewer to look again: their state goes back to `unreviewed`. Changes they requested
+/// still hold the merge when it is the author who asks.
 pub async fn rerequest(state: &AppState, principal: &Principal, p: &Project, m: &MergeRequest, user_id: i64) -> ApiResult<()> {
     super::mr::may_edit(state, principal, p, m).await?;
     let actor = principal.direct_user().ok_or(ApiError::Unauthorized)?.clone();
@@ -169,12 +192,14 @@ pub async fn rerequest(state: &AppState, principal: &Principal, p: &Project, m: 
     }
     let mut tx = state.db.begin().await?;
     pdb::set_review_state(&mut *tx, m.id, user_id, "unreviewed", None).await?;
+    if m.author_id != Some(actor.id) {
+        pdb::lift_changes(&mut *tx, m.id, user_id).await?;
+    }
     let users = users_of(&mut tx, &[user_id]).await?;
     let text = format!("requested review from {}", mentions(&users, &[user_id]));
     mrdb::add_note(&mut *tx, m.id, Some(actor.id), None, &text, true, false, Position::default()).await?;
     mrdb::touch(&mut *tx, m.id).await?;
-    let to: Vec<User> = users.into_iter().filter(|u| u.id != actor.id).collect();
-    todo(&mut tx, p, "merge_request", m.iid, "review_requested", actor.id, &to).await?;
+    todo(&mut tx, p, "merge_request", m.iid, "review_requested", actor.id, &users).await?;
     tx.commit().await?;
     state.events.publish(Event::MergeRequest { project_id: p.id, iid: m.iid });
     let url = state.cfg.mr_url(&p.full_path, m.iid);
@@ -182,7 +207,7 @@ pub async fn rerequest(state: &AppState, principal: &Principal, p: &Project, m: 
         state,
         p,
         actor.id,
-        &to,
+        &users,
         super::notify::Reason::Direct,
         super::notify::mr_thread(m.id),
         About::mr(Kind::Assignment, m, "asked you to review again"),
@@ -216,7 +241,8 @@ async fn todo(
     author: i64,
     users: &[User],
 ) -> ApiResult<()> {
-    for u in users {
+    // as `notify::tell`: nobody hears of their own doing
+    for u in users.iter().filter(|u| !super::notify::does(author, u.id)) {
         let t = forgust_db::todos::NewTodo {
             user_id: u.id,
             project_id: p.id,
@@ -275,7 +301,7 @@ pub async fn set_issue(state: &AppState, principal: &Principal, p: &Project, i: 
         .await?;
         forgust_db::issues::touch(&mut *tx, i.id).await?;
     }
-    let to: Vec<User> = everyone.into_iter().filter(|u| c.added.contains(&u.id) && u.id != actor.id).collect();
+    let to: Vec<User> = everyone.into_iter().filter(|u| c.added.contains(&u.id)).collect();
     todo(&mut tx, p, "issue", i.iid, "assigned", actor.id, &to).await?;
     tx.commit().await?;
     let url = state.cfg.issue_url(&p.full_path, i.iid);

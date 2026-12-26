@@ -3589,7 +3589,7 @@
         "tags": [
           "projects"
         ],
-        "summary": "Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).",
+        "summary": "Create a project in a namespace (your own by default) with its default branch protected (who may create projects there).\nIn a group you get the Maintainer role on it, or keep a higher one you have there: its visibility, its path and its\ndeletion stay with the group's Owners.",
         "operationId": "create",
         "requestBody": {
           "content": {
@@ -9151,7 +9151,7 @@
           {
             "name": "search",
             "in": "path",
-            "description": "Part of the name.",
+            "description": "Part of the name (the one of exactly that name comes first).",
             "required": true,
             "schema": {
               "type": "string"
@@ -9170,7 +9170,7 @@
           {
             "name": "per_page",
             "in": "path",
-            "description": "At most 100; 40 by default.",
+            "description": "At most 1000 (100 with `details`); 40 by default.",
             "required": true,
             "schema": {
               "type": "integer",
@@ -10217,7 +10217,7 @@
         "tags": [
           "user"
         ],
-        "summary": "One-click unsubscribe (RFC 8058, `List-Unsubscribe-Post`): the link's\nsignature is the authorization; the project's emails stop for that person.",
+        "summary": "One-click unsubscribe (RFC 8058, `List-Unsubscribe-Post`): the link's\nsignature is the authorization; the project's emails stop for that person,\nwho still finds what happens there in the app.",
         "operationId": "unsubscribe",
         "responses": {
           "200": {
@@ -12239,7 +12239,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the access ends. Left out, a change keeps the end there is; null takes it away."
           },
           "user_id": {
             "type": [
@@ -13416,6 +13417,10 @@
                 "type": "null"
               }
             ]
+          },
+          "needs_pipeline": {
+            "type": "boolean",
+            "description": "A pipeline that fails cancels it, even where the project does not require one to succeed."
           },
           "remove_source_branch": {
             "type": [
@@ -15595,14 +15600,22 @@
           "from",
           "to",
           "commits",
+          "commit_count",
           "diff"
         ],
         "properties": {
+          "commit_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are, listed or not.",
+            "minimum": 0
+          },
           "commits": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CommitInfo"
-            }
+            },
+            "description": "The newest 250."
           },
           "diff": {
             "$ref": "#/components/schemas/Diff"
@@ -21455,12 +21468,17 @@
         "type": "object",
         "required": [
           "level",
-          "effective"
+          "effective",
+          "emails"
         ],
         "properties": {
           "effective": {
             "type": "string",
             "description": "The level that applies (a project's `global` resolved)."
+          },
+          "emails": {
+            "type": "boolean",
+            "description": "False once the project's emails were stopped from one of them; choosing a level sends them again."
           },
           "level": {
             "type": "string"
@@ -23557,7 +23575,8 @@
           "user_can_merge",
           "pipelines",
           "pipeline_required",
-          "merge_trains_enabled"
+          "merge_trains_enabled",
+          "can_leave_train"
         ],
         "properties": {
           "approval_rules": {
@@ -23572,6 +23591,10 @@
               "type": "string"
             },
             "description": "Human-readable reasons it cannot be merged yet."
+          },
+          "can_leave_train": {
+            "type": "boolean",
+            "description": "On a train, and the viewer may take it off: they added it, or may merge."
           },
           "can_merge": {
             "type": "boolean",
@@ -27095,6 +27118,10 @@
           "name"
         ],
         "properties": {
+          "allow_deploy_keys": {
+            "type": "boolean",
+            "description": "Deploy keys that may push create them too."
+          },
           "create_access_level": {
             "type": "string",
             "description": "`no_one`, `developer` or `maintainer`."
@@ -27168,9 +27195,14 @@
         "required": [
           "id",
           "name",
-          "create_access_level"
+          "create_access_level",
+          "allow_deploy_keys"
         ],
         "properties": {
+          "allow_deploy_keys": {
+            "type": "boolean",
+            "description": "Deploy keys that may push create them too."
+          },
           "create_access_level": {
             "type": "string",
             "description": "`no_one`, `developer` or `maintainer`."
@@ -27731,7 +27763,7 @@
         "properties": {
           "closes": {
             "type": "boolean",
-            "description": "Its description closes this issue when it merges (`Closes #12`)."
+            "description": "Its description closes this issue when it merges (`Closes #12`), into the default branch."
           },
           "iid": {
             "type": "integer",
@@ -28479,9 +28511,14 @@
           {
             "type": "object",
             "required": [
-              "state"
+              "state",
+              "changes_pending"
             ],
             "properties": {
+              "changes_pending": {
+                "type": "boolean",
+                "description": "The changes they requested hold the merge, also once the author asked them to look again:\nuntil they approve, or someone other than the author asks them again or removes them."
+              },
               "review_note_id": {
                 "type": [
                   "integer",
@@ -30046,7 +30083,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the access ends. Left out, a change keeps the end there is; null takes it away."
           },
           "group_id": {
             "type": "integer",
@@ -31405,12 +31443,12 @@
         "type": "object",
         "required": [
           "project",
-          "level"
+          "emails"
         ],
         "properties": {
-          "level": {
-            "type": "string",
-            "description": "The person's level for the project now."
+          "emails": {
+            "type": "boolean",
+            "description": "Emails about it still go to the person."
           },
           "project": {
             "type": "string"
@@ -32140,7 +32178,7 @@
           },
           "verification_status": {
             "type": "string",
-            "description": "`verified`; `unverified` (good signature, but the committer email is not\nthe key owner's confirmed address); `unknown_key` (no user registered\nthe key for signing); `bad_signature`; `unsupported` (X.509)."
+            "description": "`verified`; `unverified` (good signature, but the committer email is not\nthe key owner's confirmed address, or the key was revoked, or had expired\nwhen it signed); `unknown_key` (no user registered\nthe key for signing); `bad_signature`; `unsupported` (X.509)."
           }
         }
       },

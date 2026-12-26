@@ -480,7 +480,8 @@ pub struct ServerConfig {
     pub data_dir: PathBuf,
     /// Built frontend (`web/dist`). Empty disables the web UI.
     pub static_dir: PathBuf,
-    /// Roles this process runs: api, worker, storage (ADR-0012).
+    /// Roles this process runs: api, worker (ADR-0012). `storage`, a role of its own later, is
+    /// accepted and does nothing yet.
     pub roles: Vec<String>,
     /// This server's binary, which git hooks call (`forgust hook ...`) and the Smart View's maps
     /// run (`forgust smart-view-map`); defaults to the running executable.
@@ -697,6 +698,8 @@ pub struct Features {
 #[serde(default)]
 pub struct Limits {
     pub max_render_bytes: usize,
+    /// The largest file served raw from a repository, read in memory: 256 MiB at most, whatever
+    /// is set (an LFS object is streamed, whatever its size).
     pub max_raw_bytes: u64,
     pub max_diff_files_per_page: usize,
     pub max_diff_lines_per_file: usize,
@@ -712,7 +715,7 @@ pub struct Limits {
     /// In-process response cache size (keyed by object IDs).
     pub cache_bytes: u64,
     /// Blame, commit history and archive requests one anonymous client may make
-    /// per minute (signed-in users are not limited).
+    /// per minute (signed-in users are not limited). At least 1.
     pub anonymous_heavy_reads_per_minute: u32,
     /// A live update stream re-checks the viewer's access at most this often.
     pub events_recheck_secs: u64,
@@ -804,7 +807,7 @@ impl Default for ServerConfig {
             ssh_host_key: String::new(),
             data_dir: PathBuf::from("./data"),
             static_dir: PathBuf::from("./web/dist"),
-            roles: vec!["api".into(), "worker".into(), "storage".into()],
+            roles: vec!["api".into(), "worker".into()],
             hooks_exe: None,
             commit_name: "Forgust".into(),
             commit_email: "noreply@forgust.local".into(),
@@ -886,11 +889,14 @@ impl Default for Features {
     }
 }
 
+/// What `limits.max_raw_bytes` cannot go over: such a file is read in memory.
+pub const MAX_RAW_BYTES: u64 = 256 << 20;
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             max_render_bytes: 2 << 20,
-            max_raw_bytes: 512 << 20,
+            max_raw_bytes: MAX_RAW_BYTES,
             max_diff_files_per_page: 100,
             max_diff_lines_per_file: 5000,
             max_lfs_object_bytes: 10 << 30,
@@ -928,7 +934,16 @@ impl Config {
         cfg.check_pages()?;
         let tls = &cfg.server.runner_tls_url;
         anyhow::ensure!(tls.is_empty() || tls.starts_with("https://"), "server.runner_tls_url ({tls}) must be an https:// URL");
+        cfg.check_limits()?;
         Ok(cfg)
+    }
+
+    fn check_limits(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.limits.anonymous_heavy_reads_per_minute > 0,
+            "limits.anonymous_heavy_reads_per_minute must be at least 1: 0 neither blocks these requests nor lifts the limit (set a high number for that)"
+        );
+        Ok(())
     }
 
     /// Sites run visitors' scripts: their domain must not hold Forgust's own
@@ -1108,6 +1123,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_of_no_meaning_is_refused() {
+        let mut c = Config::default();
+        assert!(c.check_limits().is_ok());
+        c.limits.anonymous_heavy_reads_per_minute = 0;
+        assert!(c.check_limits().unwrap_err().to_string().contains("limits.anonymous_heavy_reads_per_minute"));
+    }
 
     #[test]
     fn runners_use_tls_whatever_serves_it() {

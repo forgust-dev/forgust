@@ -401,6 +401,8 @@ pub struct MergeStatus {
     pub merge_trains_enabled: bool,
     /// Place on the merge train (1 merges next), when on one.
     pub train_position: Option<i64>,
+    /// On a train, and the viewer may take it off: they added it, or may merge.
+    pub can_leave_train: bool,
     /// The source head has no version yet (its push is still being processed):
     /// approvals are not counted until it has (they are reset then).
     #[serde(skip)]
@@ -466,10 +468,9 @@ pub async fn tag_rights(state: &AppState, principal: &Principal, p: &Project, ta
 async fn merge_rule(state: &AppState, principal: &Principal, p: &Project, branch: &str) -> ApiResult<String> {
     let rules = forgust_db::protected_branches::list(&state.db, p.id).await?;
     let matching = forgust_db::protected_branches::matching(&rules, branch);
-    // the lowest role a rule lets merge (as `branch_rights`: never below Developer), none for nobody
     let needed = match matching.is_empty() {
         true => Some(DEVELOPER),
-        false => matching.iter().filter(|r| r.merge_access_level > 0).map(|r| r.merge_access_level.max(DEVELOPER)).min(),
+        false => forgust_db::protected_branches::least(matching.iter().map(|r| r.merge_access_level)),
     };
     let role = project_role(state, principal, p).await?;
     Ok(match needed {
@@ -561,7 +562,7 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
         }
     }
     for (_, r) in forgust_db::people::mr_reviewers(&state.db, &[mr.id]).await? {
-        if r.state == "requested_changes" {
+        if r.changes_pending {
             blockers.push(format!("@{} requested changes", r.user.username));
         }
     }
@@ -620,6 +621,8 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
             .map(|i| i as i64 + 1),
         None => None,
     };
+    let can_leave_train =
+        !p.archived() && car.as_ref().is_some_and(|c| principal.direct_user().is_some_and(|u| user_can_merge || c.user_id == Some(u.id)));
     Ok(MergeStatus {
         can_merge: blockers.is_empty(),
         pipeline_status: pipeline_status.map(str::to_owned),
@@ -628,6 +631,7 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
         pipeline_required: settings.only_merge_if_pipeline_succeeds,
         merge_trains_enabled: settings.merge_trains_enabled,
         train_position,
+        can_leave_train,
         checking,
         blockers,
         conflicts,
@@ -666,6 +670,11 @@ pub struct MergeOptions<'a> {
     pub train: Option<(&'a str, &'a str)>,
 }
 
+/// Merged beside the train, it would land untested with what is ahead.
+pub(super) fn use_the_train() -> ApiError {
+    ApiError::conflict("this project merges through merge trains: add the merge request to the train")
+}
+
 pub async fn merge(
     state: &AppState,
     principal: &Principal,
@@ -701,6 +710,10 @@ pub async fn merge(
     if !status.can_merge && !landed {
         return Err(ApiError::conflict(status.blockers.join("; ")));
     }
+    // merged beside the train, it would land untested with what is ahead
+    if status.merge_trains_enabled && opts.train.is_none() {
+        return Err(use_the_train());
+    }
     let head = match opts.expected_head {
         Some(h) if landed => h.to_owned(),
         _ => status.head_sha.clone().ok_or(ApiError::NotFound)?,
@@ -715,6 +728,10 @@ pub async fn merge(
     // merge, must not merge twice, nor a close land in the middle of a merge
     let mut guard = state.db.begin().await?;
     mrdb::lock_state(&mut guard, mr.id).await?;
+    // and one merge at a time in a stack: it moves the layers above
+    if let Some(stack) = mr.stack_id {
+        mrdb::lock_stack(&mut guard, stack).await?;
+    }
     let current = mrdb::find(&state.db, p.id, mr.iid).await?.ok_or(ApiError::NotFound)?;
     if current.state != "opened" {
         return Err(ApiError::conflict(format!("the merge request is already {}", current.state)));
@@ -856,9 +873,7 @@ pub async fn merge(
     .await;
     after_change(state, p, &merged, "merge", Some(&user)).await;
     done(state, user.id, p, mr).await;
-    if p.default_branch.as_deref() == Some(mr.target_branch.as_str()) {
-        super::refs::close_issues(state, p, &user, mr.iid, &mr.description).await;
-    }
+    super::refs::close_issues(state, p, &user, mr.iid, &mr.target_branch, &mr.description).await;
     Ok(merged)
 }
 

@@ -119,8 +119,7 @@ pub async fn update(
         if state.storage.resolve(p.id, &format!("refs/heads/{b}")).await?.is_none() {
             return Err(ApiError::bad(format!("branch `{b}` does not exist")));
         }
-        state.storage.set_default_branch(p.id, b).await?;
-        forgust_db::projects::set_default_branch(&state.db, p.id, b).await?;
+        super::repos::adopt_default_branch(state, p.id, p.default_branch.as_deref(), b).await?;
         // code search and the contributors (Analytics) cover the default branch
         crate::code_search::indexer::queue(state, p.id).await;
         crate::services::contributors::queue(state, p.id).await;

@@ -317,7 +317,10 @@ pub struct AddMember {
     pub user_id: Option<i64>,
     pub username: Option<String>,
     pub access_level: String,
-    pub expires_at: Option<DateTime<Utc>>,
+    /// When the access ends. Left out, a change keeps the end there is; null takes it away.
+    #[serde(default, deserialize_with = "crate::v4::nullable")]
+    #[schema(value_type = Option<DateTime<Utc>>)]
+    pub expires_at: Option<Option<DateTime<Utc>>>,
 }
 
 pub async fn resolve_member(state: &AppState, req: &AddMember) -> ApiResult<i64> {
@@ -379,7 +382,10 @@ pub(crate) async fn visible_shares(state: &AppState, p: &Principal, links: Vec<f
 pub struct ShareRequest {
     pub group_id: i64,
     pub max_access_level: String,
-    pub expires_at: Option<DateTime<Utc>>,
+    /// When the access ends. Left out, a change keeps the end there is; null takes it away.
+    #[serde(default, deserialize_with = "crate::v4::nullable")]
+    #[schema(value_type = Option<DateTime<Utc>>)]
+    pub expires_at: Option<Option<DateTime<Utc>>>,
 }
 
 /// Share the group with another group, capped at a role (Maintainers; not above their own role).
@@ -447,7 +453,7 @@ pub async fn create_bot_token(
     let mut tx = state.db.begin().await?;
     let bot = crate::services::users::create_bot(&mut tx, source_type, source_id, &req.name).await?;
     tx.commit().await?;
-    if let Err(e) = members::add(state, principal, source, bot.id, level, req.expires_at).await {
+    if let Err(e) = members::add(state, principal, source, bot.id, level, Some(req.expires_at)).await {
         forgust_db::users::delete(&state.db, bot.id).await?;
         return Err(e);
     }

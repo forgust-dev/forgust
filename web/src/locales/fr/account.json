@@ -153,7 +153,8 @@
     "set": "{{project}} : {{level}}",
     "set_default": "{{project}} : votre réglage par défaut ({{level}})",
     "bell": "Notifications : {{level}}",
-    "bell_title": "Notifications pour ce projet"
+    "bell_title": "Notifications pour ce projet",
+    "emails_stopped": "Vous avez arrêté les e-mails de ce projet. Choisissez un niveau, même le même, pour les recevoir à nouveau."
   },
   "fields": {
     "current_password": "Mot de passe actuel",

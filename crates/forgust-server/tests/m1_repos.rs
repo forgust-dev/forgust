@@ -171,6 +171,11 @@ async fn nested_groups_permissions_and_sharing(pool: sqlx::PgPool) {
     // org policy: maximum visibility
     let (s, _) = owner.put(&format!("/api/v1/groups/{org}/policy"), json!({ "max_visibility": "private", "require_two_factor": false, "project_creation_level": "maintainer", "subgroup_creation_level": "owner" })).await;
     assert_eq!(s, 400, "internal children exceed the new maximum");
+    // a subgroup needs Maintainer in any case: "developer" would change nothing
+    let policy =
+        |level: &str| json!({ "require_two_factor": false, "project_creation_level": "developer", "subgroup_creation_level": level });
+    assert_eq!(owner.put(&format!("/api/v1/groups/{org}/policy"), policy("developer")).await.0, 400);
+    assert_eq!(owner.put(&format!("/api/v1/groups/{org}/policy"), policy("maintainer")).await.0, 200);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -265,7 +270,8 @@ async fn tokens_deploy_keys_and_two_factor(pool: sqlx::PgPool) {
     fresh.take_session(resp).await;
     assert_eq!(fresh.ok_get("/api/v1/user").await["username"], "dave");
     // with 2FA on, plain passwords no longer work for git: tokens are required
-    assert!(!git(&work, &["ls-remote", &srv.http_url("dave", "acme/platform/api")]).await.ok);
+    let out = git(&work, &["ls-remote", &srv.http_url("dave", "acme/platform/api")]).await;
+    assert!(!out.ok && out.stderr.contains("use a personal access token"), "{}", out.stderr);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
@@ -416,6 +422,35 @@ async fn git_over_ssh_with_user_and_deploy_keys(pool: sqlx::PgPool) {
     assert_ne!(made["private_key"].as_str().unwrap(), private);
     std::fs::write(&mpath, made["private_key"].as_str().unwrap()).unwrap();
     must(git_env(&repo, &["push", "-q", &url, "main:made"], &menv).await);
+    // a protected tag: only when its rule lets deploy keys
+    let tags = format!("/api/v1/projects/{proj}/protected_tags");
+    owner.ok_post(&tags, json!({ "name": "v*" })).await;
+    let push = git_env(&repo, &["push", &url, "main:refs/tags/v1"], &menv).await;
+    assert!(!push.ok && push.stderr.contains("does not let deploy keys"), "{}", push.stderr);
+    let rules = owner.ok_post(&tags, json!({ "name": "v*", "allow_deploy_keys": true })).await;
+    assert_eq!(rules[0]["allow_deploy_keys"], true, "{rules}");
+    must(git_env(&repo, &["push", "-q", &url, "main:refs/tags/v1"], &menv).await);
+    // it asks who locked what before it pushes LFS files: nothing is its own
+    let token = format!("{}deploy-key-test", forgust_server::crypto::prefix::LFS_SSH);
+    let ends = chrono::Utc::now() + chrono::Duration::minutes(5);
+    let key = made["id"].as_i64().unwrap();
+    forgust_db::tokens::create_lfs_ssh_token(
+        &srv.state.db,
+        &forgust_server::crypto::token_hash(&token),
+        proj,
+        "deploy_key",
+        key,
+        true,
+        ends,
+    )
+    .await
+    .unwrap();
+    forgust_db::lfs_locks::create(&srv.state.db, proj, "big.bin", srv.user_id("olivia").await, None).await.unwrap();
+    let r = owner.http.post(format!("{}/acme/platform/api.git/info/lfs/locks/verify", srv.base)).basic_auth("git", Some(&token));
+    let r = r.json(&json!({})).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!((v["ours"].as_array().unwrap().len(), v["theirs"].as_array().unwrap().len()), (0, 1), "{v}");
     let past = json!({ "title": "late", "expires_at": "2020-01-01T00:00:00Z" });
     assert_eq!(owner.post(&generate, past).await.0, 400);
     let other = srv.user("dora", false).await;

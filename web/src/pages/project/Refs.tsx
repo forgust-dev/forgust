@@ -2,17 +2,17 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { keepPreviousData, useQuery, useQueryClient } from "../../api/query";
+import { useQuery, useQueryClient } from "../../api/query";
 import { ArrowLeftRight, ArrowRight, Download, GitBranch, GitMerge, Package, Plus, Tag, Trash2, Shield, Star } from "lucide-react";
 import { api, qs, type S, encPath, filesLink } from "../../api/client";
 import { StatusIcon, statusWord } from "./ci/Status";
 import { ago } from "../../words";
-import { AS_TYPED, Empty, ErrorBox, Field, ListHead, Q, SearchField, useDebounced, useNamed, useListed } from "../../components/ui";
+import { AS_TYPED, Empty, ErrorBox, Field, ListHead, Pager, Q, SearchField, useDebounced, useNamed, useListed } from "../../components/ui";
 import { useToast } from "../../shell/toast";
 import { PagedDiff } from "./Diff";
 import { CommitList } from "./History";
 import type { Ctx } from "./Project";
-import { useBranches, useTags } from "./Code";
+import { REFS_PER_PAGE, useBranches, useBranchPage, useTagPage, useTags } from "./Code";
 import { useConfirm } from "../../shell/dialog";
 import { FormActions, FormDialog, useJustAdded } from "../../components/FormDialog";
 
@@ -87,11 +87,8 @@ export function Branches({ ctx }: { ctx: Ctx }) {
   const toast = useToast();
   const confirm = useConfirm();
   const term = useDebounced(search, 250);
-  const q = useQuery({
-    queryKey: ["branches", ctx.p.id, term, "details"],
-    queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches${qs({ search: term, per_page: 100, details: true })}`),
-    placeholderData: keepPreviousData,
-  });
+  const [page, setPage] = useState(1);
+  const q = useBranchPage(ctx, term, page);
   const listed = useListed(q, term);
   const remove = async (name: string) => {
     const ok = await confirm({
@@ -132,7 +129,7 @@ export function Branches({ ctx }: { ctx: Ctx }) {
         )}
       </FormDialog>
       <div className="list-toolbar plain">
-        <SearchField value={search} onChange={setSearch} placeholder={t("branches.filter")} />
+        <SearchField value={search} onChange={(v) => (setSearch(v), setPage(1))} placeholder={t("branches.filter")} />
         {named && create}
       </div>
       <Q q={q}>
@@ -213,6 +210,7 @@ export function Branches({ ctx }: { ctx: Ctx }) {
           )
         }
       </Q>
+      <Pager q={q} page={page} count={q.data?.length} perPage={REFS_PER_PAGE} onPage={setPage} />
     </div>
   );
 }
@@ -265,7 +263,10 @@ export function Tags({ ctx }: { ctx: Ctx }) {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  const q = useTags(ctx);
+  const term = useDebounced(search, 250);
+  const [page, setPage] = useState(1);
+  const q = useTagPage(ctx, term, page);
+  const listed = useListed(q, term);
   const remove = async (tag: S["TagDto"]) => {
     const ok = await confirm({
       title: t("tags.delete_title", { name: tag.name }),
@@ -306,14 +307,13 @@ export function Tags({ ctx }: { ctx: Ctx }) {
         )}
       </FormDialog>
       <div className="list-toolbar plain">
-        <SearchField value={search} onChange={setSearch} placeholder={t("tags.filter")} />
+        <SearchField value={search} onChange={(v) => (setSearch(v), setPage(1))} placeholder={t("tags.filter")} />
         {named && create}
       </div>
       <Q q={q}>
-        {(all) => {
-          const list = all.filter((x) => x.name.toLowerCase().includes(search.toLowerCase()));
-          return list.length === 0 ? (
-            <Empty>{search ? t("tags.no_match", { search }) : t("tags.none")}</Empty>
+        {(list) =>
+          list.length === 0 ? (
+            <Empty>{listed ? t("tags.no_match", { search: listed }) : t("tags.none")}</Empty>
           ) : (
             <div className="list rows ref-list">
               {list.map((tag) => (
@@ -369,9 +369,10 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                 </div>
               ))}
             </div>
-          );
-        }}
+          )
+        }
       </Q>
+      <Pager q={q} page={page} count={q.data?.length} perPage={REFS_PER_PAGE} onPage={setPage} />
     </div>
   );
 }
@@ -448,8 +449,9 @@ export function Compare({ ctx, spec }: { ctx: Ctx; spec: string }) {
               <div className="stack">
                 <div className="compare-summary">
                   <span>
-                    <Trans t={t} i18nKey={c.merge_base ? "compare.summary_base" : "compare.summary"} count={c.commits.length} values={{ to: to0, from: from0 }} components={{ strong: <strong />, code: <code /> }} />
+                    <Trans t={t} i18nKey={c.merge_base ? "compare.summary_base" : "compare.summary"} count={c.commit_count} values={{ to: to0, from: from0 }} components={{ strong: <strong />, code: <code /> }} />
                   </span>
+                  {c.commit_count > c.commits.length && <span className="muted small">{t("compare.newest", { n: c.commits.length })}</span>}
                   <span className="grow" />
                   {toIsBranch && to0 !== from0 && ctx.p.can_push && (
                     <Link className="btn" to={`${ctx.web}/-/merge_requests/new?source=${encodeURIComponent(to0)}&target=${encodeURIComponent(from0)}`}>

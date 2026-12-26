@@ -5,7 +5,7 @@
     "about": "Branches et tags protégés, règles de push, fichiers verrouillés et miroirs."
   },
   "automation": {
-    "sub": "Analyse de sécurité intégrée, mises à jour des dépendances, relecture par IA et bot Forgust."
+    "sub": "Smart View, analyse de sécurité intégrée, mises à jour des dépendances, relecture par IA et bot Forgust."
   },
   "integrations": {
     "about": "Webhooks pour les autres services, et statistiques de ce projet dans les métriques Prometheus."
@@ -100,6 +100,7 @@
     "name": "Branche ou motif",
     "name_hint": "<code>main</code>, ou <code>release/*</code> pour toutes les branches correspondantes",
     "allowed": "Autorisés à pousser",
+    "allowed_merge": "Autorisés à fusionner",
     "allow_force": "Autoriser le push forcé",
     "allow_keys": "Autoriser les clés de déploiement à pousser",
     "require_owners": "Exiger l’approbation des propriétaires du code",
@@ -118,6 +119,8 @@
     "name": "Tag ou motif",
     "name_hint": "par ex. v1.0 ou v*",
     "allowed": "Autorisés à créer",
+    "allow_keys": "Autoriser les clés de déploiement à les créer",
+    "keys_create": "les clés de déploiement peuvent les créer",
     "protect": "Protéger les tags",
     "empty": "Aucun tag protégé.",
     "unprotect": "Ne plus protéger le tag {{name}} ?",
@@ -128,6 +131,7 @@
     "description": "Les contrôles que chaque push (et chaque commit fait dans le navigateur) doit passer.",
     "secrets": "Refuser les fichiers qui ressemblent à des secrets (clés privées, identifiants)",
     "signed": "N’accepter que les commits signés et vérifiés",
+    "signed_hint": "Les commits faits dans le navigateur ne passent que si cette instance les signe (un administrateur met cela en place).",
     "max_size": "Taille maximale d’un fichier (Mo)",
     "max_size_hint": "0 : sans limite (les fichiers Git LFS ne comptent pas)",
     "advanced": "Règles avancées : motifs pour les messages de commit, les e-mails des auteurs et les noms de branches",
@@ -198,7 +202,8 @@
     "picture_where": "dans les listes et sur la page du projet",
     "description": "Nom, description, qui peut voir le projet, et la branche sur laquelle il s’ouvre.",
     "name": "Nom",
-    "default_branch": "Branche par défaut"
+    "default_branch": "Branche par défaut",
+    "visibility_owner": "Seul un propriétaire change qui voit le projet."
   },
   "place": {
     "description": "Où se trouve le projet : son adresse, et le groupe ou l’espace de noms auquel il appartient.",
