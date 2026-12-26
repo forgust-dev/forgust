@@ -387,6 +387,15 @@
     "using_it_many": "{{count}} projects use it",
     "using_it_other": "{{count}} projects use it"
   },
+  "image": {
+    "version": "Version",
+    "choose": "Choose a version",
+    "asking": "Asking the registry…",
+    "newest_only": "Only the newest versions are listed: type an older one.",
+    "none": "The registry has no version of this image.",
+    "unpinned": "The digest (@sha256:…) pinned the other version, and was removed: add this version's to pin it again.",
+    "type_it": "You can still type the version: the runners pull the image, not this server."
+  },
   "instance": {
     "about": "Who can join, what a new project starts with, how long people stay signed in, AI assistants, new releases and the banner on every page.",
     "sign_in": "Sign-in",
@@ -461,7 +470,7 @@
     "image_hint": "The version CI tests against is the default",
     "at_once": "Runs at once",
     "pull": "Image pull credentials",
-    "pull_about": "When Renovate's image is in a private registry or a mirror: given to the runner (DOCKER_AUTH_CONFIG), masked.",
+    "pull_use": "When Renovate's image is in a registry that asks for a login: the runner pulls it with them, and the job can't read them.",
     "remove_pull": "Remove the credentials",
     "config": "Configuration",
     "config_about": "What the onboarding merge request proposes, and what every run is given.",

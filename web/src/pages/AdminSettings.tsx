@@ -11,6 +11,7 @@ import { DateTimeField } from "../components/DateField";
 import { EmptyRow, SaveRow, SettingSwitch, useHashSection, useSaved } from "../components/settings";
 import { useProviders } from "../prefetch";
 import { HostRules } from "../components/HostRules";
+import { ImageInput } from "../components/ImageInput";
 import { SecretField } from "../components/SecretField";
 import { span } from "../components/charts";
 import { adminTitle } from "./adminPages";
@@ -431,7 +432,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
         <form className="stack" onSubmit={runs.submit}>
           <ErrorBox error={runs.error} />
           <Field label={t("updates.image")} hint={t("updates.image_hint")}>
-            <input className="mono" value={rv.image} onChange={(e) => runs.set({ ...rv, image: e.target.value })} />
+            <ImageInput value={rv.image} renovate onChange={(image) => runs.set({ ...rv, image })} />
           </Field>
           <Field label={t("form.runner_tags")} hint={t("form.runner_tags_hint")}>
             <input value={rv.tags} onChange={(e) => runs.set({ ...rv, tags: e.target.value })} />
@@ -448,7 +449,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
       <Section
         id="image-pull"
         title={t("updates.pull")}
-        description={t("updates.pull_about")}
+        description={t("updates.pull_use")}
       >
         <form className="stack" onSubmit={pull.submit}>
           <ErrorBox error={pull.error} />
@@ -542,13 +543,13 @@ function ScanningSections({ a }: { a: S["AdminScanning"] }) {
         <form className="stack" onSubmit={scanners.submit}>
           <ErrorBox error={scanners.error} />
           <Field label={t("scanning.code")} hint={t("scanning.code_hint")}>
-            <input className="mono" value={sv.sast_image} onChange={(e) => scanners.set({ ...sv, sast_image: e.target.value })} />
+            <ImageInput value={sv.sast_image} onChange={(sast_image) => scanners.set({ ...sv, sast_image })} />
           </Field>
           <Field label={t("scanning.secrets")} hint={t("scanning.secrets_hint")}>
-            <input className="mono" value={sv.secrets_image} onChange={(e) => scanners.set({ ...sv, secrets_image: e.target.value })} />
+            <ImageInput value={sv.secrets_image} onChange={(secrets_image) => scanners.set({ ...sv, secrets_image })} />
           </Field>
           <Field label={t("scanning.trivy")} hint={t("scanning.trivy_hint")}>
-            <input className="mono" value={sv.trivy_image} onChange={(e) => scanners.set({ ...sv, trivy_image: e.target.value })} />
+            <ImageInput value={sv.trivy_image} onChange={(trivy_image) => scanners.set({ ...sv, trivy_image })} />
           </Field>
           <Field label={t("form.runner_tags")} hint={t("scanning.tags_hint")}>
             <input value={sv.tags} onChange={(e) => scanners.set({ ...sv, tags: e.target.value })} />
@@ -822,7 +823,7 @@ function AiReviewSections({ s }: { s: S["AdminAiReviewStatus"] }) {
         <form className="stack" onSubmit={reviewer.submit}>
           <ErrorBox error={reviewer.error} />
           <Field label={t("ai.image")} hint={t("ai.image_hint")}>
-            <input className="mono" value={rv.image} placeholder={s.default_image} onChange={(e) => reviewer.set({ ...rv, image: e.target.value })} />
+            <ImageInput value={rv.image} placeholder={s.default_image} onChange={(image) => reviewer.set({ ...rv, image })} />
           </Field>
           <Field label={t("form.runner_tags")} hint={t("form.runner_tags_hint")}>
             <input value={rv.tags} onChange={(e) => reviewer.set({ ...rv, tags: e.target.value })} />

@@ -387,6 +387,15 @@
     "using_it_many": "{{count}} projets l’utilisent",
     "using_it_other": "{{count}} projets l’utilisent"
   },
+  "image": {
+    "version": "Version",
+    "choose": "Choisir une version",
+    "asking": "Interrogation du registre…",
+    "newest_only": "Seules les versions les plus récentes sont listées : saisissez-en une plus ancienne.",
+    "none": "Le registre n’a aucune version de cette image.",
+    "unpinned": "L’empreinte (@sha256:…) figeait l’autre version et a été retirée : ajoutez celle de cette version pour la figer à nouveau.",
+    "type_it": "Vous pouvez toujours saisir la version : ce sont les runners qui récupèrent l’image, pas ce serveur."
+  },
   "instance": {
     "about": "Qui peut s’inscrire, ce qu’un nouveau projet contient au départ, la durée des sessions, les assistants IA, les nouvelles versions et la bannière de chaque page.",
     "sign_in": "Connexion",
@@ -461,7 +470,7 @@
     "image_hint": "Par défaut, la version avec laquelle la CI est testée",
     "at_once": "Exécutions simultanées",
     "pull": "Identifiants de téléchargement de l’image",
-    "pull_about": "Quand l’image de Renovate est dans un registre privé ou un miroir : transmis au runner (DOCKER_AUTH_CONFIG), masqués.",
+    "pull_use": "Quand l’image de Renovate est dans un registre qui demande une connexion : le runner la télécharge avec eux, et le job ne peut pas les lire.",
     "remove_pull": "Supprimer les identifiants",
     "config": "Configuration",
     "config_about": "Ce que propose la merge request d’initialisation, et ce que reçoit chaque exécution.",

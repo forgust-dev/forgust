@@ -15,6 +15,35 @@ use crate::error::{ApiError, ApiResult};
 use crate::services::{self, users};
 use crate::state::AppState;
 
+#[derive(Deserialize, ToSchema)]
+pub struct ImageVersionsBody {
+    /// An image as the settings take it, `registry/name:tag`: its registry is asked. The
+    /// versions are of the same variant as its tag (`-full`, `-fips`).
+    pub image: String,
+    /// It is dependency updates' image: ask with the credentials saved there to pull it.
+    #[serde(default)]
+    pub renovate: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ImageVersions {
+    /// Tags, the newest version first.
+    pub versions: Vec<String>,
+    /// Older ones were left out.
+    pub more: bool,
+}
+
+/// The versions its registry has of an image the instance's own jobs run in, asked from the server (administrators only).
+#[utoipa::path(post, path = "/api/v1/admin/image_versions", request_body = ImageVersionsBody, responses((status = 200, body = ImageVersions)), tag = "admin")]
+pub async fn image_versions(
+    State(state): State<AppState>,
+    Admin(_, principal): Admin,
+    Json(b): Json<ImageVersionsBody>,
+) -> ApiResult<Json<ImageVersions>> {
+    let (versions, more) = services::image_versions::list(&state, &principal, &b.image, b.renovate).await?;
+    Ok(Json(ImageVersions { versions, more }))
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Overview {
     pub users: i64,
