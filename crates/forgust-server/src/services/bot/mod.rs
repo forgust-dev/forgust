@@ -755,7 +755,9 @@ impl Ctx<'_> {
                 } else {
                     // no train here: merge when every check passes (now, when they do)
                     let method = if m.squash { super::mr::MergeMethod::Squash } else { super::mr::MergeMethod::Merge };
-                    super::auto_merge::enable(state, principal, p, m, method, None, m.remove_source_branch).await?;
+                    let wanted =
+                        super::auto_merge::Wanted { method, sha: None, remove_source: m.remove_source_branch, needs_pipeline: false };
+                    super::auto_merge::enable(state, principal, p, m, wanted).await?;
                 }
             }
             Kind::Retest => {

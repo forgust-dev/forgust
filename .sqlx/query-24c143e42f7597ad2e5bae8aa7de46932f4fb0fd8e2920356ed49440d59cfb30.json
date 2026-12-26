@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE merge_requests SET auto_merge_by = $2, auto_merge_method = $3, auto_merge_sha = $4, auto_merge_remove_source = $5,\n                auto_merge_target = $6, auto_merge_needs_pipeline = $7\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text",
+        "Text",
+        "Bool",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "24c143e42f7597ad2e5bae8aa7de46932f4fb0fd8e2920356ed49440d59cfb30"
+}

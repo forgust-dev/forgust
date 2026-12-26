@@ -292,7 +292,9 @@ pub async fn show(State(state): State<AppState>, Viewer(v): Viewer, Path((id, ii
     let labels = labels_by_mr(&state, &[m.id]).await?.remove(&m.id).unwrap_or_default();
     let (mut assignees, mut reviewers) = people_by_mr(&state, &[m.id]).await?;
     let stack = crate::services::stack::view(&state, &p, &m).await?;
-    let closing = crate::services::refs::closing_issues(&m.description);
+    // a stack's layers all land on its trunk
+    let lands_on = stack.as_ref().map_or(m.target_branch.as_str(), |s| s.trunk.as_str());
+    let closing = crate::services::refs::closes(&p, lands_on, &m.description);
     let closes_issues = match closing.is_empty() {
         true => Vec::new(),
         false => forgust_db::issues::titles(&state.db, p.id, &closing, v.search_viewer())
@@ -1036,6 +1038,9 @@ pub struct AutoMergeBody {
     pub sha: Option<String>,
     /// Default: the MR's own choice.
     pub remove_source_branch: Option<bool>,
+    /// A pipeline that fails cancels it, even where the project does not require one to succeed.
+    #[serde(default)]
+    pub needs_pipeline: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1054,16 +1059,13 @@ pub async fn auto_merge(
 ) -> ApiResult<Json<AutoMergeResult>> {
     let (p, m) = load(&state, &p0, &id, iid, ProjectAction::ReadCode).await?;
     let method = req.method.unwrap_or(if m.squash { MergeMethod::Squash } else { MergeMethod::Merge });
-    let outcome = crate::services::auto_merge::enable(
-        &state,
-        &p0,
-        &p,
-        &m,
+    let wanted = crate::services::auto_merge::Wanted {
         method,
-        req.sha.as_deref(),
-        req.remove_source_branch.unwrap_or(m.remove_source_branch),
-    )
-    .await?;
+        sha: req.sha.as_deref(),
+        remove_source: req.remove_source_branch.unwrap_or(m.remove_source_branch),
+        needs_pipeline: req.needs_pipeline,
+    };
+    let outcome = crate::services::auto_merge::enable(&state, &p0, &p, &m, wanted).await?;
     let merge_request = mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?;
     Ok(Json(AutoMergeResult { outcome, merge_request }))
 }

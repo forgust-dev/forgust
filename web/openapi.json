@@ -13226,6 +13226,10 @@
               }
             ]
           },
+          "needs_pipeline": {
+            "type": "boolean",
+            "description": "A pipeline that fails cancels it, even where the project does not require one to succeed."
+          },
           "remove_source_branch": {
             "type": [
               "boolean",
@@ -22770,7 +22774,8 @@
           "user_can_merge",
           "pipelines",
           "pipeline_required",
-          "merge_trains_enabled"
+          "merge_trains_enabled",
+          "can_leave_train"
         ],
         "properties": {
           "approval_rules": {
@@ -22785,6 +22790,10 @@
               "type": "string"
             },
             "description": "Human-readable reasons it cannot be merged yet."
+          },
+          "can_leave_train": {
+            "type": "boolean",
+            "description": "On a train, and the viewer may take it off: they added it, or may merge."
           },
           "can_merge": {
             "type": "boolean",
@@ -26935,7 +26944,7 @@
         "properties": {
           "closes": {
             "type": "boolean",
-            "description": "Its description closes this issue when it merges (`Closes #12`)."
+            "description": "Its description closes this issue when it merges (`Closes #12`), into the default branch."
           },
           "iid": {
             "type": "integer",

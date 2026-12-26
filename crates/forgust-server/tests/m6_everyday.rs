@@ -546,6 +546,68 @@ async fn contributions_calendar(pool: sqlx::PgPool) {
     assert_eq!(owner.get("/api/v1/users/nobody/contributions").await.0, 404);
 }
 
+/// A pipeline that need not succeed holds nothing back; and a layer rebased because the one below
+/// it was squashed keeps its auto-merge.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn auto_merge_outlives_a_stack_rebase(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, proj, work) = setup(&srv).await;
+    let mrs = format!("/api/v1/projects/{proj}/merge_requests");
+    let mut runner = project_runner_of(&srv, &owner, proj, &[], true).await;
+    let url = srv.http_url("dave", REPO);
+    for b in ["low", "mid", "top"] {
+        must(git(&work, &["checkout", "-q", "-b", b]).await);
+        commit_file(&work, &format!("{b}.txt"), "x\n", b).await;
+        must(git(&work, &["push", "-q", &url, b]).await);
+    }
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "low", "title": "Low" })).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "mid", "title": "Mid", "stack_on_iid": 1 })).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "top", "title": "Top", "stack_on_iid": 2 })).await;
+    for iid in [2, 3] {
+        let r = owner.ok_post(&format!("{mrs}/{iid}/auto_merge"), json!({})).await;
+        assert_eq!(r["outcome"], "waiting", "{r}");
+    }
+    owner.ok_post(&format!("{mrs}/1/merge"), json!({ "method": "squash" })).await;
+    wait_jobs(&srv.state).await;
+    for iid in [2, 3] {
+        let notes = dev.ok_get(&format!("{mrs}/{iid}/notes")).await.to_string();
+        assert_eq!(dev.ok_get(&format!("{mrs}/{iid}")).await["state"], "merged", "{notes}");
+    }
+
+    must(git(&work, &["fetch", "-q", &url, "main"]).await);
+    must(git(&work, &["checkout", "-q", "-b", "red", "FETCH_HEAD"]).await);
+    let ci = "on: push\njobs:\n  test: { image: alpine, steps: [{ run: \"false\" }] }\n";
+    commit_file(&work, ".forgust/workflows/ci.yml", ci, "ci").await;
+    must(git(&work, &["push", "-q", &url, "red"]).await);
+    let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "red", "title": "Red" })).await;
+    let r = owner.ok_post(&format!("{mrs}/4/auto_merge"), json!({ "sha": sha })).await;
+    assert_eq!(r["outcome"], "waiting", "it waits for the pipeline to end: {r}");
+    runner.next_where(&srv, |j| j.value("CI_COMMIT_SHA") == Some(sha.as_str())).await.complete(&srv, &[], Outcome::Failed).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(dev.ok_get(&format!("{mrs}/4")).await["state"], "merged");
+
+    // asked for "when the pipeline succeeds" (GitLab's API): one that fails cancels it all the same
+    must(git(&work, &["checkout", "-q", "-b", "update"]).await);
+    commit_file(&work, "update.txt", "x\n", "update").await;
+    must(git(&work, &["push", "-q", &url, "update"]).await);
+    let sha = must(git(&work, &["rev-parse", "HEAD"]).await);
+    wait_jobs(&srv.state).await;
+    dev.ok_post(&mrs, json!({ "source_branch": "update", "title": "Update" })).await;
+    let tok = owner.ok_post("/api/v1/user/tokens", json!({ "name": "r", "scopes": ["api"] })).await["token"].as_str().unwrap().to_string();
+    let v4 = Client::with_token(&srv.base, &tok);
+    let ask = json!({ "merge_when_pipeline_succeeds": true });
+    let merge = format!("/api/v4/projects/{proj}/merge_requests/5/merge");
+    assert_eq!(v4.put(&merge, ask.clone()).await.0, 200);
+    runner.next_where(&srv, |j| j.value("CI_COMMIT_SHA") == Some(sha.as_str())).await.complete(&srv, &[], Outcome::Failed).await;
+    wait_jobs(&srv.state).await;
+    let d = dev.ok_get(&format!("{mrs}/5")).await;
+    assert!(d["state"] == "opened" && d["auto_merge_user"].is_null(), "{d}");
+    assert_eq!(v4.put(&merge, ask).await.0, 405, "failed already");
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
@@ -598,7 +660,13 @@ async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     assert!(d["auto_merge_user"].is_null(), "{d}");
     assert!(dev.ok_get(&format!("{mrs}/2/notes")).await.to_string().contains("canceled auto-merge: new commits were pushed"));
 
-    // 3. a failed pipeline cancels it
+    // 3. a failed pipeline cancels it where pipelines must succeed
+    let must_succeed = |on: bool| {
+        let owner = &owner;
+        let body = json!({ "instance_runners_enabled": true, "job_token_scope_enabled": true, "only_merge_if_pipeline_succeeds": on });
+        async move { owner.ok_put(&format!("/api/v1/projects/{proj}/ci/settings"), body).await }
+    };
+    must_succeed(true).await;
     let sha = branch("red").await;
     wait_jobs(&srv.state).await;
     dev.ok_post(&mrs, json!({ "source_branch": "red", "title": "Red" })).await;
@@ -607,6 +675,7 @@ async fn auto_merge_when_checks_pass(pool: sqlx::PgPool) {
     let d = dev.ok_get(&format!("{mrs}/3")).await;
     assert_eq!(d["state"], "opened");
     assert!(dev.ok_get(&format!("{mrs}/3/notes")).await.to_string().contains("canceled auto-merge: the pipeline failed"));
+    must_succeed(false).await;
 
     // 4. waits for an approval too; canceling by hand
     owner

@@ -394,6 +394,8 @@ pub struct MergeStatus {
     pub merge_trains_enabled: bool,
     /// Place on the merge train (1 merges next), when on one.
     pub train_position: Option<i64>,
+    /// On a train, and the viewer may take it off: they added it, or may merge.
+    pub can_leave_train: bool,
     /// The source head has no version yet (its push is still being processed):
     /// approvals are not counted until it has (they are reset then).
     #[serde(skip)]
@@ -613,6 +615,8 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
             .map(|i| i as i64 + 1),
         None => None,
     };
+    let can_leave_train =
+        !p.archived() && car.as_ref().is_some_and(|c| principal.direct_user().is_some_and(|u| user_can_merge || c.user_id == Some(u.id)));
     Ok(MergeStatus {
         can_merge: blockers.is_empty(),
         pipeline_status: pipeline_status.map(str::to_owned),
@@ -621,6 +625,7 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
         pipeline_required: settings.only_merge_if_pipeline_succeeds,
         merge_trains_enabled: settings.merge_trains_enabled,
         train_position,
+        can_leave_train,
         checking,
         blockers,
         conflicts,
@@ -717,6 +722,10 @@ pub async fn merge(
     // merge, must not merge twice, nor a close land in the middle of a merge
     let mut guard = state.db.begin().await?;
     mrdb::lock_state(&mut guard, mr.id).await?;
+    // and one merge at a time in a stack: it moves the layers above
+    if let Some(stack) = mr.stack_id {
+        mrdb::lock_stack(&mut guard, stack).await?;
+    }
     let current = mrdb::find(&state.db, p.id, mr.iid).await?.ok_or(ApiError::NotFound)?;
     if current.state != "opened" {
         return Err(ApiError::conflict(format!("the merge request is already {}", current.state)));
@@ -858,9 +867,7 @@ pub async fn merge(
     .await;
     after_change(state, p, &merged, "merge", Some(&user)).await;
     done(state, user.id, p, mr).await;
-    if p.default_branch.as_deref() == Some(mr.target_branch.as_str()) {
-        super::refs::close_issues(state, p, &user, mr.iid, &mr.description).await;
-    }
+    super::refs::close_issues(state, p, &user, mr.iid, &mr.target_branch, &mr.description).await;
     Ok(merged)
 }
 
