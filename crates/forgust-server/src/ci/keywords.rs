@@ -81,6 +81,10 @@ async fn release(state: &AppState, b: &Build, r: &PlannedRelease) -> anyhow::Res
         None => None,
     };
     let user = user.ok_or_else(|| anyhow::anyhow!("the job has no user"))?;
+    if !pipeline.protected {
+        let tag = crate::services::edits::tag_name(&r.tag_name).map_err(|e| anyhow::anyhow!("{e}"))?;
+        crate::services::releases::refuse_unprotected_job(state, &project, &tag).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
     let principal = Principal::User { user, scopes: None };
     let git_ref = r.git_ref.clone().unwrap_or(pipeline.sha);
     let links: Vec<crate::services::releases::NewLink> = r

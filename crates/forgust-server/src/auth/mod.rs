@@ -57,6 +57,8 @@ pub enum Principal {
         token_id: i64,
         project_id: i64,
         user: User,
+        /// Its pipeline is protected: only such a job touches protected tags.
+        protected: bool,
     },
 }
 
@@ -241,7 +243,7 @@ async fn find_token(state: &AppState, token: &str) -> Result<Resolved, ApiError>
         if !user.is_active() {
             return Ok(Resolved::Unknown);
         }
-        return Ok(Resolved::Live(Principal::Job { token_id: t.id, project_id: t.project_id, user }, None));
+        return Ok(Resolved::Live(Principal::Job { token_id: t.id, project_id: t.project_id, user, protected: t.protected }, None));
     }
     Ok(Resolved::Unknown)
 }

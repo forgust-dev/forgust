@@ -491,6 +491,8 @@ pub struct JobToken {
     pub id: i64,
     pub project_id: i64,
     pub user_id: i64,
+    /// Whether the job's pipeline is protected.
+    pub protected: bool,
 }
 
 pub async fn create_job_token(
@@ -514,7 +516,10 @@ pub async fn create_job_token(
 /// A live CI job token and the job's user, in one round trip.
 pub async fn find_job_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<(JobToken, crate::users::User)>> {
     let r = sqlx::query!(
-        r#"SELECT t.id AS tid, t.project_id, t.user_id, u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state,
+        r#"SELECT t.id AS tid, t.project_id, t.user_id,
+                  EXISTS (SELECT 1 FROM ci_builds b JOIN ci_pipelines p ON p.id = b.pipeline_id
+                           WHERE b.id = t.build_id AND p.protected) AS "protected!",
+                  u.id, u.username, u.email, u.name, u.user_type, u.is_admin, u.is_external, u.state,
                   u.namespace_id, u.totp_enabled, u.security_keys_enabled, u.created_at, u.email_verified_at, u.unconfirmed_email, u.avatar_at
              FROM ci_job_tokens t JOIN users u ON u.id = t.user_id
             WHERE t.token_hash = $1 AND t.expires_at > now()"#,
@@ -524,7 +529,7 @@ pub async fn find_job_token(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Optio
     .await?;
     Ok(r.map(|r| {
         (
-            JobToken { id: r.tid, project_id: r.project_id, user_id: r.user_id },
+            JobToken { id: r.tid, project_id: r.project_id, user_id: r.user_id, protected: r.protected },
             crate::users::User {
                 id: r.id,
                 username: r.username,
