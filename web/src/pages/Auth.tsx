@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { startTransition, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { api, ApiError, type S } from "../api/client";
@@ -556,26 +556,27 @@ export function ResetPassword() {
   );
 }
 
-/** The emailed confirmation link: confirmed on arrival by the signed-in
- *  account it belongs to (signed out, the page asks to sign in first). */
+/** The emailed confirmation link: confirmed by the signed-in account it belongs to, once it says
+ *  so (any page can lead here, with a link to someone else's address). Signed out, the page asks
+ *  to sign in first. */
 export function VerifyEmail() {
   const { t } = useTranslation("auth");
   const [params] = useSearchParams();
   const token = params.get("token") ?? "";
   const { user, loading, refresh } = useSession();
   const [state, setState] = useState<{ ok?: string; error?: unknown }>({});
-  const ran = useRef(false);
-  useEffect(() => {
-    if (ran.current || !token || loading || !user) return;
-    ran.current = true;
+  const [busy, setBusy] = useState(false);
+  const confirm = () => {
+    setBusy(true);
     api
       .post<{ email: string }>("/auth/email/confirm", { token })
       .then((r) => {
         setState({ ok: r.email });
         void refresh(); // the banner goes, the profile shows the new address
       })
-      .catch((error) => setState({ error }));
-  }, [token, loading, user]);
+      .catch((error) => setState({ error }))
+      .finally(() => setBusy(false));
+  };
   const back = `/login?next=${encodeURIComponent(`/verify-email?token=${token}`)}`;
   return (
     <AuthLayout title={t("verify.title")}>
@@ -602,9 +603,16 @@ export function VerifyEmail() {
           <ErrorBox error={state.error} />
           <Link to={user ? "/profile" : "/login"}>{user ? t("verify.new_link") : t("sign_in")}</Link>
         </div>
-      ) : (
-        <p className="muted">{t("verify.confirming")}</p>
-      )}
+      ) : user ? (
+        <div className="stack">
+          <p>
+            <Trans t={t} i18nKey="verify.ask" values={{ user: user.username }} components={{ strong: <strong /> }} />
+          </p>
+          <button className="btn primary" aria-busy={busy} disabled={busy} onClick={confirm}>
+            {t("verify.confirm")}
+          </button>
+        </div>
+      ) : null}
     </AuthLayout>
   );
 }

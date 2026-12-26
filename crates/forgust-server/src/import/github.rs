@@ -36,12 +36,12 @@ pub fn api_url(web: &Url) -> Result<Url> {
 }
 
 impl GitHub {
-    pub fn new(api: Url, addrs: Vec<std::net::SocketAddr>, token: &str) -> Result<GitHub> {
+    pub fn new(api: Url, addrs: Vec<std::net::SocketAddr>, token: &str, max_list: usize) -> Result<GitHub> {
         // no token: public repositories only (and GitHub's 60 requests an hour)
         let mut h =
             if token.is_empty() { reqwest::header::HeaderMap::new() } else { Http::header("authorization", &format!("Bearer {token}"))? };
         h.insert("x-github-api-version", reqwest::header::HeaderValue::from_static("2022-11-28"));
-        let http = Http::new(api, addrs, h)?;
+        let http = Http::new(api, addrs, h, max_list)?;
         Ok(GitHub { http, token: token.to_string(), comments: Default::default(), review_comments: Default::default() })
     }
 

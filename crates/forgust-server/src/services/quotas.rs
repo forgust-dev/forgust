@@ -1,6 +1,6 @@
 //! Storage quotas. Every path that adds bytes asks [`room`] first and
 //! writes at most what is left: git push (pre-receive), LFS uploads, CI
-//! artifacts, registry blobs, uploads, and what the server writes itself
+//! artifacts, registry blobs, packages, uploads, and what the server writes itself
 //! ([`check_write`]: commits made in the browser, merges, rebases, imports).
 //! Reading and deleting stay open when full, and so do pushes that bring no
 //! new objects.
@@ -28,7 +28,7 @@ impl Room {
     /// The error every refused write gives.
     pub fn message(&self) -> String {
         format!(
-            "Storage quota reached: {} uses {} of {}. Delete what is no longer needed (artifacts, images, LFS files, uploads) or ask an administrator for more.",
+            "Storage quota reached: {} uses {} of {}. Delete what is no longer needed (artifacts, images, packages, LFS files, uploads) or ask an administrator for more.",
             self.scope,
             bytes(self.used),
             bytes(self.quota)

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::auth::authz::{ProjectAction, can_project};
+use crate::auth::authz::{ProjectAction, asking, can_project};
 use crate::auth::{ClientIp, Principal};
 use crate::error::ApiError;
 use crate::services::images;
@@ -206,13 +206,13 @@ fn valid_name(name: &str) -> bool {
     name.len() <= 255 && re.is_match(name)
 }
 
-/// What a principal may do on a project's images.
+/// What a principal may do on a project's images (asked, not used: [`token`] audits what it grants).
 async fn actions_for(state: &AppState, principal: &Principal, p: &Project) -> RegResult<Vec<String>> {
     let mut actions = Vec::new();
     if can_project(state, principal, ProjectAction::PullImages, p).await? {
         actions.push("pull".to_string());
     }
-    if can_project(state, principal, ProjectAction::PushImages, p).await? {
+    if asking(can_project(state, principal, ProjectAction::PushImages, p)).await? {
         actions.extend(["push".to_string(), "delete".to_string()]);
     }
     Ok(actions)
@@ -270,6 +270,10 @@ async fn token(State(state): State<AppState>, Query(q): Query<TokenQuery>, ip: C
             // answers as one that does not exist
             if granted.is_empty() {
                 continue;
+            }
+            // a pull asks for no more: only a token that can push uses an administrator's rights
+            if principal.is_admin() && granted.iter().any(|a| a != "pull") {
+                can_project(&state, &principal, ProjectAction::PushImages, &p).await?;
             }
             access.push(Access { kind: "repository".into(), name: name.into(), actions: granted });
         }
@@ -1122,6 +1126,23 @@ pub fn address(state: &AppState, full_path: &str) -> Option<crate::api::dto::Reg
     state.cfg.registry.enabled.then(|| crate::api::dto::RegistryAddress { host: host(state), image: image_of(state, full_path) })
 }
 
+/// Whether an image is of this registry.
+pub fn is_ours(state: &AppState, image: &forgust_oci::ImageRef) -> bool {
+    state.cfg.registry.enabled && host(state).eq_ignore_ascii_case(&image.registry)
+}
+
+/// The repository of an image of this registry; None when there is none, or `principal` can't
+/// pull it.
+async fn pullable(state: &AppState, principal: &Principal, image: &forgust_oci::ImageRef) -> anyhow::Result<Option<rdb::Repository>> {
+    let Some((project, name)) = resolve(state, &image.repository).await.map_err(|e| anyhow::anyhow!("{}", e.message))? else {
+        return Ok(None);
+    };
+    if !can_project(state, principal, ProjectAction::PullImages, &project).await? {
+        return Ok(None);
+    }
+    Ok(rdb::repository(&state.db, project.id, &name).await?)
+}
+
 /// The digest `repository:tag` (or `@digest`) of this registry points at,
 /// for a pipeline `user` runs: None when there is no such image, or the user
 /// can't pull it (which says nothing about a private project).
@@ -1130,22 +1151,24 @@ pub async fn pinned_digest(
     user: Option<&forgust_db::users::User>,
     image: &forgust_oci::ImageRef,
 ) -> anyhow::Result<Option<String>> {
-    let Some((project, name)) = resolve(state, &image.repository).await.map_err(|e| anyhow::anyhow!("{}", e.message))? else {
-        return Ok(None);
-    };
     let principal = match user {
         Some(u) => Principal::member(u.clone()),
         None => Principal::Anonymous,
     };
-    if !can_project(state, &principal, ProjectAction::PullImages, &project).await? {
-        return Ok(None);
-    }
-    let Some(repo) = rdb::repository(&state.db, project.id, &name).await? else { return Ok(None) };
+    let Some(repo) = pullable(state, &principal, image).await? else { return Ok(None) };
     let m = match &image.digest {
         Some(d) => rdb::manifest(&state.db, repo.id, d).await?,
         None => rdb::manifest_by_tag(&state.db, repo.id, image.reference()).await?,
     };
     Ok(m.map(|m| m.digest))
+}
+
+/// The tags of an image of this registry, but those that say a commit; None when there is no
+/// such image, or `principal` can't pull it.
+pub async fn tag_names(state: &AppState, principal: &Principal, image: &forgust_oci::ImageRef) -> anyhow::Result<Option<Vec<String>>> {
+    let Some(repo) = pullable(state, principal, image).await? else { return Ok(None) };
+    let tags = rdb::tags(&state.db, repo.id, "", i64::MAX).await?;
+    Ok(Some(tags.into_iter().filter(|t| !t.is_sha).map(|t| t.name).collect()))
 }
 
 /// The registry's periodic work (with the CI sweep): stale uploads, cleanup

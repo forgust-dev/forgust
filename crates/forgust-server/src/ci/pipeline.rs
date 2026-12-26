@@ -212,13 +212,13 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
     if protected && let Some(m) = &mr {
         protected = ref_is_protected(state, t.project_id, &m.target_branch, false).await?
             && match &user {
-                Some(u) => crate::ci::may_run(
+                Some(u) => crate::auth::authz::asking(crate::ci::may_run(
                     state,
                     &crate::auth::Principal::User { user: u.clone(), scopes: None },
                     &project,
                     &m.source_branch,
                     false,
-                )
+                ))
                 .await
                 .unwrap_or(false),
                 None => false,
@@ -472,6 +472,11 @@ async fn admit_or_stop(
 /// pipeline there could deadlock with that one's [`process`]. An error is
 /// logged: the job then waits its turn.
 async fn admitted(state: &AppState, b: &Build, status: &str) {
+    if status == "pending"
+        && let Err(e) = crate::ci::environments::deploys(state, b).await
+    {
+        tracing::warn!(job = b.id, error = %e, "a deployment not checked for the audit log");
+    }
     let done = async {
         if !matches!(status, "pending" | "waiting_for_resource") {
             return Ok(());
@@ -524,7 +529,8 @@ pub async fn may_replace_pipeline(state: &AppState, user_id: Option<i64>, pipeli
     let Some(pipeline) = forgust_db::ci::pipeline(&state.db, pipeline_id).await? else { return Ok(false) };
     let Some(project) = forgust_db::projects::find(&state.db, pipeline.project_id).await? else { return Ok(false) };
     let principal = crate::auth::Principal::User { user, scopes: None };
-    crate::ci::may_run(state, &principal, &project, &pipeline.git_ref, pipeline.tag).await.map_err(|e| anyhow::anyhow!("{e}"))
+    let may = crate::ci::may_run(state, &principal, &project, &pipeline.git_ref, pipeline.tag);
+    crate::auth::authz::asking(may).await.map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 /// The next attempt of `ended`, which retries itself: canceled when a

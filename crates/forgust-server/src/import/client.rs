@@ -19,6 +19,12 @@ const MAX_WAIT: Duration = Duration::from_secs(65 * 60);
 const PER_PAGE: usize = 100;
 /// The most of a page [`Http::first`] reads.
 const MAX_FIRST: usize = 8 << 20;
+/// The most of one answer that is read: a source is any address someone typed, and may never end.
+pub const MAX_BODY: usize = 64 << 20;
+/// The most of a whole list, all its pages, an import reads.
+pub const IMPORT_LIST: usize = 1 << 30;
+/// The same while a form is filled in: the groups or the projects to choose from.
+pub const FORM_LIST: usize = 64 << 20;
 /// Safety stop for runaway pagination.
 const MAX_PAGES: usize = 2000;
 
@@ -31,6 +37,26 @@ pub struct Http {
     pub waiting: Arc<tokio::sync::watch::Sender<i64>>,
     /// The page-size query parameter: `per_page` (GitLab, GitHub) or `limit` (Gitea).
     page_param: &'static str,
+    /// The most a list may hold, in bytes, all its pages together.
+    max_list: usize,
+}
+
+/// An answer's body, refused past `max` bytes.
+pub async fn body(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>> {
+    let path = resp.url().path().to_string();
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| SourceError::Transient(format!("{path}: {e}")))? {
+        if out.len() + chunk.len() > max {
+            return Err(SourceError::Other(format!("{path}: the answer is too large")));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// `body`, read as JSON.
+pub fn parsed<T: DeserializeOwned>(path: &str, body: &[u8]) -> Result<T> {
+    serde_json::from_slice(body).map_err(|e| SourceError::Other(format!("{path}: unexpected answer: {e}")))
 }
 
 /// The source's URL after the SSRF check: http(s), no credentials, and the
@@ -47,7 +73,7 @@ pub async fn checked_url(raw: &str, allow_local: bool) -> Result<(Url, Vec<Socke
 impl Http {
     /// `api` is the API root (`https://gitlab.example.com/api/v4/`); `auth` the
     /// headers that carry the token.
-    pub fn new(api: Url, addrs: Vec<SocketAddr>, auth: HeaderMap) -> Result<Http> {
+    pub fn new(api: Url, addrs: Vec<SocketAddr>, auth: HeaderMap, max_list: usize) -> Result<Http> {
         let host = api.host_str().unwrap_or_default().to_string();
         let mut headers = auth;
         headers.insert(reqwest::header::USER_AGENT, HeaderValue::from_static("Forgust-importer"));
@@ -60,7 +86,7 @@ impl Http {
             .default_headers(headers)
             .build()
             .map_err(|e| SourceError::Other(e.to_string()))?;
-        Ok(Http { client, api, addrs, waiting: Arc::new(tokio::sync::watch::Sender::new(0)), page_param: "per_page" })
+        Ok(Http { client, api, addrs, waiting: Arc::new(tokio::sync::watch::Sender::new(0)), page_param: "per_page", max_list })
     }
 
     /// Ask for pages with `name` instead of `per_page`.
@@ -92,7 +118,7 @@ impl Http {
         let mut url = self.url(path)?;
         url.query_pairs_mut().extend_pairs(query);
         let resp = self.send_with(Method::GET, url.clone(), false).await?;
-        resp.json::<T>().await.map_err(|e| SourceError::Other(format!("{}: unexpected answer: {e}", url.path())))
+        parsed(url.path(), &body(resp, MAX_BODY).await?)
     }
 
     /// The first page of a list, `n` items at most, and whether it has another: asked once, whatever
@@ -101,21 +127,14 @@ impl Http {
         let mut url = self.url(path)?;
         url.query_pairs_mut().extend_pairs(query).append_pair(self.page_param, &n.to_string());
         let failed = |e: reqwest::Error| SourceError::Transient(e.to_string());
-        let mut resp = self.client.get(url.clone()).send().await.map_err(failed)?;
+        let resp = self.client.get(url.clone()).send().await.map_err(failed)?;
         match resp.status() {
             s if s.is_success() => {}
             StatusCode::NOT_FOUND => return Err(SourceError::NotFound(url.path().to_string())),
             s => return Err(SourceError::Refused(format!("{}: {s}", url.path()))),
         }
         let more = next_link(resp.headers()).is_some();
-        let mut body = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(failed)? {
-            if body.len() + chunk.len() > MAX_FIRST {
-                return Err(SourceError::Other(format!("{}: the answer is too large", url.path())));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        let page = serde_json::from_slice(&body).map_err(|e| SourceError::Other(format!("{}: unexpected answer: {e}", url.path())))?;
+        let page = parsed(url.path(), &body(resp, MAX_FIRST).await?)?;
         Ok((page, more))
     }
 
@@ -181,7 +200,7 @@ impl Http {
         let mut url = self.url(path)?;
         url.query_pairs_mut().extend_pairs(query);
         let resp = self.send(Method::GET, url.clone()).await?;
-        resp.json::<T>().await.map_err(|e| SourceError::Other(format!("{}: unexpected answer: {e}", url.path())))
+        parsed(url.path(), &body(resp, MAX_BODY).await?)
     }
 
     /// Raw body (files), None when not found.
@@ -189,7 +208,7 @@ impl Http {
         let mut url = self.url(path)?;
         url.query_pairs_mut().extend_pairs(query);
         match self.send(Method::GET, url).await {
-            Ok(r) => Ok(Some(r.text().await.map_err(|e| SourceError::Transient(e.to_string()))?)),
+            Ok(r) => Ok(Some(String::from_utf8_lossy(&body(r, MAX_BODY).await?).into_owned())),
             Err(SourceError::NotFound(_)) => Ok(None),
             Err(e) => Err(e),
         }
@@ -202,11 +221,13 @@ impl Http {
         let per = PER_PAGE.to_string();
         url.query_pairs_mut().extend_pairs(query).append_pair(self.page_param, &per);
         let mut out = Vec::new();
+        let mut left = self.max_list;
         for _ in 0..MAX_PAGES {
             let resp = self.send(Method::GET, url.clone()).await?;
             let next = next_link(resp.headers());
-            let page: Vec<T> = resp.json().await.map_err(|e| SourceError::Other(format!("{}: unexpected answer: {e}", url.path())))?;
-            out.extend(page);
+            let page = body(resp, left.min(MAX_BODY)).await?;
+            left -= page.len();
+            out.extend(parsed::<Vec<T>>(url.path(), &page)?);
             match next {
                 // only follow links on the same host (pinned client)
                 Some(n) if n.host_str() == self.api.host_str() => url = n,
@@ -233,7 +254,7 @@ impl Http {
         if let Some(last) = link(resp.headers(), "last") {
             return Ok(last.query_pairs().find(|(k, _)| k == "page").and_then(|(_, v)| v.parse().ok()));
         }
-        let items: Vec<serde_json::Value> = resp.json().await.unwrap_or_default();
+        let items: Vec<serde_json::Value> = parsed("", &body(resp, MAX_BODY).await?).unwrap_or_default();
         Ok(Some(items.len() as i64))
     }
 }
@@ -403,7 +424,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let http = Http::new(Url::parse(&format!("http://{addr}/api/")).unwrap(), vec![addr], HeaderMap::new()).unwrap();
+        let http = Http::new(Url::parse(&format!("http://{addr}/api/")).unwrap(), vec![addr], HeaderMap::new(), IMPORT_LIST).unwrap();
         let mut waiting = http.waiting.subscribe();
         let watcher = tokio::spawn(async move {
             let mut seen = Vec::new();
@@ -421,5 +442,37 @@ mod tests {
         let seen = watcher.await.unwrap();
         assert!(seen[0] > chrono::Utc::now().timestamp() - 5, "{seen:?}");
         assert_eq!(seen[1], 0, "cleared once the wait is over");
+    }
+
+    /// A source that never stops answering, in one body or page after page, is given up on.
+    #[tokio::test]
+    async fn an_endless_answer_is_refused() {
+        let app = axum::Router::new()
+            .route(
+                "/api/endless",
+                axum::routing::get(|| async {
+                    let spaces =
+                        futures::stream::repeat_with(|| Ok::<_, std::io::Error>(axum::body::Bytes::from_static(&[b' '; 64 << 10])));
+                    axum::body::Body::from_stream(spaces)
+                }),
+            )
+            .route(
+                "/api/pages",
+                axum::routing::get(|h: HeaderMap| async move {
+                    let host = h["host"].to_str().unwrap();
+                    ([("link", format!("<http://{host}/api/pages>; rel=\"next\""))], format!("[\"{}\"]", "x".repeat(1000)))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = Http::new(Url::parse(&format!("http://{addr}/api/")).unwrap(), vec![addr], HeaderMap::new(), 10_000).unwrap();
+        let too_large = |e: SourceError| assert!(e.to_string().contains("the answer is too large"), "{e}");
+        too_large(http.get::<Vec<String>>("endless", &[]).await.unwrap_err());
+        too_large(http.get_no_wait::<Vec<String>>("endless", &[]).await.unwrap_err());
+        too_large(http.get_text("endless", &[]).await.unwrap_err());
+        too_large(http.count("endless", &[]).await.unwrap_err());
+        too_large(http.all::<String>("endless", &[]).await.unwrap_err());
+        too_large(http.all::<String>("pages", &[]).await.unwrap_err());
     }
 }

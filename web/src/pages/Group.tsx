@@ -309,6 +309,7 @@ function GroupSettings({ group, page }: { group: S["GroupDetail"]; page: string 
               // not words: the part to replace
               httpUrl: `${group.web_url}/PROJECT.git`,
               registry: group.registry && { host: group.registry.host, image: `${group.registry.image}/PROJECT` },
+              packages: group.packages?.python,
               apiUrl: `${window.location.origin}/api/v1/groups/${group.id}`,
               bots: group.kind === "group",
             }}

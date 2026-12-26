@@ -27,6 +27,7 @@ pub mod mr;
 pub mod mr_lines;
 pub mod notifications;
 pub mod openapi;
+pub mod packages;
 pub mod projects;
 pub mod registry;
 pub mod releases;
@@ -257,6 +258,12 @@ pub fn router() -> Router<AppState> {
         .route("/admin/renovate/host_rules", get(renovate::admin_host_rules).post(renovate::admin_add_host_rule))
         .route("/admin/renovate/host_rules/{rule_id}", delete(renovate::admin_delete_host_rule))
         .route("/projects/{id}/registry", get(registry::info))
+        .route("/projects/{id}/packages", get(packages::list))
+        .route("/projects/{id}/packages/{package_id}", get(packages::show).delete(packages::delete))
+        .route("/projects/{id}/packages/{package_id}/versions/{version}", get(packages::version).delete(packages::delete_version))
+        .route("/projects/{id}/packages/{package_id}/versions/{version}/yank", post(packages::yank))
+        .route("/projects/{id}/packages/{package_id}/versions/{version}/unyank", post(packages::unyank))
+        .route("/projects/{id}/packages/{package_id}/files/{file_id}", get(packages::file))
         .route("/projects/{id}/registry/newest", get(registry::newest))
         .route("/projects/{id}/environments", get(environments::list))
         .route("/projects/{id}/environments/{env_id}", get(environments::show).delete(environments::delete))
@@ -407,6 +414,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/pipeline_schedules/{sid}/play", post(ci::play_schedule))
         // instance administration
         .route("/admin/overview", get(admin::overview))
+        .route("/admin/image_versions", post(admin::image_versions))
         .route("/admin/storage", get(admin::storage))
         .route("/admin/projects", get(admin::projects))
         .route("/admin/projects/{id}/maintenance", post(admin::project_maintenance))

@@ -1,0 +1,153 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v.id, v.package_id, v.version, v.metadata ->> 'summary' AS summary, v.yanked_at, v.yanked_reason, v.created_at,\n                  u.username AS \"published_by?\", b.id AS \"job_id?\", b.name AS \"job_name?\", c.sha AS \"sha?\",\n                  (SELECT coalesce(sum(size), 0)::bigint FROM package_files WHERE version_id = v.id) AS \"size!\"\n             FROM packages p JOIN package_versions v ON v.package_id = p.id\n             LEFT JOIN users u ON u.id = v.published_by\n             LEFT JOIN ci_builds b ON b.id = v.build_id\n             LEFT JOIN ci_pipelines c ON c.id = b.pipeline_id\n            WHERE p.project_id = $1 AND p.format = $2 AND ($3::bigint IS NULL OR p.id = $3)\n              AND ($4::text IS NULL OR v.version_key = $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "package_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "package_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "summary",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "yanked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "yanked_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "yanked_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "yanked_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "package_versions",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "published_by?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "job_id?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "job_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_builds",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "sha?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "sha"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "size!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "b98b187883771f7053bd08397070bf0dae618c72d3933ec0f5f36ba2f04602ce"
+}

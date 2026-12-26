@@ -162,21 +162,19 @@ async fn presigned(state: &AppState, u: &Upload) -> ApiResult<Option<Response>> 
     if INLINE.contains(&u.content_type.as_str()) {
         return Ok(None);
     }
-    let disposition = crate::blob::disposition(&u.filename, false);
-    let url = state
-        .blobs
-        .presigned_download(&u.blob_key, std::time::Duration::from_secs(300), "application/octet-stream", &disposition)
-        .await
-        .map_err(ApiError::Internal)?;
-    Ok(url.map(|url| {
-        let mut r = Response::new(axum::body::Body::empty());
-        *r.status_mut() = axum::http::StatusCode::FOUND;
-        if let Ok(v) = HeaderValue::from_str(url.as_str()) {
-            r.headers_mut().insert(header::LOCATION, v);
-        }
-        r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        r
-    }))
+    presigned_file(state, &u.blob_key, &u.filename).await.map_err(ApiError::Internal)
+}
+
+/// The way to download a stored file from S3 itself, for minutes; none where the store has no links.
+pub async fn presigned_file(state: &AppState, key: &str, name: &str) -> anyhow::Result<Option<Response>> {
+    let disposition = crate::blob::disposition(name, false);
+    let ttl = std::time::Duration::from_secs(300);
+    let Some(url) = state.blobs.presigned_download(key, ttl, "application/octet-stream", &disposition).await? else { return Ok(None) };
+    let mut r = Response::new(axum::body::Body::empty());
+    *r.status_mut() = axum::http::StatusCode::FOUND;
+    r.headers_mut().insert(header::LOCATION, HeaderValue::from_str(url.as_str())?);
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(Some(r))
 }
 
 /// A file people put on this origin, served so it cannot run here: a few image

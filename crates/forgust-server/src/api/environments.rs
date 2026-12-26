@@ -23,15 +23,16 @@ pub struct ListQuery {
 
 /// Who may stop which of a project's environments: push access and, for a
 /// protected one, the level its rule asks (stopping it is deploying to it).
+/// It only answers: what stops one audits it.
 async fn stop_rule(state: &AppState, v: &Principal, p: &forgust_db::projects::Project) -> ApiResult<impl Fn(&str) -> bool + use<>> {
-    let push = crate::auth::authz::can_project(state, v, ProjectAction::Push, p).await?;
+    let push = crate::auth::authz::asking(crate::auth::authz::can_project(state, v, ProjectAction::Push, p)).await?;
     let rules = edb::protected(&state.db, p.id).await?;
     let level = match v.user() {
         _ if v.is_admin() => forgust_db::access::OWNER,
         Some(u) => forgust_db::authz::project_level(&state.db, u.id, p.id).await?.unwrap_or(0),
         None => 0,
     };
-    Ok(move |name: &str| push && !rules.iter().any(|r| r.matches(name) && level < r.deploy_access_level))
+    Ok(move |name: &str| push && crate::ci::environments::may_deploy_to(&rules, name, level))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -138,8 +139,15 @@ pub async fn stop(
         return Err(ApiError::forbidden("this environment is protected: you may not stop it"));
     }
     crate::ci::environments::stop(&state, p.id, e.id, Some(me.id)).await?;
+    let after = edb::find(&state.db, p.id, env_id).await?.ok_or(ApiError::NotFound)?;
+    // with an `on_stop` job, that job deploys (and says so)
+    if e.state != "stopped" && after.state == "stopped" {
+        let rules = edb::protected(&state.db, p.id).await?;
+        let enough = |own: i16| crate::ci::environments::may_deploy_to(&rules, &e.name, own);
+        crate::auth::authz::past_rule(&state, &principal, p.id, "Deploy", enough).await;
+    }
     services::audit(&state, &principal, "environment_stopped", Some(("project", p.id)), json!({ "environment": e.name }), None).await;
-    Ok(Json(edb::find(&state.db, p.id, env_id).await?.ok_or(ApiError::NotFound)?))
+    Ok(Json(after))
 }
 
 /// Delete a stopped environment and its deployment history.
@@ -150,9 +158,11 @@ pub async fn delete(
     Path((id, env_id)): Path<(String, i64)>,
 ) -> ApiResult<Json<Value>> {
     let p = project_for(&state, &principal, &id, ProjectAction::Admin).await?;
+    let e = edb::find(&state.db, p.id, env_id).await?.ok_or(ApiError::NotFound)?;
     if !edb::delete(&state.db, p.id, env_id).await? {
         return Err(ApiError::conflict("only a stopped environment can be deleted"));
     }
+    services::audit(&state, &principal, "environment_deleted", Some(("project", p.id)), json!({ "environment": e.name }), None).await;
     Ok(Json(json!({ "ok": true })))
 }
 

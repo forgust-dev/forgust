@@ -93,7 +93,7 @@ pub async fn update_me(
                 &u.email,
                 "Your email address is being changed",
                 &format!(
-                    "Hello {},\n\nSomeone signed in as you asked to move your Forgust account to {email}. It moves once that address confirms.\n\nIf it was not you, change your password now: that ends every other session.\n",
+                    "Hello {},\n\nSomeone signed in as you asked to move your Forgust account to {email}. It moves once that address confirms.\n\nIf it was not you, change your password now: that ends every other session, and the address does not change.\n",
                     u.username
                 ),
             )
@@ -199,6 +199,8 @@ pub async fn change_password(
     users::validate_password(&req.new)?;
     forgust_db::users::set_password(&state.db, u.id, &crypto::hash_password_gated(&req.new).await?).await?;
     reauthed.spend(&state).await?;
+    // nor does an address they asked for take over the account once its link is opened
+    forgust_db::users::set_unconfirmed_email(&state.db, u.id, None).await?;
     // whoever else is signed in (perhaps with the old password) is signed out
     forgust_db::sessions::delete_others(&state.db, u.id, &current_token_hash(&state, &jar)).await?;
     services::audit(&state, &p, "password_changed", Some(("user", u.id)), json!({}), None).await;
@@ -454,15 +456,27 @@ pub async fn delete_key(State(state): State<AppState>, SignedIn(u, p): SignedIn,
 
 // ------------------------------------------------------------------ personal access tokens
 
-pub const TOKEN_SCOPES: &[&str] =
-    &["api", "read_api", "read_user", "read_repository", "write_repository", "read_registry", "write_registry", "mcp", "admin_mode"];
+pub const TOKEN_SCOPES: &[&str] = &[
+    "api",
+    "read_api",
+    "read_user",
+    "read_repository",
+    "write_repository",
+    "read_registry",
+    "write_registry",
+    "read_package_registry",
+    "write_package_registry",
+    "mcp",
+    "admin_mode",
+];
 
 #[derive(Deserialize, ToSchema)]
 pub struct CreateToken {
     pub name: String,
     /// `api` (everything), `read_api`, `read_user`; the code alone, `read_repository` or `write_repository`; the
-    /// registry's images and charts alone, `read_registry` or `write_registry`; `mcp` (an AI assistant that only
-    /// reads); `admin_mode`, for an administrator's.
+    /// registry's images and charts alone, `read_registry` or `write_registry`; the packages alone,
+    /// `read_package_registry` or `write_package_registry`; `mcp` (an AI assistant that only reads); `admin_mode`, for
+    /// an administrator's.
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
 }

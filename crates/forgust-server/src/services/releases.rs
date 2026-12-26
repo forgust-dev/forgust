@@ -5,7 +5,7 @@
 //!
 //! Developers create and change releases, and so do CI jobs of the project
 //! (job tokens) whose user is a Developer; on a protected tag, only those its
-//! rule lets create it, as in GitLab. Files stay when their links go (a
+//! rule lets create it, as in GitLab, and only from a protected pipeline. Files stay when their links go (a
 //! link may point at any upload of the project, a comment's image included):
 //! they are deleted with the project.
 
@@ -59,6 +59,7 @@ pub struct ReleaseChange<'a> {
 /// Which of a project's releases one may create, change and delete: to show it (nothing is audited).
 pub struct Rights {
     push: bool,
+    unprotected_job: bool,
     level: i16,
     rules: Vec<ProtectedTag>,
 }
@@ -66,7 +67,7 @@ pub struct Rights {
 impl Rights {
     /// The release of `tag`: a protected one as its rule says who may create it.
     pub fn on(&self, tag: &str) -> bool {
-        self.push && tag_refusal(&self.rules, tag, self.level).is_none()
+        self.push && tag_refusal(&self.rules, tag, self.level).is_none() && !(self.unprotected_job && self.protects(tag))
     }
 
     /// A protected tag rule matches `tag`.
@@ -80,7 +81,7 @@ pub async fn rights(state: &AppState, principal: &Principal, p: &Project) -> Api
     let level = crate::hooks::push_level(state, principal, p.id).await?;
     let push =
         if is_own_job(principal, p) { level >= DEVELOPER && !p.archived() } else { project_role(state, principal, p).await?.can_push };
-    Ok(Rights { push, level, rules })
+    Ok(Rights { push, unprotected_job: matches!(principal, Principal::Job { protected: false, .. }), level, rules })
 }
 
 /// Developer+ (or a CI job of this project acting for one) and, on a protected tag, whom its
@@ -90,11 +91,30 @@ async fn require_release(state: &AppState, principal: &Principal, p: &Project, t
     require_tag(state, principal, p, tag).await
 }
 
+/// A job acts as its user, but runs what its commit says, which who retried it, rebased or stopped
+/// an environment may never have read. A new protected tag starts a protected pipeline of that
+/// commit, so only a job of a protected pipeline touches one.
+pub async fn refuse_unprotected_job(state: &AppState, p: &Project, tag: &str) -> ApiResult<()> {
+    if forgust_db::protected_branches::tags(&state.db, p.id).await?.iter().any(|r| r.matches(tag)) {
+        return Err(ApiError::forbidden(format!(
+            "{tag} is a protected tag: only a job of a protected branch or tag may create or change its release"
+        )));
+    }
+    Ok(())
+}
+
 async fn require_tag(state: &AppState, principal: &Principal, p: &Project, tag: &str) -> ApiResult<()> {
+    if matches!(principal, Principal::Job { protected: false, .. }) {
+        refuse_unprotected_job(state, p, tag).await?;
+    }
     let rules = forgust_db::protected_branches::tags(&state.db, p.id).await?;
     let level = crate::hooks::push_level(state, principal, p.id).await?;
     match tag_refusal(&rules, tag, level) {
-        None => Ok(()),
+        None => {
+            let enough = |own: i16| own < DEVELOPER || tag_refusal(&rules, tag, own).is_none();
+            crate::auth::authz::past_rule(state, principal, p.id, "Push", enough).await;
+            Ok(())
+        }
         Some(None) => Err(ApiError::forbidden(format!("{tag} is a protected tag: no one may create or change its release"))),
         Some(Some(role)) => {
             Err(ApiError::forbidden(format!("{tag} is a protected tag: its release requires the {} role", forgust_db::access::name(role))))

@@ -92,7 +92,7 @@
   "storage": {
     "description": "What the organization's projects keep (repositories, LFS, CI artifacts and logs, images, uploads), against its storage quota.",
     "quota": "Quota of {{group}}, shared by all its projects",
-    "full": "Once it is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused in every project of {{group}}. Administrators set quotas.",
+    "full": "Once it is full, new pushes, commits, merges, LFS files, CI artifacts, images, packages and uploads are refused in every project of {{group}}. Administrators set quotas.",
     "no_quota": "{{group}} keeps <strong>{{size}}</strong>. No storage quota."
   }
 }

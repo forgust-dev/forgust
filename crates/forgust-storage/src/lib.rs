@@ -38,6 +38,9 @@ pub enum StorageError {
     Conflict(Vec<String>),
     #[error("ref {0} changed concurrently")]
     RefChanged(String),
+    /// `a` and `a/b` are a file and a folder of the same name: git has one or the other.
+    #[error("git cannot have the ref {name} beside {existing}")]
+    RefInTheWay { name: String, existing: String },
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
     #[error("too many git processes are running; try again")]
@@ -78,6 +81,7 @@ pub trait Storage: Send + Sync + 'static {
     /// Spawn `git upload-pack` / `git receive-pack` and hand back its pipes.
     async fn spawn_service(&self, repo: i64, service: GitService, opts: ServiceOptions) -> Result<ServiceProcess>;
 
+    /// The commit a revision names. A full ref name (`refs/heads/x`) names that ref and nothing else.
     async fn resolve(&self, repo: i64, rev: &str) -> Result<Option<String>>;
     async fn refs(&self, repo: i64, prefix: &str) -> Result<Vec<RefInfo>>;
     async fn tree(&self, repo: i64, commit: &str, path: &str) -> Result<Vec<TreeEntry>>;

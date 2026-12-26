@@ -158,6 +158,8 @@ pub struct StorageKinds {
     pub job_logs_live: i64,
     /// Each image layer once.
     pub registry: i64,
+    /// Files of packages.
+    pub packages: i64,
     pub uploads: i64,
 }
 
@@ -171,6 +173,8 @@ pub struct ProjectStorage {
     /// `artifacts`, `ci_caches` and `job_logs_archived` together).
     pub artifacts: i64,
     pub registry: i64,
+    /// Files of its packages.
+    pub packages: i64,
     pub uploads: i64,
     pub total: i64,
     /// Its own storage quota.
@@ -200,6 +204,7 @@ pub async fn storage_kinds(e: impl PgExecutor<'_>) -> Result<StorageKinds> {
              (SELECT coalesce(sum(octet_length(data)), 0) FROM ci_job_trace_chunks)::bigint AS "logs_live!",
              (SELECT coalesce(sum(size), 0) FROM ci_caches)::bigint AS "ci_caches!",
              (SELECT coalesce(sum(size), 0) FROM registry_blobs)::bigint AS "registry!",
+             (SELECT coalesce(sum(size), 0) FROM package_files)::bigint AS "packages!",
              (SELECT coalesce(sum(size), 0) FROM uploads)::bigint AS "uploads!""#
     )
     .fetch_one(e)
@@ -212,6 +217,7 @@ pub async fn storage_kinds(e: impl PgExecutor<'_>) -> Result<StorageKinds> {
         job_logs_archived: r.logs_archived,
         job_logs_live: r.logs_live,
         registry: r.registry,
+        packages: r.packages,
         uploads: r.uploads,
     })
 }
@@ -227,17 +233,18 @@ pub async fn largest_projects(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<
                           FROM (SELECT DISTINCT r.project_id, l.digest FROM registry_repository_blobs l
                                   JOIN registry_repositories r ON r.id = l.repository_id) d
                           JOIN registry_blobs b ON b.digest = d.digest GROUP BY 1),
+                pkg AS (SELECT project_id, sum(size) AS b FROM package_files GROUP BY 1),
                 up AS (SELECT project_id, sum(size) AS b FROM uploads GROUP BY 1)
            SELECT p.id AS "project_id!", r.path AS "full_path!", p.repository_bytes AS "repository!",
                   coalesce(lfs.b, 0)::bigint AS "lfs!", coalesce(art.b, 0)::bigint AS "artifacts!",
-                  coalesce(reg.b, 0)::bigint AS "registry!", coalesce(up.b, 0)::bigint AS "uploads!",
-                  (p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(up.b, 0))::bigint AS "total!",
+                  coalesce(reg.b, 0)::bigint AS "registry!", coalesce(pkg.b, 0)::bigint AS "packages!", coalesce(up.b, 0)::bigint AS "uploads!",
+                  (p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(pkg.b, 0) + coalesce(up.b, 0))::bigint AS "total!",
                   nullif(p.quota_bytes, 0) AS quota
              FROM projects p
              JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
              LEFT JOIN lfs ON lfs.project_id = p.id LEFT JOIN art ON art.project_id = p.id
-             LEFT JOIN reg ON reg.project_id = p.id LEFT JOIN up ON up.project_id = p.id
-            ORDER BY 8 DESC, 2 LIMIT $1"#,
+             LEFT JOIN reg ON reg.project_id = p.id LEFT JOIN pkg ON pkg.project_id = p.id LEFT JOIN up ON up.project_id = p.id
+            ORDER BY 9 DESC, 2 LIMIT $1"#,
         limit
     )
     .fetch_all(e)
@@ -251,6 +258,7 @@ pub async fn largest_projects(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<
             lfs: r.lfs,
             artifacts: r.artifacts,
             registry: r.registry,
+            packages: r.packages,
             uploads: r.uploads,
             total: r.total,
             quota: r.quota,
@@ -269,12 +277,13 @@ pub async fn largest_namespaces(e: impl PgExecutor<'_>, limit: i64) -> Result<Ve
                           FROM (SELECT DISTINCT r.project_id, l.digest FROM registry_repository_blobs l
                                   JOIN registry_repositories r ON r.id = l.repository_id) d
                           JOIN registry_blobs b ON b.digest = d.digest GROUP BY 1),
+                pkg AS (SELECT project_id, sum(size) AS b FROM package_files GROUP BY 1),
                 up AS (SELECT project_id, sum(size) AS b FROM uploads GROUP BY 1),
                 per AS (SELECT p.id, n.traversal_ids[1] AS root,
-                               p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(up.b, 0) AS b
+                               p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(pkg.b, 0) + coalesce(up.b, 0) AS b
                           FROM projects p JOIN namespaces n ON n.id = p.namespace_id
                           LEFT JOIN lfs ON lfs.project_id = p.id LEFT JOIN art ON art.project_id = p.id
-                          LEFT JOIN reg ON reg.project_id = p.id LEFT JOIN up ON up.project_id = p.id)
+                          LEFT JOIN reg ON reg.project_id = p.id LEFT JOIN pkg ON pkg.project_id = p.id LEFT JOIN up ON up.project_id = p.id)
            SELECT root AS "namespace_id!", r.path AS "full_path!", n.kind AS "kind!", count(*) AS "projects!",
                   coalesce(sum(per.b), 0)::bigint AS "total!",
                   nullif(coalesce(n.quota_bytes, (SELECT namespace_quota_bytes FROM instance_settings)), 0) AS quota, n.quota_bytes AS own_quota
@@ -326,18 +335,19 @@ pub async fn projects(e: impl PgExecutor<'_>, search: &str, sort: &str, limit: i
                           FROM (SELECT DISTINCT r.project_id, l.digest FROM registry_repository_blobs l
                                   JOIN registry_repositories r ON r.id = l.repository_id) d
                           JOIN registry_blobs b ON b.digest = d.digest GROUP BY 1),
+                pkg AS (SELECT project_id, sum(size) AS b FROM package_files GROUP BY 1),
                 up AS (SELECT project_id, sum(size) AS b FROM uploads GROUP BY 1)
            SELECT p.id, r.path AS "full_path!", p.name, p.visibility, p.repository_bytes AS repository,
-                  (p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(up.b, 0))::bigint AS "total!",
+                  (p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(pkg.b, 0) + coalesce(up.b, 0))::bigint AS "total!",
                   (SELECT count(*) FROM merge_requests m WHERE m.project_id = p.id AND m.state = 'opened') AS "open_merge_requests!",
                   (SELECT count(*) FROM ci_pipelines c WHERE c.project_id = p.id AND c.created_at > now() - interval '30 days') AS "pipelines_30_days!",
                   p.created_at, p.last_activity_at
              FROM projects p
              JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
              LEFT JOIN lfs ON lfs.project_id = p.id LEFT JOIN art ON art.project_id = p.id
-             LEFT JOIN reg ON reg.project_id = p.id LEFT JOIN up ON up.project_id = p.id
+             LEFT JOIN reg ON reg.project_id = p.id LEFT JOIN pkg ON pkg.project_id = p.id LEFT JOIN up ON up.project_id = p.id
             WHERE $1 = '' OR strpos(lower(r.path), lower($1)) > 0 OR strpos(lower(p.name), lower($1)) > 0
-            ORDER BY CASE WHEN $2 = 'size' THEN (p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(up.b, 0)) END DESC NULLS LAST,
+            ORDER BY CASE WHEN $2 = 'size' THEN (p.repository_bytes + coalesce(lfs.b, 0) + coalesce(art.b, 0) + coalesce(reg.b, 0) + coalesce(pkg.b, 0) + coalesce(up.b, 0)) END DESC NULLS LAST,
                      CASE WHEN $2 = 'name' THEN r.path END,
                      p.last_activity_at DESC
             LIMIT $3 OFFSET $4"#,
@@ -502,6 +512,7 @@ pub async fn blob_key_status(e: impl PgExecutor<'_>, keys: &[String]) -> Result<
                OR (k LIKE 'ci/%' AND EXISTS (SELECT 1 FROM ci_job_artifacts a WHERE a.blob_key = k))
                OR (k LIKE 'ci/caches/%' AND EXISTS (SELECT 1 FROM ci_caches c WHERE c.blob_key = k))
                OR (k LIKE 'ci/%' AND EXISTS (SELECT 1 FROM ci_runner_uploads u WHERE u.blob_key = k))
+               OR (k LIKE 'packages/%' AND EXISTS (SELECT 1 FROM package_files f WHERE f.blob_key = k))
                OR (k LIKE 'uploads/%' AND EXISTS (SELECT 1 FROM uploads u WHERE u.blob_key = k))
                OR (k LIKE 'lfs/%' AND EXISTS (SELECT 1 FROM lfs_objects o WHERE o.oid = split_part(k, '/', 4)))
                OR (k LIKE 'registry/blobs/%'

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM merge_request_backports b USING merge_requests m\n          WHERE m.id = b.merge_request_id AND m.project_id = $1 AND b.state = 'waiting' AND NOT b.pushed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4736399ca1ca92838c61e1d2ee73785c255cee120edcd8433920b4f5230b051d"
+}

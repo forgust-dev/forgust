@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE merge_requests SET state = 'merged', merge_commit_sha = $2, merged_by = $3, merged_at = now(), updated_at = now(),\n                auto_merge_by = NULL, auto_merge_method = NULL, auto_merge_sha = NULL, merged_onto = $4 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c8680f3d0b26407b53332f5c6886649f66f53c1adf082b0d6129df57a00bb240"
+}

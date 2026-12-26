@@ -172,13 +172,21 @@ struct CommitMeta {
     message: String,
 }
 
+/// Whether `name` may be read as what `git describe` prints: `v1-2-gabc1234`, even
+/// `refs/heads/v1-2-gabc1234`, is the commit `abc1234` for git when there is no such ref, and for
+/// gitoxide even when there is one.
+fn reads_as_described(name: &str) -> bool {
+    name.rsplit_once("-g").is_some_and(|(_, sha)| !sha.is_empty() && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The ref git's refusal of another one says is in the way: `'<ref>' exists; cannot create '<other>'`.
+/// (No ref name has a space in it.)
+fn ref_in_the_way(err: &str) -> Option<&str> {
+    err.split_once("' exists; cannot create '")?.0.rsplit_once(" '").map(|(_, name)| name)
+}
+
 fn check_ref_name(name: &str) -> Result<()> {
-    let ok = name.starts_with("refs/")
-        && !name.contains("..")
-        && !name.ends_with('/')
-        && !name.ends_with(".lock")
-        && !name.bytes().any(|b| b <= b' ' || b == 0x7f || b"~^:?*[\\".contains(&b));
-    if ok { Ok(()) } else { Err(StorageError::Invalid(format!("bad ref name {name}"))) }
+    if validate_ref(name) { Ok(()) } else { Err(StorageError::Invalid(format!("bad ref name {name}"))) }
 }
 
 fn join_path(dir: &str, name: &str) -> String {
@@ -753,6 +761,15 @@ impl Storage for LocalStorage {
         if !validate_rev(rev) {
             return Err(StorageError::Invalid(format!("bad revision {rev}")));
         }
+        let name = rev.strip_suffix("^{commit}").unwrap_or(rev);
+        let target;
+        let rev = if validate_ref(name) && reads_as_described(name) {
+            let Some((_, oid)) = self.ref_targets(repo, &[name]).await?.into_iter().find(|(n, _)| n == name) else { return Ok(None) };
+            target = oid;
+            target.as_str()
+        } else {
+            rev
+        };
         if let Some(r) = self.gix_repo(repo, &path) {
             let spec = format!("{rev}^{{commit}}");
             let rev = rev.to_string();
@@ -1486,6 +1503,11 @@ impl Storage for LocalStorage {
             c.arg(format.own(old));
         }
         let (code, _, err) = cli::run_raw(c, 4096, SHORT).await?;
+        if code != 0
+            && let Some(existing) = ref_in_the_way(&err)
+        {
+            return Err(StorageError::RefInTheWay { name: name.into(), existing: existing.into() });
+        }
         match code {
             0 => Ok(()),
             _ if expected_old.is_some()

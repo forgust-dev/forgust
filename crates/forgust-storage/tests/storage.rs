@@ -152,6 +152,27 @@ async fn exercise(format: RefFormat, object: ObjectFormat) {
     storage.transact_refs(repo, &[create]).await.unwrap();
     storage.delete_ref(repo, "refs/heads/cas", Some(&first)).await.unwrap();
 
+    // a file and a folder of the same name, either way round
+    for (existing, name) in [("refs/heads/dir", "refs/heads/dir/a"), ("refs/tags/it's/a", "refs/tags/it's")] {
+        storage.update_ref(repo, existing, &first, Some(ZERO_OID)).await.unwrap();
+        for old in [Some(ZERO_OID), None] {
+            let refused = storage.update_ref(repo, name, &first, old).await;
+            assert!(matches!(&refused, Err(StorageError::RefInTheWay { existing: e, .. }) if e == existing), "{refused:?}");
+        }
+        storage.delete_ref(repo, existing, Some(&first)).await.unwrap();
+    }
+
+    // git reads what `git describe` prints as a commit, under refs/heads/ too: a full name is that ref
+    let described = format!("main-1-g{}", &first[..7]);
+    assert_eq!(storage.resolve(repo, &described).await.unwrap().as_deref(), Some(first.as_str()));
+    let full = format!("refs/heads/{described}");
+    for rev in [full.clone(), format!("{full}^{{commit}}")] {
+        assert_eq!(storage.resolve(repo, &rev).await.unwrap(), None, "{rev}");
+    }
+    storage.update_ref(repo, &full, &second, Some(ZERO_OID)).await.unwrap();
+    assert_eq!(storage.resolve(repo, &full).await.unwrap().as_deref(), Some(second.as_str()));
+    storage.delete_ref(repo, &full, Some(&second)).await.unwrap();
+
     assert!(storage.is_ancestor(repo, &first, &second).await.unwrap());
     assert!(!storage.is_ancestor(repo, &second, &first).await.unwrap());
 

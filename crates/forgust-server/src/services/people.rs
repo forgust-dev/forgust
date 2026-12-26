@@ -14,7 +14,7 @@ use forgust_db::projects::Project;
 use forgust_db::users::User;
 
 use crate::auth::Principal;
-use crate::auth::authz::project_role;
+use crate::auth::authz::{past_role, past_rule, project_role};
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
 use crate::services::notify::{About, Kind};
@@ -254,6 +254,7 @@ pub async fn set_issue(state: &AppState, principal: &Principal, p: &Project, i: 
         return Err(ApiError::forbidden("assigning issues needs at least the Reporter role"));
     }
     let list = check(state, p, assignees).await?;
+    past_rule(state, principal, p.id, "Assign", |own| may_assign_issue(own, i, actor.id)).await;
     let mut tx = state.db.begin().await?;
     let c = forgust_db::people::set_issue_assignees(&mut tx, i.id, &list.iter().map(|u| u.id).collect::<Vec<_>>()).await?;
     let everyone = users_of(&mut tx, &[&c.added[..], &c.removed].concat()).await?;
@@ -319,6 +320,7 @@ pub async fn request_changes(
     if m.state != "opened" {
         return Err(ApiError::conflict("the merge request is not open"));
     }
+    past_role(state, principal, p.id, "Review", REPORTER).await;
     let comment = comment.map(str::trim).filter(|c| !c.is_empty());
     let note = match comment {
         Some(text) => Some(super::mr::add_note(state, principal, p, m, text, None, None, false).await?.id),

@@ -4,12 +4,12 @@ import { useQuery, useQueryClient } from "../../api/query";
 import { Link } from "react-router-dom";
 import { Archive, HardDrive } from "lucide-react";
 import { api, type S, filesLink, refLink } from "../../api/client";
-import { attentionQuery, fetchers, imageName, imageQuery, keys } from "../../prefetch";
+import { attentionQuery, fetchers, imageName, imageQuery, packageQuery, keys } from "../../prefetch";
 import { awaiting, Commands, CopyField, NotFound, Q, readError, Spinner, useLate, useWaiting } from "../../components/ui";
 import { RequireUser } from "../../components/RequireUser";
 import { CodeNav } from "./CodeNav";
 import { KeepNav, useSetNav } from "../../shell/nav";
-import { REGISTRY_AT, registryLink, type RegistryPart } from "../../components/registry";
+import { REGISTRY_AT, registryLink, type RegistrySection } from "../../components/registry";
 import { useCiLive, useMapLive, useRegistryLive } from "../../shell/live";
 import { READ_WITHOUT_CODE, seesFindings } from "../../shell/navItems";
 import { NoAccess } from "./NoAccess";
@@ -66,6 +66,8 @@ const security = chunk(withWords(["code", "mergeRequests", "security", "smartVie
 const SecurityPage = security.page((m) => m.SecurityPage);
 const registry = chunk(withWords(["project"], () => import("./Registry")));
 const RegistryRoute = registry.page((m) => m.RegistryRoute);
+const packages = chunk(withWords(["project"], () => import("./Packages")));
+const PackagesRoute = packages.page((m) => m.PackagesRoute);
 const edit = chunk(withWords(["code", "smartView"], () => import("./Edit")));
 const EditFile = edit.page((m) => m.EditFile);
 const smartView = chunk(withWords(["ci", "code", "mergeRequests", "smartView"], () => import("./SmartView")));
@@ -109,6 +111,8 @@ export function sectionCode(rest: string): Promise<unknown> | undefined {
     case "container_registry":
     case "helm_charts":
       return registry.preload();
+    case "python_packages":
+      return packages.preload();
     case "edit":
     case "new":
     case "delete":
@@ -138,6 +142,7 @@ const SECTIONS: Record<string, string> = {
   releases: menu.releases,
   container_registry: menu.containers,
   helm_charts: menu.helm,
+  python_packages: menu.python,
   security: menu.security,
   audit: menu.audit_log,
   compare: menu.compare,
@@ -164,7 +169,7 @@ const knownSection = (section: string) => UNTITLED.includes(section) || Object.h
 const OF_A_REF = ["tree", "blob", "blame", "commits", "edit", "new", "delete", "ide"];
 
 /** Which of the project's registries a section is, if any. */
-const registryAt = (section: string) => (Object.keys(REGISTRY_AT) as RegistryPart[]).find((part) => REGISTRY_AT[part] === section);
+const registryAt = (section: string) => (Object.keys(REGISTRY_AT) as RegistrySection[]).find((part) => REGISTRY_AT[part] === section);
 
 /** Sidebar + breadcrumbs for a project page. */
 function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
@@ -186,7 +191,10 @@ function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
   const env = useQuery({ queryKey: ["environment", p.id, envId], queryFn: () => api.get<S["EnvironmentDetail"]>(`/projects/${p.id}/environments/${envId}`), enabled: false });
   const msId = section === "milestones" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
   const ms = useQuery({ queryKey: ["milestone", p.id, msId], queryFn: () => api.get<S["MilestoneDetail"]>(`/projects/${p.id}/milestones/${msId}`), enabled: false });
-  const part = registryAt(section);
+  const registryPart = registryAt(section);
+  const part = registryPart === "python" ? undefined : registryPart;
+  const packageId = registryPart === "python" && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
+  const pkg = useQuery({ ...packageQuery(p.id, packageId), enabled: false });
   const imageId = part && /^\d+$/.test(more[0] ?? "") ? Number(more[0]) : 0;
   const image = useQuery({ ...imageQuery(p.id, imageId, part ?? "containers"), enabled: false });
   const web = `/${p.full_path}`;
@@ -209,6 +217,10 @@ function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
     crumbs.push({ label: image.data ? imageName(image.data) : t(part === "helm" ? "project:crumb.chart" : "project:crumb.image"), to: more[1] ? registryLink(web, part, imageId) : undefined });
     if (more[1]) crumbs.push({ label: more[1] });
   }
+  if (packageId) {
+    crumbs.push({ label: pkg.data?.display_name ?? t("project:crumb.package"), to: more[1] ? registryLink(web, "python", packageId) : undefined });
+    if (more[1]) crumbs.push({ label: more[1] });
+  }
   if (section === "settings" && more.length === 1) {
     const page = settingsPage(more[0]);
     if (page) crumbs.push({ label: page.label });
@@ -221,7 +233,7 @@ function ProjectNav({ p, rest }: { p: S["ProjectDetail"]; rest: string }) {
   if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? t("crumb.new") : more.at(-1) === "edit" ? t("project:crumb.edit", { name: more.slice(0, -1).join("/") }) : more.join("/") });
   // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
   const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
-  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name, env.data?.name, ms.data?.title, image.data?.location, t]);
+  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef, job.data?.pipeline_iid, job.data?.name, env.data?.name, ms.data?.title, image.data?.location, pkg.data?.display_name, t]);
   return null;
 }
 
@@ -298,7 +310,8 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
                     {section === "branches" && <Branches ctx={ctx} />}
                     {section === "tags" && <Tags ctx={ctx} />}
                     {section === "releases" && <ReleaseRoute ctx={ctx} more={more} />}
-                    {part && <RegistryRoute ctx={ctx} part={part} more={more} />}
+                    {part && part !== "python" && <RegistryRoute ctx={ctx} part={part} more={more} />}
+                    {part === "python" && <PackagesRoute ctx={ctx} more={more} />}
                     {section === "security" && (seesFindings(p) ? <SecurityPage ctx={ctx} /> : <NoAccess p={p} needs="developer" />)}
                     {section === "audit" && (more.length > 0 ? <NotFound /> : p.can_admin ? <ProjectAuditLog ctx={ctx} /> : <NoAccess p={p} needs="maintainer" />)}
                     {section === "compare" && <Compare ctx={ctx} spec={tail} />}
