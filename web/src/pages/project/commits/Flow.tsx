@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
@@ -96,7 +96,7 @@ export function Flow(props: FlowProps) {
   const { web, branch, tree, now, line, open, conflicts, landing = STILL, search = "", block, statuses = NOTHING, blocks, mrBlocks, seen, unfolded, brought = NOTHING, older } = props;
   const { commits, head, ahead } = line;
   const { t, i18n } = useTranslation("commits");
-  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const room = useRoom(box);
   const small = room === "small";
   const tight = room !== "wide";
@@ -119,7 +119,7 @@ export function Flow(props: FlowProps) {
       return (search ? findIn(l, search) : l) ?? [];
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- its order alone, not what is said in it
-  }, [tree, open, landing.leaving, card !== null, search, block?.id, mrBlocks, block && blocks]);
+  }, [tree, open, landing.leaving, card !== null, search, block?.id, block && mrBlocks, block && blocks]);
   const mrs = lanes.flatMap((l) => (l.mr && !l.gone ? [l.mr] : []));
   useEffect(() => {
     order.current = lanes.flatMap((l) => l.mr?.iid ?? []);
@@ -152,7 +152,7 @@ export function Flow(props: FlowProps) {
       }),
     [tree, landed, line.whole, lanes, clashes, open, search, commits, seenAt, liveAt, unfolded, brought, now],
   );
-  const extras = useMemo(() => extrasOf(rows, props, health), [rows, health, statuses, props.signatures, blocks, mrBlocks, block?.id, line]);
+  const extras = useExtras(useMemo(() => extrasOf(rows, props, health), [rows, health, statuses, props.signatures, blocks, mrBlocks, block?.id, line]));
 
   // ---- what is pointed at
   const [over, setOver] = useState<string>();
@@ -269,8 +269,8 @@ export function Flow(props: FlowProps) {
       className={["flow", tree ? "tree" : "flat", room, older && "more", card ? "focus" : lit && "hot"].filter(Boolean).join(" ")}
       style={{ "--x0": `${geometry.x0}px`, "--tx": `${geometry.text}px` } as CSSProperties}
     >
-      <div className="flow-rows" ref={setBox} onPointerOver={tree ? point : undefined} onPointerLeave={() => setOver(undefined)} onFocus={tree ? point : undefined} onBlur={() => setOver(undefined)}>
-        <Lines box={box} rows={rows} lanes={lanes} places={places} geometry={geometry} health={health} tree={tree} whole={line.whole} looked={looked} pouring={landing.pouring} lit={lit} />
+      <div className="flow-rows" ref={box} onPointerOver={tree ? point : undefined} onPointerLeave={() => setOver(undefined)} onFocus={tree ? point : undefined} onBlur={() => setOver(undefined)}>
+        <Lines rows={rows} lanes={lanes} places={places} geometry={geometry} health={health} tree={tree} whole={line.whole} looked={looked} pouring={landing.pouring} lit={lit} />
         {tree && (
           <div className="flow-head">
             {chip}
@@ -300,14 +300,14 @@ const FOLD_MS = 165;
 const roomOf = (width: number) => (width < 700 ? "small" : width < 900 ? "tight" : "wide");
 
 /** The one measure the styles and the drawing go by. */
-function useRoom(box: HTMLElement | null) {
+function useRoom(box: RefObject<HTMLElement | null>) {
   const [room, setRoom] = useState(() => roomOf(window.innerWidth));
   useLayoutEffect(() => {
-    if (!box) return;
-    const measure = () => setRoom(roomOf(box.clientWidth));
+    const el = box.current!;
+    const measure = () => setRoom(roomOf(el.clientWidth));
     measure();
     const eye = new ResizeObserver(measure);
-    eye.observe(box);
+    eye.observe(el);
     return () => eye.disconnect();
   }, [box]);
   return room;
@@ -320,11 +320,9 @@ type Where = { tops: ReadonlyMap<string, number>; height: number };
 /** The branch and those coming into it, behind the rows: where each one is, is measured, again as any of
  *  them changes height. Alone in doing so: the rows are not drawn again for it. */
 const Lines = memo(function Lines({
-  box,
   lit,
   ...drawn
 }: {
-  box: HTMLElement | null;
   rows: Row[];
   lanes: Lane[];
   places: ReadonlyMap<string, Place>;
@@ -336,10 +334,11 @@ const Lines = memo(function Lines({
   pouring: ReadonlySet<number>;
   lit?: string;
 }) {
+  const svg = useRef<SVGSVGElement>(null);
   const [where, setWhere] = useState<Where>();
   const { rows, geometry, places, pouring } = drawn;
   useLayoutEffect(() => {
-    if (!box) return;
+    const box = svg.current!.parentElement!;
     let last = "";
     const measure = (set: (w: Where) => void) => {
       const all = [...box.querySelectorAll<HTMLElement>("[data-row]")];
@@ -354,14 +353,14 @@ const Lines = memo(function Lines({
     eye.observe(box);
     for (const el of box.querySelectorAll("[data-row]")) eye.observe(el);
     return () => eye.disconnect();
-  }, [box, rows, geometry.small]);
+  }, [rows, geometry.small]);
   const ids = useMemo(() => new Set([...pouring].map((iid) => `!${iid}`)), [pouring]);
   // a row that has just come has no place yet: the drawing waits for it, a moment before it shows
-  if (!where || rows.some((r) => !where.tops.has(r.key))) return null;
+  if (!where || rows.some((r) => !where.tops.has(r.key))) return <svg ref={svg} className="flow-lines" aria-hidden="true" />;
   const d: Drawn = linesOf({ ...drawn, ...where, pouring: ids });
   const cls = (id: string) => `flow-lane branch-${places.get(id)?.tone ?? 1}${id === lit ? " lit" : ""}${ids.has(id) ? " go" : ""}`;
   return (
-    <svg className="flow-lines" aria-hidden="true">
+    <svg ref={svg} className="flow-lines" aria-hidden="true">
       <path className="soon" d={d.soon} />
       {d.lanes.map((l) => (
         <g key={l.id} className={cls(l.id)}>
@@ -442,6 +441,22 @@ function extrasOf(rows: Row[], { statuses, signatures, blocks, mrBlocks, block, 
       return [r.key, {}];
     }),
   );
+}
+
+/** The same as before for a row that has nothing new: it is not drawn again for what comes to the others. */
+function useExtras(now: ReadonlyMap<string, Extra>): ReadonlyMap<string, Extra> {
+  const had = useRef(now);
+  return useMemo(() => {
+    const kept = [...now].map(([key, is]): [string, Extra] => {
+      const was = had.current.get(key);
+      return [key, was && isSame(was, is) ? was : is];
+    });
+    return (had.current = new Map(kept));
+  }, [now]);
+}
+function isSame(a: Extra, b: Extra) {
+  const list = <T,>(x: T[] = [], y: T[] = [], is: (x: T, y: T) => boolean = Object.is) => x.length === y.length && x.every((v, i) => is(v, y[i]));
+  return a.ci === b.ci && a.unsure === b.unsure && a.broke?.by === b.broke?.by && a.broke?.secs === b.broke?.secs && list(a.environments, b.environments) && list(a.blocks, b.blocks, (x, y) => x.block === y.block && x.files === y.files);
 }
 
 /** The blocks several commits change, the most changed first. */

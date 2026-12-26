@@ -52,10 +52,16 @@ export function day(d: string): string {
   return inLocale(d.length === 10 ? new Date(y, m - 1, dd) : new Date(d), { day: "numeric", month: "short", year: "numeric" });
 }
 
-const ON_24_HOURS = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
+/** By locale: a list says a time on each of its rows, and what writes one is longer to make than to use. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
 
 /** A time of day, on 24 hours: "14:12". */
-export const clock = (at: number | string) => new Date(at).toLocaleTimeString(locale(), ON_24_HOURS);
+export function clock(at: number | string): string {
+  const lng = locale();
+  const its = clocks.get(lng) ?? new Intl.DateTimeFormat(lng, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  clocks.set(lng, its);
+  return its.format(new Date(at));
+}
 
 /** "today" or "yesterday", when it is: by the calendar, a day the clocks change has not 24 hours. */
 function near(at: number, now: number): string | undefined {
