@@ -104,6 +104,10 @@ export const api = {
   },
 };
 
+/** What is asked of many commits at once, which the server takes a hundred of. */
+export const byHundreds = <T>(shas: string[], ask: (some: string[]) => Promise<T>) =>
+  Promise.all(Array.from({ length: Math.ceil(shas.length / 100) }, (_, i) => ask(shas.slice(i * 100, (i + 1) * 100))));
+
 /** Encode a full path (`acme/platform/api`) for `{id}` URL segments. */
 export const enc = (p: string | number) => encodeURIComponent(String(p));
 /** A path whose slashes stay slashes (branch names, file paths), each segment encoded. */
@@ -137,6 +141,9 @@ export const shortPin = (digest: string) => digest.slice(0, digest.startsWith("s
 /** A project's files at `ref` (and `path`): the Files page, the default branch's root too, every
  *  way there leads to; the project's own address is its Overview. */
 export const filesLink = (web: string, ref: string, path?: string) => refLink(web, "tree", ref, path);
+
+/** What `to` has that `from` has not. */
+export const compareLink = (web: string, from: string, to: string) => refLink(web, "compare", `${from}...${to}`);
 
 /** Text as a regular expression that matches it literally. */
 export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -41,8 +41,8 @@ function item(o: Option) {
 }
 
 /** Consecutive options of the same `group`. */
-function groups(options: Option[]): [string | undefined, Option[]][] {
-  const out: [string | undefined, Option[]][] = [];
+function groups<O extends { group?: string }>(options: O[]): [string | undefined, O[]][] {
+  const out: [string | undefined, O[]][] = [];
   for (const o of options) {
     const last = out[out.length - 1];
     if (last && last[0] === o.group) last[1].push(o);
@@ -121,22 +121,38 @@ export function Select({
   );
 }
 
+type Choice = { value: string; label: string; group?: string };
+
 /**
  * A select box with a filter: for lists too long to scan. Typing narrows the
  * options, the arrows move, Enter takes the highlighted one (the first match).
+ * `typed`: what is typed and no option says, when it may be taken as it is (a commit's SHA).
  */
 export function Combobox({
   value,
   onChange,
   options,
   label,
+  placeholder,
+  filter,
+  typed,
   style,
+  className,
+  title,
 }: {
   value: string;
   onChange: (v: string) => void;
-  options: { value: string; label: string }[];
+  options: Choice[];
   label: string;
+  /** in the box while nothing is chosen, and in the filter's while nothing is typed */
+  placeholder?: string;
+  filter?: string;
+  typed?: (q: string) => Choice | undefined;
   style?: CSSProperties;
+  /** added to the box's own class */
+  className?: string;
+  /** the box's tooltip */
+  title?: string;
 }) {
   const { t } = useTranslation();
   const layer = usePositioner();
@@ -144,19 +160,35 @@ export function Combobox({
   // the filter matches labels; a value no option has shows as it is
   const chosen = options.find((o) => o.value === value) ?? { value, label: value };
   const font = useBoxFont();
+  const [query, setQuery] = useState("");
+  const q = query.trim();
+  const own = q && !options.some((o) => o.value === q) ? typed?.(q) : undefined;
+  const all = own ? [...options, own] : options;
+  const grouped = all.some((o) => o.group);
+  const one = (o: Choice) => (
+    <BCombobox.Item key={o.value} value={o} className="select-item">
+      <BCombobox.ItemIndicator className="select-check">
+        <Check size={14} />
+      </BCombobox.ItemIndicator>
+      {o.label}
+    </BCombobox.Item>
+  );
   return (
     <BCombobox.Root
-      items={options}
+      items={grouped ? groups(all).map(([group, items]) => ({ value: group ?? "", items })) : all}
       value={chosen}
-      onValueChange={(o) => o && onChange(o.value)}
-      itemToStringLabel={(o) => o.label}
-      isItemEqualToValue={(a, b) => a.value === b.value}
+      onValueChange={(o: Choice | null) => o && onChange(o.value)}
+      onInputValueChange={setQuery}
+      itemToStringLabel={(o: Choice) => o.label}
+      isItemEqualToValue={(a: Choice, b: Choice) => a.value === b.value}
       // the first match is highlighted as you type: Enter takes it
       autoHighlight
       onOpenChange={font.onOpenChange}
     >
-      <BCombobox.Trigger ref={font.ref} className="select" aria-label={label} style={style}>
-        <BCombobox.Value>{(o: { label: string } | null) => <span className="select-value">{o?.label}</span>}</BCombobox.Value>
+      <BCombobox.Trigger ref={font.ref} className={className ? `select ${className}` : "select"} aria-label={label} style={style} title={title}>
+        <BCombobox.Value>
+          {(o: Choice | null) => (o?.value || !placeholder ? <span className="select-value">{o?.label}</span> : <span className="select-value none">{placeholder}</span>)}
+        </BCombobox.Value>
         <BCombobox.Icon className="select-icon">
           <ChevronDown size={14} />
         </BCombobox.Icon>
@@ -164,17 +196,17 @@ export function Combobox({
       <BCombobox.Portal>
         <BCombobox.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
           <BCombobox.Popup className="select-menu combo" aria-label={label} style={font.style}>
-            <BCombobox.Input type="search" placeholder={t("select.filter")} aria-label={t("select.filter_label", { name: label })} />
+            <BCombobox.Input type="search" placeholder={filter ?? t("select.filter")} aria-label={t("select.filter_label", { name: label })} {...AS_TYPED} />
             <BCombobox.Empty className="combo-empty">{t("select.empty")}</BCombobox.Empty>
             <BCombobox.List className="combo-list">
-              {(o: { value: string; label: string }) => (
-                <BCombobox.Item key={o.value} value={o} className="select-item">
-                  <BCombobox.ItemIndicator className="select-check">
-                    <Check size={14} />
-                  </BCombobox.ItemIndicator>
-                  {o.label}
-                </BCombobox.Item>
-              )}
+              {grouped
+                ? (g: { value: string; items: Choice[] }) => (
+                    <BCombobox.Group key={g.value} items={g.items}>
+                      <BCombobox.GroupLabel className="select-label">{g.value}</BCombobox.GroupLabel>
+                      <BCombobox.Collection>{one}</BCombobox.Collection>
+                    </BCombobox.Group>
+                  )
+                : one}
             </BCombobox.List>
           </BCombobox.Popup>
         </BCombobox.Positioner>
