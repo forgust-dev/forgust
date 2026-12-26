@@ -26308,6 +26308,10 @@
           "name"
         ],
         "properties": {
+          "allow_deploy_keys": {
+            "type": "boolean",
+            "description": "Deploy keys that may push create them too."
+          },
           "create_access_level": {
             "type": "string",
             "description": "`no_one`, `developer` or `maintainer`."
@@ -26381,9 +26385,14 @@
         "required": [
           "id",
           "name",
-          "create_access_level"
+          "create_access_level",
+          "allow_deploy_keys"
         ],
         "properties": {
+          "allow_deploy_keys": {
+            "type": "boolean",
+            "description": "Deploy keys that may push create them too."
+          },
           "create_access_level": {
             "type": "string",
             "description": "`no_one`, `developer` or `maintainer`."
@@ -31341,7 +31350,7 @@
           },
           "verification_status": {
             "type": "string",
-            "description": "`verified`; `unverified` (good signature, but the committer email is not\nthe key owner's confirmed address); `unknown_key` (no user registered\nthe key for signing); `bad_signature`; `unsupported` (X.509)."
+            "description": "`verified`; `unverified` (good signature, but the committer email is not\nthe key owner's confirmed address, or the key was revoked, or had expired\nwhen it signed); `unknown_key` (no user registered\nthe key for signing); `bad_signature`; `unsupported` (X.509)."
           }
         }
       },

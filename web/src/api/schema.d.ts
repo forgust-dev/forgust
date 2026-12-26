@@ -11976,6 +11976,8 @@ export interface components {
             name: string;
         };
         ProtectTag: {
+            /** @description Deploy keys that may push create them too. */
+            allow_deploy_keys?: boolean;
             /** @description `no_one`, `developer` or `maintainer`. */
             create_access_level?: string;
             /** @description Tag name or glob, e.g. `v*`. */
@@ -12000,6 +12002,8 @@ export interface components {
             name: string;
         };
         ProtectedTagDto: {
+            /** @description Deploy keys that may push create them too. */
+            allow_deploy_keys: boolean;
             /** @description `no_one`, `developer` or `maintainer`. */
             create_access_level: string;
             /** Format: int64 */
@@ -13826,7 +13830,8 @@ export interface components {
             signer?: string | null;
             /**
              * @description `verified`; `unverified` (good signature, but the committer email is not
-             *     the key owner's confirmed address); `unknown_key` (no user registered
+             *     the key owner's confirmed address, or the key was revoked, or had expired
+             *     when it signed); `unknown_key` (no user registered
              *     the key for signing); `bad_signature`; `unsupported` (X.509).
              */
             verification_status: string;

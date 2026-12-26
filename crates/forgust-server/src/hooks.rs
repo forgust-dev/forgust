@@ -13,7 +13,7 @@ use axum::http::HeaderMap;
 use axum::routing::post;
 use axum::{Json, Router};
 use bytes::Bytes;
-use forgust_db::access::{DEVELOPER, MAINTAINER};
+use forgust_db::access::DEVELOPER;
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -340,6 +340,14 @@ pub async fn check_push(
             if !u.is_create() {
                 return Ok(HookResponse { allowed: false, message: format!("You cannot update the protected tag {tag}.") });
             }
+            if matches!(principal, Principal::DeployKey { .. }) {
+                if tag_rules.iter().any(|r| r.matches(tag) && r.allow_deploy_keys) {
+                    continue;
+                }
+                let message =
+                    format!("You are not allowed to create the protected tag {tag}: its rule does not let deploy keys create it.");
+                return Ok(HookResponse { allowed: false, message });
+            }
             if let Some(who) = forgust_db::protected_branches::tag_refusal(&tag_rules, tag, level) {
                 let msg = match who {
                     None => format!("You are not allowed to create the protected tag {tag}: no one may."),
@@ -372,22 +380,19 @@ pub async fn check_push(
         if u.is_delete() {
             return Ok(HookResponse { allowed: false, message: format!("You cannot delete the protected branch {branch}.") });
         }
-        // the most permissive matching rule applies, as in GitLab
-        let least = matching.iter().filter(|r| r.push_access_level > 0).map(|r| r.push_access_level.max(DEVELOPER)).min();
+        let least = forgust_db::protected_branches::least(matching.iter().map(|r| r.push_access_level));
         let may_push = match principal {
             Principal::User { user, .. } if !user.is_bot() || level > 0 => least.is_some_and(|l| level >= l),
             Principal::DeployKey { .. } => matching.iter().any(|r| r.allow_deploy_keys),
             _ => false,
         };
         if !may_push {
-            let who = matching.iter().map(|r| r.push_access_level).max().unwrap_or(MAINTAINER);
-            let msg = if who == 0 {
-                format!("You are not allowed to push code to protected branch {branch}: no one may push.")
-            } else {
-                format!(
+            let msg = match least {
+                None => format!("You are not allowed to push code to protected branch {branch}: no one may push."),
+                Some(role) => format!(
                     "You are not allowed to push code to protected branch {branch}. Pushing requires the {} role.",
-                    forgust_db::access::name(who)
-                )
+                    forgust_db::access::name(role)
+                ),
             };
             return Ok(HookResponse { allowed: false, message: msg });
         }

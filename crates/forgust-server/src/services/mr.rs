@@ -459,10 +459,9 @@ pub async fn tag_rights(state: &AppState, principal: &Principal, p: &Project, ta
 async fn merge_rule(state: &AppState, principal: &Principal, p: &Project, branch: &str) -> ApiResult<String> {
     let rules = forgust_db::protected_branches::list(&state.db, p.id).await?;
     let matching = forgust_db::protected_branches::matching(&rules, branch);
-    // the lowest role a rule lets merge (as `branch_rights`: never below Developer), none for nobody
     let needed = match matching.is_empty() {
         true => Some(DEVELOPER),
-        false => matching.iter().filter(|r| r.merge_access_level > 0).map(|r| r.merge_access_level.max(DEVELOPER)).min(),
+        false => forgust_db::protected_branches::least(matching.iter().map(|r| r.merge_access_level)),
     };
     let role = project_role(state, principal, p).await?;
     Ok(match needed {

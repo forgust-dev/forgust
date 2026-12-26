@@ -208,7 +208,7 @@ async fn follow_default_branch(state: &AppState, p: &Project, url: &url::Url, cf
     let source_default = st.remote_head(p.id, url.as_str(), cfg).await.ok().flatten();
     let pick = source_default.as_deref().into_iter().chain(["main", "master"]).find(|n| names.iter().any(|b| b == n)).map(str::to_string);
     match pick.or(names.into_iter().next()) {
-        Some(b) => crate::services::repos::adopt_default_branch(state, p.id, &b).await,
+        Some(b) => crate::services::repos::adopt_default_branch(state, p.id, p.default_branch.as_deref(), &b).await,
         None => Ok(()),
     }
 }

@@ -358,7 +358,7 @@ pub const EVENTS: &[EventType] = &[
         "A branch rule was added or changed (`previous`: the rule it replaced). Levels as stored: 0 no one, 30 developer, 40 maintainer.",
     ),
     e("branch_unprotected", ACCESS, P, &["id", "name", "previous"], "A branch rule was removed."),
-    e("tag_protected", ACCESS, P, &["name", "create", "previous_create"], "A tag rule was added or changed."),
+    e("tag_protected", ACCESS, P, &["name", "create", "deploy_keys", "previous_create"], "A tag rule was added or changed."),
     e("tag_unprotected", ACCESS, P, &["id", "name", "previous_create"], "A tag rule was removed."),
     e("environment_protected", ACCESS, P, &["name", "level", "previous_level"], "An environment rule was added or changed."),
     e("environment_unprotected", ACCESS, P, &["id", "name", "previous_level"], "An environment rule was removed."),
