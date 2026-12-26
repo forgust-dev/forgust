@@ -13,7 +13,7 @@ ssh_external = "localhost:2222"
 ssh_host_key = ""
 data_dir = "./data"
 static_dir = "./web/dist"
-roles = ["api", "worker", "storage"]
+roles = ["api", "worker"]
 # identity of commits Forgust makes (merge, squash, rebase)
 commit_name = "Forgust"
 commit_email = "noreply@forgust.local"
@@ -132,7 +132,7 @@ imports_allow_local = false    # true lets imports and mirrors reach a forge on 
 max_git_processes = 0      # git processes at once (clones, archives, blame...); 0: 4 per core, at least 16
 
 [limits]
-anonymous_heavy_reads_per_minute = 60   # blame, history and archives per anonymous client
+anonymous_heavy_reads_per_minute = 60   # blame, history and archives per anonymous client, at least 1
 
 [ci]
 max_artifact_bytes = 1073741824

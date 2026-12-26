@@ -4,6 +4,7 @@
 
 use std::sync::Mutex;
 
+use anyhow::Context;
 use async_trait::async_trait;
 use forgust_db::merge_requests::{MergeRequest, Note};
 use forgust_db::projects::Project;
@@ -50,11 +51,11 @@ pub struct SmtpMailer {
 
 impl SmtpMailer {
     pub fn new(url: &str, from: &str) -> anyhow::Result<Self> {
-        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::from_url(url)?;
+        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::from_url(url).context("email.smtp_url")?;
         if let Some(tls) = smtp_tls(url, crate::tls::certs())? {
             builder = builder.tls(tls);
         }
-        Ok(SmtpMailer { transport: builder.build(), from: from.parse()? })
+        Ok(SmtpMailer { transport: builder.build(), from: from.parse().with_context(|| format!("email.from ({from}) is not an address"))? })
     }
 }
 

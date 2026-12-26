@@ -427,7 +427,7 @@ fn preview_of(name: &str) -> Option<FilePreview> {
 
 /// The most the raw endpoint serves from the repository (an LFS object is streamed, whatever its size).
 fn raw_limit(state: &AppState) -> u64 {
-    state.cfg.limits.max_raw_bytes.min(256 << 20)
+    state.cfg.limits.max_raw_bytes.min(crate::config::MAX_RAW_BYTES)
 }
 
 async fn render_blob(state: &AppState, p: &Project, git_ref: &str, commit: &str, path: &str) -> ApiResult<BlobResponse> {
