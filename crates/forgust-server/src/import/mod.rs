@@ -75,7 +75,9 @@ impl Default for Options {
 }
 
 /// A connected source, after the URL check (ADR-0018: SSRF).
-pub async fn connect(state: &AppState, kind: Kind, base_url: &str, token: &str) -> Result<Box<dyn Source>> {
+///
+/// `max_list`: the most a list may hold ([`client::IMPORT_LIST`], [`client::FORM_LIST`]).
+pub async fn connect(state: &AppState, kind: Kind, base_url: &str, token: &str, max_list: usize) -> Result<Box<dyn Source>> {
     let allow_local = state.cfg.features.imports_allow_local;
     let web = url::Url::parse(&with_slash(base_url)).map_err(|_| SourceError::Refused("invalid URL".into()))?;
     let join = |p: &str| web.join(p).map_err(|_| SourceError::Refused("invalid URL".into()));
@@ -87,9 +89,9 @@ pub async fn connect(state: &AppState, kind: Kind, base_url: &str, token: &str) 
     let (api, addrs) = client::checked_url(api.as_str(), allow_local).await?;
     let token = token.trim();
     Ok(match kind {
-        Kind::Gitlab => Box::new(gitlab::GitLab::new(web, api, addrs, token)?),
-        Kind::Github => Box::new(github::GitHub::new(api, addrs, token)?),
-        Kind::Gitea | Kind::Forgejo => Box::new(gitea::Gitea::new(kind, api, addrs, token)?),
+        Kind::Gitlab => Box::new(gitlab::GitLab::new(web, api, addrs, token, max_list)?),
+        Kind::Github => Box::new(github::GitHub::new(api, addrs, token, max_list)?),
+        Kind::Gitea | Kind::Forgejo => Box::new(gitea::Gitea::new(kind, api, addrs, token, max_list)?),
     })
 }
 
@@ -235,7 +237,7 @@ async fn run_job(state: &AppState, job: &ImportJob, last_attempt: bool) -> std::
     let outcome = async {
         let token = token(state, &import).await?;
         let kind = Kind::parse(&import.source).ok_or_else(|| other(format!("unknown source `{}`", import.source)))?;
-        let src = connect(state, kind, &import.base_url, &token).await?;
+        let src = connect(state, kind, &import.base_url, &token, client::IMPORT_LIST).await?;
         let _notice = waiting_notice(state, row.id, kind, src.anonymous(), src.waiting());
         if job.plan {
             idb::set_project_status(&state.db, row.id, "planning", None).await.map_err(other)?;
@@ -844,7 +846,7 @@ impl<'a> Runner<'a> {
                 self.warnings.push(format!("Git LFS objects were not copied: the source's LFS API answered {}.", resp.status()));
                 return Ok(());
             }
-            let body: LfsBatch = resp.json().await.map_err(|e| SourceError::Other(format!("LFS batch: {e}")))?;
+            let body: LfsBatch = client::parsed("LFS batch", &client::body(resp, client::MAX_BODY).await?)?;
             for o in body.objects {
                 match o.actions.and_then(|a| a.download) {
                     Some(d) => match self.lfs_download(p, &o.oid, &d).await {
