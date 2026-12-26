@@ -133,6 +133,27 @@ async fn workflows_are_the_ci_and_gitlab_ci_is_ignored(pool: sqlx::PgPool) {
     must(git(&work, &["push", "-q", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
     wait_jobs(&srv.state).await;
     assert_eq!(pipelines(&srv, project).await.len(), 4);
+
+    // whether the commit broke main: only what its push there started says so
+    let on = async |branch: &str| {
+        let st = owner.ok_get(&format!("/api/v1/projects/{project}/commit_statuses?shas={sha}&ref={branch}")).await;
+        (st[0]["status"].clone(), st[0]["on_ref"].clone())
+    };
+    let told = |status: &str, iid: i64| (json!("failed"), json!({ "status": status, "pipeline_iid": iid }));
+    assert_eq!(on("main").await, told("failed", 1));
+    assert_eq!(on("another").await, (json!("failed"), json!(null)));
+    // that went through: the tag's own, which failed, and one that runs each night are not main's
+    sqlx::query("UPDATE ci_pipelines SET status = 'success' WHERE NOT tag").execute(&srv.state.db).await.unwrap();
+    let failed = async |source: &str, file: &str| {
+        let add = "INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status, workflow, workflow_file)
+                   SELECT $1, max(iid) + 1, 'main', $2, $3, 'failed', $4, $4 FROM ci_pipelines WHERE project_id = $1";
+        sqlx::query(add).bind(project).bind(&sha).bind(source).bind(file).execute(&srv.state.db).await.unwrap();
+    };
+    failed("schedule", ".forgust/workflows/nightly.yml").await;
+    assert_eq!(on("main").await, told("success", 2));
+    // one of its own, run again by hand
+    failed("web", ".forgust/workflows/ci.yml").await;
+    assert_eq!(on("main").await, told("failed", 6));
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

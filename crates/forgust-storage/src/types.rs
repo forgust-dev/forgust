@@ -230,6 +230,32 @@ pub struct CommitInfo {
     pub body: String,
 }
 
+/// What to keep of a branch's own line of commits ([`crate::Storage::trunk`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrunkFilter {
+    /// Changes to these files and folders (none: anywhere)…
+    pub only: Vec<String>,
+    /// …but not to these.
+    pub except: Vec<String>,
+    /// These words in the message, whatever their case.
+    pub words: Option<String>,
+}
+
+impl TrunkFilter {
+    /// It keeps every commit.
+    pub fn is_empty(&self) -> bool {
+        self.only.is_empty() && self.except.is_empty() && self.words.is_none()
+    }
+}
+
+/// Commits of a branch's own line, newest first ([`crate::Storage::trunk`]).
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+pub struct TrunkPage {
+    pub commits: Vec<CommitInfo>,
+    /// The commit to go on from; None once the whole line was read.
+    pub next: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct BlameHunk {
     pub commit: CommitSummary,

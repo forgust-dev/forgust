@@ -85,19 +85,23 @@ export function useMrSmart(ctx: Ctx, m: S["MrDetail"] | undefined): MrSmart | un
   return useMemo(() => (m && mb ? readSmart(m, mb) : undefined), [mb, m?.state, m?.approvals, m?.reviewers, t]);
 }
 
+/** The blocks each of these open merge requests changes. */
+export const mrLinesQuery = (ctx: Ctx, iids: number[]) =>
+  queryOptions({
+    // with their list's own: read again with it
+    queryKey: ["mrs", ctx.p.id, "blocks", iids],
+    queryFn: () => withLogos(api.get<S["MrLine"][]>(`/projects/${ctx.p.id}/merge_requests_blocks${qs({ iids: iids.join(",") })}`), (lines) => lines.length),
+    enabled: ctx.p.can_read_code && iids.length > 0,
+    placeholderData: keepPreviousData,
+  });
+
 /** What each open merge request of a list does to the blocks, by its number: nothing of those the
  *  Smart View knows nothing of. The list waits for it, a moment at most, so that no line of it comes
  *  in after the others. */
 export function useMrLines(ctx: Ctx, list: S["MrListItem"][] | undefined) {
   const { t } = useTranslation("mergeRequests");
   const open = (list ?? []).filter((m) => m.state === "opened");
-  const q = useQuery({
-    // with the list's own: read again with it
-    queryKey: ["mrs", ctx.p.id, "blocks", open.map((m) => m.iid)],
-    queryFn: () => withLogos(api.get<S["MrLine"][]>(`/projects/${ctx.p.id}/merge_requests_blocks${qs({ iids: open.map((m) => m.iid).join(",") })}`), (lines) => lines.length),
-    enabled: ctx.p.can_read_code && open.length > 0,
-    placeholderData: keepPreviousData,
-  });
+  const q = useQuery(mrLinesQuery(ctx, open.map((m) => m.iid)));
   const lines = useMemo(() => {
     const of = new Map(open.map((m) => [m.iid, m]));
     return new Map(

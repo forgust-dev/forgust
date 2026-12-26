@@ -31,6 +31,12 @@ pub fn matching<'a>(rules: &'a [ProtectedBranch], branch: &str) -> Vec<&'a Prote
     rules.iter().filter(|r| r.matches(branch)).collect()
 }
 
+/// Whether a rule applies to a branch, asked of many: each rule is read once.
+pub fn any_matching(rules: &[ProtectedBranch]) -> impl Fn(&str) -> bool {
+    let read: Vec<_> = rules.iter().map(|r| (&r.name, globset::Glob::new(&r.name).map(|g| g.compile_matcher()).ok())).collect();
+    move |branch| read.iter().any(|(name, glob)| *name == branch || glob.as_ref().is_some_and(|g| g.is_match(branch)))
+}
+
 /// The least role that several rules' push (or merge) levels let, never below Developer: the most
 /// permissive one applies, as in GitLab. None: no one.
 pub fn least(levels: impl Iterator<Item = i16>) -> Option<i16> {

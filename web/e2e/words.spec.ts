@@ -10,7 +10,7 @@ import { name, push, pushTo } from "./image";
 // the same thing.
 
 /** Plain words that are right: names, each language in its own (the test's is its code), what an image runs on, and what `Intl` writes (it has no test language). */
-const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|en-XA|[AP]M)\b/g, /\b(amd64|arm64)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g];
+const FINE = [/\b(Forgust|Ctrl|ghost|localhost|English|Français|en-XA|[AP]M)\b/g, /\b(amd64|arm64)\b/g, /#[0-9a-f]{6}\b/g, /\b\d+\s(minutes?|hours?|days?|months?|years?) ago\b/g, /\bin \d+\s(minutes?|hours?|days?|months?)\b/g, /\b((Jan|Febr)(uary)?|Feb|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|(Nov|Dec)(ember)?|(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?|Mo|Tu|We|Th|Fr|Sa|Su)\b/g, /\b(to|yester)day\b/gi];
 
 /** The strings the API answered with, longest first: names, titles, what the server says. A state
  *  or a kind among them is a word the page has to say in its own language. */
@@ -259,7 +259,7 @@ async function reads(page: Page, paths: string[], forms = false) {
 }
 
 const PAGES: [string, string, string[], boolean?][] = [
-  ["a project's code", `${P}`, ["", "/-/tree/main", "/-/tree/main/docs", "/-/blob/main/README.md", "/-/blob/main/src/cart.rs", "/-/blame/main/src/cart.rs", "/-/commits/main", "/-/branches", "/-/tags", "/-/compare", "/-/compare/main...feature%2Fcheckout"]],
+  ["a project's code", `${P}`, ["", "/-/tree/main", "/-/tree/main/docs", "/-/blob/main/README.md", "/-/blob/main/src/cart.rs", "/-/blame/main/src/cart.rs", "/-/commits/main", "/-/commits/main?view=tree", "/-/branches", "/-/tags", "/-/compare", "/-/compare/main...feature%2Fcheckout"]],
   ["writing a project's code", `${P}/-`, ["/edit/main/README.md", "/new/main", "/delete/main/long.txt", "/ide/main", "/releases", "/releases/new", "/container_registry", "/smart_view"]],
   ["merge requests", `${P}/-/merge_requests`, ["", "?state=merged", "/new", "/1", "/1/commits", "/1/pipelines", "/1/diffs", "/2"]],
   ["pipelines", `${P}/-`, ["/pipelines", "/pipelines/new", "/pipelines/lint", "/pipelines/1", "/pipelines/1?view=timeline", "/pipeline_schedules", "/environments", "/environments/stopped"], true],

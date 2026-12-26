@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ON (p.sha, coalesce(p.workflow_file, '')) p.sha, p.status, p.iid, p.id\n             FROM ci_pipelines p\n            WHERE p.project_id = $1 AND p.sha = ANY ($2) AND p.ref = $3 AND NOT p.tag\n              AND NOT is_system_source(p.source) AND is_ref_pipeline(p.source, p.merge_request_id)\n              AND EXISTS (SELECT 1 FROM ci_pipelines q\n                           WHERE q.project_id = $1 AND q.sha = p.sha AND q.ref = $3 AND NOT q.tag AND q.source IN ('push', 'workflow')\n                             AND coalesce(q.workflow_file, '') = coalesce(p.workflow_file, ''))\n            ORDER BY p.sha, coalesce(p.workflow_file, ''), p.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "sha"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "iid",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "iid"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "ci_pipelines",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c7f7b8436f3f13b4a8ba8b03453819ba211e7fcbcb90575b53a504c63822e8bf"
+}

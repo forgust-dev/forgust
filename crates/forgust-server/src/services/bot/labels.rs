@@ -23,6 +23,18 @@ use crate::state::AppState;
 /// The type of a conventional-commit title, lowercase: `feat` of
 /// `Draft: feat(api)!: add a thing`.
 pub fn title_type(title: &str) -> Option<String> {
+    conventional(title).map(|(kind, _)| kind)
+}
+
+/// Whether what uses it must change, as Conventional Commits say it: a `!` before the title's
+/// colon, or a line of the message that starts with `BREAKING CHANGE:`.
+pub fn is_breaking(title: &str, message: &str) -> bool {
+    conventional(title).is_some_and(|(_, breaking)| breaking)
+        || message.lines().any(|l| ["BREAKING CHANGE:", "BREAKING-CHANGE:"].iter().any(|b| l.starts_with(b)))
+}
+
+/// A conventional-commit title's type, lowercase, and whether a `!` follows it.
+fn conventional(title: &str) -> Option<(String, bool)> {
     let mut t = title.trim_start();
     for prefix in crate::services::mr::DRAFT_PREFIXES {
         if t.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix)) {
@@ -35,13 +47,13 @@ pub fn title_type(title: &str) -> Option<String> {
     if !rest.starts_with(' ') {
         return None;
     }
-    let head = head.strip_suffix('!').unwrap_or(head);
+    let (head, breaking) = head.strip_suffix('!').map_or((head, false), |h| (h, true));
     let kind = match head.split_once('(') {
         Some((kind, scope)) if scope.ends_with(')') && !scope[..scope.len() - 1].contains(['(', ')']) => kind,
         Some(_) => return None,
         None => head,
     };
-    (!kind.is_empty() && kind.chars().all(|c| c.is_ascii_alphabetic())).then(|| kind.to_ascii_lowercase())
+    (!kind.is_empty() && kind.chars().all(|c| c.is_ascii_alphabetic())).then(|| (kind.to_ascii_lowercase(), breaking))
 }
 
 /// The labels the rules ask for.
@@ -129,6 +141,21 @@ mod tests {
             (": x", None),
         ] {
             assert_eq!(title_type(title).as_deref(), kind, "{title}");
+        }
+    }
+
+    #[test]
+    fn what_breaks_says_so() {
+        for (title, message, breaking) in [
+            ("feat!: drop the old API", "", true),
+            ("Draft: refactor(api)!: rename", "", true),
+            ("feat: a thing", "Longer.\n\nBREAKING CHANGE: the config moved", true),
+            ("Rename it", "BREAKING-CHANGE: the key too", true),
+            ("feat: a thing", "Says what a `BREAKING CHANGE:` is", false),
+            ("Watch out! It moves: a lot", "", false),
+            ("fix: hey!: no", "", false),
+        ] {
+            assert_eq!(is_breaking(title, message), breaking, "{title}");
         }
     }
 
