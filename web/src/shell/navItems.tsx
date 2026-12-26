@@ -171,11 +171,16 @@ export const READ_WITHOUT_CODE = ["", "members", "issues", "labels", "milestones
 export const hasSubMenu = (it?: Item) => (it?.children?.length ?? 0) > 1;
 
 /** The registries one can push to, each opening how; then those to come. */
-const pushes = (web: string): MenuItem[] => [
-  { label: t("menu.containers"), icon: <Container size={15} />, to: `${registryLink(web, "containers")}/new` },
-  { label: t("menu.helm"), icon: <ShipWheel size={15} />, to: `${registryLink(web, "helm")}/new` },
+const pushes = (web: string, p: S["ProjectDetail"]): MenuItem[] => [
+  ...(p.registry
+    ? [
+        { label: t("menu.containers"), icon: <Container size={15} />, to: `${registryLink(web, "containers")}/new` },
+        { label: t("menu.helm"), icon: <ShipWheel size={15} />, to: `${registryLink(web, "helm")}/new` },
+      ]
+    : []),
+  ...(p.packages ? [{ label: t("menu.python"), icon: <Package size={15} />, to: `${registryLink(web, "python")}/new` }] : []),
   "separator",
-  ...["Cargo", "PyPI", "npm", t("push.files")].map((label) => ({ label, icon: <Package size={15} />, soon: t("push.soon") })), // not words: their own names
+  ...["Cargo", "npm", t("push.files")].map((label) => ({ label, icon: <Package size={15} />, soon: t("push.soon") })), // not words: their own names
 ];
 
 /** A project's pages, as its sidebar lists them. */
@@ -206,12 +211,17 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
         },
       ]
     : [];
-  const registries = p.registry
-    ? [
-        { part: "containers" as const, to: registryLink(web, "containers"), ...named("containers"), icon: <Container size={16} />, match: sec("container_registry"), group: t("menu.registries"), words: "container registry docker oci images" },
-        { part: "helm" as const, to: registryLink(web, "helm"), ...named("helm"), icon: <ShipWheel size={16} />, match: sec("helm_charts"), group: t("menu.registries"), words: "helm registry charts kubernetes" },
-      ]
-    : [];
+  const registries = [
+    ...(p.registry
+      ? [
+        { held: p.registry_parts.includes("containers"), to: registryLink(web, "containers"), ...named("containers"), icon: <Container size={16} />, match: sec("container_registry"), group: t("menu.registries"), words: "container registry docker oci images" },
+        { held: p.registry_parts.includes("helm"), to: registryLink(web, "helm"), ...named("helm"), icon: <ShipWheel size={16} />, match: sec("helm_charts"), group: t("menu.registries"), words: "helm registry charts kubernetes" },
+        ]
+      : []),
+    ...(p.packages
+      ? [{ held: p.package_formats.includes("pypi"), to: registryLink(web, "python"), ...named("python"), icon: <Package size={16} />, match: sec("python_packages"), group: t("menu.registries"), words: "python pypi packages registry wheels pip uv" }]
+      : []),
+  ];
   return [
     // the project's own address: what it is, how it is doing, what waits for you
     { to: web, ...named("overview"), icon: <LayoutDashboard size={16} />, match: new RegExp(`^/${esc}/?$`), words: "home summary readme about dashboard", home: true },
@@ -263,15 +273,15 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
           to: `${web}/-/releases`,
           ...named("deploy"),
           icon: <Rocket size={16} />,
-          match: sec("releases|container_registry|helm_charts|environments"),
+          match: sec("releases|container_registry|helm_charts|python_packages|environments"),
           children: [
             { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
             { to: `${web}/-/environments`, ...named("environments"), icon: <Globe size={16} />, match: sec("environments") },
-            ...registries.filter((r) => p.registry_parts.includes(r.part)),
+            ...registries.filter((r) => r.held),
           ],
           // each comes in the menu with its first push: until then, from the "+" and Ctrl+K
-          unlisted: registries.filter((r) => !p.registry_parts.includes(r.part)),
-          adds: p.registry && p.can_push && !p.archived ? { group: t("menu.registries"), label: t("push.title"), items: pushes(web) } : undefined,
+          unlisted: registries.filter((r) => !r.held),
+          adds: (p.registry || p.packages) && p.can_push && !p.archived ? { group: t("menu.registries"), label: t("push.title"), items: pushes(web, p) } : undefined,
         }
       : { to: `${web}/-/releases`, ...named("releases"), icon: <Rocket size={16} />, match: sec("releases") },
     ...security,

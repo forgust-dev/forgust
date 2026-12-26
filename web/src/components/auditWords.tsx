@@ -24,7 +24,7 @@ type Part = (typeof PARTS)[number];
 const PARTS = ["main", "now", "push", "vouched", "why"] as const;
 
 /** The details a sentence can say as they are (`{{name}}`). */
-const SAID = ["branch", "client", "command", "direction", "environment", "from", "group", "host", "issue", "key", "method", "name", "path", "project", "provider", "reason", "repository", "tag", "task", "text", "title", "tool", "url"] as const;
+const SAID = ["branch", "client", "command", "direction", "environment", "file", "from", "group", "host", "issue", "key", "method", "name", "package", "path", "project", "provider", "reason", "repository", "tag", "task", "text", "title", "tool", "url", "version"] as const;
 
 // in the language chosen as it is called: what shows it renders again when that changes
 const t = i18next.getFixedT(null, "audit");
@@ -142,6 +142,7 @@ const WAYS: Record<string, (d: Details, self: boolean) => Way> = {
   schedule_removed: named,
   registry_manifest_deleted: (d) => ({ values: { digest: s(d.digest).slice(0, 19) } }),
   registry_cleanup: (d) => ({ count: n(d.removed) }),
+  package_yanked: (d) => ({ parts: { why: !!d.reason } }),
   renovate_group_default: byEnabled,
   security_scanning_group_default: byEnabled,
   security_finding_dismissed: (d) => ({

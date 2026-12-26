@@ -453,7 +453,7 @@ function Tokens() {
               <ScopePicker
                 scopes={scopes}
                 onChange={setScopes}
-                options={["api", "read_api", "read_repository", "write_repository", "read_registry", "write_registry", "read_user", "mcp", ...(me?.is_admin ? ["admin_mode"] : [])]}
+                options={["api", "read_api", "read_repository", "write_repository", "read_registry", "write_registry", "read_package_registry", "write_package_registry", "read_user", "mcp", ...(me?.is_admin ? ["admin_mode"] : [])]}
               />
               <p className="muted small" style={{ margin: 0 }}>
                 <Trans t={t} i18nKey="tokens.how" components={{ code: <code />, a: <Link to="/profile/assistants" /> }} />

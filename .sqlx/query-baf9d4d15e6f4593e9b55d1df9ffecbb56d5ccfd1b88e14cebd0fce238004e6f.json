@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE package_versions SET yanked_at = coalesce(yanked_at, now()), yanked_reason = $3 WHERE package_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "baf9d4d15e6f4593e9b55d1df9ffecbb56d5ccfd1b88e14cebd0fce238004e6f"
+}

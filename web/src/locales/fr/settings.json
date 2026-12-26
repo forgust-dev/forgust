@@ -292,20 +292,22 @@
     "unlock_body": "Le verrou de @{{name}} disparaît : les autres peuvent de nouveau pousser des modifications de ce fichier."
   },
   "storage": {
-    "description": "Ce que ce projet conserve : son dépôt, les fichiers téléversés, les artefacts et journaux CI, les objets Git LFS et les images de conteneurs ; et ses quotas de stockage, s’il en a.",
+    "description": "Ce que ce projet conserve : son dépôt, les fichiers téléversés, les artefacts et journaux CI, les objets Git LFS, les images de conteneurs et les paquets ; et ses quotas de stockage, s’il en a.",
     "kind": {
       "repository": "Dépôt",
       "uploads": "Fichiers téléversés",
       "artifacts": "Artefacts et journaux CI",
       "lfs": "Git LFS",
-      "images": "Images de conteneurs"
+      "images": "Images de conteneurs",
+      "packages": "Paquets"
     },
     "in": {
       "repository": "le dépôt",
       "uploads": "les fichiers téléversés",
       "artifacts": "les artefacts et journaux CI",
       "lfs": "Git LFS",
-      "images": "les images de conteneurs"
+      "images": "les images de conteneurs",
+      "packages": "les paquets"
     },
     "files_one": "{{count}} fichier",
     "files_many": "{{count}} de fichiers",
@@ -316,7 +318,7 @@
     "stored": "<strong>{{size}}</strong> <muted>utilisés</muted>",
     "nothing_in": "Rien dans {{what}}.",
     "or": "{{list}} ou {{last}}",
-    "when_full": "Quand un quota est atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et téléversements sont refusés ; la lecture, la suppression et les jobs CI continuent. Les administrateurs fixent les quotas."
+    "when_full": "Quand un quota est atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images, paquets et téléversements sont refusés ; la lecture, la suppression et les jobs CI continuent. Les administrateurs fixent les quotas."
   },
   "keys": {
     "key": "Clé publique"
@@ -464,6 +466,8 @@
       "code_3": "Récupère et pousse le code, branches protégées comprises",
       "images_1": "Récupère les images et les charts",
       "images_2": "Récupère, pousse et supprime les images et les charts",
+      "packages_1": "Installe les paquets",
+      "packages_2": "Installe et publie les paquets",
       "project_1": "Lit le projet entier",
       "project_1_settings": "Lit le projet entier et ses paramètres",
       "project_2": "Modifie le projet entier",
@@ -495,10 +499,14 @@
         "name": "Registres",
         "about": "images de conteneurs, charts Helm"
       },
+      "packages": {
+        "name": "Paquets",
+        "about": "paquets Python"
+      },
       "project": {
         "name": "Projet entier",
         "names": "Projets entiers",
-        "about": "les deux ci-dessus, tickets, merge requests, pipelines",
+        "about": "tout ce qui précède, tickets, merge requests, pipelines",
         "about_code": "le code, tickets, merge requests, pipelines"
       }
     },
@@ -521,6 +529,14 @@
       },
       "images_2": {
         "name": "Pousser et supprimer",
+        "for": "Un build externe"
+      },
+      "packages_1": {
+        "name": "Installer",
+        "for": "pip, uv"
+      },
+      "packages_2": {
+        "name": "Publier",
         "for": "Un build externe"
       },
       "project_1": {
@@ -586,6 +602,7 @@
       "docker": "Docker",
       "helm": "Helm",
       "kubernetes": "Kubernetes",
+      "python": "Python",
       "api": "API",
       "assistant": "Assistant"
     },
@@ -596,11 +613,14 @@
       "helm_push": "<code>helm package .</code> crée le fichier à pousser.",
       "helm_pull": "Remplacez <code>CHART</code> par le nom du chart.",
       "kubernetes": "Indiquez ensuite <code>{{secret}}</code> sous <code>imagePullSecrets</code> dans le pod.",
+      "python_publish": "<code>uv build</code> crée les fichiers à publier.",
+      "python_install": "Remplacez <code>PACKAGE</code> par le nom du paquet.",
       "api": "Le même en-tête fonctionne sur toutes les adresses de l’API.",
       "assistant": "Les autres assistants prennent la même adresse et le même en-tête."
     },
     "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
     "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
+    "replace_project_id": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe. Un <code>/</code> s’écrit <code>%2F</code> dans l’adresse et <code>-</code> dans le nom de l’index ; dans les variables, utilisez des majuscules et <code>_</code>.",
     "rotate": "Renouveler",
     "rotate_name": "Renouveler {{name}}",
     "rotate_title": "Renouveler « {{name}} »",

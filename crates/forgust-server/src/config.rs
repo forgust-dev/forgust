@@ -25,6 +25,7 @@ pub struct Config {
     pub email: EmailConfig,
     pub ci: CiConfig,
     pub registry: RegistryConfig,
+    pub packages: PackagesConfig,
     pub code_search: CodeSearchConfig,
     pub renovate: RenovateConfig,
     pub pages: PagesConfig,
@@ -338,6 +339,21 @@ pub struct RegistryConfig {
 impl Default for RegistryConfig {
     fn default() -> Self {
         RegistryConfig { enabled: true, max_blob_bytes: 10 << 30, token_ttl_secs: 900 }
+    }
+}
+
+/// The packages of projects (ADR-0034): Python's, for pip, uv and twine.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackagesConfig {
+    pub enabled: bool,
+    /// Largest file (a wheel, a source distribution) accepted.
+    pub max_file_bytes: u64,
+}
+
+impl Default for PackagesConfig {
+    fn default() -> Self {
+        PackagesConfig { enabled: true, max_file_bytes: 3 << 30 }
     }
 }
 

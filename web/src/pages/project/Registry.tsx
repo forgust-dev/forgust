@@ -1,14 +1,15 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 import { keepPreviousData, queryOptions, useAhead, useMutation, useQuery, useQueryClient } from "../../api/query";
-import { CalendarDays, Cpu, FolderOpen, Hash, KeyRound, Network, Package, Plus, Tag, Terminal, UserRound, Weight, type LucideIcon } from "lucide-react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { CalendarDays, Cpu, FolderOpen, Hash, KeyRound, Network, Package, Plus, Tag, Terminal, UserRound, Weight } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { api, enc, qs, type S } from "../../api/client";
 import { ago, moment, size } from "../../words";
-import { AS_TYPED, Commands, CopyCommand, CopyIcon, Empty, ErrorBox, Field, FilterTabs, ListHead, NotFound, Pager, Q, SearchField, useCopy, useDebounced, useListed, UserLink } from "../../components/ui";
+import { AS_TYPED, Commands, CopyCommand, CopyIcon, Empty, ErrorBox, Field, FilterTabs, ListHead, NotFound, Pager, Q, SearchField, useCopy, useDebounced, useListed } from "../../components/ui";
 import { DetailHead } from "../../components/DetailHead";
 import { FormActions, FormDialog } from "../../components/FormDialog";
-import { KindIcon, partOf, platformsText, registryLink, TagChip, TagChips, TagIcon, takeCommand, type RegistryPart } from "../../components/registry";
+import { KindIcon, partOf, platformsText, registryLink, TagChip, TagChips, TagIcon, takeCommand, type ImagePart } from "../../components/registry";
+import { Fact, OfCommit, OVER_LIST, PushedBy, PushWindow, RowTime, usePushWindow, useRemove } from "../../components/pushed";
 import type { Ctx } from "./Project";
 import { useListAddress } from "../../components/listAddress";
 import { giveAccessLink } from "../../machineAccessLink";
@@ -29,13 +30,13 @@ type Policy = S["CleanupPolicy"];
 const images = (ctx: Ctx) => ["registry", ctx.p.id];
 
 /** The commands that take it, whole: only what a public project holds is taken without signing in. */
-const takeLines = (ctx: Ctx, part: RegistryPart, location: string, command: string) =>
+const takeLines = (ctx: Ctx, part: ImagePart, location: string, command: string) =>
   // not words: commands
   (ctx.p.visibility === "public" ? "" : `${part === "helm" ? "helm registry" : "docker"} login ${location.split("/")[0]}\n`) + command;
 
 /** One of a project's registries (`container_registry`, `helm_charts`): what it holds, how to push to it
  *  (`/new`, over the list), an image or a chart (`/<image>`), one of its tags (`/<image>/<tag>`). */
-export function RegistryRoute({ ctx, part, more }: { ctx: Ctx; part: RegistryPart; more: string[] }) {
+export function RegistryRoute({ ctx, part, more }: { ctx: Ctx; part: ImagePart; more: string[] }) {
   const push = more.length === 1 && more[0] === "new";
   if (more.length === 0 || push) return <Images key={part} ctx={ctx} part={part} push={push} />;
   if (!/^\d+$/.test(more[0]) || more.length > 2) return <NotFound />;
@@ -44,31 +45,19 @@ export function RegistryRoute({ ctx, part, more }: { ctx: Ctx; part: RegistryPar
   return more[1] ? <TagPage key={`${part}:${id}:${more[1]}`} {...at} name={more[1]} /> : <ImagePage key={`${part}:${id}`} {...at} />;
 }
 
-const listOf = (ctx: Ctx, part: RegistryPart) =>
+const listOf = (ctx: Ctx, part: ImagePart) =>
   queryOptions({ queryKey: [...images(ctx), part], queryFn: () => api.get<S["RegistryInfo"]>(`/projects/${ctx.p.id}/registry${qs({ charts: part === "helm" })}`) });
-
-/** The history entry of the window opened from the list itself: closing it goes back to that one. */
-const OVER_LIST = "over-list";
 
 /** The project's container images (ADR-0022), or its Helm charts: each and its newest tag, how to push
  *  one, the cleanup. */
-function Images({ ctx, part, push }: { ctx: Ctx; part: RegistryPart; push: boolean }) {
+function Images({ ctx, part, push }: { ctx: Ctx; part: ImagePart; push: boolean }) {
   const { t } = useTranslation(["project", "nav", "common"]);
   const q = useQuery(listOf(ctx, part));
   const can = ctx.p.can_push && !ctx.p.archived;
   useAhead(can && cleanupOf(ctx));
-  const nav = useNavigate();
-  const overList = useLocation().state === OVER_LIST;
   const list = registryLink(ctx.web, part);
-  // closed, the list is as it was: its own address again, not once more in the history
-  const close = () => (overList ? nav(-1) : nav(list, { replace: true }));
   const holds = q.data && q.data.repositories.length > 0;
-  // while there is none, the page itself says how to push one: no window over it, then or once one comes;
-  // nor for who may not push
-  const instead = push && holds !== undefined && !(can && holds);
-  useEffect(() => {
-    if (instead) nav(list, { replace: true });
-  }, [instead, list, nav]);
+  const window = usePushWindow(list, push, can, holds);
   return (
     <div className="stack list-page">
       <ListHead title={t(`nav:menu.${part}`)} sub={t(`registry.${part}.sub`)}>
@@ -109,16 +98,9 @@ function Images({ ctx, part, push }: { ctx: Ctx; part: RegistryPart; push: boole
                 </section>
               )}
               {can && <Cleanup ctx={ctx} part={part} />}
-              <FormDialog open={push && can && !!holds} onClose={close} title={t(`registry.${part}.push`)}>
-                <div className="registry-push">
-                  <HowToPush part={part} info={info} />
-                  <div className="modal-actions">
-                    <button type="button" className="btn primary" onClick={close}>
-                      {t("common:form_dialog.done")}
-                    </button>
-                  </div>
-                </div>
-              </FormDialog>
+              <PushWindow {...window} title={t(`registry.${part}.push`)}>
+                <HowToPush part={part} info={info} />
+              </PushWindow>
             </>
           )
         }
@@ -128,7 +110,7 @@ function Images({ ctx, part, push }: { ctx: Ctx; part: RegistryPart; push: boole
 }
 
 /** The commands that push one, and who they sign in as. */
-function HowToPush({ part, info }: { part: RegistryPart; info: S["RegistryInfo"] }) {
+function HowToPush({ part, info }: { part: ImagePart; info: S["RegistryInfo"] }) {
   const { t } = useTranslation("project");
   const lines =
     part === "helm"
@@ -142,14 +124,7 @@ function HowToPush({ part, info }: { part: RegistryPart; info: S["RegistryInfo"]
   );
 }
 
-/** What was pushed last, and when: the date at the row's end, or among its facts on a phone. */
-const RowTime = ({ at }: { at: string }) => (
-  <span className="row-time" title={moment(at)}>
-    {ago(at)}
-  </span>
-);
-
-function ImageRow({ ctx, part, repo }: { ctx: Ctx; part: RegistryPart; repo: Repo }) {
+function ImageRow({ ctx, part, repo }: { ctx: Ctx; part: ImagePart; repo: Repo }) {
   const { t } = useTranslation("project");
   const name = imageName(repo);
   const cut = name.lastIndexOf("/") + 1;
@@ -179,7 +154,7 @@ function ImageRow({ ctx, part, repo }: { ctx: Ctx; part: RegistryPart; repo: Rep
 }
 
 /** How many names it has, and how many shas: facts of a line, each its own. */
-function Counts({ part, repo }: { part: RegistryPart; repo: Repo }) {
+function Counts({ part, repo }: { part: ImagePart; repo: Repo }) {
   const { t } = useTranslation("project");
   const names = repo.tags_count - repo.shas_count;
   return (
@@ -193,39 +168,14 @@ function Counts({ part, repo }: { part: RegistryPart; repo: Repo }) {
 /** Whether one pulls it, or installs it: not a build cache, nor a signature. */
 const isTaken = (kind: S["ManifestKind"]) => kind === "image" || kind === "chart";
 
-/** Deletes what a page shows, once asked, then leaves. From then on (`going`) the page asks no more for
- *  what is gone. */
-function useRemove(ctx: Ctx) {
-  const nav = useNavigate();
-  const confirm = useConfirm();
-  const toast = useToast();
-  const qc = useQueryClient();
-  const [going, setGoing] = useState(false);
-  /** `to`: where it leaves for. */
-  const remove = async (what: string, to: string, asks: Parameters<typeof confirm>[0], done: string) => {
-    if (!(await confirm({ ...asks, danger: true }))) return;
-    setGoing(true);
-    try {
-      await api.del(`/projects/${ctx.p.id}/registry/repositories/${what}`);
-      toast.ok(done);
-      nav(to);
-      qc.invalidateQueries({ queryKey: images(ctx) });
-    } catch (e) {
-      setGoing(false);
-      toast.error(e);
-    }
-  };
-  return { going, remove };
-}
-
 const PER_PAGE = 50;
 
 /** An image, or a chart: how to take it, and all that was pushed under its name, the last first, each with
  *  all its names (`1.3.0`, `latest`). An image pushed at each commit would bury them: those are a list of
  *  their own, by the sha. */
-function ImagePage({ ctx, part, id }: { ctx: Ctx; part: RegistryPart; id: number }) {
+function ImagePage({ ctx, part, id }: { ctx: Ctx; part: ImagePart; id: number }) {
   const { t } = useTranslation(["project", "common"]);
-  const { going, remove } = useRemove(ctx);
+  const { going, remove } = useRemove(ctx.p.id);
   const q = useQuery({ ...imageQuery(ctx.p.id, id, part), enabled: !going });
   usePageTitle(q.data && t(`registry.${part}.one`, { name: imageName(q.data) }));
   // asked with the image, not after it
@@ -265,7 +215,7 @@ function ImagePage({ ctx, part, id }: { ctx: Ctx; part: RegistryPart; id: number
                   title: t(`registry.${part}.delete`),
                   onClick: () =>
                     remove(
-                      `${id}${qs({ charts: part === "helm" })}`,
+                      `registry/repositories/${id}${qs({ charts: part === "helm" })}`,
                       registryLink(ctx.web, part),
                       {
                         title: t(`registry.${part}.delete_title`, { name: repo.location }),
@@ -329,7 +279,7 @@ function ImagePage({ ctx, part, id }: { ctx: Ctx; part: RegistryPart; id: number
 
 /** One image, by its names or by its sha: what it runs on, its size, where it comes from. A tag is deleted
  *  from its own page. */
-function BuildRow({ ctx, part, repo, image, by }: { ctx: Ctx; part: RegistryPart; repo: Repo; image: Image; by: By }) {
+function BuildRow({ ctx, part, repo, image, by }: { ctx: Ctx; part: ImagePart; repo: Repo; image: Image; by: By }) {
   const { t } = useTranslation("project");
   const tags = by === "sha" ? image.shas : image.names;
   const [tag] = tags;
@@ -354,9 +304,9 @@ function BuildRow({ ctx, part, repo, image, by }: { ctx: Ctx; part: RegistryPart
           <Platforms of={image} />
           {/* its page gives each platform's own */}
           <span>{(image.platforms?.length ?? 0) > 1 ? t("registry.size_all", { size: size(image.total_size) }) : size(image.total_size)}</span>
-          <PushedBy ctx={ctx} image={image} />
+          <PushedBy ctx={ctx} of={image} />
           {by === "name" || !isTaken(image.kind) ? (
-            <OfCommit ctx={ctx} image={image} />
+            <OfCommit ctx={ctx} of={image} />
           ) : (
             image.names.length > 0 && (
               <span className="registry-named">
@@ -383,44 +333,10 @@ function Platforms({ of }: { of: Image }) {
   return <span title={of.platforms.join(", ")}>{platformsText(of.platforms)}</span>;
 }
 
-/** Who pushed it, or the job that did. */
-function PushedBy({ ctx, image }: { ctx: Ctx; image: Pick<Image, "job_id" | "job_name" | "pushed_by"> }) {
-  const { t } = useTranslation("project");
-  if (image.job_id != null)
-    return (
-      <span>
-        <Trans t={t} i18nKey="registry.by_job" values={{ job: image.job_name }} components={{ to: <Link to={`${ctx.web}/-/jobs/${image.job_id}`} /> }} />
-      </span>
-    );
-  if (!image.pushed_by) return null;
-  return (
-    <span>
-      <Trans t={t} i18nKey="registry.by" values={{ name: image.pushed_by }} components={{ to: <UserLink username={image.pushed_by} /> }} />
-    </span>
-  );
-}
-
-/** The commit it is of, by its sha; by its title beside a tag that says the sha already. */
-function OfCommit({ ctx, image, said }: { ctx: Ctx; image: Pick<Image, "sha" | "commit_title">; said?: boolean }) {
-  if (!image.sha) return null;
-  const to = `${ctx.web}/-/commit/${image.sha}`;
-  if (said && image.commit_title)
-    return (
-      <span>
-        <Link to={to}>{image.commit_title}</Link>
-      </span>
-    );
-  return (
-    <Link className="sha" to={to} title={image.commit_title ?? undefined}>
-      {image.sha.slice(0, 8)}
-    </Link>
-  );
-}
-
 /** A tag: how to take it, what is in it for each platform, where it comes from. */
-function TagPage({ ctx, part, id, name }: { ctx: Ctx; part: RegistryPart; id: number; name: string }) {
+function TagPage({ ctx, part, id, name }: { ctx: Ctx; part: ImagePart; id: number; name: string }) {
   const { t } = useTranslation("project");
-  const { going, remove } = useRemove(ctx);
+  const { going, remove } = useRemove(ctx.p.id);
   // its name, for the head and the crumbs
   const repo = useQuery(imageQuery(ctx.p.id, id, part));
   const q = useQuery({
@@ -439,8 +355,8 @@ function TagPage({ ctx, part, id, name }: { ctx: Ctx; part: RegistryPart; id: nu
                 state={
                   <>
                     <span title={moment(tag.updated_at)}>{t("registry.pushed", { when: ago(tag.updated_at) })}</span>
-                    <PushedBy ctx={ctx} image={tag} />
-                    <OfCommit ctx={ctx} image={tag} said={tag.is_sha && isTaken(tag.kind)} />
+                    <PushedBy ctx={ctx} of={tag} />
+                    <OfCommit ctx={ctx} of={tag} said={tag.is_sha && isTaken(tag.kind)} />
                   </>
                 }
                 title={
@@ -458,7 +374,7 @@ function TagPage({ ctx, part, id, name }: { ctx: Ctx; part: RegistryPart; id: nu
                     title: t(`registry.${part}.delete_tag`),
                     onClick: () =>
                       remove(
-                        `${id}/tags/${enc(name)}`,
+                        `registry/repositories/${id}/tags/${enc(name)}`,
                         // to the list it was in, if others are left there
                         `${registryLink(ctx.web, part, id)}${qs({ by: tag.is_sha && repo.shas_count > 1 ? "sha" : undefined })}`,
                         {
@@ -501,7 +417,7 @@ function ChartView({ ctx, repo, tag }: { ctx: Ctx; repo: Repo; tag: S["ImageTagD
 }
 
 /** The other tags on the same image: its names, then its shas. */
-function SameAs({ ctx, part, repo, tag }: { ctx: Ctx; part: RegistryPart; repo: Repo; tag: S["ImageTagDetail"] }) {
+function SameAs({ ctx, part, repo, tag }: { ctx: Ctx; part: ImagePart; repo: Repo; tag: S["ImageTagDetail"] }) {
   const { t } = useTranslation("project");
   const lines = [
     { tags: tag.same_as, sha: false },
@@ -615,17 +531,6 @@ function Layers({ image }: { image: S["ImageDetail"] }) {
   );
 }
 
-function Fact({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>
-        <Icon size={14} aria-hidden /> {name}
-      </dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
-
 /** A command as it is typed: a word holding a space or a quote is quoted. */
 const typed = (words: string[]) => words.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : JSON.stringify(w))).join(" ");
 
@@ -714,7 +619,7 @@ const previewOf = (ctx: Ctx, policy: Policy) =>
   });
 
 /** What the cleanup does each day, in words, for whoever pushes here; a Maintainer changes it in a window. */
-function Cleanup({ ctx, part }: { ctx: Ctx; part: RegistryPart }) {
+function Cleanup({ ctx, part }: { ctx: Ctx; part: ImagePart }) {
   const { t } = useTranslation("project");
   const q = useQuery(cleanupOf(ctx));
   return (
@@ -739,11 +644,12 @@ function Cleanup({ ctx, part }: { ctx: Ctx; part: RegistryPart }) {
 const ANY = ".*";
 
 /** What a policy keeps and removes, a sentence each; its patterns only when it has some. */
-function PolicySays({ ctx, part, policy: p }: { ctx: Ctx; part: RegistryPart; policy: Policy }) {
+function PolicySays({ ctx, part, policy: p }: { ctx: Ctx; part: ImagePart; policy: Policy }) {
   const { t } = useTranslation("project");
   if (!p.name_regex) return <>{t("cleanup.no_names")}</>;
   // one policy for both: what the project has, or is about to
-  const of = ctx.p.registry_parts.length > 1 ? "both" : (ctx.p.registry_parts.at(0) ?? part);
+  const parts = ctx.p.registry_parts;
+  const of = parts.length > 1 ? "both" : (parts.at(0) ?? part);
   const [keep, days] = [p.keep_n ?? 0, p.older_than_days ?? 0];
   return (
     <>

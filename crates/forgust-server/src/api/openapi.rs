@@ -5,8 +5,8 @@ use utoipa::OpenApi;
 
 use super::{
     actions, admin, ai_review, analytics, attention, auth, avatars, awards, bot, broken, ci, code_nav, coverage, dto, environments,
-    folder_block, groups, imports, install, issues, milestones, mirrors, mr, mr_lines, notifications, projects, registry, releases,
-    renovate, repo, review, search, secret_storage, security, smart_view, tests, user,
+    folder_block, groups, imports, install, issues, milestones, mirrors, mr, mr_lines, notifications, packages, projects, registry,
+    releases, renovate, repo, review, search, secret_storage, security, smart_view, tests, user,
 };
 
 #[derive(OpenApi)]
@@ -40,6 +40,7 @@ use super::{
         smart_view::get, smart_view::set, smart_view::admin_get, smart_view::admin_set,
         broken::of_map, broken::of_pipeline, broken::yours, folder_block::show, mr_lines::show,
         install::show, install::hide, install::add,
+        packages::list, packages::show, packages::version, packages::file, packages::yank, packages::unyank, packages::delete_version, packages::delete,
         registry::info, registry::newest, registry::repository, registry::images, registry::tags, registry::tag, registry::preview_cleanup, registry::cleanup_policy, registry::set_cleanup_policy,
         renovate::get, renovate::set, renovate::run_now, renovate::host_rules, renovate::add_host_rule, renovate::delete_host_rule, renovate::admin_host_rules, renovate::admin_add_host_rule, renovate::admin_delete_host_rule,
         renovate::group_get, renovate::group_set, renovate::admin_get, renovate::admin_set,
@@ -121,6 +122,9 @@ use super::{
         crate::services::mr::MergeMethod, crate::services::mr::NewPosition,
         forgust_db::push_rules::PushRules, forgust_db::gpg_keys::GpgKey, forgust_db::lfs_locks::LfsLock, review::AddGpgKey, review::SignaturesQuery,
         crate::services::signatures::Verification, crate::services::codeowners::CodeOwners, crate::services::codeowners::SectionReport,
+        packages::PackageSummary, packages::PackageDetail, packages::PackageVersionDetail, packages::YankPackage,
+        forgust_db::packages::Package, forgust_db::packages::PackageVersion, forgust_db::packages::PackageFile,
+        crate::packages::python::PythonMetadata, crate::packages::python::PackageUrl, dto::PackageAddresses, dto::PythonIndex,
         registry::RegistryInfo, registry::ImageRepository, forgust_db::registry::RepositorySummary, forgust_db::registry::ManifestKind, registry::ImagesPage, forgust_db::registry::TaggedImage, forgust_db::registry::ListedBy, forgust_db::registry::RegistryPart,
         forgust_db::registry::BuiltImage, forgust_db::registry::NewestImage, registry::NewestPush, ci::PushedImage, forgust_db::registry::ImageTag,
         registry::CleanupPreview, registry::CleanupPreviewTag, crate::services::images::ImageTagDetail, crate::services::images::ImageDetail, crate::services::images::ImageLayer,
@@ -137,7 +141,7 @@ use super::{
         forgust_db::environments::EnvironmentSummary, environments::EnvironmentRow, forgust_db::environments::Deployment, forgust_db::environments::ProtectedEnvironment,
         ci::JobEnvironment, forgust_db::merge_trains::Car,
     )),
-    tags((name = "admin"), (name = "auth"), (name = "user"), (name = "groups"), (name = "projects"), (name = "repository"), (name = "merge_requests"), (name = "issues"), (name = "releases"), (name = "imports"), (name = "registry"))
+    tags((name = "admin"), (name = "auth"), (name = "user"), (name = "groups"), (name = "projects"), (name = "repository"), (name = "merge_requests"), (name = "issues"), (name = "releases"), (name = "imports"), (name = "registry"), (name = "packages"))
 )]
 pub struct ApiDoc;
 

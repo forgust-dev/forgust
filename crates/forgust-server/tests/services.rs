@@ -160,6 +160,42 @@ async fn uploads_on_s3(pool: sqlx::PgPool) {
     assert_eq!(srv.state.blobs.size(&key).await.unwrap(), None);
 }
 
+/// A project's package in S3: read there for what it says of itself, downloaded from there.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn packages_on_s3(pool: sqlx::PgPool) {
+    if !available("S3", &env("FORGUST_TEST_S3_ENDPOINT", "http://127.0.0.1:9010")).await {
+        return;
+    }
+    let srv = TestServer::start_with(pool, s3_config).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let metadata = "Metadata-Version: 2.1\nName: tool\nVersion: 1.0\n";
+    let files = [("tool.py", "x = 1\n"), ("tool-1.0.dist-info/METADATA", metadata), ("tool-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\n")];
+    let data = zip_of(&srv.work_dir("wheel"), &files).await;
+    let name = "tool-1.0-py3-none-any.whl";
+    let form = reqwest::multipart::Form::new()
+        .text(":action", "file_upload")
+        .part("content", reqwest::multipart::Part::bytes(data.clone()).file_name(name));
+    let pw = password("olivia");
+    let sent = reqwest::Client::new().post(format!("{}/api/v4/projects/{p}/packages/pypi", srv.base)).basic_auth("olivia", Some(&pw));
+    let r = sent.multipart(form).send().await.unwrap();
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+
+    let k = owner.ok_get(&format!("/api/v1/projects/{p}/packages")).await[0].clone();
+    let at = format!("/api/v1/projects/{p}/packages/{}", k["id"]);
+    let f = owner.ok_get(&format!("{at}/versions/1.0")).await["files"][0].clone();
+    let sha256 = f["sha256"].as_str().unwrap();
+    for path in [format!("{at}/files/{}", f["id"]), format!("/api/v4/projects/{p}/packages/pypi/files/{sha256}/{name}")] {
+        let r = owner.req(reqwest::Method::GET, &path).basic_auth("olivia", Some(&pw)).send().await.unwrap();
+        assert_eq!(r.status(), 302, "{path}");
+        let link = r.headers()["location"].to_str().unwrap();
+        assert!(link.contains("response-content-disposition") && link.contains(name), "{link}");
+        assert_eq!(reqwest::get(link).await.unwrap().bytes().await.unwrap(), data);
+    }
+    assert_eq!(owner.delete(&at).await.0, 200);
+    forgust_server::services::uploads::drain_deletions(&srv.state).await.unwrap();
+}
+
 async fn mailpit(path: &str) -> Value {
     let api = env("FORGUST_TEST_MAILPIT_API", "http://127.0.0.1:8026/api/v1");
     reqwest::get(format!("{api}{path}")).await.unwrap().json().await.unwrap()

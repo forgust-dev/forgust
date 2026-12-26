@@ -169,6 +169,11 @@ enabled = true
 max_blob_bytes = 10737418240   # largest image layer
 token_ttl_secs = 900
 
+[packages]
+# each project's packages (ADR-0034): Python's, for pip, uv and twine
+enabled = true
+max_file_bytes = 3221225472    # largest wheel or source distribution
+
 [code_search]
 # search inside files: an index of each project's default branch on this server's
 # disk, updated after pushes. It can be deleted at any time: it is rebuilt in the

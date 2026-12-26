@@ -28,6 +28,7 @@ pub const VERSION: &str = "17.11.0";
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(crate::packages::pypi::router())
         .route("/version", get(projects::version))
         .route("/search", get(search::instance))
         .route("/projects/{id}/search", get(search::project))

@@ -25,6 +25,7 @@
     "registries": "Registries",
     "containers": "Containers",
     "helm": "Helm",
+    "python": "Python",
     "environments": "Environments",
     "security": "Security",
     "findings": "Findings",

@@ -210,13 +210,15 @@
       "ci_caches": "CI caches",
       "job_logs_archived": "Job logs (archived)",
       "job_logs_live": "Job logs (in the database)",
-      "registry": "Container registry"
+      "registry": "Container registry",
+      "packages": "Packages"
     },
     "orphans": {
       "lfs": "LFS objects without a record",
       "lfs_unused": "LFS objects no project uses (deleted after a day)",
       "registry": "Image layers and manifests without a record",
       "registry_uploads": "Image uploads no longer in progress",
+      "packages": "Package files without a record",
       "ci": "CI artifacts and job logs without a job",
       "uploads": "Attachments without a record",
       "avatars": "Avatars of deleted users, projects and groups",
@@ -257,7 +259,7 @@
     "example": "For example"
   },
   "quota": {
-    "about": "Each top-level group and personal namespace gets this quota for all its projects, unless it has its own (below). A project can also have its own. Once a quota is full, new pushes, commits, merges, LFS files, CI artifacts, images and uploads are refused; Owners get an email at 80% and 100%.",
+    "about": "Each top-level group and personal namespace gets this quota for all its projects, unless it has its own (below). A project can also have its own. Once a quota is full, new pushes, commits, merges, LFS files, CI artifacts, images, packages and uploads are refused; Owners get an email at 80% and 100%.",
     "default": "Default quota (GB)",
     "no_quota": "No quota",
     "field": "Quota of {{name}} (GB)",

@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "../api/query";
 import { Trans, useTranslation } from "react-i18next";
-import { Ban, Bot, Braces, Clock, Code2, Container, Hourglass, KeyRound, LayoutDashboard, Plus, type LucideIcon } from "lucide-react";
+import { Ban, Bot, Braces, Clock, Code2, Container, Hourglass, KeyRound, LayoutDashboard, Package, Plus, type LucideIcon } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, moment, slug, until } from "../words";
 import { localIso } from "../dates";
@@ -14,6 +14,7 @@ import { composing } from "../shell/platform";
 import { Boxes, Segmented, Select, type BoxLine } from "./controls";
 import { DateField } from "./DateField";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
+import { uvAdd, uvPublish, uvSignIn, type PythonIndex } from "./packages";
 import { NONE, boxesOf, keyOpens, pick, readsSettings, shown, tied, turn, within, type Credential, type Line, type Rights } from "./machineRights";
 import { DoneMark, EmptyRow } from "./settings";
 import { AS_TYPED, Badge, Commands, ErrorBox, Field, NewSecret, Q, Section, StateBadge, levelMark } from "./ui";
@@ -28,6 +29,8 @@ export type Place = {
   sshUrl?: string;
   /** none while the registry is off */
   registry?: S["RegistryAddress"] | null;
+  /** where its Python packages are; none while they are off */
+  packages?: PythonIndex | null;
   /** where the API answers about it */
   apiUrl: string;
   /** bots can be members of it (not of a person's own namespace) */
@@ -63,6 +66,7 @@ type Row = {
 const LINES: { line: Line; icon: LucideIcon; boxes: number }[] = [
   { line: "code", icon: Code2, boxes: 3 },
   { line: "images", icon: Container, boxes: 2 },
+  { line: "packages", icon: Package, boxes: 2 },
   { line: "project", icon: LayoutDashboard, boxes: 3 },
 ];
 
@@ -127,7 +131,7 @@ type Handed = { key: string; name: string; rights: Rights; scopes: string[]; tok
 type Make = UseMutationResult<Handed, Error, () => Promise<Handed>>;
 
 /** The box a link comes for. */
-const ASKED: Record<Give, Rights> = { pull_code: { ...NONE, code: 1 }, pull_images: { ...NONE, images: 1 } };
+const ASKED: Record<Give, Rights> = { pull_code: { ...NONE, code: 1 }, pull_images: { ...NONE, images: 1 }, pull_packages: { ...NONE, packages: 1 } };
 
 export function MachineAccess({ place, description }: { place: Place; description: string }) {
   const { t } = useTranslation("settings");
@@ -159,7 +163,7 @@ export function MachineAccess({ place, description }: { place: Place; descriptio
   useEffect(() => {
     if (!give) return;
     const boxes = ASKED[give as Give] ?? NONE;
-    setAdding(boxes.images && !place.registry ? NONE : boxes);
+    setAdding((boxes.images && !place.registry) || (boxes.packages && !place.packages) ? NONE : boxes);
     setParams((p) => (p.delete("give"), p), { replace: true });
   }, [give]);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
@@ -435,8 +439,8 @@ function GiveForm({ place, first, make, onCancel }: { place: Place; first: Right
       came: contained || (pair && tied(rights)),
     };
   };
-  const about = (line: Line) => (line === "project" && !place.registry ? t("machine_access.lines.project.about_code") : t(`machine_access.lines.${line}.about`));
-  const lines: BoxLine[] = LINES.filter(({ line }) => (line === "images" ? place.registry : line === "code" || place.bots)).map(({ line, icon: Icon, boxes }) => ({
+  const about = (line: Line) => (line === "project" && !place.registry && !place.packages ? t("machine_access.lines.project.about_code") : t(`machine_access.lines.${line}.about`));
+  const lines: BoxLine[] = LINES.filter(({ line }) => (line === "images" ? place.registry : line === "packages" ? place.packages : line === "code" || place.bots)).map(({ line, icon: Icon, boxes }) => ({
     icon: <Icon size={16} aria-hidden />,
     name: line === "project" ? whole : t(group && line === "code" ? "machine_access.lines.code.names" : `machine_access.lines.${line}.name`),
     about: about(line),
@@ -507,7 +511,7 @@ const secretName = (h: Handed) => plain(h.name, "forgust");
  *  it takes the place of the one before, and the clones there go on; under another, both stay. */
 const keyFile = (place: Place, h: Handed) => `~/.ssh/forgust${new URL(place.httpUrl).pathname.replace(/\.git$/, "")}/${plain(h.name, h.key)}`;
 
-type Recipe = { id: "git" | "docker" | "helm" | "kubernetes" | "api" | "assistant"; text: string; note: "git" | "new_key" | "docker" | "helm_push" | "helm_pull" | "kubernetes" | "api" | "assistant" };
+type Recipe = { id: "git" | "docker" | "helm" | "kubernetes" | "python" | "api" | "assistant"; text: string; note: "git" | "new_key" | "docker" | "helm_push" | "helm_pull" | "kubernetes" | "python_publish" | "python_install" | "api" | "assistant" };
 
 /** What to paste on the machine, for each thing it was given to do. */
 function recipes(place: Place, h: Handed, mcp: boolean): Recipe[] {
@@ -535,6 +539,14 @@ function recipes(place: Place, h: Handed, mcp: boolean): Recipe[] {
         text: `kubectl create secret docker-registry ${secretName(h)} \\\n  --docker-server=${host} \\\n  --docker-username=${quoted(user)} \\\n  --docker-password=${quoted(token)}`, // not words: a command
         note: "kubernetes",
       });
+  }
+  if (rights.packages && place.packages) {
+    const at = place.packages;
+    out.push(
+      rights.packages > 1
+        ? { id: "python", text: `export UV_PUBLISH_USERNAME=${quoted(user)} UV_PUBLISH_PASSWORD=${quoted(token)}\n${uvPublish(at)}`, note: "python_publish" } // not words: commands
+        : { id: "python", text: `${uvSignIn(at, quoted(user), quoted(token))}\n${uvAdd(at, "PACKAGE")}`, note: "python_install" }, // not words: commands
+    );
   }
   const calls = scopes.includes("api") || scopes.includes("read_api");
   if (calls) out.push({ id: "api", text: `curl -H ${quoted(`PRIVATE-TOKEN: ${token}`)} ${place.apiUrl}`, note: "api" }); // not words: a command
@@ -582,9 +594,9 @@ function HowToUse({ place, h, mcp }: { place: Place; h: Handed; mcp: boolean }) 
                   <Trans t={t} i18nKey={`machine_access.recipe_note.${r.note}`} values={{ secret: secretName(h), file: keyFile(place, h) }} components={code} />
                 </p>
                 {/* not words: what a group's addresses hold in place of a project's path */}
-                {r.text.includes("/PROJECT") && (
+                {/(\/|%2F)PROJECT/.test(r.text) && (
                   <p className="muted small" style={{ margin: 0 }}>
-                    <Trans t={t} i18nKey={r.id === "git" ? "machine_access.replace_project" : "machine_access.replace_project_image"} components={code} />
+                    <Trans t={t} i18nKey={r.id === "git" ? "machine_access.replace_project" : r.id === "python" ? "machine_access.replace_project_id" : "machine_access.replace_project_image"} components={code} />
                   </p>
                 )}
               </div>

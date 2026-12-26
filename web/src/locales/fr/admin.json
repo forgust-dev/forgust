@@ -210,13 +210,15 @@
       "ci_caches": "Caches CI",
       "job_logs_archived": "Journaux des jobs (archivés)",
       "job_logs_live": "Journaux des jobs (en base de données)",
-      "registry": "Registre de conteneurs"
+      "registry": "Registre de conteneurs",
+      "packages": "Paquets"
     },
     "orphans": {
       "lfs": "Objets LFS sans enregistrement en base",
       "lfs_unused": "Objets LFS qu’aucun projet n’utilise (supprimés au bout d’un jour)",
       "registry": "Couches et manifestes d’images sans enregistrement en base",
       "registry_uploads": "Envois d’images interrompus",
+      "packages": "Fichiers de paquets sans enregistrement en base",
       "ci": "Artefacts CI et journaux sans job",
       "uploads": "Pièces jointes sans enregistrement en base",
       "avatars": "Avatars d’utilisateurs, de projets et de groupes supprimés",
@@ -257,7 +259,7 @@
     "example": "Par exemple"
   },
   "quota": {
-    "about": "Chaque groupe de premier niveau et chaque espace personnel reçoit ce quota pour l’ensemble de ses projets, sauf s’il a le sien (ci-dessous). Un projet peut aussi avoir le sien. Une fois un quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images et fichiers téléversés sont refusés ; les propriétaires reçoivent un e-mail à 80 % et à 100 %.",
+    "about": "Chaque groupe de premier niveau et chaque espace personnel reçoit ce quota pour l’ensemble de ses projets, sauf s’il a le sien (ci-dessous). Un projet peut aussi avoir le sien. Une fois un quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images, paquets et fichiers téléversés sont refusés ; les propriétaires reçoivent un e-mail à 80 % et à 100 %.",
     "default": "Quota par défaut (Go)",
     "no_quota": "Aucun quota",
     "field": "Quota de {{name}} (Go)",

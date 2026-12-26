@@ -12992,6 +12992,29 @@ span.ide-deleted {
   gap: 6px;
   margin-top: 8px;
 }
+/* a package's own words, its links, what it depends on */
+.package-summary {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.package-links,
+.package-requires {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.package-requires {
+  margin-top: 10px;
+  max-height: 20lh;
+  overflow: auto;
+}
+.package-requires code {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
 /* an image's layers: its number, the step that made it, its weight in the whole, its size */
 .registry-layers {
   container: layers / inline-size;
