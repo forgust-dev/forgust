@@ -10251,6 +10251,11 @@ a.flow-block:hover {
   height: 1.5px;
   background: linear-gradient(90deg, var(--line), color-mix(in srgb, var(--line) 34%, transparent) 26%, color-mix(in srgb, var(--line) 8%, transparent));
 }
+@media (forced-colors: active) {
+  :is(.flow-now, .flow-mark)::after {
+    background: CanvasText;
+  }
+}
 .flow-rows > .flow-row:is(.flow-now, .flow-mark) {
   gap: 0;
   color: var(--text-muted);
