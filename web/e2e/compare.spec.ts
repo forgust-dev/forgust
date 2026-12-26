@@ -52,15 +52,13 @@ test("from the commits to a comparison and back", async ({ page }) => {
 
 test("many commits, a name with # and %, a tag, and a commit that is not there", async ({ page }) => {
   const odd = "fix/#12-100%";
-  const { web, remove } = await freshProject(page, "compare", { "README.md": "# Compare\n" }, {
-    more(git) {
-      git("tag", "v1.0");
-      for (let i = 1; i <= 101; i++) git("commit", "-q", "--allow-empty", "-m", `Step ${i}`);
-      git("checkout", "-q", "-b", odd);
-      git("commit", "-q", "--allow-empty", "-m", "Fix the total");
-    },
-  });
+  const { web, git, remove } = await freshProject(page, "compare", { "README.md": "# Compare\n" });
   try {
+    git("tag", "v1.0");
+    for (let i = 1; i <= 101; i++) git("commit", "-q", "--allow-empty", "-m", `Step ${i}`);
+    git("checkout", "-q", "-b", odd);
+    git("commit", "-q", "--allow-empty", "-m", "Fix the total");
+    git("push", "-q", "origin", "main", odd, "v1.0");
     // the marks of more commits than the server takes at once: all asked, none refused
     const asked: number[] = [];
     page.on("response", (r) => {

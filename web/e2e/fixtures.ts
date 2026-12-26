@@ -73,13 +73,8 @@ export async function apiCall(page: Page) {
 /** A project of its own (settings other specs must not see), with a first
  * commit on `main` pushed over git; `files` are its content. Delete it after.
  * A public one is the signed-in user's own: the suite's group is private.
- * `more`: what else is made before the push (commits, branches, tags): all of it goes. */
-export async function freshProject(
-  page: Page,
-  prefix: string,
-  files: Record<string, string | Uint8Array>,
-  opts: { visibility?: "public"; more?: (git: (...args: string[]) => Buffer) => void } = {},
-) {
+ * `git` runs in the clone it was pushed from (`origin`), `commit` adds one there. */
+export async function freshProject(page: Page, prefix: string, files: Record<string, string | Uint8Array>, opts: { visibility?: "public" } = {}) {
   const csrf = await csrfHeaders(page);
   const call = await apiCall(page);
   const group = await call("get", `/resolve?path=${SEED.group}`);
@@ -90,28 +85,32 @@ export async function freshProject(
   // the commits API needs a branch to start from: the first commit goes over git
   const token = (await call("post", "/user/tokens", { name: `e2e-${path}`, scopes: ["write_repository"] })).token as string;
   const dir = mkdtempSync(join(tmpdir(), `forgust-e2e-${prefix}-`));
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" }).toString().trim();
+  const commit = (message: string, files: Record<string, string | Uint8Array>) => {
+    for (const [f, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true });
+      writeFileSync(join(dir, f), content);
+    }
+    git("add", ".");
+    git("commit", "-q", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
   git("init", "-q", "-b", "main");
   git("config", "user.name", "E2E");
   git("config", "user.email", "e2e@example.com");
-  for (const [f, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(dir, f)), { recursive: true });
-    writeFileSync(join(dir, f), content);
-  }
-  git("add", ".");
-  git("commit", "-q", "-m", "init");
-  opts.more?.(git);
+  commit("init", files);
   const url = new URL(project.http_url);
   url.username = ADMIN;
   url.password = token;
-  git("push", "-q", url.toString(), "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*");
+  git("remote", "add", "origin", url.toString());
+  git("push", "-q", "origin", "main");
   // the page leaves first: what it still asks of the project would fail as the project goes
   // (a git command on a repository being removed), and count as the page's error
   const remove = async () => {
     await page.goto("about:blank");
     return page.request.delete(`/api/v1/projects/${project.id}`, { headers: csrf });
   };
-  return { project, web: `/${project.full_path}`, api: call, remove };
+  return { project, web: `/${project.full_path}`, api: call, git, commit, remove };
 }
 
 /** A fresh public key, as `ssh-keygen -t ed25519` writes it. */
