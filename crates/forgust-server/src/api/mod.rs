@@ -16,6 +16,7 @@ pub mod coverage;
 pub mod dto;
 pub mod environments;
 pub mod folder_block;
+pub mod graph;
 pub mod groups;
 pub mod imports;
 pub mod install;
@@ -227,6 +228,10 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/repository/archive", get(repo::archive))
         .route("/projects/{id}/repository/commits", get(repo::commits).post(repo::create_commit))
         .route("/projects/{id}/repository/commits/{sha}", get(repo::commit))
+        .route("/projects/{id}/repository/graph", get(graph::show))
+        .route("/projects/{id}/repository/graph/blocks", get(graph::blocks))
+        .route("/projects/{id}/repository/graph/conflicts", get(graph::conflicts))
+        .route("/projects/{id}/repository/graph/open", get(graph::open))
         .route("/projects/{id}/repository/commits/{sha}/signature", get(review::commit_signature))
         .route("/projects/{id}/repository/signatures", post(review::signatures))
         .route("/projects/{id}/push_rule", get(review::push_rule).put(review::set_push_rule))

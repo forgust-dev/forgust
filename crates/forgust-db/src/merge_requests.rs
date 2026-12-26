@@ -1152,3 +1152,102 @@ pub async fn of_pipeline(
     .fetch_optional(e)
     .await
 }
+
+// ------------------------------------------------------------------ the commits page
+
+/// A merged merge request, as the history of a branch tells the commits it put there.
+#[derive(Debug, Clone)]
+pub struct Merged {
+    pub iid: i64,
+    pub title: String,
+    pub author_username: Option<String>,
+    /// Their name here, else on the forge it was imported from.
+    pub author_name: Option<String>,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub merge_commit_sha: String,
+    pub merged_at: Option<DateTime<Utc>>,
+    /// Its last version, whose commits a rebase wrote again.
+    pub base_sha: Option<String>,
+    pub head_sha: Option<String>,
+    pub commits_count: i32,
+}
+
+/// The merge requests merged as one of these commits.
+pub async fn merged_as(e: impl PgExecutor<'_>, project_id: i64, commits: &[String]) -> Result<Vec<Merged>> {
+    sqlx::query_as!(
+        Merged,
+        r#"SELECT m.iid, m.title, u.username AS "author_username?",
+                  coalesce(nullif(u.name, ''), u.username, m.imported_author) AS author_name,
+                  m.source_branch, m.target_branch, m.merge_commit_sha AS "merge_commit_sha!", m.merged_at,
+                  d.base_sha AS "base_sha?", d.head_sha AS "head_sha?", coalesce(d.commits_count, 0) AS "commits_count!"
+             FROM merge_requests m
+             LEFT JOIN users u ON u.id = m.author_id
+             LEFT JOIN LATERAL (SELECT base_sha, head_sha, commits_count FROM merge_request_diffs
+                                 WHERE merge_request_id = m.id ORDER BY version DESC LIMIT 1) d ON true
+            WHERE m.project_id = $1 AND m.state = 'merged' AND m.merge_commit_sha = ANY($2)
+            ORDER BY m.iid"#,
+        project_id,
+        commits
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// Who opened each of these, by name: their own here, else the one they had where it was imported from.
+pub async fn author_names(e: impl PgExecutor<'_>, mr_ids: &[i64]) -> Result<Vec<(i64, String)>> {
+    let rows = sqlx::query!(
+        r#"SELECT m.id AS "id!", coalesce(nullif(u.name, ''), u.username, m.imported_author) AS name
+             FROM merge_requests m LEFT JOIN users u ON u.id = m.author_id WHERE m.id = ANY($1)"#,
+        mr_ids
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().filter_map(|r| Some((r.id, r.name?))).collect())
+}
+
+/// The open merge requests into these branches, the ones updated last first.
+pub async fn open_into(e: impl PgExecutor<'_>, project_id: i64, branches: &[String], limit: i64) -> Result<Vec<MergeRequest>> {
+    sqlx::query_as!(
+        MergeRequest,
+        r#"SELECT m.id, m.project_id, m.iid, m.title, m.description, m.author_id, u.username AS "author_username?",
+                  m.source_branch, m.target_branch, m.state, m.draft, m.squash, m.merge_commit_sha, m.merged_by,
+                  m.merged_at, m.closed_at, m.created_at, m.updated_at, m.imported_author, m.stack_id, m.stack_base_sha,
+                  m.auto_merge_by, m.auto_merge_method, m.auto_merge_sha, m.auto_merge_remove_source, m.auto_merge_target, m.remove_source_branch,
+                  m.milestone_id, ms.title AS "milestone_title?"
+           FROM merge_requests m LEFT JOIN users u ON u.id = m.author_id LEFT JOIN milestones ms ON ms.id = m.milestone_id
+           WHERE m.project_id = $1 AND m.target_branch = ANY($2) AND m.state = 'opened'
+           ORDER BY m.updated_at DESC, m.id DESC LIMIT $3"#,
+        project_id,
+        branches,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
+/// How many are open into this branch.
+pub async fn count_open_into(e: impl PgExecutor<'_>, project_id: i64, branch: &str) -> Result<i64> {
+    let n = sqlx::query_scalar!(
+        "SELECT count(*) FROM merge_requests WHERE project_id = $1 AND target_branch = $2 AND state = 'opened'",
+        project_id,
+        branch
+    );
+    Ok(n.fetch_one(e).await?.unwrap_or(0))
+}
+
+/// The merge requests of these branches, open or not: (branch, open, the commit its last version ends at).
+pub async fn from_branches(e: impl PgExecutor<'_>, project_id: i64, branches: &[String]) -> Result<Vec<(String, bool, Option<String>)>> {
+    let rows = sqlx::query!(
+        r#"SELECT m.source_branch, m.state = 'opened' AS "open!", d.head_sha AS "head_sha?"
+             FROM merge_requests m
+             LEFT JOIN LATERAL (SELECT head_sha FROM merge_request_diffs
+                                 WHERE merge_request_id = m.id ORDER BY version DESC LIMIT 1) d ON true
+            WHERE m.project_id = $1 AND m.source_branch = ANY($2)"#,
+        project_id,
+        branches
+    )
+    .fetch_all(e)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.source_branch, r.open, r.head_sha)).collect())
+}

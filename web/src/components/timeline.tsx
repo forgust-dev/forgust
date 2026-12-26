@@ -2,11 +2,8 @@ import type { ReactNode } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, Check, CircleCheck, Clock3, Dot, Eye, FileWarning, GitCommitHorizontal, GitMerge, Hand, Layers, Link2, Lock, Milestone, RotateCcw, Tag, UserMinus, UserPlus, X } from "lucide-react";
-import { inLocale, moment } from "../words";
+import { clock, inLocale, moment } from "../words";
 import { Segmented } from "./controls";
-
-/** A time of day, on 24 hours. */
-export const hhmm = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 /** "Today", "Yesterday", or the date. */
 export function dayLabel(at: string) {
@@ -196,7 +193,7 @@ export function Timeline({ entries, empty }: { entries: LogEntry[]; empty?: Reac
             {sep && <div className="tl-day">{day}</div>}
             <div className={`tl-row ${e.boxed ? "boxed" : ""}`}>
               <time dateTime={e.at} title={moment(e.at)}>
-                {hhmm(e.at)}
+                {clock(e.at)}
               </time>
               <span className={`tl-icon ${e.tone ?? ""}`}>{e.icon}</span>
               <div className="tl-body">{e.body}</div>

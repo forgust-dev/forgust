@@ -232,8 +232,8 @@ test("Back finds a list on its page, with its search", async ({ page, request })
   await expect(page).toHaveURL(/\?state=all&search=nothing-has-this$/);
   await page.reload();
   await expect(page.getByRole("searchbox").last()).toHaveValue("nothing-has-this");
-  await page.goto(`${P}/-/commits/main?page=99`);
-  await expect(page).toHaveURL(/\/commits\/main$/);
+  await page.goto(`${P}/-/commits/main/docs?page=99`);
+  await expect(page).toHaveURL(/\/commits\/main\/docs$/);
 });
 
 test("a registry comes in the menu, and its image on the Overview, with its first push", async ({ page, request, context }) => {

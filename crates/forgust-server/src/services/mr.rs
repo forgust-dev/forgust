@@ -55,6 +55,13 @@ async fn branch_head(state: &AppState, project_id: i64, branch: &str) -> ApiResu
     Ok(state.storage.resolve(project_id, &format!("refs/heads/{branch}")).await?)
 }
 
+/// The files where merging `theirs` into `ours` conflicts, none when it is clean. Kept by the two
+/// commits: what they make together never changes.
+pub(crate) async fn conflicts_between(state: &AppState, project_id: i64, ours: &str, theirs: &str) -> ApiResult<Vec<String>> {
+    let key = crate::state::ResponseCache::key(project_id, "conflicts", &[ours, theirs]);
+    super::graph::kept(state, key, async { Ok(state.storage.merge_tree(project_id, ours, theirs, None).await?.conflicts) }).await
+}
+
 /// Keep a commit reachable so comments pointing at it survive force pushes and gc.
 pub(crate) async fn pin(state: &AppState, project_id: i64, sha: &str) {
     match state.storage.update_ref(project_id, &keep_around(sha), sha, Some(ZERO_OID)).await {
@@ -481,10 +488,9 @@ pub async fn merge_status(state: &AppState, principal: &Principal, p: &Project, 
         (Some(h), Some(t)) => {
             fast_forward = state.storage.is_ancestor(p.id, t, h).await?;
             if !fast_forward {
-                let m = state.storage.merge_tree(p.id, t, h, None).await?;
-                if !m.clean() {
+                conflicts = conflicts_between(state, p.id, t, h).await?;
+                if !conflicts.is_empty() {
                     blockers.push("there are merge conflicts".into());
-                    conflicts = m.conflicts;
                 }
             }
         }

@@ -381,7 +381,11 @@ test("CI/CD settings: a variable that is a reference to the secret storage", asy
 });
 
 test("commit list shows pipeline status", async ({ page }) => {
+  // main's waits for a runner
   await page.goto(`${P}/-/commits/main`);
+  await expect(page.locator(".flow-came").first().locator(".st")).toBeVisible();
+  // a folder's history says each one's
+  await page.goto(`${P}/-/commits/main/src`);
   await expect(page.locator(".commit-row").first().locator(".st")).toBeVisible();
 });
 

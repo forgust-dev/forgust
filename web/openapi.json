@@ -4456,6 +4456,26 @@
         ],
         "summary": "What the workflows of each commit say, together and each (commit lists, branch lists).",
         "operationId": "commit_statuses",
+        "parameters": [
+          {
+            "name": "shas",
+            "in": "query",
+            "description": "Whole SHAs, `,` between them: 200 at most",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch: `on_ref` tells what its own pipelines say, those a push to it started",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -8170,7 +8190,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "The history from a ref (the default branch by default), of one path if given, 40 commits a page (at most 100).",
+        "summary": "The history from a ref (the default branch by default), of one path if given, without the commits another\nref has (`not`: those a merge brought are its second parent's, `not` its first), 40 commits a page (at most 100).",
         "operationId": "commits",
         "responses": {
           "200": {
@@ -8372,6 +8392,178 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/repository/graph": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "A branch's own line of commits, 40 a page, each with the merge request it came by, what was\nreleased and deployed of them, and how far production is behind. By words, by block of the\nSmart View.",
+        "operationId": "show",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "Branch, tag or commit; the default branch without one.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The commit to go on from: the `next` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "block",
+            "in": "query",
+            "description": "Only what changes this block of the Smart View, by its id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only the commits whose message has these words, a merge request (`!12`), or a commit by the start of its SHA.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "seen",
+            "in": "query",
+            "description": "The commit the branch was at when it was last looked at: `unseen` tells those that came since.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Graph"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/repository/graph/blocks": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "The blocks of the Smart View these commits change (a merge as one change), and those there are\nto choose from. By the default branch's map; nothing while the Smart View is off or has no map.",
+        "operationId": "blocks",
+        "parameters": [
+          {
+            "name": "commits",
+            "in": "query",
+            "description": "Whole SHAs, `,` between them: 200 at most",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphBlocks"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/repository/graph/conflicts": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "The open merge requests into a branch that conflict with one another, though each merges alone:\namong the 20 updated last, two that change a same file and are not stacked.",
+        "operationId": "conflicts",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch; the default one without it",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GraphConflict"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/repository/graph/open": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "What is coming into a branch: the open merge requests updated last, the ones stacked on them,\nwith where each leaves the branch, its own commits and what its merge waits for; and the\nbranches pushed in the last week without a merge request.",
+        "operationId": "open",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "A branch; the default one without it",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "also",
+            "in": "query",
+            "description": "Merge requests to add, by number: `7,12`, ten at most",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphOpen"
                 }
               }
             }
@@ -13393,6 +13585,38 @@
           }
         }
       },
+      "BlockChoice": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "BlockCommit": {
+        "type": "object",
+        "required": [
+          "sha",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "description": "How many files of the block it changes.",
+            "minimum": 0
+          },
+          "sha": {
+            "type": "string"
+          }
+        }
+      },
       "BlockCoverage": {
         "type": "object",
         "required": [
@@ -14106,6 +14330,24 @@
           },
           "new": {
             "type": "string"
+          }
+        }
+      },
+      "ChangedBlock": {
+        "type": "object",
+        "required": [
+          "block",
+          "commits"
+        ],
+        "properties": {
+          "block": {
+            "$ref": "#/components/schemas/MapBlock"
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockCommit"
+            }
           }
         }
       },
@@ -14865,6 +15107,150 @@
           }
         }
       },
+      "ComingBranch": {
+        "type": "object",
+        "description": "A branch somebody works on, without a merge request yet.",
+        "required": [
+          "name",
+          "commits"
+        ],
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit of the branch asked about that it left."
+          },
+          "base_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When that commit was made."
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphCommit"
+            },
+            "description": "Its own commits, newest first, merges left out."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ComingMergeRequest": {
+        "type": "object",
+        "description": "An open merge request, as the tree draws it.",
+        "required": [
+          "iid",
+          "title",
+          "draft",
+          "source_branch",
+          "target_branch",
+          "created_at",
+          "updated_at",
+          "breaking",
+          "behind",
+          "commits",
+          "approvals"
+        ],
+        "properties": {
+          "approvals": {
+            "type": "integer",
+            "description": "How many people approved it.",
+            "minimum": 0
+          },
+          "author_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "author_username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit of the branch its line leaves, else the one the merge request it is on leaves."
+          },
+          "base_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When that commit was made: its place among commits it is not one of (`q`, `block`)."
+          },
+          "behind": {
+            "type": "integer",
+            "description": "How many commits of the branch it does not have.",
+            "minimum": 0
+          },
+          "breaking": {
+            "type": "boolean"
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphCommit"
+            },
+            "description": "Its own commits, newest first: neither merges nor those of the one it is on (1,000 at most)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "on": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The open merge request it is on, never in a circle: its line leaves that one's."
+          },
+          "source_branch": {
+            "type": "string"
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MergeStatus",
+                "description": "What its merge waits for; none when it could not be told."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_branch": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "CommitBody": {
         "type": "object",
         "required": [
@@ -14968,6 +15354,17 @@
           "pipelines"
         ],
         "properties": {
+          "on_ref": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefStatus",
+                "description": "With `ref`: what the pipelines of its push there say, none where that started none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pipeline_iid": {
             "type": "integer",
             "format": "int64",
@@ -17704,6 +18101,397 @@
           "user_id": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Graph": {
+        "type": "object",
+        "description": "A page of a branch's own line of commits, newest first: a merge is one commit.",
+        "required": [
+          "head",
+          "branch",
+          "commits",
+          "merge_requests",
+          "releases",
+          "environments"
+        ],
+        "properties": {
+          "ahead": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GraphAhead",
+                "description": "What production, or without one the last release, does not have yet; none without either."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "branch": {
+            "type": "boolean",
+            "description": "Whether it is a branch (else a tag or a commit): what can be coming into it is told by `graph/open`."
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphCommit"
+            }
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEnvironment"
+            },
+            "description": "The environments whose last successful deployment is of one of these commits."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit the branch is at."
+          },
+          "merge_requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphMergeRequest"
+            },
+            "description": "The merge requests these commits came by."
+          },
+          "named": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GraphNamed",
+                "description": "What `q` found when it names one thing (a merge request, a commit): the commits it is on the\nline, not those that say it. None: it is words, or nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`from` of the next page; none once the whole line was read. With `q` or `block`, a page that\nis not full and has one is a search that ran out of time there."
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphRelease"
+            },
+            "description": "The releases whose tag is on one of these commits."
+          }
+        }
+      },
+      "GraphAhead": {
+        "type": "object",
+        "description": "What production, or the last release, does not have of a branch.",
+        "required": [
+          "since",
+          "commits",
+          "breaking"
+        ],
+        "properties": {
+          "breaking": {
+            "type": "integer",
+            "description": "How many breaking changes are among them: a merge request is one.",
+            "minimum": 0
+          },
+          "commits": {
+            "type": "integer",
+            "description": "The commits of the branch it does not have (20,000 at most).",
+            "minimum": 0
+          },
+          "environment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GraphEnvironment",
+                "description": "The production environment, the furthest behind of several."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "in_block": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "With `block`: how many of them change it.",
+            "minimum": 0
+          },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GraphRelease",
+                "description": "Without a production, the last release the branch has."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was deployed, or released."
+          }
+        }
+      },
+      "GraphBlocks": {
+        "type": "object",
+        "description": "The blocks of the Smart View a branch's commits change.",
+        "required": [
+          "all",
+          "changed"
+        ],
+        "properties": {
+          "all": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockChoice"
+            },
+            "description": "Those the history can be read for (`block`), by name: a project of one block has none."
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangedBlock"
+            },
+            "description": "Those the commits asked about change."
+          }
+        }
+      },
+      "GraphCommit": {
+        "type": "object",
+        "required": [
+          "id",
+          "parents",
+          "subject",
+          "author",
+          "committer",
+          "breaking"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/Person"
+          },
+          "breaking": {
+            "type": "boolean",
+            "description": "Its message says that what uses it must change (a `!` before the title's colon, `BREAKING CHANGE:`)."
+          },
+          "brought": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Of a merge: how many commits it brought, other merges left out (1,000 at most).",
+            "minimum": 0
+          },
+          "committer": {
+            "$ref": "#/components/schemas/Person"
+          },
+          "id": {
+            "type": "string"
+          },
+          "in_production": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether production has it; none without one."
+          },
+          "merge_request": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The merge request it came by; all the commits a rebase put on the branch name theirs."
+          },
+          "parents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject": {
+            "type": "string"
+          },
+          "unseen": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "With `seen`: whether it came since; none when that commit is gone."
+          }
+        }
+      },
+      "GraphConflict": {
+        "type": "object",
+        "description": "Two open merge requests of which only one can merge as it is.",
+        "required": [
+          "iids",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files where they conflict."
+          },
+          "iids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "GraphEnvironment": {
+        "type": "object",
+        "description": "An environment, and its last deployment that went through.",
+        "required": [
+          "id",
+          "name",
+          "tier",
+          "commit",
+          "deployed_at"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "deployed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string",
+            "description": "production, staging, testing, development or other"
+          }
+        }
+      },
+      "GraphMergeRequest": {
+        "type": "object",
+        "description": "A merged merge request, as the history names it.",
+        "required": [
+          "iid",
+          "title",
+          "source_branch",
+          "breaking"
+        ],
+        "properties": {
+          "author_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "author_username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "breaking": {
+            "type": "boolean",
+            "description": "Its title says that what uses it must change."
+          },
+          "iid": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "merged_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "source_branch": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphNamed": {
+        "type": "string",
+        "description": "What a filter that names one thing (a merge request, a commit) found of it.",
+        "enum": [
+          "here",
+          "outside",
+          "absent"
+        ]
+      },
+      "GraphOpen": {
+        "type": "object",
+        "description": "What is coming into a branch.",
+        "required": [
+          "head",
+          "total",
+          "merge_requests",
+          "branches"
+        ],
+        "properties": {
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComingBranch"
+            },
+            "description": "The branches pushed lately without a merge request."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit the branch is at."
+          },
+          "merge_requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComingMergeRequest"
+            },
+            "description": "Those of them updated last (five), those asked for (`also`), and the ones stacked on them."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are open: those into it, and the ones stacked on those below."
+          }
+        }
+      },
+      "GraphRelease": {
+        "type": "object",
+        "required": [
+          "tag",
+          "name",
+          "released_at",
+          "commit"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "released_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tag": {
+            "type": "string"
           }
         }
       },
@@ -26208,6 +26996,24 @@
             "type": "string"
           },
           "ref": {
+            "type": "string"
+          }
+        }
+      },
+      "RefStatus": {
+        "type": "object",
+        "description": "What the workflows a push to a branch started at a commit say together.",
+        "required": [
+          "status",
+          "pipeline_iid"
+        ],
+        "properties": {
+          "pipeline_iid": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The newest pipeline that tells it, where a link leads."
+          },
+          "status": {
             "type": "string"
           }
         }

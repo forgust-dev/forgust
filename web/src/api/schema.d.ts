@@ -4635,7 +4635,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The history from a ref (the default branch by default), of one path if given, 40 commits a page (at most 100). */
+        /**
+         * The history from a ref (the default branch by default), of one path if given, without the commits another
+         *     ref has (`not`: those a merge brought are its second parent's, `not` its first), 40 commits a page (at most 100).
+         */
         get: operations["commits"];
         put?: never;
         /** Commit file changes made in the browser (GitLab's shape). */
@@ -4723,6 +4726,88 @@ export interface paths {
         };
         /** Every file path at a ref, for the "go to file" finder. */
         get: operations["files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A branch's own line of commits, 40 a page, each with the merge request it came by, what was
+         *     released and deployed of them, and how far production is behind. By words, by block of the
+         *     Smart View.
+         */
+        get: operations["show"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/graph/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The blocks of the Smart View these commits change (a merge as one change), and those there are
+         *     to choose from. By the default branch's map; nothing while the Smart View is off or has no map.
+         */
+        get: operations["blocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/graph/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The open merge requests into a branch that conflict with one another, though each merges alone:
+         *     among the 20 updated last, two that change a same file and are not stacked.
+         */
+        get: operations["conflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/graph/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What is coming into a branch: the open merge requests updated last, the ones stacked on them,
+         *     with where each leaves the branch, its own commits and what its merge waits for; and the
+         *     branches pushed in the last week without a merge request.
+         */
+        get: operations["open"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7387,6 +7472,15 @@ export interface components {
             kind_before: components["schemas"]["MapKind"];
             role_before?: components["schemas"]["MapRole"] | null;
         };
+        BlockChoice: {
+            id: string;
+            name: string;
+        };
+        BlockCommit: {
+            /** @description How many files of the block it changes. */
+            files: number;
+            sha: string;
+        };
         BlockCoverage: {
             block: string;
             /** @description The pipeline's commit: the map's, or an earlier one of its branch. */
@@ -7649,6 +7743,10 @@ export interface components {
         ChangePassword: {
             current?: string;
             new: string;
+        };
+        ChangedBlock: {
+            block: components["schemas"]["MapBlock"];
+            commits: components["schemas"]["BlockCommit"][];
         };
         /**
          * @description Where a notification goes.
@@ -7922,6 +8020,54 @@ export interface components {
              */
             partial: boolean;
         };
+        /** @description A branch somebody works on, without a merge request yet. */
+        ComingBranch: {
+            /** @description The commit of the branch asked about that it left. */
+            base?: string | null;
+            /**
+             * Format: date-time
+             * @description When that commit was made.
+             */
+            base_at?: string | null;
+            /** @description Its own commits, newest first, merges left out. */
+            commits: components["schemas"]["GraphCommit"][];
+            name: string;
+        };
+        /** @description An open merge request, as the tree draws it. */
+        ComingMergeRequest: {
+            /** @description How many people approved it. */
+            approvals: number;
+            author_name?: string | null;
+            author_username?: string | null;
+            /** @description The commit of the branch its line leaves, else the one the merge request it is on leaves. */
+            base?: string | null;
+            /**
+             * Format: date-time
+             * @description When that commit was made: its place among commits it is not one of (`q`, `block`).
+             */
+            base_at?: string | null;
+            /** @description How many commits of the branch it does not have. */
+            behind: number;
+            breaking: boolean;
+            /** @description Its own commits, newest first: neither merges nor those of the one it is on (1,000 at most). */
+            commits: components["schemas"]["GraphCommit"][];
+            /** Format: date-time */
+            created_at: string;
+            draft: boolean;
+            /** Format: int64 */
+            iid: number;
+            /**
+             * Format: int64
+             * @description The open merge request it is on, never in a circle: its line leaves that one's.
+             */
+            on?: number | null;
+            source_branch: string;
+            status?: components["schemas"]["MergeStatus"] | null;
+            target_branch: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         CommitBody: {
             actions: components["schemas"]["FileAction"][];
             branch: string;
@@ -7948,6 +8094,7 @@ export interface components {
         };
         /** @description A commit's status for commit lists. */
         CommitStatus: {
+            on_ref?: components["schemas"]["RefStatus"] | null;
             /**
              * Format: int64
              * @description The newest pipeline that tells it, where a link leads.
@@ -8864,6 +9011,126 @@ export interface components {
             key_ids: string[];
             /** Format: int64 */
             user_id: number;
+        };
+        /** @description A page of a branch's own line of commits, newest first: a merge is one commit. */
+        Graph: {
+            ahead?: components["schemas"]["GraphAhead"] | null;
+            /** @description Whether it is a branch (else a tag or a commit): what can be coming into it is told by `graph/open`. */
+            branch: boolean;
+            commits: components["schemas"]["GraphCommit"][];
+            /** @description The environments whose last successful deployment is of one of these commits. */
+            environments: components["schemas"]["GraphEnvironment"][];
+            /** @description The commit the branch is at. */
+            head: string;
+            /** @description The merge requests these commits came by. */
+            merge_requests: components["schemas"]["GraphMergeRequest"][];
+            named?: components["schemas"]["GraphNamed"] | null;
+            /**
+             * @description `from` of the next page; none once the whole line was read. With `q` or `block`, a page that
+             *     is not full and has one is a search that ran out of time there.
+             */
+            next?: string | null;
+            /** @description The releases whose tag is on one of these commits. */
+            releases: components["schemas"]["GraphRelease"][];
+        };
+        /** @description What production, or the last release, does not have of a branch. */
+        GraphAhead: {
+            /** @description How many breaking changes are among them: a merge request is one. */
+            breaking: number;
+            /** @description The commits of the branch it does not have (20,000 at most). */
+            commits: number;
+            environment?: components["schemas"]["GraphEnvironment"] | null;
+            /** @description With `block`: how many of them change it. */
+            in_block?: number | null;
+            release?: components["schemas"]["GraphRelease"] | null;
+            /**
+             * Format: date-time
+             * @description When it was deployed, or released.
+             */
+            since: string;
+        };
+        /** @description The blocks of the Smart View a branch's commits change. */
+        GraphBlocks: {
+            /** @description Those the history can be read for (`block`), by name: a project of one block has none. */
+            all: components["schemas"]["BlockChoice"][];
+            /** @description Those the commits asked about change. */
+            changed: components["schemas"]["ChangedBlock"][];
+        };
+        GraphCommit: {
+            author: components["schemas"]["Person"];
+            /** @description Its message says that what uses it must change (a `!` before the title's colon, `BREAKING CHANGE:`). */
+            breaking: boolean;
+            /** @description Of a merge: how many commits it brought, other merges left out (1,000 at most). */
+            brought?: number | null;
+            committer: components["schemas"]["Person"];
+            id: string;
+            /** @description Whether production has it; none without one. */
+            in_production?: boolean | null;
+            /**
+             * Format: int64
+             * @description The merge request it came by; all the commits a rebase put on the branch name theirs.
+             */
+            merge_request?: number | null;
+            parents: string[];
+            subject: string;
+            /** @description With `seen`: whether it came since; none when that commit is gone. */
+            unseen?: boolean | null;
+        };
+        /** @description Two open merge requests of which only one can merge as it is. */
+        GraphConflict: {
+            /** @description The files where they conflict. */
+            files: string[];
+            iids: number[];
+        };
+        /** @description An environment, and its last deployment that went through. */
+        GraphEnvironment: {
+            commit: string;
+            /** Format: date-time */
+            deployed_at: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @description production, staging, testing, development or other */
+            tier: string;
+        };
+        /** @description A merged merge request, as the history names it. */
+        GraphMergeRequest: {
+            author_name?: string | null;
+            author_username?: string | null;
+            /** @description Its title says that what uses it must change. */
+            breaking: boolean;
+            /** Format: int64 */
+            iid: number;
+            /** Format: date-time */
+            merged_at?: string | null;
+            source_branch: string;
+            title: string;
+        };
+        /**
+         * @description What a filter that names one thing (a merge request, a commit) found of it.
+         * @enum {string}
+         */
+        GraphNamed: "here" | "outside" | "absent";
+        /** @description What is coming into a branch. */
+        GraphOpen: {
+            /** @description The branches pushed lately without a merge request. */
+            branches: components["schemas"]["ComingBranch"][];
+            /** @description The commit the branch is at. */
+            head: string;
+            /** @description Those of them updated last (five), those asked for (`also`), and the ones stacked on them. */
+            merge_requests: components["schemas"]["ComingMergeRequest"][];
+            /**
+             * Format: int64
+             * @description How many are open: those into it, and the ones stacked on those below.
+             */
+            total: number;
+        };
+        GraphRelease: {
+            commit: string;
+            name: string;
+            /** Format: date-time */
+            released_at: string;
+            tag: string;
         };
         GroupBot: {
             /** @description The bot is on for the group's projects that never chose, and new ones. */
@@ -11879,6 +12146,15 @@ export interface components {
             commit: string;
             path: string;
             ref: string;
+        };
+        /** @description What the workflows a push to a branch started at a commit say together. */
+        RefStatus: {
+            /**
+             * Format: int64
+             * @description The newest pipeline that tells it, where a link leads.
+             */
+            pipeline_iid: number;
+            status: string;
         };
         Reference: {
             /**
@@ -17355,7 +17631,12 @@ export interface operations {
     };
     commit_statuses: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Whole SHAs, `,` between them: 200 at most */
+                shas: string;
+                /** @description A branch: `on_ref` tells what its own pipelines say, those a push to it started */
+                ref?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -20799,6 +21080,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileList"];
+                };
+            };
+        };
+    };
+    show: {
+        parameters: {
+            query?: {
+                /** @description Branch, tag or commit; the default branch without one. */
+                ref?: string;
+                /** @description The commit to go on from: the `next` of the page before. */
+                from?: string;
+                /** @description Only what changes this block of the Smart View, by its id. */
+                block?: string;
+                /** @description Only the commits whose message has these words, a merge request (`!12`), or a commit by the start of its SHA. */
+                q?: string;
+                /** @description The commit the branch was at when it was last looked at: `unseen` tells those that came since. */
+                seen?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Graph"];
+                };
+            };
+        };
+    };
+    blocks: {
+        parameters: {
+            query?: {
+                /** @description Whole SHAs, `,` between them: 200 at most */
+                commits?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphBlocks"];
+                };
+            };
+        };
+    };
+    conflicts: {
+        parameters: {
+            query?: {
+                /** @description A branch; the default one without it */
+                ref?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphConflict"][];
+                };
+            };
+        };
+    };
+    open: {
+        parameters: {
+            query?: {
+                /** @description A branch; the default one without it */
+                ref?: string;
+                /** @description Merge requests to add, by number: `7,12`, ten at most */
+                also?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphOpen"];
                 };
             };
         };

@@ -1177,6 +1177,17 @@ pub struct CommitStatus {
     pub pipeline_iid: i64,
     /// The newest pipeline of each of its workflows, by name.
     pub pipelines: Vec<WorkflowPipeline>,
+    /// With `ref`: what the pipelines of its push there say, none where that started none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_ref: Option<RefStatus>,
+}
+
+/// What the workflows a push to a branch started at a commit say together.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct RefStatus {
+    pub status: String,
+    /// The newest pipeline that tells it, where a link leads.
+    pub pipeline_iid: i64,
 }
 
 /// One status per sha, for commit lists: its pipelines combined, one per
@@ -1201,7 +1212,44 @@ pub async fn statuses_for_shas(e: impl PgExecutor<'_>, project_id: i64, shas: &[
         .into_iter()
         .filter_map(|(sha, pipelines)| {
             let (pipeline_iid, status) = told(pipelines.iter().map(|p| (p.iid, p.id, p.status.as_str())))?;
-            Some(CommitStatus { sha, status: status.to_owned(), pipeline_iid, pipelines: by_name(pipelines) })
+            Some(CommitStatus { sha, status: status.to_owned(), pipeline_iid, pipelines: by_name(pipelines), on_ref: None })
+        })
+        .collect())
+}
+
+/// What the workflows a push to this branch started at each of these commits say together, each by
+/// its newest pipeline there (one run again by hand counts): whether the commit broke the branch. A
+/// tag's pipelines, a schedule's own, a merge request's and those of other branches say nothing of it.
+pub async fn statuses_on_ref(
+    e: impl PgExecutor<'_>,
+    project_id: i64,
+    shas: &[String],
+    branch: &str,
+) -> Result<std::collections::HashMap<String, RefStatus>> {
+    let rows = sqlx::query!(
+        r#"SELECT DISTINCT ON (p.sha, coalesce(p.workflow_file, '')) p.sha, p.status, p.iid, p.id
+             FROM ci_pipelines p
+            WHERE p.project_id = $1 AND p.sha = ANY ($2) AND p.ref = $3 AND NOT p.tag
+              AND NOT is_system_source(p.source) AND is_ref_pipeline(p.source, p.merge_request_id)
+              AND EXISTS (SELECT 1 FROM ci_pipelines q
+                           WHERE q.project_id = $1 AND q.sha = p.sha AND q.ref = $3 AND NOT q.tag AND q.source IN ('push', 'workflow')
+                             AND coalesce(q.workflow_file, '') = coalesce(p.workflow_file, ''))
+            ORDER BY p.sha, coalesce(p.workflow_file, ''), p.id DESC"#,
+        project_id,
+        shas,
+        branch
+    )
+    .fetch_all(e)
+    .await?;
+    let mut by_sha: std::collections::HashMap<String, Vec<(i64, i64, String)>> = Default::default();
+    for r in rows {
+        by_sha.entry(r.sha).or_default().push((r.iid, r.id, r.status));
+    }
+    Ok(by_sha
+        .into_iter()
+        .filter_map(|(sha, pls)| {
+            let (pipeline_iid, status) = told(pls.iter().map(|(iid, id, status)| (*iid, *id, status.as_str())))?;
+            Some((sha, RefStatus { status: status.to_owned(), pipeline_iid }))
         })
         .collect())
 }

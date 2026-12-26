@@ -31,6 +31,12 @@ pub fn matching<'a>(rules: &'a [ProtectedBranch], branch: &str) -> Vec<&'a Prote
     rules.iter().filter(|r| r.matches(branch)).collect()
 }
 
+/// Whether a rule applies to a branch, asked of many: each rule is read once.
+pub fn any_matching(rules: &[ProtectedBranch]) -> impl Fn(&str) -> bool {
+    let read: Vec<_> = rules.iter().map(|r| (&r.name, globset::Glob::new(&r.name).map(|g| g.compile_matcher()).ok())).collect();
+    move |branch| read.iter().any(|(name, glob)| *name == branch || glob.as_ref().is_some_and(|g| g.is_match(branch)))
+}
+
 pub async fn list(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<ProtectedBranch>> {
     sqlx::query_as!(
         ProtectedBranch,

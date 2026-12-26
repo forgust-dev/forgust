@@ -205,3 +205,139 @@ async fn empty_repo_bundle_is_skipped() {
     storage.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ..Default::default() }).await.unwrap();
     assert!(!storage.bundle_create(1, &root.path().join("x.bundle")).await.unwrap());
 }
+
+/// main: init, b first, direct b, the merge of feat (feat: one, feat: deep), last b.
+async fn with_a_merge() -> (tempfile::TempDir, LocalStorage) {
+    let root = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let storage = LocalStorage::new(LocalStorageConfig::new(root.path()));
+    storage.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ..Default::default() }).await.unwrap();
+    let w = work.path();
+    git(w, &["init", "-q", "-b", "main"]);
+    let commit = |file: &str, message: &[&str]| {
+        let path = w.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, message.join(" ")).unwrap();
+        git(w, &["add", "."]);
+        let words: Vec<&str> = message.iter().flat_map(|m| ["-m", m]).collect();
+        git(w, &[&["commit", "-q"], words.as_slice()].concat());
+    };
+    commit("a/one", &["init"]);
+    commit("b/x", &["b first"]);
+    git(w, &["checkout", "-q", "-b", "feat"]);
+    commit("a/one", &["feat: one"]);
+    commit("a/[deep]/x", &["feat: deep"]);
+    git(w, &["tag", "beside"]);
+    git(w, &["checkout", "-q", "main"]);
+    commit("b/x", &["direct b", "Signs the Webhooks."]);
+    git(w, &["tag", "-a", "v1", "-m", "one"]);
+    git(w, &["merge", "-q", "--no-ff", "feat", "-m", "Merge branch 'feat'", "-m", "Add webhook things"]);
+    git(w, &["tag", "v2/rc"]);
+    commit("b/x", &["last b"]);
+    git(w, &["push", "-q", storage.repo_path(1).to_str().unwrap(), "main", "feat", "--tags"]);
+    (root, storage)
+}
+
+#[tokio::test]
+async fn a_branch_s_own_line_of_commits() {
+    let (_root, st) = with_a_merge().await;
+    let long = std::time::Duration::from_secs(60);
+    let subjects = |p: &TrunkPage| p.commits.iter().map(|c| c.subject.clone()).collect::<Vec<_>>();
+    let filter = |only: &[&str], except: &[&str], words: Option<&str>| TrunkFilter {
+        only: only.iter().map(|s| s.to_string()).collect(),
+        except: except.iter().map(|s| s.to_string()).collect(),
+        words: words.map(str::to_string),
+    };
+    let all = TrunkFilter::default();
+
+    // a merge is one commit; a page says where the next starts
+    let first = st.trunk(1, "main", &all, 3, long).await.unwrap();
+    assert_eq!(subjects(&first), ["last b", "Merge branch 'feat'", "direct b"]);
+    let second = st.trunk(1, first.next.as_deref().unwrap(), &all, 3, long).await.unwrap();
+    assert_eq!((subjects(&second), second.next.as_deref()), (vec!["b first".to_string(), "init".to_string()], None));
+    let whole = st.trunk(1, "main", &all, 5, long).await.unwrap();
+    assert_eq!((whole.commits.len(), whole.next.as_deref()), (5, None), "exactly a page: nothing follows");
+    let merge = whole.commits[1].clone();
+    assert_eq!(merge.parents.len(), 2);
+
+    // by folder: what a merge brought counts as its change; a folder of the block left out; a name with a bracket
+    let a = st.trunk(1, "main", &filter(&["a"], &[], None), 10, long).await.unwrap();
+    assert_eq!((subjects(&a), a.next.as_deref()), (vec!["Merge branch 'feat'".to_string(), "init".to_string()], None));
+    for (only, except, found) in [
+        (&["a/[deep]"][..], &[][..], &["Merge branch 'feat'"][..]),
+        (&["a"], &["a/one"], &["Merge branch 'feat'"]),
+        (&[], &["b"], &["Merge branch 'feat'", "init"]),
+        (&["b", "a/[deep]"], &[], &["last b", "Merge branch 'feat'", "direct b", "b first"]),
+        (&["nowhere"], &[], &[]),
+    ] {
+        assert_eq!(subjects(&st.trunk(1, "main", &filter(only, except, None), 10, long).await.unwrap()), found, "{only:?} but {except:?}");
+    }
+
+    // by words, whatever their case, in the whole message; then going on from what was not given
+    let words = st.trunk(1, "main", &filter(&[], &[], Some("WEBHOOK")), 1, long).await.unwrap();
+    assert_eq!(subjects(&words), ["Merge branch 'feat'"]);
+    let rest = st.trunk(1, words.next.as_deref().unwrap(), &filter(&[], &[], Some("WEBHOOK")), 1, long).await.unwrap();
+    assert_eq!((subjects(&rest), rest.next.as_deref()), (vec!["direct b".to_string()], None));
+    let both = st.trunk(1, "main", &filter(&["a"], &[], Some("webhook")), 10, long).await.unwrap();
+    assert_eq!(subjects(&both), ["Merge branch 'feat'"]);
+    assert!(subjects(&st.trunk(1, "main", &filter(&[], &[], Some("web.*")), 10, long).await.unwrap()).is_empty(), "words, not a pattern");
+
+    // the ids alone, and those another revision does not have
+    let ids = st.trunk_ids(1, "main", None, &all, 100).await.unwrap();
+    assert_eq!(ids, whole.commits.iter().map(|c| c.id.clone()).collect::<Vec<_>>());
+    assert_eq!(st.trunk_ids(1, "main", Some("v1"), &all, 100).await.unwrap(), ids[..2]);
+    assert_eq!(st.trunk_ids(1, "main", Some("v1"), &filter(&["a"], &[], None), 100).await.unwrap(), ids[1..2]);
+    assert_eq!(st.trunk_ids(1, "main", Some("beside"), &all, 100).await.unwrap(), ids[..3], "a commit beside the branch");
+
+    // tags: on these commits, and among these those the branch has
+    assert_eq!(st.tags_on(1, &ids).await.unwrap(), [("v1".to_string(), ids[2].clone()), ("v2/rc".to_string(), ids[1].clone())]);
+    assert!(st.tags_on(1, &[]).await.unwrap().is_empty());
+    let asked: Vec<String> = ["v1", "v2", "beside", "gone"].map(String::from).to_vec();
+    let held = st.tags_in(1, &ids[2], &asked).await.unwrap();
+    assert_eq!(held, [("v1".to_string(), ids[2].clone())], "`v2` is no tag, `v2/rc` was not asked for");
+
+    // the files each changed, a merge's as one change
+    let files = st.files_changed(1, &[ids[1].clone(), ids[4].clone(), ids[0].clone()]).await.unwrap();
+    let paths = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let expected = [(&ids[1], paths(&["a/[deep]/x", "a/one"])), (&ids[4], paths(&["a/one"])), (&ids[0], paths(&["b/x"]))];
+    assert_eq!(files, expected.map(|(id, p)| (id.clone(), p)));
+
+    for bad in ["../x", "", "/a"] {
+        let refused = st.trunk(1, "main", &filter(&[bad], &[], None), 10, long).await;
+        assert!(matches!(refused, Err(StorageError::Invalid(_))), "{bad:?}");
+    }
+    assert!(matches!(st.trunk(1, "--all", &all, 10, long).await, Err(StorageError::Invalid(_))));
+    assert!(matches!(st.tags_on(1, &["main".to_string()]).await, Err(StorageError::Invalid(_))));
+}
+
+/// A search that stops for lack of time says where: going on finds each match once.
+#[tokio::test]
+async fn a_search_goes_on_where_it_stopped() {
+    use std::io::Write;
+    let root = tempfile::tempdir().unwrap();
+    let storage = LocalStorage::new(LocalStorageConfig::new(root.path()));
+    storage.create_repo(1, CreateRepoOptions { default_branch: "main".into(), ..Default::default() }).await.unwrap();
+    // 1200 commits, every hundredth with the word
+    let mut import = Command::new("git")
+        .args(["--git-dir", storage.repo_path(1).to_str().unwrap(), "fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stream = String::new();
+    for i in 1..=1200 {
+        let message = if i % 100 == 0 { format!("needle {i}") } else { format!("hay {i}") };
+        stream += &format!("commit refs/heads/main\ncommitter A <a@example.com> {i} +0000\ndata {}\n{message}\n", message.len());
+    }
+    import.stdin.take().unwrap().write_all(stream.as_bytes()).unwrap();
+    assert!(import.wait().unwrap().success());
+    let filter = TrunkFilter { words: Some("needle".into()), ..Default::default() };
+    let (mut from, mut found, mut pages) = (Some("main".to_string()), Vec::new(), 0);
+    while let Some(at) = from {
+        let page = storage.trunk(1, &at, &filter, 100, std::time::Duration::ZERO).await.unwrap();
+        found.extend(page.commits.iter().map(|c| c.subject.clone()));
+        from = page.next;
+        pages += 1;
+    }
+    assert_eq!(found, (1..=12).rev().map(|i| format!("needle {}", i * 100)).collect::<Vec<_>>());
+    assert_eq!(pages, 3, "a stretch of 500 commits each time");
+}

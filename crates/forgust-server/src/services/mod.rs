@@ -17,6 +17,7 @@ pub mod contributors;
 pub mod data_keys;
 pub mod edits;
 pub mod emails;
+pub mod graph;
 pub mod groups;
 pub mod images;
 pub mod install;

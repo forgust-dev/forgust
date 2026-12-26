@@ -101,6 +101,15 @@ pub trait Storage: Send + Sync + 'static {
     /// repository does not have, or has two of.
     async fn commits_named(&self, repo: i64, shas: &[String]) -> Result<Vec<CommitInfo>>;
     async fn log(&self, repo: i64, rev: &str, path: Option<&str>, skip: usize, limit: usize) -> Result<Vec<CommitInfo>>;
+    /// A branch's own line of commits from `from`, newest first: a merge is one commit, what it
+    /// brought is left out (`--first-parent`). `limit` of them; with a filter, those found before
+    /// `budget` runs out, and `next` says where to go on from.
+    async fn trunk(&self, repo: i64, from: &str, filter: &TrunkFilter, limit: usize, budget: std::time::Duration) -> Result<TrunkPage>;
+    /// The ids of that line from `from`, newest first, without those `not` has: `max` at most. Of
+    /// `filter`, the paths only.
+    async fn trunk_ids(&self, repo: i64, from: &str, not: Option<&str>, filter: &TrunkFilter, max: usize) -> Result<Vec<String>>;
+    /// The files each of these commits changed, a merge against its first parent: (commit, paths).
+    async fn files_changed(&self, repo: i64, commits: &[String]) -> Result<Vec<(String, Vec<String>)>>;
     /// The last commit of each entry of the directory `dir` at `commit`, by its
     /// path, or of the entries `only` of it (a few: each slows the walk). Those
     /// found within `budget`, and whether that is all of them.
@@ -119,6 +128,10 @@ pub trait Storage: Send + Sync + 'static {
     async fn diff(&self, repo: i64, from: Option<&str>, to: &str, opts: DiffOptions) -> Result<Diff>;
     async fn blame(&self, repo: i64, commit: &str, path: &str) -> Result<Vec<BlameHunk>>;
     async fn archive(&self, repo: i64, commit: &str, format: ArchiveFormat, prefix: &str) -> Result<ServiceProcess>;
+    /// The tags on these commits: (tag, commit).
+    async fn tags_on(&self, repo: i64, commits: &[String]) -> Result<Vec<(String, String)>>;
+    /// Those of `tags` whose commit `rev` has: (tag, commit).
+    async fn tags_in(&self, repo: i64, rev: &str, tags: &[String]) -> Result<Vec<(String, String)>>;
     async fn is_ancestor(&self, repo: i64, ancestor: &str, descendant: &str) -> Result<bool>;
     async fn merge_base(&self, repo: i64, a: &str, b: &str) -> Result<Option<String>>;
     /// A working copy of `commit` written at `dest`, a folder that does not exist yet: a clone

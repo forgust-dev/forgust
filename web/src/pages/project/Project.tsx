@@ -18,7 +18,7 @@ import { useFilesTree } from "./filesTree";
 import { useAboutFolder } from "./folderBlock";
 import { Overview, ProjectHeader } from "./Overview";
 import { CodeLayout } from "./FileTree";
-import { Commit, Commits } from "./History";
+import { branchCommits, Commit, Commits } from "./History";
 import { Branches, Compare, Tags } from "./Refs";
 import { MilestoneForm, MilestonePage, MilestonesPage } from "./Milestones";
 import { useToast } from "../../shell/toast";
@@ -83,6 +83,8 @@ const Ide = ide.page((m) => m.Ide);
 export function sectionCode(rest: string): Promise<unknown> | undefined {
   const [section, ...more] = rest.split("/");
   switch (section) {
+    case "commits":
+      return branchCommits.preload();
     case "merge_requests":
       return mrs.preload();
     case "issues":

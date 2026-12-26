@@ -219,6 +219,15 @@ fn parse_log(out: &[u8]) -> Vec<CommitInfo> {
         .collect()
 }
 
+/// The paths of a filter as git takes them: names as they are, whatever characters they have.
+fn pathspecs(filter: &TrunkFilter) -> Result<Vec<String>> {
+    if filter.only.iter().chain(&filter.except).any(|p| p.is_empty() || !validate_path(p)) {
+        return Err(StorageError::Invalid("bad path".into()));
+    }
+    let only = filter.only.iter().map(|p| format!(":(literal){p}"));
+    Ok(only.chain(filter.except.iter().map(|p| format!(":(exclude,literal){p}"))).collect())
+}
+
 impl LocalStorage {
     pub fn new(cfg: LocalStorageConfig) -> Self {
         cli::set_limit(if cfg.max_processes == 0 { cli::default_limit() } else { cfg.max_processes });
@@ -237,6 +246,21 @@ impl LocalStorage {
     /// Sign every commit made from now on; set once.
     pub fn sign_commits(&self, signer: std::sync::Arc<dyn crate::CommitSigner>) {
         let _ = self.signer.set(signer);
+    }
+
+    /// The tags under `refs` that `which` keeps (options of `for-each-ref`): (tag, commit).
+    async fn tags(&self, repo: i64, which: Vec<String>, refs: &[String]) -> Result<Vec<(String, String)>> {
+        self.ensure(repo).await?;
+        let mut c = self.git(repo);
+        c.args(["for-each-ref", "--format=%(refname:lstrip=2)%00%(objectname)%00%(*objectname)"]).args(which).arg("--").args(refs);
+        let out = cli::run(c, 16 << 20, SHORT).await?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let tag = |l: &str| {
+            let mut f = l.split('\0');
+            let (name, target, peeled) = (f.next()?, f.next()?, f.next()?);
+            Some((name.to_string(), if peeled.is_empty() { target } else { peeled }.to_string()))
+        };
+        Ok(text.lines().filter_map(tag).collect())
     }
 
     /// Rebase with `git replay`; None when it can't (conflicts, an older git).
@@ -999,6 +1023,88 @@ impl Storage for LocalStorage {
         Ok(parse_log(&out.stdout))
     }
 
+    async fn trunk(&self, repo: i64, from: &str, filter: &TrunkFilter, limit: usize, budget: Duration) -> Result<TrunkPage> {
+        self.ensure(repo).await?;
+        if !validate_rev(from) {
+            return Err(StorageError::Invalid("bad revision".into()));
+        }
+        let limit = limit.clamp(1, 1000);
+        if filter.is_empty() {
+            let mut c = self.git(repo);
+            // one more than asked: where to go on from
+            c.args(["log", "--first-parent", LOG_FORMAT, &format!("--max-count={}", limit + 1), from, "--"]);
+            let mut commits = parse_log(&cli::run(c, 64 << 20, LONG).await?.stdout);
+            let next = (commits.len() > limit).then(|| commits.remove(limit).id);
+            commits.truncate(limit);
+            return Ok(TrunkPage { commits, next });
+        }
+        // git prints what it finds, not how far it got: the line is read by stretches, so a search
+        // that stops says where, and going on neither repeats nor skips anything
+        let paths = pathspecs(filter)?;
+        let deadline = tokio::time::Instant::now() + budget;
+        let (mut commits, mut from, mut stretch) = (Vec::new(), from.to_string(), 500);
+        loop {
+            let started = tokio::time::Instant::now();
+            let mut ids = self.trunk_ids(repo, &from, None, &TrunkFilter::default(), stretch + 1).await?;
+            let after = (ids.len() > stretch).then(|| ids.split_off(stretch).remove(0));
+            let mut c = self.git(repo);
+            c.args(["log", "--no-walk=unsorted", "--stdin", "--first-parent", LOG_FORMAT]);
+            if let Some(words) = &filter.words {
+                c.args(["-i", "-F"]).arg(format!("--grep={words}"));
+            }
+            c.arg("--").args(&paths);
+            commits.extend(parse_log(&cli::run_input(c, (ids.join("\n") + "\n").into_bytes(), 256 << 20, LONG).await?.stdout));
+            if commits.len() > limit {
+                let next = Some(commits.remove(limit).id);
+                commits.truncate(limit);
+                return Ok(TrunkPage { commits, next });
+            }
+            if after.is_none() || commits.len() == limit || tokio::time::Instant::now() >= deadline {
+                return Ok(TrunkPage { commits, next: after });
+            }
+            from = after.unwrap_or_default();
+            if started.elapsed() < budget / 10 {
+                stretch = (stretch * 2).min(8000);
+            }
+        }
+    }
+
+    async fn trunk_ids(&self, repo: i64, from: &str, not: Option<&str>, filter: &TrunkFilter, max: usize) -> Result<Vec<String>> {
+        self.ensure(repo).await?;
+        if !validate_rev(from) || not.is_some_and(|n| !validate_rev(n)) {
+            return Err(StorageError::Invalid("bad revision".into()));
+        }
+        let mut c = self.git(repo);
+        c.args(["rev-list", "--first-parent", &format!("--max-count={max}"), from]);
+        if let Some(n) = not {
+            c.arg(format!("^{n}"));
+        }
+        c.arg("--").args(pathspecs(filter)?);
+        let out = cli::run(c, 64 << 20, LONG).await?;
+        Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
+    }
+
+    async fn files_changed(&self, repo: i64, commits: &[String]) -> Result<Vec<(String, Vec<String>)>> {
+        self.ensure(repo).await?;
+        if commits.iter().any(|c| !is_valid_oid(c)) {
+            return Err(StorageError::Invalid("bad commit".into()));
+        }
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut c = self.git(repo);
+        c.args(["log", "--no-walk=unsorted", "--stdin", "--first-parent", "--no-renames", "--name-only", "-z", "--format=%x1e%H"]);
+        let out = cli::run_input(c, (commits.join("\n") + "\n").into_bytes(), 64 << 20, LONG).await?;
+        // `\x1e<commit>\0\n<path>\0<path>\0`
+        let text = String::from_utf8_lossy(&out.stdout);
+        let one = |rec: &str| {
+            let mut f = rec.split('\0');
+            let id = f.next().filter(|id| is_valid_oid(id))?.to_string();
+            Some((id, f.map(|p| p.trim_start_matches('\n')).filter(|p| !p.is_empty()).map(str::to_string).collect()))
+        };
+        Ok(text.split('\x1e').filter_map(one).collect())
+    }
+
     async fn last_commits(
         &self,
         repo: i64,
@@ -1216,6 +1322,29 @@ impl Storage for LocalStorage {
         let stdout = Box::pin(child.stdout.take().expect("piped"));
         let stderr = child.stderr.take().map(|s| Box::pin(s) as _);
         Ok(ServiceProcess { stdin: None, stdout, stderr, child, slot })
+    }
+
+    async fn tags_on(&self, repo: i64, commits: &[String]) -> Result<Vec<(String, String)>> {
+        if commits.iter().any(|c| !is_valid_oid(c)) {
+            return Err(StorageError::Invalid("bad commit".into()));
+        }
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.tags(repo, commits.iter().map(|c| format!("--points-at={c}")).collect(), &["refs/tags/".into()]).await
+    }
+
+    async fn tags_in(&self, repo: i64, rev: &str, tags: &[String]) -> Result<Vec<(String, String)>> {
+        if !validate_rev(rev) {
+            return Err(StorageError::Invalid("bad revision".into()));
+        }
+        // a pattern also matches what is below a slash: only the tags asked for are kept
+        let refs: Vec<String> = tags.iter().filter(|t| validate_rev(t)).map(|t| format!("refs/tags/{t}")).collect();
+        if refs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = self.tags(repo, vec![format!("--merged={rev}")], &refs).await?;
+        Ok(found.into_iter().filter(|(tag, _)| tags.contains(tag)).collect())
     }
 
     async fn is_ancestor(&self, repo: i64, ancestor: &str, descendant: &str) -> Result<bool> {
