@@ -184,8 +184,11 @@ test("a branch broken then fixed, what production lacks, and what is new since t
   };
   try {
     await job("test", "success");
-    await job("deploy", "success");
     await page.goto(`${web}/-/commits/main`);
+    await expect(says(page)).toBeVisible();
+    await expect(says(page)).not.toContainText("production");
+    // deployed while it is read
+    await job("deploy", "success");
     await expect(says(page)).toContainText("Everything is in production since today");
     await expect(page.locator(".flow-mark")).toHaveCount(0);
     // that visit was hours ago: said from another page, this one keeps its own as it leaves

@@ -52,16 +52,22 @@ export function useOpen(ctx: Ctx, gitRef: string, tree: boolean) {
   return { open, conflicts: conflicts.data };
 }
 
-/** Read again when somebody pushes, or a merge request changes; several events at once, once. */
+/** Read again when somebody pushes, or a merge request changes (its pipeline too: the server says so);
+ *  the branch alone when a job went through, which may have deployed. Not at each step of a pipeline:
+ *  these reads are counted for a visitor. Several events at once, once. */
 export function useGraphLive(pid: number) {
   const qc = useQueryClient();
   const timer = useRef<number>(undefined);
+  const all = useRef(false);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   useProjectEvents(pid, (ev) => {
-    if ((ev.type !== "push" && ev.type !== "merge_request") || timer.current) return;
-    timer.current = window.setTimeout(() => {
+    const moved = ev.type === "push" || ev.type === "merge_request";
+    if (!moved && !(ev.type === "job" && ev.status === "success")) return;
+    all.current ||= moved;
+    timer.current ??= window.setTimeout(() => {
+      void qc.invalidateQueries({ queryKey: all.current ? ["graph", pid] : ["graph", pid, "line"] });
       timer.current = undefined;
-      void qc.invalidateQueries({ queryKey: ["graph", pid] });
+      all.current = false;
     }, 250);
   });
 }
