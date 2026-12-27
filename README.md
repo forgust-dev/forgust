@@ -192,9 +192,10 @@ The median of 30 page loads and of 10 pipelines; how they were measured:
 
 ## Status
 
-Forgust is young (0.16) and built for private teams first. Not there yet: forks and
-merge requests from forks, wikis, snippets, package registries, issue boards, system
-hooks, and SAML or LDAP sign-in. Code search covers each project's default branch only.
+Forgust is young (0.17) and built for private teams first. Not there yet: forks and
+merge requests from forks, wikis, snippets, package registries other than Python's, issue
+boards, system hooks, and SAML or LDAP sign-in. Code search covers each project's default
+branch only.
 
 ## Tech stack
 | Layer | Technology |
