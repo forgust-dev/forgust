@@ -158,5 +158,17 @@
     "queued": "!{{iid}} is on the merge train"
   },
   "older": "Older",
-  "pipeline": "Pipeline #{{iid}}: {{status}}"
+  "pipeline": "Pipeline #{{iid}}: {{status}}",
+  "against": {
+    "since_one": "<b>{{count, number}} commit</b> since {{name}}",
+    "since_many": "<b>{{count, number}} commits</b> since {{name}}",
+    "since_other": "<b>{{count, number}} commits</b> since {{name}}",
+    "lacks_one": "<b>{{count, number}} commit</b> {{name}} doesn't have",
+    "lacks_many": "<b>{{count, number}} commits</b> {{name}} doesn't have",
+    "lacks_other": "<b>{{count, number}} commits</b> {{name}} doesn't have",
+    "behind_one": "{{name}} has {{count, number}} commit of its own",
+    "behind_many": "{{name}} has {{count, number}} commits of its own",
+    "behind_other": "{{name}} has {{count, number}} commits of its own",
+    "split": "{{one}} and {{other}} split here"
+  }
 }

@@ -35,7 +35,7 @@ export function LintPage({ ctx }: { ctx: Ctx }) {
   const q = useQuery({
     queryKey: ["workflow-lint", ctx.p.id, gitRef],
     // an empty repository has no branch to name
-    queryFn: () => api.post<S["WorkflowLint"]>(`/projects/${ctx.p.id}/workflow_lint`, ctx.p.empty_repo ? {} : { ref: gitRef }),
+    queryFn: () => api.ask<S["WorkflowLint"]>(`/projects/${ctx.p.id}/workflow_lint`, ctx.p.empty_repo ? {} : { ref: gitRef }),
   });
   const refs = (branches.data ?? []).map((b) => ({ value: b.name, label: b.name }));
   if (!refs.some((r) => r.value === gitRef)) refs.unshift({ value: gitRef, label: gitRef });
@@ -105,7 +105,7 @@ function Checked({ ctx, gitRef, sha, file, committed, onType }: { ctx: Ctx; gitR
   const asCommitted = !!committed && content === source.data;
   const q = useQuery({
     queryKey: ["workflow-lint", ctx.p.id, gitRef, file, content],
-    queryFn: () => api.post<S["WorkflowLint"]>(`/projects/${ctx.p.id}/workflow_lint`, { ref: ctx.p.empty_repo ? undefined : gitRef, file, content }),
+    queryFn: () => api.ask<S["WorkflowLint"]>(`/projects/${ctx.p.id}/workflow_lint`, { ref: ctx.p.empty_repo ? undefined : gitRef, file, content }),
     enabled: !asCommitted && content !== undefined,
     placeholderData: (before) => before ?? (committed && { sha, workflows: [committed] }),
     // one per pause in the typing: none is worth keeping

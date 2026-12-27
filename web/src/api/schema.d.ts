@@ -4869,7 +4869,7 @@ export interface paths {
         /**
          * A branch's own line of commits, 40 a page, each with the merge request it came by, what was
          *     released and deployed of them, and how far production is behind. By words, by block of the
-         *     Smart View.
+         *     Smart View. With `not`, what another one does not have, and how the two stand.
          */
         get: operations["show"];
         put?: never;
@@ -9156,6 +9156,7 @@ export interface components {
         };
         /** @description A page of a branch's own line of commits, newest first: a merge is one commit. */
         Graph: {
+            against?: components["schemas"]["GraphAgainst"] | null;
             ahead?: components["schemas"]["GraphAhead"] | null;
             /** @description Whether it is a branch (else a tag or a commit): what can be coming into it is told by `graph/open`. */
             branch: boolean;
@@ -9174,6 +9175,34 @@ export interface components {
             next?: string | null;
             /** @description The releases whose tag is on one of these commits. */
             releases: components["schemas"]["GraphRelease"][];
+        };
+        /** @description How a branch, a tag or a commit stands beside the one it is compared with. */
+        GraphAgainst: {
+            /** @description The newest commit of this one's line that both have; none when they share nothing. */
+            base?: string | null;
+            /**
+             * Format: date-time
+             * @description When that commit was made.
+             */
+            base_at?: string | null;
+            /**
+             * @description The commits of its own line this one does not have (20,000 at most): what the same comparison
+             *     the other way round has.
+             */
+            behind: number;
+            /** @description Whether it is a branch (else a tag or a commit). */
+            branch: boolean;
+            /** @description How many breaking changes are among them: a merge request is one. */
+            breaking: number;
+            /** @description The commit that one is at. */
+            commit: string;
+            /** @description The commits it does not have (20,000 at most), those of all the pages. */
+            commits: number;
+            /**
+             * Format: int64
+             * @description The open merge request of this branch into that one.
+             */
+            merge_request?: number | null;
         };
         /** @description What production, or the last release, does not have of a branch. */
         GraphAhead: {
@@ -21573,6 +21602,11 @@ export interface operations {
                 q?: string;
                 /** @description The commit the branch was at when it was last looked at: `unseen` tells those that came since. */
                 seen?: string;
+                /**
+                 * @description Branch, tag or commit it is compared with: only the commits that one does not have. `against` then
+                 *     says how the two stand, in place of `ahead` and `environments`.
+                 */
+                not?: string;
             };
             header?: never;
             path?: never;

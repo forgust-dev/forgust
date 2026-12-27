@@ -1115,7 +1115,7 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
     let g = owner.ok_get(&graph).await;
     let behind = &g["ahead"];
     assert_eq!((&behind["environment"]["name"], &behind["commits"], &behind["breaking"]), (&json!("us"), &json!(8), &json!(2)));
-    assert!(behind["since"].is_string() && behind["release"].is_null());
+    assert_eq!((behind["since"].is_string(), &behind["release"]["tag"]), (true, &json!("v1")));
     let here = |g: &Value| g["commits"].as_array().unwrap().iter().filter(|c| c["in_production"] == true).count();
     assert_eq!(here(&g), 3);
     let mut envs: Vec<_> = g["environments"].as_array().unwrap().iter().map(|e| (e["name"].clone(), e["commit"].clone())).collect();
@@ -1195,6 +1195,81 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
     for path in ["", "/open", "/conflicts", "/blocks"] {
         assert_eq!(stranger.get(&format!("{graph}{path}")).await.0, 404, "{path}");
     }
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_branch_beside_another_one(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    let url = srv.http_url("olivia", REPO);
+    let graph = format!("/api/v1/projects/{proj}/repository/graph");
+    let merge = async |iid: i64, method: &str| {
+        owner.ok_post(&format!("{}/merge", mr_path(proj, iid)), json!({ "method": method })).await;
+        wait_jobs(&srv.state).await;
+    };
+    let at = async |rev: &str| must(git(&work, &["rev-parse", rev]).await);
+    // what one has that the other does not: its titles, then (how many, breaking, behind, where they part, its merge request)
+    let beside = async |this: &str, that: &str| {
+        let g = owner.ok_get(&format!("{graph}?ref={this}&not={that}")).await;
+        let a = &g["against"];
+        let stands = [&a["commits"], &a["breaking"], &a["behind"], &a["base"], &a["merge_request"]].map(Clone::clone);
+        assert_eq!((&g["ahead"], &g["environments"]), (&json!(null), &json!([])), "{this} and {that}");
+        (rows(&g).into_iter().map(|(title, ..)| title).collect::<Vec<_>>(), stands)
+    };
+
+    // `feat` leaves main at v1 and takes it back once; main goes on, by a merge of two commits
+    let v1 = at("main").await;
+    must(git(&work, &["tag", "v1"]).await);
+    let feat = opened(&srv, &owner, proj, &work, "feat", "main", &["feat a"], "main").await;
+    push_main(&srv, &work, async || commit_file(&work, "main.md", "1", "main b").await).await;
+    let main_b = at("main").await;
+    must(git(&work, &["checkout", "-q", "feat"]).await);
+    must(git(&work, &["merge", "-q", "--no-ff", "main", "-m", "Merge main into feat"]).await);
+    commit_file(&work, "feat/c.txt", "x", "feat!: c").await;
+    must(git(&work, &["push", "-q", &url, "feat", "v1"]).await);
+    let two = opened(&srv, &owner, proj, &work, "two", "main", &["two a", "two b"], "main").await;
+    merge(two, "merge").await;
+    deployed(&srv, proj, "eu", "production", 1, &main_b, "success").await;
+
+    // each its own line, a merge being one commit, down to the last one both have; the same numbers both ways
+    let (titles, stands) = beside("feat", "main").await;
+    assert_eq!(titles, ["feat!: c", "Merge main into feat", "feat a"]);
+    assert_eq!(stands, [json!(3), json!(1), json!(1), json!(v1), json!(feat)]);
+    let (titles, stands) = beside("main", "feat").await;
+    assert_eq!(titles, ["Merge branch 'two' into 'main'"]);
+    assert_eq!(stands, [json!(1), json!(0), json!(3), json!(main_b), json!(null)], "no merge request goes that way");
+    // a tag on the line: all since, and nothing the other way
+    assert_eq!(beside("main", "v1").await.1, [json!(2), json!(0), json!(0), json!(v1), json!(null)]);
+    assert_eq!(beside("v1", "main").await, (vec![], [json!(0), json!(0), json!(2), json!(v1), json!(null)]));
+    let branch = async |that: &str| owner.ok_get(&format!("{graph}?ref=main&not={that}")).await["against"]["branch"].clone();
+    assert_eq!((branch("feat").await, branch("v1").await, branch(&v1).await), (json!(true), json!(false), json!(false)));
+    // two that share nothing
+    must(git(&work, &["checkout", "-q", "--orphan", "pages"]).await);
+    must(git(&work, &["commit", "-q", "-m", "the site"]).await);
+    must(git(&work, &["push", "-q", &url, "pages"]).await);
+    assert_eq!(beside("pages", "main").await, (vec!["the site".into()], [json!(1), json!(0), json!(4), json!(null), json!(null)]));
+
+    // from the middle of a merge request that was rebased: what is over it, and nobody else's
+    let three = opened(&srv, &owner, proj, &work, "three", "main", &["three a", "three b", "three c"], "main").await;
+    merge(three, "rebase").await;
+    push_main(&srv, &work, async || ()).await;
+    let g = owner.ok_get(&format!("{graph}?ref=main&not={}", at("main~1").await)).await;
+    assert_eq!(rows(&g), [("three c".to_string(), Some(three), None)]);
+    let g = owner.ok_get(&format!("{graph}?ref=main&not={}", at("main").await)).await;
+    assert_eq!((&g["commits"], &g["merge_requests"], &g["next"]), (&json!([]), &json!([]), &json!(null)));
+
+    // page after page, as many as it says
+    push_main(&srv, &work, async || {
+        for i in 0..38 {
+            must(git(&work, &["commit", "-q", "--allow-empty", "-m", &format!("chore: {i}")]).await);
+        }
+    })
+    .await;
+    let first = owner.ok_get(&format!("{graph}?ref=main&not=v1")).await;
+    let second = owner.ok_get(&format!("{graph}?ref=main&not=v1&from={}", first["next"].as_str().unwrap())).await;
+    assert_eq!((rows(&first).len(), rows(&second).len(), &second["next"], &first["against"]["commits"]), (41, 2, &json!(null), &json!(43)));
+
+    assert_eq!(owner.get(&format!("{graph}?ref=main&not=nowhere")).await.0, 404);
 }
 
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]

@@ -612,7 +612,7 @@ const cleanupOf = (ctx: Ctx) => queryOptions({ queryKey: ["registry-cleanup", ct
 const previewOf = (ctx: Ctx, policy: Policy) =>
   queryOptions({
     queryKey: [...images(ctx), "preview", policy],
-    queryFn: () => api.post<S["CleanupPreview"]>(`/projects/${ctx.p.id}/registry/cleanup/preview`, policy),
+    queryFn: () => api.ask<S["CleanupPreview"]>(`/projects/${ctx.p.id}/registry/cleanup/preview`, policy),
     enabled: policy.enabled,
     retry: false,
     meta: { later: true },

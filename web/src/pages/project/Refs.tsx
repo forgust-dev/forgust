@@ -1,20 +1,16 @@
-import { useState, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import i18next from "i18next";
-import { Trans, useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "../../api/query";
+import { useTranslation } from "react-i18next";
+import { useQueryClient } from "../../api/query";
 import { ArrowLeftRight, Download, GitBranch, GitMerge, Package, Plus, Tag, Trash2, Shield, Star } from "lucide-react";
-import { api, ApiError, qs, type S, compareLink, encPath, filesLink, refLink, refName } from "../../api/client";
+import { api, qs, type S, compareLink, encPath, filesLink } from "../../api/client";
 import { StatusIcon, statusWord } from "./ci/Status";
 import { ago } from "../../words";
 import { AS_TYPED, Empty, ErrorBox, Field, ListHead, Pager, Q, SearchField, useDebounced, useNamed, useListed } from "../../components/ui";
-import { Combobox } from "../../components/controls";
-import { usePageTitle } from "../../shell/title";
 import { useToast } from "../../shell/toast";
-import { PagedDiff } from "./Diff";
-import { CommitList } from "./History";
 import type { Ctx } from "./Project";
-import { REFS_PER_PAGE, useBranches, useBranchPage, useRefOptions, useTagPage, useTags } from "./Code";
+import { REFS_PER_PAGE, useBranchPage, useTagPage } from "./Code";
 import { useConfirm } from "../../shell/dialog";
 import { FormActions, FormDialog, useJustAdded } from "../../components/FormDialog";
 
@@ -375,138 +371,6 @@ export function Tags({ ctx }: { ctx: Ctx }) {
         }
       </Q>
       <Pager q={q} page={page} count={q.data?.length} perPage={REFS_PER_PAGE} onPage={setPage} />
-    </div>
-  );
-}
-
-/** What looks like the start of a commit's id. */
-const SHA = /^[0-9a-f]{4,64}$/i;
-
-/** One side of a comparison: a branch or a tag from the list, or a commit typed there, or one the list is
- *  too short to hold. */
-function Side({ ctx, value, label, onChange }: { ctx: Ctx; value: string; label: string; onChange: (ref: string) => void }) {
-  const { t } = useTranslation("code");
-  const { options, full } = useRefOptions(ctx, value);
-  return (
-    <Combobox
-      className="ref-picker"
-      style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}
-      value={value}
-      onChange={onChange}
-      options={options}
-      label={label}
-      title={value || undefined}
-      placeholder={t("compare.choose")}
-      filter={t("compare.example")}
-      typed={(q) => (SHA.test(q) ? { value: q, label: q, group: t("ref.commit") } : full ? { value: q, label: q, group: t("ref.typed") } : undefined)}
-    />
-  );
-}
-
-/** What it is compared with, and the button that swaps the two: together, on a line of their own on a phone. */
-const SideAnd = ({ swap, children }: { swap: ReactNode; children?: ReactNode }) => (
-  <span className="compare-side">
-    {children}
-    {swap}
-  </span>
-);
-
-/** `/-/compare/<from>...<to>`: what `to` has that `from` has not. A way of reading the commits, not a place
- *  apart: what one was reading stays where it was, what it is compared with comes after it, and the way
- *  back is where Compare was. */
-export function Compare({ ctx, spec }: { ctx: Ctx; spec: string }) {
-  const { t, i18n } = useTranslation("code");
-  const nav = useNavigate();
-  const [params] = useSearchParams();
-  const main = ctx.p.default_branch ?? "";
-  // the address says what is compared, and it alone; nothing yet: what the default branch has, the other to choose
-  const [from, to] = spec.includes("...") ? spec.split("...") : [params.get("from") ?? (params.has("to") ? main : ""), params.get("to") ?? main];
-  const ready = !!from && !!to;
-  const title = t("compare.title");
-  usePageTitle(ready ? t("compare.page_title", { from: refName(from), to: refName(to) }) : title);
-  // the menu says Commits, and the breadcrumbs the rest: its title is then left to assistive tech
-  const named = useNamed(t("commits.title"));
-  const compare = (from: string, to: string) => nav(compareLink(ctx.web, from, to));
-  const q = useQuery({
-    queryKey: ["compare", ctx.p.id, from, to],
-    queryFn: () => api.get<S["CompareResponse"]>(`${ctx.base}/compare${qs({ from, to, limit: 1 })}`),
-    enabled: ready,
-  });
-  const branches = useBranches(ctx);
-  const tags = useTags(ctx);
-  const isBranch = (ref: string) => (branches.data ?? []).some((b) => b.name === ref);
-  // not found: which of the two, as far as the lists tell
-  const unknown = q.error instanceof ApiError && q.error.status === 404 ? [to, from].filter((ref) => !isBranch(ref) && !(tags.data ?? []).some((x) => x.name === ref)) : [];
-  const back = (
-    <Link className="btn" to={refLink(ctx.web, "commits", to || main || "main")}>
-      {t("compare.back")}
-    </Link>
-  );
-  return (
-    <div className="stack list-page">
-      {named ? <h1 className="visually-hidden">{title}</h1> : <ListHead title={title}>{back}</ListHead>}
-      <div className="repo-toolbar">
-        <Trans
-          t={t}
-          i18nKey="compare.two"
-          components={{
-            a: <span className="compare-side" />,
-            to: <Side ctx={ctx} value={to} label={t("ref.label")} onChange={(ref) => compare(from, ref)} />,
-            b: (
-              <SideAnd
-                swap={
-                  <button type="button" className="icon-btn" title={t("compare.swap")} aria-label={t("compare.swap")} onClick={() => compare(to, from)}>
-                    <ArrowLeftRight size={16} />
-                  </button>
-                }
-              />
-            ),
-            from: <Side ctx={ctx} value={from} label={t("compare.with")} onChange={(ref) => compare(ref, to)} />,
-          }}
-        />
-        {named && (
-          <>
-            <div className="spacer" />
-            {back}
-          </>
-        )}
-      </div>
-      {!ready ? (
-        (to || from) && <Empty>{t("compare.choose_what", { ref: refName(to || from) })}</Empty>
-      ) : unknown.length > 0 ? (
-        <Empty>{t("compare.unknown", { ref: new Intl.ListFormat(i18n.language, { type: "disjunction" }).format(unknown.map(refName)) })}</Empty>
-      ) : (
-        <Q q={q}>
-          {(c) =>
-            c.commits.length === 0 ? (
-              // nothing in it the other lacks: no diff to show, no merge request to open
-              <p className="compare-summary">
-                <span>
-                  <Trans t={t} i18nKey="compare.nothing" values={{ to, from }} components={{ code: <code /> }} />
-                </span>
-              </p>
-            ) : (
-              <div className="stack">
-                <div className="compare-summary">
-                  <span>
-                    <Trans t={t} i18nKey={c.merge_base ? "compare.summary_base" : "compare.summary"} count={c.commit_count} values={{ to, from }} components={{ strong: <strong />, code: <code /> }} />
-                  </span>
-                  {c.commit_count > c.commits.length && <span className="muted small">{t("compare.newest", { n: c.commits.length })}</span>}
-                  <span className="grow" />
-                  {/* a merge request goes from a branch into a branch: neither from a tag nor into one */}
-                  {isBranch(to) && isBranch(from) && to !== from && ctx.p.can_push && (
-                    <Link className="btn" to={`${ctx.web}/-/merge_requests/new?source=${encodeURIComponent(to)}&target=${encodeURIComponent(from)}`}>
-                      <GitMerge size={15} /> {t("compare.open_mr")}
-                    </Link>
-                  )}
-                </div>
-                <CommitList ctx={ctx} list={c.commits} />
-                <PagedDiff web={ctx.web} url={(offset) => `${ctx.base}/compare${qs({ from, to, offset })}`} pick={(v) => (v as S["CompareResponse"]).diff} />
-              </div>
-            )
-          }
-        </Q>
-      )}
     </div>
   );
 }

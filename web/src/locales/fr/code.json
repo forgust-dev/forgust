@@ -2,7 +2,8 @@
   "ref": {
     "label": "Branche ou tag",
     "commit": "Commit",
-    "typed": "Tel quel"
+    "typed": "Tel quel",
+    "example": "Branche, tag ou commit"
   },
   "edit_on": "Modifier dans l’IDE web, sur {{ref}}",
   "edit_in_ide": "Modifier dans l’IDE web",
@@ -220,18 +221,18 @@
     "with": "Par rapport à",
     "choose": "Choisir…",
     "choose_what": "Choisissez une branche, un tag ou un commit pour y comparer {{ref}}.",
-    "example": "Branche, tag ou commit",
     "unknown": "{{ref}} n’est ni une branche, ni un tag, ni un commit de ce projet.",
     "swap": "Inverser les deux",
     "back": "Revenir aux commits",
-    "nothing": "<code>{{to}}</code> n’a rien qui ne soit déjà dans <code>{{from}}</code>.",
-    "summary_one": "<strong>{{count}}</strong> commit dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
-    "summary_many": "<strong>{{count}}</strong> de commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
-    "summary_other": "<strong>{{count}}</strong> commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>.",
-    "summary_base_one": "<strong>{{count}}</strong> commit dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparé depuis leur base de fusion.",
-    "summary_base_many": "<strong>{{count}}</strong> de commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparés depuis leur base de fusion.",
-    "summary_base_other": "<strong>{{count}}</strong> commits dans <code>{{to}}</code> et pas dans <code>{{from}}</code>, comparés depuis leur base de fusion.",
-    "newest": "Les {{n}} plus récents sont listés.",
+    "nothing": "<code>{{from}}</code> a déjà tout ce que contient <code>{{to}}</code>.",
+    "same": "<code>{{to}}</code> et <code>{{from}}</code> sont sur le même commit.",
+    "see_other_one": "Voir le commit que {{ref}} n’a pas",
+    "see_other_many": "Voir les {{count, number}} commits que {{ref}} n’a pas",
+    "see_other_other": "Voir les {{count, number}} commits que {{ref}} n’a pas",
+    "changes": "Modifications",
+    "only": "Seulement ce que {{to}} a changé depuis que les deux se sont séparés",
+    "all": "Les deux n’ont aucun commit en commun : voici tout ce qui les distingue",
+    "its_mr": "Merge request !{{iid}}",
     "open_mr": "Ouvrir une merge request"
   },
   "releases": {

@@ -7,10 +7,10 @@ import { filesLink, qs, refName, type S } from "../../../api/client";
 import { Ring } from "../../../components/decide";
 import { span } from "../../../components/numbers";
 import { isReady, readinessChecks, readinessScore } from "../../../components/readiness";
-import { Avatar, ShaCopy, UserLink } from "../../../components/ui";
+import { Avatar, MoreFailed, ShaCopy, UserLink } from "../../../components/ui";
 import { ago, clock, dayName, dayTime, listed, moment } from "../../../words";
 import { BlockName } from "../blockMark";
-import { blockTitle, isWhole } from "../blocks";
+import { blockTitle, blockTo, isWhole } from "../blocks";
 import { StackChip } from "../MrStack";
 import { SignatureBadge } from "../Signatures";
 import { StatusIcon, isActive, statusWord } from "../ci/Status";
@@ -84,6 +84,8 @@ export type FlowProps = {
   onAsk?: (iid: number) => void;
   /** Goes on with what is older. */
   older?: ReactNode;
+  /** A comparison (`line.against`): the one it goes down to, and the same the other way round. */
+  compared?: { name: string; swap: string };
 };
 
 const NOTHING = new Map<string, never>();
@@ -148,8 +150,9 @@ export function Flow(props: FlowProps) {
         unfolded,
         brought,
         now,
+        foot: line.foot,
       }),
-    [tree, landed, line.whole, lanes, clashes, open, search, commits, seenAt, liveAt, unfolded, brought, now],
+    [tree, landed, line.whole, line.foot, lanes, clashes, open, search, commits, seenAt, liveAt, unfolded, brought, now],
   );
   const extras = useExtras(useMemo(() => extrasOf(rows, props, health), [rows, health, statuses, props.signatures, blocks, mrBlocks, block?.id, line]));
 
@@ -170,18 +173,9 @@ export function Flow(props: FlowProps) {
   }, [gone]);
 
   const geometry = useMemo(() => geometryOf(tree, small, Math.max(0, ...[...places.values()].map((p) => p.at + 1))), [tree, small, places]);
-  const named = refName(branch);
-  // the page says it whole: in a row, what matters is what it did
-  const short = named.length > 24 ? `${named.slice(0, 23)}…` : named;
-  const common = { web, branch: short, tree, small, tight, now };
-  const Kind = line.branch ? GitBranch : head.startsWith(branch) ? GitCommitHorizontal : Tag;
-  const chip = (
-    <span className="flow-chip">
-      <Link className="ref-chip" to={filesLink(web, branch)} title={branch}>
-        <Kind size={12} aria-hidden /> <span className="ellipsis">{named}</span>
-      </Link>
-    </span>
-  );
+  const against = props.compared && line.against;
+  const common = { web, branch: shortName(branch), tree, small, tight, now, compared: !!against };
+  const chip = <Chip web={web} name={branch} branch={line.branch} commit={head} />;
   const at = (r: Row) => {
     const extra = extras.get(r.key);
     switch (r.kind) {
@@ -217,7 +211,7 @@ export function Flow(props: FlowProps) {
       case "now": {
         const here = <Environments web={web} of={line.environments.filter((e) => e.commit === head && e.id !== ahead?.environment?.id)} most={small ? 3 : 2} />;
         return (
-          <div key={r.key} className="flow-row flow-now" data-row={r.key}>
+          <div key={r.key} className={`flow-row flow-now${small && against ? " under" : ""}`} data-row={r.key}>
             {tree ? <span className="flow-clock">{clock(now)}</span> : chip}
             <Says {...props}>{tight && here}</Says>
             {!tight && <span className="flow-envs">{here}</span>}
@@ -261,6 +255,28 @@ export function Flow(props: FlowProps) {
         return <Came key={r.key} {...common} row={r} extra={extra} fresh={landing.leaving.some((m) => m.iid === r.its[0].mr?.iid)} onFold={props.onFold} />;
       case "sub":
         return <Sub key={r.key} {...common} row={r} extra={extra} />;
+      case "base":
+        return (
+          against && (
+            <div key={r.key} className="flow-row flow-now" data-row={r.key}>
+              <Chip web={web} name={props.compared!.name} branch={against.branch} commit={against.commit} />
+              <span className="flow-says">{ago(against.base_at!)}</span>
+            </div>
+          )
+        );
+      case "split":
+        return (
+          against && (
+            <div key={r.key} className="flow-row flow-split" data-row={r.key}>
+              <span className="flow-text">{t("against.split", { one: shortName(branch), other: shortName(props.compared!.name) })}</span>
+              {!small && (
+                <span className="flow-sha">
+                  <ShaCopy sha={against.base!} to={commitLink(web, against.base!)} />
+                </span>
+              )}
+            </div>
+          )
+        );
     }
   };
   return (
@@ -269,7 +285,7 @@ export function Flow(props: FlowProps) {
       style={{ "--x0": `${geometry.x0}px`, "--tx": `${geometry.text}px` } as CSSProperties}
     >
       <div className="flow-rows" ref={box} onPointerOver={tree ? point : undefined} onPointerLeave={() => setOver(undefined)} onFocus={tree ? point : undefined} onBlur={() => setOver(undefined)}>
-        <Lines rows={rows} lanes={lanes} places={places} geometry={geometry} health={health} tree={tree} whole={line.whole} looked={looked} pouring={landing.pouring} lit={lit} />
+        <Lines rows={rows} lanes={lanes} places={places} geometry={geometry} health={health} tree={tree} whole={line.whole} looked={looked} compared={!!against} pouring={landing.pouring} lit={lit} />
         {tree && (
           <div className="flow-head">
             {chip}
@@ -285,11 +301,29 @@ export function Flow(props: FlowProps) {
   );
 }
 
+/** Under the last of its commits, those before. */
+export function Older({ q }: { q: Parameters<typeof MoreFailed>[0]["q"] & { isFetchingNextPage: boolean; fetchNextPage: () => unknown } }) {
+  const { t } = useTranslation(["commits", "common"]);
+  return (
+    <>
+      <MoreFailed q={q} />
+      <button type="button" className="btn small" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+        {q.isFetchingNextPage ? t("common:loading") : t("older")}
+      </button>
+    </>
+  );
+}
+
 const first = <T,>(list: T[], is: (x: T) => boolean) => {
   const i = list.findIndex(is);
   return i < 0 ? undefined : i;
 };
 const placeIn = (order: number[], iid: number) => (order.includes(iid) ? order.indexOf(iid) : order.length);
+/** The page says it whole: in a row, what matters is what it did. */
+const shortName = (ref: string) => {
+  const name = refName(ref);
+  return name.length > 24 ? `${name.slice(0, 23)}…` : name;
+};
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 /** The end of `fold` in styles.css. */
 const FOLD_MS = 165;
@@ -312,6 +346,18 @@ function useRoom(box: RefObject<HTMLElement | null>) {
   return room;
 }
 
+/** A branch, a tag or a commit on its line: to its files. */
+function Chip({ web, name, branch, commit }: { web: string; name: string; branch: boolean; commit: string }) {
+  const Kind = branch ? GitBranch : commit.startsWith(name) ? GitCommitHorizontal : Tag;
+  return (
+    <span className="flow-chip">
+      <Link className="ref-chip" to={filesLink(web, name)} title={name}>
+        <Kind size={12} aria-hidden /> <span className="ellipsis">{refName(name)}</span>
+      </Link>
+    </span>
+  );
+}
+
 // ------------------------------------------------------------------ the drawing
 
 type Where = { tops: ReadonlyMap<string, number>; height: number };
@@ -330,6 +376,7 @@ const Lines = memo(function Lines({
   tree: boolean;
   whole: boolean;
   looked: boolean;
+  compared: boolean;
   pouring: ReadonlySet<number>;
   lit?: string;
 }) {
@@ -504,13 +551,13 @@ const Others = ({ of }: { of: string[] }) =>
   );
 
 /** The one block a row names, the most changed; the others in its tip. It chooses it, as a label does in a
- *  list. */
-function Block({ of }: { of?: BlockFiles[] }) {
+ *  list; from a comparison, which has no such choice, it leads `to` it. */
+function Block({ of, to = withBlock }: { of?: BlockFiles[]; to?: (id: string) => string }) {
   const { t } = useTranslation("commits");
   const [top, ...others] = of ?? [];
   if (!top) return null;
   return (
-    <Link className="flow-block" to={withBlock(top.block.id)} title={others.length ? t("blocks.tip", { blocks: listed(of!.map((b) => blockTitle(b.block))) }) : undefined}>
+    <Link className="flow-block" to={to(top.block.id)} title={others.length ? t("blocks.tip", { blocks: listed(of!.map((b) => blockTitle(b.block))) }) : undefined}>
       <BlockName b={top.block} />
       {others.length > 0 && <span className="more-count">+{others.length}</span>}
     </Link>
@@ -568,7 +615,7 @@ const landedLink = (web: string, l: Landed) => (l.mr ? mrLink(web, l.mr.iid) : c
 
 // ------------------------------------------------------------------ the rows
 
-type Common = { web: string; branch: string; tree: boolean; small: boolean; tight: boolean; now: number };
+type Common = { web: string; branch: string; tree: boolean; small: boolean; tight: boolean; now: number; compared: boolean };
 
 /** When it was, left of the branch. */
 function At({ when, now }: { when?: { at: number; day?: boolean }; now: number }) {
@@ -605,7 +652,7 @@ function Folder({ row, onFold }: { row: RowOf<"came">; onFold: (row: RowOf<"came
 const numbersOf = (its: Landed[]) => its.slice(0, its.length > 5 ? 3 : 5).map((l) => `!${l.mr!.iid}`).join(" ") + (its.length > 5 ? ` +${its.length - 3}` : "");
 
 /** What came to the branch: a merge request, a commit pushed to it, or several on one row. */
-const Came = memo(function Came({ web, branch, tree, small, tight, now, row, extra, fresh, onFold }: Common & { row: RowOf<"came">; extra?: Extra; fresh: boolean; onFold: (row: RowOf<"came">) => void }) {
+const Came = memo(function Came({ web, branch, tree, small, tight, now, compared, row, extra, fresh, onFold }: Common & { row: RowOf<"came">; extra?: Extra; fresh: boolean; onFold: (row: RowOf<"came">) => void }) {
   const { t } = useTranslation("commits");
   const [one] = row.its;
   const alone = row.as === "one";
@@ -616,6 +663,7 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, row, ext
   const marks = <Marks row={row} web={web} branch={branch} breaking={breaking} extra={extra} />;
   const facts = tree || small;
   const sha = one.commits[0].id;
+  const toBlock = compared ? (id: string) => blockTo(web, id) : undefined;
   return (
     <div className={`flow-row flow-came${alone ? " leads" : ""}${fresh && alone ? " fresh" : ""}`} data-row={row.key}>
       {!small && <At when={row.when} now={now} />}
@@ -664,7 +712,7 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, row, ext
             )}
             {!small && extra?.blocks && extra.blocks.length > 0 && (
               <span>
-                <Block of={extra.blocks} />
+                <Block of={extra.blocks} to={toBlock} />
               </span>
             )}
             {small && <Moment at={row.at} tree={tree} now={now} />}
@@ -677,7 +725,7 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, row, ext
         <>
           {!tight && (
             <span className="flow-where">
-              <Block of={extra?.blocks} />
+              <Block of={extra?.blocks} to={toBlock} />
             </span>
           )}
           <span className="flow-sha">{alone && <ShaCopy sha={sha} to={commitLink(web, sha)} />}</span>
@@ -930,14 +978,20 @@ export function shortest(files: string[]): string[] {
 
 // ------------------------------------------------------------------ now
 
-/** Where the branch stands: what production, or the last release, has not; what was looked for. */
-function Says({ web, branch, now, line, search, block, older, children }: FlowProps & { children?: ReactNode }) {
+/** Where the branch stands: what production, or the last release, has not; what was looked for; how far it
+ *  and the one it is compared with are from each other. */
+function Says({ web, branch, now, line, search, block, older, compared, children }: FlowProps & { children?: ReactNode }) {
   const { t } = useTranslation("commits");
   const b = <strong />;
-  const { ahead, named } = line;
+  const { ahead, named, against } = line;
   const found = line.commits.length;
   const parts: ReactNode[] = [];
-  if (search) {
+  if (compared && against) {
+    const name = shortName(compared.name);
+    parts.push(<Trans t={t} i18nKey={against.behind ? "against.lacks" : "against.since"} count={against.commits} values={{ name }} components={{ b }} />);
+    if (against.breaking) parts.push(t("now.breaking", { count: against.breaking }));
+    if (against.behind) parts.push(<OtherWay to={compared.swap} name={name} count={against.behind} />);
+  } else if (search) {
     // of what was found, how much waits for production
     const waits = line.commits.filter((c) => c.in_production === false).length;
     const known = line.commits.some((c) => c.in_production != null);
@@ -970,5 +1024,15 @@ function Says({ web, branch, now, line, search, block, older, children }: FlowPr
         {children}
       </span>
     </span>
+  );
+}
+
+/** What the other side of a comparison has besides: to the same one the other way round. */
+export function OtherWay({ to, name, count }: { to: string; name: string; count: number }) {
+  const { t } = useTranslation("commits");
+  return (
+    <Link className="compare-other" to={to}>
+      {t("against.behind", { count, name })}
+    </Link>
   );
 }

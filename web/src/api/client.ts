@@ -56,7 +56,7 @@ let ahead = -Infinity;
 /** The time by the server's clock: what counts up on a page goes by the clock that started it. */
 export const serverNow = () => Date.now() + (Number.isFinite(ahead) ? ahead : 0);
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, writes = method !== "GET"): Promise<T> {
   const headers: Record<string, string> = {};
   if (Date.now() - lastInput <= ACTIVE_FOR) headers["x-forgust-active"] = "1";
   // a file goes as it is (avatars), a form as multipart (uploads); anything else as JSON
@@ -85,8 +85,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (!res.ok) {
     throw new ApiError(res.status, data?.error ?? "error", data?.message ?? (res.status < 500 ? res.statusText : i18next.t("unreachable"))); // not words: a code
   }
-  if (method !== "GET" && MINE.test(path)) onMineChanged?.();
-  const wrote = method !== "GET" ? PROJECT_WRITE.exec(path) : null;
+  if (writes && MINE.test(path)) onMineChanged?.();
+  const wrote = writes ? PROJECT_WRITE.exec(path) : null;
   if (wrote) onProjectWrite?.(Number(wrote[1]));
   return data as T;
 }
@@ -94,6 +94,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
+  /** A read whose question is too long for an address (many commits, a text): sent as a POST, it changes nothing. */
+  ask: <T>(path: string, body: unknown) => request<T>("POST", path, body, false),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
   del: <T>(path: string) => request<T>("DELETE", path),
   /** A file uploaded to a project: to show or link in Markdown, or attach to a release. */

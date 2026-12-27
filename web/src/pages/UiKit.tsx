@@ -318,7 +318,17 @@ const FLOW = (() => {
   } satisfies Partial<FlowProps>;
 })();
 
-/** That branch, in the tree, then in the list. */
+/** What came lately, beside a release branch that went on by itself. */
+const BESIDE: Line = {
+  ...FLOW.line,
+  commits: FLOW.line.commits.slice(0, 5).map((c) => ({ ...c, in_production: null, unseen: null })),
+  environments: [],
+  ahead: null,
+  foot: "split",
+  against: { commit: "9d2b61f4".padEnd(40, "0"), branch: true, commits: 5, breaking: 1, behind: 2, base: FLOW.line.commits[5].id, base_at: FLOW.line.merged.get(29)!.merged_at },
+};
+
+/** That branch, in the tree, in the list, then compared with another one. */
 function CommitsDemo() {
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set(FLOW.brought.keys()));
   const props: Omit<FlowProps, "tree"> = {
@@ -344,6 +354,7 @@ function CommitsDemo() {
     <div className="ui-kit-rows">
       <Flow {...props} tree />
       <Flow {...props} tree={false} />
+      <Flow {...props} tree={false} line={BESIDE} seen={undefined} older={undefined} compared={{ name: "release/1.4", swap: "#ui" }} />
     </div>
   );
 }
@@ -837,7 +848,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="A branch's commits" description="Where a branch stands, a row each merge request (pages/project/commits: Flow, rows of text and one drawing behind them, lines.ts). Tree has what is coming over now, the next one to get in the closest to it, and below what came; List has what came alone, said the same way. An open branch has one of six tones to tell it from the others, never a state; what is merged is neutral. A dashed line goes to where it will get in; one without a merge request starts at now; a layer of a stack leaves the one it is on; two that cannot both land are tied, in amber. On the branch: a dot each, longer for several (a rebase, updates that follow one another, a past day), a face for what was pushed without a merge request, a tag for a release, red from the commit that broke it to the one that fixed it, a dot that turns while its pipeline runs, grey for what production has. A row says only what is out of the ordinary: neither a pipeline that passed nor a signature that holds.">
+      <Section title="A branch's commits" description="Where a branch stands, a row each merge request (pages/project/commits: Flow, rows of text and one drawing behind them, lines.ts). Tree has what is coming over now, the next one to get in the closest to it, and below what came; List has what came alone, said the same way. An open branch has one of six tones to tell it from the others, never a state; what is merged is neutral. A dashed line goes to where it will get in; one without a merge request starts at now; a layer of a stack leaves the one it is on; two that cannot both land are tied, in amber. On the branch: a dot each, longer for several (a rebase, updates that follow one another, a past day), a face for what was pushed without a merge request, a tag for a release, red from the commit that broke it to the one that fixed it, a dot that turns while its pipeline runs, grey for what production has. Compared with another one (Compare), its line goes down to it, or, when that one went on, to where the two split. A row says only what is out of the ordinary: neither a pipeline that passed nor a signature that holds.">
         <CommitsDemo />
       </Section>
 

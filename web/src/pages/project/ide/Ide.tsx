@@ -533,7 +533,7 @@ function Preview({ projectId, text }: { projectId: number; text: string }) {
   const settled = useDebounced(text, 300);
   const q = useQuery({
     queryKey: ["markdown", projectId, settled],
-    queryFn: () => api.post<S["MarkdownHtml"]>(`/projects/${projectId}/markdown`, { text: settled }),
+    queryFn: () => api.ask<S["MarkdownHtml"]>(`/projects/${projectId}/markdown`, { text: settled }),
     enabled: settled.trim() !== "",
     staleTime: Infinity,
     // a rendering per pause in the typing: none is kept once it is replaced
