@@ -9,14 +9,14 @@ View; a README that uses all of Markdown), issues, merge requests in
 every state (review threads, suggestions, approvals, stacks, a conflict, a train),
 CI workflows in .forgust/workflows (artifacts, test and coverage reports, environments
 and deployments, services, registry images, Pages, a release, schedules, manual jobs,
-path filters in a monorepo, security reports), webhooks, tokens and keys.
+path filters in a monorepo, security reports), a Python package, webhooks, tokens and keys.
 
 SEED_HISTORY=1 adds twelve weeks of acme/shop's history for Analytics: past issues
-and merge requests with their pipelines, made now and dated back in the database
+and merge requests with their pipelines and deployments, made now and dated back in the database
 (a few more minutes). Every user's password is PASSWORD.
 Needs python3, git and git-lfs on the host. Run it once, on an empty instance.
 """
-import json, os, random, shutil, struct, subprocess, sys, time, urllib.error, urllib.request, zlib
+import base64, hashlib, io, json, os, random, shutil, struct, subprocess, sys, time, urllib.error, urllib.request, zipfile, zlib
 from pathlib import Path
 
 HOST = os.environ.get("FORGUST_HOST") or sys.exit("set FORGUST_HOST to the address compose.demo.yml was started with")
@@ -655,7 +655,7 @@ def seed_shop(apis, ids, acme):
     log("acme/shop: settings, variables, protection, approvals, webhooks")
     alice.put(f"/projects/{pid}/ci/settings", {"default_git_depth": 20, "default_timeout_secs": 3600,
                                                 "instance_runners_enabled": True, "job_token_scope_enabled": True,
-                                                "merge_trains_enabled": True, "only_merge_if_pipeline_succeeds": True,
+                                                "merge_trains_enabled": False, "only_merge_if_pipeline_succeeds": True,
                                                 "auto_cancel_redundant": True})
     alice.post(f"/projects/{pid}/variables", {"key": "DEPLOY_TOKEN", "value": "s3cr3t-deploy-token-0042", "masked": True, "protected": True,
                                               "description": "Production deploys (main only)"})
@@ -2413,6 +2413,68 @@ def seed_import(apis, imported):
         return None
 
 
+# --------------------------------------------------------------------------- packages
+
+CLIENT_README = """# Shop client
+
+Reads the catalog and places orders on the Acme shop.
+
+```python
+from shop_client import Shop
+
+shop = Shop("https://shop.example.com", token="…")
+for product in shop.products():
+    print(product.name, product.price)
+```
+
+## What it does
+
+- Retries when the shop answers 429, as its rate limits ask
+- Gives prices in cents, as integers
+- Checks the signature of webhooks
+"""
+
+
+def wheel(name, version, summary, readme, files, requires=()):
+    """A pure Python wheel, as `uv build` makes them: its file name and its bytes."""
+    module = name.replace("-", "_")
+    info = f"{module}-{version}.dist-info"
+    metadata = "".join([f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\nSummary: {summary}\n",
+                        "Author: Acme\nLicense-Expression: MIT\nRequires-Python: >=3.12\n",
+                        *(f"Requires-Dist: {r}\n" for r in requires),
+                        f"Description-Content-Type: text/markdown\n\n{readme}"])
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for path, content in {**{f"{module}/{p}": c for p, c in files.items()}, f"{info}/METADATA": metadata,
+                              f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: seed\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}.items():
+            z.writestr(path, content)
+    return f"{module}-{version}-py3-none-any.whl", out.getvalue()
+
+
+def publish_package(api, user, pid, name, version, file, content):
+    """Upload it as uv and twine do, with the user's token."""
+    boundary = "seed-" + hashlib.sha256(content).hexdigest()[:24]
+    fields = {":action": "file_upload", "name": name, "version": version, "sha256_digest": hashlib.sha256(content).hexdigest()}
+    body = b"".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items())
+    body += f'--{boundary}\r\nContent-Disposition: form-data; name="content"; filename="{file}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+    body += content + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(f"{BASE}/api/v4/projects/{pid}/packages/pypi", method="POST", data=body)
+    req.add_header("content-type", f"multipart/form-data; boundary={boundary}")
+    req.add_header("authorization", "Basic " + base64.b64encode(f"{user}:{api.token}".encode()).decode())
+    try:
+        urllib.request.urlopen(req, timeout=60).close()
+    except urllib.error.HTTPError as e:
+        raise ApiError(f"publishing {file}: {e.code} {e.read()[:500].decode(errors='replace')}") from None
+
+
+def seed_packages(apis, shop):
+    log("acme/shop: a Python package, in three versions")
+    for version, user, requires in (("1.0.0", "bob", ["httpx>=0.27"]), ("1.1.0", "carol", ["httpx>=0.27"]), ("1.2.0", "carol", ["httpx>=0.28", "pydantic>=2.9"])):
+        file, content = wheel("shop-client", version, "The Acme shop's client for Python", CLIENT_README,
+                              {"__init__.py": f'"""The Acme shop\'s client."""\n\n__version__ = "{version}"\n', "py.typed": ""}, requires)
+        publish_package(apis[user], user, shop, "shop-client", version, file, content)
+
+
 # --------------------------------------------------------------------------- main
 
 # --------------------------------------------------------------------------- history
@@ -2474,6 +2536,9 @@ HISTORY_MRS = [
      {"docs/testing.md": "# Tests\n\n`python ci/run_tests.py` runs them all; CI runs them in two shards.\n"}, None),
 ]
 
+# deployed to production once merged: what came later, production does not have yet
+HISTORY_DEPLOYED = ("docs/changelog", "perf/total-once", "docs/rate-limits")
+
 HISTORY_REVIEWS = ["Looks good to me.", "Nice and small, thanks!", "One question: is this covered by a test? Fine as is otherwise.",
                    "Thanks, this was overdue.", "LGTM.", "Good, merging after the pipeline."]
 
@@ -2534,6 +2599,8 @@ def seed_history(apis, pid, r):
     active = f"SELECT count(*) FROM ci_pipelines WHERE project_id = {int(pid)} AND status IN ('created', 'waiting_for_resource', 'preparing', 'pending', 'running')"
     try:
         wait_until("the shop's pipelines", lambda: psql(active) == "0", timeout=3600, every=10)
+        for branch in HISTORY_DEPLOYED:
+            deploy_production(bob, pid, next(iid for (_, _, _, b, *_), (_, _, _, iid, _) in zip(HISTORY_MRS, made) if b == branch))
     finally:
         alice.put(f"/projects/{pid}/ci/settings", settings)
 
@@ -2547,6 +2614,17 @@ def seed_history(apis, pid, r):
             days = first - (first - last) * n / max(1, len(rest) - 1)
             plan.append((kind, iid, days, random.randint(15, 8 * 60), random.randint(8 * 60, 2 * 24 * 60)))
     backdate(pid, plan)
+
+
+def deploy_production(api, pid, iid):
+    """Start the production job of the pipeline that merging !iid ran."""
+    sha = api.get(f"/projects/{pid}/merge_requests/{iid}")["merge_commit_sha"]
+    mains = [p for p in api.get(f"/projects/{pid}/pipelines?ref=main&per_page=100") if p["sha"] == sha]
+    jobs = [j for p in mains for j in api.get(f"/projects/{pid}/pipelines/{p['iid']}")["jobs"] if j["name"] == "production"]
+    if not jobs:
+        return print(f"   !{iid} not deployed: no production job")
+    api.post(f"/projects/{pid}/jobs/{jobs[0]['id']}/play")
+    wait_until(f"!{iid} in production", lambda: psql(f"SELECT status FROM ci_builds WHERE id = {int(jobs[0]['id'])}") in ("success", "failed"), timeout=600)
 
 
 def last_pipeline(api, pid, iid, done):
@@ -2687,6 +2765,7 @@ def main():
     seed_steady(apis, acme)
     seed_admin_extras(apis, acme)
     seed_security(apis, shop)
+    seed_packages(apis, shop)
     imp = seed_import(apis, imported)
 
     log("waiting for the VAT fix's pipeline, then merging it")
@@ -2703,6 +2782,8 @@ def main():
         print(f"   merge refused: {e}")
     if HISTORY:
         seed_history(apis, shop, shop_repo)
+    # last: with merge trains on, nothing merges outside of one
+    alice.put(f"/projects/{shop}/ci/settings", {**alice.get(f"/projects/{shop}/ci/settings"), "merge_trains_enabled": True})
     alice.put(f"/projects/{shop}/push_rule", {"commit_message_negative_regex": "^(fixup|squash)!", "prevent_secrets": True,
                                              "max_file_size_mb": 50, "branch_name_regex": "", "author_email_regex": "",
                                              "commit_message_regex": "", "reject_unsigned_commits": False})

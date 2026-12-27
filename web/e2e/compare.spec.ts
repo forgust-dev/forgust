@@ -47,7 +47,7 @@ test("from the commits to a comparison and back", async ({ page }) => {
     await expect(stands(page)).toContainText("2 commits since v1.0");
     await expect(stands(page)).toContainText("1 breaking");
     await expect(foot(page)).toHaveText(/v1\.0.*(now|ago)$/);
-    await expect(page).toHaveTitle(/^v1\.0\.\.\.main · Compare/);
+    await expect(page).toHaveTitle(/^v1\.0…main · Compare/);
     // a merge request does not go into a tag
     await expect(page.getByRole("link", { name: "Open a merge request" })).toHaveCount(0);
     if (!isMobile(page)) {
