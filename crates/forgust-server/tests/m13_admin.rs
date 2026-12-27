@@ -79,12 +79,16 @@ async fn the_scan_reports_what_nothing_references(pool: sqlx::PgPool) {
         .await
         .unwrap();
     sql("UPDATE projects SET avatar_at = now() WHERE id = $1").bind(project).execute(db).await.unwrap();
-    sql("INSERT INTO blob_deletions (blob_key) VALUES ('ci/artifacts/9/9/queued')").execute(db).await.unwrap();
+    sql("INSERT INTO blob_deletions (blob_key) VALUES ('ci/artifacts/9/9/queued'), ('misc/queued')").execute(db).await.unwrap();
     sql("INSERT INTO ci_caches (project_id, key, blob_key, size, sha256) VALUES ($1, 'npm', 'ci/caches/1/kept', 2, '00')")
         .bind(project)
         .execute(db)
         .await
         .unwrap();
+    // one action the server has a copy of, one whose copy was dropped
+    let action = "https://code.example.com/actions/checkout";
+    sql("INSERT INTO ci_action_repos (url, sha, bytes) VALUES ($1, 'aa11', 2), ($1, 'bb22', NULL)").bind(action).execute(db).await.unwrap();
+    let action_key = |sha: &str| forgust_server::ci::actions::store_key(action, sha);
 
     // the bucket: old objects (a day and more), and a recent one
     let dir = srv.state.cfg.blobs_dir();
@@ -102,17 +106,25 @@ async fn the_scan_reports_what_nothing_references(pool: sqlx::PgPool) {
         "uploads/1/kept".into(),
         format!("avatars/project/{project}.png"),
         "ci/artifacts/9/9/queued".into(),
+        "ci/caches/1/kept".into(),
+        action_key("aa11"),
+        "misc/queued".into(),
     ];
     for k in &kept {
         put(k, true);
     }
-    put("uploads/1/recent", false);
+    let recent = ["uploads/1/recent", "ci/caches/1/recent"];
+    for k in recent {
+        put(k, false);
+    }
     let gone = [
         ("lfs", format!("lfs/cc/cc/{oid_gone}")),
         ("lfs_unused", format!("lfs/bb/bb/{oid_unused}")),
         ("registry", format!("registry/blobs/sha256/{}", "d".repeat(64))),
         ("registry_uploads", "registry/uploads/6f1c2a52-6e3b-4b1f-9a51-0c6a2a7e1f00/0".into()),
         ("ci", "ci/traces/9/8.log".into()),
+        ("ci", "ci/caches/1/lost".into()),
+        ("ci", action_key("bb22")),
         ("packages", "packages/1/lost".into()),
         ("uploads", "uploads/1/lost".into()),
         ("avatars", "avatars/user/987654.png".into()),
@@ -135,12 +147,14 @@ async fn the_scan_reports_what_nothing_references(pool: sqlx::PgPool) {
     let orphans = scan["orphans"].as_array().unwrap();
     for (family, key) in &gone {
         let g = orphans.iter().find(|g| g["family"] == *family).unwrap_or_else(|| panic!("{family}: {scan}"));
-        assert_eq!((g["objects"].as_i64(), g["bytes"].as_i64()), (Some(1), Some(2)), "{family}: {g}");
-        assert_eq!(g["sample"][0], key.as_str());
+        let n = gone.iter().filter(|(f, _)| f == family).count() as i64;
+        assert_eq!((g["objects"].as_i64(), g["bytes"].as_i64()), (Some(n), Some(2 * n)), "{family}: {g}");
+        assert!(g["sample"].as_array().unwrap().contains(&json!(key)), "{key}: {g}");
     }
-    assert_eq!(orphans.len(), gone.len(), "nothing else: {scan}");
+    let families: std::collections::HashSet<_> = gone.iter().map(|(f, _)| f).collect();
+    assert_eq!(orphans.len(), families.len(), "nothing else: {scan}");
     let listed = scan.to_string();
-    for k in kept.iter().map(String::as_str).chain(["uploads/1/recent"]) {
+    for k in kept.iter().map(String::as_str).chain(recent) {
         assert!(!listed.contains(k), "{k} is accounted for: {scan}");
     }
 

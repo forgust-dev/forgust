@@ -25845,7 +25845,7 @@
           },
           "family": {
             "type": "string",
-            "description": "`lfs` (no LFS record), `lfs_unused` (a record no project uses), `registry`\n(no blob record), `registry_uploads` (no upload in progress), `ci` (no\nartifact or log record), `uploads`, `avatars` (of a deleted user, project\nor group), `tmp` (interrupted writes), or `unrecognized` (keys Forgust does\nnot write: listed, never called orphans)."
+            "description": "`lfs` (no LFS record), `lfs_unused` (a record no project uses), `registry`\n(no blob record), `registry_uploads` (no upload in progress), `ci` (no\nartifact, log, cache or action copy record), `packages`, `uploads`, `avatars`\n(of a deleted user, project or group), `tmp` (interrupted writes), or\n`unrecognized` (keys Forgust does not write: listed, never called orphans)."
           },
           "objects": {
             "type": "integer",

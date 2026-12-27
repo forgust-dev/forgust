@@ -39,7 +39,7 @@ pub fn family(key: &str) -> &'static str {
         (Some("registry"), Some("blobs")) => "registry",
         (Some("registry"), Some("uploads")) => "registry_uploads",
         (Some("mirrors"), _) => "mirrors",
-        (Some("ci"), Some("artifacts" | "traces")) => "ci",
+        (Some("ci"), Some("artifacts" | "traces" | "caches" | "actions")) => "ci",
         (Some("packages"), _) => "packages",
         (Some("uploads"), _) => "uploads",
         (Some("avatars"), _) => "avatars",
@@ -62,8 +62,8 @@ pub async fn scan(state: &AppState, limits: &Limits) -> anyhow::Result<Report> {
         top.0 += 1;
         top.1 += m.size as i64;
         match family(&m.key) {
-            "unrecognized" => orphans.add("unrecognized", &m.key, m.size),
-            _ if m.modified > cutoff => {}
+            // looked up too: what the database knows is never called foreign
+            f if f != "unrecognized" && m.modified > cutoff => {}
             "tmp" => orphans.add("tmp", &m.key, m.size),
             _ => {
                 batch.push((m.key, m.size));
@@ -130,6 +130,8 @@ mod tests {
             ("mirrors/sha256/0f", "mirrors"),
             ("ci/artifacts/1/2/archive-x", "ci"),
             ("ci/traces/1/2.log", "ci"),
+            ("ci/caches/5/x", "ci"),
+            ("ci/actions/0f/ab12.tar.zst", "ci"),
             ("uploads/3/secret", "uploads"),
             ("packages/3/ab12", "packages"),
             ("avatars/user/4.png", "avatars"),
