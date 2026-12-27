@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "../../api/query";
+import { keepPreviousData, queryOptions, useQuery, useQueryClient, type Query } from "../../api/query";
 import { api, qs, type S } from "../../api/client";
 import { useWaiting } from "../../components/ui";
 import { useProjectEvents } from "../../shell/live";
@@ -12,14 +12,17 @@ import type { Ctx } from "./Project";
 /** Invalidate MR queries when the server reports a change (shared SSE stream). */
 export function useLiveUpdates(projectId: number) {
   const qc = useQueryClient();
+  const only = (...what: unknown[]) => qc.invalidateQueries({ predicate: ({ queryKey: k }: Query) => k[0] === "mr" && k[1] === projectId && what.includes(k[3]) });
   useProjectEvents(projectId, (ev) => {
     if (ev.type === "merge_request") {
       qc.invalidateQueries({ queryKey: ["mr", projectId, ev.iid] });
       qc.invalidateQueries({ queryKey: ["mrs", projectId] });
+      // another one's version, or its end, is one less or more to conflict with
+      only("clashes");
     }
     // a push to a source branch arrives as a merge_request event; one to a target
-    // branch only changes whether MRs can merge: refresh just their status
-    if (ev.type === "push") qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "mr" && q.queryKey[1] === projectId && q.queryKey[3] === "status" });
+    // branch only changes whether MRs can merge: refresh just that
+    if (ev.type === "push") only("status", "clashes");
   });
 }
 
@@ -33,6 +36,11 @@ export function useMrAct(ctx: Ctx, iid: number) {
     qc.invalidateQueries({ queryKey: ["work"] });
   });
 }
+
+/** The open ones its merge would put in conflict, each fine with their target until then: for whoever
+ *  can merge it. */
+export const clashesQuery = (ctx: Ctx, iid: number) =>
+  queryOptions({ queryKey: ["mr", ctx.p.id, iid, "clashes"], queryFn: () => api.get<S["GraphConflict"][]>(`${ctx.base}/graph/conflicts${qs({ merge_request: iid })}`) });
 
 /** Asks people to review it, beside those who are asked already. */
 export function useAskToReview(ctx: Ctx, m: S["MrDetail"], said?: string) {

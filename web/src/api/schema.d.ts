@@ -21756,8 +21756,13 @@ export interface operations {
     conflicts: {
         parameters: {
             query?: {
-                /** @description A branch; the default one without it */
+                /** @description A branch; the default one without it. */
                 ref?: string;
+                /**
+                 * @description Those of this merge request alone, into the branch it goes to, among the 100 updated last. Not with a
+                 *     bot's that updates dependencies: it rebases its own.
+                 */
+                merge_request?: number;
             };
             header?: never;
             path?: never;

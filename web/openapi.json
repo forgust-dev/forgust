@@ -8736,10 +8736,20 @@
           {
             "name": "ref",
             "in": "query",
-            "description": "A branch; the default one without it",
+            "description": "A branch; the default one without it.",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "merge_request",
+            "in": "query",
+            "description": "Those of this merge request alone, into the branch it goes to, among the 100 updated last. Not with a\nbot's that updates dependencies: it rebases its own.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           }
         ],

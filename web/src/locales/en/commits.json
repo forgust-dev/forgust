@@ -116,10 +116,7 @@
   "clash": {
     "two": "Only one can land as it is: both change <files/>",
     "apart": "Only one of {{a}} and {{b}} can land as it is: both change <files/>",
-    "many": "{{list}} cannot all land as they are: they change <files/>",
-    "more_one": "{{count, number}} more file",
-    "more_many": "{{count, number}} more files",
-    "more_other": "{{count, number}} more files"
+    "many": "{{list}} cannot all land as they are: they change <files/>"
   },
   "card": {
     "more_files_one": "and {{count, number}} more file",

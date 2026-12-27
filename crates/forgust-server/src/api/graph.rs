@@ -2,7 +2,7 @@
 //! came by, what is released and deployed), and what is coming into it (the open merge requests and
 //! the branches being worked on).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -32,9 +32,10 @@ const LANES: usize = 12;
 /// The branches without a merge request, and the days since their last commit.
 const BRANCHES: usize = 3;
 const RECENT_DAYS: i64 = 7;
-/// The open merge requests compared two by two, and the pairs of them.
+/// The open merge requests compared two by two, and the pairs of them; those a single one is compared with.
 const COMPARED: i64 = 20;
 const PAIRS: usize = 60;
+const OTHERS: i64 = 100;
 /// The longest words looked for.
 const WORDS: usize = 200;
 /// The changes told of what a deployment or a release brings.
@@ -806,10 +807,15 @@ async fn working(branch: &Branch<'_>, p: &Project, is_kept: impl Fn(&str) -> boo
 
 // ------------------------------------------------------------------ what clashes
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ConflictsQuery {
+    /// A branch; the default one without it.
     #[serde(rename = "ref")]
     git_ref: Option<String>,
+    /// Those of this merge request alone, into the branch it goes to, among the 100 updated last. Not with a
+    /// bot's that updates dependencies: it rebases its own.
+    merge_request: Option<i64>,
 }
 
 /// Two open merge requests of which only one can merge as it is.
@@ -822,7 +828,7 @@ pub struct GraphConflict {
 
 /// The open merge requests into a branch that conflict with one another, though each merges alone:
 /// among the 20 updated last, two that change a same file and are not stacked.
-#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/conflicts", params(("ref" = Option<String>, Query, description = "A branch; the default one without it")), responses((status = 200, body = [GraphConflict])), tag = "repository")]
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/conflicts", params(ConflictsQuery), responses((status = 200, body = [GraphConflict])), tag = "repository")]
 pub async fn conflicts(
     State(state): State<AppState>,
     Viewer(v): Viewer,
@@ -832,36 +838,60 @@ pub async fn conflicts(
 ) -> ApiResult<Json<Vec<GraphConflict>>> {
     heavy_read_allowed(&state, &v, ip)?;
     let p = readable(&state, &v, &id).await?;
-    let (name, head) = branch_of(&state, &p, q.git_ref).await?;
+    let one = match q.merge_request {
+        Some(iid) => Some(mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?),
+        None => None,
+    };
+    if one.as_ref().is_some_and(|m| m.state != "opened") {
+        return Ok(Json(Vec::new()));
+    }
+    let (name, head) = branch_of(&state, &p, one.as_ref().map(|m| m.target_branch.clone()).or(q.git_ref)).await?;
     let branch = Branch { state: &state, project: p.id, name: &name, head: &head };
-    let mrs = mrdb::open_into(&state.db, p.id, std::slice::from_ref(&name), COMPARED).await?;
-    let versions: HashMap<i64, mrdb::MrDiff> =
-        mrdb::latest_diffs(&state.db, &mrs.iter().map(|m| m.id).collect::<Vec<_>>()).await?.into_iter().collect();
-    // each alone: the files it changes, and its commits, unless it conflicts with the branch already
-    let alone = async |m: &MergeRequest| {
-        let d = versions.get(&m.id)?;
+    let mut mrs = mrdb::open_tips(&state.db, p.id, &name, if one.is_some() { OTHERS } else { COMPARED }).await?;
+    let asked = |iid: i64| one.as_ref().is_none_or(|m| m.iid == iid);
+    if let Some(m) = &one {
+        mrs.retain(|x| x.iid == m.iid || !is_update(&x.source_branch));
+        if !mrs.iter().any(|x| x.iid == m.iid)
+            && let Some(d) = mrdb::latest_diff(&state.db, m.id).await?
+        {
+            mrs.push(mrdb::OpenTip { iid: m.iid, source_branch: m.source_branch.clone(), base_sha: d.base_sha, head_sha: d.head_sha });
+        }
+    }
+    // the files each changes; one whose commits are gone conflicts with nothing
+    let files = async |m: &mrdb::OpenTip| {
+        let key = ResponseCache::key(p.id, "paths-between", &[&m.base_sha, &m.head_sha]);
+        let read = async { Ok(state.storage.changed_paths(p.id, None, &m.base_sha, &m.head_sha).await?) };
+        let paths: Vec<String> = kept(&state, key, read).await.ok()?;
+        Some((m.iid, m.head_sha.clone(), paths.into_iter().collect::<HashSet<_>>()))
+    };
+    let changed: Vec<_> = stream::iter(mrs.iter().map(files)).buffered(AT_ONCE).filter_map(async |c| c).collect().await;
+    let meet: Vec<(usize, usize)> = (0..changed.len())
+        .flat_map(|i| (i + 1..changed.len()).map(move |j| (i, j)))
+        .filter(|(i, j)| (asked(changed[*i].0) || asked(changed[*j].0)) && !changed[*i].2.is_disjoint(&changed[*j].2))
+        .collect();
+    // each alone, of those that change a same file: its commits, unless it conflicts with the branch already
+    let alone = async |i: usize| {
+        let tip = &changed[i].1;
         let read = async {
-            if !conflicts_between(&state, p.id, &head, &d.head_sha).await?.is_empty() {
+            if !conflicts_between(&state, p.id, &head, tip).await?.is_empty() {
                 return Ok(None);
             }
-            let key = ResponseCache::key(p.id, "paths-between", &[&d.base_sha, &d.head_sha]);
-            let paths: Vec<String> =
-                kept(&state, key, async { Ok(state.storage.changed_paths(p.id, None, &d.base_sha, &d.head_sha).await?) }).await?;
-            let commits: HashSet<String> = own_commits(&branch, &d.head_sha).await?.into_iter().map(|c| c.id).collect();
-            Ok::<_, ApiError>(Some((m.iid, d.head_sha.clone(), paths.into_iter().collect::<HashSet<_>>(), commits)))
+            Ok::<_, ApiError>(Some(own_commits(&branch, tip).await?.into_iter().map(|c| c.id).collect::<HashSet<_>>()))
         };
-        // one whose commits are gone conflicts with nothing
-        read.await.ok().flatten()
+        Some((i, read.await.ok().flatten()?))
     };
-    let alone: Vec<_> = stream::iter(mrs.iter().map(alone)).buffered(AT_ONCE).filter_map(async |m| m).collect().await;
+    let near: BTreeSet<usize> = meet.iter().flat_map(|(i, j)| [*i, *j]).collect();
+    let alone: HashMap<usize, HashSet<String>> =
+        stream::iter(near.into_iter().map(alone)).buffered(AT_ONCE).filter_map(async |a| a).collect().await;
     let mut pairs = Vec::new();
-    for (i, a) in alone.iter().enumerate() {
-        for b in &alone[i + 1..] {
-            let stacked = a.3.contains(&b.1) || b.3.contains(&a.1);
-            if !stacked && !a.2.is_disjoint(&b.2) {
-                let (a, b) = if a.0 < b.0 { (a, b) } else { (b, a) };
-                pairs.push(([a.0, b.0], a.1.clone(), b.1.clone()));
-            }
+    for (i, j) in meet {
+        let (a, b) = if changed[i].0 < changed[j].0 { (i, j) } else { (j, i) };
+        // stacked, the one under lands first
+        if let (Some(x), Some(y)) = (alone.get(&a), alone.get(&b))
+            && !x.contains(&changed[b].1)
+            && !y.contains(&changed[a].1)
+        {
+            pairs.push(([changed[a].0, changed[b].0], changed[a].1.clone(), changed[b].1.clone()));
         }
     }
     pairs.truncate(PAIRS);

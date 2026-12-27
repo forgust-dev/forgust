@@ -8,9 +8,10 @@ import { isReady, mergeRule, readinessChecks, readinessScore, trainBlockers } fr
 import { ErrorBox } from "../../../components/ui";
 import { fetchers, keys } from "../../../prefetch";
 import { isActive } from "../ci/Status";
+import { shortest } from "../mapWords";
 import { useMrAct } from "../mrQueries";
 import type { Ctx } from "../Project";
-import { Fold, shortest } from "./Flow";
+import { Fold } from "./Flow";
 import type { Coming } from "./rows";
 
 const pathOf = (ctx: Ctx, iid: number) => `/projects/${ctx.p.id}/merge_requests/${iid}`;

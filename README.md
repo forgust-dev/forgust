@@ -103,6 +103,7 @@ Then open **http://localhost:8080**. To run it on a server:
 ### 🔍 Code review
 - Threaded line comments and one-click suggestions
 - Approvals, `CODEOWNERS` and merge checks
+- Before a merge, the other open merge requests it would put in conflict, and the files they share
 - Stacked merge requests, merge trains, auto-merge
 - Keyboard-driven review
 - AI review with any OpenAI-compatible endpoint: `/review`, `/describe` and `/ask`, with pr-agent's prompts

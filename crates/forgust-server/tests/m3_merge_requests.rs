@@ -1502,3 +1502,63 @@ async fn what_is_coming_into_a_branch(pool: sqlx::PgPool) {
     let iids = shown("").await.1;
     assert!(iids.contains(&develop) && !iids.contains(&feature), "{iids:?}");
 }
+
+/// What merging one does to the others: it is compared with the hundred updated last, however long ago it was itself.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_merge_request_says_which_ones_it_puts_in_conflict(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    let url = srv.http_url("olivia", REPO);
+    let mrs = format!("/api/v1/projects/{proj}/merge_requests");
+    let opens = async |branch: &str| {
+        let mr = json!({ "source_branch": branch, "target_branch": "main", "title": branch });
+        owner.ok_post(&mrs, mr).await["iid"].as_i64().unwrap()
+    };
+    let changes = async |branch: &str, from: &str, path: &str| {
+        must(git(&work, &["checkout", "-q", "-b", branch, from]).await);
+        commit_file(&work, path, branch, &format!("{branch} says so")).await;
+        must(git(&work, &["push", "-q", &url, branch]).await);
+        opens(branch).await
+    };
+    // two that change the same line, one more on top of the first, and one that changes something else
+    let (left, right) = (changes("left", "main", "said.md").await, changes("right", "main", "said.md").await);
+    let over = changes("over", "left", "said.md").await;
+    let apart = changes("apart", "main", "apart.md").await;
+    wait_jobs(&srv.state).await;
+    let of = async |iid: i64| {
+        let found = owner.ok_get(&format!("/api/v1/projects/{proj}/repository/graph/conflicts?merge_request={iid}")).await;
+        let mut iids: Vec<Vec<i64>> =
+            found.as_array().unwrap().iter().map(|c| serde_json::from_value(c["iids"].clone()).unwrap()).collect();
+        assert!(found.as_array().unwrap().iter().all(|c| c["files"] == json!(["said.md"])), "{found}");
+        iids.sort();
+        iids
+    };
+    assert_eq!(of(left).await, [[left, right]], "not the one that comes after it");
+    assert_eq!(of(right).await, [[left, right], [right, over]]);
+    assert_eq!(of(apart).await, Vec::<Vec<i64>>::new());
+
+    // a bot rebases its own: said to whoever merges the bot's, not to whoever merges the other
+    let bot = changes("renovate/lock", "main", "apart.md").await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(of(apart).await, Vec::<Vec<i64>>::new());
+    let theirs = owner.ok_get(&format!("/api/v1/projects/{proj}/repository/graph/conflicts?merge_request={bot}")).await;
+    assert_eq!(theirs, json!([{ "iids": [apart, bot], "files": ["apart.md"] }]));
+
+    // a hundred others since: it is still compared, with those among them it meets
+    let names: Vec<String> = (0..100).map(|i| format!("newer-{i}")).collect();
+    let refs: Vec<String> = names.iter().map(|n| format!("apart:refs/heads/{n}")).collect();
+    must(git(&work, &[&["push", "-q", &url], &refs.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat()).await);
+    for name in &names {
+        opens(name).await;
+    }
+    assert_eq!(of(left).await, Vec::<Vec<i64>>::new());
+    owner.ok_put(&format!("{mrs}/{right}"), json!({ "title": "right again" })).await;
+    assert_eq!(of(left).await, [[left, right]]);
+
+    // merged, it puts nothing in conflict any more, and what the other one has to do is among its own checks
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("{mrs}/{right}/merge"), json!({ "method": "squash" })).await;
+    assert_eq!((of(right).await, of(left).await), (vec![], vec![]));
+    assert_eq!(owner.ok_get(&format!("{mrs}/{left}/merge_status")).await["conflicts"], json!(["said.md"]));
+    assert_eq!(owner.get(&format!("/api/v1/projects/{proj}/repository/graph/conflicts?merge_request=999")).await.0, 404);
+}

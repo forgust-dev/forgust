@@ -273,6 +273,9 @@
     }
   },
   "and": "{{list}} and {{last}}",
+  "more_files_one": "{{count, number}} more file",
+  "more_files_many": "{{count, number}} more files",
+  "more_files_other": "{{count, number}} more files",
   "source": {
     "push": "push",
     "web": "run manually",
