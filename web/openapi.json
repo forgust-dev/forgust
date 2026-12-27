@@ -8809,6 +8809,54 @@
         }
       }
     },
+    "/api/v1/projects/{id}/repository/graph/reach": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "How far a change got: the first release that has it, and the environments that run it, since when.\nNothing for a merge request that is not merged, and for what neither the default branch nor any of\nthese has.",
+        "operationId": "reach",
+        "parameters": [
+          {
+            "name": "commit",
+            "in": "query",
+            "description": "A commit; the one a merge request was merged as is also where its backports are.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "merge_request",
+            "in": "query",
+            "description": "Or a merge request, by the commit it was merged as.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GraphReach"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/repository/last_commits": {
       "get": {
         "tags": [
@@ -18982,6 +19030,56 @@
           }
         }
       },
+      "GraphReach": {
+        "type": "object",
+        "description": "How far a change got.",
+        "required": [
+          "branch",
+          "releases",
+          "environments"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "branch": {
+            "type": "string",
+            "description": "The default branch, the commit of its own line that brought it (itself, or the merge that did), and\nwhen. No commit when that branch does not have it (a backport, a hotfix): then only what has it is\ntold, never where it is not yet."
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReachEnvironment"
+            },
+            "description": "Production, and where the default branch or a tag was deployed: production first, then the closest to it."
+          },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReachRelease",
+                "description": "The first release that has it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "releases": {
+            "type": "boolean",
+            "description": "Whether the project releases: without one that has it, the next one will."
+          }
+        }
+      },
       "GraphRelease": {
         "type": "object",
         "required": [
@@ -27754,6 +27852,89 @@
           "used": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ReachEnvironment": {
+        "type": "object",
+        "description": "How a change stands in an environment.",
+        "required": [
+          "id",
+          "name",
+          "tier",
+          "here"
+        ],
+        "properties": {
+          "here": {
+            "type": "boolean",
+            "description": "Whether what runs there has it."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReachNext",
+                "description": "Where it is not: what became of the newest deployment there, when that one would bring it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it has it, without a break; none when that is further back than its last thousand deployments."
+          },
+          "tier": {
+            "type": "string"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When something that does not have it took its place there. None where it never was."
+          }
+        }
+      },
+      "ReachNext": {
+        "type": "string",
+        "description": "Where a deployment that would bring a change is.",
+        "enum": [
+          "to_start",
+          "queued",
+          "running",
+          "failed"
+        ]
+      },
+      "ReachRelease": {
+        "type": "object",
+        "required": [
+          "tag",
+          "name",
+          "released_at"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "released_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tag": {
+            "type": "string"
           }
         }
       },

@@ -23,6 +23,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::services::bot::labels::is_breaking;
 use crate::services::graph::{AT_ONCE, Ahead, Branch, Change, Line, MANY, Named, is_update, kept};
 use crate::services::mr::{MergeStatus, conflicts_between, merge_status};
+use crate::services::reach::{self, ReachNext, Standing};
 use crate::state::{AppState, ResponseCache};
 
 const PER_PAGE: usize = 40;
@@ -901,6 +902,118 @@ pub async fn conflicts(
         (!files.is_empty()).then_some(GraphConflict { iids, files })
     });
     Ok(Json(stream::iter(together).buffered(AT_ONCE).filter_map(async |c| c).collect().await))
+}
+
+// ------------------------------------------------------------------ how far a change got
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReachQuery {
+    /// A commit; the one a merge request was merged as is also where its backports are.
+    commit: Option<String>,
+    /// Or a merge request, by the commit it was merged as.
+    merge_request: Option<i64>,
+}
+
+/// How far a change got.
+#[derive(Serialize, ToSchema)]
+pub struct GraphReach {
+    /// The default branch, the commit of its own line that brought it (itself, or the merge that did), and
+    /// when. No commit when that branch does not have it (a backport, a hotfix): then only what has it is
+    /// told, never where it is not yet.
+    pub branch: String,
+    pub commit: Option<String>,
+    pub at: Option<DateTime<Utc>>,
+    /// The first release that has it.
+    pub release: Option<ReachRelease>,
+    /// Whether the project releases: without one that has it, the next one will.
+    pub releases: bool,
+    /// Production, and where the default branch or a tag was deployed: production first, then the closest to it.
+    pub environments: Vec<ReachEnvironment>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ReachRelease {
+    pub tag: String,
+    pub name: String,
+    pub released_at: DateTime<Utc>,
+}
+
+/// How a change stands in an environment.
+#[derive(Serialize, ToSchema)]
+pub struct ReachEnvironment {
+    pub id: i64,
+    pub name: String,
+    pub tier: String,
+    /// Whether what runs there has it.
+    pub here: bool,
+    /// Since when it has it, without a break; none when that is further back than its last thousand deployments.
+    pub since: Option<DateTime<Utc>>,
+    /// When something that does not have it took its place there. None where it never was.
+    pub until: Option<DateTime<Utc>>,
+    /// Where it is not: what became of the newest deployment there, when that one would bring it.
+    pub next: Option<ReachNext>,
+}
+
+/// How far a change got: the first release that has it, and the environments that run it, since when.
+/// Nothing for a merge request that is not merged, and for what neither the default branch nor any of
+/// these has.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/reach", params(ReachQuery), responses((status = 200, body = Option<GraphReach>)), tag = "repository")]
+pub async fn reach(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    Query(q): Query<ReachQuery>,
+) -> ApiResult<Json<Option<GraphReach>>> {
+    heavy_read_allowed(&state, &v, ip)?;
+    let p = readable(&state, &v, &id).await?;
+    let mr = match q.merge_request {
+        Some(iid) => Some(mrdb::find(&state.db, p.id, iid).await?.ok_or(ApiError::NotFound)?),
+        None => None,
+    };
+    let commit = match (&mr, &q.commit) {
+        (Some(m), _) => m.merge_commit_sha.clone(),
+        (None, Some(c)) => Some(state.storage.resolve(p.id, c).await?.ok_or(ApiError::NotFound)?),
+        (None, None) => return Err(ApiError::BadRequest("a commit or a merge request is needed".into())),
+    };
+    let Some(commit) = commit else { return Ok(Json(None)) };
+    let (name, head) = commit_of(&state, &p, None).await?;
+    let here = Branch { state: &state, project: p.id, name: &name, head: &head }.holds(&commit).await?;
+    // a fast-forward puts there a commit made before: the merge says when
+    let merged = mr.as_ref().filter(|m| here.is_some() && m.target_branch == name).and_then(|m| m.merged_at);
+    let at = match (&here, merged) {
+        (Some(c), None) => state.storage.commit(p.id, c).await?.as_ref().and_then(made_at),
+        _ => merged,
+    };
+    // it is where its backports are too (of what a rebase put there, the last commit alone is known as its merge request's)
+    let by: Vec<String> = [&commit].into_iter().chain(&here).cloned().collect();
+    let mut commits = forgust_db::bot::backported_as(&state.db, p.id, &by).await?;
+    commits.push(commit);
+    let mut far = reach::reach(&state, &p, &commits).await?;
+    if here.is_none() {
+        far.environments.retain(|e| matches!(e.standing, Standing::Here(_)));
+        far.releases = far.release.is_some();
+        if far.environments.is_empty() && !far.releases {
+            return Ok(Json(None));
+        }
+    }
+    let environments = far.environments.into_iter().map(|reach::Place { environment: e, standing, next }| {
+        let (here, since, until) = match standing {
+            Standing::Here(since) => (true, since, None),
+            Standing::Until(until) => (false, None, Some(until)),
+            Standing::NotYet => (false, None, None),
+        };
+        ReachEnvironment { id: e.id, name: e.name, tier: e.tier, here, since, until, next }
+    });
+    Ok(Json(Some(GraphReach {
+        environments: environments.collect(),
+        release: far.release.map(|r| ReachRelease { tag: r.tag_name, name: r.name, released_at: r.released_at }),
+        releases: far.releases,
+        branch: name,
+        commit: here,
+        at,
+    })))
 }
 
 #[cfg(test)]

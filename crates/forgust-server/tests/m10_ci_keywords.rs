@@ -1139,24 +1139,27 @@ async fn a_blocked_users_jobs_are_canceled(pool: sqlx::PgPool) {
     assert_eq!(fx.next().await.job.pipeline_id, pipeline(&fx, 3).await["id"].as_i64().unwrap());
 }
 
-/// A deployment that waits says whether someone has to start it, or it starts by itself when its turn comes.
+/// A deployment that waits says whether someone has to start it, or it starts by itself when its turn comes:
+/// in the environments, and in how far the commit it would bring got.
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_deployment_says_whether_someone_has_to_start_it(pool: sqlx::PgPool) {
     let ci = workflow(
         "  hold: { concurrency: prod, steps: [{ run: x }] }\n  deploy: { when: manual, concurrency: prod, environment: production, steps: [{ run: y }] }\n  try: { when: manual, environment: staging, steps: [{ run: z }] }\n",
     );
     let fx = fixture(pool, &[(CI_FILE, &ci)]).await;
+    let sha = must(git(&fx.work, &["rev-parse", "main"]).await);
     let waits = async |name: &str| {
-        let list = fx.owner.ok_get(&format!("/api/v1/projects/{}/environments", fx.project)).await;
-        let env = list.as_array().unwrap().iter().find(|e| e["name"] == name).unwrap().clone();
-        (env["last_deployment"]["status"].as_str().unwrap().to_string(), env["to_start"].as_bool().unwrap())
+        let named = |list: &Value| list.as_array().unwrap().iter().find(|e| e["name"] == name).unwrap().clone();
+        let env = named(&fx.owner.ok_get(&format!("/api/v1/projects/{}/environments", fx.project)).await);
+        let reach = fx.owner.ok_get(&format!("/api/v1/projects/{}/repository/graph/reach?commit={sha}", fx.project)).await;
+        json!([env["last_deployment"]["status"], env["to_start"], named(&reach["environments"])["next"]])
     };
     // its turn comes once another job is done, or as soon as a runner is free
     for (env, job, then) in [("production", "deploy", "waiting_for_resource"), ("staging", "try", "pending")] {
-        assert_eq!(waits(env).await, ("blocked".to_string(), true), "{env}");
+        assert_eq!(waits(env).await, json!(["blocked", true, "to_start"]), "{env}");
         job_action(&fx, 1, job, "play").await;
         assert_eq!(status(&pipeline(&fx, 1).await, job), then);
-        assert_eq!(waits(env).await, ("blocked".to_string(), false), "{env}");
+        assert_eq!(waits(env).await, json!(["blocked", false, "queued"]), "{env}");
     }
 }
 

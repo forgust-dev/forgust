@@ -32,6 +32,7 @@ import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
 import { Flow, Fold, type FlowProps } from "./project/commits/Flow";
 import { CardBody } from "./project/commits/OpenCard";
+import { ReachLine, ReachSaid } from "./project/reach";
 import type { Commit, Coming, Line } from "./project/commits/rows";
 import { ApiError, bytes, type S } from "../api/client";
 
@@ -361,6 +362,37 @@ function DeployDemo() {
       </div>
       <DecideCard label="Example: a step ahead" eyebrow="Waiting for you" title="Deploy #21 to production" sub="deploy is a manual job, it runs when someone starts it." actions={start} rowsTitle="What it brings: 9 commits, 1 breaking" {...changeRows(ahead, "v1.4.0", "main")} />
       <DecideCard label="Example: a step back" eyebrow="Waiting for you" title="Deploy #22 to production" sub="rollback is a manual job, it runs when someone starts it." actions={start} rowsTitle="Goes back 3 commits: what it takes away" {...changeRows(back, "v1.4.0", "v1.3.0")} />
+    </div>
+  );
+}
+
+/** How far three changes of the shop got: on its way, in production, then taken back from there. */
+const REACHED = ((): S["GraphReach"][] => {
+  const place = (tier: string, since?: string, not?: Partial<S["ReachEnvironment"]>): S["ReachEnvironment"] => ({ id: tier.length, name: tier, tier, here: !!since, since, ...not });
+  const change = (sha: string, at: string, ...environments: S["ReachEnvironment"][]): S["GraphReach"] => ({ branch: "main", commit: sha.padEnd(40, "0"), at, releases: true, environments });
+  return [
+    change("00e687a3", "2026-12-22T09:02:00Z", place("production", undefined, { next: "to_start" }), { ...place("production"), id: 1, name: "production-eu" }, place("staging", "2026-12-22T09:20:00Z")),
+    {
+      ...change("2ec41cea", "2026-12-21T09:40:00Z", place("production", "2026-12-21T10:20:00Z"), place("staging", "2026-12-21T09:52:00Z"), place("testing", "2026-12-21T09:44:00Z")),
+      release: { tag: "v1.4.0", name: "Shop 1.4", released_at: "2026-12-21T10:05:00Z" },
+    },
+    change("b41d07ce", "2026-12-19T14:05:00Z", place("production", undefined, { until: "2026-12-20T16:31:00Z" }), place("staging", "2026-12-19T14:21:00Z")),
+  ];
+})();
+
+/** Each in the card of its merge request, and in the sentence its commit and its issue have. */
+function ReachDemo() {
+  return (
+    <div className="ui-kit-reach">
+      {REACHED.map((r) => (
+        <div key={r.commit}>
+          <section className="mr-card">
+            <h2 className="mr-card-title">Merged</h2>
+            <ReachLine web="#ui" reach={r} into={r} />
+          </section>
+          <ReachSaid web="#ui" reach={r} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -901,6 +933,10 @@ export function UiKit() {
 
       <Section title="Environments" description="What runs there first, how far behind the default branch it is, then what is on its way (EnvRow): a deployment that waits or failed never hides what runs. What takes the place of something else says what it brings, change by change (useChangeRows): what breaks first, the dependency updates on one line, then the way to all of it; one that goes back says what it takes away.">
         <DeployDemo />
+      </Section>
+
+      <Section title="How far a change got" description="Down the card of a merged one (ReachLine): the branch that took it, then its release and the environments that have it, each with its day and time; dashed, those it has still to get to, closer to production than where it is: not yet, or in its tone what became of the deployment that would bring it, or when it was rolled back. Four environments, else production and staging, and the others in a fold that says how many have it. Elsewhere the one thing to say of it, in a sentence (ReachOf): a commit's facts, an issue under the merge request that closed it.">
+        <ReachDemo />
       </Section>
 
       <Section title="Charts" description="Numbers over time (components/charts.tsx, drawn by Recharts): columns for counts, side by side, or stacked when they are the parts of a whole (pipelines by outcome); a line for durations and percentages, washed when it is alone; a grey bar per part for a breakdown in its own order, dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; the axis' values are round; a step's values show in one tip on hover, on a tap, or with the arrow keys. No hex colors, no motion.">

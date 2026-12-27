@@ -17,6 +17,7 @@ use crate::auth::{Principal, SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::services;
 use crate::services::graph::{Behind, Branch};
+use crate::services::reach::follows;
 use crate::state::AppState;
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -38,16 +39,11 @@ pub struct EnvironmentBehind {
     pub breaking: usize,
 }
 
-/// How far behind the default branch each environment is, by its id, from what runs there: production, and
-/// those deployed from that branch or from a tag (a review app holds what the branch does not have yet).
+/// How far behind the default branch each environment that `follows` it is, by its id, from what runs there.
 /// Beside the environments, never in their place: nothing is said of what git cannot tell.
 async fn behind(state: &AppState, p: &Project, running: &[(&Environment, &Deployment)]) -> HashMap<i64, EnvironmentBehind> {
     let main = p.default_branch.as_deref();
-    let asked: Vec<(i64, &str)> = running
-        .iter()
-        .filter(|(e, d)| d.tag || main == Some(&d.git_ref) || e.tier == "production")
-        .map(|(e, d)| (e.id, d.sha.as_str()))
-        .collect();
+    let asked: Vec<(i64, &str)> = running.iter().filter(|(e, d)| follows(e, Some(d), main)).map(|(e, d)| (e.id, d.sha.as_str())).collect();
     if asked.is_empty() {
         return HashMap::new();
     }

@@ -165,6 +165,30 @@ pub async fn running(e: impl PgExecutor<'_>, project_id: i64, commits: &[String]
     .await
 }
 
+/// A deployment that went through.
+#[derive(Debug, Clone)]
+pub struct Went {
+    pub environment_id: i64,
+    pub sha: String,
+    pub at: DateTime<Utc>,
+}
+
+/// The last `each` deployments that went through in each of these environments, the newest first.
+pub async fn went(e: impl PgExecutor<'_>, environments: &[i64], each: i64) -> Result<Vec<Went>> {
+    sqlx::query_as!(
+        Went,
+        r#"SELECT e.id AS "environment_id!", d.sha, d.at AS "at!"
+             FROM unnest($1::bigint[]) AS e(id)
+            CROSS JOIN LATERAL (SELECT id, sha, coalesce(finished_at, created_at) AS at FROM deployments
+                                 WHERE environment_id = e.id AND status = 'success' ORDER BY id DESC LIMIT $2) d
+            ORDER BY e.id, d.id DESC"#,
+        environments,
+        each
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// After a successful deployment: where it is, how to stop it, when.
 pub async fn deployed(
     e: impl PgExecutor<'_>,

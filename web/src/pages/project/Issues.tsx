@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { useAhead, useQuery, useQueryClient, keepPreviousData } from "../../api/query";
@@ -20,6 +20,7 @@ import { usePref } from "../../shell/theme";
 import { useOneColumn } from "../../shell/media";
 import type { Ctx } from "./Project";
 import { DueDateFact, MilestoneFact, overdue, useMilestones } from "./Milestones";
+import { ReachOf } from "./reach";
 import { reactionsOf, ReactionBar } from "../../components/Reactions";
 import { Markdown } from "../../components/Markdown";
 import { StateMark, StateOf, issueLook } from "../../components/states";
@@ -302,12 +303,15 @@ export function IssuePage({ ctx, iid }: { ctx: Ctx; iid: number }) {
             <span className="fact-label">{t("mrs.title")}</span>
             <div className="fact-value column related-mrs">
               {i.merge_requests.map((m) => (
-                <Link key={m.iid} to={`${ctx.web}/-/merge_requests/${m.iid}`} className="related-mr" title={t(m.closes ? "mrs.closes_hint" : "mrs.mentions_hint")}>
-                  <MrStateMark state={m.state} />
-                  <span className="ellipsis">{m.title}</span>
-                  <span className="faint nowrap">!{m.iid}</span>
-                  {m.closes && <Badge>{t("mrs.closes")}</Badge>}
-                </Link>
+                <Fragment key={m.iid}>
+                  <Link to={`${ctx.web}/-/merge_requests/${m.iid}`} className="related-mr" title={t(m.closes ? "mrs.closes_hint" : "mrs.mentions_hint")}>
+                    <MrStateMark state={m.state} />
+                    <span className="ellipsis">{m.title}</span>
+                    <span className="faint nowrap">!{m.iid}</span>
+                    {m.closes && <Badge>{t("mrs.closes")}</Badge>}
+                  </Link>
+                  {m.closes && m.state === "merged" && <ReachOf ctx={ctx} of={{ merge_request: m.iid }} />}
+                </Fragment>
               ))}
             </div>
           </div>

@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.id AS \"environment_id!\", d.sha, d.at AS \"at!\"\n             FROM unnest($1::bigint[]) AS e(id)\n            CROSS JOIN LATERAL (SELECT id, sha, coalesce(finished_at, created_at) AS at FROM deployments\n                                 WHERE environment_id = e.id AND status = 'success' ORDER BY id DESC LIMIT $2) d\n            ORDER BY e.id, d.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "environment_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deployments",
+            "name": "sha"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "fddf28e8fc25285136ca510721320cbb95b1ae883cd7d2f6d99bad68abdd7e3d"
+}

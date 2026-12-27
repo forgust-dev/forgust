@@ -1,8 +1,10 @@
 import { type Page } from "@playwright/test";
 import { expect, freshProject, test } from "./fixtures";
+import { E2E_URL, FakeForgustRunner } from "./forgust-runner";
 
-// What a merge request says of where it goes: open, the others its merge would put in conflict. What the
-// server compares is in crates/forgust-server/tests/m3_merge_requests.rs; here, what the pages make of it.
+// What a merge request says of where it goes: open, the others its merge would put in conflict; merged,
+// how far it got. What the server compares is in crates/forgust-server/tests/m3_merge_requests.rs;
+// here, what the pages make of it.
 
 type Fresh = Awaited<ReturnType<typeof freshProject>>;
 
@@ -59,6 +61,70 @@ test("a merge request says which others its merge puts in conflict, to whoever c
     await expect(clash(guest)).toHaveCount(0);
     await guest.context().close();
   } finally {
+    await remove();
+  }
+});
+
+test("a merged one says how far it got, and so do its commit and the issue it closed", async ({ page }) => {
+  test.slow();
+  const deploy = (to: string) => `  ${to}: { when: manual, environment: ${to}, steps: [{ run: make deploy }] }\n`;
+  const ci = `on: { push: { branches: [main] } }\ndefaults: { image: alpine, runs-on: [e2e-reach] }\njobs:\n${deploy("staging")}${deploy("production")}`;
+  const on = await freshProject(page, "reach", { ".forgust/workflows/ci.yml": ci });
+  const { web, api, project, remove } = on;
+  const { token } = await api("post", `/projects/${project.id}/runners`, { description: "e2e reach", tags: ["e2e-reach"], run_untagged: false });
+  const runner = await FakeForgustRunner.start(page.request, E2E_URL, token);
+  /** Starts by hand the job that deploys `sha` there, and sees it through. */
+  const deployed = async (sha: string, to: string) => {
+    const jobs = async () => {
+      const [pipeline] = await api("get", `/projects/${project.id}/pipelines?sha=${sha}`);
+      return pipeline ? (await api("get", `/projects/${project.id}/pipelines/${pipeline.iid}`)).jobs : [];
+    };
+    await expect.poll(async () => (await jobs()).length).toBe(2);
+    const { id } = (await jobs()).find((j: { name: string }) => j.name === to);
+    await api("post", `/projects/${project.id}/jobs/${id}/play`);
+    await runner.finish(await runner.next(), "success");
+    return id;
+  };
+  const line = page.locator(".mr-card .reach li");
+  const now = /today \d\d:\d\d$/;
+  try {
+    // what runs before it
+    const before = on.git("rev-parse", "HEAD");
+    await deployed(before, "staging");
+    const first = await deployed(before, "production");
+
+    const { iid: issue } = await api("post", `/projects/${project.id}/issues`, { title: "Nobody says hello" });
+    const iid = await opened(on, "hello", { "words.txt": "hello\n" });
+    await api("put", `/projects/${project.id}/merge_requests/${iid}`, { description: `Closes #${issue}` });
+    const { merge_commit_sha: sha } = await api("post", `/projects/${project.id}/merge_requests/${iid}/merge`, { method: "merge" });
+
+    // the branch took it: the rest is to come, and comes by itself
+    await page.goto(`${web}/-/merge_requests/${iid}`);
+    await expect(line).toHaveText([new RegExp(`^main${sha.slice(0, 8)}${now.source}`), "stagingwaits to be started", "productionwaits to be started"]);
+    await deployed(sha, "staging");
+    await expect(line).toHaveText([/^main/, new RegExp(`^staging${now.source}`), "productionwaits to be started"]);
+    await expect(line.last()).toHaveClass("not tone-warn");
+
+    // whoever waits for it reads as much on the issue, and on the commit
+    await page.goto(`${web}/-/issues/${issue}`);
+    const says = page.locator(".reach-says");
+    await expect(says).toHaveText("In staging, not in production yet");
+    await deployed(sha, "production");
+    await page.goto(`${web}/-/commit/${sha}`);
+    await expect(says).toHaveText(/^In production since today \d\d:\d\d$/);
+
+    // production goes back to what ran before it; the release has it all the same
+    await api("post", `/projects/${project.id}/jobs/${first}/retry`);
+    await runner.finish(await runner.next(), "success");
+    await api("post", `/projects/${project.id}/releases`, { tag_name: "v1", ref: "main", name: "One" });
+    await page.goto(`${web}/-/merge_requests/${iid}`);
+    await expect(line).toHaveText([/^main/, /^staging/, /^v1today/, /^productionrolled back today \d\d:\d\d$/]);
+    await line.last().getByRole("link", { name: "rolled back" }).click();
+    await expect(page).toHaveURL(/\/-\/environments\/\d+$/);
+    await page.goto(`${web}/-/issues/${issue}`);
+    await expect(says).toHaveText(/^In staging, no longer in production since today \d\d:\d\d$/);
+  } finally {
+    runner.close();
     await remove();
   }
 });

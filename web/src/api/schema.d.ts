@@ -4961,6 +4961,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repository/graph/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How far a change got: the first release that has it, and the environments that run it, since when.
+         *     Nothing for a merge request that is not merged, and for what neither the default branch nor any of
+         *     these has.
+         */
+        get: operations["reach"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repository/last_commits": {
         parameters: {
             query?: never;
@@ -9374,6 +9395,23 @@ export interface components {
              */
             total: number;
         };
+        /** @description How far a change got. */
+        GraphReach: {
+            /** Format: date-time */
+            at?: string | null;
+            /**
+             * @description The default branch, the commit of its own line that brought it (itself, or the merge that did), and
+             *     when. No commit when that branch does not have it (a backport, a hotfix): then only what has it is
+             *     told, never where it is not yet.
+             */
+            branch: string;
+            commit?: string | null;
+            /** @description Production, and where the default branch or a tag was deployed: production first, then the closest to it. */
+            environments: components["schemas"]["ReachEnvironment"][];
+            release?: components["schemas"]["ReachRelease"] | null;
+            /** @description Whether the project releases: without one that has it, the next one will. */
+            releases: boolean;
+        };
         GraphRelease: {
             commit: string;
             name: string;
@@ -12481,6 +12519,37 @@ export interface components {
             quota: number;
             /** Format: int64 */
             used: number;
+        };
+        /** @description How a change stands in an environment. */
+        ReachEnvironment: {
+            /** @description Whether what runs there has it. */
+            here: boolean;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            next?: components["schemas"]["ReachNext"] | null;
+            /**
+             * Format: date-time
+             * @description Since when it has it, without a break; none when that is further back than its last thousand deployments.
+             */
+            since?: string | null;
+            tier: string;
+            /**
+             * Format: date-time
+             * @description When something that does not have it took its place there. None where it never was.
+             */
+            until?: string | null;
+        };
+        /**
+         * @description Where a deployment that would bring a change is.
+         * @enum {string}
+         */
+        ReachNext: "to_start" | "queued" | "running" | "failed";
+        ReachRelease: {
+            name: string;
+            /** Format: date-time */
+            released_at: string;
+            tag: string;
         };
         ReactBody: {
             /** @description thumbsup, thumbsdown, laughing, tada, confused, heart, rocket or eyes */
@@ -21800,6 +21869,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphOpen"];
+                };
+            };
+        };
+    };
+    reach: {
+        parameters: {
+            query?: {
+                /** @description A commit; the one a merge request was merged as is also where its backports are. */
+                commit?: string;
+                /** @description Or a merge request, by the commit it was merged as. */
+                merge_request?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphReach"] | null;
                 };
             };
         };

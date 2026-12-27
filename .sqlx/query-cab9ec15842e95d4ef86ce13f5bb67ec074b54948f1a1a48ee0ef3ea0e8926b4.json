@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.merge_commit_sha AS \"sha!\" FROM merge_requests m\n             JOIN merge_request_backports k ON k.merge_request_id = m.id\n             JOIN merge_requests b ON b.id = k.opened_id\n            WHERE m.project_id = $1 AND m.state = 'merged' AND m.merge_commit_sha = ANY($2) AND b.merge_commit_sha IS NOT NULL\n            ORDER BY b.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sha!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merge_requests",
+            "name": "merge_commit_sha"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "cab9ec15842e95d4ef86ce13f5bb67ec074b54948f1a1a48ee0ef3ea0e8926b4"
+}

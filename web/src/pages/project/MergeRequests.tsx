@@ -41,6 +41,7 @@ import { FactWords, SmartCard, askWords, smartTo } from "./MrSmartCard";
 import { SmartLine, StillRead } from "./MrSmartLine";
 import { FileNames, andSome } from "./mapWords";
 import { offered, stillRead } from "./mrSmart";
+import { ReachLine, goesOn, reachQuery } from "./reach";
 import { clashesQuery, useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrLines, useMrSmart } from "./mrQueries";
 import { useListAddress } from "../../components/listAddress";
 import { usePageTitle } from "../../shell/title";
@@ -411,10 +412,12 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   const waiting = useWaiting(useMrBlocks(ctx, tab === "commits" ? undefined : iid));
   // and which others its merge puts in conflict: a line over the button that merges it
   const comparing = useWaiting(useQuery({ ...clashesQuery(ctx, iid), enabled: open && ctx.p.can_push }));
+  // or, once merged, how far it got: what its card says
+  const following = useWaiting(useQuery({ ...reachQuery(ctx, { merge_request: iid }), enabled: tab === "overview" && ctx.p.can_read_code && q.data?.state === "merged" }));
   const owners = useMrCodeOwners(ctx, tab === "overview" ? iid : undefined);
   // and what stands under its description, and in its side card (StackOnFact)
   useAhead(...(tab === "overview" ? [notesOf(ctx, iid), reactionsOf(path), mrTests(ctx, iid), mrCoverage(ctx, iid), mrSecurity(ctx, iid), open && ctx.p.can_push && openMrsOf(ctx)] : []));
-  const holding = tab === "overview" && (waiting || awaiting(owners) || (open && (comparing || awaiting(status) || awaiting(pipes) || jobs.some(awaiting))));
+  const holding = tab === "overview" && (waiting || following || awaiting(owners) || (open && (comparing || awaiting(status) || awaiting(pipes) || jobs.some(awaiting))));
   // a tab that shows stays: a loader for what comes later (a first pipeline's jobs) would take away
   // a comment being written
   const [shown, setShown] = useState<Tab>();
@@ -631,26 +634,32 @@ function Overview({ ctx, m, card, narrow, editing, setEditing }: { ctx: Ctx; m: 
 /** Whether it can merge (open), or how it ended; `card`, what goes under. */
 function MergeState({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card?: ReactNode }) {
   const { t } = useTranslation("mergeRequests");
+  const merged = m.state === "merged";
+  const reach = useQuery({ ...reachQuery(ctx, { merge_request: m.iid }), enabled: merged && ctx.p.can_read_code }).data;
   if (m.state === "opened") return <Readiness ctx={ctx} m={m} card={card} />;
   return (
     <>
       <section className="mr-card">
-        <h2 className="mr-card-title">{m.state === "merged" ? t("merged") : t("closed")}</h2>
-        <p className="small muted" style={{ margin: "6px 0 0" }}>
-          {m.state === "merged" ? (
-            <>
-              <Trans
-                t={t}
-                i18nKey={m.merge_commit_sha ? "facts.merged_as" : "facts.merged"}
-                values={{ target: m.target_branch, sha: m.merge_commit_sha?.slice(0, 8) }}
-                components={{ code: <code />, a: <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`} /> }}
-              />
-              {m.merged_at && ` · ${ago(m.merged_at)}`}
-            </>
-          ) : (
-            m.closed_at && ago(m.closed_at)
-          )}
-        </p>
+        <h2 className="mr-card-title">{merged ? t("merged") : t("closed")}</h2>
+        {merged && reach && goesOn(reach, m.target_branch) ? (
+          <ReachLine web={ctx.web} reach={reach} into={{ branch: m.target_branch, commit: m.merge_commit_sha, at: m.merged_at }} />
+        ) : (
+          <p className="small muted" style={{ margin: "6px 0 0" }}>
+            {merged ? (
+              <>
+                <Trans
+                  t={t}
+                  i18nKey={m.merge_commit_sha ? "facts.merged_as" : "facts.merged"}
+                  values={{ target: m.target_branch, sha: m.merge_commit_sha?.slice(0, 8) }}
+                  components={{ code: <code />, a: <Link to={`${ctx.web}/-/commit/${m.merge_commit_sha}`} /> }}
+                />
+                {m.merged_at && ` · ${ago(m.merged_at)}`}
+              </>
+            ) : (
+              m.closed_at && ago(m.closed_at)
+            )}
+          </p>
+        )}
       </section>
       {card}
     </>
