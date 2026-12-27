@@ -170,7 +170,9 @@ pub struct RenovateConfig {
     /// More `RENOVATE_*` (or other) variables for every run, e.g. a global
     /// preset. Not masked: never put secrets here.
     pub extra_env: BTreeMap<String, String>,
-    /// A github.com token, so Renovate can fetch changelogs (masked in the job).
+    /// A github.com token, so Renovate can fetch changelogs and find the tools
+    /// that update lockfiles: without one, GitHub's rate limit may leave merge
+    /// requests with a stale lockfile (masked in the job).
     /// Every run has it in its environment, next to what Renovate runs from the
     /// repositories: use a token with no scopes (public data only).
     pub github_com_token: Option<String>,

@@ -196,7 +196,8 @@ tags = []                 # runner tags for the job (instance Forgust runners on
 max_concurrent = 2        # runs at once on the instance
 timeout_secs = 3600
 # onboarding_config = '{"extends": ["config:recommended"]}'
-# github_com_token = "ghp_..."   # changelogs from github.com; a token with NO scopes
+# github_com_token = "ghp_..."   # a token with NO scopes, for changelogs and to find the tools
+#                                # that update lockfiles: without it GitHub may limit the runs
 # [renovate.extra_env]     # shown in the job's variables: no secrets
 # RENOVATE_PR_HOURLY_LIMIT = "4"
 
