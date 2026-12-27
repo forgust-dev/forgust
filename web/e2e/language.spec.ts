@@ -111,9 +111,9 @@ test.describe("in French", () => {
   });
 
   test("its words are asked for with the app's code, not once it runs", async ({ page }) => {
-    const asked = page.waitForRequest(/\/assets\/nav-[^/]*\.js$/);
+    const asked = page.waitForRequest(/\/assets\/words-fr-[^/]*\.js$/);
     // the code waits for them: asked for by it alone, they would never come
-    await page.route(/\/assets\/index-[^/]*\.js$/, async (r) => {
+    await page.route(/\/assets\/main-[^/]*\.js$/, async (r) => {
       await asked;
       await r.continue();
     });
@@ -124,8 +124,7 @@ test.describe("in French", () => {
   test("its words late, English shows until they come", async ({ page }) => {
     let send = () => {};
     const late = new Promise<void>((done) => (send = done));
-    // English is in the main bundle: of the files of this name, the page only asks for the French one
-    await page.route(/\/assets\/nav-[^/]*\.js$/, async (r) => {
+    await page.route(/\/assets\/words-fr-[^/]*\.js$/, async (r) => {
       await late;
       await r.continue();
     });
@@ -138,11 +137,9 @@ test.describe("in French", () => {
   test("a page's words late, it comes in English until they do", async ({ page }) => {
     let send = () => {};
     const late = new Promise<void>((done) => (send = done));
-    // of the files of this name, the French one
-    await page.route(/\/assets\/milestones-[^/]*\.js$/, async (route) => {
-      const response = await route.fetch();
-      if (/jalon/.test(await response.text())) await late;
-      await route.fulfill({ response });
+    await page.route(/\/assets\/project-words-fr-[^/]*\.js$/, async (r) => {
+      await late;
+      await r.continue();
     });
     await page.goto(`${P}/-/milestones`, { waitUntil: "commit" });
     await expect(page.getByRole("link", { name: "New milestone" })).toBeVisible();
