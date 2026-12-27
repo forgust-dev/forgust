@@ -83,6 +83,7 @@
     "is_user": "usuario",
     "not_referenced": "Sin referencias",
     "all_referenced": "Todos los objetos de más de un día pertenecen a algo.",
+    "all_referenced_partly": "En la parte analizada, todos los objetos de más de un día pertenecen a algo.",
     "unreferenced": "{{size}} en objetos de más de un día a los que nada hace referencia. Es solo un informe: no se elimina nada.",
     "unreferenced_partly": "{{size}} en objetos de más de un día a los que nada hace referencia (en la parte analizada). Es solo un informe: no se elimina nada.",
     "what": "Contenido",
