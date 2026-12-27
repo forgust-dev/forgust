@@ -70,6 +70,22 @@ test("dependency updates: the administrator's settings", async ({ page }) => {
   await expect(page.locator("#configuration").getByLabel("More variables")).not.toHaveValue(/E2E_NOT_SAVED/);
 });
 
+test("dependency updates: the administrator is told when no github.com token is set", async ({ page }) => {
+  // answered here: the instance's settings are shared with the other tests
+  let set = false;
+  await page.route("**/api/v1/admin/renovate", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), enabled: true, github_com_token_set: set } });
+  });
+  await page.goto("/admin/dependency-updates");
+  const warning = page.locator("#projects").getByText("No github.com token is set");
+  await expect(warning).toBeVisible();
+  set = true;
+  await page.reload();
+  await expect(page.locator("#runs").getByLabel("Renovate image")).toBeVisible();
+  await expect(warning).toHaveCount(0);
+});
+
 test("dependency updates: the administrator chooses a version, or types it", async ({ page }) => {
   // the registry's answers: none here (the first), as in an air-gapped install, then its versions
   let asked = 0;

@@ -481,7 +481,8 @@
     "env": "Autres variables",
     "env_hint": "Une variable NOM=valeur par ligne, transmise à chaque exécution et visible dans son job : pas de secrets",
     "github": "Jeton github.com",
-    "github_hint": "Pour les journaux des modifications. Utilisez un jeton sans portée : chaque exécution le reçoit.",
+    "github_hint": "Pour les journaux des modifications, et pour trouver les outils qui mettent à jour les fichiers de verrouillage. Utilisez un jeton sans portée : chaque exécution le reçoit.",
+    "no_github": "Aucun jeton github.com n’est défini : GitHub peut limiter les requêtes des exécutions, et les merge requests arrivent alors sans fichier de verrouillage à jour. Ajoutez-en un sous Configuration.",
     "remove_github": "Supprimer le jeton github.com",
     "no_rules": "Aucun. Le registre de conteneurs de cette instance n’en a pas besoin.",
     "rules_about": "Identifiants utilisés par les exécutions de tous les projets pour un hôte ; ceux d’un projet priment pour le même hôte."

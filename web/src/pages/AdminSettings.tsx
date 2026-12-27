@@ -423,6 +423,7 @@ function DependencyUpdatesSections({ s }: { s: S["AdminRenovateStatus"] }) {
           <SettingSwitch checked={s.enabled} onSave={(on) => put({ enabled: on })}>
             {t("updates.offer")}
           </SettingSwitch>
+          {s.enabled && !s.github_com_token_set && <div className="alert warn">{t("updates.no_github")}</div>}
           <Note>
             {t("form.using_them", { count: s.enabled_projects })} · {t("overview.updates_runs", { count: s.active_runs })}
           </Note>

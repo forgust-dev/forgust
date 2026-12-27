@@ -481,7 +481,8 @@
     "env": "More variables",
     "env_hint": "One NAME=value per line, given to every run and shown in its job: no secrets",
     "github": "github.com token",
-    "github_hint": "For changelogs. Use a token with no scopes: every run has it.",
+    "github_hint": "For changelogs, and to find the tools that update lockfiles. Use a token with no scopes: every run has it.",
+    "no_github": "No github.com token is set: GitHub may limit the runs' requests, and merge requests then come without their lockfile updated. Add one under Configuration.",
     "remove_github": "Remove the github.com token",
     "no_rules": "None. This instance's container registry needs none.",
     "rules_about": "Credentials every project's runs use for a host; a project's own win for the same host."
