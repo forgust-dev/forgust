@@ -969,6 +969,10 @@ async fn a_job_transfers_only_what_it_may(pool: sqlx::PgPool) {
         sqlx::query_scalar("SELECT count(*) FROM blob_deletions WHERE blob_key = $1").bind(&old).fetch_one(&srv.state.db).await.unwrap();
     assert_eq!(queued, 1);
 
+    // 0 days: an unused cache is never dropped
+    sqlx::query("UPDATE ci_caches SET used_at = now() - interval '20 days'").execute(&srv.state.db).await.unwrap();
+    assert_eq!(forgust_db::ci_caches::drop_unused(&srv.state.db, 0).await.unwrap(), 0);
+
     // a restore's fallbacks: the newest cache starting with the first
     // prefix that has one, of the job's own scope only; its key named
     for (k, data) in [("deps-a", &b"aaaa"[..]), ("deps-b", &b"bbbb"[..])] {

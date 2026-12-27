@@ -377,7 +377,7 @@ async fn sweep_locked(state: &AppState) {
     if let Err(e) = forgust_db::ci_caches::sweep_uploads(&state.db, transfers::STALE_UPLOAD_SECS).await {
         tracing::warn!(error = %e, "stale runner uploads not swept");
     }
-    if let Err(e) = forgust_db::ci_caches::drop_unused(&state.db, state.cfg.ci.cache_unused_days as i32).await {
+    if let Err(e) = forgust_db::ci_caches::drop_unused(&state.db, i32::try_from(state.cfg.ci.cache_unused_days).unwrap_or(0)).await {
         tracing::warn!(error = %e, "unused caches not dropped");
     }
     // actions no pipeline used for a while leave the admin area's list
