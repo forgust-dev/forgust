@@ -458,25 +458,37 @@ pub struct OrphanGroup {
     pub sample: Vec<String>,
 }
 
+/// A scan not finished after this long never will be (the server stopped meanwhile):
+/// it reads as failed, and another may start.
+const SCAN_LOST_HOURS: i32 = 1;
+
+/// The last scan.
 pub async fn blob_scan(e: impl PgExecutor<'_>) -> Result<Option<BlobScan>> {
-    let r =
-        sqlx::query!("SELECT started_at, finished_at, prefixes, orphans, complete, error FROM admin_blob_scans").fetch_optional(e).await?;
+    let r = sqlx::query!(
+        r#"SELECT started_at, finished_at, prefixes, orphans, complete, error,
+                  (finished_at IS NULL AND started_at < now() - make_interval(hours => $1)) AS "lost!"
+             FROM admin_blob_scans"#,
+        SCAN_LOST_HOURS
+    )
+    .fetch_optional(e)
+    .await?;
     Ok(r.map(|r| BlobScan {
         started_at: r.started_at,
-        finished_at: r.finished_at,
+        finished_at: if r.lost { Some(r.started_at + chrono::Duration::hours(SCAN_LOST_HOURS.into())) } else { r.finished_at },
         prefixes: serde_json::from_value(r.prefixes).unwrap_or_default(),
         orphans: serde_json::from_value(r.orphans).unwrap_or_default(),
         complete: r.complete,
-        error: r.error,
+        error: if r.lost { Some("the scan was interrupted".into()) } else { r.error },
     }))
 }
 
-/// A scan starts (false when one is running, started less than an hour ago).
+/// A scan starts (false when one is running).
 pub async fn start_blob_scan(e: impl PgExecutor<'_>) -> Result<bool> {
     Ok(sqlx::query!(
         "INSERT INTO admin_blob_scans (id, started_at) VALUES (true, now())
          ON CONFLICT (id) DO UPDATE SET started_at = now(), finished_at = NULL, prefixes = '[]', orphans = '[]', complete = false, error = NULL
-         WHERE admin_blob_scans.finished_at IS NOT NULL OR admin_blob_scans.started_at < now() - interval '1 hour'"
+         WHERE admin_blob_scans.finished_at IS NOT NULL OR admin_blob_scans.started_at < now() - make_interval(hours => $1)",
+        SCAN_LOST_HOURS
     )
     .execute(e)
     .await?
