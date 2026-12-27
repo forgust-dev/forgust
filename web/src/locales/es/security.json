@@ -1,0 +1,102 @@
+{
+  "kind": {
+    "sast": "Código",
+    "secret_detection": "Secreto",
+    "dependency_scanning": "Dependencia",
+    "container_scanning": "Contenedor"
+  },
+  "reason": {
+    "false_positive": "Falso positivo",
+    "acceptable_risk": "Riesgo aceptable",
+    "used_in_tests": "Usado en pruebas",
+    "mitigating_control": "Mitigado en otro lugar",
+    "not_applicable": "No se aplica"
+  },
+  "scans": {
+    "sast": "su código",
+    "secret_detection": "secretos",
+    "dependency_scanning": "dependencias",
+    "iac": "archivos de infraestructura",
+    "container_scanning": "imágenes de contenedores"
+  },
+  "no_scan": {
+    "title": "Todavía no hay ningún análisis de seguridad",
+    "every_day": "todos los días",
+    "on": "El análisis de seguridad está activado. Sus hallazgos aparecen aquí.",
+    "on_next": "El análisis de seguridad está activado: el primero se ejecuta {{when}}. Sus hallazgos aparecen aquí.",
+    "can": "Forgust puede analizar este proyecto por sí mismo: {{what}}.",
+    "can_every": "Forgust puede analizar este proyecto por sí mismo, {{every}}: {{what}}.",
+    "ask": "Un Maintainer lo activa en los ajustes del proyecto.",
+    "turn_on": "Activar el análisis de seguridad",
+    "reports": "Los jobs también pueden subir sus informes: <code>artifacts:reports:sast</code>, <code>secret_detection</code>, <code>dependency_scanning</code> o <code>container_scanning</code> (en el formato de GitLab, o SARIF de CodeQL, Semgrep, Trivy y otros).",
+    "every_hour": "cada hora",
+    "every_hours": "cada {{hours}} horas"
+  },
+  "row": {
+    "dismissed_by": "descartado por {{name}}",
+    "dismissed_by_someone": "descartado por alguien",
+    "fixed": "corregido {{when}}",
+    "first_seen": "visto por primera vez {{when}}",
+    "fixed_in": "→ corregido en {{version}}"
+  },
+  "page": {
+    "sub": "Hallazgos de los análisis de seguridad de la rama predeterminada.",
+    "sub_latest": "Hallazgos de los análisis de la rama predeterminada (el último, en el <a>pipeline #{{pipeline}}</a>).",
+    "by_severity": "Por gravedad",
+    "state": "Estado",
+    "open": "Abiertos",
+    "dismissed": "Descartados",
+    "fixed": "Corregidos",
+    "all": "Todos",
+    "kind": "Tipo",
+    "every_kind": "Todos los tipos",
+    "filter": "Filtrar por título, archivo, paquete o regla",
+    "none_open": "Ningún hallazgo abierto.",
+    "none_match": "Ningún hallazgo abierto coincide.",
+    "nothing": "No hay nada aquí."
+  },
+  "action": {
+    "detected": "Detectado",
+    "dismissed": "Descartado",
+    "reopened": "Reabierto",
+    "resolved": "Corregido: ya no se encuentra",
+    "redetected": "Encontrado de nuevo"
+  },
+  "event": {
+    "alone": "<what/>",
+    "by": "<what/> por {{name}}",
+    "in": "<what/> en el <a>pipeline #{{pipeline}}</a>",
+    "by_in": "<what/> por {{name}} en el <a>pipeline #{{pipeline}}</a>",
+    "note": ": {{note}}"
+  },
+  "detail": {
+    "solution": "Solución:",
+    "rule": "Regla",
+    "fix": "Corrección:",
+    "fix_merged": "(fusionada: el hallazgo quedará corregido cuando se vuelva a analizar la rama predeterminada)",
+    "reopen": "Reabrir",
+    "reason": "Motivo",
+    "comment": "Comentario",
+    "why": "Por qué (opcional)",
+    "dismiss": "Descartar"
+  },
+  "mr": {
+    "new_one": "{{count}} nuevo",
+    "new_many": "{{count}} nuevos",
+    "new_other": "{{count}} nuevos",
+    "fixed_one": "{{count}} corregido",
+    "fixed_many": "{{count}} corregidos",
+    "fixed_other": "{{count}} corregidos",
+    "pipeline": "pipeline #{{pipeline}}",
+    "against": "Respecto a la rama predeterminada (pipeline #{{pipeline}}), para los análisis de: {{kinds}}.",
+    "kind": {
+      "sast": "código",
+      "secret_detection": "secretos",
+      "dependency_scanning": "dependencias",
+      "container_scanning": "contenedores"
+    },
+    "no_base": "No hay ningún análisis de la rama predeterminada con el que comparar: todo lo encontrado es nuevo.",
+    "new_title": "Nuevos",
+    "fixed_title": "Corregidos"
+  }
+}

@@ -1,10 +1,10 @@
 {
   "words": {
+    "projects": "Projets",
     "projects_count_one": "{{count}} projet",
+    "groups": "Groupes",
     "projects_count_many": "{{count}} de projets",
     "projects_count_other": "{{count}} projets",
-    "projects": "Projets",
-    "groups": "Groupes",
     "users": "Utilisateurs",
     "bots": "Bots",
     "jobs": "Jobs",
@@ -218,8 +218,8 @@
       "lfs_unused": "Objets LFS qu’aucun projet n’utilise (supprimés au bout d’un jour)",
       "registry": "Couches et manifestes d’images sans enregistrement en base",
       "registry_uploads": "Envois d’images interrompus",
-      "packages": "Fichiers de paquets sans enregistrement en base",
       "ci": "Artefacts CI et journaux sans job",
+      "packages": "Fichiers de paquets sans enregistrement en base",
       "uploads": "Pièces jointes sans enregistrement en base",
       "avatars": "Avatars d’utilisateurs, de projets et de groupes supprimés",
       "tmp": "Écritures interrompues",
@@ -259,8 +259,8 @@
     "example": "Par exemple"
   },
   "quota": {
-    "about": "Chaque groupe de premier niveau et chaque espace personnel reçoit ce quota pour l’ensemble de ses projets, sauf s’il a le sien (ci-dessous). Un projet peut aussi avoir le sien. Une fois un quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images, paquets et fichiers téléversés sont refusés ; les propriétaires reçoivent un e-mail à 80 % et à 100 %.",
     "default": "Quota par défaut (Go)",
+    "about": "Chaque groupe de premier niveau et chaque espace personnel reçoit ce quota pour l’ensemble de ses projets, sauf s’il a le sien (ci-dessous). Un projet peut aussi avoir le sien. Une fois un quota atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images, paquets et fichiers téléversés sont refusés ; les propriétaires reçoivent un e-mail à 80 % et à 100 %.",
     "no_quota": "Aucun quota",
     "field": "Quota de {{name}} (Go)",
     "edit": "Modifier le quota de {{name}}",
@@ -345,14 +345,14 @@
     "by_size": "Les plus volumineux",
     "by_name": "Nom, de A à Z",
     "search": "Chemin ou nom",
+    "open_mrs": "MR ouvertes",
     "no_project": "Aucun projet ne correspond à « {{term}} ».",
     "none_projects": "Aucun projet pour l’instant.",
-    "no_group": "Aucun groupe ne correspond à « {{term}} ».",
-    "none_groups": "Aucun groupe pour l’instant.",
-    "open_mrs": "MR ouvertes",
     "pipelines": "Pipelines (30 j)",
     "last_activity": "Dernière activité",
+    "no_group": "Aucun groupe ne correspond à « {{term}} ».",
     "repository_size": "dépôt {{size}}",
+    "none_groups": "Aucun groupe pour l’instant.",
     "repack": "Réempaqueter",
     "created": "Création"
   },
@@ -388,15 +388,6 @@
     "using_it_one": "{{count}} projet l’utilise",
     "using_it_many": "{{count}} projets l’utilisent",
     "using_it_other": "{{count}} projets l’utilisent"
-  },
-  "image": {
-    "version": "Version",
-    "choose": "Choisir une version",
-    "asking": "Interrogation du registre…",
-    "newest_only": "Seules les versions les plus récentes sont listées : saisissez-en une plus ancienne.",
-    "none": "Le registre n’a aucune version de cette image.",
-    "unpinned": "L’empreinte (@sha256:…) figeait l’autre version et a été retirée : ajoutez celle de cette version pour la figer à nouveau.",
-    "type_it": "Vous pouvez toujours saisir la version : ce sont les runners qui récupèrent l’image, pas ce serveur."
   },
   "instance": {
     "about": "Qui peut s’inscrire, ce qu’un nouveau projet contient au départ, la durée des sessions, les assistants IA, les nouvelles versions et la bannière de chaque page.",
@@ -445,6 +436,15 @@
     "install_about": "La vue d’ensemble d’un projet public affiche les commandes qui installent ses paquets, chacune dès que crates.io, npm ou PyPI confirme que le paquet est bien celui du projet. Le serveur leur envoie les noms déclarés par les projets publics.",
     "install_on": "Interroger les registres de paquets"
   },
+  "image": {
+    "version": "Version",
+    "choose": "Choisir une version",
+    "asking": "Interrogation du registre…",
+    "newest_only": "Seules les versions les plus récentes sont listées : saisissez-en une plus ancienne.",
+    "none": "Le registre n’a aucune version de cette image.",
+    "unpinned": "L’empreinte (@sha256:…) figeait l’autre version et a été retirée : ajoutez celle de cette version pour la figer à nouveau.",
+    "type_it": "Vous pouvez toujours saisir la version : ce sont les runners qui récupèrent l’image, pas ce serveur."
+  },
   "banner": {
     "title": "Bannière",
     "about": "Une ligne de texte brut sur chaque page, même hors connexion.",
@@ -472,7 +472,6 @@
     "image_hint": "Par défaut, la version avec laquelle la CI est testée",
     "at_once": "Exécutions simultanées",
     "pull": "Identifiants de téléchargement de l’image",
-    "pull_use": "Quand l’image de Renovate est dans un registre qui demande une connexion : le runner la télécharge avec eux, et le job ne peut pas les lire.",
     "remove_pull": "Supprimer les identifiants",
     "config": "Configuration",
     "config_about": "Ce que propose la merge request d’initialisation, et ce que reçoit chaque exécution.",
@@ -481,11 +480,12 @@
     "env": "Autres variables",
     "env_hint": "Une variable NOM=valeur par ligne, transmise à chaque exécution et visible dans son job : pas de secrets",
     "github": "Jeton github.com",
-    "github_hint": "Pour les journaux des modifications, et pour trouver les outils qui mettent à jour les fichiers de verrouillage. Utilisez un jeton sans portée : chaque exécution le reçoit.",
-    "no_github": "Aucun jeton github.com n’est défini : GitHub peut limiter les requêtes des exécutions, et les merge requests arrivent alors sans fichier de verrouillage à jour. Ajoutez-en un sous Configuration.",
     "remove_github": "Supprimer le jeton github.com",
     "no_rules": "Aucun. Le registre de conteneurs de cette instance n’en a pas besoin.",
-    "rules_about": "Identifiants utilisés par les exécutions de tous les projets pour un hôte ; ceux d’un projet priment pour le même hôte."
+    "rules_about": "Identifiants utilisés par les exécutions de tous les projets pour un hôte ; ceux d’un projet priment pour le même hôte.",
+    "pull_use": "Quand l’image de Renovate est dans un registre qui demande une connexion : le runner la télécharge avec eux, et le job ne peut pas les lire.",
+    "github_hint": "Pour les journaux des modifications, et pour trouver les outils qui mettent à jour les fichiers de verrouillage. Utilisez un jeton sans portée : chaque exécution le reçoit.",
+    "no_github": "Aucun jeton github.com n’est défini : GitHub peut limiter les requêtes des exécutions, et les merge requests arrivent alors sans fichier de verrouillage à jour. Ajoutez-en un sous Configuration."
   },
   "scanning": {
     "about": "Analyseurs intégrés pour le code, les secrets, les dépendances, les fichiers d’infrastructure et les images de conteneurs, exécutés uniquement sur les runners Forgust de l’instance, sans les variables CI/CD des projets.",
@@ -580,32 +580,6 @@
     "memory": "Mémoire (Mio)",
     "memory_hint": "De 256 à 65 536"
   },
-  "actions": {
-    "search": "Action, commit ou projet",
-    "sources": "D’où peuvent venir les actions",
-    "default": "<code>owner/repo@v1</code> vient de",
-    "no_default": "nulle part : les workflows donnent l’URL complète d’une action",
-    "allowed": "Sources autorisées",
-    "any": "toutes",
-    "set_in": "Se règle dans le fichier de configuration (<code>ci.actions_default</code>, <code>ci.action_sources</code>).",
-    "action": "Action",
-    "projects": "Utilisée par",
-    "last_used": "Dernière utilisation",
-    "kinds": {
-      "action": "Dépôt Git",
-      "image": "Image Docker",
-      "action_image": "Image d’une action",
-      "function": "Fonction"
-    },
-    "not_allowed": "Non autorisée",
-    "not_allowed_about": "Les sources réglées aujourd’hui l’excluent : un nouveau pipeline qui l’utilise échoue.",
-    "more_one": "et {{count}} autre",
-    "more_many": "et {{count}} autres",
-    "more_other": "et {{count}} autres",
-    "none": "Aucune action utilisée pour l’instant. La liste se remplit au fil des pipelines ; une action inutilisée depuis {{days}} jours en sort.",
-    "none_found": "Aucune action ne correspond à « {{term}} ».",
-    "about": "Ce que les pipelines ont utilisé ces {{days}} derniers jours, avec le commit ou l’empreinte pris par le dernier de chaque projet. Les actions intégrées à Forgust et celles du dépôt lui-même ne sont pas listées."
-  },
   "secrets": {
     "about": "Conserve les clés et les secrets hors de Forgust, dans OpenBao ou HashiCorp Vault. Configurez-le dans la section <code>[secret_storage]</code> du fichier de configuration, puis redémarrez Forgust. <a>Comment le configurer</a>",
     "none": "Aucun stockage des secrets n’est configuré",
@@ -675,5 +649,31 @@
       "folder": "dossier <code>{{name}}</code>",
       "role": "rôle <code>{{name}}</code>"
     }
+  },
+  "actions": {
+    "search": "Action, commit ou projet",
+    "sources": "D’où peuvent venir les actions",
+    "default": "<code>owner/repo@v1</code> vient de",
+    "no_default": "nulle part : les workflows donnent l’URL complète d’une action",
+    "allowed": "Sources autorisées",
+    "any": "toutes",
+    "set_in": "Se règle dans le fichier de configuration (<code>ci.actions_default</code>, <code>ci.action_sources</code>).",
+    "action": "Action",
+    "projects": "Utilisée par",
+    "last_used": "Dernière utilisation",
+    "kinds": {
+      "action": "Dépôt Git",
+      "image": "Image Docker",
+      "action_image": "Image d’une action",
+      "function": "Fonction"
+    },
+    "not_allowed": "Non autorisée",
+    "not_allowed_about": "Les sources réglées aujourd’hui l’excluent : un nouveau pipeline qui l’utilise échoue.",
+    "more_one": "et {{count}} autre",
+    "more_many": "et {{count}} autres",
+    "more_other": "et {{count}} autres",
+    "none": "Aucune action utilisée pour l’instant. La liste se remplit au fil des pipelines ; une action inutilisée depuis {{days}} jours en sort.",
+    "none_found": "Aucune action ne correspond à « {{term}} ».",
+    "about": "Ce que les pipelines ont utilisé ces {{days}} derniers jours, avec le commit ou l’empreinte pris par le dernier de chaque projet. Les actions intégrées à Forgust et celles du dépôt lui-même ne sont pas listées."
   }
 }

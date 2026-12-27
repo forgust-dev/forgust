@@ -38,9 +38,9 @@
     "scanning_switch": "Analyse de sécurité pour les projets du groupe",
     "turned_on_one": "Activé pour les nouveaux projets ; activé pour {{count}} projet existant.",
     "turned_on_many": "Activé pour les nouveaux projets ; activé pour {{count}} de projets existants.",
-    "turned_on_other": "Activé pour les nouveaux projets ; activé pour {{count}} projets existants.",
     "updates_off": "Les nouveaux projets n’ont plus les mises à jour des dépendances.",
     "scanning_off": "Les nouveaux projets n’ont plus l’analyse de sécurité.",
+    "turned_on_other": "Activé pour les nouveaux projets ; activé pour {{count}} projets existants.",
     "updates_unavailable": "Cette instance ne propose pas les mises à jour des dépendances."
   },
   "integrations": {

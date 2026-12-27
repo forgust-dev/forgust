@@ -10,20 +10,20 @@
   "undo": "Annuler",
   "just_now": "à l’instant",
   "date_time": "le {{day}} à {{time}}",
-  "day_time": "{{day}} à {{time}}",
   "not_found": {
     "title": "Page introuvable",
     "text": "Cette page n’existe pas, ou vous n’y avez pas accès."
   },
+  "day_time": "{{day}} à {{time}}",
   "back_to_home": "Retour à l’accueil",
   "page_failed": "Cette page n’a pas pu s’afficher",
   "page_not_loaded": "Elle n’a pas pu se charger. Vérifiez votre connexion, puis rechargez la page.",
-  "unreachable": "Le serveur est injoignable. Vérifiez votre connexion.",
   "visibility": {
     "private": "Privé",
     "internal": "Interne",
     "public": "Public"
   },
+  "unreachable": "Le serveur est injoignable. Vérifiez votre connexion.",
   "state": {
     "opened": "Ouvert",
     "draft": "Brouillon",
@@ -69,8 +69,8 @@
     "link": "Lien copié",
     "link_to": "Lien vers « {{name}} » copié",
     "value": "Copier la valeur",
-    "command": "Copier la commande pour {{name}}",
-    "sha": "Copier le SHA complet"
+    "sha": "Copier le SHA complet",
+    "command": "Copier la commande pour {{name}}"
   },
   "outline": "Sommaire",
   "bad_diagram": "Diagramme non valide : {{error}}",
@@ -88,8 +88,8 @@
     "suggestions": "Suggestions",
     "upload_failed": "échec du téléversement",
     "empty": "Rien à afficher.",
-    "rendering": "Préparation de l’aperçu…",
     "ai": "IA",
+    "rendering": "Préparation de l’aperçu…",
     "unavailable": "Aperçu indisponible."
   },
   "date": {
@@ -102,10 +102,10 @@
     "date": "Date",
     "time": "Heure",
     "time_hint": "Une heure de la journée, HH:MM",
-    "not_one": "Une date qui existe, écrite AAAA-MM-JJ",
-    "too_early": "Pas avant le {{day}}",
     "today": "Aujourd’hui",
-    "yesterday": "Hier"
+    "yesterday": "Hier",
+    "not_one": "Une date qui existe, écrite AAAA-MM-JJ",
+    "too_early": "Pas avant le {{day}}"
   },
   "select": {
     "filter": "Filtrer…",
@@ -163,11 +163,6 @@
     "more_many": "{{count}} autres labels : {{names}}",
     "more_other": "{{count}} autres labels : {{names}}"
   },
-  "tags": {
-    "more_one": "Afficher {{count}} autre tag",
-    "more_many": "Afficher {{count}} d’autres tags",
-    "more_other": "Afficher {{count}} autres tags"
-  },
   "template": {
     "label": "Modèle de description",
     "none": "Aucun modèle",
@@ -182,6 +177,11 @@
     "who_more_one": "{{who}} et {{count}} autre : réaction :{{name}}:",
     "who_more_many": "{{who}} et {{count}} autres : réaction :{{name}}:",
     "who_more_other": "{{who}} et {{count}} autres : réaction :{{name}}:"
+  },
+  "tags": {
+    "more_one": "Afficher {{count}} autre tag",
+    "more_many": "Afficher {{count}} d’autres tags",
+    "more_other": "Afficher {{count}} autres tags"
   },
   "create": {
     "details": "Détails",
@@ -216,14 +216,14 @@
     "no_milestone": "a retiré le jalon {{to}}",
     "due": "a fixé l’échéance au {{to}}",
     "no_due": "a retiré l’échéance",
-    "mentioned_mr": "a mentionné ceci dans la merge request {{ref}}",
-    "mentioned_issue": "a mentionné ceci dans le ticket {{ref}}",
     "confidential": "a rendu le ticket confidentiel",
     "visible": "a rendu le ticket visible par tous",
     "approved": "a approuvé",
     "unapproved": "a révoqué son approbation",
     "requested_changes": "a demandé des modifications",
+    "mentioned_mr": "a mentionné ceci dans la merge request {{ref}}",
     "merged": "a fusionné dans {{target}} ({{sha}})",
+    "mentioned_issue": "a mentionné ceci dans le ticket {{ref}}",
     "version_one": "a ajouté la version {{n}} ({{count}} commit)",
     "version_many": "a ajouté la version {{n}} ({{count}} de commits)",
     "version_other": "a ajouté la version {{n}} ({{count}} commits)",
@@ -244,9 +244,6 @@
     "hold": "a mis cette merge request en attente",
     "unhold": "a levé la mise en attente de cette merge request",
     "unhold_off": "a levé la mise en attente de cette merge request : le bot Forgust a été désactivé",
-    "backport_asked": "a demandé un backport vers {{target}} une fois celle-ci fusionnée",
-    "backport_off": "a annulé le backport vers {{target}}",
-    "backport_opened": "a ouvert {{ref}}, le backport vers {{target}}",
     "why": {
       "target": "la branche cible a changé",
       "setter": "la personne qui l’avait activée ne peut plus fusionner",
@@ -270,9 +267,50 @@
       "train_failed": "son pipeline a échoué",
       "train_canceled": "son pipeline a été annulé",
       "train_skipped": "son pipeline a été ignoré"
-    }
+    },
+    "backport_asked": "a demandé un backport vers {{target}} une fois celle-ci fusionnée",
+    "backport_off": "a annulé le backport vers {{target}}",
+    "backport_opened": "a ouvert {{ref}}, le backport vers {{target}}"
   },
   "and": "{{list}} et {{last}}",
+  "source": {
+    "push": "push",
+    "web": "lancé à la main",
+    "api": "API",
+    "schedule": "planifié",
+    "merge_request_event": "merge request",
+    "renovate": "mises à jour des dépendances",
+    "security": "analyse de sécurité",
+    "ai_review": "relecture par IA",
+    "sbom": "SBOM",
+    "workflow": "après un autre workflow"
+  },
+  "webauthn": {
+    "none_made": "Aucune clé n’a été créée.",
+    "none_chosen": "Aucune clé n’a été choisie."
+  },
+  "numbers": {
+    "ms": "{{n}} ms",
+    "under_ms": "< 1 ms",
+    "seconds": "{{n, number}} s",
+    "minutes": "{{n, number}} min",
+    "hours": "{{n, number}} h",
+    "minutes_seconds": "{{m}} min {{s}} s",
+    "hours_minutes": "{{h}} h {{m}} min",
+    "days_one": "{{count, number}} jour",
+    "days_many": "{{count, number}} jours",
+    "days_other": "{{count, number}} jours",
+    "weeks_one": "{{count}} semaine",
+    "weeks_many": "{{count}} semaines",
+    "weeks_other": "{{count}} semaines",
+    "months_one": "{{count}} mois",
+    "months_many": "{{count}} mois",
+    "months_other": "{{count}} mois",
+    "percent": "{{n, number}} %",
+    "up": "+{{n, number}} pts",
+    "down": "−{{n, number}} pts",
+    "no_change": "stable"
+  },
   "more_files_one": "{{count, number}} autre fichier",
   "more_files_many": "{{count, number}} autres fichiers",
   "more_files_other": "{{count, number}} autres fichiers",
@@ -303,44 +341,6 @@
     "released": "Publié dans <release>{{tag}}</release>",
     "not_released": "Pas encore publié",
     "production": "production"
-  },
-  "source": {
-    "push": "push",
-    "web": "lancé à la main",
-    "api": "API",
-    "schedule": "planifié",
-    "merge_request_event": "merge request",
-    "workflow": "après un autre workflow",
-    "renovate": "mises à jour des dépendances",
-    "security": "analyse de sécurité",
-    "ai_review": "relecture par IA",
-    "sbom": "SBOM"
-  },
-  "webauthn": {
-    "none_made": "Aucune clé n’a été créée.",
-    "none_chosen": "Aucune clé n’a été choisie."
-  },
-  "numbers": {
-    "ms": "{{n}} ms",
-    "under_ms": "< 1 ms",
-    "seconds": "{{n, number}} s",
-    "minutes": "{{n, number}} min",
-    "hours": "{{n, number}} h",
-    "minutes_seconds": "{{m}} min {{s}} s",
-    "hours_minutes": "{{h}} h {{m}} min",
-    "days_one": "{{count, number}} jour",
-    "days_many": "{{count, number}} jours",
-    "days_other": "{{count, number}} jours",
-    "weeks_one": "{{count}} semaine",
-    "weeks_many": "{{count}} semaines",
-    "weeks_other": "{{count}} semaines",
-    "months_one": "{{count}} mois",
-    "months_many": "{{count}} mois",
-    "months_other": "{{count}} mois",
-    "percent": "{{n, number}} %",
-    "up": "+{{n, number}} pts",
-    "down": "−{{n, number}} pts",
-    "no_change": "stable"
   },
   "charts": {
     "empty": "Rien sur cette période",

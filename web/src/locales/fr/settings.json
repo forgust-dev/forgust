@@ -23,30 +23,33 @@
       "pipeline": "pipelines",
       "build": "jobs"
     },
+    "secret_signs": "Signe chaque envoi : {{header}}. Un secret généré ({{prefix}}…) le signe aussi selon Standard Webhooks.",
+    "generate_secret": "Générer un secret",
+    "off": "Désactivé : son secret a été perdu. Rien n’est envoyé tant qu’il n’en a pas un nouveau.",
+    "new_secret": "Définir un nouveau secret",
+    "copy_secret": "Copiez ce secret chez le destinataire maintenant. Il ne sera plus affiché.",
+    "added": "Webhook ajouté",
+    "save_secret": "Enregistrer et activer",
     "json": "Contenu JSON (au format de GitLab)",
+    "json_signed": "Le contenu JSON de l’événement, tel que GitLab l’envoie. Aussi signé avec les clés de ce serveur (HTTP Message Signatures), publiées à l’adresse {{keys}}.",
+    "check_hook_id": "Un destinataire qui se fie aux clés de ce serveur doit aussi vérifier {{header}} : tous les projets d’ici sont signés avec les mêmes clés.",
     "add": "Ajouter un webhook",
     "new": "Nouveau webhook",
     "add_webhook": "Ajouter le webhook",
     "url": "URL",
     "url_hint": "Les adresses privées et locales sont refusées",
     "secret": "Secret",
-    "secret_signs": "Signe chaque envoi : {{header}}. Un secret généré ({{prefix}}…) le signe aussi selon Standard Webhooks.",
-    "off": "Désactivé : son secret a été perdu. Rien n’est envoyé tant qu’il n’en a pas un nouveau.",
-    "new_secret": "Définir un nouveau secret",
-    "save_secret": "Enregistrer et activer",
-    "generate_secret": "Générer un secret",
-    "copy_secret": "Copiez ce secret chez le destinataire maintenant. Il ne sera plus affiché.",
-    "added": "Webhook ajouté",
     "posts": "Format",
-    "json_signed": "Le contenu JSON de l’événement, tel que GitLab l’envoie. Aussi signé avec les clés de ce serveur (HTTP Message Signatures), publiées à l’adresse {{keys}}.",
-    "check_hook_id": "Un destinataire qui se fie aux clés de ce serveur doit aussi vérifier {{header}} : tous les projets d’ici sont signés avec les mêmes clés.",
     "chat_hint": "Un court message par événement, au format du webhook entrant de l’application. Non envoyés : pipelines qui démarrent, jobs réussis, mises à jour des merge requests.",
     "empty": "Aucun webhook.",
     "called_on": "Appelé pour : {{events}}",
     "posts_on": "Envoie à {{app}} pour : {{events}}",
     "deliveries": "Envois",
+    "attempts_one": "{{count}} tentative · {{ms}} ms · {{when}}",
     "no_deliveries": "Aucun envoi pour l’instant.",
     "delete_url": "Supprimer le webhook {{url}}",
+    "attempts_many": "{{count}} de tentatives · {{ms}} ms · {{when}}",
+    "attempts_other": "{{count}} tentatives · {{ms}} ms · {{when}}",
     "delete_title": "Supprimer le webhook {{url}} ?",
     "delete_body": "Plus rien n’y est envoyé, et la liste de ses envois disparaît avec lui.",
     "delete": "Supprimer le webhook",
@@ -54,10 +57,7 @@
     "failed": "Échoué",
     "status": {
       "pending": "En attente"
-    },
-    "attempts_one": "{{count}} tentative · {{ms}} ms · {{when}}",
-    "attempts_many": "{{count}} de tentatives · {{ms}} ms · {{when}}",
-    "attempts_other": "{{count}} tentatives · {{ms}} ms · {{when}}"
+    }
   },
   "protect": {
     "levels": {
@@ -98,12 +98,12 @@
     "unprotect_name": "Ne plus protéger {{name}}"
   },
   "branches": {
+    "allowed_merge": "Autorisés à fusionner",
     "description": "Qui peut pousser, y compris en force, vers les branches correspondantes.",
     "add": "Protéger une branche",
     "name": "Branche ou motif",
     "name_hint": "<code>main</code>, ou <code>release/*</code> pour toutes les branches correspondantes",
     "allowed": "Autorisés à pousser",
-    "allowed_merge": "Autorisés à fusionner",
     "allow_force": "Autoriser le push forcé",
     "allow_keys": "Autoriser les clés de déploiement à pousser",
     "require_owners": "Exiger l’approbation des propriétaires du code",
@@ -117,13 +117,13 @@
     "unprotect_body": "Sa règle disparaît : toute personne qui peut pousser vers le projet pourra y pousser, même en force."
   },
   "tags": {
+    "allow_keys": "Autoriser les clés de déploiement à les créer",
+    "keys_create": "les clés de déploiement peuvent les créer",
     "description": "Qui peut créer les tags correspondants et exécuter leurs pipelines, qui reçoivent les variables CI protégées. Personne ne peut les déplacer ni les supprimer par un push ; les mainteneurs peuvent les supprimer ici.",
     "add": "Protéger un tag",
     "name": "Tag ou motif",
     "name_hint": "par ex. v1.0 ou v*",
     "allowed": "Autorisés à créer",
-    "allow_keys": "Autoriser les clés de déploiement à les créer",
-    "keys_create": "les clés de déploiement peuvent les créer",
     "protect": "Protéger les tags",
     "empty": "Aucun tag protégé.",
     "unprotect": "Ne plus protéger le tag {{name}} ?",
@@ -131,11 +131,11 @@
     "unprotect_body": "Sa règle disparaît : toute personne qui peut pousser vers le projet pourra créer et supprimer les tags correspondants."
   },
   "push_rules": {
+    "max_size": "Taille maximale d’un fichier (Mo)",
+    "signed_hint": "Les commits faits dans le navigateur ne passent que si cette instance les signe (un administrateur met cela en place).",
     "description": "Les contrôles que chaque push (et chaque commit fait dans le navigateur) doit passer.",
     "secrets": "Refuser les fichiers qui ressemblent à des secrets (clés privées, identifiants)",
     "signed": "N’accepter que les commits signés et vérifiés",
-    "signed_hint": "Les commits faits dans le navigateur ne passent que si cette instance les signe (un administrateur met cela en place).",
-    "max_size": "Taille maximale d’un fichier (Mo)",
     "max_size_hint": "0 : sans limite (les fichiers Git LFS ne comptent pas)",
     "advanced": "Règles avancées : motifs pour les messages de commit, les e-mails des auteurs et les noms de branches",
     "message": "Les messages de commit doivent correspondre à",
@@ -192,21 +192,21 @@
     "sends_instance_model": "Une relecture envoie les modifications, le titre et la description de la merge request au service de modèle de l’instance (modèle <model/>).",
     "config": "Un fichier <code>.forgust/ai.toml</code> sur la branche cible définit les instructions et la langue du projet pour <code>/review</code>, <code>/describe</code> et <code>/ask</code>."
   },
-  "metrics": {
-    "description": "Les statistiques de ce projet dans le /metrics de l’instance, sous forme de jauges étiquetées avec son chemin : délais de réponse, de relecture et de fusion, travail en cours, pipelines, couverture, contributeurs des 30 derniers jours.",
-    "enable": "Afficher les statistiques de ce projet dans les métriques de l’instance",
-    "how": "Toute personne qui peut lire <code>/metrics</code> voit à quel point ce projet est actif, même s’il est privé. Les chiffres sont calculés toutes les 15 minutes.",
-    "off": "Cette instance ne sert pas /metrics : un administrateur l’active avec [telemetry] metrics."
-  },
   "general": {
+    "visibility_owner": "Seul un propriétaire change qui voit le projet.",
     "sub": "Nom, image et stockage de ce projet.",
     "sub_archived": "Ce projet est archivé : désarchivez-le pour modifier ses paramètres ou voir son stockage. Il peut toujours être renommé, déplacé ou supprimé.",
     "picture": "L’image du projet dans les listes, sur sa page et dans la barre latérale.",
     "picture_where": "dans les listes et sur la page du projet",
     "description": "Nom, description, qui peut voir le projet, et la branche sur laquelle il s’ouvre.",
     "name": "Nom",
-    "default_branch": "Branche par défaut",
-    "visibility_owner": "Seul un propriétaire change qui voit le projet."
+    "default_branch": "Branche par défaut"
+  },
+  "metrics": {
+    "description": "Les statistiques de ce projet dans le /metrics de l’instance, sous forme de jauges étiquetées avec son chemin : délais de réponse, de relecture et de fusion, travail en cours, pipelines, couverture, contributeurs des 30 derniers jours.",
+    "enable": "Afficher les statistiques de ce projet dans les métriques de l’instance",
+    "how": "Toute personne qui peut lire <code>/metrics</code> voit à quel point ce projet est actif, même s’il est privé. Les chiffres sont calculés toutes les 15 minutes.",
+    "off": "Cette instance ne sert pas /metrics : un administrateur l’active avec [telemetry] metrics."
   },
   "place": {
     "description": "Où se trouve le projet : son adresse, et le groupe ou l’espace de noms auquel il appartient.",
@@ -291,32 +291,25 @@
     "no_scan": "Aucune analyse pour l’instant",
     "next": "prochaine : {{when}}"
   },
-  "locks": {
-    "description": "Les fichiers verrouillés avec <code>git lfs lock</code> : sur la branche par défaut, seule la personne qui les a verrouillés peut les modifier.",
-    "empty": "Aucun fichier verrouillé. Verrouillez-en un avec <command/>.",
-    "unlock": "Déverrouiller",
-    "unlock_file": "Déverrouiller {{path}}",
-    "unlock_title": "Déverrouiller le fichier {{path}} ?",
-    "unlock_body": "Le verrou de @{{name}} disparaît : les autres peuvent de nouveau pousser des modifications de ce fichier."
-  },
   "storage": {
     "description": "Ce que ce projet conserve : son dépôt, les fichiers téléversés, les artefacts et journaux CI, les objets Git LFS, les images de conteneurs et les paquets ; et ses quotas de stockage, s’il en a.",
     "kind": {
+      "packages": "Paquets",
       "repository": "Dépôt",
       "uploads": "Fichiers téléversés",
       "artifacts": "Artefacts et journaux CI",
       "lfs": "Git LFS",
-      "images": "Images de conteneurs",
-      "packages": "Paquets"
+      "images": "Images de conteneurs"
     },
     "in": {
+      "packages": "les paquets",
       "repository": "le dépôt",
       "uploads": "les fichiers téléversés",
       "artifacts": "les artefacts et journaux CI",
       "lfs": "Git LFS",
-      "images": "les images de conteneurs",
-      "packages": "les paquets"
+      "images": "les images de conteneurs"
     },
+    "when_full": "Quand un quota est atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images, paquets et téléversements sont refusés ; la lecture, la suppression et les jobs CI continuent. Les administrateurs fixent les quotas.",
     "files_one": "{{count}} fichier",
     "files_many": "{{count}} de fichiers",
     "files_other": "{{count}} fichiers",
@@ -325,8 +318,15 @@
     "empty": "Rien n’est stocké pour l’instant.",
     "stored": "<strong>{{size}}</strong> <muted>utilisés</muted>",
     "nothing_in": "Rien dans {{what}}.",
-    "or": "{{list}} ou {{last}}",
-    "when_full": "Quand un quota est atteint, les nouveaux pushs, commits, fusions, fichiers LFS, artefacts CI, images, paquets et téléversements sont refusés ; la lecture, la suppression et les jobs CI continuent. Les administrateurs fixent les quotas."
+    "or": "{{list}} ou {{last}}"
+  },
+  "locks": {
+    "description": "Les fichiers verrouillés avec <code>git lfs lock</code> : sur la branche par défaut, seule la personne qui les a verrouillés peut les modifier.",
+    "empty": "Aucun fichier verrouillé. Verrouillez-en un avec <command/>.",
+    "unlock": "Déverrouiller",
+    "unlock_file": "Déverrouiller {{path}}",
+    "unlock_title": "Déverrouiller le fichier {{path}} ?",
+    "unlock_body": "Le verrou de @{{name}} disparaît : les autres peuvent de nouveau pousser des modifications de ce fichier."
   },
   "keys": {
     "key": "Clé publique"
@@ -408,6 +408,209 @@
     "delete_push_body": "Les modifications faites ici n’y sont plus envoyées.",
     "delete": "Supprimer le miroir"
   },
+  "machine_access": {
+    "title": "Accès donnés",
+    "project_description": "Les serveurs, scripts et services qui accèdent à ce projet sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
+    "group_description": "Les serveurs, scripts et services qui accèdent à tous les projets du groupe sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
+    "project_sub": "Donnez accès à un serveur, à un script ou à un autre service, chacun avec le sien.",
+    "group_sub": "Donnez accès à tous les projets du groupe à un serveur, à un script ou à un autre service, chacun avec le sien.",
+    "give": "Donner accès",
+    "given": "Accès donné",
+    "empty": "Aucune machine n’a accès.",
+    "show_ended_one": "Afficher {{count}} accès qui ne fonctionne plus",
+    "show_ended_many": "Afficher {{count}} d’accès qui ne fonctionnent plus",
+    "show_ended_other": "Afficher {{count}} accès qui ne fonctionnent plus",
+    "hide_ended": "Masquer ceux qui ne fonctionnent plus",
+    "jobs": "Un job CI d’un autre projet n’a besoin d’aucun secret : autorisez son projet dans <a>Accès par jeton de job</a>.",
+    "kind": {
+      "deploy_key": "Clé de déploiement",
+      "deploy_token": "Jeton de déploiement",
+      "access_token": "Jeton d’accès"
+    },
+    "does": {
+      "read_api": "Lit l’API",
+      "api": "Lit et modifie par l’API",
+      "mcp": "Lit par MCP",
+      "code_1": "Récupère le code",
+      "code_2": "Récupère et pousse le code",
+      "code_3": "Récupère et pousse le code, branches protégées comprises",
+      "images_1": "Récupère les images et les charts",
+      "images_2": "Récupère, pousse et supprime les images et les charts",
+      "project_1": "Lit le projet entier",
+      "project_1_settings": "Lit le projet entier et ses paramètres",
+      "project_2": "Modifie le projet entier",
+      "packages_1": "Installe les paquets",
+      "packages_2": "Installe et publie les paquets",
+      "project_3": "Modifie le projet entier et ses paramètres",
+      "projects_1": "Lit les projets entiers",
+      "projects_1_settings": "Lit les projets entiers et leurs paramètres",
+      "projects_2": "Modifie les projets entiers",
+      "projects_3": "Modifie les projets entiers et leurs paramètres"
+    },
+    "soon": "Expire bientôt",
+    "idle": "Inutilisé depuis 3 mois",
+    "expired": "Expiré",
+    "used": "utilisé {{when}}",
+    "never_used": "jamais utilisé",
+    "use_unknown": "aucune utilisation enregistrée",
+    "expires": "expire {{when}}",
+    "no_expiry": "n’expire jamais",
+    "overlap": "l’ancien secret s’arrête {{when}}",
+    "name_example": "serveur-prod",
+    "lines": {
+      "code": {
+        "name": "Dépôt",
+        "names": "Dépôts",
+        "about": "le code"
+      },
+      "images": {
+        "name": "Registres",
+        "about": "images de conteneurs, charts Helm"
+      },
+      "project": {
+        "name": "Projet entier",
+        "names": "Projets entiers",
+        "about_code": "le code, tickets, merge requests, pipelines",
+        "about": "tout ce qui précède, tickets, merge requests, pipelines"
+      },
+      "packages": {
+        "name": "Paquets",
+        "about": "paquets Python"
+      }
+    },
+    "boxes": {
+      "code_1": {
+        "name": "Cloner et récupérer",
+        "for": "Un serveur qui déploie"
+      },
+      "code_2": {
+        "name": "Pousser",
+        "for": "Un script qui commite"
+      },
+      "code_3": {
+        "name": "Branches protégées",
+        "for": "Un bot de publication"
+      },
+      "images_1": {
+        "name": "Récupérer",
+        "for": "Docker, Kubernetes"
+      },
+      "images_2": {
+        "name": "Pousser et supprimer",
+        "for": "Un build externe"
+      },
+      "project_1": {
+        "name": "Lire",
+        "for": "Un assistant IA"
+      },
+      "project_2": {
+        "name": "Modifier",
+        "for": "Un bot, un script"
+      },
+      "project_3": {
+        "name": "Paramètres",
+        "for": "Terraform"
+      },
+      "packages_1": {
+        "name": "Installer",
+        "for": "pip, uv"
+      },
+      "packages_2": {
+        "name": "Publier",
+        "for": "Un build externe"
+      }
+    },
+    "expiry": "Expire",
+    "last_day": "Dernier jour",
+    "on_machine": "Sur la machine",
+    "key_added": "La clé est utilisable dès maintenant.",
+    "recipe": {
+      "git": "Git",
+      "docker": "Docker",
+      "kubernetes": "Kubernetes",
+      "api": "API",
+      "helm": "Helm",
+      "assistant": "Assistant",
+      "python": "Python"
+    },
+    "ways": {
+      "name": "Se connecte avec",
+      "about": "une clé SSH n’ouvre que le dépôt",
+      "token": {
+        "name": "Jeton",
+        "for": "En HTTPS"
+      },
+      "new_key": {
+        "name": "Nouvelle clé SSH",
+        "for": "Créée par Forgust"
+      },
+      "own_key": {
+        "name": "Clé SSH existante",
+        "for": "Collez sa clé publique"
+      }
+    },
+    "recipe_note": {
+      "git": "Git garde cette adresse dans le clone : les mises à jour suivantes n’ont besoin de rien d’autre.",
+      "docker": "Docker Compose utilise la même connexion.",
+      "kubernetes": "Indiquez ensuite <code>{{secret}}</code> sous <code>imagePullSecrets</code> dans le pod.",
+      "api": "Le même en-tête fonctionne sur toutes les adresses de l’API.",
+      "new_key": "La clé est enregistrée dans <code>{{file}}</code> et le clone continue de l’utiliser : les mises à jour suivantes n’ont besoin de rien d’autre.",
+      "helm_push": "<code>helm package .</code> crée le fichier à pousser.",
+      "helm_pull": "Remplacez <code>CHART</code> par le nom du chart.",
+      "assistant": "Les autres assistants prennent la même adresse et le même en-tête.",
+      "python_publish": "<code>uv build</code> crée les fichiers à publier.",
+      "python_install": "Remplacez <code>PACKAGE</code> par le nom du paquet."
+    },
+    "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
+    "not_ssh": "pas avec une clé SSH",
+    "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
+    "rotate": "Renouveler",
+    "by_rule": "Selon leur règle",
+    "with": "Avec {{name}}",
+    "rotate_name": "Renouveler {{name}}",
+    "settings_too": "Paramètres compris",
+    "rotate_title": "Renouveler « {{name}} »",
+    "rotate_it": "Créer le nouveau secret",
+    "rotate_about": "L’accès garde son nom et ses droits, et reçoit un nouveau secret à placer sur la machine.",
+    "name_hint": "La machine ou le service. Un accès chacun : vous pourrez en arrêter un sans les autres.",
+    "public_key": "La ligne de son fichier <code>.pub</code>.",
+    "rotate_again": "Une machine utilise peut-être encore le secret d’avant, qui doit s’arrêter {{when}}. Si vous renouvelez à nouveau, il s’arrête tout de suite.",
+    "old_secret": "L’ancien secret",
+    "old_secret_hint": "S’il a pu être divulgué, arrêtez-le maintenant.",
+    "term": {
+      "days_one": "Dans {{count}} jour",
+      "days_many": "Dans {{count}} de jours",
+      "days_other": "Dans {{count}} jours",
+      "date": "À une date",
+      "never": "Jamais"
+    },
+    "overlaps": {
+      "24": "Fonctionne encore 24 heures",
+      "168": "Fonctionne encore 7 jours",
+      "0": "S’arrête maintenant"
+    },
+    "rotated": {
+      "24": "L’ancien secret fonctionne encore 24 heures, ou moins s’il devait expirer avant.",
+      "168": "L’ancien secret fonctionne encore 7 jours, ou moins s’il devait expirer avant.",
+      "0": "L’ancien secret ne fonctionne plus."
+    },
+    "revoke_name": "Révoquer {{name}}",
+    "copy_key": "Copiez cette clé privée maintenant. Elle ne sera plus affichée.",
+    "revoke_title": "Révoquer l’accès « {{name}} » ?",
+    "revoke_body": "Ce qui l’utilise perd l’accès immédiatement.",
+    "not_served": {
+      "given": "Pas encore utilisé",
+      "rotated": "Nouveau secret pas encore utilisé",
+      "key": "Clé pas encore utilisée"
+    },
+    "revoke_access": "Révoquer l’accès",
+    "served": {
+      "given": "Utilisé {{when}}",
+      "rotated": "Nouveau secret utilisé {{when}}",
+      "key": "Clé utilisée {{when}}"
+    },
+    "replace_project_id": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe. Un <code>/</code> s’écrit <code>%2F</code> dans l’adresse et <code>-</code> dans le nom de l’index ; dans les variables, utilisez des majuscules et <code>_</code>."
+  },
   "tokens": {
     "revoked": "Révoqué",
     "revoke": "Révoquer"
@@ -448,208 +651,5 @@
     "delete_body_many": "Les merge requests n’ont plus besoin de {{count}} d’approbations pour cette règle.",
     "delete_body_other": "Les merge requests n’ont plus besoin de {{count}} approbations pour cette règle.",
     "delete": "Supprimer la règle"
-  },
-  "machine_access": {
-    "title": "Accès donnés",
-    "project_description": "Les serveurs, scripts et services qui accèdent à ce projet sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
-    "group_description": "Les serveurs, scripts et services qui accèdent à tous les projets du groupe sans le compte d’une personne : ce que fait chacun, sa dernière utilisation et sa date de fin.",
-    "project_sub": "Donnez accès à un serveur, à un script ou à un autre service, chacun avec le sien.",
-    "group_sub": "Donnez accès à tous les projets du groupe à un serveur, à un script ou à un autre service, chacun avec le sien.",
-    "give": "Donner accès",
-    "given": "Accès donné",
-    "empty": "Aucune machine n’a accès.",
-    "show_ended_one": "Afficher {{count}} accès qui ne fonctionne plus",
-    "show_ended_many": "Afficher {{count}} d’accès qui ne fonctionnent plus",
-    "show_ended_other": "Afficher {{count}} accès qui ne fonctionnent plus",
-    "hide_ended": "Masquer ceux qui ne fonctionnent plus",
-    "jobs": "Un job CI d’un autre projet n’a besoin d’aucun secret : autorisez son projet dans <a>Accès par jeton de job</a>.",
-    "kind": {
-      "deploy_key": "Clé de déploiement",
-      "deploy_token": "Jeton de déploiement",
-      "access_token": "Jeton d’accès"
-    },
-    "does": {
-      "code_1": "Récupère le code",
-      "code_2": "Récupère et pousse le code",
-      "code_3": "Récupère et pousse le code, branches protégées comprises",
-      "images_1": "Récupère les images et les charts",
-      "images_2": "Récupère, pousse et supprime les images et les charts",
-      "packages_1": "Installe les paquets",
-      "packages_2": "Installe et publie les paquets",
-      "project_1": "Lit le projet entier",
-      "project_1_settings": "Lit le projet entier et ses paramètres",
-      "project_2": "Modifie le projet entier",
-      "project_3": "Modifie le projet entier et ses paramètres",
-      "projects_1": "Lit les projets entiers",
-      "projects_1_settings": "Lit les projets entiers et leurs paramètres",
-      "projects_2": "Modifie les projets entiers",
-      "projects_3": "Modifie les projets entiers et leurs paramètres",
-      "read_api": "Lit l’API",
-      "api": "Lit et modifie par l’API",
-      "mcp": "Lit par MCP"
-    },
-    "soon": "Expire bientôt",
-    "idle": "Inutilisé depuis 3 mois",
-    "expired": "Expiré",
-    "used": "utilisé {{when}}",
-    "never_used": "jamais utilisé",
-    "use_unknown": "aucune utilisation enregistrée",
-    "expires": "expire {{when}}",
-    "no_expiry": "n’expire jamais",
-    "overlap": "l’ancien secret s’arrête {{when}}",
-    "lines": {
-      "code": {
-        "name": "Dépôt",
-        "names": "Dépôts",
-        "about": "le code"
-      },
-      "images": {
-        "name": "Registres",
-        "about": "images de conteneurs, charts Helm"
-      },
-      "packages": {
-        "name": "Paquets",
-        "about": "paquets Python"
-      },
-      "project": {
-        "name": "Projet entier",
-        "names": "Projets entiers",
-        "about": "tout ce qui précède, tickets, merge requests, pipelines",
-        "about_code": "le code, tickets, merge requests, pipelines"
-      }
-    },
-    "boxes": {
-      "code_1": {
-        "name": "Cloner et récupérer",
-        "for": "Un serveur qui déploie"
-      },
-      "code_2": {
-        "name": "Pousser",
-        "for": "Un script qui commite"
-      },
-      "code_3": {
-        "name": "Branches protégées",
-        "for": "Un bot de publication"
-      },
-      "images_1": {
-        "name": "Récupérer",
-        "for": "Docker, Kubernetes"
-      },
-      "images_2": {
-        "name": "Pousser et supprimer",
-        "for": "Un build externe"
-      },
-      "packages_1": {
-        "name": "Installer",
-        "for": "pip, uv"
-      },
-      "packages_2": {
-        "name": "Publier",
-        "for": "Un build externe"
-      },
-      "project_1": {
-        "name": "Lire",
-        "for": "Un assistant IA"
-      },
-      "project_2": {
-        "name": "Modifier",
-        "for": "Un bot, un script"
-      },
-      "project_3": {
-        "name": "Paramètres",
-        "for": "Terraform"
-      }
-    },
-    "ways": {
-      "name": "Se connecte avec",
-      "about": "une clé SSH n’ouvre que le dépôt",
-      "token": {
-        "name": "Jeton",
-        "for": "En HTTPS"
-      },
-      "new_key": {
-        "name": "Nouvelle clé SSH",
-        "for": "Créée par Forgust"
-      },
-      "own_key": {
-        "name": "Clé SSH existante",
-        "for": "Collez sa clé publique"
-      }
-    },
-    "not_ssh": "pas avec une clé SSH",
-    "by_rule": "Selon leur règle",
-    "with": "Avec {{name}}",
-    "settings_too": "Paramètres compris",
-    "name_example": "serveur-prod",
-    "name_hint": "La machine ou le service. Un accès chacun : vous pourrez en arrêter un sans les autres.",
-    "public_key": "La ligne de son fichier <code>.pub</code>.",
-    "expiry": "Expire",
-    "last_day": "Dernier jour",
-    "term": {
-      "days_one": "Dans {{count}} jour",
-      "days_many": "Dans {{count}} de jours",
-      "days_other": "Dans {{count}} jours",
-      "date": "À une date",
-      "never": "Jamais"
-    },
-    "on_machine": "Sur la machine",
-    "key_added": "La clé est utilisable dès maintenant.",
-    "copy_key": "Copiez cette clé privée maintenant. Elle ne sera plus affichée.",
-    "not_served": {
-      "given": "Pas encore utilisé",
-      "rotated": "Nouveau secret pas encore utilisé",
-      "key": "Clé pas encore utilisée"
-    },
-    "served": {
-      "given": "Utilisé {{when}}",
-      "rotated": "Nouveau secret utilisé {{when}}",
-      "key": "Clé utilisée {{when}}"
-    },
-    "recipe": {
-      "git": "Git",
-      "docker": "Docker",
-      "helm": "Helm",
-      "kubernetes": "Kubernetes",
-      "python": "Python",
-      "api": "API",
-      "assistant": "Assistant"
-    },
-    "recipe_note": {
-      "git": "Git garde cette adresse dans le clone : les mises à jour suivantes n’ont besoin de rien d’autre.",
-      "new_key": "La clé est enregistrée dans <code>{{file}}</code> et le clone continue de l’utiliser : les mises à jour suivantes n’ont besoin de rien d’autre.",
-      "docker": "Docker Compose utilise la même connexion.",
-      "helm_push": "<code>helm package .</code> crée le fichier à pousser.",
-      "helm_pull": "Remplacez <code>CHART</code> par le nom du chart.",
-      "kubernetes": "Indiquez ensuite <code>{{secret}}</code> sous <code>imagePullSecrets</code> dans le pod.",
-      "python_publish": "<code>uv build</code> crée les fichiers à publier.",
-      "python_install": "Remplacez <code>PACKAGE</code> par le nom du paquet.",
-      "api": "Le même en-tête fonctionne sur toutes les adresses de l’API.",
-      "assistant": "Les autres assistants prennent la même adresse et le même en-tête."
-    },
-    "replace_project": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe.",
-    "replace_project_image": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe, en minuscules.",
-    "replace_project_id": "Remplacez <code>PROJECT</code> par le chemin du projet dans le groupe. Un <code>/</code> s’écrit <code>%2F</code> dans l’adresse et <code>-</code> dans le nom de l’index ; dans les variables, utilisez des majuscules et <code>_</code>.",
-    "rotate": "Renouveler",
-    "rotate_name": "Renouveler {{name}}",
-    "rotate_title": "Renouveler « {{name}} »",
-    "rotate_it": "Créer le nouveau secret",
-    "rotate_about": "L’accès garde son nom et ses droits, et reçoit un nouveau secret à placer sur la machine.",
-    "rotate_again": "Une machine utilise peut-être encore le secret d’avant, qui doit s’arrêter {{when}}. Si vous renouvelez à nouveau, il s’arrête tout de suite.",
-    "old_secret": "L’ancien secret",
-    "old_secret_hint": "S’il a pu être divulgué, arrêtez-le maintenant.",
-    "overlaps": {
-      "24": "Fonctionne encore 24 heures",
-      "168": "Fonctionne encore 7 jours",
-      "0": "S’arrête maintenant"
-    },
-    "rotated": {
-      "24": "L’ancien secret fonctionne encore 24 heures, ou moins s’il devait expirer avant.",
-      "168": "L’ancien secret fonctionne encore 7 jours, ou moins s’il devait expirer avant.",
-      "0": "L’ancien secret ne fonctionne plus."
-    },
-    "revoke_name": "Révoquer {{name}}",
-    "revoke_title": "Révoquer l’accès « {{name}} » ?",
-    "revoke_body": "Ce qui l’utilise perd l’accès immédiatement.",
-    "revoke_access": "Révoquer l’accès"
   }
 }

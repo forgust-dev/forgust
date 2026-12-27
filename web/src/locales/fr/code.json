@@ -75,9 +75,9 @@
     "lines_many": "{{count}} de lignes",
     "lines_other": "{{count}} lignes",
     "wrap": "Retour à la ligne automatique",
-    "no_wrap": "Sans retour à la ligne automatique",
     "lfs": "Stocké dans Git LFS ({{size}}). <a>Télécharger</a>",
     "lfs_missing": "Stocké dans Git LFS ({{size}}). L’objet n’a pas été téléversé.",
+    "no_wrap": "Sans retour à la ligne automatique",
     "too_large": "Ce fichier est trop volumineux pour être affiché. <a>Voir le fichier brut</a>.",
     "binary": "Fichier binaire. <a>Télécharger</a>."
   },
@@ -216,7 +216,7 @@
   },
   "compare": {
     "title": "Comparer",
-    "page_title": "{{from}}...{{to}} · Comparer",
+    "page_title": "{{from}}…{{to}} · Comparer",
     "two": "<a><to/></a> <b>par rapport à <from/></b>",
     "with": "Par rapport à",
     "choose": "Choisir…",
@@ -224,6 +224,7 @@
     "unknown": "{{ref}} n’est ni une branche, ni un tag, ni un commit de ce projet.",
     "swap": "Inverser les deux",
     "back": "Revenir aux commits",
+    "open_mr": "Ouvrir une merge request",
     "nothing": "<code>{{from}}</code> a déjà tout ce que contient <code>{{to}}</code>.",
     "same": "<code>{{to}}</code> et <code>{{from}}</code> sont sur le même commit.",
     "see_other_one": "Voir le commit que {{ref}} n’a pas",
@@ -232,8 +233,7 @@
     "changes": "Modifications",
     "only": "Seulement ce que {{to}} a changé depuis que les deux se sont séparés",
     "all": "Les deux n’ont aucun commit en commun : voici tout ce qui les distingue",
-    "its_mr": "Merge request !{{iid}}",
-    "open_mr": "Ouvrir une merge request"
+    "its_mr": "Merge request !{{iid}}"
   },
   "releases": {
     "title": "Versions",

@@ -38,9 +38,9 @@
     "scanning_switch": "Security scanning for the group's projects",
     "turned_on_one": "On for new projects; turned on for {{count}} project.",
     "turned_on_many": "On for new projects; turned on for {{count}} projects.",
-    "turned_on_other": "On for new projects; turned on for {{count}} projects.",
     "updates_off": "New projects no longer get dependency updates.",
     "scanning_off": "New projects no longer get security scanning.",
+    "turned_on_other": "On for new projects; turned on for {{count}} projects.",
     "updates_unavailable": "This instance does not offer dependency updates."
   },
   "integrations": {
