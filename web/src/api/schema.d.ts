@@ -11787,9 +11787,9 @@ export interface components {
             /**
              * @description `lfs` (no LFS record), `lfs_unused` (a record no project uses), `registry`
              *     (no blob record), `registry_uploads` (no upload in progress), `ci` (no
-             *     artifact or log record), `uploads`, `avatars` (of a deleted user, project
-             *     or group), `tmp` (interrupted writes), or `unrecognized` (keys Forgust does
-             *     not write: listed, never called orphans).
+             *     artifact, log, cache or action copy record), `packages`, `uploads`, `avatars`
+             *     (of a deleted user, project or group), `tmp` (interrupted writes), or
+             *     `unrecognized` (keys Forgust does not write: listed, never called orphans).
              */
             family: string;
             /** Format: int64 */

@@ -218,7 +218,7 @@
       "lfs_unused": "LFS objects no project uses (deleted after a day)",
       "registry": "Image layers and manifests without a record",
       "registry_uploads": "Image uploads no longer in progress",
-      "ci": "CI artifacts and job logs without a job",
+      "ci": "CI artifacts, caches, actions and job logs without a record",
       "packages": "Package files without a record",
       "uploads": "Attachments without a record",
       "avatars": "Avatars of deleted users, projects and groups",

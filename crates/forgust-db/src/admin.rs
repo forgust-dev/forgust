@@ -448,9 +448,9 @@ pub struct BlobScan {
 pub struct OrphanGroup {
     /// `lfs` (no LFS record), `lfs_unused` (a record no project uses), `registry`
     /// (no blob record), `registry_uploads` (no upload in progress), `ci` (no
-    /// artifact or log record), `uploads`, `avatars` (of a deleted user, project
-    /// or group), `tmp` (interrupted writes), or `unrecognized` (keys Forgust does
-    /// not write: listed, never called orphans).
+    /// artifact, log, cache or action copy record), `packages`, `uploads`, `avatars`
+    /// (of a deleted user, project or group), `tmp` (interrupted writes), or
+    /// `unrecognized` (keys Forgust does not write: listed, never called orphans).
     pub family: String,
     pub objects: i64,
     pub bytes: i64,
@@ -509,7 +509,7 @@ pub async fn finish_blob_scan(
 /// deletion queue), `unused` (an LFS object no project uses), or `ok`. A key
 /// missing from the answer is referenced by nothing. The rules follow the code
 /// that writes and deletes each family (see `blob.rs`, `registry.rs`,
-/// `services/avatars.rs`).
+/// `services/avatars.rs`, `ci/actions.rs`).
 pub async fn blob_key_status(e: impl PgExecutor<'_>, keys: &[String]) -> Result<Vec<(String, String)>> {
     let rows = sqlx::query!(
         r#"SELECT k AS "key!",
@@ -520,6 +520,10 @@ pub async fn blob_key_status(e: impl PgExecutor<'_>, keys: &[String]) -> Result<
             WHERE EXISTS (SELECT 1 FROM blob_deletions d WHERE d.blob_key = k)
                OR (k LIKE 'ci/%' AND EXISTS (SELECT 1 FROM ci_job_artifacts a WHERE a.blob_key = k))
                OR (k LIKE 'ci/caches/%' AND EXISTS (SELECT 1 FROM ci_caches c WHERE c.blob_key = k))
+               OR (k LIKE 'ci/actions/%'
+                   AND EXISTS (SELECT 1 FROM ci_action_repos r
+                                WHERE r.bytes IS NOT NULL AND r.sha = split_part(split_part(k, '/', 4), '.', 1)
+                                  AND k = 'ci/actions/' || encode(sha256(convert_to(r.url, 'UTF8')), 'hex') || '/' || r.sha || '.tar.zst'))
                OR (k LIKE 'ci/%' AND EXISTS (SELECT 1 FROM ci_runner_uploads u WHERE u.blob_key = k))
                OR (k LIKE 'packages/%' AND EXISTS (SELECT 1 FROM package_files f WHERE f.blob_key = k))
                OR (k LIKE 'uploads/%' AND EXISTS (SELECT 1 FROM uploads u WHERE u.blob_key = k))

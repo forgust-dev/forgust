@@ -49,7 +49,7 @@
       "lfs_unused": "Objetos LFS que ningún proyecto usa (se eliminan al cabo de un día)",
       "registry": "Capas y manifiestos de imágenes sin entrada en la base de datos",
       "registry_uploads": "Subidas de imágenes que ya no están en curso",
-      "ci": "Artefactos de CI y registros de jobs sin job",
+      "ci": "Artefactos, cachés, acciones y registros de jobs de CI sin entrada en la base de datos",
       "uploads": "Archivos adjuntos sin entrada en la base de datos",
       "avatars": "Avatares de usuarios, proyectos y grupos eliminados",
       "tmp": "Escrituras interrumpidas",

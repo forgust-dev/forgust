@@ -218,7 +218,7 @@
       "lfs_unused": "Objets LFS qu’aucun projet n’utilise (supprimés au bout d’un jour)",
       "registry": "Couches et manifestes d’images sans enregistrement en base",
       "registry_uploads": "Envois d’images interrompus",
-      "ci": "Artefacts CI et journaux sans job",
+      "ci": "Artefacts, caches, actions et journaux CI sans enregistrement en base",
       "packages": "Fichiers de paquets sans enregistrement en base",
       "uploads": "Pièces jointes sans enregistrement en base",
       "avatars": "Avatars d’utilisateurs, de projets et de groupes supprimés",

@@ -433,8 +433,8 @@ async fn read_capped(r: &mut (impl AsyncRead + Unpin), max: usize) -> std::io::R
     Ok(out)
 }
 
-/// Where the copy of `url` at `sha` is kept.
-fn store_key(url: &str, sha: &str) -> String {
+/// Where the copy of `url` at `sha` is kept (`forgust_db::admin::blob_key_status` knows it too).
+pub fn store_key(url: &str, sha: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("ci/actions/{}/{sha}.tar.zst", hex::encode(Sha256::digest(url.as_bytes())))
 }
