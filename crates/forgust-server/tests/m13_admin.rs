@@ -167,6 +167,41 @@ async fn the_scan_reports_what_nothing_references(pool: sqlx::PgPool) {
     assert!(queued.contains(&avatar) || !dir.join(&avatar).exists(), "{queued:?}");
 }
 
+/// A blob that can't be deleted stays queued, and holds back none of the others.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_failed_deletion_is_tried_again(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let db = &srv.state.db;
+    let dir = srv.state.cfg.blobs_dir();
+    // folders in the place of files: the store refuses to delete them. As many as
+    // stop a turn (5) and one more, all before the one that can go
+    let stuck: Vec<String> = (0..6).map(|n| format!("uploads/1/stuck{n}")).collect();
+    for k in &stuck {
+        std::fs::create_dir_all(dir.join(k).join("inside")).unwrap();
+    }
+    std::fs::write(dir.join("uploads/1/fine"), b"xy").unwrap();
+    for k in stuck.iter().map(String::as_str).chain(["uploads/1/fine"]) {
+        sqlx::query("INSERT INTO blob_deletions (blob_key) VALUES ($1)").bind(k).execute(db).await.unwrap();
+    }
+    let queued =
+        || async { sqlx::query_scalar::<_, String>("SELECT blob_key FROM blob_deletions ORDER BY blob_key").fetch_all(db).await.unwrap() };
+    let drain = || forgust_server::services::uploads::drain_deletions(&srv.state);
+
+    drain().await.unwrap();
+    assert!(dir.join("uploads/1/fine").exists(), "the turn stopped before it");
+    drain().await.unwrap();
+    assert!(!dir.join("uploads/1/fine").exists());
+    assert_eq!(queued().await, stuck);
+
+    for k in &stuck {
+        std::fs::remove_dir_all(dir.join(k)).unwrap();
+        std::fs::write(dir.join(k), b"xy").unwrap();
+    }
+    drain().await.unwrap();
+    assert!(stuck.iter().all(|k| !dir.join(k).exists()));
+    assert!(queued().await.is_empty());
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn failed_jobs_show_without_secrets(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;

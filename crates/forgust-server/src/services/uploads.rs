@@ -212,39 +212,62 @@ pub fn safe_file(body: axum::body::Body, filename: &str, size: Option<u64>, text
     r
 }
 
-/// Delete blobs whose rows are gone (run from the CI tick).
+/// The blob store is taken as down after this many failures in a row.
+const MAX_DELETION_FAILURES: u32 = 5;
+
+/// Delete blobs whose rows are gone (run from the CI tick). A key leaves the
+/// queue once its blob is gone: one that fails goes to its end, for the next
+/// turn, and one the server stopped before stays where it is.
 pub async fn drain_deletions(state: &AppState) -> anyhow::Result<()> {
-    loop {
-        let keys = forgust_db::releases::take_blob_deletions(&state.db, 500).await?;
-        if keys.is_empty() {
-            return Ok(());
+    let Some(until) = forgust_db::releases::last_blob_deletion(&state.db).await? else { return Ok(()) };
+    let mut failures = 0;
+    while failures < MAX_DELETION_FAILURES {
+        let queued = forgust_db::releases::blob_deletions(&state.db, until, 500).await?;
+        if queued.is_empty() {
+            break;
         }
-        for k in keys {
-            // a registry blob pushed again since its row went: the file (named
-            // by its content) is the new one's, kept
-            if let Some(digest) = registry_digest(&k) {
-                let mut tx = state.db.begin().await?;
-                forgust_db::registry::lock_blob(&mut tx, &digest).await?;
-                if forgust_db::registry::blob_exists(&mut *tx, &digest).await?.is_some() {
-                    continue;
+        let (mut done, mut failed) = (Vec::with_capacity(queued.len()), Vec::new());
+        for (id, key) in queued {
+            if let Err(e) = delete_queued(state, &key).await {
+                tracing::warn!(key = %key, error = %e, "blob of a deleted row not deleted: tried again later");
+                failed.push(id);
+                failures += 1;
+                if failures >= MAX_DELETION_FAILURES {
+                    break;
                 }
-                if let Err(e) = state.blobs.delete(&k).await {
-                    tracing::warn!(key = %k, error = %e, "blob of a deleted row not deleted");
-                }
-                tx.commit().await?;
-                continue;
+            } else {
+                failures = 0;
+                done.push(id);
             }
-            // a mirrored database's blob named again by a newer copy stays
-            if let Some(hex) = k.strip_prefix("mirrors/sha256/")
-                && forgust_db::mirrors::names_blob(&state.db, &format!("sha256:{hex}")).await?
-            {
-                continue;
-            }
-            if let Err(e) = state.blobs.delete(&k).await {
-                tracing::warn!(key = %k, error = %e, "blob of a deleted row not deleted");
-            }
+        }
+        forgust_db::releases::forget_blob_deletions(&state.db, &done).await?;
+        if !failed.is_empty() {
+            forgust_db::releases::requeue_blob_deletions(&state.db, &failed).await?;
         }
     }
+    Ok(())
+}
+
+/// Delete a queued blob, unless something names it again.
+async fn delete_queued(state: &AppState, key: &str) -> anyhow::Result<()> {
+    // a registry blob pushed again since its row went: the file (named
+    // by its content) is the new one's, kept
+    if let Some(digest) = registry_digest(key) {
+        let mut tx = state.db.begin().await?;
+        forgust_db::registry::lock_blob(&mut tx, &digest).await?;
+        if forgust_db::registry::blob_exists(&mut *tx, &digest).await?.is_none() {
+            state.blobs.delete(key).await?;
+        }
+        tx.commit().await?;
+        return Ok(());
+    }
+    // a mirrored database's blob named again by a newer copy stays
+    if let Some(hex) = key.strip_prefix("mirrors/sha256/")
+        && forgust_db::mirrors::names_blob(&state.db, &format!("sha256:{hex}")).await?
+    {
+        return Ok(());
+    }
+    state.blobs.delete(key).await
 }
 
 /// The digest of a registry blob's file key (`registry/blobs/sha256/<hex>`).

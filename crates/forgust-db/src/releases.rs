@@ -276,15 +276,31 @@ pub async fn code_upload_secrets(e: impl PgExecutor<'_>, project_id: i64) -> Res
     sqlx::query_scalar!("SELECT secret FROM uploads WHERE project_id = $1 AND requires_code", project_id).fetch_all(e).await
 }
 
-/// Blob keys whose rows were deleted, taken off the queue (the caller deletes them).
-pub async fn take_blob_deletions(e: impl PgExecutor<'_>, limit: i64) -> Result<Vec<String>> {
-    sqlx::query_scalar!(
-        "DELETE FROM blob_deletions WHERE id IN (SELECT id FROM blob_deletions ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED)
-         RETURNING blob_key",
-        limit
-    )
-    .fetch_all(e)
-    .await
+/// The newest entry of the deletion queue (None: nothing to delete).
+pub async fn last_blob_deletion(e: impl PgExecutor<'_>) -> Result<Option<i64>> {
+    sqlx::query_scalar!("SELECT max(id) FROM blob_deletions").fetch_one(e).await
+}
+
+/// Blob keys whose rows were deleted, up to the entry `until`, oldest first, as (id, key). They stay
+/// queued until [`forget_blob_deletions`].
+pub async fn blob_deletions(e: impl PgExecutor<'_>, until: i64, limit: i64) -> Result<Vec<(i64, String)>> {
+    let rows =
+        sqlx::query!("SELECT id, blob_key FROM blob_deletions WHERE id <= $1 ORDER BY id LIMIT $2", until, limit).fetch_all(e).await?;
+    Ok(rows.into_iter().map(|r| (r.id, r.blob_key)).collect())
+}
+
+/// These blobs are gone from the store (or stay on purpose): off the queue.
+pub async fn forget_blob_deletions(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<()> {
+    sqlx::query!("DELETE FROM blob_deletions WHERE id = ANY($1)", ids).execute(e).await?;
+    Ok(())
+}
+
+/// These could not be deleted: behind the others, so they hold none back.
+pub async fn requeue_blob_deletions(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<()> {
+    sqlx::query!("UPDATE blob_deletions SET id = nextval(pg_get_serial_sequence('blob_deletions', 'id')) WHERE id = ANY($1)", ids)
+        .execute(e)
+        .await?;
+    Ok(())
 }
 
 /// Uploads by this person in the last hour (any project).
