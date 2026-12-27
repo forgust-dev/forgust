@@ -2,13 +2,15 @@ import type { ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "../../api/query";
-import { Clock3, GitCommitHorizontal, Package, Play, RotateCcw, ShieldAlert, XCircle, type LucideIcon } from "lucide-react";
-import { api, compareLink, enc, qs, type S } from "../../api/client";
+import type { TFunction } from "i18next";
+import { Clock3, Package, Play, RotateCcw, ShieldAlert, XCircle, type LucideIcon } from "lucide-react";
+import { api, enc, qs, type S } from "../../api/client";
 import { ago } from "../../words";
 import { DecideCard, type DecideRow } from "../../components/decide";
 import { awaiting } from "../../components/ui";
 import { useConfirm } from "../../shell/dialog";
 import { useAct } from "../../shell/toast";
+import { runsAt, useChangeRows, useChanges } from "./changes";
 import { useTags } from "./Code";
 import type { Ctx } from "./Project";
 
@@ -110,25 +112,28 @@ export function useConfirmRun() {
 
 /**
  * An environment's latest deployment, when it waits on someone who can run it: a manual job
- * to start, or a failed one to run again. None otherwise.
+ * to start, or a failed one to run again. None otherwise. `live`: what runs there meanwhile,
+ * which it takes the place of: what it brings is said beside.
  */
-export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d: S["Deployment"] | null | undefined): Asked {
-  const { t } = useTranslation("mergeRequests");
+export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d: S["Deployment"] | null | undefined, live?: S["Deployment"] | null): Asked {
+  const { t } = useTranslation(["mergeRequests", "common"]);
   const qc = useQueryClient();
   const confirmRun = useConfirmRun();
+  const changeRows = useChangeRows(ctx.web);
   const wanted = !!d && d.build_id != null && d.status !== "success" && d.status !== "running";
   const job = useQuery({
     queryKey: ["job", ctx.p.id, d?.build_id],
     queryFn: () => api.get<S["JobDetail"]>(`/projects/${ctx.p.id}/jobs/${d!.build_id}`),
     enabled: wanted,
   });
+  const changes = useChanges(ctx, wanted && ctx.p.can_push ? d.sha : undefined, live?.sha);
   const run = useAct(() => {
     qc.invalidateQueries({ queryKey: ["environment", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["environments", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["job", ctx.p.id] });
   });
   // the first try only: a failing request's retries don't hold the page
-  const pending = wanted && awaiting(job);
+  const pending = wanted && (awaiting(job) || awaiting(changes));
   const j = job.data;
   if (!env || !d || !j || !j.can_run) return { decision: null, pending };
   const where = (
@@ -136,16 +141,21 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
       <span className="mono">{d.ref}</span> @<span className="mono">{d.sha.slice(0, 8)}</span>
     </>
   );
+  // each has commits the other does not: neither a step ahead nor one back, nothing is said
+  const c = changes.data;
+  const step = c && !c.commits !== !c.behind ? c : undefined;
+  const brings = step && live && { rowsTitle: whatItBrings(t, step), ...changeRows(step, runsAt(live), runsAt(d)) };
   if (j.status === "manual") {
     return {
       pending,
       decision: {
+        ...brings,
         key: "deploy",
         label: t("decide.waiting"),
         icon: Clock3,
         eyebrow: t("decide.waiting"),
         title: t("decide.deploy", { iid: d.iid, env: env.name }),
-        sub: <Trans t={t} i18nKey="decide.manual" values={{ job: j.name }} components={{ where }} />,
+        sub: <Trans t={t} i18nKey="decide.manual" values={{ job: j.name }} components={{ where, job: <span className="mono" /> }} />,
         act: {
           label: (
             <>
@@ -163,6 +173,7 @@ export function useDeployDecision(ctx: Ctx, env: { name: string } | undefined, d
     return {
       pending,
       decision: {
+        ...brings,
         key: "deploy",
         label: t("decide.deploy_failed"),
         late: true,
@@ -265,14 +276,22 @@ export function useTriageDecision(ctx: Ctx, counts: S["SecurityCounts"] | undefi
   };
 }
 
+/** What a deployment brings in the place of the one that runs, or that it takes away what came since. */
+function whatItBrings(t: TFunction<["mergeRequests", "common"]>, { commits, behind, breaking }: S["GraphChanges"]) {
+  if (!commits) return t("decide.goes_back", { count: behind });
+  if (!breaking) return t("decide.brings", { count: commits });
+  return t("decide.brings_breaking", { count: commits, breaking: t("common:changes.breaking_n", { count: breaking }) });
+}
+
 /**
  * For those who release: what is not released yet. The newest tag newer than the latest release
  * that has none, with its own commits since that release; else what the default branch gained
  * since it. None when everything is released, or when nothing ever was.
  */
 export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefined): Asked {
-  const { t } = useTranslation("mergeRequests");
+  const { t } = useTranslation(["mergeRequests", "common"]);
   const tags = useTags(ctx, { enabled: ctx.p.can_push });
+  const changeRows = useChangeRows(ctx.web);
   const ref = ctx.p.default_branch ?? "main";
   const released = latest ? (tags.data?.find((x) => x.name === latest.tag_name)?.commit?.committed_at ?? 0) : 0;
   // the tags made since the latest release that have none, the newest first
@@ -282,26 +301,13 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
   const first = fresh[0];
   // what the card is about: that tag, else the default branch
   const to = first?.name ?? ref;
-  const since = useQuery({
-    queryKey: ["compare", ctx.p.id, latest?.tag_name, to, "commits"],
-    // the commits only: the diff stops at one file
-    queryFn: () => api.get<S["CompareResponse"]>(`${ctx.base}/compare${qs({ from: latest!.tag_name, to, limit: 1 })}`),
-    enabled: ctx.p.can_push && !!latest && !!tags.data,
-    staleTime: 60_000,
-  });
+  const since = useChanges(ctx, ctx.p.can_push && tags.data ? to : undefined, latest?.tag_name);
   const pending = ctx.p.can_push && (awaiting(tags) || (!!latest && awaiting(since)));
   if (!ctx.p.can_push || !tags.data || (latest && !since.data)) return { decision: null, pending };
-  const commits = since.data?.commits ?? [];
-  if (fresh.length === 0 && commits.length === 0) return { decision: null, pending };
-  const total = since.data?.commit_count ?? 0;
-  const commitRows = commits.slice(0, 4);
-  const hidden = total - commitRows.length;
-  const rows: DecideRow[] = commitRows.map((c) => ({
-    key: c.id,
-    icon: <GitCommitHorizontal size={15} className="row-ic" />,
-    text: <Link to={`${ctx.web}/-/commit/${c.id}`}>{c.subject}</Link>,
-    aside: c.id.slice(0, 8),
-  }));
+  const count = since.data?.commits ?? 0;
+  if (fresh.length === 0 && count === 0) return { decision: null, pending };
+  const breaking = since.data?.breaking ? t("common:changes.breaking_n", { count: since.data.breaking }) : undefined;
+  const what = latest && { count, ref, name: first?.name, tag: latest.tag_name, when: ago(latest.released_at), breaking };
   return {
     pending,
     decision: {
@@ -310,19 +316,19 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
       icon: Package,
       eyebrow: t("decide.unreleased"),
       // the title says what the button does: release the tag, else what the branch gained
-      title: first ? (fresh.length === 1 ? t("decide.no_release", { name: first.name }) : t("decide.tags_no_release", { count: fresh.length })) : t("decide.on_since", { count: total, ref, tag: latest!.tag_name }),
+      title: first ? (fresh.length === 1 ? t("decide.no_release", { name: first.name }) : t("decide.tags_no_release", { count: fresh.length })) : t(breaking ? "decide.on_since_breaking" : "decide.on_since", what!),
       sub: latest
-        ? first && commits.length > 0
-          ? t("decide.in_since", { count: total, name: first.name, tag: latest.tag_name, when: ago(latest.released_at) })
+        ? first && count > 0
+          ? t(breaking ? "decide.in_since_breaking" : "decide.in_since", what!)
           : t("decide.was_released", { name: latest.name, when: ago(latest.released_at) })
         : t("decide.give_notes"),
       act: { label: first ? t("decide.release", { name: first.name }) : t("decide.create"), to: `${ctx.web}/-/releases/new${first ? `?tag=${enc(first.name)}` : ""}` },
-      more: latest && commits.length > 0 && (
-        <Link to={compareLink(ctx.web, latest.tag_name, to)}>{t("decide.compare", { from: latest.tag_name, to })}</Link>
-      ),
-      rowsTitle: commitRows.length > 0 ? (first ? t("decide.in", { name: first.name }) : t("decide.latest_on", { ref })) : undefined,
-      rows,
-      foot: hidden > 0 ? t("decide.more_commits", { count: hidden }) : undefined,
+      ...(latest &&
+        since.data &&
+        count > 0 && {
+          rowsTitle: first ? t("decide.in", { name: first.name }) : t("decide.contents"),
+          ...changeRows(since.data, latest.tag_name, to),
+        }),
     },
   };
 }

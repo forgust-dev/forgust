@@ -21,7 +21,7 @@ use super::smart_view::{MapBlock, ShownMap, kept_if_on};
 use crate::auth::{ClientIp, Principal, Viewer, heavy_read_allowed};
 use crate::error::{ApiError, ApiResult};
 use crate::services::bot::labels::is_breaking;
-use crate::services::graph::{AT_ONCE, Ahead, Branch, Line, MANY, Named, kept};
+use crate::services::graph::{AT_ONCE, Ahead, Branch, Change, Line, MANY, Named, is_update, kept};
 use crate::services::mr::{MergeStatus, conflicts_between, merge_status};
 use crate::state::{AppState, ResponseCache};
 
@@ -37,6 +37,8 @@ const COMPARED: i64 = 20;
 const PAIRS: usize = 60;
 /// The longest words looked for.
 const WORDS: usize = 200;
+/// The changes told of what a deployment or a release brings.
+const TOLD: usize = 10;
 
 // ------------------------------------------------------------------ the branch
 
@@ -133,6 +135,8 @@ pub struct GraphMergeRequest {
     pub merged_at: Option<DateTime<Utc>>,
     /// Its title says that what uses it must change.
     pub breaking: bool,
+    /// A bot's (Renovate, Dependabot), that updates dependencies.
+    pub update: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -316,6 +320,7 @@ pub async fn show(
             .into_iter()
             .map(|m| GraphMergeRequest {
                 breaking: is_breaking(&m.title, ""),
+                update: is_update(&m.source_branch),
                 iid: m.iid,
                 title: m.title,
                 author_username: m.author_username,
@@ -465,6 +470,73 @@ pub async fn blocks(
         }
     }
     Ok(Json(GraphBlocks { all, changed }))
+}
+
+// ------------------------------------------------------------------ what it brings
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ChangesQuery {
+    /// Branch, tag or commit that is deployed or released; the default branch without one.
+    #[serde(rename = "ref")]
+    git_ref: Option<String>,
+    /// Branch, tag or commit it takes the place of.
+    not: String,
+}
+
+/// What a deployment or a release brings, change by change.
+#[derive(Serialize, ToSchema)]
+pub struct GraphChanges {
+    /// The commits `ref` has and `not` does not (20,000 at most), a merge being one.
+    pub commits: usize,
+    /// Those `not` has and `ref` does not. With `commits` at 0, it goes back: `changes` and `updates` are what goes away.
+    pub behind: usize,
+    /// How many changes they make, a merge request being one however many its commits, a thousand commits read:
+    /// those of `changes` and of `updates`, and the rest.
+    pub total: usize,
+    /// How many of them are breaking, updates of dependencies too.
+    pub breaking: usize,
+    /// The first ones to look at, ten at most: what breaks, then the features, the fixes and the rest, the newest first in each.
+    pub changes: Vec<GraphChange>,
+    /// The merge requests that update dependencies and break nothing, by number, the newest first: `changes` leaves them out.
+    pub updates: Vec<i64>,
+}
+
+/// A merge request, or a commit pushed without one.
+#[derive(Serialize, ToSchema)]
+pub struct GraphChange {
+    pub title: String,
+    pub merge_request: Option<i64>,
+    /// The newest commit it put on the branch.
+    pub commit: String,
+    pub breaking: bool,
+}
+
+/// What changes where a branch, a tag or a commit takes the place of another one: what a deployment
+/// or a release brings, or takes back.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/changes", params(ChangesQuery), responses((status = 200, body = GraphChanges)), tag = "repository")]
+pub async fn changes(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    Query(q): Query<ChangesQuery>,
+) -> ApiResult<Json<GraphChanges>> {
+    heavy_read_allowed(&state, &v, ip)?;
+    let p = readable(&state, &v, &id).await?;
+    let ((name, head), (_, not)) = tokio::try_join!(commit_of(&state, &p, q.git_ref.as_deref()), commit_of(&state, &p, Some(&q.not)))?;
+    let found = Branch { state: &state, project: p.id, name: &name, head: &head }.changes(&not).await?;
+    let (total, breaking) = (found.told.len(), found.told.iter().filter(|c| c.breaking).count());
+    let (updates, told): (Vec<_>, Vec<_>) = found.told.into_iter().partition(|c| c.update && !c.breaking);
+    let change = |c: Change| GraphChange { title: c.title, merge_request: c.merge_request, commit: c.commit, breaking: c.breaking };
+    Ok(Json(GraphChanges {
+        commits: found.commits,
+        behind: found.behind,
+        total,
+        breaking,
+        changes: told.into_iter().take(TOLD).map(change).collect(),
+        updates: updates.into_iter().filter_map(|c| c.merge_request).collect(),
+    }))
 }
 
 // ------------------------------------------------------------------ what is coming

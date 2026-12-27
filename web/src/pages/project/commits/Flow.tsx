@@ -572,13 +572,13 @@ const withBlock = (id: string) => {
 
 /** Breaking, broken, unsure: what makes a row stand out, after its title. */
 function Marks({ row, web, branch, breaking, extra }: { row?: RowOf<"came">; web: string; branch: string; breaking: number; extra?: Extra }) {
-  const { t } = useTranslation("commits");
+  const { t } = useTranslation(["commits", "common"]);
   const { broke, ci, unsure } = extra ?? {};
   return (
     <>
       {breaking > 0 && (
-        <span className="pill" title={t("row.breaking_tip")}>
-          {row && row.as !== "one" ? t("row.breaking_n", { count: breaking }) : t("row.breaking")}
+        <span className="pill" title={t("common:changes.breaking_tip")}>
+          {row && row.as !== "one" ? t("common:changes.breaking_n", { count: breaking }) : t("common:changes.breaking")}
         </span>
       )}
       {broke && (
@@ -653,13 +653,13 @@ const numbersOf = (its: Landed[]) => its.slice(0, its.length > 5 ? 3 : 5).map((l
 
 /** What came to the branch: a merge request, a commit pushed to it, or several on one row. */
 const Came = memo(function Came({ web, branch, tree, small, tight, now, compared, row, extra, fresh, onFold }: Common & { row: RowOf<"came">; extra?: Extra; fresh: boolean; onFold: (row: RowOf<"came">) => void }) {
-  const { t } = useTranslation("commits");
+  const { t } = useTranslation(["commits", "common"]);
   const [one] = row.its;
   const alone = row.as === "one";
   const people = [...new Map(row.its.map(personOf).map((p) => [p.username ?? p.name, p])).values()];
   const breaking = row.its.filter(breaks).length;
   const merged = row.its.filter((l) => l.mr).length;
-  const title = alone ? (one.mr?.title ?? subjectOf(one.commits[0])) : row.as === "updates" ? t("row.updates", { count: row.its.length }) : t(merged === row.its.length ? "row.merged" : merged ? "row.changes" : "row.pushed", { count: row.its.length });
+  const title = alone ? (one.mr?.title ?? subjectOf(one.commits[0])) : row.as === "updates" ? t("common:changes.updates", { count: row.its.length }) : t(merged === row.its.length ? "row.merged" : merged ? "row.changes" : "row.pushed", { count: row.its.length });
   const marks = <Marks row={row} web={web} branch={branch} breaking={breaking} extra={extra} />;
   const facts = tree || small;
   const sha = one.commits[0].id;

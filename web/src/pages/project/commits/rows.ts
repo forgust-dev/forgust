@@ -352,7 +352,7 @@ function happened({ tree, landed, whole, lanes, seen, live, now }: Shown): Item[
   return out;
 }
 
-const isUpdate = (l: Landed) => !l.releases.length && /^(renovate|dependabot)\//.test(l.mr?.source_branch ?? "");
+const isUpdate = (l: Landed) => !l.releases.length && !!l.mr?.update;
 
 export function rowsOf(shown: Shown): Row[] {
   const { tree, lanes, clashes, more, found, unfolded, brought } = shown;

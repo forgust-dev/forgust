@@ -7346,6 +7346,10 @@ button.time-part:hover {
   font-size: 12.5px;
 }
 /* seen on the card and on its rows */
+.decide-card .pill {
+  border-color: var(--emph-line);
+  color: var(--emph-muted);
+}
 .decide-card code {
   background: color-mix(in srgb, var(--emph-text) 12%, transparent);
   color: var(--emph-text);
@@ -7785,6 +7789,81 @@ button.time-part:hover {
 }
 .list.rows > .list-group > .env-row.in-folder {
   padding-left: 44px;
+}
+/* what comes next there is read before the facts of what runs */
+.row-meta > .env-next {
+  color: var(--text);
+}
+.row-meta > .env-next.st-failed {
+  color: var(--danger);
+}
+/* what a deployment or a release brought, change by change: its title, then whether it breaks */
+.change-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.change-title > a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* on a phone it says all of itself */
+@media (max-width: 600px) {
+  .change-title {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+  .change-title > a {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+/* in the deployment's row, under its line, which does not move */
+.list > .item.deploy-row:has(> .change-list) {
+  flex-wrap: wrap;
+}
+.change-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 10px;
+  flex-basis: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 4px 28px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  list-style: none;
+}
+.change-list > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding-block: 3px;
+}
+.change-list > li > :only-child {
+  grid-column: 2;
+}
+.change-list .change-title > a {
+  color: var(--text);
+}
+.change-list .change-title > a:hover {
+  color: var(--accent);
+}
+/* on a phone what it runs has the whole width, and what to do about it is under it */
+@media (max-width: 600px) {
+  .list .item.env-row {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .env-row > .grow {
+    flex-basis: calc(100% - 28px);
+  }
+  .env-row > .grow + .btn {
+    margin-left: 28px;
+  }
 }
 .list > .item.deploy-row.live {
   background: color-mix(in srgb, var(--ok-soft) 55%, var(--bg));
@@ -9534,6 +9613,10 @@ a.row-title:hover,
   .row-meta > .narrow-only {
     display: inline-flex;
     align-items: center;
+  }
+  /* the chip after it is left out: what shows next has its dot */
+  .row-meta > :has(+ .hide-narrow) {
+    margin-right: 0;
   }
 }
 .row-meta a {

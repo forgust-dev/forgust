@@ -66,7 +66,13 @@ pub async fn by_name(e: impl PgExecutor<'_>, project_id: i64, name: &str) -> Res
 pub struct EnvironmentSummary {
     #[serde(flatten)]
     pub environment: Environment,
+    /// The newest one, whatever became of it: it may wait, run or have failed.
     pub last_deployment: Option<Deployment>,
+    /// Whether that one waits for someone to start its job. One that is `blocked` otherwise waits for its turn or its
+    /// time, and starts by itself.
+    pub to_start: bool,
+    /// What runs there: the newest one that went through. None while none did, or once it is stopped.
+    pub live: Option<Deployment>,
 }
 
 pub async fn list(e: &mut PgConnection, project_id: i64, state: Option<&str>) -> Result<Vec<EnvironmentSummary>> {
@@ -94,7 +100,41 @@ pub async fn list(e: &mut PgConnection, project_id: i64, state: Option<&str>) ->
     .into_iter()
     .map(|d| (d.environment_id, d))
     .collect();
-    Ok(envs.into_iter().map(|env| EnvironmentSummary { last_deployment: last.remove(&env.id), environment: env }).collect())
+    let went = |d: &Deployment| d.status == "success";
+    // what runs under a newer one that did not go through
+    let under: Vec<i64> =
+        envs.iter().filter(|x| x.state == "available" && last.get(&x.id).is_some_and(|d| !went(d))).map(|x| x.id).collect();
+    let mut live: std::collections::HashMap<i64, Deployment> = match under.is_empty() {
+        true => Default::default(),
+        false => sqlx::query_as!(
+            Deployment,
+            r#"SELECT d.id, d.iid, d.environment_id, d.build_id, d.ref AS git_ref, d.tag, d.sha, d.status, d.user_id,
+                      u.username AS "username?", d.created_at, d.finished_at
+                 FROM unnest($1::bigint[]) AS e(id)
+                CROSS JOIN LATERAL (SELECT * FROM deployments WHERE environment_id = e.id AND status = 'success' ORDER BY id DESC LIMIT 1) d
+                 LEFT JOIN users u ON u.id = d.user_id"#,
+            &under
+        )
+        .fetch_all(&mut *e)
+        .await?
+        .into_iter()
+        .map(|d| (d.environment_id, d))
+        .collect(),
+    };
+    let blocked: Vec<i64> = last.values().filter(|d| d.status == "blocked").filter_map(|d| d.build_id).collect();
+    let manual = match blocked.is_empty() {
+        true => Vec::new(),
+        false => {
+            sqlx::query_scalar!("SELECT id FROM ci_builds WHERE id = ANY($1) AND status = 'manual'", &blocked).fetch_all(&mut *e).await?
+        }
+    };
+    let summary = |environment: Environment| {
+        let last_deployment = last.remove(&environment.id);
+        let to_start = last_deployment.as_ref().and_then(|d| d.build_id).is_some_and(|id| manual.contains(&id));
+        let newest = last_deployment.as_ref().filter(|d| environment.state == "available" && went(d)).cloned();
+        EnvironmentSummary { live: newest.or_else(|| live.remove(&environment.id)), last_deployment, to_start, environment }
+    };
+    Ok(envs.into_iter().map(summary).collect())
 }
 
 /// What an environment runs: the commit of its last deployment that succeeded.
