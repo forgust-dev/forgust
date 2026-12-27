@@ -21,6 +21,11 @@ test.describe("signed out", () => {
     await expect(page.getByText("Nom d’utilisateur ou mot de passe incorrect.")).toBeVisible();
 
     await page.getByRole("button", { name: "Langue" }).click();
+    await page.getByRole("menuitemradio", { name: "Español" }).click();
+    await expect(page.getByRole("heading", { name: "Iniciar sesión en Forgust" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "es");
+
+    await page.getByRole("button", { name: "Idioma" }).click();
     await page.getByRole("menuitemradio", { name: "English" }).click();
     await expect(page.getByRole("heading", { name: "Sign in to Forgust" })).toBeVisible();
   });
@@ -108,7 +113,7 @@ test.describe("in French", () => {
   test("its words late, English shows until they come", async ({ page }) => {
     let send = () => {};
     const late = new Promise<void>((done) => (send = done));
-    // English is in the main bundle: only the French words have a file of this name
+    // English is in the main bundle: of the files of this name, the page only asks for the French one
     await page.route(/\/assets\/nav-[^/]*\.js$/, async (r) => {
       await late;
       await r.continue();
@@ -122,7 +127,7 @@ test.describe("in French", () => {
   test("a page's words late, it comes in English until they do", async ({ page }) => {
     let send = () => {};
     const late = new Promise<void>((done) => (send = done));
-    // of the two files of this name, the French one
+    // of the files of this name, the French one
     await page.route(/\/assets\/milestones-[^/]*\.js$/, async (route) => {
       const response = await route.fetch();
       if (/jalon/.test(await response.text())) await late;

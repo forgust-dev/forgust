@@ -146,7 +146,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Users, storage and quotas
 - Runners, background jobs and health checks
 - Backups from the UI
-- The web app in English and French ([to translate it](TRANSLATING.md))
+- The web app in English, French and Spanish ([to translate it](TRANSLATING.md))
 
 ### 🔌 Integrations
 - Import from GitLab, GitHub, Gitea and Forgejo: a project's links to its own issues, files and commits lead here

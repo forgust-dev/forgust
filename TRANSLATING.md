@@ -1,8 +1,8 @@
 # Translating Forgust
 
-The web app is written in English and translated into French; the messages the server
-writes (errors, emails) are in English only. The language is chosen from the avatar's menu,
-or from the button at the top of the sign-in page.
+The web app is written in English and translated into French and Spanish; the messages the
+server writes (errors, emails) are in English only. The language is chosen from the avatar's
+menu, or from the button at the top of the sign-in page.
 
 ## Translate
 
@@ -22,7 +22,7 @@ Some rules:
   `<code>…</code>` a command, which is not translated.
 - Strings ending in `_one`, `_many` and `_other` are one sentence for different numbers.
   French uses `_one` for 0 and 1, `_many` for round millions ("1 000 000 de fichiers"), and
-  `_other` for the rest.
+  `_other` for the rest. Spanish does the same, but 0 takes `_other`.
 - In French: *vous*, the apostrophe `’`, quotes `« »`, and a no-break space before
   `: ; ? !`.
 - An English string is wrong or unclear? Say so in a comment on it.
@@ -72,6 +72,6 @@ order of their own names), and its folder, which the next sync fills.
 Without `TRANSLATIONS_TOKEN`, Actions must also be allowed to create pull requests
 (Settings › Actions › General).
 
-In Accent, the project's main language is English (`en`), with French (`fr`) added to it.
-The first sync sends both. Whoever translates gets the role *translator*, which can
-write but not approve; whoever checks a language, *reviewer*.
+In Accent, the project's main language is English (`en`), with French (`fr`) and Spanish
+(`es`) added to it. The first sync sends them all. Whoever translates gets the role
+*translator*, which can write but not approve; whoever checks a language, *reviewer*.
