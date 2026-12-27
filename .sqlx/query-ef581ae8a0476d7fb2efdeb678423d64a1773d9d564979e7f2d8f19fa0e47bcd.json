@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE blob_deletions SET id = nextval(pg_get_serial_sequence('blob_deletions', 'id')) WHERE id = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ef581ae8a0476d7fb2efdeb678423d64a1773d9d564979e7f2d8f19fa0e47bcd"
+}
