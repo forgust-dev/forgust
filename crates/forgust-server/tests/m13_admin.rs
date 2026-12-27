@@ -202,6 +202,31 @@ async fn a_failed_deletion_is_tried_again(pool: sqlx::PgPool) {
     assert!(queued().await.is_empty());
 }
 
+/// The server stopped during a scan: it doesn't read as running for ever.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_interrupted_scan_ends(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let admin = srv.user("root", true).await;
+    let started = |ago: &'static str| {
+        sqlx::query("INSERT INTO admin_blob_scans (id, started_at) VALUES (true, now() - $1::interval) ON CONFLICT (id) DO UPDATE SET started_at = excluded.started_at")
+            .bind(ago)
+            .execute(&srv.state.db)
+    };
+    started("10 minutes").await.unwrap();
+    let scan = admin.ok_get("/api/v1/admin/storage").await["scan"].clone();
+    assert!(scan["finished_at"].is_null() && scan["error"].is_null(), "still running: {scan}");
+    assert_eq!(admin.post("/api/v1/admin/storage/scan", json!({})).await.0, 409);
+
+    started("2 hours").await.unwrap();
+    let scan = admin.ok_get("/api/v1/admin/storage").await["scan"].clone();
+    assert!(scan["finished_at"].is_string(), "{scan}");
+    assert_eq!((&scan["complete"], &scan["error"]), (&json!(false), &json!("the scan was interrupted")));
+    admin.ok_post("/api/v1/admin/storage/scan", json!({})).await;
+    wait_jobs(&srv.state).await;
+    let scan = admin.ok_get("/api/v1/admin/storage").await["scan"].clone();
+    assert_eq!((&scan["complete"], &scan["error"]), (&json!(true), &json!(null)), "{scan}");
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn failed_jobs_show_without_secrets(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;

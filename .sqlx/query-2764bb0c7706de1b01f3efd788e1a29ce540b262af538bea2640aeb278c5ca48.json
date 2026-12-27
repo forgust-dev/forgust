@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT started_at, finished_at, prefixes, orphans, complete, error FROM admin_blob_scans",
+  "query": "SELECT started_at, finished_at, prefixes, orphans, complete, error,\n                  (finished_at IS NULL AND started_at < now() - make_interval(hours => $1)) AS \"lost!\"\n             FROM admin_blob_scans",
   "describe": {
     "columns": [
       {
@@ -68,10 +68,18 @@
             "name": "error"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "lost!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Int4"
+      ]
     },
     "nullable": [
       false,
@@ -79,8 +87,9 @@
       false,
       false,
       false,
-      true
+      true,
+      null
     ]
   },
-  "hash": "4a375600049f15fdcf72c1d376d52100c209669df649c247dd62fa80f0295b91"
+  "hash": "2764bb0c7706de1b01f3efd788e1a29ce540b262af538bea2640aeb278c5ca48"
 }
