@@ -618,6 +618,30 @@ async fn age_blob(srv: &TestServer, digest: &str) {
     }
 }
 
+/// An upload given up on leaves nothing: neither its parts nor the file they were joined into.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_stale_upload_leaves_no_file(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    org_project(&owner).await;
+    let reg = Reg::login(&srv.base, Some(("olivia", &password("olivia"))), IMAGE).await;
+    let r = reg.req(Method::POST, &format!("/v2/{IMAGE}/blobs/uploads/")).send().await.unwrap();
+    let at = location(&r);
+    assert_eq!(reg.req(Method::PATCH, &at).body(b"part".to_vec()).send().await.unwrap().status(), 202);
+    let id: String = sqlx::query_scalar("SELECT id::text FROM registry_uploads").fetch_one(&srv.state.db).await.unwrap();
+    // the server stopped once its parts were joined
+    let files = ["0", "joined"].map(|f| format!("registry/uploads/{id}/{f}"));
+    srv.state.blobs.put_bytes(&files[1], bytes::Bytes::from_static(b"part")).await.unwrap();
+    for f in &files {
+        assert!(srv.state.blobs.size(f).await.unwrap().is_some(), "{f}");
+    }
+    sqlx::query("UPDATE registry_uploads SET updated_at = now() - interval '2 days'").execute(&srv.state.db).await.unwrap();
+    forgust_server::registry::sweep(&srv.state).await.unwrap();
+    for f in &files {
+        assert!(srv.state.blobs.size(f).await.unwrap().is_none(), "{f}");
+    }
+}
+
 /// Garbage collection and the deletion queue spare what pushes use: layers an
 /// image no longer names but a new push just checked for (and so does not
 /// upload), and the file of a layer pushed again after its row was collected.
