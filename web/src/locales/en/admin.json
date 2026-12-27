@@ -253,6 +253,7 @@
     "is_user": "user",
     "not_referenced": "Not referenced",
     "all_referenced": "Every object older than a day belongs to something.",
+    "all_referenced_partly": "In the part scanned, every object older than a day belongs to something.",
     "unreferenced": "{{size}} in objects older than a day that nothing refers to. A report only: nothing is deleted.",
     "unreferenced_partly": "{{size}} in objects older than a day that nothing refers to (in the part scanned). A report only: nothing is deleted.",
     "what": "What",

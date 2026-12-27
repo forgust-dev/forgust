@@ -253,6 +253,7 @@
     "is_user": "utilisateur",
     "not_referenced": "Non référencés",
     "all_referenced": "Chaque objet de plus d’un jour appartient à quelque chose.",
+    "all_referenced_partly": "Dans la partie analysée, chaque objet de plus d’un jour appartient à quelque chose.",
     "unreferenced": "{{size}} d’objets de plus d’un jour auxquels rien ne fait référence. Simple rapport : rien n’est supprimé.",
     "unreferenced_partly": "{{size}} d’objets de plus d’un jour auxquels rien ne fait référence (dans la partie analysée). Simple rapport : rien n’est supprimé.",
     "what": "Contenu",

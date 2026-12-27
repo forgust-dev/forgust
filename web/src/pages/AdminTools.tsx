@@ -898,7 +898,7 @@ function Orphans({ scan }: { scan: S["BlobScan"] }) {
       <h4 style={{ margin: 0 }}>{t("storage.not_referenced")}</h4>
       <p className="small muted" style={{ margin: 0 }}>
         {counted.length === 0
-          ? t("storage.all_referenced")
+          ? t(scan.complete ? "storage.all_referenced" : "storage.all_referenced_partly")
           : t(scan.complete ? "storage.unreferenced" : "storage.unreferenced_partly", { size: size(total) })}
       </p>
       {scan.orphans.length > 0 && (
