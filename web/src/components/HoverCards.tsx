@@ -30,8 +30,8 @@ const KINDS: Record<string, Item["kind"]> = { merge_requests: "mr", issues: "iss
 function targetOf(a: HTMLAnchorElement): Target | null {
   const url = new URL(a.href, location.origin);
   if (url.origin !== location.origin) return null;
-  // the page's own tabs and navigation say where they lead already, as the rows of a branch's commits do
-  if (a.closest(".tabs, nav, .breadcrumbs, .hover-card, [role=tablist], .flow-name")) return null;
+  // the page's own tabs and navigation say where they lead already
+  if (a.closest(".tabs, nav, .breadcrumbs, .hover-card, [role=tablist]")) return null;
   const m = url.pathname.match(/^\/(.+?)\/-\/(merge_requests|issues|pipelines|jobs)\/(\d+)(\/[a-z_]*)?\/?$/);
   if (m) {
     const here = location.pathname.match(/^\/(.+?)\/-\/(merge_requests|issues|pipelines|jobs)\/(\d+)/);
@@ -243,8 +243,11 @@ export function HoverCards() {
 
   useEffect(() => {
     const enter = (e: Event) => {
-      const a = (e.target as Element | null)?.closest?.(SELECTOR) as HTMLElement | null;
+      const on = e.target as Element | null;
+      const a = on?.closest?.(SELECTOR) as HTMLElement | null;
       if (!a || !byKeyboard(e, a)) return;
+      // a title whose link covers its row (a branch's commits): its card is for who points at its words
+      if (on === a && e.type !== "focusin" && a.matches(".leads .flow-name")) return;
       const target = cardOf(a);
       if (!target) return;
       clearTimeout(hideT.current);
@@ -578,13 +581,19 @@ function CommitPipeline({ pid, sha }: { pid: number; sha: string }) {
   );
 }
 
-/** A commit: subject, the start of its message, author, when, its pipeline. */
+/** A commit: subject, the start of its message, author, when, how much it changes, its pipeline. */
 function CommitCard({ path, sha }: { path: string; sha: string }) {
   const { t } = useTranslation("search");
   const { pid, error } = useProjectId(path);
   const q = useQuery({
     queryKey: ["commit", pid, sha],
     queryFn: () => api.get<S["CommitInfo"]>(`/projects/${pid}/repository/commits/${sha}`),
+    enabled: !!pid,
+    staleTime: 300_000,
+  });
+  const { data: totals } = useQuery({
+    queryKey: ["commit-totals", pid, sha],
+    queryFn: () => api.get<S["Diff"]>(`/projects/${pid}/repository/commits/${sha}/diff?limit=1`),
     enabled: !!pid,
     staleTime: 300_000,
   });
@@ -610,6 +619,7 @@ function CommitCard({ path, sha }: { path: string; sha: string }) {
       <div className="hover-card-meta faint small">
         {t("card.authored", { who: c.author.username ?? c.author.name, when: agoAt(c.author.time) })}
         {c.parents.length > 1 && ` · ${t("card.merge_commit")}`}
+        {!!totals?.total_files && ` · ${t("card.changed", { count: totals.total_files, added: totals.additions, removed: totals.deletions })}`}
       </div>
     </div>
   );

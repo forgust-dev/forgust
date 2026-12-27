@@ -8659,7 +8659,7 @@
         "tags": [
           "repository"
         ],
-        "summary": "The blocks of the Smart View these commits change (a merge as one change), and those there are\nto choose from. By the default branch's map; nothing while the Smart View is off or has no map.",
+        "summary": "The blocks of the Smart View these commits change (a merge as one change), what they changed to its\nmap, and the blocks there are to choose from. By the default branch's map; nothing while the Smart\nView is off or has no map.",
         "operationId": "blocks",
         "parameters": [
           {
@@ -18750,7 +18750,8 @@
         "description": "The blocks of the Smart View a branch's commits change.",
         "required": [
           "all",
-          "changed"
+          "changed",
+          "map_changes"
         ],
         "properties": {
           "all": {
@@ -18766,6 +18767,13 @@
               "$ref": "#/components/schemas/ChangedBlock"
             },
             "description": "Those the commits asked about change."
+          },
+          "map_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphMapChange"
+            },
+            "description": "What those commits changed to the map itself, oldest first: a block or a link that came, went or\nwas renamed. A merge has one for each commit it brought that did."
           }
         }
       },
@@ -18966,6 +18974,39 @@
           }
         }
       },
+      "GraphMapChange": {
+        "type": "object",
+        "description": "What a commit changed to the map, as the default branch's history tells it (`map/history`).",
+        "required": [
+          "commit",
+          "chapter",
+          "changes",
+          "names"
+        ],
+        "properties": {
+          "changes": {
+            "$ref": "#/components/schemas/ChapterChanges"
+          },
+          "chapter": {
+            "type": "string",
+            "description": "The commit that changed the map: `commit` of its chapter in that history."
+          },
+          "commit": {
+            "type": "string",
+            "description": "The commit asked about: this one, or the merge that brought it."
+          },
+          "names": {
+            "type": "object",
+            "description": "What the blocks those changes name by their id are called: as the map has them now, else as the\nhistory last knew them.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "GraphMergeRequest": {
         "type": "object",
         "description": "A merged merge request, as the history names it.",
@@ -18992,6 +19033,14 @@
           "breaking": {
             "type": "boolean",
             "description": "Its title says that what uses it must change."
+          },
+          "commits_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Of one that was squashed: how many commits it had, more than one. The branch does not have them,\n`merge_requests/{iid}/commits` does. None when they are on the branch, one by one or by a merge."
           },
           "iid": {
             "type": "integer",

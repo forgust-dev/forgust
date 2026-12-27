@@ -52,7 +52,7 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const mrBlocks = useMrBlocksOf(ctx, open.data?.merge_requests.map((m) => m.iid) ?? []);
   const nameOf = (id: string) => blocks.all.find((b) => b.id === id)?.name ?? id;
 
-  const unfolding = useUnfolding(ctx, read?.commits);
+  const unfolding = useUnfolding(ctx, read);
   const now = useMinute();
   const qc = useQueryClient();
   const onAsk = useCallback((iid: number) => askCard(qc, ctx, iid), [qc, ctx]);

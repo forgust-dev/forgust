@@ -1172,6 +1172,12 @@ fn rows(graph: &Value) -> Vec<(String, Option<i64>, Option<i64>)> {
     graph["commits"].as_array().unwrap().iter().map(row).collect()
 }
 
+/// Its merge requests that were squashed, each with how many commits it had.
+fn squashed_of(graph: &Value) -> Vec<(i64, i64)> {
+    let of = |m: &Value| Some((m["iid"].as_i64()?, m["commits_count"].as_i64()?));
+    graph["merge_requests"].as_array().unwrap().iter().filter_map(of).collect()
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
@@ -1217,6 +1223,7 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
         row("initial commit", None, None),
     ];
     assert_eq!(rows(&all), expected);
+    assert_eq!(squashed_of(&all), [(two, 2)], "the branch has the commits of the others");
     assert_eq!((&all["head"], &all["next"], &all["ahead"]), (&json!(ahead), &json!(null), &json!(null)));
     assert_eq!((&all["branch"], &owner.ok_get(&format!("{graph}?ref={merged}")).await["branch"]), (&json!(true), &json!(false)));
     let told = all["merge_requests"].as_array().unwrap().iter().find(|m| m["iid"] == one).unwrap();
@@ -1299,25 +1306,40 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
     assert_eq!(found(&was[..8]).await, (absent, vec![]));
     // a commit beside the branch: the merge that brought it
     assert_eq!(found(&side[..10]).await, (here, one_row("Merge the side", None)));
+    // one commit alone of those a rebase put there is not one squashed, its last neither
+    let squashed_in = async |q: &str| squashed_of(&owner.ok_get(&format!("{graph}?q={q}")).await);
+    for q in ["three%20a", "three%20c", "!3", &rebased[..8], "four%20b", "Merge%20branch"] {
+        assert_eq!(squashed_in(q).await, [], "{q}");
+    }
+    for q in ["Title%20of%20two", "!2", &squashed[..8]] {
+        assert_eq!(squashed_in(q).await, [(two, 2)], "{q}");
+    }
 
+    // squashed, and the last of its page
+    let chores = async |n: usize| {
+        push_main(&srv, &work, async || {
+            for i in 0..n {
+                must(git(&work, &["commit", "-q", "--allow-empty", "-m", &format!("chore: {i}")]).await);
+            }
+        })
+        .await
+    };
+    chores(32).await;
+    let first = owner.ok_get(&graph).await;
+    assert_eq!((&first["commits"][39]["subject"], squashed_of(&first)), (&json!("Title of two"), vec![(two, 2)]));
     // a page never ends in the middle of a rebase
-    push_main(&srv, &work, async || {
-        for i in 0..33 {
-            must(git(&work, &["commit", "-q", "--allow-empty", "-m", &format!("chore: {i}")]).await);
-        }
-    })
-    .await;
+    chores(1).await;
     let first = owner.ok_get(&graph).await;
     let (commits, next) = (first["commits"].as_array().unwrap(), first["next"].as_str().unwrap());
     assert_eq!((commits.len(), &commits[39]["subject"], next), (40, &json!("feat: three a"), squashed.as_str()));
-    push_main(&srv, &work, async || {
-        must(git(&work, &["commit", "-q", "--allow-empty", "-m", "chore: one more"]).await);
-    })
-    .await;
+    assert_eq!(squashed_of(&first), []);
+    chores(1).await;
     let first = owner.ok_get(&graph).await;
     assert_eq!((first["commits"].as_array().unwrap().len(), first["next"].as_str().unwrap()), (41, squashed.as_str()));
+    // nor when all but its last one had to be read on
+    assert_eq!(squashed_of(&first), []);
     let second = owner.ok_get(&format!("{graph}?from={squashed}")).await;
-    assert_eq!((rows(&second).len(), &second["next"]), (4, &json!(null)));
+    assert_eq!((rows(&second).len(), &second["next"], squashed_of(&second)), (4, &json!(null), vec![(two, 2)]));
     assert_eq!(owner.get(&format!("{graph}?from=main")).await.0, 400);
 
     // pushed in the words of a commit of the merge request that came after it: its own, that one was squashed
@@ -1326,6 +1348,11 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
     merge(five, "squash").await;
     let (_, rows_of_five) = found("five%20a").await;
     assert!(rows_of_five.contains(&("five a".to_string(), None)), "{rows_of_five:?}");
+    assert_eq!((squashed_in("Title%20of%20five").await, squashed_of(&owner.ok_get(&graph).await)), (vec![(five, 2)], vec![(five, 2)]));
+    // of one commit alone, there is nothing to say
+    let six = opened(&srv, &owner, proj, &work, "six", "main", &["six"], "main").await;
+    merge(six, "squash").await;
+    assert_eq!(squashed_of(&owner.ok_get(&graph).await), [(five, 2)]);
 
     // a private project is not there for the others
     let stranger = srv.user("sam", false).await;
@@ -1391,7 +1418,7 @@ async fn a_branch_beside_another_one(pool: sqlx::PgPool) {
     merge(three, "rebase").await;
     push_main(&srv, &work, async || ()).await;
     let g = owner.ok_get(&format!("{graph}?ref=main&not={}", at("main~1").await)).await;
-    assert_eq!(rows(&g), [("three c".to_string(), Some(three), None)]);
+    assert_eq!((rows(&g), squashed_of(&g)), (vec![("three c".to_string(), Some(three), None)], vec![]), "its others are there, under it");
     let g = owner.ok_get(&format!("{graph}?ref=main&not={}", at("main").await)).await;
     assert_eq!((&g["commits"], &g["merge_requests"], &g["next"]), (&json!([]), &json!([]), &json!(null)));
 

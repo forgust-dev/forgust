@@ -10041,6 +10041,10 @@ a.row-title:hover,
   stroke: var(--text-faint);
   stroke-width: 1.75;
 }
+/* squashed: they are not on the branch */
+.flow-lines .twig.apart {
+  stroke-dasharray: 1 5;
+}
 .flow-lines .buds {
   fill: var(--text-faint);
   stroke: var(--bg);
@@ -10139,6 +10143,11 @@ a.row-title:hover,
   content: "";
   position: absolute;
   inset: 0;
+}
+/* its words stand over that: they alone have its preview (HoverCards.tsx) */
+.leads .flow-name > span {
+  position: relative;
+  z-index: 1;
 }
 .flow-text {
   flex: 1 1 0;
@@ -10278,6 +10287,28 @@ a.flow-block:hover {
 .flow-ci {
   display: inline-flex;
 }
+/* it changed the map itself, not only what is in its blocks */
+.flow-map {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+}
+.flow-map > svg {
+  flex: none;
+}
+.flow-map:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.flow-changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .pill.ill {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--bg));
 }
@@ -10297,7 +10328,15 @@ a.flow-block:hover {
 .flow-where {
   display: flex;
   flex: none;
+  align-items: center;
+  gap: 8px;
   width: 158px;
+  /* apart from what ends the title's line, which is not theirs */
+  margin-left: 9px;
+}
+/* one under the other, however long the name beside them */
+.flow-where > .flow-map {
+  margin-left: auto;
 }
 .flow-sha {
   display: flex;
@@ -11055,6 +11094,22 @@ a.flow-block:hover {
   font-size: 14.5px;
   line-height: 20px;
 }
+/* what it says has lines of its own if it must: two, as a title */
+.flow.small .row-meta > .flow-map {
+  flex: 0 1 auto;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
+.flow.small .flow-map > svg {
+  height: 1lh;
+}
+.flow.small .flow-map > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .flow.small .flow-card-head .row-meta {
   margin-top: 4px;
 }
@@ -11092,13 +11147,18 @@ a.flow-block:hover {
   /* a finger takes 32 px, whatever shows */
   .flow-fold::before,
   .flow-row .row-meta a::after,
-  .flow-title > a:not(.flow-name)::after {
+  .flow-title > a:not(.flow-name)::after,
+  .flow-rows .flow-row .flow-map::after {
     content: "";
     position: absolute;
     inset: -8px -4px;
   }
   .flow-fold {
     position: relative;
+  }
+  /* an icon alone: more on the side where it has no neighbour */
+  .flow-rows .flow-row .flow-map::after {
+    inset: -9px -11px -9px -7px;
   }
 }
 .pager {

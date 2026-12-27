@@ -295,8 +295,9 @@ export type Row =
   | { kind: "came"; key: string; its: Landed[]; as: As; at: number; when?: When; open: boolean }
   /** The one it is compared with; or the last commit both have, when that one went on. */
   | { kind: "base" | "split"; key: string }
-  /** One of those a row stands for, once unfolded: `beside` the branch, what a merge brought. */
-  | { kind: "sub"; key: string; of: string; landed?: Landed; commit?: { id: string; subject: string; breaking?: boolean }; rest?: number; beside?: boolean };
+  /** One of those a row stands for, once unfolded: `beside` the branch, what a merge brought, or what a
+   *  merge request was `squashed` from (its number), which the branch does not have. */
+  | { kind: "sub"; key: string; of: string; landed?: Landed; commit?: { id: string; subject: string; breaking?: boolean }; rest?: number; beside?: boolean; squashed?: number };
 
 export type RowOf<K extends Row["kind"]> = Extract<Row, { kind: K }>;
 
@@ -317,7 +318,7 @@ export type Shown = {
   /** The newest commit in production; `under`: none of those shown is. */
   live?: string | "under";
   unfolded: ReadonlySet<string>;
-  /** The commits a merge brought, by the merge's own. */
+  /** The commits beside the branch, by the one there: what a merge brought, or was squashed. */
   brought: ReadonlyMap<string, S["CommitInfo"][]>;
   now: number;
 };
@@ -425,9 +426,11 @@ export function rowsOf(shown: Shown): Row[] {
       if (as !== "one") for (const l of its) subs.push({ kind: "sub", key: `${key}/${l.commits[0].id}`, of: key, landed: l });
       else if (one.commits.length > 1) for (const c of one.commits) subs.push({ kind: "sub", key: `${key}/${c.id}`, of: key, commit: c });
       else if (own) {
-        for (const c of own) subs.push({ kind: "sub", key: `${key}/${c.id}`, of: key, commit: c, beside: true });
-        const rest = (one.commits[0].brought ?? 0) - own.length;
-        if (rest > 0) subs.push({ kind: "sub", key: `${key}/rest`, of: key, rest, beside: true });
+        const squashed = one.mr?.commits_count ? one.mr.iid : undefined;
+        const shown = squashed ? own.slice(0, SQUASHED) : own;
+        for (const c of shown) subs.push({ kind: "sub", key: `${key}/${c.id}`, of: key, commit: c, beside: true, squashed });
+        const rest = besideOf(one) - shown.length;
+        if (rest > 0) subs.push({ kind: "sub", key: `${key}/rest`, of: key, rest, beside: true, squashed });
       }
     }
     rows.push({ kind: "came", key, its, as, at, when, open: subs.length > 0 }, ...subs);
@@ -436,9 +439,19 @@ export function rowsOf(shown: Shown): Row[] {
   return rows;
 }
 
-/** What unfolds a row: the commits it has on the branch, or those a merge brought. One that was squashed
- *  has its own on its page. */
+/** Of one that was squashed, the commits shown under it: its page has them all. */
+const SQUASHED = 10;
+
+/** How many commits one change has beside the branch: those a merge brought, or those that were squashed.
+ *  A merge request does not say it had one, its title does; a merge without one does: nothing else leads
+ *  to its commit. */
+function besideOf({ mr, commits: [on] }: Landed): number {
+  const brought = on.brought ?? 0;
+  return mr?.commits_count ?? (mr && brought === 1 ? 0 : brought);
+}
+
+/** What unfolds a row: what it stands for, the commits it has on the branch, or those beside it. */
 export function foldsOf(row: RowOf<"came">): number {
   const [one] = row.its;
-  return row.as !== "one" ? row.its.length : one.commits.length > 1 ? one.commits.length : (one.commits[0].brought ?? 0);
+  return row.as !== "one" ? row.its.length : one.commits.length > 1 ? one.commits.length : besideOf(one);
 }

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { flushSync } from "react-dom";
 import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { ArrowUp, ChevronDown, CircleX, GitBranch, GitCommitHorizontal, Globe, Plus, Tag } from "lucide-react";
+import { ArrowUp, Boxes, ChevronDown, CircleX, GitBranch, GitCommitHorizontal, Globe, Plus, Tag } from "lucide-react";
 import { filesLink, qs, refName, type S } from "../../../api/client";
 import { Ring } from "../../../components/decide";
 import { span } from "../../../components/numbers";
@@ -12,7 +12,7 @@ import { ago, clock, dayName, dayTime, listed, moment } from "../../../words";
 import { BlockName } from "../blockMark";
 import { blockTitle, blockTo, isWhole } from "../blocks";
 import { StackChip } from "../MrStack";
-import { FileNames } from "../mapWords";
+import { FileNames, changeLines } from "../mapWords";
 import { SignatureBadge } from "../Signatures";
 import { StatusIcon, isActive, statusWord } from "../ci/Status";
 import { clashAt, geometryOf, hasFace, laneAt, linesOf, type Drawn, type Geometry } from "./lines";
@@ -44,6 +44,9 @@ import {
 } from "./rows";
 
 type BlockFiles = S["MrBlock"];
+/** What the Smart View says of a commit: the blocks it changes, and what it changed to their map, the
+ *  last first (a merge may have brought several). */
+export type OnMap = { blocks: BlockFiles[]; changes: S["GraphMapChange"][] };
 
 /** One that went in a moment ago, on its way from what is coming to what came. */
 export type Landing = {
@@ -72,7 +75,7 @@ export type FlowProps = {
   /** What came after the rows: each commit's pipeline, signature and blocks, each open one's blocks. */
   statuses?: ReadonlyMap<string, S["CommitStatus"]>;
   signatures?: ReadonlyMap<string, S["Verification"]>;
-  blocks?: ReadonlyMap<string, BlockFiles[]>;
+  blocks?: ReadonlyMap<string, OnMap>;
   mrBlocks?: ReadonlyMap<number, BlockFiles[]>;
   /** When it was looked at last: the commits say which came since. */
   seen?: { at: number };
@@ -117,7 +120,7 @@ export function Flow(props: FlowProps) {
     const all = [...mrs.map((m) => ({ ...laneOfMr(m, mrs), gone: gone.includes(m) })), ...open.branches.map(laneOfBranch)];
     return all.flatMap((l) => {
       // what its blocks are may be still asked: it stays until then
-      const its = l.mr ? mrBlocks?.get(l.mr.iid) : blocks?.has(l.commits[0].id) ? l.commits.flatMap((c) => blocks.get(c.id) ?? []) : undefined;
+      const its = l.mr ? mrBlocks?.get(l.mr.iid) : blocks?.has(l.commits[0].id) ? l.commits.flatMap((c) => blocks.get(c.id)?.blocks ?? []) : undefined;
       if (block && its && !its.some((b) => b.block.id === block.id)) return [];
       return (search ? findIn(l, search) : l) ?? [];
     });
@@ -425,6 +428,7 @@ const Lines = memo(function Lines({
       <path className="trunk" d={d.trunk} />
       <path className="red" d={d.red} />
       <path className="twig" d={d.twig} />
+      <path className="twig apart" d={d.apart} />
       <path className="buds" d={d.buds} />
       <path className="dots was" d={d.was} />
       <path className="dots" d={d.dots} />
@@ -455,6 +459,8 @@ type Extra = {
   /** Whose signature does not hold. */
   unsure?: S["Verification"];
   blocks?: BlockFiles[];
+  /** What it changed to the map itself, the last first. */
+  map?: OnMap["changes"];
   environments?: S["GraphEnvironment"][];
 };
 
@@ -472,6 +478,7 @@ function extrasOf(rows: Row[], { statuses, signatures, blocks, mrBlocks, block, 
       broke: broken ? { secs: secs === undefined ? undefined : secs / 1000, by: broken } : undefined,
       ci: ci && ci !== broken && (ci.status === "failed" || isActive(ci.status)) ? ci : undefined,
       unsure: commits.map((c) => signatures?.get(c.id)).find((v) => v && v.verification_status !== "verified"),
+      map: commits.flatMap((c) => blocks?.get(c.id)?.changes ?? []),
       environments: elsewhere.filter((e) => commits.some((c) => c.id === e.commit)),
     };
   };
@@ -484,7 +491,8 @@ function extrasOf(rows: Row[], { statuses, signatures, blocks, mrBlocks, block, 
         const commits = r.its.flatMap((l) => l.commits);
         // unfolded, each of its rows says its own
         const own = of(commits, r.as === "one");
-        return [r.key, { ...own, ...(r.open && commits.length > 1 && { broke: undefined, ci: undefined }), blocks: named(together(commits.flatMap((c) => blocks?.get(c.id) ?? []))) }];
+        const theirs = r.open && commits.length > 1 && { broke: undefined, ci: undefined };
+        return [r.key, { ...own, ...theirs, blocks: named(together(commits.flatMap((c) => blocks?.get(c.id)?.blocks ?? []))) }];
       }
       if (r.kind === "sub" && !r.beside) return [r.key, of(r.landed ? r.landed.commits : r.commit ? [r.commit] : [], true)];
       return [r.key, {}];
@@ -505,7 +513,7 @@ function useExtras(now: ReadonlyMap<string, Extra>): ReadonlyMap<string, Extra> 
 }
 function isSame(a: Extra, b: Extra) {
   const list = <T,>(x: T[] = [], y: T[] = [], is: (x: T, y: T) => boolean = Object.is) => x.length === y.length && x.every((v, i) => is(v, y[i]));
-  return a.ci === b.ci && a.unsure === b.unsure && a.broke?.by === b.broke?.by && a.broke?.secs === b.broke?.secs && list(a.environments, b.environments) && list(a.blocks, b.blocks, (x, y) => x.block === y.block && x.files === y.files);
+  return a.ci === b.ci && a.unsure === b.unsure && a.broke?.by === b.broke?.by && a.broke?.secs === b.broke?.secs && list(a.environments, b.environments) && list(a.map, b.map) && list(a.blocks, b.blocks, (x, y) => x.block === y.block && x.files === y.files);
 }
 
 /** The blocks several commits change, the most changed first. */
@@ -570,6 +578,30 @@ const withBlock = (id: string) => {
   params.set("block", id);
   return `?${params}`;
 };
+
+/** The lines of a tip, at most. */
+const TOLD = 6;
+
+/** It changed the map itself, not only what is in its blocks: its tip says what came, went or was renamed,
+ *  and it leads to the map as it was then, after the last of its changes when it has several. A finger has
+ *  no tip: `said`, the first of them is in its place, and how many more. */
+function OnTheMap({ web, of = [], said }: { web: string; of?: OnMap["changes"]; said?: boolean }) {
+  const { t } = useTranslation(["commits", "smartView"]);
+  if (!of.length) return null;
+  const lines = of.flatMap((c) => changeLines(c.changes, (id) => c.names[id] ?? id));
+  const more = lines.length > TOLD ? [t("smartView:history.more", { count: lines.length - TOLD + 1 })] : [];
+  const tip = [t("row.map"), ...lines.slice(0, TOLD - more.length), ...more].join("\n");
+  return (
+    <Link className="flow-map" to={`${web}/-/smart_view${qs({ history: of[0].chapter })}`} title={tip}>
+      <Boxes size={14} aria-hidden />
+      {said && (
+        <span>
+          {lines[0]} {lines.length > 1 && <span className="more-count">+{lines.length - 1}</span>}
+        </span>
+      )}
+    </Link>
+  );
+}
 
 /** Breaking, broken, unsure: what makes a row stand out, after its title. */
 function Marks({ row, web, branch, breaking, extra }: { row?: RowOf<"came">; web: string; branch: string; breaking: number; extra?: Extra }) {
@@ -636,14 +668,14 @@ function Moment({ at, tree, now }: { at: number; tree: boolean; now: number }) {
   return <span title={moment(new Date(at).toISOString())}>{older ? dayName(at, now) : clock(at)}</span>;
 }
 
-/** Unfolds the commits a row stands for. */
+/** Unfolds the commits a row stands for: on the branch, or beside it. */
 function Folder({ row, onFold }: { row: RowOf<"came">; onFold: (row: RowOf<"came">) => void }) {
   const { t } = useTranslation("commits");
   const count = foldsOf(row);
   if (!count) return null;
   return (
     <button type="button" className="flow-fold" aria-expanded={row.open} onClick={() => onFold(row)}>
-      {row.as === "one" ? t("row.commits", { count }) : row.as === "updates" ? numbersOf(row.its) : row.open ? t("row.hide") : t("row.show")}
+      {row.as === "one" ? t(row.its[0].mr?.commits_count ? "row.squashed" : "row.commits", { count }) : row.as === "updates" ? numbersOf(row.its) : row.open ? t("row.hide") : t("row.show")}
       <ChevronDown size={12} aria-hidden />
     </button>
   );
@@ -693,7 +725,7 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, compared
           <Releases web={web} of={one.releases} />
           {alone ? (
             <Link className="flow-name" to={landedLink(web, one)}>
-              {title}
+              <span>{title}</span>
             </Link>
           ) : (
             <span className="flow-name">{title}</span>
@@ -701,6 +733,7 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, compared
           {!small && marks}
           {!small && <Environments web={web} of={extra?.environments} />}
           {!facts && <Folder row={row} onFold={onFold} />}
+          {!facts && tight && <OnTheMap web={web} of={extra?.map} />}
         </div>
         {facts && (
           <div className="row-meta">
@@ -711,14 +744,16 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, compared
                 <Folder row={row} onFold={onFold} />
               </span>
             )}
-            {!small && extra?.blocks && extra.blocks.length > 0 && (
-              <span>
+            {!small && !!(extra?.blocks?.length || extra?.map?.length) && (
+              <span className="flow-changes">
                 <Block of={extra.blocks} to={toBlock} />
+                <OnTheMap web={web} of={extra.map} />
               </span>
             )}
             {small && <Moment at={row.at} tree={tree} now={now} />}
             {small && marks}
             {small && <Environments web={web} of={extra?.environments} />}
+            {small && <OnTheMap web={web} of={extra?.map} said />}
           </div>
         )}
       </div>
@@ -727,6 +762,7 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, compared
           {!tight && (
             <span className="flow-where">
               <Block of={extra?.blocks} to={toBlock} />
+              <OnTheMap web={web} of={extra?.map} />
             </span>
           )}
           <span className="flow-sha">{alone && <ShaCopy sha={sha} to={commitLink(web, sha)} />}</span>
@@ -739,7 +775,7 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, compared
 /** One of those a row stands for. */
 const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & { row: RowOf<"sub">; extra?: Extra }) {
   const { t } = useTranslation("commits");
-  const { landed, commit, rest } = row;
+  const { landed, commit, rest, squashed } = row;
   const id = landed?.commits[0].id ?? commit?.id;
   return (
     <div className="flow-row flow-sub" data-row={row.key}>
@@ -747,7 +783,9 @@ const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & 
       <div className="flow-text">
         <div className="flow-title">
           {landed?.mr && <span className="flow-num">!{landed.mr.iid}</span>}
-          {rest ? (
+          {rest && squashed ? (
+            <Link to={`${mrLink(web, squashed)}/commits`}>{t("row.rest", { count: rest })}</Link>
+          ) : rest ? (
             <span>{t("row.rest", { count: rest })}</span>
           ) : (
             <Link className="flow-name" to={landed ? landedLink(web, landed) : commitLink(web, commit!.id)}>
@@ -755,6 +793,7 @@ const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & 
             </Link>
           )}
           <Marks web={web} branch={branch} breaking={Number(landed ? breaks(landed) : !!commit?.breaking)} extra={extra} />
+          <OnTheMap web={web} of={extra?.map} />
         </div>
       </div>
       {!small && id && (
@@ -782,7 +821,7 @@ const Pushed = memo(function Pushed({ web, tree, small, tight, now, row, at, ton
       <div className="flow-text">
         <div className="flow-title">
           <Link className="flow-name" to={commitLink(web, commits[0].id)}>
-            {subjectOf(commits[0])}
+            <span>{subjectOf(commits[0])}</span>
           </Link>
         </div>
         <div className="row-meta">

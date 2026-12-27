@@ -479,6 +479,35 @@ pub async fn chapters(e: impl PgExecutor<'_>, project_id: i64) -> Result<Vec<Cha
     .await
 }
 
+/// A commit that changed the map: its title and what it changed, without the merge request it came by.
+#[derive(Debug, Clone)]
+pub struct ChapterAlone {
+    pub sha: String,
+    pub merge_sha: Option<String>,
+    pub title: String,
+    pub changes: serde_json::Value,
+}
+
+/// The chapters of this branch's history, oldest first, when one of these commits has one, itself or as
+/// the merge that brought it; else none, as when the history kept is another branch's.
+pub async fn chapters_with(e: impl PgExecutor<'_>, project_id: i64, git_ref: &str, commits: &[String]) -> Result<Vec<ChapterAlone>> {
+    sqlx::query_as!(
+        ChapterAlone,
+        "SELECT c.sha, c.merge_sha, c.title, c.changes
+           FROM smart_view_chapters c
+           JOIN smart_view_history h ON h.project_id = c.project_id AND h.git_ref = $2
+          WHERE c.project_id = $1
+            AND EXISTS (SELECT 1 FROM smart_view_chapters x
+                         WHERE x.project_id = $1 AND (x.sha = ANY($3) OR x.merge_sha = ANY($3)))
+          ORDER BY c.id",
+        project_id,
+        git_ref,
+        commits
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Forget a project's history (the Smart View turned off).
 pub async fn drop_history(e: impl PgExecutor<'_>, project_id: i64) -> Result<()> {
     sqlx::query!("DELETE FROM smart_view_history WHERE project_id = $1", project_id).execute(e).await?;

@@ -700,6 +700,19 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     );
     assert_eq!(c["author"], json!({ "name": "Dave", "username": "dave" }));
     assert_eq!(c["changes"]["links_added"][0]["from"], "worker");
+    // the commits page says it of the commits the branch has: the worker's by the merge that brought it
+    let blocks = format!("/api/v1/projects/{p}/repository/graph/blocks?commits");
+    let one = |commit: &str, chapter: usize, names: Value| {
+        let c = &h["chapters"][chapter];
+        json!({ "commit": commit, "chapter": c["commit"], "changes": c["changes"], "names": names })
+    };
+    let (start, came) =
+        (one(&first, 0, json!({ "api": "api", "core": "core" })), one(&merge, 1, json!({ "core": "core", "worker": "worker" })));
+    assert_eq!(owner.ok_get(&format!("{blocks}={merge},{first}")).await["map_changes"], json!([start, came]), "oldest first");
+    assert_eq!(
+        owner.ok_get(&format!("{blocks}={worker}")).await["map_changes"],
+        json!([one(&worker, 1, json!({ "core": "core", "worker": "worker" }))])
+    );
     // merged, its own map gone: what it changed to the map, as the history tells it
     forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
     let changes = owner.ok_get(&format!("{mr}/blocks")).await["changes"].clone();
@@ -713,6 +726,9 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
     wait_jobs(&srv.state).await;
     let h = owner.ok_get(&history).await;
     assert_eq!(titles(&h), ["an api on a core"], "{h}");
+    let revert = must(git(&work, &["rev-parse", "HEAD"]).await);
+    let told = owner.ok_get(&format!("{blocks}={revert},{merge},{first}")).await["map_changes"].clone();
+    assert_eq!(told.as_array().unwrap().iter().map(|c| &c["commit"]).collect::<Vec<_>>(), [&json!(first)], "{told}");
 
     // turned off: it goes
     owner.ok_put(&settings, json!({ "enabled": false })).await;
@@ -1563,7 +1579,7 @@ async fn a_branch_is_read_for_a_block(pool: sqlx::PgPool) {
     ];
     push(&first, "first").await;
     let graph = format!("/api/v1/projects/{p}/repository/graph");
-    let nothing = json!({ "all": [], "changed": [] });
+    let nothing = json!({ "all": [], "changed": [], "map_changes": [] });
     let start = must(git(&work, &["rev-parse", "HEAD"]).await);
     assert_eq!(owner.ok_get(&format!("{graph}/blocks?commits={start}")).await, nothing, "the Smart View is off");
     owner.ok_put(&format!("/api/v1/projects/{p}/smart_view"), json!({ "enabled": true })).await;
@@ -1608,6 +1624,33 @@ async fn a_branch_is_read_for_a_block(pool: sqlx::PgPool) {
     let at = |i: usize| ids[i].clone();
     assert_eq!(of(&web), [(at(1), 2), (at(3), 1), (at(4), 2)]);
     assert_eq!(of(&api), [(at(1), 1), (at(2), 1), (at(4), 2)]);
+    // the first one brought them; the others changed what is in them, not the map
+    let on_map: Vec<_> = blocks["map_changes"].as_array().unwrap().iter().map(|c| (&c["commit"], &c["names"])).collect();
+    assert_eq!(on_map, [(&at(4), &json!({ &api: "api", &web: "web" }))]);
+
+    // of two merge requests, one commit alone changes the block: the rebased one has its other on the branch
+    // all the same, only the squashed one is several in one
+    let mrs = format!("/api/v1/projects/{p}/merge_requests");
+    for (name, method) in [("rebased", "rebase"), ("squashed", "squash")] {
+        must(git(&work, &["checkout", "-q", "-b", name]).await);
+        for file in ["web/a.js", "web/api/build.rs"] {
+            push_files(&srv, &work, "olivia", "acme/platform/api", name, &[(file, name)], &format!("{name}: {file}")).await;
+        }
+        let head = must(git(&work, &["rev-parse", "HEAD"]).await);
+        let mr = owner.ok_post(&mrs, json!({ "source_branch": name, "title": name })).await;
+        must(git(&work, &["checkout", "-q", "main"]).await);
+        push(&[("README.md", name)], "words").await;
+        owner.ok_post(&format!("{mrs}/{}/merge", mr["iid"]), json!({ "method": method, "sha": head })).await;
+        wait_jobs(&srv.state).await;
+        must(git(&work, &["pull", "-q", "--ff-only", &srv.http_url("olivia", "acme/platform/api"), "main"]).await);
+    }
+    let of_api = owner.ok_get(&format!("{graph}?block={api}")).await;
+    assert_eq!(
+        (&of_api["commits"][0]["subject"], &of_api["commits"][1]["subject"]),
+        (&json!("squashed"), &json!("rebased: web/api/build.rs"))
+    );
+    let its: Vec<_> = of_api["merge_requests"].as_array().unwrap().iter().map(|m| (&m["title"], &m["commits_count"])).collect();
+    assert_eq!(its, [(&json!("squashed"), &json!(2)), (&json!("rebased"), &json!(null))]);
 }
 
 /// The parts that are broken now, with who to ask: by the tests that fail in their files, or by a

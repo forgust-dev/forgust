@@ -2,7 +2,7 @@
 //! came by, what is released and deployed), and what is coming into it (the open merge requests and
 //! the branches being worked on).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 
 use super::folder_block::{of_file, stand_for};
 use super::repo::{commit_of, readable};
-use super::smart_view::{MapBlock, ShownMap, kept_if_on};
+use super::smart_view::{ChapterChanges, MapBlock, RepoMap, ShownMap, chapter_changes, kept_if_on, told as told_by_history};
 use crate::auth::{ClientIp, Principal, Viewer, heavy_read_allowed};
 use crate::error::{ApiError, ApiResult};
 use crate::services::bot::labels::is_breaking;
@@ -139,6 +139,9 @@ pub struct GraphMergeRequest {
     pub breaking: bool,
     /// A bot's (Renovate, Dependabot), that updates dependencies.
     pub update: bool,
+    /// Of one that was squashed: how many commits it had, more than one. The branch does not have them,
+    /// `merge_requests/{iid}/commits` does. None when they are on the branch, one by one or by a merge.
+    pub commits_count: Option<i32>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -291,7 +294,7 @@ pub async fn show(
         }
         None => None,
     };
-    let Line { mut commits, by, merged, next } = line;
+    let Line { mut commits, by, merged, squashed, next } = line;
     let ids: Vec<String> = commits.iter().map(|c| c.id.clone()).collect();
     let merges = commits.iter().filter(|c| c.parents.len() > 1).map(|c| (c.id.clone(), c.parents.clone())).collect();
     let (releases, running, brought, ()) = tokio::join!(
@@ -320,9 +323,11 @@ pub async fn show(
         next,
         merge_requests: merged
             .into_iter()
-            .map(|m| GraphMergeRequest {
+            .enumerate()
+            .map(|(i, m)| GraphMergeRequest {
                 breaking: is_breaking(&m.title, ""),
                 update: is_update(&m.source_branch),
+                commits_count: squashed.contains(&i).then_some(m.commits_count),
                 iid: m.iid,
                 title: m.title,
                 author_username: m.author_username,
@@ -403,6 +408,9 @@ pub struct GraphBlocks {
     pub all: Vec<BlockChoice>,
     /// Those the commits asked about change.
     pub changed: Vec<ChangedBlock>,
+    /// What those commits changed to the map itself, oldest first: a block or a link that came, went or
+    /// was renamed. A merge has one for each commit it brought that did.
+    pub map_changes: Vec<GraphMapChange>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -424,8 +432,22 @@ pub struct BlockCommit {
     pub files: usize,
 }
 
-/// The blocks of the Smart View these commits change (a merge as one change), and those there are
-/// to choose from. By the default branch's map; nothing while the Smart View is off or has no map.
+/// What a commit changed to the map, as the default branch's history tells it (`map/history`).
+#[derive(Serialize, ToSchema)]
+pub struct GraphMapChange {
+    /// The commit asked about: this one, or the merge that brought it.
+    pub commit: String,
+    /// The commit that changed the map: `commit` of its chapter in that history.
+    pub chapter: String,
+    pub changes: ChapterChanges,
+    /// What the blocks those changes name by their id are called: as the map has them now, else as the
+    /// history last knew them.
+    pub names: BTreeMap<String, String>,
+}
+
+/// The blocks of the Smart View these commits change (a merge as one change), what they changed to its
+/// map, and the blocks there are to choose from. By the default branch's map; nothing while the Smart
+/// View is off or has no map.
 #[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/blocks", params(("commits" = Option<String>, Query, description = "Whole SHAs, `,` between them: 200 at most")), responses((status = 200, body = GraphBlocks)), tag = "repository")]
 pub async fn blocks(
     State(state): State<AppState>,
@@ -437,21 +459,18 @@ pub async fn blocks(
     heavy_read_allowed(&state, &v, ip)?;
     let p = readable(&state, &v, &id).await?;
     let Some(shown) = kept_if_on(&state, &p, None).await? else { return Ok(Json(GraphBlocks::default())) };
-    let mut all: Vec<BlockChoice> = shown
-        .map
-        .blocks
-        .iter()
-        .filter(|b| !b.roots.is_empty())
-        // one whose name is only its path is called by its id, as on its own page
-        .map(|b| BlockChoice { id: b.id.clone(), name: if b.name == b.roots[0].path { b.id.clone() } else { b.name.clone() } })
-        .collect();
+    let mut all: Vec<BlockChoice> =
+        shown.map.blocks.iter().filter(|b| !b.roots.is_empty()).map(|b| BlockChoice { id: b.id.clone(), name: called(b) }).collect();
+    let commits: Vec<String> = q.commits.split(',').filter(|c| forgust_storage::is_valid_oid(c)).take(200).map(str::to_string).collect();
+    let map_changes = map_changes(&state, &p, &shown.map, &commits);
+    // one block alone: every commit changes it, which says nothing; what changed the map still does
     if all.len() < 2 {
-        return Ok(Json(GraphBlocks::default()));
+        return Ok(Json(GraphBlocks { map_changes: map_changes.await?, ..GraphBlocks::default() }));
     }
     all.sort_by_key(|b| b.name.to_lowercase());
-    let commits: Vec<String> = q.commits.split(',').filter(|c| forgust_storage::is_valid_oid(c)).take(200).map(str::to_string).collect();
     let key = ResponseCache::key(p.id, "files-changed", &[&commits.join(",")]);
-    let files: Vec<(String, Vec<String>)> = kept(&state, key, async { Ok(state.storage.files_changed(p.id, &commits).await?) }).await?;
+    let files = kept(&state, key, async { Ok(state.storage.files_changed(p.id, &commits).await?) });
+    let (files, map_changes): (Vec<(String, Vec<String>)>, _) = tokio::try_join!(files, map_changes)?;
     let stands = stand_for(&shown.map);
     let mut changed: Vec<ChangedBlock> = Vec::new();
     let mut places: HashMap<&str, usize> = HashMap::new();
@@ -471,7 +490,36 @@ pub async fn blocks(
             changed[at].commits.push(BlockCommit { sha: sha.clone(), files });
         }
     }
-    Ok(Json(GraphBlocks { all, changed }))
+    Ok(Json(GraphBlocks { all, changed, map_changes }))
+}
+
+/// A block's name; one whose name is only its path is called by its id, as on its own page.
+fn called(b: &MapBlock) -> String {
+    if b.roots.first().is_some_and(|r| r.path == b.name) { b.id.clone() } else { b.name.clone() }
+}
+
+/// What these commits changed to the map, as the default branch's history tells it: a chapter is a
+/// commit's by its own sha, or by the merge that brought it.
+async fn map_changes(state: &AppState, p: &Project, now: &RepoMap, commits: &[String]) -> ApiResult<Vec<GraphMapChange>> {
+    let Some(main) = p.default_branch.as_deref().filter(|_| !commits.is_empty()) else { return Ok(Vec::new()) };
+    let chapters = forgust_db::smart_view::chapters_with(&state.db, p.id, main, commits).await?;
+    let told = told_by_history(chapters, |c| (&c.title, &c.changes));
+    let mut names: HashMap<String, String> = HashMap::new();
+    for (_, ch) in &told {
+        let renamed = ch.blocks_renamed.iter().flat_map(|r| [&r.from, &r.to]);
+        for b in ch.blocks_added.iter().chain(&ch.blocks_removed).chain(renamed) {
+            names.insert(b.id.clone(), if b.name.contains('/') { b.id.clone() } else { b.name.clone() });
+        }
+    }
+    names.extend(now.blocks.iter().map(|b| (b.id.clone(), called(b))));
+    let of = |(c, ch): (forgust_db::smart_view::ChapterAlone, forgust_assay::Changes)| {
+        let commit = [Some(&c.sha), c.merge_sha.as_ref()].into_iter().flatten().find(|sha| commits.contains(sha))?.clone();
+        let links = ch.links_added.iter().chain(&ch.links_removed).flat_map(|l| [&l.from, &l.to]);
+        let ids = links.chain(ch.blocks_added.iter().map(|b| &b.id)).chain(ch.kinds_changed.iter().map(|k| &k.id));
+        let names = ids.filter_map(|id| Some((id.clone(), names.get(id)?.clone()))).collect();
+        Some(GraphMapChange { commit, chapter: c.sha, names, changes: chapter_changes(ch) })
+    };
+    Ok(told.into_iter().filter_map(of).collect())
 }
 
 // ------------------------------------------------------------------ what it brings
