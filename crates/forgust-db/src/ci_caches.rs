@@ -161,9 +161,9 @@ pub async fn evict(e: impl PgExecutor<'_>, project_id: i64, max_bytes: i64) -> R
     Ok(r.rows_affected())
 }
 
-/// Drop caches unused for `days`. How many went.
+/// Drop caches unused for `days` (0: never). How many went.
 pub async fn drop_unused(e: impl PgExecutor<'_>, days: i32) -> Result<u64> {
-    let r = sqlx::query!("DELETE FROM ci_caches WHERE used_at < now() - make_interval(days => $1)", days).execute(e).await?;
+    let r = sqlx::query!("DELETE FROM ci_caches WHERE $1 > 0 AND used_at < now() - make_interval(days => $1)", days).execute(e).await?;
     Ok(r.rows_affected())
 }
 

@@ -394,7 +394,7 @@ pub struct CiConfig {
     pub max_cache_bytes: u64,
     /// Shared caches one project keeps: past it, the least recently used go.
     pub max_cache_bytes_per_project: u64,
-    /// Shared caches unused this many days are dropped.
+    /// Shared caches unused this many days are dropped (0: never).
     pub cache_unused_days: u32,
     /// A running job whose runner stays silent this long is failed.
     pub stuck_timeout_secs: u64,
