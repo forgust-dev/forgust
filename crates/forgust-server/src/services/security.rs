@@ -277,7 +277,8 @@ pub struct MrSecurity {
     pub report_types: Vec<String>,
     /// Found by the merge request's pipeline, not by the default branch's.
     pub new: Vec<sdb::Finding>,
-    /// Found by the default branch's, no longer by the merge request's.
+    /// Found by the default branch's, no longer by the merge request's. Never
+    /// secrets: removed from the code, they stay in the history.
     pub fixed: Vec<sdb::Finding>,
 }
 
@@ -319,6 +320,9 @@ pub async fn for_merge_request(state: &AppState, p: &Project, mr: &forgust_db::m
     let fixed: Vec<i64> = in_base.iter().filter(|i| !in_head.contains(i)).copied().collect();
     out.new = sdb::by_ids(&state.db, &new).await?;
     out.fixed = sdb::by_ids(&state.db, &fixed).await?;
+    // of a merge request, the secrets scanner reads the new commits only: what
+    // it doesn't find may well still be there
+    out.fixed.retain(|f| f.report_type != "secret_detection");
     out.report_types = types;
     Ok(out)
 }

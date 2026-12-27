@@ -161,6 +161,42 @@ async fn findings_states_and_merge_requests(pool: sqlx::PgPool) {
     assert_eq!(dev.ok_get(&format!("{base}/{md5}")).await["state"], "dismissed");
 }
 
+/// The secrets scanner reads every file of the default branch, but only the
+/// commits of a merge request: what it leaves out there is not fixed.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_merge_request_does_not_fix_the_secrets_it_leaves(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, p) = org_project(&owner).await;
+    let mut runner = project_runner_of(&srv, &owner, p, &["scan"], false).await;
+    let work = srv.work_dir("sec-mr-secrets");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    std::fs::create_dir_all(work.join(".forgust/workflows")).unwrap();
+    std::fs::write(work.join(".forgust/workflows/ci.yml"), SCAN_CI).unwrap();
+    must(git(&work, &["add", "."]).await);
+    must(git(&work, &["commit", "-q", "-m", "init"]).await);
+    let url = srv.http_url("olivia", REPO);
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    wait_jobs(&srv.state).await;
+    let secrets = fixture("secrets.json");
+    run_job(&srv, &mut runner, &[("sast", fixture("semgrep-sast.json")), ("secret_detection", secrets.clone())]).await;
+
+    must(git(&work, &["checkout", "-q", "-b", "deps"]).await);
+    commit_file(&work, "deps.txt", "x\n", "deps").await;
+    must(git(&work, &["push", "-q", &url, "deps"]).await);
+    wait_jobs(&srv.state).await;
+    let mut none: Value = serde_json::from_slice(&secrets).unwrap();
+    assert!(!none["vulnerabilities"].as_array().unwrap().is_empty());
+    none["vulnerabilities"] = json!([]);
+    run_job(&srv, &mut runner, &[("sast", sast_without_sqli()), ("secret_detection", serde_json::to_vec(&none).unwrap())]).await;
+    owner.ok_post(&format!("/api/v1/projects/{p}/merge_requests"), json!({ "source_branch": "deps", "title": "Deps" })).await;
+
+    let s = owner.ok_get(&format!("/api/v1/projects/{p}/merge_requests/1/security")).await;
+    assert_eq!(s["report_types"], json!(["sast", "secret_detection"]), "{s}");
+    let fixed: Vec<&str> = s["fixed"].as_array().unwrap().iter().map(|f| f["report_type"].as_str().unwrap()).collect();
+    assert_eq!(fixed, ["sast"], "the SQL injection only: {s}");
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_broken_report_is_recorded_and_resolves_nothing(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
