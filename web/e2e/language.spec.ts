@@ -110,6 +110,17 @@ test.describe("in French", () => {
     if (!isMobile(page)) await expect(page.locator("main h1")).toHaveClass("visually-hidden");
   });
 
+  test("its words are asked for with the app's code, not once it runs", async ({ page }) => {
+    const asked = page.waitForRequest(/\/assets\/nav-[^/]*\.js$/);
+    // the code waits for them: asked for by it alone, they would never come
+    await page.route(/\/assets\/index-[^/]*\.js$/, async (r) => {
+      await asked;
+      await r.continue();
+    });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Vos projets" })).toBeVisible();
+  });
+
   test("its words late, English shows until they come", async ({ page }) => {
     let send = () => {};
     const late = new Promise<void>((done) => (send = done));
