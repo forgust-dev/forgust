@@ -233,6 +233,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/repository/graph/blocks", get(graph::blocks))
         .route("/projects/{id}/repository/graph/changes", get(graph::changes))
         .route("/projects/{id}/repository/graph/conflicts", get(graph::conflicts))
+        .route("/projects/{id}/repository/graph/reach", get(graph::reach))
         .route("/projects/{id}/repository/graph/open", get(graph::open))
         .route("/projects/{id}/repository/commits/{sha}/signature", get(review::commit_signature))
         .route("/projects/{id}/repository/signatures", post(review::signatures))

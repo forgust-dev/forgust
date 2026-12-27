@@ -12,6 +12,7 @@ import { ago, clock, dayName, dayTime, listed, moment } from "../../../words";
 import { BlockName } from "../blockMark";
 import { blockTitle, blockTo, isWhole } from "../blocks";
 import { StackChip } from "../MrStack";
+import { FileNames } from "../mapWords";
 import { SignatureBadge } from "../Signatures";
 import { StatusIcon, isActive, statusWord } from "../ci/Status";
 import { clashAt, geometryOf, hasFace, laneAt, linesOf, type Drawn, type Geometry } from "./lines";
@@ -931,10 +932,6 @@ export const Fold = ({ closing, children }: { closing?: boolean; children: React
 function ClashRow({ row, geometry }: { row: RowOf<"clash">; geometry: Geometry }) {
   const { t } = useTranslation("commits");
   const { iids, files } = row.clash;
-  const names = shortest(files);
-  const shown = names.length > 3 ? names.slice(0, 2) : names;
-  const said = [...shown, ...(names.length > shown.length ? [t("clash.more", { count: names.length - shown.length })] : [])];
-  const list = said.map((n, i) => (i < shown.length ? <span key={n} className="mono">{n}</span> : n));
   const [a, b] = iids.map((n) => `!${n}`);
   return (
     <div className="flow-row flow-clash" data-row={row.key}>
@@ -944,36 +941,11 @@ function ClashRow({ row, geometry }: { row: RowOf<"clash">; geometry: Geometry }
           t={t}
           i18nKey={iids.length > 2 ? "clash.many" : row.apart ? "clash.apart" : "clash.two"}
           values={{ a, b, list: listed(iids.map((n) => `!${n}`)) }}
-          components={{ files: <Files of={list} /> }}
+          components={{ files: <FileNames of={files} /> }}
         />
       </span>
     </div>
   );
-}
-/** "a, b and c", of what is drawn. */
-function Files({ of }: { of: ReactNode[] }) {
-  const { t } = useTranslation();
-  if (of.length < 2) return <>{of}</>;
-  // the words between them, by the language's own sentence
-  const [before, after = ""] = t("and", { list: "\u0000", last: "\u0001" }).split("\u0000");
-  const [and, end = ""] = after.split("\u0001");
-  return (
-    <>
-      {before}
-      {of.slice(0, -1).map((x, i) => [i > 0 && ", ", x])}
-      {and}
-      {of.at(-1)}
-      {end}
-    </>
-  );
-}
-/** Files by their last names, as much of their paths as tells them apart. */
-export function shortest(files: string[]): string[] {
-  const parts = files.map((f) => f.split("/"));
-  for (let n = 1; ; n++) {
-    const names = parts.map((p) => p.slice(-n).join("/"));
-    if (new Set(names).size === files.length || parts.every((p) => p.length <= n)) return names;
-  }
 }
 
 // ------------------------------------------------------------------ now

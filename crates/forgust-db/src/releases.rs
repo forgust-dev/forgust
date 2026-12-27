@@ -49,6 +49,27 @@ pub async fn list(e: impl PgExecutor<'_>, project_id: i64, limit: i64, offset: i
     .await
 }
 
+/// A release, by what names it.
+#[derive(Debug, Clone)]
+pub struct Out {
+    pub tag_name: String,
+    pub name: String,
+    pub released_at: DateTime<Utc>,
+}
+
+/// The releases that are out, newest first.
+pub async fn out(e: impl PgExecutor<'_>, project_id: i64, limit: i64) -> Result<Vec<Out>> {
+    sqlx::query_as!(
+        Out,
+        "SELECT tag_name, name, released_at FROM releases
+          WHERE project_id = $1 AND released_at <= now() ORDER BY released_at DESC, id DESC LIMIT $2",
+        project_id,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
 pub async fn count(e: impl PgExecutor<'_>, project_id: i64) -> Result<i64> {
     Ok(sqlx::query_scalar!("SELECT count(*) FROM releases WHERE project_id = $1", project_id).fetch_one(e).await?.unwrap_or(0))
 }

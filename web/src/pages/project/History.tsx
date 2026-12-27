@@ -13,6 +13,7 @@ import type { Ctx } from "./Project";
 import { useCiLive } from "../../shell/live";
 import { StatusIcon } from "./ci/Status";
 import { SignatureBadge, useSignatures } from "./Signatures";
+import { ReachOf, reachQuery } from "./reach";
 import { usePageTitle } from "../../shell/title";
 import { chunk } from "../../lazy";
 import { withWords } from "../../i18n";
@@ -231,7 +232,7 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
   const statuses = useCommitStatuses(ctx, id ? [id] : []);
   const signatures = useSignatures(ctx, id ? [id] : []);
   const diff = (offset: number) => `${ctx.base}/commits/${id}/diff${qs({ offset })}`;
-  useAhead(!!id && firstOf(diff));
+  useAhead(!!id && firstOf(diff), !!id && reachQuery(ctx, { commit: id }));
   return (
     <Q q={c}>
       {(commit) => {
@@ -277,6 +278,7 @@ export function Commit({ ctx, sha }: { ctx: Ctx; sha: string }) {
                     <StatusIcon status={p.status} size={16} /> {status.pipelines.length > 1 ? p.workflow : t("commit.pipeline", { iid: p.iid })}
                   </Link>
                 ))}
+                <ReachOf ctx={ctx} of={{ commit: commit.id }} />
                 <span className="grow" />
                 <Link to={`${ctx.web}/-/tree/${commit.id}`} className="btn">
                   <FolderCode size={15} /> {t("commit.browse")}

@@ -323,8 +323,20 @@ async fn own_line_of_commits(format: RefFormat, object: ObjectFormat) {
     assert_eq!(st.tags_on(1, &ids).await.unwrap(), [("v1".to_string(), ids[2].clone()), ("v2/rc".to_string(), ids[1].clone())]);
     assert!(st.tags_on(1, &[]).await.unwrap().is_empty());
     let asked: Vec<String> = ["v1", "v2", "beside", "gone"].map(String::from).to_vec();
-    let held = st.tags_in(1, &ids[2], &asked).await.unwrap();
+    let held = st.tags_in(1, Some(&ids[2]), &asked).await.unwrap();
     assert_eq!(held, [("v1".to_string(), ids[2].clone())], "`v2` is no tag, `v2/rc` was not asked for");
+    let beside = st.resolve(1, "beside").await.unwrap().unwrap();
+    let there = st.tags_in(1, None, &asked).await.unwrap();
+    assert_eq!(there, [("beside".to_string(), beside.clone()), ("v1".to_string(), ids[2].clone())]);
+
+    // which have a commit: itself, what came after it, what a merge brought; not one git does not have
+    let among = [ids[0].clone(), ids[2].clone(), ids[3].clone(), beside.clone(), "f".repeat(ids[0].len())];
+    let has = async |commit: &String| st.having(1, commit, &among).await.unwrap();
+    assert_eq!(has(&ids[2]).await, [ids[0].clone(), ids[2].clone()]);
+    assert_eq!(has(&ids[3]).await, [ids[0].clone(), ids[2].clone(), ids[3].clone(), beside.clone()]);
+    assert_eq!(has(&beside).await, [ids[0].clone(), beside.clone()]);
+    assert!(st.having(1, &ids[0], &[]).await.unwrap().is_empty());
+    assert!(matches!(st.having(1, "main", &among).await, Err(StorageError::Invalid(_))));
 
     // the files each changed, a merge's as one change
     let files = st.files_changed(1, &[ids[1].clone(), ids[4].clone(), ids[0].clone()]).await.unwrap();

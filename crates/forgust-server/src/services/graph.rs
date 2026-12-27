@@ -432,7 +432,7 @@ impl Branch<'_> {
 
     /// The commit of the line that brought `commit` to the branch: itself, or the merge that did. None when
     /// the branch does not have it.
-    async fn holds(&self, commit: &str) -> ApiResult<Option<String>> {
+    pub async fn holds(&self, commit: &str) -> ApiResult<Option<String>> {
         let mut from = self.head.to_string();
         loop {
             let ids = Branch { head: &from, ..*self }.without(None, &TrunkFilter::default()).await?;
@@ -462,7 +462,7 @@ impl Branch<'_> {
     async fn last_release(&self) -> ApiResult<Option<(Release, String)>> {
         let releases = forgust_db::releases::list(&self.state.db, self.project, RELEASES, 0).await?;
         let tags: Vec<String> = releases.iter().map(|r| r.tag_name.clone()).collect();
-        let tags: HashMap<String, String> = self.state.storage.tags_in(self.project, self.head, &tags).await?.into_iter().collect();
+        let tags: HashMap<String, String> = self.state.storage.tags_in(self.project, Some(self.head), &tags).await?.into_iter().collect();
         Ok(releases.into_iter().find_map(|r| Some((tags.get(&r.tag_name)?.clone(), r))).map(|(commit, r)| (r, commit)))
     }
 

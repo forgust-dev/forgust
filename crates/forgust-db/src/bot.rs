@@ -263,6 +263,22 @@ pub async fn backport_opened(e: impl PgExecutor<'_>, merge_request_id: i64, bran
     .map(|r| (r.iid, r.state, r.source_branch)))
 }
 
+/// The commits that brought to other branches what these brought: those the backports of the merge requests
+/// merged as one of them were merged as.
+pub async fn backported_as(e: impl PgExecutor<'_>, project_id: i64, commits: &[String]) -> Result<Vec<String>> {
+    sqlx::query_scalar!(
+        r#"SELECT b.merge_commit_sha AS "sha!" FROM merge_requests m
+             JOIN merge_request_backports k ON k.merge_request_id = m.id
+             JOIN merge_requests b ON b.id = k.opened_id
+            WHERE m.project_id = $1 AND m.state = 'merged' AND m.merge_commit_sha = ANY($2) AND b.merge_commit_sha IS NOT NULL
+            ORDER BY b.id"#,
+        project_id,
+        commits
+    )
+    .fetch_all(e)
+    .await
+}
+
 pub async fn waiting_backports(e: impl PgExecutor<'_>, merge_request_id: i64) -> Result<Vec<WaitingBackport>> {
     sqlx::query_as!(
         WaitingBackport,

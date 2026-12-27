@@ -1366,8 +1366,8 @@ impl Storage for LocalStorage {
         self.tags(repo, commits.iter().map(|c| format!("--points-at={c}")).collect(), &["refs/tags/".into()]).await
     }
 
-    async fn tags_in(&self, repo: i64, rev: &str, tags: &[String]) -> Result<Vec<(String, String)>> {
-        if !validate_rev(rev) {
+    async fn tags_in(&self, repo: i64, rev: Option<&str>, tags: &[String]) -> Result<Vec<(String, String)>> {
+        if rev.is_some_and(|r| !validate_rev(r)) {
             return Err(StorageError::Invalid("bad revision".into()));
         }
         // a pattern also matches what is below a slash: only the tags asked for are kept
@@ -1375,8 +1375,9 @@ impl Storage for LocalStorage {
         if refs.is_empty() {
             return Ok(Vec::new());
         }
-        let found = self.tags(repo, vec![format!("--merged={rev}")], &refs).await?;
-        Ok(found.into_iter().filter(|(tag, _)| tags.contains(tag)).collect())
+        let asked: HashSet<&String> = tags.iter().collect();
+        let found = self.tags(repo, rev.map(|r| format!("--merged={r}")).into_iter().collect(), &refs).await?;
+        Ok(found.into_iter().filter(|(tag, _)| asked.contains(tag)).collect())
     }
 
     async fn is_ancestor(&self, repo: i64, ancestor: &str, descendant: &str) -> Result<bool> {
@@ -1387,6 +1388,24 @@ impl Storage for LocalStorage {
         let mut c = self.git(repo);
         c.args(["merge-base", "--is-ancestor", ancestor, descendant]);
         cli::status(c, LONG).await
+    }
+
+    async fn having(&self, repo: i64, commit: &str, among: &[String]) -> Result<Vec<String>> {
+        self.ensure(repo).await?;
+        if !is_valid_oid(commit) || among.iter().any(|c| !is_valid_oid(c)) {
+            return Err(StorageError::Invalid("bad commit".into()));
+        }
+        let after: Vec<&str> = among.iter().map(String::as_str).filter(|c| *c != commit).collect();
+        let mut found: HashSet<String> = HashSet::new();
+        if !after.is_empty() {
+            let mut c = self.git(repo);
+            // all that came after it, from any of them: one walk, however many they are
+            c.args(["rev-list", "--ignore-missing", "--ancestry-path", "--stdin"]);
+            let input = format!("{}\n^{commit}\n", after.join("\n"));
+            let out = cli::run_input(c, input.into_bytes(), 64 << 20, LONG).await?;
+            found = String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect();
+        }
+        Ok(among.iter().filter(|c| *c == commit || found.contains(*c)).cloned().collect())
     }
 
     async fn merge_base(&self, repo: i64, a: &str, b: &str) -> Result<Option<String>> {

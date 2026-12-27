@@ -116,10 +116,7 @@
   "clash": {
     "two": "Une seule peut entrer telle quelle : les deux modifient <files/>",
     "apart": "Seule {{a}} ou {{b}} peut entrer telle quelle : les deux modifient <files/>",
-    "many": "{{list}} ne peuvent pas toutes entrer telles quelles : elles modifient <files/>",
-    "more_one": "{{count, number}} autre fichier",
-    "more_many": "{{count, number}} autres fichiers",
-    "more_other": "{{count, number}} autres fichiers"
+    "many": "{{list}} ne peuvent pas toutes entrer telles quelles : elles modifient <files/>"
   },
   "card": {
     "more_files_one": "et {{count, number}} autre fichier",

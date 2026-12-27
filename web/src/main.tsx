@@ -69,11 +69,11 @@ const queryClient = new QueryClient({
 
 setOnMineChanged(() => refreshMine(queryClient));
 // what needs attention in a project (its menu's notes, the Overview's For you) after a write to
-// it: once per burst; where its branches stand, by the next page that says it (a merge request
-// just opened, or merged)
+// it: once per burst; where its branches stand, and how far a change got, by the next page that says
+// it (a merge request just opened, or merged; a release)
 const attentionTimers = new Map<number, number>();
 setOnProjectWrite((id) => {
-  void queryClient.invalidateQueries({ queryKey: ["graph", id], refetchType: "none" });
+  for (const key of ["graph", "reach"]) void queryClient.invalidateQueries({ queryKey: [key, id], refetchType: "none" });
   window.clearTimeout(attentionTimers.get(id));
   attentionTimers.set(
     id,

@@ -1268,6 +1268,33 @@ pub async fn open_into(e: impl PgExecutor<'_>, project_id: i64, branches: &[Stri
     .await
 }
 
+/// An open merge request, by the two ends of its latest version.
+#[derive(Debug, Clone)]
+pub struct OpenTip {
+    pub iid: i64,
+    pub source_branch: String,
+    pub base_sha: String,
+    pub head_sha: String,
+}
+
+/// The open merge requests into a branch, the ones updated last first, without what they say.
+pub async fn open_tips(e: impl PgExecutor<'_>, project_id: i64, branch: &str, limit: i64) -> Result<Vec<OpenTip>> {
+    sqlx::query_as!(
+        OpenTip,
+        r#"SELECT m.iid, m.source_branch, d.base_sha, d.head_sha
+             FROM merge_requests m
+            CROSS JOIN LATERAL (SELECT base_sha, head_sha FROM merge_request_diffs
+                                 WHERE merge_request_id = m.id ORDER BY version DESC LIMIT 1) d
+            WHERE m.project_id = $1 AND m.target_branch = $2 AND m.state = 'opened'
+            ORDER BY m.updated_at DESC, m.id DESC LIMIT $3"#,
+        project_id,
+        branch,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// How many are open into this branch.
 pub async fn count_open_into(e: impl PgExecutor<'_>, project_id: i64, branch: &str) -> Result<i64> {
     let n = sqlx::query_scalar!(

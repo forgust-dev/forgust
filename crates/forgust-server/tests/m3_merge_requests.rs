@@ -1329,7 +1329,7 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
 
     // a private project is not there for the others
     let stranger = srv.user("sam", false).await;
-    for path in ["", "/open", "/conflicts", "/blocks"] {
+    for path in ["", "/open", "/conflicts", "/blocks", "/reach?merge_request=1"] {
         assert_eq!(stranger.get(&format!("{graph}{path}")).await.0, 404, "{path}");
     }
 }
@@ -1501,4 +1501,240 @@ async fn what_is_coming_into_a_branch(pool: sqlx::PgPool) {
     owner.ok_post(&format!("/api/v1/projects/{proj}/protected_branches"), json!({ "name": "develop" })).await;
     let iids = shown("").await.1;
     assert!(iids.contains(&develop) && !iids.contains(&feature), "{iids:?}");
+}
+
+/// What merging one does to the others: it is compared with the hundred updated last, however long ago it was itself.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_merge_request_says_which_ones_it_puts_in_conflict(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    let url = srv.http_url("olivia", REPO);
+    let mrs = format!("/api/v1/projects/{proj}/merge_requests");
+    let opens = async |branch: &str| {
+        let mr = json!({ "source_branch": branch, "target_branch": "main", "title": branch });
+        owner.ok_post(&mrs, mr).await["iid"].as_i64().unwrap()
+    };
+    let changes = async |branch: &str, from: &str, path: &str| {
+        must(git(&work, &["checkout", "-q", "-b", branch, from]).await);
+        commit_file(&work, path, branch, &format!("{branch} says so")).await;
+        must(git(&work, &["push", "-q", &url, branch]).await);
+        opens(branch).await
+    };
+    // two that change the same line, one more on top of the first, and one that changes something else
+    let (left, right) = (changes("left", "main", "said.md").await, changes("right", "main", "said.md").await);
+    let over = changes("over", "left", "said.md").await;
+    let apart = changes("apart", "main", "apart.md").await;
+    wait_jobs(&srv.state).await;
+    let of = async |iid: i64| {
+        let found = owner.ok_get(&format!("/api/v1/projects/{proj}/repository/graph/conflicts?merge_request={iid}")).await;
+        let mut iids: Vec<Vec<i64>> =
+            found.as_array().unwrap().iter().map(|c| serde_json::from_value(c["iids"].clone()).unwrap()).collect();
+        assert!(found.as_array().unwrap().iter().all(|c| c["files"] == json!(["said.md"])), "{found}");
+        iids.sort();
+        iids
+    };
+    assert_eq!(of(left).await, [[left, right]], "not the one that comes after it");
+    assert_eq!(of(right).await, [[left, right], [right, over]]);
+    assert_eq!(of(apart).await, Vec::<Vec<i64>>::new());
+
+    // a bot rebases its own: said to whoever merges the bot's, not to whoever merges the other
+    let bot = changes("renovate/lock", "main", "apart.md").await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(of(apart).await, Vec::<Vec<i64>>::new());
+    let theirs = owner.ok_get(&format!("/api/v1/projects/{proj}/repository/graph/conflicts?merge_request={bot}")).await;
+    assert_eq!(theirs, json!([{ "iids": [apart, bot], "files": ["apart.md"] }]));
+
+    // a hundred others since: it is still compared, with those among them it meets
+    let names: Vec<String> = (0..100).map(|i| format!("newer-{i}")).collect();
+    let refs: Vec<String> = names.iter().map(|n| format!("apart:refs/heads/{n}")).collect();
+    must(git(&work, &[&["push", "-q", &url], &refs.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat()).await);
+    for name in &names {
+        opens(name).await;
+    }
+    assert_eq!(of(left).await, Vec::<Vec<i64>>::new());
+    owner.ok_put(&format!("{mrs}/{right}"), json!({ "title": "right again" })).await;
+    assert_eq!(of(left).await, [[left, right]]);
+
+    // merged, it puts nothing in conflict any more, and what the other one has to do is among its own checks
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("{mrs}/{right}/merge"), json!({ "method": "squash" })).await;
+    assert_eq!((of(right).await, of(left).await), (vec![], vec![]));
+    assert_eq!(owner.ok_get(&format!("{mrs}/{left}/merge_status")).await["conflicts"], json!(["said.md"]));
+    assert_eq!(owner.get(&format!("/api/v1/projects/{proj}/repository/graph/conflicts?merge_request=999")).await.0, 404);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn how_far_a_change_got(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    let url = srv.http_url("olivia", REPO);
+    let route = format!("/api/v1/projects/{proj}/repository/graph/reach");
+    let reach = async |of: &str| owner.ok_get(&format!("{route}?{of}")).await;
+    let merge = async |iid: i64, method: &str| {
+        let m = owner.ok_post(&format!("{}/merge", mr_path(proj, iid)), json!({ "method": method })).await;
+        wait_jobs(&srv.state).await;
+        must(git(&work, &["fetch", "-q", &url, "+refs/heads/*:refs/remotes/origin/*"]).await);
+        m["merge_commit_sha"].as_str().unwrap().to_string()
+    };
+    // each environment: whether it runs it, since when, until when, by the deployment that says so
+    let when = async |iid: i64| {
+        let at: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT finished_at FROM deployments WHERE iid = $1").bind(iid).fetch_one(&srv.state.db).await.unwrap();
+        json!(at)
+    };
+    let places = |r: &Value| {
+        let one =
+            |e: &Value| (e["name"].as_str().unwrap().to_string(), e["here"].as_bool().unwrap(), e["since"].clone(), e["until"].clone());
+        r["environments"].as_array().unwrap().iter().map(one).collect::<Vec<_>>()
+    };
+    let start = must(git(&work, &["rev-parse", "main"]).await);
+
+    // open, the branch does not have it, nor any of its commits
+    let first = opened(&srv, &owner, proj, &work, "first", "main", &["first a", "first b"], "main").await;
+    let inner = must(git(&work, &["rev-parse", "first~1"]).await);
+    assert_eq!((reach(&format!("merge_request={first}")).await, reach(&format!("commit={inner}")).await), (Value::Null, Value::Null));
+    for (bad, status) in [("", 400), ("merge_request=99", 404), ("commit=nowhere", 404)] {
+        assert_eq!(owner.get(&format!("{route}?{bad}")).await.0, status, "{bad}");
+    }
+
+    // merged by a merge: it, and its commits by it. Nothing else to say of a project that neither releases nor deploys
+    let merged = merge(first, "merge").await;
+    let r = reach(&format!("merge_request={first}")).await;
+    let mr = owner.ok_get(&mr_path(proj, first)).await;
+    assert_eq!((&r["branch"], &r["commit"], &r["at"]), (&json!("main"), &json!(merged), &mr["merged_at"]));
+    assert_eq!((&r["environments"], &r["release"], &r["releases"]), (&json!([]), &json!(null), &json!(false)));
+    assert_eq!(reach(&format!("commit={inner}")).await["commit"], json!(merged));
+
+    // production first, then the closest to it; not the review app, nor what is stopped
+    let next = opened(&srv, &owner, proj, &work, "next", "main", &["next"], "main").await;
+    let next = merge(next, "squash").await;
+    for (iid, env, tier, sha, status) in [
+        (1, "production", "production", &start, "success"),
+        (2, "qa", "testing", &start, "success"),
+        (3, "staging", "staging", &start, "success"),
+        (4, "staging", "staging", &merged, "success"),
+        (5, "staging", "staging", &next, "success"),
+        (6, "production", "production", &merged, "blocked"),
+        (7, "review/first", "development", &inner, "success"),
+        (8, "old", "testing", &merged, "success"),
+    ] {
+        deployed(&srv, proj, env, tier, iid, sha, status).await;
+    }
+    for change in ["UPDATE deployments SET ref = 'first' WHERE iid = 7", "UPDATE environments SET state = 'stopped' WHERE name = 'old'"] {
+        sqlx::query(change).execute(&srv.state.db).await.unwrap();
+    }
+    let no = |name: &str| (name.to_string(), false, json!(null), json!(null));
+    let since = async |name: &str, iid: i64| (name.to_string(), true, when(iid).await, json!(null));
+    let until = async |name: &str, iid: i64| (name.to_string(), false, json!(null), when(iid).await);
+    let of_first = async || places(&reach(&format!("merge_request={first}")).await);
+    assert_eq!(of_first().await, [no("production"), since("staging", 4).await, no("qa")]);
+    assert_eq!(places(&reach(&format!("commit={next}")).await), [no("production"), since("staging", 5).await, no("qa")]);
+    // the one that waits there would bring the first, not the next; nobody's branch would, whatever it holds
+    let coming = async |of: &str| reach(of).await["environments"][0]["next"].clone();
+    let (of_first_mr, of_next) = (format!("merge_request={first}"), format!("commit={next}"));
+    assert_eq!((coming(&of_first_mr).await, coming(&of_next).await), (json!("queued"), json!(null)));
+    for (change, then) in [
+        ("status = 'running'", json!("running")),
+        ("status = 'failed'", json!("failed")),
+        ("status = 'canceled'", json!(null)),
+        ("status = 'running', ref = 'elsewhere'", json!(null)),
+        ("tag = true", json!("running")),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE deployments SET {change} WHERE iid = 6"))).execute(&srv.state.db).await.unwrap();
+        assert_eq!(coming(&of_first_mr).await, then, "{change}");
+    }
+
+    // deployed, taken back, deployed again
+    deployed(&srv, proj, "production", "production", 9, &next, "success").await;
+    assert_eq!(of_first().await[0], since("production", 9).await);
+    deployed(&srv, proj, "production", "production", 10, &start, "success").await;
+    deployed(&srv, proj, "production", "production", 11, &start, "success").await;
+    assert_eq!(of_first().await[0], until("production", 10).await);
+    deployed(&srv, proj, "production", "production", 12, &merged, "success").await;
+    deployed(&srv, proj, "production", "production", 13, &next, "success").await;
+    assert_eq!(of_first().await[0], since("production", 12).await);
+    // from beside the branch: what it has is what counts
+    must(git(&work, &["checkout", "-q", "-B", "hotfix", &merged]).await);
+    commit_file(&work, "hotfix.md", "x", "a hotfix").await;
+    must(git(&work, &["push", "-q", &url, "hotfix"]).await);
+    let hotfix = must(git(&work, &["rev-parse", "hotfix"]).await);
+    deployed(&srv, proj, "production", "production", 14, &hotfix, "success").await;
+    assert_eq!(of_first().await[0], since("production", 12).await);
+    assert_eq!(places(&reach(&format!("commit={next}")).await)[0], until("production", 14).await);
+
+    // the first release that has it, however many came since; one still to come is not out
+    let release = async |tag: &str, at: &str| {
+        let body = json!({ "tag_name": tag, "ref": at, "name": format!("Release {tag}") });
+        owner.ok_post(&format!("/api/v1/projects/{proj}/releases"), body).await["released_at"].clone()
+    };
+    release("v1", &start).await;
+    assert_eq!(
+        (&reach(&format!("merge_request={first}")).await["release"], &reach(&format!("commit={start}")).await["release"]["tag"]),
+        (&json!(null), &json!("v1"))
+    );
+    owner
+        .ok_post(
+            &format!("/api/v1/projects/{proj}/releases"),
+            json!({ "tag_name": "v99", "ref": merged, "name": "Later", "released_at": "2999-01-01T00:00:00Z" }),
+        )
+        .await;
+    assert_eq!(reach(&format!("merge_request={first}")).await["release"], json!(null));
+    let out = release("v2", &merged).await;
+    for i in 3..25 {
+        release(&format!("v{i}"), &next).await;
+    }
+    let r = reach(&format!("merge_request={first}")).await;
+    assert_eq!((&r["release"], &r["releases"]), (&json!({ "tag": "v2", "name": "Release v2", "released_at": out }), &json!(true)));
+    assert_eq!(reach(&format!("commit={next}")).await["release"]["tag"], json!("v3"));
+
+    // merged into another branch, which main has not, then has
+    must(git(&work, &["push", "-q", &url, &format!("{next}:refs/heads/develop")]).await);
+    wait_jobs(&srv.state).await;
+    let second = opened(&srv, &owner, proj, &work, "second", &next, &["second"], "develop").await;
+    let squashed = merge(second, "squash").await;
+    assert_eq!(reach(&format!("merge_request={second}")).await, Value::Null);
+    let develop = owner
+        .ok_post(
+            &format!("/api/v1/projects/{proj}/merge_requests"),
+            json!({ "source_branch": "develop", "target_branch": "main", "title": "Develop" }),
+        )
+        .await;
+    wait_jobs(&srv.state).await;
+    let into_main = merge(develop["iid"].as_i64().unwrap(), "merge").await;
+    let r = reach(&format!("merge_request={second}")).await;
+    assert_eq!((&r["commit"], &r["release"], places(&r)[0].1), (&json!(into_main), &json!(null), false));
+    assert_ne!(squashed, into_main);
+
+    // what main does not have says where it is, never where it is not yet: a hotfix that runs, a backport released
+    let r = reach(&format!("commit={hotfix}")).await;
+    assert_eq!((&r["commit"], &r["at"], &r["release"], &r["releases"]), (&json!(null), &json!(null), &json!(null), &json!(false)));
+    assert_eq!(places(&r), [since("production", 14).await]);
+    must(git(&work, &["push", "-q", &url, &format!("{start}:refs/heads/release/0.9")]).await);
+    wait_jobs(&srv.state).await;
+    let backport = opened(&srv, &owner, proj, &work, "backport", &start, &["first, again"], "release/0.9").await;
+    let backported = merge(backport, "squash").await;
+    assert_eq!(reach(&format!("merge_request={backport}")).await, Value::Null);
+    let out = release("v0.9.1", &backported).await;
+    deployed(&srv, proj, "production-eu", "production", 15, &backported, "success").await;
+    let r = reach(&format!("merge_request={backport}")).await;
+    assert_eq!((&r["commit"], &r["release"]["tag"], &r["release"]["released_at"]), (&json!(null), &json!("v0.9.1"), &out));
+    assert_eq!(places(&r), [since("production-eu", 15).await]);
+    // and the merge request it is the backport of is there too, by it, as are its commits
+    assert_eq!(of_first().await[1], no("production-eu"));
+    sqlx::query(
+        "INSERT INTO merge_request_backports (merge_request_id, branch, by_label, state, opened_id)
+         SELECT a.id, 'release/0.9', false, 'opened', b.id FROM merge_requests a, merge_requests b WHERE a.iid = $1 AND b.iid = $2",
+    )
+    .bind(first)
+    .bind(backport)
+    .execute(&srv.state.db)
+    .await
+    .unwrap();
+    let both = [since("production", 12).await, since("production-eu", 15).await];
+    assert_eq!(of_first().await[..2], both);
+    for commit in [&inner, &merged] {
+        assert_eq!(places(&reach(&format!("commit={commit}")).await)[..2], both);
+    }
+    assert_eq!(places(&reach(&format!("commit={next}")).await)[1], no("production-eu"));
+    assert_eq!(reach(&format!("merge_request={first}")).await["release"]["tag"], json!("v2"), "the first of both");
 }
