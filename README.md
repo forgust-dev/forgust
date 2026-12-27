@@ -21,12 +21,12 @@ projects and keep your team's whole workflow on your own servers.
 <table>
   <tr>
     <td align="center"><a href=".github/images/code-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/code-dark.webp"/><img src=".github/images/code-light.webp" alt="Repository"/></picture></a><br/><sub>Repository</sub></td>
+    <td align="center"><a href=".github/images/commits-tree-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/commits-tree-dark.webp"/><img src=".github/images/commits-tree-light.webp" alt="Commit graph"/></picture></a><br/><sub>Commit graph</sub></td>
     <td align="center"><a href=".github/images/merge-request-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/merge-request-dark.webp"/><img src=".github/images/merge-request-light.webp" alt="Merge request"/></picture></a><br/><sub>Merge request</sub></td>
-    <td align="center"><a href=".github/images/diff-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/diff-dark.webp"/><img src=".github/images/diff-light.webp" alt="Code review"/></picture></a><br/><sub>Code review</sub></td>
   </tr>
   <tr>
+    <td align="center"><a href=".github/images/diff-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/diff-dark.webp"/><img src=".github/images/diff-light.webp" alt="Code review"/></picture></a><br/><sub>Code review</sub></td>
     <td align="center"><a href=".github/images/pipeline-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/pipeline-dark.webp"/><img src=".github/images/pipeline-light.webp" alt="Pipeline"/></picture></a><br/><sub>Pipeline</sub></td>
-    <td align="center"><a href=".github/images/login-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/login-dark.webp"/><img src=".github/images/login-light.webp" alt="Sign in"/></picture></a><br/><sub>Sign in</sub></td>
     <td align="center"><a href=".github/images/security-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/security-dark.webp"/><img src=".github/images/security-light.webp" alt="Security findings"/></picture></a><br/><sub>Security findings</sub></td>
   </tr>
 </table>
@@ -36,24 +36,39 @@ projects and keep your team's whole workflow on your own servers.
 
 <table>
   <tr>
-    <td align="center"><a href=".github/images/job-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/job-dark.webp"/><img src=".github/images/job-light.webp" alt="Job log"/></picture></a><br/><sub>Job log</sub></td>
     <td align="center"><a href=".github/images/dashboard-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/dashboard-dark.webp"/><img src=".github/images/dashboard-light.webp" alt="Home"/></picture></a><br/><sub>Home</sub></td>
-    <td align="center"><a href=".github/images/file-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/file-dark.webp"/><img src=".github/images/file-light.webp" alt="Source file"/></picture></a><br/><sub>Source file</sub></td>
+    <td align="center"><a href=".github/images/smart-view-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/smart-view-dark.webp"/><img src=".github/images/smart-view-light.webp" alt="Smart View"/></picture></a><br/><sub>Smart View</sub></td>
+    <td align="center"><a href=".github/images/commits-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/commits-dark.webp"/><img src=".github/images/commits-light.webp" alt="Commits"/></picture></a><br/><sub>Commits</sub></td>
   </tr>
   <tr>
-    <td align="center"><a href=".github/images/commits-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/commits-dark.webp"/><img src=".github/images/commits-light.webp" alt="Commits"/></picture></a><br/><sub>Commits</sub></td>
-    <td align="center"><a href=".github/images/merge-requests-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/merge-requests-dark.webp"/><img src=".github/images/merge-requests-light.webp" alt="Merge requests"/></picture></a><br/><sub>Merge requests</sub></td>
+    <td align="center"><a href=".github/images/compare-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/compare-dark.webp"/><img src=".github/images/compare-light.webp" alt="Compare"/></picture></a><br/><sub>Compare</sub></td>
+    <td align="center"><a href=".github/images/file-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/file-dark.webp"/><img src=".github/images/file-light.webp" alt="Source file"/></picture></a><br/><sub>Source file</sub></td>
     <td align="center"><a href=".github/images/issues-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/issues-dark.webp"/><img src=".github/images/issues-light.webp" alt="Issues"/></picture></a><br/><sub>Issues</sub></td>
   </tr>
   <tr>
+    <td align="center"><a href=".github/images/merge-requests-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/merge-requests-dark.webp"/><img src=".github/images/merge-requests-light.webp" alt="Merge requests"/></picture></a><br/><sub>Merge requests</sub></td>
+    <td align="center"><a href=".github/images/merged-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/merged-dark.webp"/><img src=".github/images/merged-light.webp" alt="How far a change got"/></picture></a><br/><sub>How far a change got</sub></td>
     <td align="center"><a href=".github/images/environments-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/environments-dark.webp"/><img src=".github/images/environments-light.webp" alt="Environments"/></picture></a><br/><sub>Environments</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><a href=".github/images/job-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/job-dark.webp"/><img src=".github/images/job-light.webp" alt="Job log"/></picture></a><br/><sub>Job log</sub></td>
+    <td align="center"><a href=".github/images/workflow-check-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/workflow-check-dark.webp"/><img src=".github/images/workflow-check-light.webp" alt="Workflow check"/></picture></a><br/><sub>Workflow check</sub></td>
+    <td align="center"><a href=".github/images/analytics-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/analytics-dark.webp"/><img src=".github/images/analytics-light.webp" alt="CI analytics"/></picture></a><br/><sub>CI analytics</sub></td>
+  </tr>
+  <tr>
     <td align="center"><a href=".github/images/releases-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/releases-dark.webp"/><img src=".github/images/releases-light.webp" alt="Releases"/></picture></a><br/><sub>Releases</sub></td>
     <td align="center"><a href=".github/images/registry-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/registry-dark.webp"/><img src=".github/images/registry-light.webp" alt="Container registry"/></picture></a><br/><sub>Container registry</sub></td>
+    <td align="center"><a href=".github/images/registry-image-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/registry-image-dark.webp"/><img src=".github/images/registry-image-light.webp" alt="Container image"/></picture></a><br/><sub>Container image</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><a href=".github/images/package-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/package-dark.webp"/><img src=".github/images/package-light.webp" alt="Python package"/></picture></a><br/><sub>Python package</sub></td>
+    <td align="center"><a href=".github/images/machine-access-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/machine-access-dark.webp"/><img src=".github/images/machine-access-light.webp" alt="Machine access"/></picture></a><br/><sub>Machine access</sub></td>
+    <td align="center"><a href=".github/images/settings-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/settings-dark.webp"/><img src=".github/images/settings-light.webp" alt="Project settings"/></picture></a><br/><sub>Project settings</sub></td>
   </tr>
   <tr>
     <td align="center"><a href=".github/images/group-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/group-dark.webp"/><img src=".github/images/group-light.webp" alt="Group"/></picture></a><br/><sub>Group</sub></td>
     <td align="center"><a href=".github/images/user-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/user-dark.webp"/><img src=".github/images/user-light.webp" alt="User profile"/></picture></a><br/><sub>User profile</sub></td>
-    <td align="center"><a href=".github/images/settings-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/settings-dark.webp"/><img src=".github/images/settings-light.webp" alt="Project settings"/></picture></a><br/><sub>Project settings</sub></td>
+    <td align="center"><a href=".github/images/login-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/login-dark.webp"/><img src=".github/images/login-light.webp" alt="Sign in"/></picture></a><br/><sub>Sign in</sub></td>
   </tr>
   <tr>
     <td align="center"><a href=".github/images/profile-security-dark.webp"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/images/profile-security-dark.webp"/><img src=".github/images/profile-security-light.webp" alt="Password, 2FA and passkeys"/></picture></a><br/><sub>Password, 2FA and passkeys</sub></td>
