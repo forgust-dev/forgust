@@ -75,9 +75,9 @@
     "lines_many": "{{count}} lines",
     "lines_other": "{{count}} lines",
     "wrap": "Wrap long lines",
-    "no_wrap": "Don't wrap long lines",
     "lfs": "Stored in Git LFS ({{size}}). <a>Download</a>",
     "lfs_missing": "Stored in Git LFS ({{size}}). The object has not been uploaded.",
+    "no_wrap": "Don't wrap long lines",
     "too_large": "This file is too large to display. <a>View raw</a>.",
     "binary": "Binary file. <a>Download</a>."
   },
@@ -216,7 +216,7 @@
   },
   "compare": {
     "title": "Compare",
-    "page_title": "{{from}}...{{to}} · Compare",
+    "page_title": "{{from}}…{{to}} · Compare",
     "two": "<a><to/></a> <b>compared with <from/></b>",
     "with": "Compared with",
     "choose": "Choose…",
@@ -224,6 +224,7 @@
     "unknown": "{{ref}} is not a branch, a tag or a commit of this project.",
     "swap": "Swap the two",
     "back": "Back to commits",
+    "open_mr": "Open a merge request",
     "nothing": "<code>{{from}}</code> already has everything <code>{{to}}</code> has.",
     "same": "<code>{{to}}</code> and <code>{{from}}</code> are on the same commit.",
     "see_other_one": "See the commit {{ref}} doesn't have",
@@ -232,8 +233,7 @@
     "changes": "Changes",
     "only": "Only what {{to}} changed since the two split",
     "all": "The two share no commit: this is all that differs between them",
-    "its_mr": "Merge request !{{iid}}",
-    "open_mr": "Open a merge request"
+    "its_mr": "Merge request !{{iid}}"
   },
   "releases": {
     "title": "Releases",

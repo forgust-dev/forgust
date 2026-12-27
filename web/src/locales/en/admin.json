@@ -1,10 +1,10 @@
 {
   "words": {
     "projects_count_one": "{{count}} project",
-    "projects_count_many": "{{count}} projects",
-    "projects_count_other": "{{count}} projects",
     "projects": "Projects",
     "groups": "Groups",
+    "projects_count_many": "{{count}} projects",
+    "projects_count_other": "{{count}} projects",
     "users": "Users",
     "bots": "Bots",
     "jobs": "Jobs",
@@ -218,8 +218,8 @@
       "lfs_unused": "LFS objects no project uses (deleted after a day)",
       "registry": "Image layers and manifests without a record",
       "registry_uploads": "Image uploads no longer in progress",
-      "packages": "Package files without a record",
       "ci": "CI artifacts and job logs without a job",
+      "packages": "Package files without a record",
       "uploads": "Attachments without a record",
       "avatars": "Avatars of deleted users, projects and groups",
       "tmp": "Interrupted writes",
@@ -259,9 +259,9 @@
     "example": "For example"
   },
   "quota": {
-    "about": "Each top-level group and personal namespace gets this quota for all its projects, unless it has its own (below). A project can also have its own. Once a quota is full, new pushes, commits, merges, LFS files, CI artifacts, images, packages and uploads are refused; Owners get an email at 80% and 100%.",
     "default": "Default quota (GB)",
     "no_quota": "No quota",
+    "about": "Each top-level group and personal namespace gets this quota for all its projects, unless it has its own (below). A project can also have its own. Once a quota is full, new pushes, commits, merges, LFS files, CI artifacts, images, packages and uploads are refused; Owners get an email at 80% and 100%.",
     "field": "Quota of {{name}} (GB)",
     "edit": "Edit Quota of {{name}}",
     "unit": "GB",
@@ -346,12 +346,12 @@
     "by_name": "Name, A to Z",
     "search": "Path or name",
     "no_project": "No project matches “{{term}}”.",
-    "none_projects": "No projects yet.",
-    "no_group": "No group matches “{{term}}”.",
-    "none_groups": "No groups yet.",
     "open_mrs": "Open MRs",
     "pipelines": "Pipelines (30 d)",
+    "none_projects": "No projects yet.",
+    "no_group": "No group matches “{{term}}”.",
     "last_activity": "Last activity",
+    "none_groups": "No groups yet.",
     "repository_size": "repository {{size}}",
     "repack": "Repack",
     "created": "Created"
@@ -388,15 +388,6 @@
     "using_it_one": "{{count}} project uses it",
     "using_it_many": "{{count}} projects use it",
     "using_it_other": "{{count}} projects use it"
-  },
-  "image": {
-    "version": "Version",
-    "choose": "Choose a version",
-    "asking": "Asking the registry…",
-    "newest_only": "Only the newest versions are listed: type an older one.",
-    "none": "The registry has no version of this image.",
-    "unpinned": "The digest (@sha256:…) pinned the other version, and was removed: add this version's to pin it again.",
-    "type_it": "You can still type the version: the runners pull the image, not this server."
   },
   "instance": {
     "about": "Who can join, what a new project starts with, how long people stay signed in, AI assistants, new releases and the banner on every page.",
@@ -445,6 +436,15 @@
     "install_about": "The Overview of a public project shows the commands that install its packages, each once crates.io, npm or PyPI says the package is the project's. The server sends them the names public projects declare.",
     "install_on": "Ask the package registries"
   },
+  "image": {
+    "version": "Version",
+    "choose": "Choose a version",
+    "asking": "Asking the registry…",
+    "newest_only": "Only the newest versions are listed: type an older one.",
+    "none": "The registry has no version of this image.",
+    "unpinned": "The digest (@sha256:…) pinned the other version, and was removed: add this version's to pin it again.",
+    "type_it": "You can still type the version: the runners pull the image, not this server."
+  },
   "banner": {
     "title": "Banner",
     "about": "One line of plain text on every page, signed out too.",
@@ -472,7 +472,6 @@
     "image_hint": "The version CI tests against is the default",
     "at_once": "Runs at once",
     "pull": "Image pull credentials",
-    "pull_use": "When Renovate's image is in a registry that asks for a login: the runner pulls it with them, and the job can't read them.",
     "remove_pull": "Remove the credentials",
     "config": "Configuration",
     "config_about": "What the onboarding merge request proposes, and what every run is given.",
@@ -481,11 +480,12 @@
     "env": "More variables",
     "env_hint": "One NAME=value per line, given to every run and shown in its job: no secrets",
     "github": "github.com token",
-    "github_hint": "For changelogs, and to find the tools that update lockfiles. Use a token with no scopes: every run has it.",
-    "no_github": "No github.com token is set: GitHub may limit the runs' requests, and merge requests then come without their lockfile updated. Add one under Configuration.",
     "remove_github": "Remove the github.com token",
     "no_rules": "None. This instance's container registry needs none.",
-    "rules_about": "Credentials every project's runs use for a host; a project's own win for the same host."
+    "rules_about": "Credentials every project's runs use for a host; a project's own win for the same host.",
+    "pull_use": "When Renovate's image is in a registry that asks for a login: the runner pulls it with them, and the job can't read them.",
+    "github_hint": "For changelogs, and to find the tools that update lockfiles. Use a token with no scopes: every run has it.",
+    "no_github": "No github.com token is set: GitHub may limit the runs' requests, and merge requests then come without their lockfile updated. Add one under Configuration."
   },
   "scanning": {
     "about": "Built-in scanners for code, secrets, dependencies, infrastructure files and container images, run on the instance's Forgust runners only, without projects' CI/CD variables.",
@@ -580,32 +580,6 @@
     "memory": "Memory (MiB)",
     "memory_hint": "256 to 65536"
   },
-  "actions": {
-    "search": "Action, commit or project",
-    "sources": "Where actions may come from",
-    "default": "<code>owner/repo@v1</code> comes from",
-    "no_default": "nowhere: workflows give an action's full URL",
-    "allowed": "Allowed sources",
-    "any": "any",
-    "set_in": "Set in the config file (<code>ci.actions_default</code>, <code>ci.action_sources</code>).",
-    "action": "Action",
-    "projects": "Used by",
-    "last_used": "Last used",
-    "kinds": {
-      "action": "Git repository",
-      "image": "Docker image",
-      "action_image": "Image of an action",
-      "function": "Function"
-    },
-    "not_allowed": "Not allowed",
-    "not_allowed_about": "The sources set now don't have it: a new pipeline that uses it fails.",
-    "more_one": "and {{count}} more",
-    "more_many": "and {{count}} more",
-    "more_other": "and {{count}} more",
-    "none": "No action used yet. The list fills as pipelines run; one not used for {{days}} days leaves it.",
-    "none_found": "No action matches “{{term}}”.",
-    "about": "What pipelines used in the last {{days}} days, and the commit or digest each project's last one took. Actions built into Forgust and a repository's own are not listed."
-  },
   "secrets": {
     "about": "Keeps keys and secrets outside Forgust, in OpenBao or HashiCorp Vault. Set it up in the config file's <code>[secret_storage]</code>, then restart Forgust. <a>How to set it up</a>",
     "none": "No secret storage is set up",
@@ -675,5 +649,31 @@
       "folder": "folder <code>{{name}}</code>",
       "role": "role <code>{{name}}</code>"
     }
+  },
+  "actions": {
+    "search": "Action, commit or project",
+    "sources": "Where actions may come from",
+    "default": "<code>owner/repo@v1</code> comes from",
+    "no_default": "nowhere: workflows give an action's full URL",
+    "allowed": "Allowed sources",
+    "any": "any",
+    "set_in": "Set in the config file (<code>ci.actions_default</code>, <code>ci.action_sources</code>).",
+    "action": "Action",
+    "projects": "Used by",
+    "last_used": "Last used",
+    "kinds": {
+      "action": "Git repository",
+      "image": "Docker image",
+      "action_image": "Image of an action",
+      "function": "Function"
+    },
+    "not_allowed": "Not allowed",
+    "not_allowed_about": "The sources set now don't have it: a new pipeline that uses it fails.",
+    "more_one": "and {{count}} more",
+    "more_many": "and {{count}} more",
+    "more_other": "and {{count}} more",
+    "none": "No action used yet. The list fills as pipelines run; one not used for {{days}} days leaves it.",
+    "none_found": "No action matches “{{term}}”.",
+    "about": "What pipelines used in the last {{days}} days, and the commit or digest each project's last one took. Actions built into Forgust and a repository's own are not listed."
   }
 }

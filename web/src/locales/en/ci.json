@@ -130,16 +130,16 @@
     "retry_both": "Retry failed and canceled jobs",
     "retry_failed": "Retry failed jobs",
     "retry_canceled": "Retry canceled jobs",
-    "retry_followers": "Start the next workflows",
     "source_by": "{{source}} by {{name}}",
     "mr": "Merge request !{{iid}}",
     "mr_label": "Merge request !{{iid}}: {{title}}",
     "workflow": "Workflow",
-    "upstream": "Started after",
-    "upstream_n": "{{workflow}} #{{iid}}",
     "ref": "Ref",
     "could_not_run": "This pipeline could not run.",
-    "graph": "Graph"
+    "graph": "Graph",
+    "retry_followers": "Start the next workflows",
+    "upstream": "Started after",
+    "upstream_n": "{{workflow}} #{{iid}}"
   },
   "manual": {
     "waiting": "Waiting for you",
@@ -335,8 +335,8 @@
     "no_jobs": "No jobs yet.",
     "older": "Older jobs",
     "now": "Now <step/>, <time/>",
-    "took": "took <time/>",
     "shows_upgraded": "Its processors, memory and disks show once its runner is upgraded.",
+    "took": "took <time/>",
     "shows_connected": "Its processors, memory and disks show once its runner connects.",
     "processors": "Processors",
     "memory": "Memory",
@@ -361,7 +361,6 @@
     "others": "Other projects: {{size}}."
   },
   "image": "Image",
-  "markdown": "Markdown",
   "secret_storage": "Secret storage",
   "var": {
     "hint": "Values given to jobs as environment variables.",
@@ -397,6 +396,7 @@
     "edit_key": "Edit {{key}}",
     "delete_key": "Delete {{key}}"
   },
+  "markdown": "Markdown",
   "settings": {
     "sub": "Pipelines, runners, variables, environments and Pages of this project.",
     "pipelines_hint": "What happens to older pipelines. A job's timeout and clone depth are set in its workflow.",
@@ -421,16 +421,6 @@
     "remove": "Remove",
     "remove_label": "Remove {{path}}"
   },
-  "pipeline_badge": {
-    "title": "Pipeline badge",
-    "hint": "For a README: what the pipelines of a branch's latest commit say together, or one workflow's latest with <workflow/>.",
-    "alt": "Pipelines of {{branch}}"
-  },
-  "coverage_badge": {
-    "title": "Coverage badge",
-    "hint": "For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the <code>coverage</code> keyword (or one job's, with <job/>).",
-    "alt": "Coverage of {{branch}}"
-  },
   "protected_envs": {
     "title": "Protected environments",
     "hint": "Only these roles may deploy to (or stop) matching environments; others' jobs fail.",
@@ -451,6 +441,16 @@
     "only_owners": "Only Owners can deploy to it or stop it",
     "only_maintainers": "Only Maintainers can deploy to it or stop it",
     "only_developers": "Only Developers and Maintainers can deploy to it or stop it"
+  },
+  "pipeline_badge": {
+    "title": "Pipeline badge",
+    "hint": "For a README: what the pipelines of a branch's latest commit say together, or one workflow's latest with <workflow/>.",
+    "alt": "Pipelines of {{branch}}"
+  },
+  "coverage_badge": {
+    "title": "Coverage badge",
+    "hint": "For a README: a branch's coverage in its latest successful pipeline, the average of what its jobs read from their logs with the <code>coverage</code> keyword (or one job's, with <job/>).",
+    "alt": "Coverage of {{branch}}"
   },
   "pages": {
     "title": "Pages",
@@ -580,33 +580,33 @@
     "queued": "Queued",
     "finished": "Finished",
     "attempt": "Attempt",
-    "attempt_n": "Attempt {{n}}",
     "stops": "Stops",
+    "attempt_n": "Attempt {{n}}",
     "deploys_to": "Deploys to",
     "newer": "A newer attempt exists",
     "with_code": "{{reason}} (exit code {{code}})",
     "allowed": "{{why}}, allowed to fail",
-    "facts": "Runner, image and times",
     "delayed": "This is a delayed job: it starts {{date}} ({{when}}).",
+    "facts": "Runner, image and times",
     "resource_group": "Waiting for another job of its resource group to finish.",
     "artifacts_one": "{{count}} artifact",
     "artifacts_many": "{{count}} artifacts",
     "artifacts_other": "{{count}} artifacts",
+    "kept_until": "kept until {{date}}",
     "images_one": "{{count}} image",
     "images_many": "{{count}} images",
     "images_other": "{{count}} images",
     "charts_one": "{{count}} chart",
     "charts_many": "{{count}} charts",
-    "charts_other": "{{count}} charts",
-    "kept_until": "kept until {{date}}"
+    "charts_other": "{{count}} charts"
   },
   "log": {
-    "line": "Line {{n}}",
     "timestamps": "Timestamps",
-    "wrap": "Wrap",
-    "wrap_hint": "Wrap long lines",
     "follow": "Follow",
+    "wrap": "Wrap",
+    "line": "Line {{n}}",
     "loading": "Loading the log…",
+    "wrap_hint": "Wrap long lines",
     "waiting": "Waiting for the runner…",
     "none": "This job has no log.",
     "cut": "The log could not be read to its end. Reload the page to try again."
@@ -675,23 +675,6 @@
     "last_deployed": "last deployed {{when}}",
     "label": "Environment {{name}}",
     "never": "never deployed",
-    "next_queued": "#{{iid}} is queued",
-    "next_waits": "#{{iid}} waits to be started",
-    "next_runs": "#{{iid}} is deploying",
-    "next_failed": "#{{iid}} failed",
-    "up_to_date": "up to date with {{ref}}",
-    "behind_one": "{{count, number}} commit behind {{ref}}",
-    "behind_many": "{{count, number}} commits behind {{ref}}",
-    "behind_other": "{{count, number}} commits behind {{ref}}",
-    "behind_breaking_one": "{{count, number}} commit behind {{ref}}, {{breaking}}",
-    "behind_breaking_many": "{{count, number}} commits behind {{ref}}, {{breaking}}",
-    "behind_breaking_other": "{{count, number}} commits behind {{ref}}, {{breaking}}",
-    "brought_one": "brought {{count, number}} commit",
-    "brought_many": "brought {{count, number}} commits",
-    "brought_other": "brought {{count, number}} commits",
-    "went_back_one": "went back {{count, number}} commit",
-    "went_back_many": "went back {{count, number}} commits",
-    "went_back_other": "went back {{count, number}} commits",
     "stops": "stops {{when}}",
     "open": "Open",
     "stop": "Stop",
@@ -719,10 +702,27 @@
     "count_other": "{{count}} deployments",
     "stops_itself": "Stops by itself {{when}}",
     "stop_job": "Its stop job",
+    "next_queued": "#{{iid}} is queued",
+    "next_waits": "#{{iid}} waits to be started",
     "created": "Created {{when}}",
     "live": "Live",
+    "next_runs": "#{{iid}} is deploying",
     "took": "took {{time}}",
-    "job": "Job"
+    "next_failed": "#{{iid}} failed",
+    "up_to_date": "up to date with {{ref}}",
+    "job": "Job",
+    "behind_one": "{{count, number}} commit behind {{ref}}",
+    "behind_many": "{{count, number}} commits behind {{ref}}",
+    "behind_other": "{{count, number}} commits behind {{ref}}",
+    "behind_breaking_one": "{{count, number}} commit behind {{ref}}, {{breaking}}",
+    "behind_breaking_many": "{{count, number}} commits behind {{ref}}, {{breaking}}",
+    "behind_breaking_other": "{{count, number}} commits behind {{ref}}, {{breaking}}",
+    "brought_one": "brought {{count, number}} commit",
+    "brought_many": "brought {{count, number}} commits",
+    "brought_other": "brought {{count, number}} commits",
+    "went_back_one": "went back {{count, number}} commit",
+    "went_back_many": "went back {{count, number}} commits",
+    "went_back_other": "went back {{count, number}} commits"
   },
   "tests": {
     "in_job": "in {{job}}",
