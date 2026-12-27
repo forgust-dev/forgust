@@ -17,13 +17,27 @@ const UNITS: [number, Intl.RelativeTimeFormatUnit][] = [
   [60, "minute"],
 ];
 
+/** What `make` makes, once for a language and options: a list says a time on each of its rows, and what writes one is
+ *  longer to make than to use. */
+function kept<T>(make: (lng: string, how: object) => T) {
+  const all = new Map<string, T>();
+  return (lng: string, how: object = {}) => {
+    const key = lng + JSON.stringify(how);
+    let its = all.get(key);
+    if (!its) all.set(key, (its = make(lng, how)));
+    return its;
+  };
+}
+const relative = kept((lng, how: Intl.RelativeTimeFormatOptions) => new Intl.RelativeTimeFormat(lng, how));
+const dates = kept((lng, how: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(lng, how));
+
 /** How long ago: "just now", "3 minutes ago", "il y a 3 minutes". */
 export function ago(ts: string): string {
   const s = (Date.now() - Date.parse(ts)) / 1000;
   const unit = UNITS.find(([size]) => s >= size);
   if (!unit) return i18next.t("just_now");
   // the number and its unit on one line: "19 days" never breaks after 19
-  return new Intl.RelativeTimeFormat(i18next.language).format(-Math.floor(s / unit[0]), unit[1]).replace(/(\d) /, "$1\u00a0");
+  return relative(i18next.language).format(-Math.floor(s / unit[0]), unit[1]).replace(/(\d) /, "$1\u00a0");
 }
 
 /** How long until a moment to come: "in 5 minutes", "dans 5 minutes". One already past (a
@@ -40,11 +54,13 @@ export function until(ts: string): string {
     [86400 * 30, "month", Infinity],
   ];
   const [size, unit] = units.find(([size, , next]) => Math.round(s / size) < next)!;
-  return new Intl.RelativeTimeFormat(i18next.language).format(Math.round(s / size), unit).replace(/(\d) /, "$1\u00a0");
+  return relative(i18next.language).format(Math.round(s / size), unit).replace(/(\d) /, "$1\u00a0");
 }
 
 /** A day, or a part of it, as the reader's language writes it. */
-export const inLocale = (d: Date, how: Intl.DateTimeFormatOptions) => d.toLocaleDateString(locale(), how);
+export const inLocale = (d: Date, how: Intl.DateTimeFormatOptions) =>
+  // no date at all: a formatter throws on it, this says so
+  Number.isNaN(d.getTime()) ? d.toLocaleDateString(locale()) : dates(locale(), how).format(d);
 
 /** A date (`YYYY-MM-DD`, or a moment) in a few letters, without a time zone shift: "3 Dec 2026". */
 export function day(d: string): string {
@@ -52,22 +68,14 @@ export function day(d: string): string {
   return inLocale(d.length === 10 ? new Date(y, m - 1, dd) : new Date(d), { day: "numeric", month: "short", year: "numeric" });
 }
 
-/** By locale: a list says a time on each of its rows, and what writes one is longer to make than to use. */
-const clocks = new Map<string, Intl.DateTimeFormat>();
-
 /** A time of day, on 24 hours: "14:12". */
-export function clock(at: number | string): string {
-  const lng = locale();
-  const its = clocks.get(lng) ?? new Intl.DateTimeFormat(lng, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  clocks.set(lng, its);
-  return its.format(new Date(at));
-}
+export const clock = (at: number | string) => dates(locale(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
 
 /** "today" or "yesterday", when it is: by the calendar, a day the clocks change has not 24 hours. */
 function near(at: number, now: number): string | undefined {
   const [day, today] = [at, now].map((t) => new Date(t)).map((d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   const days = (day - today) / 86_400_000;
-  return days === 0 || days === -1 ? new Intl.RelativeTimeFormat(i18next.language, { numeric: "auto" }).format(days, "day") : undefined;
+  return days === 0 || days === -1 ? relative(i18next.language, { numeric: "auto" }).format(days, "day") : undefined;
 }
 /** "Dec 23", its year with it when that is not this one. */
 const dated = (at: number, now: number) => ({ day: "numeric", month: "short", year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric" }) as const;
