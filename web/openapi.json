@@ -24959,7 +24959,7 @@
             "items": {
               "$ref": "#/components/schemas/Finding"
             },
-            "description": "Found by the default branch's, no longer by the merge request's."
+            "description": "Found by the default branch's, no longer by the merge request's. Never\nsecrets: removed from the code, they stay in the history."
           },
           "head_pipeline_iid": {
             "type": [

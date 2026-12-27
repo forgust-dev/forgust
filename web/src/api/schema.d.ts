@@ -11444,7 +11444,10 @@ export interface components {
              * @description The default branch's newest one.
              */
             base_pipeline_iid?: number | null;
-            /** @description Found by the default branch's, no longer by the merge request's. */
+            /**
+             * @description Found by the default branch's, no longer by the merge request's. Never
+             *     secrets: removed from the code, they stay in the history.
+             */
             fixed: components["schemas"]["Finding"][];
             /**
              * Format: int64
