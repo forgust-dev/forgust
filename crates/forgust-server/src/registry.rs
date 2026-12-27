@@ -363,6 +363,11 @@ fn part_key(upload: uuid::Uuid, n: i32) -> String {
     format!("registry/uploads/{upload}/{n}")
 }
 
+/// Where an upload's parts are put together, until it is the blob's file.
+fn joined_key(upload: uuid::Uuid) -> String {
+    format!("registry/uploads/{upload}/joined")
+}
+
 /// The request's repository, checked against the token for `action`.
 struct Target {
     project: Project,
@@ -718,13 +723,19 @@ async fn remove_parts(state: &AppState, id: uuid::Uuid, parts: i32) {
     }
 }
 
+/// Everything an upload given up on may have left: its parts, and the file they were joined into.
+async fn remove_upload_files(state: &AppState, id: uuid::Uuid, parts: i32) {
+    remove_parts(state, id, parts).await;
+    let _ = state.blobs.delete(&joined_key(id)).await;
+}
+
 /// Check the parts against `digest`, put the blob in place, link it.
 async fn complete(state: &AppState, t: &Target, id: uuid::Uuid, repository_id: i64, digest: &str) -> RegResult<Response> {
     let u = rdb::upload(&state.db, id, repository_id).await?.ok_or_else(RegError::upload_unknown)?;
     let bad = |state: &AppState| {
         let state = state.clone();
         async move {
-            remove_parts(&state, u.id, u.parts).await;
+            remove_upload_files(&state, u.id, u.parts).await;
             let _ = rdb::delete_upload(&state.db, u.id).await;
             RegError::new(StatusCode::BAD_REQUEST, "DIGEST_INVALID", "provided digest did not match uploaded content")
         }
@@ -738,7 +749,7 @@ async fn complete(state: &AppState, t: &Target, id: uuid::Uuid, repository_id: i
         part_key(u.id, 0)
     } else {
         // several parts (or none): join them, hashing again
-        let joined = format!("registry/uploads/{}/joined", u.id);
+        let joined = joined_key(u.id);
         let blobs = state.blobs.clone();
         let keys: Vec<String> = (0..u.parts).map(|n| part_key(u.id, n)).collect();
         let stream = futures::stream::iter(keys)
@@ -758,7 +769,6 @@ async fn complete(state: &AppState, t: &Target, id: uuid::Uuid, repository_id: i
         state.blobs.put_stream(&joined, stream).await?;
         let got = format!("sha256:{}", hashed.finish().0);
         if got != digest {
-            let _ = state.blobs.delete(&joined).await;
             return Err(bad(state).await);
         }
         remove_parts(state, u.id, u.parts).await;
@@ -784,7 +794,7 @@ async fn complete(state: &AppState, t: &Target, id: uuid::Uuid, repository_id: i
 
 async fn cancel_upload(state: &AppState, t: &Target, id: &str) -> RegResult<Response> {
     let u = upload_of(state, t, id).await?;
-    remove_parts(state, u.id, u.parts).await;
+    remove_upload_files(state, u.id, u.parts).await;
     rdb::delete_upload(&state.db, u.id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -1175,7 +1185,7 @@ pub async fn tag_names(state: &AppState, principal: &Principal, image: &forgust_
 /// policies, then garbage collection.
 pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     for (id, parts) in rdb::stale_uploads(&state.db).await? {
-        remove_parts(state, id, parts).await;
+        remove_upload_files(state, id, parts).await;
         rdb::delete_upload(&state.db, id).await?;
     }
     // after an upgrade, some at each turn
