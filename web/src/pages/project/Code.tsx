@@ -57,16 +57,24 @@ export function useResolved(ctx: Ctx, refAndPath: string, keep = false) {
   });
 }
 
+/** What a picker offers: the branches, then the tags, then what is read now when it is neither (a commit).
+ *  `full`: there may be more of them than the lists hold. */
+export function useRefOptions(ctx: Ctx, current: string) {
+  const { t } = useTranslation("code");
+  const branches = useBranches(ctx, { later: true }).data ?? [];
+  const tags = useTags(ctx, { later: true }).data ?? [];
+  const options = [
+    ...branches.map((b) => ({ value: b.name, label: b.name, group: t("branches.title") })),
+    ...tags.filter((x) => !branches.some((b) => b.name === x.name)).map((x) => ({ value: x.name, label: x.name, group: t("tags.title") })),
+  ];
+  if (current && !options.some((o) => o.value === current)) options.unshift({ value: current, label: refName(current), group: t("ref.commit") });
+  return { options, full: Math.max(branches.length, tags.length) >= REFS };
+}
+
 export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: string; path: string; kind: "tree" | "blob" | "blame" | "commits" }) {
   const { t } = useTranslation("code");
   const nav = useNavigate();
-  const branches = useBranches(ctx, { later: true });
-  const tags = useTags(ctx, { later: true });
-  const options = [
-    ...(branches.data ?? []).map((b) => ({ value: b.name, label: b.name, group: t("branches.title") })),
-    ...(tags.data ?? []).filter((x) => !(branches.data ?? []).some((b) => b.name === x.name)).map((x) => ({ value: x.name, label: x.name, group: t("tags.title") })),
-  ];
-  if (!options.some((o) => o.value === current)) options.unshift({ value: current, label: refName(current), group: t("ref.commit") });
+  const { options } = useRefOptions(ctx, current);
   return (
     <Select
       className="ref-picker"
@@ -74,19 +82,21 @@ export function RefPicker({ ctx, current, path, kind }: { ctx: Ctx; current: str
       style={{ fontFamily: "var(--mono)", fontSize: 13, fontWeight: 600 }}
       value={current}
       label={t("ref.label")}
-      onChange={(v) => nav(kind === "tree" ? filesLink(ctx.web, v, path) : `${ctx.web}/-/${kind}/${v}${path ? `/${path}` : ""}`)}
+      onChange={(v) => nav(refLink(ctx.web, kind, v, path))}
       options={options}
     />
   );
 }
 
+/** The branches, and the tags, a picker holds: a menu of more is no use, their pages search. */
+const REFS = 1000;
+
 /** A project's branches and tags, shared by every page that offers them. `later`: what a
  *  list still closed offers, which its page does not wait for. */
 export const useBranches = (ctx: Ctx, { enabled = true, later = false } = {}) =>
-  // a thousand at most: a menu of more is no use, their pages search
-  useQuery({ queryKey: ["branches", ctx.p.id, ""], queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches?per_page=1000`), enabled, meta: { later } });
+  useQuery({ queryKey: ["branches", ctx.p.id, ""], queryFn: () => api.get<S["BranchDto"][]>(`${ctx.base}/branches?per_page=${REFS}`), enabled, meta: { later } });
 export const useTags = (ctx: Ctx, { enabled = true, later = false } = {}) =>
-  useQuery({ queryKey: ["tags", ctx.p.id], queryFn: () => api.get<S["TagDto"][]>(`${ctx.base}/tags?per_page=1000`), enabled, meta: { later } });
+  useQuery({ queryKey: ["tags", ctx.p.id], queryFn: () => api.get<S["TagDto"][]>(`${ctx.base}/tags?per_page=${REFS}`), enabled, meta: { later } });
 
 /** How many of them a page of their lists has. */
 export const REFS_PER_PAGE = 100;

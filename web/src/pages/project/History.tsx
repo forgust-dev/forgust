@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, queryOptions, useAhead, useQuery } from "../../api/query";
 import { ArrowLeftRight, ChevronDown, ChevronUp, FolderCode, GitCommitHorizontal } from "lucide-react";
-import { api, encPath, qs, refName, type S } from "../../api/client";
+import { api, byHundreds, encPath, qs, refName, type S } from "../../api/client";
 import { ago, inLocale } from "../../words";
 import { Avatar, Empty, GitPerson, ListHead, Q, ShaCopy, Pager, StateBadge } from "../../components/ui";
 import { useListAddress } from "../../components/listAddress";
@@ -17,11 +17,11 @@ import { usePageTitle } from "../../shell/title";
 import { chunk } from "../../lazy";
 import { withWords } from "../../i18n";
 
-/** Latest pipeline status per commit, for lists (200 at a time); `on` a branch, what its own say too. */
+/** Latest pipeline status per commit, for lists; `on` a branch, what its own say too. */
 export const commitStatusesQuery = (ctx: Ctx, shas: string[], on?: string) =>
   queryOptions({
     queryKey: ["commit-statuses", ctx.p.id, shas.join(","), on],
-    queryFn: () => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: shas.join(","), ref: on })}`),
+    queryFn: async () => (await byHundreds(shas, (some) => api.get<S["CommitStatus"][]>(`/projects/${ctx.p.id}/commit_statuses${qs({ shas: some.join(","), ref: on })}`))).flat(),
     enabled: shas.length > 0 && ctx.p.can_read_code,
     staleTime: 10_000,
     // a mark at the end of a row: its page does not wait for it
