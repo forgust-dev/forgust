@@ -80,6 +80,11 @@ async fn the_scan_reports_what_nothing_references(pool: sqlx::PgPool) {
         .unwrap();
     sql("UPDATE projects SET avatar_at = now() WHERE id = $1").bind(project).execute(db).await.unwrap();
     sql("INSERT INTO blob_deletions (blob_key) VALUES ('ci/artifacts/9/9/queued')").execute(db).await.unwrap();
+    sql("INSERT INTO ci_caches (project_id, key, blob_key, size, sha256) VALUES ($1, 'npm', 'ci/caches/1/kept', 2, '00')")
+        .bind(project)
+        .execute(db)
+        .await
+        .unwrap();
 
     // the bucket: old objects (a day and more), and a recent one
     let dir = srv.state.cfg.blobs_dir();
@@ -120,7 +125,12 @@ async fn the_scan_reports_what_nothing_references(pool: sqlx::PgPool) {
 
     admin.ok_post("/api/v1/admin/storage/scan", json!({})).await;
     wait_jobs(&srv.state).await;
-    let scan = admin.ok_get("/api/v1/admin/storage").await["scan"].clone();
+    let s = admin.ok_get("/api/v1/admin/storage").await;
+    // the total counts every kind, CI caches too
+    assert_eq!(s["kinds"]["ci_caches"], 2, "{s}");
+    let kinds: i64 = s["kinds"].as_object().unwrap().values().map(|v| v.as_i64().unwrap()).sum();
+    assert_eq!(s["total"].as_i64().unwrap(), kinds + s["code_index"]["bytes"].as_i64().unwrap_or(0), "{s}");
+    let scan = s["scan"].clone();
     assert_eq!(scan["complete"], true, "{scan}");
     let orphans = scan["orphans"].as_array().unwrap();
     for (family, key) in &gone {

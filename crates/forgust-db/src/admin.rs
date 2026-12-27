@@ -163,6 +163,15 @@ pub struct StorageKinds {
     pub uploads: i64,
 }
 
+impl StorageKinds {
+    /// Every kind together. Destructured without `..`: a new kind does not
+    /// compile until it is counted here.
+    pub fn total(&self) -> i64 {
+        let Self { repositories, lfs, artifacts, ci_caches, job_logs_archived, job_logs_live, registry, packages, uploads } = self;
+        repositories + lfs + artifacts + ci_caches + job_logs_archived + job_logs_live + registry + packages + uploads
+    }
+}
+
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ProjectStorage {
     pub project_id: i64,
