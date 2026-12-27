@@ -264,7 +264,7 @@ fn build_defs() -> Vec<Def> {
         Def {
             name: "list_environments",
             title: "List environments",
-            description: "Environments and their last deployment.",
+            description: "Environments: what runs in each (`live`), how far behind the default branch it is, and their last deployment.",
             write: false,
             schema: object(json!({ "project_id": project() }), &["project_id"]),
         },
@@ -1489,7 +1489,9 @@ async fn run_first(c: &Caller, name: &str, a: &Value, more: &mut bool) -> R {
             .await?;
             Ok(v)
         }
-        "list_environments" => call_api(api::environments::list(st(c), viewer(c), Path(project_arg(a)?), q(json!({}))?).await).await,
+        "list_environments" => {
+            call_api(api::environments::list(st(c), viewer(c), Path(project_arg(a)?), q(json!({ "details": true }))?).await).await
+        }
         "get_renovate_status" => call_api(api::renovate::get(st(c), signed(c), Path(project_arg(a)?)).await).await,
         // ---- writes
         "create_issue" => {

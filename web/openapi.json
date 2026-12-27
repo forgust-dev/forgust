@@ -4713,8 +4713,28 @@
         "tags": [
           "ci"
         ],
-        "summary": "Environments of the project, their last deployment and whether you may stop each (`state`: available, stopped, all).",
+        "summary": "Environments of the project: what runs in each, their last deployment and whether you may stop them.",
         "operationId": "list",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "available (default), stopped, or all.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "details",
+            "in": "query",
+            "description": "Also how far behind the default branch each is (`behind`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -8658,6 +8678,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GraphBlocks"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/repository/graph/changes": {
+      "get": {
+        "tags": [
+          "repository"
+        ],
+        "summary": "What changes where a branch, a tag or a commit takes the place of another one: what a deployment\nor a release brings, or takes back.",
+        "operationId": "changes",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "Branch, tag or commit that is deployed or released; the default branch without one.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "not",
+            "in": "query",
+            "description": "Branch, tag or commit it takes the place of.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphChanges"
                 }
               }
             }
@@ -13176,6 +13236,17 @@
             "$ref": "#/components/schemas/Deployment",
             "description": "Its last deployment, the one to run again or to start (the Overview's For you)."
           },
+          "live": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Deployment",
+                "description": "What runs there meanwhile, which it would take the place of; none when nothing went through yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -14263,6 +14334,31 @@
             "type": "integer",
             "description": "How many more than listed.",
             "minimum": 0
+          }
+        }
+      },
+      "Brought": {
+        "type": "object",
+        "description": "What a deployment changed of what ran there before it.",
+        "required": [
+          "since",
+          "commits",
+          "back"
+        ],
+        "properties": {
+          "back": {
+            "type": "boolean",
+            "description": "Whether it went back."
+          },
+          "commits": {
+            "type": "integer",
+            "description": "How many commits of the default branch it came with, or went back.",
+            "minimum": 0
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The deployment that went through before it, by its number."
           }
         }
       },
@@ -17073,6 +17169,17 @@
           {
             "type": "object",
             "properties": {
+              "brought": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Brought",
+                    "description": "What it changed, once it went through; none for the first of all, and where either of the two runs a\ncommit that is not of the default branch's own line."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "job_duration": {
                 "type": [
                   "number",
@@ -17442,6 +17549,26 @@
           }
         }
       },
+      "EnvironmentBehind": {
+        "type": "object",
+        "description": "How far behind the default branch what runs in an environment is.",
+        "required": [
+          "commits",
+          "breaking"
+        ],
+        "properties": {
+          "breaking": {
+            "type": "integer",
+            "description": "How many breaking changes are among them: a merge request is one.",
+            "minimum": 0
+          },
+          "commits": {
+            "type": "integer",
+            "description": "The commits of the branch it does not have (20,000 at most), a merge being one: none, it is up to date.",
+            "minimum": 0
+          }
+        }
+      },
       "EnvironmentDetail": {
         "allOf": [
           {
@@ -17455,6 +17582,17 @@
               "can_stop"
             ],
             "properties": {
+              "behind": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/EnvironmentBehind",
+                    "description": "How far behind the default branch what runs there is, as the list says it with `details`."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "can_stop": {
                 "type": "boolean"
               },
@@ -17489,6 +17627,17 @@
               "can_stop"
             ],
             "properties": {
+              "behind": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/EnvironmentBehind",
+                    "description": "With `details`: how far behind the default branch what runs there is. None for what was deployed from\nanother branch, but in production, and for what the default branch does not have."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "can_stop": {
                 "type": "boolean",
                 "description": "Whether you may stop it (a protected one asks for more than push access)."
@@ -17504,16 +17653,35 @@
           },
           {
             "type": "object",
+            "required": [
+              "to_start"
+            ],
             "properties": {
               "last_deployment": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/Deployment"
+                    "$ref": "#/components/schemas/Deployment",
+                    "description": "The newest one, whatever became of it: it may wait, run or have failed."
                   },
                   {
                     "type": "null"
                   }
                 ]
+              },
+              "live": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Deployment",
+                    "description": "What runs there: the newest one that went through. None while none did, or once it is stopped."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_start": {
+                "type": "boolean",
+                "description": "Whether that one waits for someone to start its job. One that is `blocked` otherwise waits for its turn or its\ntime, and starts by itself."
               }
             }
           }
@@ -18513,6 +18681,83 @@
           }
         }
       },
+      "GraphChange": {
+        "type": "object",
+        "description": "A merge request, or a commit pushed without one.",
+        "required": [
+          "title",
+          "commit",
+          "breaking"
+        ],
+        "properties": {
+          "breaking": {
+            "type": "boolean"
+          },
+          "commit": {
+            "type": "string",
+            "description": "The newest commit it put on the branch."
+          },
+          "merge_request": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "GraphChanges": {
+        "type": "object",
+        "description": "What a deployment or a release brings, change by change.",
+        "required": [
+          "commits",
+          "behind",
+          "total",
+          "breaking",
+          "changes",
+          "updates"
+        ],
+        "properties": {
+          "behind": {
+            "type": "integer",
+            "description": "Those `not` has and `ref` does not. With `commits` at 0, it goes back: `changes` and `updates` are what goes away.",
+            "minimum": 0
+          },
+          "breaking": {
+            "type": "integer",
+            "description": "How many of them are breaking, updates of dependencies too.",
+            "minimum": 0
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphChange"
+            },
+            "description": "The first ones to look at, ten at most: what breaks, then the features, the fixes and the rest, the newest first in each."
+          },
+          "commits": {
+            "type": "integer",
+            "description": "The commits `ref` has and `not` does not (20,000 at most), a merge being one.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many changes they make, a merge request being one however many its commits, a thousand commits read:\nthose of `changes` and of `updates`, and the rest.",
+            "minimum": 0
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The merge requests that update dependencies and break nothing, by number, the newest first: `changes` leaves them out."
+          }
+        }
+      },
       "GraphCommit": {
         "type": "object",
         "required": [
@@ -18640,7 +18885,8 @@
           "iid",
           "title",
           "source_branch",
-          "breaking"
+          "breaking",
+          "update"
         ],
         "properties": {
           "author_name": {
@@ -18675,6 +18921,10 @@
           },
           "title": {
             "type": "string"
+          },
+          "update": {
+            "type": "boolean",
+            "description": "A bot's (Renovate, Dependabot), that updates dependencies."
           }
         }
       },

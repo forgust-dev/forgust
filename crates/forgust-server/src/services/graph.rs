@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use utoipa::ToSchema;
 
-use super::bot::labels::is_breaking;
+use super::bot::labels::{is_breaking, title_type};
 use crate::error::{ApiError, ApiResult};
 use crate::state::{AppState, ResponseCache};
 
@@ -64,14 +64,37 @@ impl Line {
         self.commits.iter().map(|c| c.id.clone()).collect()
     }
 
-    /// Its breaking changes: a merge request is one, by its title or by one of its commits.
-    fn breaking(&self) -> usize {
-        let breaks = |i: &usize| {
-            let c = &self.commits[*i];
-            is_breaking(&c.subject, &c.body) || self.by[*i].is_some_and(|m| is_breaking(&self.merged[m].title, ""))
-        };
-        let change = |i: usize| self.by[i].map_or((i, false), |m| (m, true));
-        (0..self.commits.len()).filter(breaks).map(change).collect::<HashSet<_>>().len()
+    /// What its `newest` commits are, change by change: a merge request is one, however many it put there.
+    fn changes(&self, newest: usize) -> Vec<Change> {
+        let mut changes: Vec<Change> = Vec::new();
+        let mut places: HashMap<usize, usize> = HashMap::new();
+        for (c, by) in self.commits.iter().zip(&self.by).take(newest) {
+            let breaking = is_breaking(&c.subject, &c.body);
+            if let Some(at) = by.and_then(|m| places.get(&m)) {
+                changes[*at].breaking |= breaking;
+                continue;
+            }
+            let change = Change { title: c.subject.clone(), commit: c.id.clone(), breaking, merge_request: None, update: false };
+            changes.push(match by.map(|m| &self.merged[m]) {
+                Some(m) => Change {
+                    title: m.title.clone(),
+                    breaking: breaking || is_breaking(&m.title, ""),
+                    merge_request: Some(m.iid),
+                    update: is_update(&m.source_branch),
+                    ..change
+                },
+                None => change,
+            });
+            if let Some(m) = by {
+                places.insert(*m, changes.len() - 1);
+            }
+        }
+        changes
+    }
+
+    /// The breaking changes among its `newest` commits: a merge request is one, by its title or by one of its commits.
+    fn breaking(&self, newest: usize) -> usize {
+        self.changes(newest).iter().filter(|c| c.breaking).count()
     }
 
     /// Down to the last of `newest`, the first commits of the branch's line: what is under them is left out.
@@ -125,6 +148,56 @@ pub struct Against {
     pub behind: usize,
     /// The newest commit of the branch's line that both have; none when they share nothing.
     pub base: Option<CommitInfo>,
+}
+
+/// One thing that came to a branch: a merge request, or a commit pushed to it.
+#[derive(Debug)]
+pub struct Change {
+    pub title: String,
+    pub merge_request: Option<i64>,
+    /// The newest commit it put there.
+    pub commit: String,
+    pub breaking: bool,
+    /// A bot's, that updates dependencies.
+    pub update: bool,
+}
+
+impl Change {
+    /// Where one who uses it looks first: what breaks, what is new, what is repaired, what does not say, the rest.
+    fn rank(&self) -> u8 {
+        match title_type(&self.title).as_deref() {
+            _ if self.breaking => 0,
+            Some("feat") => 1,
+            Some("fix" | "perf") => 2,
+            None => 3,
+            Some(_) => 4,
+        }
+    }
+}
+
+/// Whether a merge request from this branch updates dependencies, as Renovate and Dependabot name theirs.
+pub fn is_update(source_branch: &str) -> bool {
+    ["renovate/", "dependabot/"].iter().any(|bot| source_branch.starts_with(bot))
+}
+
+/// What changes where one commit takes the place of another.
+pub struct Changes {
+    /// The commits of its own line the other one does not have.
+    pub commits: usize,
+    /// Those of the other one's line it does not have.
+    pub behind: usize,
+    /// What comes with it, or, when nothing does, what goes away: the first to look at first, the newest first among
+    /// those alike, a thousand commits read.
+    pub told: Vec<Change>,
+}
+
+/// How far behind a branch one of its commits is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Behind {
+    /// The commits of the branch's own line it does not have.
+    pub commits: usize,
+    /// How many breaking changes they are, the newest thousand read.
+    pub breaking: usize,
 }
 
 /// A merge request's own commits, newest first: (id, title).
@@ -426,10 +499,54 @@ impl Branch<'_> {
         if newest.is_empty() {
             return Ok(0);
         }
-        let mut line = self.line(self.head, newest.len().min(MANY)).await?;
-        // a merge request's row may end under it: the rest of it is there already
-        line.within(newest);
-        Ok(line.breaking())
+        // the rest of a merge request whose row would end under them is read too, and not counted
+        Ok(self.line(self.head, newest.len().min(MANY)).await?.breaking(newest.len()))
+    }
+
+    /// The commits of its own line, each with how many are above it.
+    pub async fn places(&self) -> ApiResult<HashMap<String, usize>> {
+        Ok(self.without(None, &TrunkFilter::default()).await?.into_iter().enumerate().map(|(i, id)| (id, i)).collect())
+    }
+
+    /// How far behind the branch each of these commits is. Nothing of one the branch does not have: it
+    /// may hold what the branch does not.
+    pub async fn behind(&self, commits: &[&str]) -> ApiResult<HashMap<String, Behind>> {
+        let places = self.places().await?;
+        let asked: HashSet<&str> = commits.iter().copied().collect();
+        // on the line, as many as are above it; else the branch has it by a merge, or not at all
+        let place = |commit: &str| {
+            let (on, commit) = (places.get(commit).copied(), commit.to_string());
+            async move {
+                let far = match on {
+                    Some(above) => above,
+                    None if self.state.storage.is_ancestor(self.project, &commit, self.head).await.ok()? => {
+                        self.without(Some(&commit), &TrunkFilter::default()).await.ok()?.len()
+                    }
+                    None => return None,
+                };
+                Some((commit, far))
+            }
+        };
+        let reads: Vec<_> = asked.into_iter().map(place).collect();
+        let far: Vec<(String, usize)> = stream::iter(reads).buffered(AT_ONCE).filter_map(async |f| f).collect().await;
+        let line = match far.iter().map(|(_, n)| *n).max().unwrap_or(0) {
+            0 => Line::default(),
+            furthest => self.line(self.head, furthest.min(MANY)).await?,
+        };
+        Ok(far.into_iter().map(|(commit, commits)| (commit, Behind { commits, breaking: line.breaking(commits) })).collect())
+    }
+
+    /// What changes where it takes the place of the one at `other`.
+    pub async fn changes(&self, other: &str) -> ApiResult<Changes> {
+        let (all, there) = (TrunkFilter::default(), Branch { head: other, ..*self });
+        let (comes, goes) = tokio::try_join!(self.without(Some(other), &all), there.without(Some(self.head), &all))?;
+        let (side, newest) = if comes.is_empty() { (&there, goes.len()) } else { (self, comes.len()) };
+        let mut told = match newest {
+            0 => Vec::new(),
+            _ => side.line(side.head, newest.min(MANY)).await?.changes(newest),
+        };
+        told.sort_by_key(Change::rank);
+        Ok(Changes { commits: comes.len(), behind: goes.len(), told })
     }
 
     /// How it stands beside the one at `other`.

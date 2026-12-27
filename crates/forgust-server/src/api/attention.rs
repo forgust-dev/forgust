@@ -52,6 +52,8 @@ pub struct AttentionEnvironment {
     pub status: String,
     /// Its last deployment, the one to run again or to start (the Overview's For you).
     pub deployment: forgust_db::environments::Deployment,
+    /// What runs there meanwhile, which it would take the place of; none when nothing went through yet.
+    pub live: Option<forgust_db::environments::Deployment>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -108,7 +110,7 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         let with = |status: &str| prod().find(|e| e.last_deployment.as_ref().is_some_and(|d| d.status == status));
         Ok::<_, ApiError>(with("failed").or_else(|| with("blocked")).and_then(|e| {
             let d = e.last_deployment.clone()?;
-            Some(AttentionEnvironment { name: e.environment.name.clone(), status: d.status.clone(), deployment: d })
+            Some(AttentionEnvironment { name: e.environment.name.clone(), status: d.status.clone(), live: e.live.clone(), deployment: d })
         }))
     };
     let findings = async {

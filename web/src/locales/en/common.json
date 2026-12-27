@@ -43,7 +43,8 @@
     "skipped": "skipped",
     "manual": "manual",
     "created": "created",
-    "scheduled": "scheduled"
+    "scheduled": "scheduled",
+    "blocked": "waiting"
   },
   "size": {
     "B": "{{n}} B",
@@ -422,5 +423,27 @@
     "developer": "developer",
     "maintainer": "maintainer",
     "owner": "owner"
+  },
+  "changes": {
+    "breaking": "Breaking",
+    "breaking_tip": "What uses it has to change",
+    "breaking_n_one": "{{count, number}} breaking",
+    "breaking_n_many": "{{count, number}} breaking",
+    "breaking_n_other": "{{count, number}} breaking",
+    "updates_one": "{{count, number}} dependency update",
+    "updates_many": "{{count, number}} dependency updates",
+    "updates_other": "{{count, number}} dependency updates",
+    "see_one": "See the commit",
+    "see_many": "See the {{count, number}} commits",
+    "see_other": "See the {{count, number}} commits",
+    "see_since_one": "See the commit since {{ref}}",
+    "see_since_many": "See the {{count, number}} commits since {{ref}}",
+    "see_since_other": "See the {{count, number}} commits since {{ref}}",
+    "see_all_one": "And more: see the commit",
+    "see_all_many": "And more: see all {{count, number}} commits",
+    "see_all_other": "And more: see all {{count, number}} commits",
+    "see_all_since_one": "And more: see the commit since {{ref}}",
+    "see_all_since_many": "And more: see all {{count, number}} commits since {{ref}}",
+    "see_all_since_other": "And more: see all {{count, number}} commits since {{ref}}"
   }
 }

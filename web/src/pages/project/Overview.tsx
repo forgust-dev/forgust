@@ -436,7 +436,7 @@ function useForYou(ctx: Ctx, latest: S["ReleaseDto"] | undefined) {
   // production that failed or waits, as the menu's note says it: the same answer (the server's rule)
   const attention = useQuery(attentionQuery(p.id));
   const env = attention.data?.production ?? undefined;
-  const deploy = useDeployDecision(ctx, env, env?.deployment);
+  const deploy = useDeployDecision(ctx, env, env?.deployment, env?.live);
   const findings = useOpenFindings(ctx, seesFindings(p));
   const triage = useTriageDecision(ctx, findings.data?.counts, findings.data?.findings);
   const unreleased = useUnreleasedDecision(ctx, latest);

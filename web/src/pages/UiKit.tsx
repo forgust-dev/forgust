@@ -16,6 +16,8 @@ import { Lasted, StatusBadge, StatusIcon } from "./project/ci/Status";
 import { TimeStrip, type Part } from "./project/ci/TimeStrip";
 import { JobsClock } from "./project/ci/Timeline";
 import { DecisionRow } from "./project/decisions";
+import { useChangeRows } from "./project/changes";
+import { EnvRow } from "./project/ci/Environments";
 import { ColumnChart, Distribution, LineChart, Timeline, percent, span } from "../components/charts";
 import * as charts from "../components/charts";
 import { ActivityCard, CodeGlance, InstallCard } from "./project/Overview";
@@ -266,7 +268,7 @@ const FLOW = (() => {
     head: head.id,
     branch: true,
     commits,
-    merged: new Map(merged.flatMap(({ iid, title, by, at, from }) => (iid ? [[iid, { iid, title, author_name: names[by], author_username: by, breaking: /^\w+!:/.test(title), merged_at: iso(at), source_branch: from! }]] : []))),
+    merged: new Map(merged.flatMap(({ iid, title, by, at, from }) => (iid ? [[iid, { iid, title, author_name: names[by], author_username: by, breaking: /^\w+!:/.test(title), merged_at: iso(at), source_branch: from!, update: from!.startsWith("renovate/") }]] : []))),
     released: new Map([[release.id, [{ commit: release.id, tag: "v1.4.0", name: "1.4.0", released_at: iso(on(1, 10, 5)) }]]]),
     environments: [live, env(2, "staging", head.id, on(0, 15, 24))],
     ahead: { environment: live, since: release.id, commits: 9, breaking: 1 },
@@ -317,6 +319,51 @@ const FLOW = (() => {
     brought: new Map([[commits[8].id, ["gift cards: the mail", "gift cards: a balance", "gift cards: the code"].map((subject, i) => ({ ...commit(`${i}b4bab63`, subject, "carol", on(2, 10, i)), body: "" }))]]),
   } satisfies Partial<FlowProps>;
 })();
+
+/** What production runs while the line above waits to be deployed there, and the test site, where it failed. */
+const SHOP_ENVS = (["production", "testing"] as const).map((name, i): S["EnvironmentRow"] => {
+  const ran = (iid: number, ref: string, sha: string, status: string, at: string): S["Deployment"] => ({ id: iid, iid, environment_id: i, ref, tag: ref !== "main", sha: sha.padEnd(40, "0"), status, username: "carol", created_at: at, finished_at: at });
+  return {
+    id: i,
+    project_id: 1,
+    name,
+    slug: name,
+    tier: name,
+    state: "available",
+    external_url: `https://${i ? "test.shop" : "shop"}.example.com`,
+    created_at: "2026-11-02T10:00:00Z",
+    updated_at: "2026-11-02T10:00:00Z",
+    live: i ? ran(19, "main", "00e687a3", "success", "2026-12-22T09:20:00Z") : ran(17, "v1.4.0", "2ec41cea", "success", "2026-12-21T10:20:00Z"),
+    last_deployment: i ? ran(20, "main", "5d0c91e2", "failed", "2026-12-22T15:24:00Z") : ran(21, "main", "5d0c91e2", "blocked", "2026-12-22T15:26:00Z"),
+    to_start: !i,
+    behind: i ? { commits: 6, breaking: 1 } : { commits: 9, breaking: 1 },
+    can_stop: true,
+  };
+});
+
+/** Its rows, then the card of what waits: a step ahead, then a step back. */
+function DeployDemo() {
+  const changeRows = useChangeRows("#ui");
+  const change = (merge_request: number, title: string) => ({ merge_request, title, commit: `${merge_request}`.padEnd(40, "0"), breaking: /^\w+!:/.test(title) });
+  const ahead = { commits: 9, behind: 0, total: 7, breaking: 1, changes: [change(30, "feat!: refunds by the API"), change(27, "feat: gift cards"), change(37, "fix: the total on a phone"), change(31, "fix: refunds of half a cent")], updates: [29, 28] };
+  const back = { commits: 0, behind: 3, total: 3, breaking: 1, changes: [change(24, "feat!: prices with their taxes"), change(25, "fix: a cart kept for a month"), change(23, "perf: the catalog is read once")], updates: [] };
+  const start = (
+    <button type="button" className="btn run">
+      Start
+    </button>
+  );
+  return (
+    <div className="ui-kit-rows">
+      <div className="list rows env-list">
+        {SHOP_ENVS.map((e) => (
+          <EnvRow key={e.id} web="#ui" branch="main" e={e} onStop={() => {}} />
+        ))}
+      </div>
+      <DecideCard label="Example: a step ahead" eyebrow="Waiting for you" title="Deploy #21 to production" sub="deploy is a manual job, it runs when someone starts it." actions={start} rowsTitle="What it brings: 9 commits, 1 breaking" {...changeRows(ahead, "v1.4.0", "main")} />
+      <DecideCard label="Example: a step back" eyebrow="Waiting for you" title="Deploy #22 to production" sub="rollback is a manual job, it runs when someone starts it." actions={start} rowsTitle="Goes back 3 commits: what it takes away" {...changeRows(back, "v1.4.0", "v1.3.0")} />
+    </div>
+  );
+}
 
 /** What came lately, beside a release branch that went on by itself. */
 const BESIDE: Line = {
@@ -850,6 +897,10 @@ export function UiKit() {
 
       <Section title="A branch's commits" description="Where a branch stands, a row each merge request (pages/project/commits: Flow, rows of text and one drawing behind them, lines.ts). Tree has what is coming over now, the next one to get in the closest to it, and below what came; List has what came alone, said the same way. An open branch has one of six tones to tell it from the others, never a state; what is merged is neutral. A dashed line goes to where it will get in; one without a merge request starts at now; a layer of a stack leaves the one it is on; two that cannot both land are tied, in amber. On the branch: a dot each, longer for several (a rebase, updates that follow one another, a past day), a face for what was pushed without a merge request, a tag for a release, red from the commit that broke it to the one that fixed it, a dot that turns while its pipeline runs, grey for what production has. Compared with another one (Compare), its line goes down to it, or, when that one went on, to where the two split. A row says only what is out of the ordinary: neither a pipeline that passed nor a signature that holds.">
         <CommitsDemo />
+      </Section>
+
+      <Section title="Environments" description="What runs there first, how far behind the default branch it is, then what is on its way (EnvRow): a deployment that waits or failed never hides what runs. What takes the place of something else says what it brings, change by change (useChangeRows): what breaks first, the dependency updates on one line, then the way to all of it; one that goes back says what it takes away.">
+        <DeployDemo />
       </Section>
 
       <Section title="Charts" description="Numbers over time (components/charts.tsx, drawn by Recharts): columns for counts, side by side, or stacked when they are the parts of a whole (pipelines by outcome); a line for durations and percentages, washed when it is alone; a grey bar per part for a breakdown in its own order, dots on a time line for moments. A series takes the tone of what it counts (opened green, merged violet, closed grey); its legend is round 8 px dots; the axis' values are round; a step's values show in one tip on hover, on a tap, or with the arrow keys. No hex colors, no motion.">

@@ -2631,7 +2631,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Environments of the project, their last deployment and whether you may stop each (`state`: available, stopped, all). */
+        /** Environments of the project: what runs in each, their last deployment and whether you may stop them. */
         get: operations["list"];
         put?: never;
         post?: never;
@@ -4892,6 +4892,26 @@ export interface paths {
          *     to choose from. By the default branch's map; nothing while the Smart View is off or has no map.
          */
         get: operations["blocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/graph/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What changes where a branch, a tag or a commit takes the place of another one: what a deployment
+         *     or a release brings, or takes back.
+         */
+        get: operations["changes"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7423,6 +7443,7 @@ export interface components {
         AttentionEnvironment: {
             /** @description Its last deployment, the one to run again or to start (the Overview's For you). */
             deployment: components["schemas"]["Deployment"];
+            live?: components["schemas"]["Deployment"] | null;
             name: string;
             /** @description `failed` or `blocked`. */
             status: string;
@@ -7788,6 +7809,18 @@ export interface components {
             blocks: components["schemas"]["BrokenBlock"][];
             /** @description How many more than listed. */
             more: number;
+        };
+        /** @description What a deployment changed of what ran there before it. */
+        Brought: {
+            /** @description Whether it went back. */
+            back: boolean;
+            /** @description How many commits of the default branch it came with, or went back. */
+            commits: number;
+            /**
+             * Format: int64
+             * @description The deployment that went through before it, by its number.
+             */
+            since: number;
         };
         /** @description An image, or a chart, that a CI job pushed. */
         BuiltImage: {
@@ -8802,6 +8835,7 @@ export interface components {
         };
         /** @description A deployment, with the pipeline and the merge request it came from. */
         DeploymentRow: components["schemas"]["Deployment"] & {
+            brought?: components["schemas"]["Brought"] | null;
             /**
              * Format: double
              * @description How long its job ran, in seconds, the wait to start it apart (once it finished).
@@ -8906,7 +8940,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description How far behind the default branch what runs in an environment is. */
+        EnvironmentBehind: {
+            /** @description How many breaking changes are among them: a merge request is one. */
+            breaking: number;
+            /** @description The commits of the branch it does not have (20,000 at most), a merge being one: none, it is up to date. */
+            commits: number;
+        };
         EnvironmentDetail: components["schemas"]["Environment"] & {
+            behind?: components["schemas"]["EnvironmentBehind"] | null;
             can_stop: boolean;
             /** @description Protected: the role it asks for at least to deploy to it or stop it (developer, maintainer or owner). */
             deploy_role?: string | null;
@@ -8914,11 +8956,18 @@ export interface components {
             protected: boolean;
         };
         EnvironmentRow: components["schemas"]["EnvironmentSummary"] & {
+            behind?: components["schemas"]["EnvironmentBehind"] | null;
             /** @description Whether you may stop it (a protected one asks for more than push access). */
             can_stop: boolean;
         };
         EnvironmentSummary: components["schemas"]["Environment"] & {
             last_deployment?: components["schemas"]["Deployment"] | null;
+            live?: components["schemas"]["Deployment"] | null;
+            /**
+             * @description Whether that one waits for someone to start its job. One that is `blocked` otherwise waits for its turn or its
+             *     time, and starts by itself.
+             */
+            to_start: boolean;
         };
         ErrorBody: {
             error: string;
@@ -9227,6 +9276,33 @@ export interface components {
             /** @description Those the commits asked about change. */
             changed: components["schemas"]["ChangedBlock"][];
         };
+        /** @description A merge request, or a commit pushed without one. */
+        GraphChange: {
+            breaking: boolean;
+            /** @description The newest commit it put on the branch. */
+            commit: string;
+            /** Format: int64 */
+            merge_request?: number | null;
+            title: string;
+        };
+        /** @description What a deployment or a release brings, change by change. */
+        GraphChanges: {
+            /** @description Those `not` has and `ref` does not. With `commits` at 0, it goes back: `changes` and `updates` are what goes away. */
+            behind: number;
+            /** @description How many of them are breaking, updates of dependencies too. */
+            breaking: number;
+            /** @description The first ones to look at, ten at most: what breaks, then the features, the fixes and the rest, the newest first in each. */
+            changes: components["schemas"]["GraphChange"][];
+            /** @description The commits `ref` has and `not` does not (20,000 at most), a merge being one. */
+            commits: number;
+            /**
+             * @description How many changes they make, a merge request being one however many its commits, a thousand commits read:
+             *     those of `changes` and of `updates`, and the rest.
+             */
+            total: number;
+            /** @description The merge requests that update dependencies and break nothing, by number, the newest first: `changes` leaves them out. */
+            updates: number[];
+        };
         GraphCommit: {
             author: components["schemas"]["Person"];
             /** @description Its message says that what uses it must change (a `!` before the title's colon, `BREAKING CHANGE:`). */
@@ -9276,6 +9352,8 @@ export interface components {
             merged_at?: string | null;
             source_branch: string;
             title: string;
+            /** @description A bot's (Renovate, Dependabot), that updates dependencies. */
+            update: boolean;
         };
         /**
          * @description What a filter that names one thing (a merge request, a commit) found of it.
@@ -18178,7 +18256,12 @@ export interface operations {
     };
     list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description available (default), stopped, or all. */
+                state?: string;
+                /** @description Also how far behind the default branch each is (`behind`). */
+                details?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -21642,6 +21725,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GraphBlocks"];
+                };
+            };
+        };
+    };
+    changes: {
+        parameters: {
+            query: {
+                /** @description Branch, tag or commit that is deployed or released; the default branch without one. */
+                ref?: string;
+                /** @description Branch, tag or commit it takes the place of. */
+                not: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphChanges"];
                 };
             };
         };

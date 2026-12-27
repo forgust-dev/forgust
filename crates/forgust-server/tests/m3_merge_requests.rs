@@ -1029,6 +1029,143 @@ async fn deployed(srv: &TestServer, proj: i64, env: &str, tier: &str, iid: i64, 
         .unwrap();
 }
 
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn an_environment_says_what_runs_there_and_how_far_behind_it_is(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    push_main(&srv, &work, async || {
+        commit_file(&work, "one.md", "x", "one").await;
+        must(git(&work, &["checkout", "-q", "-b", "side"]).await);
+        commit_file(&work, "side.md", "x", "on the side").await;
+        must(git(&work, &["checkout", "-q", "main"]).await);
+        commit_file(&work, "two.md", "x", "feat!: two").await;
+        must(git(&work, &["merge", "-q", "--no-ff", "side", "-m", "Merge the side"]).await);
+        commit_file(&work, "three.md", "x", "three").await;
+    })
+    .await;
+    opened(&srv, &owner, proj, &work, "feature", "main", &["not merged"], "main").await;
+    let sha = async |rev: &str| git(&work, &["rev-parse", rev]).await.stdout.trim().to_string();
+    let (one, side, head, feature) = (sha("main~3").await, sha("side").await, sha("main").await, sha("feature").await);
+    let gone = "f".repeat(40);
+    for (iid, env, tier, sha, status) in [
+        // waits while another one runs
+        (1, "production", "production", &one, "success"),
+        (2, "production", "production", &head, "blocked"),
+        (3, "staging", "staging", &head, "success"),
+        (4, "review/feature", "development", &one, "success"),
+        (5, "qa", "testing", &head, "failed"),
+        (6, "gone", "testing", &gone, "success"),
+        // the branch has it by a merge, or not yet
+        (7, "eu", "production", &side, "success"),
+        (8, "us", "production", &feature, "success"),
+        (9, "old", "other", &one, "success"),
+    ] {
+        deployed(&srv, proj, env, tier, iid, sha, status).await;
+    }
+    sqlx::query("UPDATE deployments SET ref = 'feature' WHERE iid IN (4, 7, 8)").execute(&srv.state.db).await.unwrap();
+    sqlx::query("UPDATE environments SET state = 'stopped' WHERE name = 'old'").execute(&srv.state.db).await.unwrap();
+
+    let path = format!("/api/v1/projects/{proj}/environments");
+    let list = owner.ok_get(&format!("{path}?state=all&details=true")).await;
+    let env = |name: &str| list.as_array().unwrap().iter().find(|e| e["name"] == name).unwrap();
+    let told = |name: &str| (env(name)["live"]["iid"].as_i64(), env(name)["last_deployment"]["iid"].as_i64(), env(name)["behind"].clone());
+    let behind = |commits: i64, breaking: i64| json!({ "commits": commits, "breaking": breaking });
+    assert_eq!(told("production"), (Some(1), Some(2), behind(3, 1)));
+    assert_eq!(told("staging"), (Some(3), Some(3), behind(0, 0)));
+    assert_eq!(told("review/feature"), (Some(4), Some(4), Value::Null), "deployed from another branch");
+    assert_eq!(told("qa"), (None, Some(5), Value::Null), "nothing went through");
+    assert_eq!(told("gone"), (Some(6), Some(6), Value::Null), "a commit git no longer has");
+    assert_eq!(told("eu"), (Some(7), Some(7), behind(3, 1)), "what the branch has since it left");
+    assert_eq!(told("us"), (Some(8), Some(8), Value::Null), "it holds what the branch does not");
+    assert_eq!(told("old"), (None, Some(9), Value::Null), "stopped");
+    // the page of one says the same; the list, only when asked
+    let page = owner.ok_get(&format!("{path}/{}", env("production")["id"])).await;
+    assert_eq!(page["behind"], behind(3, 1));
+    let short = owner.ok_get(&path).await;
+    assert!(short.as_array().unwrap().iter().all(|e| e["behind"].is_null()), "{short}");
+
+    // what waits for production says what it would take the place of
+    let waits = &owner.ok_get(&format!("/api/v1/projects/{proj}/attention")).await["production"];
+    assert_eq!((&waits["status"], &waits["deployment"]["iid"], &waits["live"]["iid"]), (&json!("blocked"), &json!(2), &json!(1)));
+
+    // each deployment, beside the one before that went through: three commits on, the same again, back by two
+    let (two, three) = (sha("main~2").await, sha("main~1").await);
+    for (iid, sha, status) in [
+        (10, &head, "success"),
+        (11, &two, "failed"),
+        (12, &head, "success"),
+        (13, &two, "success"),
+        (14, &side, "success"),
+        (15, &three, "success"),
+    ] {
+        deployed(&srv, proj, "production", "production", iid, sha, status).await;
+    }
+    let page = owner.ok_get(&format!("{path}/{}", env("production")["id"])).await;
+    let brought: Vec<_> =
+        page["deployments"].as_array().unwrap().iter().map(|d| (d["iid"].as_i64().unwrap(), d["brought"].clone())).collect();
+    let since = |iid: i64, commits: i64, back: bool| json!({ "since": iid, "commits": commits, "back": back });
+    let expected = [
+        (15, Value::Null),
+        (14, Value::Null),
+        (13, since(12, 2, true)),
+        (12, since(10, 0, false)),
+        (11, Value::Null),
+        (10, since(1, 3, false)),
+        (2, Value::Null),
+        (1, Value::Null),
+    ];
+    assert_eq!(brought, expected, "nothing of the side, which is not of the branch's own line, nor of the first");
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn what_a_deployment_or_a_release_brings(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    let start = git(&work, &["rev-parse", "main"]).await.stdout.trim().to_string();
+    let merge = async |branch: &str, title: &str, commits: &[&str], method: &str| {
+        let iid = opened(&srv, &owner, proj, &work, branch, "main", commits, "main").await;
+        owner.ok_put(&mr_path(proj, iid), json!({ "title": title })).await;
+        owner.ok_post(&format!("{}/merge", mr_path(proj, iid)), json!({ "method": method })).await;
+        wait_jobs(&srv.state).await;
+        iid
+    };
+    let docs = merge("docs", "docs: a page", &["words"], "squash").await;
+    let feature = merge("feature", "feat: a thing", &["feat: a", "feat: b"], "rebase").await;
+    let deps = merge("renovate/serde-1.x", "chore(deps): update serde", &["bump"], "squash").await;
+    let fix = merge("fix", "fix: a thing", &["fix it"], "squash").await;
+    let major = merge("dependabot/axum", "chore(deps)!: update axum to 2", &["bump axum"], "squash").await;
+    push_main(&srv, &work, async || commit_file(&work, "pushed.md", "x", "straight to the branch").await).await;
+    let head = git(&work, &["rev-parse", "main"]).await.stdout.trim().to_string();
+
+    let changes = async |to: &str, not: &str| {
+        let c = owner.ok_get(&format!("/api/v1/projects/{proj}/repository/graph/changes?ref={to}&not={not}")).await;
+        let told: Vec<_> = c["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| (x["title"].as_str().unwrap().to_string(), x["merge_request"].as_i64()))
+            .collect();
+        (["commits", "behind", "total", "breaking"].map(|n| c[n].as_i64().unwrap()), told, c["updates"].clone())
+    };
+    let line = |title: &str, iid: Option<i64>| (title.to_string(), iid);
+    let expected = vec![
+        line("chore(deps)!: update axum to 2", Some(major)),
+        line("feat: a thing", Some(feature)),
+        line("fix: a thing", Some(fix)),
+        line("straight to the branch", None),
+        line("docs: a page", Some(docs)),
+    ];
+    // a merge request is one, its commits counted; what breaks is told, an update too
+    assert_eq!(changes("main", &start).await, ([7, 0, 6, 1], expected.clone(), json!([deps])));
+    // the other way round, what goes away
+    assert_eq!(changes(&start, "main").await, ([0, 7, 6, 1], expected, json!([deps])));
+    assert_eq!(changes(&head, "main").await, ([0, 0, 0, 0], vec![], json!([])));
+    // each has something of its own: what comes, and how many go
+    opened(&srv, &owner, proj, &work, "own", &start, &["feat: own"], "main").await;
+    let (counts, told, _) = changes("own", "main").await;
+    assert_eq!((counts, told), ([1, 7, 1, 0], vec![line("feat: own", None)]));
+}
+
 /// Its commits as (title, its merge request, how many commits it brought).
 fn rows(graph: &Value) -> Vec<(String, Option<i64>, Option<i64>)> {
     let row = |c: &Value| (c["subject"].as_str().unwrap().to_string(), c["merge_request"].as_i64(), c["brought"].as_i64());

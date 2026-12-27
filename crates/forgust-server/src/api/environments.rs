@@ -1,9 +1,12 @@
 //! Environments and deployments: what was deployed where, stopping an
 //! environment, and who may deploy (protected environments).
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use forgust_db::environments::{self as edb, Deployment, Environment, EnvironmentSummary, ProtectedEnvironment};
+use forgust_db::projects::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -13,18 +16,94 @@ use crate::auth::authz::ProjectAction;
 use crate::auth::{Principal, SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::services;
+use crate::services::graph::{Behind, Branch};
 use crate::state::AppState;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
     /// available (default), stopped, or all.
     state: Option<String>,
+    /// Also how far behind the default branch each is (`behind`).
+    #[serde(default)]
+    details: bool,
+}
+
+/// How far behind the default branch what runs in an environment is.
+#[derive(Serialize, ToSchema)]
+pub struct EnvironmentBehind {
+    /// The commits of the branch it does not have (20,000 at most), a merge being one: none, it is up to date.
+    pub commits: usize,
+    /// How many breaking changes are among them: a merge request is one.
+    pub breaking: usize,
+}
+
+/// How far behind the default branch each environment is, by its id, from what runs there: production, and
+/// those deployed from that branch or from a tag (a review app holds what the branch does not have yet).
+/// Beside the environments, never in their place: nothing is said of what git cannot tell.
+async fn behind(state: &AppState, p: &Project, running: &[(&Environment, &Deployment)]) -> HashMap<i64, EnvironmentBehind> {
+    let main = p.default_branch.as_deref();
+    let asked: Vec<(i64, &str)> = running
+        .iter()
+        .filter(|(e, d)| d.tag || main == Some(&d.git_ref) || e.tier == "production")
+        .map(|(e, d)| (e.id, d.sha.as_str()))
+        .collect();
+    if asked.is_empty() {
+        return HashMap::new();
+    }
+    let read = async {
+        let (name, head) = super::repo::commit_of(state, p, None).await?;
+        let commits: Vec<&str> = asked.iter().map(|(_, sha)| *sha).collect();
+        Branch { state, project: p.id, name: &name, head: &head }.behind(&commits).await
+    };
+    let found = read.await.unwrap_or_else(|e| {
+        tracing::warn!(project_id = p.id, error = ?e, "how far behind the environments are not read");
+        HashMap::new()
+    });
+    let told = |(id, sha): (i64, &str)| {
+        let Behind { commits, breaking } = *found.get(sha)?;
+        Some((id, EnvironmentBehind { commits, breaking }))
+    };
+    asked.into_iter().filter_map(told).collect()
+}
+
+/// What a deployment changed of what ran there before it.
+#[derive(Serialize, ToSchema)]
+pub struct Brought {
+    /// The deployment that went through before it, by its number.
+    pub since: i64,
+    /// How many commits of the default branch it came with, or went back.
+    pub commits: usize,
+    /// Whether it went back.
+    pub back: bool,
+}
+
+/// What each deployment changed, by its id: of those that went through, beside the one before, where the
+/// default branch's own line has both. From the newest to the oldest, as they are listed.
+async fn brought(state: &AppState, p: &Project, deployments: &[Deployment]) -> HashMap<i64, Brought> {
+    let went: Vec<&Deployment> = deployments.iter().filter(|d| d.status == "success").collect();
+    if went.len() < 2 {
+        return HashMap::new();
+    }
+    let read = async {
+        let (name, head) = super::repo::commit_of(state, p, None).await?;
+        Branch { state, project: p.id, name: &name, head: &head }.places().await
+    };
+    let places = read.await.unwrap_or_else(|e| {
+        tracing::warn!(project_id = p.id, error = ?e, "what the deployments brought is not read");
+        HashMap::new()
+    });
+    let changed = |d: &Deployment, before: &Deployment| {
+        let (now, then) = (*places.get(&d.sha)?, *places.get(&before.sha)?);
+        Some((d.id, Brought { since: before.iid, commits: now.abs_diff(then), back: now > then }))
+    };
+    went.windows(2).filter_map(|w| changed(w[0], w[1])).collect()
 }
 
 /// Who may stop which of a project's environments: push access and, for a
 /// protected one, the level its rule asks (stopping it is deploying to it).
 /// It only answers: what stops one audits it.
-async fn stop_rule(state: &AppState, v: &Principal, p: &forgust_db::projects::Project) -> ApiResult<impl Fn(&str) -> bool + use<>> {
+async fn stop_rule(state: &AppState, v: &Principal, p: &Project) -> ApiResult<impl Fn(&str) -> bool + use<>> {
     let push = crate::auth::authz::asking(crate::auth::authz::can_project(state, v, ProjectAction::Push, p)).await?;
     let rules = edb::protected(&state.db, p.id).await?;
     let level = match v.user() {
@@ -41,10 +120,13 @@ pub struct EnvironmentRow {
     pub summary: EnvironmentSummary,
     /// Whether you may stop it (a protected one asks for more than push access).
     pub can_stop: bool,
+    /// With `details`: how far behind the default branch what runs there is. None for what was deployed from
+    /// another branch, but in production, and for what the default branch does not have.
+    pub behind: Option<EnvironmentBehind>,
 }
 
-/// Environments of the project, their last deployment and whether you may stop each (`state`: available, stopped, all).
-#[utoipa::path(get, path = "/api/v1/projects/{id}/environments", responses((status = 200, body = [EnvironmentRow])), tag = "ci")]
+/// Environments of the project: what runs in each, their last deployment and whether you may stop them.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/environments", params(ListQuery), responses((status = 200, body = [EnvironmentRow])), tag = "ci")]
 pub async fn list(
     State(state): State<AppState>,
     Viewer(v): Viewer,
@@ -62,7 +144,15 @@ pub async fn list(
     let list = edb::list(&mut conn, p.id, filter).await?;
     drop(conn);
     let may_stop = stop_rule(&state, &v, &p).await?;
-    Ok(Json(list.into_iter().map(|summary| EnvironmentRow { can_stop: may_stop(&summary.environment.name), summary }).collect()))
+    let mut behind = match q.details {
+        true => behind(&state, &p, &list.iter().filter_map(|e| Some((&e.environment, e.live.as_ref()?))).collect::<Vec<_>>()).await,
+        false => HashMap::new(),
+    };
+    let row = |summary: EnvironmentSummary| {
+        let (can_stop, behind) = (may_stop(&summary.environment.name), behind.remove(&summary.environment.id));
+        EnvironmentRow { summary, can_stop, behind }
+    };
+    Ok(Json(list.into_iter().map(row).collect()))
 }
 
 /// A deployment, with the pipeline and the merge request it came from.
@@ -76,6 +166,9 @@ pub struct DeploymentRow {
     pub merge_request: Option<forgust_db::merge_requests::MrRef>,
     /// How long its job ran, in seconds, the wait to start it apart (once it finished).
     pub job_duration: Option<f64>,
+    /// What it changed, once it went through; none for the first of all, and where either of the two runs a
+    /// commit that is not of the default branch's own line.
+    pub brought: Option<Brought>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -87,6 +180,8 @@ pub struct EnvironmentDetail {
     /// Protected: the role it asks for at least to deploy to it or stop it (developer, maintainer or owner).
     pub deploy_role: Option<String>,
     pub can_stop: bool,
+    /// How far behind the default branch what runs there is, as the list says it with `details`.
+    pub behind: Option<EnvironmentBehind>,
 }
 
 /// One environment: its last 100 deployments, whether it is protected and whether you may stop it.
@@ -99,8 +194,14 @@ pub async fn show(
     let p = project_for(&state, &v, &id, ProjectAction::ReadCode).await?;
     let e = edb::find(&state.db, p.id, env_id).await?.ok_or(ApiError::NotFound)?;
     let deployments = edb::deployments(&state.db, e.id, 100).await?;
+    let live = deployments.iter().find(|d| d.status == "success").filter(|_| e.state == "available");
+    let behind = match live {
+        Some(d) => behind(&state, &p, &[(&e, d)]).await.remove(&e.id),
+        None => None,
+    };
+    let mut brought = brought(&state, &p, &deployments).await;
     let ids: Vec<i64> = deployments.iter().map(|d| d.id).collect();
-    let mut origins: std::collections::HashMap<i64, edb::DeploymentOrigin> =
+    let mut origins: HashMap<i64, edb::DeploymentOrigin> =
         edb::origins(&state.db, &ids).await?.into_iter().map(|o| (o.deployment_id, o)).collect();
     let deployments = deployments
         .into_iter()
@@ -110,6 +211,7 @@ pub async fn show(
                 pipeline_iid: o.as_ref().and_then(|o| o.pipeline_iid),
                 job_duration: o.as_ref().and_then(|o| o.job_duration),
                 merge_request: o.and_then(|o| o.merge_request),
+                brought: brought.remove(&d.id),
                 deployment: d,
             }
         })
@@ -123,6 +225,7 @@ pub async fn show(
         protected: level.is_some(),
         deploy_role: level.map(|l| forgust_db::access::name(l).to_owned()),
         can_stop,
+        behind,
     }))
 }
 

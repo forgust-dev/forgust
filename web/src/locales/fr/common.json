@@ -43,7 +43,8 @@
     "skipped": "ignoré",
     "manual": "manuel",
     "created": "créé",
-    "scheduled": "planifié"
+    "scheduled": "planifié",
+    "blocked": "en attente"
   },
   "size": {
     "B": "{{n}} o",
@@ -422,5 +423,27 @@
     "developer": "développeur",
     "maintainer": "mainteneur",
     "owner": "propriétaire"
+  },
+  "changes": {
+    "breaking": "Incompatible",
+    "breaking_tip": "Ce qui l’utilise doit changer",
+    "breaking_n_one": "{{count, number}} incompatible",
+    "breaking_n_many": "{{count, number}} incompatibles",
+    "breaking_n_other": "{{count, number}} incompatibles",
+    "updates_one": "{{count, number}} mise à jour de dépendance",
+    "updates_many": "{{count, number}} mises à jour de dépendances",
+    "updates_other": "{{count, number}} mises à jour de dépendances",
+    "see_one": "Voir le commit",
+    "see_many": "Voir les {{count, number}} de commits",
+    "see_other": "Voir les {{count, number}} commits",
+    "see_since_one": "Voir le commit depuis {{ref}}",
+    "see_since_many": "Voir les {{count, number}} de commits depuis {{ref}}",
+    "see_since_other": "Voir les {{count, number}} commits depuis {{ref}}",
+    "see_all_one": "Et d’autres : voir le commit",
+    "see_all_many": "Et d’autres : voir les {{count, number}} de commits",
+    "see_all_other": "Et d’autres : voir les {{count, number}} commits",
+    "see_all_since_one": "Et d’autres : voir le commit depuis {{ref}}",
+    "see_all_since_many": "Et d’autres : voir les {{count, number}} de commits depuis {{ref}}",
+    "see_all_since_other": "Et d’autres : voir les {{count, number}} commits depuis {{ref}}"
   }
 }
