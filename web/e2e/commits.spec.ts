@@ -355,13 +355,13 @@ test("without a production it counts from the last release; a filter and a block
     onMain(on, () => {
       needs = commit("feat: the api reads the store", { "api/Cargo.toml": `${crate("api")}\n[dependencies]\nstore = { path = "../store" }\n` });
     });
-    const onMap = row(page, "feat: the api reads the store").getByRole("link", { name: "api now uses store" });
+    const onMap = row(page, "feat: the api reads the store").locator(".flow-map");
     await expect(onMap).toHaveAttribute("href", `${web}/-/smart_view?history=${needs}`, { timeout: 30_000 });
-    const first = row(page, "init").getByRole("link", { name: "Adds 2 blocks: api and store" });
+    const first = row(page, "init").locator(".flow-map");
     await expect(first).toBeVisible();
     await expect(page.locator(".flow-map")).toHaveCount(2);
-    if (isMobile(page)) await expect(onMap).toHaveText("api now uses store");
-    else {
+    await expect(onMap).toHaveAccessibleName(isMobile(page) ? "Smart View" : /^Changes the Smart View's map\s+api now uses store$/);
+    if (!isMobile(page)) {
       await onMap.hover();
       await expect(page.getByRole("tooltip")).toHaveText("Changes the Smart View's map\napi now uses store");
       await first.hover();

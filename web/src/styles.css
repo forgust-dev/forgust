@@ -11001,6 +11001,13 @@ a.flow-block:hover {
   -webkit-line-clamp: 1;
   font-size: 13px;
 }
+/* its pills stand under a title they would leave no room */
+.flow.small .flow-sub .flow-title:has(> .pill) {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 3px;
+  padding-block: 3px;
+}
 .flow.small .flow-row.flow-day {
   min-height: 0;
   padding-block: 14px 4px;
@@ -11094,21 +11101,33 @@ a.flow-block:hover {
   font-size: 14.5px;
   line-height: 20px;
 }
-/* what it says has lines of its own if it must: two, as a title */
-.flow.small .row-meta > .flow-map {
-  flex: 0 1 auto;
-  align-items: flex-start;
-  min-width: 0;
-  max-width: 100%;
+/* it comes once the rows are there, and moves none: it has what the last line of the facts leaves. Its words
+   show where they fit (else they wrap under it, out of sight), and it does not where there is no room for it */
+.flow.small .row-meta > .flow-spare {
+  container: spare / inline-size;
+  z-index: -1;
+  flex: 1 1 0;
+  height: 18px;
+  /* no taller than an icon alone on that line */
+  margin-block: -2px;
+  padding-left: 0;
 }
-.flow.small .flow-map > svg {
+.flow-spare > .flow-map {
+  flex-wrap: wrap;
+  gap: 10px 4px;
+  max-width: calc(100% - var(--sep));
+  height: 18px;
+  margin-left: var(--sep);
+  white-space: nowrap;
+}
+.flow-spare > .flow-map > svg {
   height: 1lh;
 }
-.flow.small .flow-map > span {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+@container spare (width < 32px) {
+  .flow.small .row-meta > .flow-spare::before,
+  .flow-spare > .flow-map {
+    display: none;
+  }
 }
 .flow.small .flow-card-head .row-meta {
   margin-top: 4px;
@@ -11144,7 +11163,7 @@ a.flow-block:hover {
   top: 9px;
 }
 @media (pointer: coarse) {
-  /* a finger takes 32 px, whatever shows */
+  /* a finger takes 32 px, whatever shows; among the facts, never the words of what is beside or above */
   .flow-fold::before,
   .flow-row .row-meta a::after,
   .flow-title > a:not(.flow-name)::after,
@@ -11153,8 +11172,13 @@ a.flow-block:hover {
     position: absolute;
     inset: -8px -4px;
   }
-  .flow-fold {
+  .flow-fold,
+  .flow-row .row-meta a {
     position: relative;
+  }
+  .flow-row .row-meta .flow-fold::before,
+  .flow-row .row-meta a::after {
+    z-index: -1;
   }
   /* an icon alone: more on the side where it has no neighbour */
   .flow-rows .flow-row .flow-map::after {

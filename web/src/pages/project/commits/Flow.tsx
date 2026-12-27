@@ -584,23 +584,20 @@ const TOLD = 6;
 
 /** It changed the map itself, not only what is in its blocks: its tip says what came, went or was renamed,
  *  and it leads to the map as it was then, after the last of its changes when it has several. A finger has
- *  no tip: `said`, the first of them is in its place, and how many more. */
+ *  no tip: `said`, the page it leads to is named beside it, where the facts' line has the room. */
 function OnTheMap({ web, of = [], said }: { web: string; of?: OnMap["changes"]; said?: boolean }) {
   const { t } = useTranslation(["commits", "smartView"]);
   if (!of.length) return null;
   const lines = of.flatMap((c) => changeLines(c.changes, (id) => c.names[id] ?? id));
   const more = lines.length > TOLD ? [t("smartView:history.more", { count: lines.length - TOLD + 1 })] : [];
   const tip = [t("row.map"), ...lines.slice(0, TOLD - more.length), ...more].join("\n");
-  return (
+  const link = (
     <Link className="flow-map" to={`${web}/-/smart_view${qs({ history: of[0].chapter })}`} title={tip}>
       <Boxes size={14} aria-hidden />
-      {said && (
-        <span>
-          {lines[0]} {lines.length > 1 && <span className="more-count">+{lines.length - 1}</span>}
-        </span>
-      )}
+      {said && <span>{t("smartView:title")}</span>}
     </Link>
   );
+  return said ? <span className="flow-spare">{link}</span> : link;
 }
 
 /** Breaking, broken, unsure: what makes a row stand out, after its title. */
@@ -793,7 +790,7 @@ const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & 
             </Link>
           )}
           <Marks web={web} branch={branch} breaking={Number(landed ? breaks(landed) : !!commit?.breaking)} extra={extra} />
-          <OnTheMap web={web} of={extra?.map} />
+          {!small && <OnTheMap web={web} of={extra?.map} />}
         </div>
       </div>
       {!small && id && (
