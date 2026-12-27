@@ -148,8 +148,7 @@ pub async fn storage(State(state): State<AppState>, Admin(..): Admin) -> ApiResu
         state.jobs.enqueue(&mut conn, crate::jobs::MeasureRepositories.request()).await.map_err(ApiError::Internal)?;
     }
     let code_index = code_index_storage(&state).await?;
-    let k = &kinds;
-    let total = k.repositories + k.lfs + k.artifacts + k.job_logs_archived + k.job_logs_live + k.registry + k.packages + k.uploads;
+    let total = kinds.total();
     let b = &state.cfg.blobs;
     let blob_location =
         if state.blobs.backend() == "s3" { format!("s3://{}", b.s3_bucket) } else { state.cfg.blobs_dir().display().to_string() };
