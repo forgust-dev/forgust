@@ -294,7 +294,8 @@ pub async fn show(
         }
         None => None,
     };
-    let Line { mut commits, by, merged, mut squashed, next } = line;
+    let mut squashed = branch.squashed(&line).await;
+    let Line { mut commits, by, merged, next } = line;
     let ids: Vec<String> = commits.iter().map(|c| c.id.clone()).collect();
     let merges = commits.iter().filter(|c| c.parents.len() > 1).map(|c| (c.id.clone(), c.parents.clone())).collect();
     let (releases, running, brought, ()) = tokio::join!(

@@ -1391,6 +1391,84 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
     }
 }
 
+/// Of a merge request of several commits, the branch has a single one: a squash made it of them all, or a
+/// rebase had no other to put there. Its title does not tell which, the time it was written does.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_rebase_that_put_one_commit_is_no_squash(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, _dev, proj, work) = setup(&srv).await;
+    let graph = format!("/api/v1/projects/{proj}/repository/graph");
+    // a minute after one another, long before they are merged
+    let minute = std::cell::Cell::new(0);
+    let write = async |file: &str, title: &str| {
+        minute.set(minute.get() + 1);
+        let at = format!("2026-01-01T00:{:02}:00Z", minute.get());
+        std::fs::write(work.join(file), title).unwrap();
+        must(git(&work, &["add", file]).await);
+        must(git_env(&work, &["commit", "-q", "-m", title], &[("GIT_AUTHOR_DATE", &at), ("GIT_COMMITTER_DATE", &at)]).await);
+    };
+    let proposed = async |branch: &str, from: &str, commits: &[&str], title: &str| {
+        must(git(&work, &["checkout", "-q", "-b", branch, from]).await);
+        for c in commits {
+            write(&c.replace(' ', "-"), c).await;
+        }
+        must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), branch]).await);
+        let mr = json!({ "source_branch": branch, "target_branch": "main", "title": title });
+        let iid = owner.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), mr).await["iid"].as_i64().unwrap();
+        wait_jobs(&srv.state).await;
+        iid
+    };
+    // the commit it was merged as, how many it has on the branch, and how many it says were squashed: the same
+    // whether that commit is found among the others, by its title, by its merge request or by its id
+    let merged = async |iid: i64, how: Value| {
+        let m = owner.ok_post(&format!("{}/merge", mr_path(proj, iid)), how).await;
+        wait_jobs(&srv.state).await;
+        let sha = m["merge_commit_sha"].as_str().unwrap();
+        let said = |g: &Value| squashed_of(g).into_iter().find(|(of, _)| *of == iid).map(|(_, commits)| commits);
+        let all = owner.ok_get(&graph).await;
+        assert_eq!(all["commits"][0]["id"], sha);
+        let title = all["commits"][0]["subject"].as_str().unwrap().to_string();
+        for q in [title.replace(' ', "%20"), format!("!{iid}"), sha[..8].to_string()] {
+            let g = owner.ok_get(&format!("{graph}?q={q}")).await;
+            assert!(rows(&g).contains(&(title.clone(), Some(iid), None)), "{q}: {:?}", rows(&g));
+            assert_eq!(said(&g), said(&all), "{q}");
+        }
+        (title, rows(&all).iter().filter(|(_, by, _)| *by == Some(iid)).count(), said(&all))
+    };
+    let is = |title: &str, here: usize, squashed: Option<i64>| (title.to_string(), here, squashed);
+    let (rebase, squash) = (json!({ "method": "rebase" }), json!({ "method": "squash" }));
+
+    // main has the first commit of one already, and the last of another
+    let first = proposed("first", "main", &["first a", "first b"], "Title of first").await;
+    let last = proposed("last", "main", &["last a", "last b"], "Title of last").await;
+    // a branch on another one, both into main
+    let under = proposed("under", "main", &["under a"], "Title of under").await;
+    let over = proposed("over", "under", &["over a"], "Title of over").await;
+    push_main(&srv, &work, async || {
+        must(git(&work, &["cherry-pick", "first~1", "last"]).await);
+        write("elsewhere", "elsewhere").await;
+    })
+    .await;
+    assert_eq!(merged(first, rebase.clone()).await, is("first b", 1, None));
+    assert_eq!(merged(last, rebase.clone()).await, is("last a", 1, None));
+    assert_eq!(merged(under, rebase.clone()).await, is("under a", 1, None));
+    assert_eq!(merged(over, rebase.clone()).await, is("over a", 1, None));
+    // whole, under the title of its last commit
+    let whole = proposed("whole", "main", &["whole a", "whole b"], "whole b").await;
+    assert_eq!(merged(whole, rebase).await, is("whole b", 2, None));
+
+    // squashed: in other words than its title's, and in those of its last commit
+    let other = proposed("other", "main", &["other a", "other b"], "Title of other").await;
+    assert_eq!(merged(other, json!({ "method": "squash", "message": "In other words" })).await, is("In other words", 1, Some(2)));
+    let same = proposed("same", "main", &["same a", "same b"], "Title of same").await;
+    assert_eq!(merged(same, json!({ "method": "squash", "message": "same b" })).await, is("same b", 1, Some(2)));
+    // the same above a commit pushed in the words of its first one, which is not its own
+    let above = proposed("above", "main", &["above a", "above b"], "above b").await;
+    push_main(&srv, &work, async || write("pushed", "above a").await).await;
+    assert_eq!(merged(above, squash).await, is("above b", 1, Some(2)));
+    assert_eq!(rows(&owner.ok_get(&graph).await)[1], ("above a".to_string(), None, None));
+}
+
 #[sqlx::test(migrator = "forgust_db::MIGRATOR")]
 async fn a_branch_beside_another_one(pool: sqlx::PgPool) {
     let srv = TestServer::start(pool).await;
