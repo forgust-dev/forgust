@@ -216,7 +216,7 @@ function place(d: HTMLElement, z: number, x: number, y: number) {
   d.dataset.y = String(y);
   const moved = z !== 1 || x !== 0 || y !== 0;
   d.toggleAttribute("data-moved", moved);
-  d.querySelector<SVGElement>(".mermaid-view > svg")!.style.transform = moved ? `translate(${x}px, ${y}px) scale(${z})` : "";
+  d.querySelector<SVGElement>(".mermaid-view > svg")!.style.transform = moved ? `translate(${x}px, ${y}px) scale(${z})` : ""; // not words: a CSS transform
 }
 function at(d: HTMLElement) {
   return [Number(d.dataset.zoom ?? 1), Number(d.dataset.x ?? 0), Number(d.dataset.y ?? 0)] as const;
@@ -364,14 +364,14 @@ export async function enhance(root: HTMLElement) {
       if (!pre.isConnected) continue;
       try {
         const { svg } = await mermaid.render(`mermaid-${++diagrams}`, code.textContent ?? "");
+        const box = document.createElement("div");
+        box.className = "mermaid-diagram";
+        box.dataset.source = code.textContent ?? "";
         const div = document.createElement("div");
-        div.className = "mermaid-diagram";
-        div.dataset.source = code.textContent ?? "";
-        const view = document.createElement("div");
-        view.className = "mermaid-view";
-        view.tabIndex = 0;
-        view.setAttribute("aria-label", i18next.t("diagram.view"));
-        view.innerHTML = svg;
+        div.className = "mermaid-view";
+        div.tabIndex = 0;
+        div.setAttribute("aria-label", i18next.t("diagram.view"));
+        div.innerHTML = svg;
         const label = {
           in: i18next.t("diagram.zoom_in"),
           out: i18next.t("diagram.zoom_out"),
@@ -409,10 +409,10 @@ export async function enhance(root: HTMLElement) {
         const controls = document.createElement("div");
         controls.className = "mermaid-controls";
         controls.append(tools, pad);
-        div.append(view, controls);
+        box.append(div, controls);
         // a diagram too short for both groups one above the other has them in one row
-        new ResizeObserver(() => div.toggleAttribute("data-compact", view.clientHeight < 150)).observe(view);
-        pre.replaceWith(div);
+        new ResizeObserver(() => box.toggleAttribute("data-compact", div.clientHeight < 150)).observe(div);
+        pre.replaceWith(box);
       } catch (e) {
         pre.classList.add("mermaid-error");
         pre.title = i18next.t("bad_diagram", { error: e instanceof Error ? e.message : String(e) });
