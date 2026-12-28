@@ -1861,6 +1861,7 @@ ul.mcp-calls {
   place-items: center;
   overflow: hidden;
   cursor: grab;
+  user-select: none;
 }
 .markdown .mermaid-diagram[data-dragging] .mermaid-view {
   cursor: grabbing;
@@ -1872,6 +1873,8 @@ ul.mcp-calls {
   max-width: 100%;
   height: auto;
   transform-origin: 50% 50%;
+  /* text laid out at the size the column shrinks it to stays evenly spaced when zoomed */
+  text-rendering: geometricPrecision;
 }
 .markdown .mermaid-controls {
   position: absolute;
@@ -1897,6 +1900,14 @@ ul.mcp-calls {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out);
+}
+/* the bar's border and background fade with its buttons */
+.markdown .mermaid-diagram[data-compact]:hover .mermaid-controls,
+.markdown .mermaid-diagram[data-compact]:focus-within .mermaid-controls,
+.markdown .mermaid-diagram[data-compact]:fullscreen .mermaid-controls {
+  opacity: 1;
 }
 .markdown .mermaid-diagram[data-compact] .mermaid-view {
   min-height: 44px;
@@ -2002,6 +2013,7 @@ ul.mcp-calls {
   background: var(--bg);
 }
 .markdown .mermaid-diagram:fullscreen .mermaid-view {
+  touch-action: none;
   flex: 1;
   display: grid;
   place-items: center;
@@ -2086,8 +2098,16 @@ ul.mcp-calls {
 }
 @media (hover: none) {
   .markdown .mermaid-tools,
-  .markdown .mermaid-pad {
+  .markdown .mermaid-pad,
+  .markdown .mermaid-diagram[data-compact] .mermaid-controls {
     opacity: 1;
+  }
+  .markdown .mermaid-diagram[data-compact] .mermaid-controls {
+    flex-wrap: wrap;
+  }
+  .markdown .mermaid-controls .icon-btn.small-icon {
+    width: 32px;
+    height: 32px;
   }
   .markdown a.anchor {
     display: none;

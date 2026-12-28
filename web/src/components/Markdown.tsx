@@ -80,21 +80,30 @@ export function Markdown({ html, className }: { html: string; className?: string
       const el = sectionOf(root, frag);
       if (el && el === sectionOf(document, frag)) el.scrollIntoView();
     };
-    let drag: { d: HTMLElement; id: number; sx: number; sy: number; x: number; y: number } | null = null;
+    // the pointer on a diagram: `on` once it moved enough to be a drag
+    type Drag = { d: HTMLElement; view: HTMLElement; id: number; sx: number; sy: number; x: number; y: number; on: boolean };
+    let drag: Drag | null = null;
     const onDown = (e: PointerEvent) => {
       const view = (e.target as Element).closest<HTMLElement>(".mermaid-view");
       const d = view?.parentElement;
       if (!view || !d || e.button !== 0) return;
       if (e.pointerType === "touch" && !d.hasAttribute("data-moved") && document.fullscreenElement !== d) return;
       const [, x, y] = at(d);
-      drag = { d, id: e.pointerId, sx: e.clientX, sy: e.clientY, x, y };
-      view.setPointerCapture(e.pointerId);
-      d.toggleAttribute("data-dragging", true);
-      e.preventDefault();
+      drag = { d, view, id: e.pointerId, sx: e.clientX, sy: e.clientY, x, y, on: false };
     };
     const onMove = (e: PointerEvent) => {
       if (!drag || e.pointerId !== drag.id) return;
-      place(drag.d, at(drag.d)[0], drag.x + e.clientX - drag.sx, drag.y + e.clientY - drag.sy);
+      const dx = e.clientX - drag.sx;
+      const dy = e.clientY - drag.sy;
+      // a drag only once the pointer moved: a click stays one, on a diagram's link too
+      if (!drag.on) {
+        if (!e.buttons) return void (drag = null);
+        if (Math.hypot(dx, dy) < 4) return;
+        drag.on = true;
+        drag.view.setPointerCapture(e.pointerId);
+        drag.d.toggleAttribute("data-dragging", true);
+      }
+      place(drag.d, at(drag.d)[0], drag.x + dx, drag.y + dy);
     };
     const onUp = (e: PointerEvent) => {
       if (!drag || e.pointerId !== drag.id) return;
@@ -211,19 +220,27 @@ const PANS: Record<string, [number, number]> = { left: [PAN, 0], right: [-PAN, 0
 
 /** Show a diagram at zoom `z`, moved by x,y px (a CSS transform on its svg). */
 function place(d: HTMLElement, z: number, x: number, y: number) {
+  const svg = d.querySelector<SVGElement>(".mermaid-view > svg")!;
+  // a diagram in a strip (its controls above, so they stay put) grows as it is zoomed
+  const grows = z > 1 && d.hasAttribute("data-compact");
+  const tall = grows ? Math.min(svg.clientHeight * z, window.innerHeight * 0.7) : 0;
+  svg.parentElement!.style.height = tall ? `${tall}px` : ""; // not words: a CSS length
   d.dataset.zoom = String(z);
   d.dataset.x = String(x);
   d.dataset.y = String(y);
   const moved = z !== 1 || x !== 0 || y !== 0;
   d.toggleAttribute("data-moved", moved);
-  d.querySelector<SVGElement>(".mermaid-view > svg")!.style.transform = moved ? `translate(${x}px, ${y}px) scale(${z})` : ""; // not words: a CSS transform
+  svg.style.transform = moved ? `translate(${x}px, ${y}px) scale(${z})` : ""; // not words: a CSS transform
 }
 function at(d: HTMLElement) {
   return [Number(d.dataset.zoom ?? 1), Number(d.dataset.x ?? 0), Number(d.dataset.y ?? 0)] as const;
 }
 function zoom(d: HTMLElement, by: number) {
   const [z, x, y] = at(d);
-  const n = Math.min(ZOOM.max, Math.max(ZOOM.min, z * by));
+  // a wide diagram, shrunk to the column, can still be read: to twice its own size
+  const svg = d.querySelector<SVGSVGElement>(".mermaid-view > svg")!;
+  const max = Math.max(ZOOM.max, (2 * svg.viewBox.baseVal.width) / svg.clientWidth || 0);
+  const n = Math.min(max, Math.max(ZOOM.min, z * by));
   place(d, n, (x * n) / z, (y * n) / z);
 }
 
@@ -370,8 +387,11 @@ export async function enhance(root: HTMLElement) {
         const div = document.createElement("div");
         div.className = "mermaid-view";
         div.tabIndex = 0;
+        div.setAttribute("role", "group");
         div.setAttribute("aria-label", i18next.t("diagram.view"));
         div.innerHTML = svg;
+        // the browser's own drag of a link would take the pointer from a pan
+        div.addEventListener("dragstart", (e) => e.preventDefault());
         const label = {
           in: i18next.t("diagram.zoom_in"),
           out: i18next.t("diagram.zoom_out"),
@@ -410,8 +430,12 @@ export async function enhance(root: HTMLElement) {
         controls.className = "mermaid-controls";
         controls.append(tools, pad);
         box.append(div, controls);
-        // a diagram too short for both groups one above the other has them in one row
-        new ResizeObserver(() => box.toggleAttribute("data-compact", div.clientHeight < 150)).observe(div);
+        // a diagram too short for both groups one above the other has them in one row, and
+        // so does a touch screen's, where they would stay over the drawing
+        const drawing = div.querySelector("svg")!;
+        const touch = window.matchMedia("(hover: none)").matches;
+        const fit = () => box.toggleAttribute("data-compact", touch || drawing.clientHeight < 150);
+        new ResizeObserver(fit).observe(drawing);
         pre.replaceWith(box);
       } catch (e) {
         pre.classList.add("mermaid-error");

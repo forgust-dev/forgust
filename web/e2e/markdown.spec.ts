@@ -16,6 +16,7 @@ Euler: $e^{i\\pi} + 1 = 0$
 \`\`\`mermaid
 graph LR
   push --> pipeline --> deploy
+  click deploy href "https://docs.example.test/deploy"
 \`\`\`
 
 \`\`\`mermaid
@@ -53,6 +54,19 @@ test("alerts, math and diagrams in Markdown", async ({ page }) => {
     await diagram.getByRole("button", { name: "Move down" }).click();
     await expect(svg).toHaveAttribute("style", /translate\(0px, -40px\)/);
     await expect(diagram.getByRole("button", { name: "Copy the code" })).toBeVisible();
+    // dragging pans, and a click on a diagram's link still follows it
+    await diagram.getByRole("button", { name: "Reset the view" }).click();
+    const box = (await diagram.locator(".mermaid-view").boundingBox())!;
+    await page.mouse.move(box.x + 4, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 34, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await expect(svg).toHaveAttribute("style", /translate\(30px, 0px\)/);
+    await diagram.getByRole("button", { name: "Reset the view" }).click();
+    await page.route("https://docs.example.test/**", (route) => route.fulfill({ body: "docs" }));
+    const link = page.waitForRequest("https://docs.example.test/deploy");
+    await svg.locator("a").click();
+    await link;
   } finally {
     await remove();
   }
