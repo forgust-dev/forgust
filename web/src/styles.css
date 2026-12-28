@@ -1859,8 +1859,6 @@ ul.mcp-calls {
 .markdown .mermaid-view {
   display: grid;
   place-items: center;
-  /* tall enough for the top right buttons and the move pad under them */
-  min-height: 144px;
   overflow: hidden;
   cursor: grab;
 }
