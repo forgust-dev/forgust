@@ -55,8 +55,6 @@ pub struct Line {
     /// Of each commit, its merge request's place in `merged`.
     pub by: Vec<Option<usize>>,
     pub merged: Vec<Merged>,
-    /// The places in `merged` of those squashed: one commit here, made of several the branch does not have.
-    pub squashed: HashSet<usize>,
     /// The commit to go on from.
     pub next: Option<String>,
 }
@@ -107,7 +105,6 @@ impl Line {
         self.by.truncate(end);
         // they are in the order of their commits
         self.merged.truncate(self.by.iter().flatten().max().map_or(0, |last| last + 1));
-        self.squashed.retain(|m| *m < self.merged.len());
         self.next = self.next.take().filter(|id| newest.contains(id));
     }
 }
@@ -203,12 +200,13 @@ pub struct Behind {
     pub breaking: usize,
 }
 
-/// A merge request's own commits, newest first: (id, title).
-type Own = Vec<(String, String)>;
+/// A merge request's own commits, newest first: (id, title, when it was written).
+type Own = Vec<(String, String, i64)>;
 
-/// A commit of a merge request as the branch has it: itself, or the one a rebase wrote again.
-fn is_same(c: &CommitInfo, (id, title): &(String, String)) -> bool {
-    c.id == *id || c.subject == *title
+/// A commit of a merge request as the branch has it: itself, or the one a rebase wrote again, with its
+/// title and the time its author wrote it. A squash may have that title, never that time.
+fn is_same(c: &CommitInfo, (id, title, written): &(String, String, i64)) -> bool {
+    c.id == *id || c.subject == *title && c.author.time == *written
 }
 
 /// Whether the commits of a merge request may be on the line under the one it was merged as: not
@@ -217,22 +215,16 @@ fn may_follow(m: &Merged, tip: &CommitInfo) -> bool {
     m.head_sha.as_ref() == Some(&m.merge_commit_sha) || tip.parents.len() == 1
 }
 
-/// Whether the commit a merge request of several was merged as may stand for them all, squashed: it was
-/// made for that, and is no merge. It does when none of its own is under it.
-fn may_be_squash(m: &Merged, tip: &CommitInfo) -> bool {
-    m.commits_count > 1 && tip.parents.len() == 1 && m.head_sha.as_ref() != Some(&m.merge_commit_sha)
-}
-
-/// The same of a merge that brought one commit: GitLab squashes beside the branch, then merges (a project
-/// imported from there). That one is none of its own.
+/// Whether the one commit a merge brought is a merge request of several, squashed: GitLab squashes beside
+/// the branch, then merges (a project imported from there). Else it is that merge request's last one.
 pub fn squashed_beside(m: &Merged, merge: &CommitInfo) -> bool {
     m.commits_count > 1 && merge.parents.get(1).is_some_and(|brought| m.head_sha.as_ref() != Some(brought))
 }
 
 /// How many of the commits `below` came with the merge request whose last one is `tip`: a rebase
 /// or a fast-forward puts them all on the branch, one under the other, in their order. Then how many
-/// more of its own could follow, when all of `below` did. A squash has its own title: none.
-fn came_with(own: &[(String, String)], tip: &CommitInfo, below: &[CommitInfo]) -> (usize, usize) {
+/// more of its own could follow, when all of `below` did. With a squash, which is none of its own: none.
+fn came_with(own: &[(String, String, i64)], tip: &CommitInfo, below: &[CommitInfo]) -> (usize, usize) {
     let Some(at) = own.iter().position(|o| is_same(tip, o)) else { return (0, 0) };
     let mut left = &own[at + 1..];
     for (n, c) in below.iter().enumerate() {
@@ -291,7 +283,7 @@ impl Branch<'_> {
         let (Some(base), Some(head)) = (&m.base_sha, &m.head_sha) else { return Own::new() };
         let read = async {
             let log = self.state.storage.log_between(self.project, base, head, MANY).await?;
-            Ok(log.into_iter().map(|c| (c.id, c.subject)).collect())
+            Ok(log.into_iter().map(|c| (c.id, c.subject, c.author.time)).collect())
         };
         kept(self.state, self.key("own-commits", &[base, head]), read).await.unwrap_or_default()
     }
@@ -308,10 +300,8 @@ impl Branch<'_> {
             });
             line.by.push(m);
         }
-        let end = line.commits.len();
-        // squashed, unless one of their own turns out to be under it
-        line.squashed = (0..end).filter_map(|i| line.by[i].filter(|m| may_be_squash(&line.merged[*m], &line.commits[i]))).collect();
         // the merge requests that may have more than their last commit here: the one under it is nobody's
+        let end = line.commits.len();
         let several = (0..end).filter_map(|i| {
             let m = &line.merged[line.by[i]?];
             let under = if i + 1 == end { line.next.is_some() } else { line.by[i + 1].is_none() };
@@ -326,9 +316,6 @@ impl Branch<'_> {
             let (came, left) = came_with(&own, &line.commits[tip], &line.commits[below..until]);
             let by = line.by[tip];
             line.by[below..below + came].fill(by);
-            if came > 0 || own.is_empty() {
-                line.squashed.retain(|m| Some(*m) != by);
-            }
             if below + came == end && left > 0 {
                 unfinished = Some((tip, own, left));
             }
@@ -340,9 +327,6 @@ impl Branch<'_> {
             let below: Vec<CommitInfo> =
                 line.commits[tip + 1..].iter().chain(more.commits.iter().take_while(|c| !others.contains_key(&c.id))).cloned().collect();
             let rest = came_with(&own, &line.commits[tip], &below).0.saturating_sub(here);
-            if rest > 0 {
-                line.squashed.retain(|m| Some(*m) != line.by[tip]);
-            }
             line.next = more.commits.get(rest).map(|c| c.id.clone()).or(more.next);
             line.commits.extend(more.commits.into_iter().take(rest));
             line.by.resize(line.commits.len(), line.by[tip]);
@@ -400,38 +384,35 @@ impl Branch<'_> {
             }
             line.by.push(places.get(&tip).copied());
         }
-        line.squashed = self.squashed(&line).await?;
         Ok(line)
     }
 
-    /// The merge requests squashed among those of commits taken here and there: of one whose last commit
-    /// is here alone, the commit under it on the line says whether a rebase left its others out of these.
-    async fn squashed(&self, line: &Line) -> ApiResult<HashSet<usize>> {
-        let mut alone: Vec<(usize, &CommitInfo)> = Vec::new();
-        for (c, by) in line.commits.iter().zip(&line.by) {
-            let Some(m) = *by else { continue };
-            let last = line.merged[m].merge_commit_sha == c.id && may_be_squash(&line.merged[m], c);
-            if last && line.by.iter().filter(|other| **other == *by).count() == 1 {
-                alone.push((m, c));
+    /// The merge requests of `line` that were squashed, by their places in `merged`: those of several commits
+    /// that have a single one here, which is none of their own. The one a rebase put there is their own, even
+    /// alone: a filter left the others out, or the branch had them already.
+    pub async fn squashed(&self, line: &Line) -> HashSet<usize> {
+        let mut here = vec![0; line.merged.len()];
+        for m in line.by.iter().flatten() {
+            here[*m] += 1;
+        }
+        let alone = line.commits.iter().zip(&line.by).filter_map(|(c, by)| {
+            let i = (*by)?;
+            let m = &line.merged[i];
+            // no merge, nor its own last commit
+            let one = here[i] == 1 && m.merge_commit_sha == c.id && c.parents.len() == 1 && m.head_sha.as_ref() != Some(&c.id);
+            (one && m.commits_count > 1).then_some((i, m, c))
+        });
+        let reads = alone.map(|(i, m, c)| async move {
+            // made when it was merged, under its title: a squash, and nothing to read. (A rebase looks like
+            // one within the second its last commit was written, when that has the same title.)
+            if c.author.time == c.committer.time && c.subject.starts_with(&m.title) {
+                return Some(i);
             }
-        }
-        if alone.is_empty() {
-            return Ok(HashSet::new());
-        }
-        // the last one of another merge request is under it: none of its own, and nothing to read
-        let others = self.merged_as(&alone.iter().map(|(_, c)| c.parents[0].clone()).collect::<Vec<_>>()).await?;
-        let (sure, unsure): (Vec<_>, Vec<_>) = alone.into_iter().partition(|(_, c)| others.contains_key(&c.parents[0]));
-        let under: Vec<String> = unsure.iter().map(|(_, c)| c.parents[0].clone()).collect();
-        let under = self.state.storage.commits_named(self.project, &under).await.unwrap_or_default();
-        let under: HashMap<&String, &CommitInfo> = under.iter().map(|c| (&c.id, c)).collect();
-        let reads =
-            unsure.into_iter().filter_map(|(m, tip)| Some((m, tip, *under.get(&tip.parents[0])?))).map(|(m, tip, below)| async move {
-                let own = self.own(&line.merged[m]).await;
-                (!own.is_empty() && came_with(&own, tip, std::slice::from_ref(below)).0 == 0).then_some(m)
-            });
+            let own = self.own(m).await;
+            (!own.is_empty() && !own.iter().any(|o| is_same(c, o))).then_some(i)
+        });
         let reads: Vec<_> = reads.collect();
-        let read: Vec<Option<usize>> = stream::iter(reads).buffered(AT_ONCE).collect().await;
-        Ok(sure.into_iter().map(|(m, _)| m).chain(read.into_iter().flatten()).collect())
+        stream::iter(reads).buffered(AT_ONCE).filter_map(async |i| i).collect().await
     }
 
     /// How many of the `down` commits right under the one `m` was merged as came with it; none when git
@@ -638,33 +619,39 @@ mod tests {
     use super::*;
     use forgust_storage::Person;
 
-    fn commit(id: &str, subject: &str) -> CommitInfo {
-        let who = Person { name: "Ada".into(), email: "ada@example.com".into(), time: 0, username: None };
-        CommitInfo { id: id.into(), parents: vec![], author: who.clone(), committer: who, subject: subject.into(), body: String::new() }
+    fn commit(id: &str, (subject, written): (&str, i64)) -> CommitInfo {
+        let who = |time| Person { name: "Ada".into(), email: "ada@example.com".into(), time, username: None };
+        let (author, committer) = (who(written), who(100));
+        CommitInfo { id: id.into(), parents: vec![], author, committer, subject: subject.into(), body: String::new() }
     }
 
     #[test]
-    fn a_rebase_is_known_by_its_titles_in_order() {
-        let own: Own = [("c3", "feat: three"), ("c2", "feat: two"), ("c1", "feat: one")].map(|(a, b)| (a.into(), b.into())).to_vec();
-        let below = |titles: &[&str]| titles.iter().enumerate().map(|(i, t)| commit(&format!("n{i}"), t)).collect::<Vec<_>>();
-        let tip = commit("n", "feat: three");
+    fn a_rebase_is_known_by_its_titles_and_their_dates_in_order() {
+        let (one, two, three, other) = (("feat: one", 1), ("feat: two", 2), ("feat: three", 3), ("fix: other", 4));
+        let own: Own = [("c3", three), ("c2", two), ("c1", one)].map(|(id, (title, at))| (id.into(), title.into(), at)).to_vec();
+        let below = |its: &[(&str, i64)]| its.iter().enumerate().map(|(i, c)| commit(&format!("n{i}"), *c)).collect::<Vec<_>>();
         for (under, came) in [
             // rebased: all of them, whatever comes next
-            (&["feat: two", "feat: one", "fix: other"][..], (2, 0)),
+            (&[two, one, other][..], (2, 0)),
             // the page ends in the middle of it: one more could follow
-            (&["feat: two"], (1, 1)),
+            (&[two], (1, 1)),
             // the branch had the second already
-            (&["feat: one"], (1, 0)),
-            (&["fix: other", "feat: two"], (0, 0)),
+            (&[one], (1, 0)),
+            (&[other, two], (0, 0)),
             // not in their order: somebody else's
-            (&["feat: one", "feat: two"], (1, 0)),
+            (&[one, two], (1, 0)),
+            // the title of the second, written another day: somebody else's
+            (&[("feat: two", 9)], (0, 0)),
             (&[], (0, 2)),
         ] {
-            assert_eq!(came_with(&own, &tip, &below(under)), came, "{under:?}");
+            assert_eq!(came_with(&own, &commit("n", three), &below(under)), came, "{under:?}");
         }
-        // squashed: a title of its own
-        assert_eq!(came_with(&own, &commit("n", "Three things (#7)"), &below(&["feat: two"])), (0, 0));
+        // squashed: under a title of its own, or under that of its last commit, but made when it was merged
+        for squash in [("Three things (#7)", 100), ("feat: three", 100)] {
+            assert_eq!(came_with(&own, &commit("n", squash), &below(&[two])), (0, 0), "{squash:?}");
+        }
         // fast-forwarded: the same commits
-        assert_eq!(came_with(&own, &commit("c3", "x"), &[commit("c2", "y"), commit("c1", "z"), commit("c0", "w")]), (2, 0));
+        let same = [commit("c2", ("y", 0)), commit("c1", ("z", 0)), commit("c0", ("w", 0))];
+        assert_eq!(came_with(&own, &commit("c3", ("x", 0)), &same), (2, 0));
     }
 }
