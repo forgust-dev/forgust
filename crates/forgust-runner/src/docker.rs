@@ -1224,11 +1224,6 @@ impl Inner {
         mounts.extend(at.github.as_deref().map(|g| volume_mount(g, agent::CONTAINER_GITHUB, false)));
         let id = run.id;
         let checkout = run.image == ContainerImage::Git;
-        let mut host = self.host(&at.network, mounts);
-        // its `sh` would be PID 1, which ignores SIGTERM: a cancel would wait out the grace
-        if checkout {
-            host.init = Some(true);
-        }
         let mut body = ContainerCreateBody {
             entrypoint: run.entrypoint.map(|e| vec![e]),
             // none: the image's own command
@@ -1239,7 +1234,7 @@ impl Inner {
             attach_stdout: Some(true),
             attach_stderr: Some(true),
             tty: Some(false),
-            host_config: Some(host),
+            host_config: Some(self.host(&at.network, mounts)),
             ..Default::default()
         };
         let (docker, images) = (self.docker.clone(), self.images.clone());
@@ -1262,7 +1257,11 @@ impl Inner {
             let ran: Result<Option<i32>, Option<String>> = async {
                 let image = match want? {
                     Want::Pull { image, report } => {
-                        let local = unless_stopped(&mut stopped, images.pull(&image, &log)).await.ok_or(None)?.map_err(|f| f.message)?;
+                        let local =
+                            unless_stopped(&mut stopped, images.pull(&image, &log)).await.ok_or(None)?.map_err(|f| match checkout {
+                                true => format!("set `[docker] git_image` to one the runner can pull: {}", f.message),
+                                false => f.message,
+                            })?;
                         if let Some(reference) = report
                             && let Some(digest) = repo_digest(&docker, &with_tag(&image.name), &local.id).await
                         {
@@ -1332,11 +1331,8 @@ impl Inner {
                 Ok(code) => code,
                 Err(why) => {
                     if let Some(why) = why {
-                        let what = if checkout {
-                            "The checkout can't run in the runner's git image (set `[docker] git_image` to one the runner can pull)"
-                        } else {
-                            "The Docker action can't run"
-                        };
+                        let what =
+                            if checkout { "The checkout can't run in the runner's git image" } else { "The Docker action can't run" };
                         say.line(&format!("\x1b[31;1m{what}: {why}\x1b[0m")).await;
                     }
                     None

@@ -1149,7 +1149,10 @@ impl Agent {
         let (url, sha) = (sh_quote(&c.url), sh_quote(&c.sha));
         let refspec = sh_quote(&format!("+{}:refs/forgust/checkout", c.git_ref));
         let checkout = format!("git -c advice.detachedHead=false checkout --quiet --force {sha}");
-        let mut script = vec!["set -e".to_owned()];
+        // `sh` is the container's PID 1, which ignores a signal it doesn't trap: a
+        // cancel would wait out the grace. The commands run beside it, so the trap
+        // runs at once (no `init`: Podman needs a binary of its own for it)
+        let mut script = vec!["set -e".to_owned(), "trap 'exit 143' TERM".to_owned(), "(".to_owned()];
         if ca.is_some() {
             script.push("printf '%s' \"$FORGUST_CHECKOUT_CA\" > /tmp/forgust-ca.pem".into());
         }
@@ -1180,6 +1183,7 @@ impl Agent {
             script.push("git lfs install --local --skip-smudge".into());
             script.push("git lfs pull".into());
         }
+        script.extend([") &".to_owned(), "wait $!".to_owned()]);
         let run = ContainerRun {
             entrypoint: Some("sh".into()),
             args: vec!["-c".into(), script.join("\n")],
