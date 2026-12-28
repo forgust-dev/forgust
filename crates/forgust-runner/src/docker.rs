@@ -1223,6 +1223,12 @@ impl Inner {
         let mut mounts = vec![volume_mount(&at.workspace, agent::CONTAINER_WORKSPACE, false)];
         mounts.extend(at.github.as_deref().map(|g| volume_mount(g, agent::CONTAINER_GITHUB, false)));
         let id = run.id;
+        let checkout = run.image == ContainerImage::Git;
+        let mut host = self.host(&at.network, mounts);
+        // its `sh` would be PID 1, which ignores SIGTERM: a cancel would wait out the grace
+        if checkout {
+            host.init = Some(true);
+        }
         let mut body = ContainerCreateBody {
             entrypoint: run.entrypoint.map(|e| vec![e]),
             // none: the image's own command
@@ -1233,7 +1239,7 @@ impl Inner {
             attach_stdout: Some(true),
             attach_stderr: Some(true),
             tty: Some(false),
-            host_config: Some(self.host(&at.network, mounts)),
+            host_config: Some(host),
             ..Default::default()
         };
         let (docker, images) = (self.docker.clone(), self.images.clone());
@@ -1326,7 +1332,12 @@ impl Inner {
                 Ok(code) => code,
                 Err(why) => {
                     if let Some(why) = why {
-                        say.line(&format!("\x1b[31;1mThe Docker action can't run: {why}\x1b[0m")).await;
+                        let what = if checkout {
+                            "The checkout can't run in the runner's git image (set `[docker] git_image` to one the runner can pull)"
+                        } else {
+                            "The Docker action can't run"
+                        };
+                        say.line(&format!("\x1b[31;1m{what}: {why}\x1b[0m")).await;
                     }
                     None
                 }

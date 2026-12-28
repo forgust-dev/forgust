@@ -184,8 +184,6 @@ async fn jobs_run_in_docker(pool: sqlx::PgPool) {
     cfg.docker.agent = Some(agent);
     cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
     cfg.docker.pull_policy = PullPolicy::IfNotPresent;
-    // checkouts in images without git run in this one
-    cfg.docker.git_image = Some(env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm"));
     cfg.save(&cfg_path).unwrap();
     let cfg = RunnerConfig::load(&cfg_path).unwrap();
     let executor: Arc<dyn forgust_runner::executor::Executor> =
@@ -1098,6 +1096,8 @@ async fn start_runner(
         cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
     }
     cfg.docker.pull_policy = PullPolicy::IfNotPresent;
+    // checkouts in images without git run in this one
+    cfg.docker.git_image = Some(env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm"));
     cfg.cache.dir = Some(dir.join("cache"));
     if node_dir.is_some() {
         // a container made ahead holds the Node volume, which a test removes
@@ -1582,7 +1582,7 @@ async fn checkouts_need_no_git_in_the_image(pool: sqlx::PgPool) {
     let (project, runner_id, token) = project_runner(&owner, "docker").await;
     let dir = tempfile::tempdir().unwrap();
     let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
-    let image = env("FORGUST_TEST_NOGIT_IMAGE", "alpine:3.20");
+    let image = env("FORGUST_TEST_ALPINE_IMAGE", "alpine:3.22");
     let workflow = format!(
         "on: push\ndefaults: {{ image: \"{image}\" }}\njobs:\n  t:\n    steps:\n      - run: cat README && test -d .git && echo tree-ok\n"
     );

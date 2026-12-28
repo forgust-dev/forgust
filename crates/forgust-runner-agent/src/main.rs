@@ -1158,6 +1158,11 @@ impl Agent {
             script.push(format!("git init --quiet{object_format} ."));
         }
         script.push(format!("git remote add origin {url}"));
+        // kept in the repository, as the job sees it: a later step may install git
+        // (the variables above win over it while the helper runs)
+        if let Some(ca) = ca {
+            script.push(format!("git config {} {}", sh_quote(&format!("http.{base}.sslCAInfo")), sh_quote(ca)));
+        }
         if !seeded {
             script.push(format!("git fetch --no-tags --quiet{depth} origin {refspec} || git fetch --no-tags --quiet{depth} origin {sha}"));
         }
