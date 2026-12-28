@@ -1,15 +1,14 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "../../../api/query";
 import { Segmented, Select } from "../../../components/controls";
 import { useListAddress } from "../../../components/listAddress";
-import { ErrorBox, ListHead, Q, SearchField, Spinner, useListed } from "../../../components/ui";
+import { ErrorBox, ListHead, Q, SearchField, Spinner, useListed, useWaiting } from "../../../components/ui";
 import { useCiLive, useMapLive } from "../../../shell/live";
 import { usePref } from "../../../shell/theme";
 import { RefPicker } from "../Code";
 import { CompareButton } from "../History";
 import { useLiveUpdates } from "../mrQueries";
-import { sameLogos } from "../blockMark";
 import type { Ctx } from "../Project";
 import { Flow, Older } from "./Flow";
 import { askCard, OpenCard } from "./OpenCard";
@@ -27,12 +26,17 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
   const [last, keep] = usePref<View>("commits.view", "list");
   const asked = params.get("view");
   const view: View = asked === "tree" || asked === "list" ? asked : last;
+  const [first] = useState(view);
   const block = params.get("block") ?? "";
 
   const seen = useLastVisit(pid, gitRef);
   const line = useLine(ctx, gitRef, block, search, seen?.head);
   const branch = line.data?.pages[0].branch;
-  const { open, conflicts } = useOpen(ctx, gitRef, view === "tree" && branch !== false);
+  const tree = view === "tree" && branch !== false;
+  const { open, conflicts } = useOpen(ctx, gitRef, tree);
+  // opened on the tree, the page comes whole: not as the list first, which what is coming would push
+  // down; turned to it, the list stays until what is coming is known
+  const waiting = useWaiting(open) && first === "tree";
   // what is on screen, and what it was asked for: they change together
   const listed = useListed(line, { search, block });
   const read = useMemo(() => line.data && lineOf(line.data.pages), [line.data]);
@@ -90,10 +94,10 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
         <CompareButton ctx={ctx} gitRef={gitRef} />
       </div>
       {view === "tree" && branch && open.error && !open.data && <ErrorBox error={open.error} />}
-      <Q q={{ ...line, data: read }}>
+      <Q q={{ ...line, data: read }} hold={tree && waiting}>
         {(read) => (
           <>
-            {view === "tree" && branch && open.isLoading && <Spinner page />}
+            {tree && open.isLoading && <Spinner page />}
             <Shown
               read={read}
               open={open.data}
@@ -109,7 +113,7 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
                 statuses,
                 signatures,
                 blocks: blocks.of,
-                byName: sameLogos(blocks.all),
+                byName: blocks.byName,
                 mrBlocks,
                 seen,
                 ...unfolding,
@@ -117,8 +121,7 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
                 card: (m, closing) => <OpenCard ctx={ctx} m={m} branch={gitRef} closing={closing} />,
                 older: line.hasNextPage && <Older q={line} />,
               }}
-              // the list stays until what is coming is known
-              tree={view === "tree" && !!branch}
+              tree={tree}
             />
           </>
         )}

@@ -145,7 +145,7 @@ test("each way into a branch has its row, which unfolds what it put there", asyn
   }
 });
 
-test("the tree draws what is coming into a branch, reviews one in its place and lets it in", async ({ page }) => {
+test("the tree draws what is coming into a branch, reviews one in its place and lets it in", async ({ page, errors }) => {
   test.slow();
   const on = await freshProject(page, "coming", { "README.md": "# Coming\n", "words.txt": "hello\n" });
   const { web, git, remove } = on;
@@ -161,10 +161,33 @@ test("the tree draws what is coming into a branch, reviews one in its place and 
     const hola = await open(on, "hola", "In Spanish");
     branch(on, "idea", [["An idea", "idea.txt", "?\n"]]);
 
+    // opened on it, it comes whole: not as the list first, which what is coming would push down. Past a
+    // second, the commits are there without it
+    const coming = /\/graph\/open\?/;
+    const shown: number[] = [];
+    await page.route(coming, async (route) => {
+      for (const wait of [500, 1_500]) {
+        await page.waitForTimeout(wait);
+        shown.push(await page.locator(".flow-came").count());
+      }
+      await route.continue();
+    });
     await page.goto(`${web}/-/commits/main?view=tree`);
     // the next one to get in is the closest to now, a layer after what it is on
     const next = titles(page, ".flow-next");
     await expect(next).toHaveText(["Pay for it", "In Spanish", "In French", "A cart"]);
+    expect(shown).toEqual([0, 1]);
+    await page.unroute(coming);
+    // refused, the commits are there too, and what is coming said to be missing
+    await page.route(coming, (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"message":"no"}' }));
+    await page.reload();
+    await expect(titles(page, ".flow-came")).toHaveCount(1);
+    await expect(next).toHaveCount(0);
+    await expect(page.locator("main .alert.error")).toBeVisible({ timeout: 10_000 });
+    await page.unroute(coming);
+    errors.length = 0;
+    await page.goto(`${web}/-/commits/main?view=tree`);
+    await expect(next).toHaveCount(4);
     await expect(row(page, "Pay for it", ".flow-next")).toContainText("2/2");
     await expect(row(page, "A cart", ".flow-next")).toContainText("Breaking");
     await expect(row(page, "A cart", ".flow-next")).toContainText("Ready to merge");
@@ -389,6 +412,22 @@ test("without a production it counts from the last release; a filter and a block
     await expect(titles(page, ".flow-came")).toHaveCount(40);
     const named = row(page, "chore: step 40").getByRole("link", { name: "api" });
     await expect(named).toHaveCount(isMobile(page) ? 0 : 1);
+    if (!isMobile(page)) {
+      // the room of these names is there before them: no title is cut as they come
+      const room = () => row(page, "chore: step 40").locator(".flow-where").evaluate((e) => e.getBoundingClientRect().width);
+      const its = await room();
+      const blocks = /\/graph\/blocks\?commits=/;
+      let early = 0;
+      await page.route(blocks, async (route) => {
+        await page.waitForTimeout(500);
+        early = await room();
+        await route.continue();
+      });
+      await page.reload();
+      await expect(named).toHaveCount(1);
+      expect(early).toBe(its);
+      await page.unroute(blocks);
+    }
     await page.getByRole("button", { name: "Older" }).click();
     await expect(titles(page, ".flow-came")).toHaveCount(45);
     await expect(titles(page, ".flow-came").last()).toHaveText("init");

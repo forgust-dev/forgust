@@ -4,7 +4,7 @@ import { keepPreviousData, queryOptions, useInfiniteQuery, useQueries, useQuery,
 import { keys } from "../../../prefetch";
 import { useProjectEvents } from "../../../shell/live";
 import { readPref, usePref, writePref } from "../../../shell/theme";
-import { withLogos } from "../blockMark";
+import { sameLogos, withLogos } from "../blockMark";
 import type { Ctx } from "../Project";
 import { commitStatusesQuery } from "../History";
 import { mrCommitsQuery, mrLinesQuery } from "../mrQueries";
@@ -125,9 +125,10 @@ export const useStatuses = (ctx: Ctx, pages: string[][], on: string | undefined)
 
 export const useSignaturesOf = (ctx: Ctx, pages: string[][]) => useOfCommits(pages, (shas) => signaturesQuery(ctx, shas), (all) => Object.entries(all));
 
-/** The blocks each commit changes, what it changed to their map, and those the branch can be read for. */
+/** The blocks each commit changes, what it changed to their map, those the branch can be read for, and
+ *  whether the rows name them (`sameLogos`). */
 export function useBlocks(ctx: Ctx, pages: string[][]) {
-  const all = useRef<S["BlockChoice"][]>([]);
+  const all = useRef<S["BlockChoice"][]>(undefined);
   const of = useOfCommits(
     pages,
     (shas) => ({
@@ -146,7 +147,13 @@ export function useBlocks(ctx: Ctx, pages: string[][]) {
       return by;
     },
   );
-  return { of, all: all.current };
+  const key = `commits.named.${ctx.p.id}`;
+  const same = all.current && sameLogos(all.current);
+  useEffect(() => {
+    if (same !== undefined && same !== readPref(key, false)) writePref(key, same);
+  }, [same, key]);
+  // until they come, as this browser last knew it: names take more room than logos, and would cut titles as they come
+  return { of, all: all.current ?? [], byName: same ?? readPref(key, false) };
 }
 
 /** The blocks each open merge request changes: as their list asks. One that goes in keeps its own. */
