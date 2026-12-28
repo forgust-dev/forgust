@@ -98,7 +98,8 @@ export function Markdown({ html, className }: { html: string; className?: string
       // a drag only once the pointer moved: a click stays one, on a diagram's link too
       if (!drag.on) {
         if (!e.buttons) return void (drag = null);
-        if (Math.hypot(dx, dy) < 4) return;
+        // a finger moves more than a mouse during a tap
+        if (Math.hypot(dx, dy) < (e.pointerType === "touch" ? 10 : 4)) return;
         drag.on = true;
         drag.view.setPointerCapture(e.pointerId);
         drag.d.toggleAttribute("data-dragging", true);
@@ -240,7 +241,8 @@ function zoom(d: HTMLElement, by: number) {
   // a wide diagram, shrunk to the column, can still be read: to twice its own size
   const svg = d.querySelector<SVGSVGElement>(".mermaid-view > svg")!;
   const max = Math.max(ZOOM.max, (2 * svg.viewBox.baseVal.width) / svg.clientWidth || 0);
-  const n = Math.min(max, Math.max(ZOOM.min, z * by));
+  // never below the current zoom: the limit drops as the drawing is shown larger
+  const n = Math.min(Math.max(max, z), Math.max(ZOOM.min, z * by));
   place(d, n, (x * n) / z, (y * n) / z);
 }
 
@@ -434,7 +436,11 @@ export async function enhance(root: HTMLElement) {
         // so does a touch screen's, where they would stay over the drawing
         const drawing = div.querySelector("svg")!;
         const touch = window.matchMedia("(hover: none)").matches;
-        const fit = () => box.toggleAttribute("data-compact", touch || drawing.clientHeight < 150);
+        const fit = () => {
+          box.toggleAttribute("data-compact", touch || drawing.clientHeight < 150);
+          // the view's height follows the drawing's new size (a resize, full screen)
+          place(box, ...at(box));
+        };
         new ResizeObserver(fit).observe(drawing);
         pre.replaceWith(box);
       } catch (e) {
