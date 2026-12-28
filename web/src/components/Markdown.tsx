@@ -406,7 +406,12 @@ export async function enhance(root: HTMLElement) {
         pad.setAttribute("role", "toolbar");
         pad.setAttribute("aria-label", i18next.t("diagram.tools"));
         pad.append(tool("in"), tool("up"), tool("out"), tool("left"), tool("reset"), tool("right"), tool("down"));
-        div.append(view, tools, pad);
+        const controls = document.createElement("div");
+        controls.className = "mermaid-controls";
+        controls.append(tools, pad);
+        div.append(view, controls);
+        // a diagram too short for both groups one above the other has them in one row
+        new ResizeObserver(() => div.toggleAttribute("data-compact", view.clientHeight < 150)).observe(view);
         pre.replaceWith(div);
       } catch (e) {
         pre.classList.add("mermaid-error");

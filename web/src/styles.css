@@ -1873,10 +1873,30 @@ ul.mcp-calls {
   height: auto;
   transform-origin: 50% 50%;
 }
-.markdown .mermaid-tools {
+.markdown .mermaid-controls {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  inset: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.markdown .mermaid-diagram[data-compact] .mermaid-controls {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 6px;
+}
+.markdown .mermaid-diagram[data-compact] .mermaid-view {
+  min-height: 44px;
+}
+.markdown .mermaid-diagram[data-compact] .mermaid-pad {
+  grid-template-areas: "in up out left reset right down";
+  grid-template-columns: repeat(7, auto);
+}
+.markdown .mermaid-tools {
+  pointer-events: auto;
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -1887,9 +1907,7 @@ ul.mcp-calls {
   transition: opacity 150ms var(--ease-out);
 }
 .markdown .mermaid-pad {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
+  pointer-events: auto;
   display: grid;
   grid-template-columns: repeat(3, auto);
   grid-template-areas: "in up out" "left reset right" ". down .";
