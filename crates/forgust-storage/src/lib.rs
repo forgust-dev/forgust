@@ -112,7 +112,8 @@ pub trait Storage: Send + Sync + 'static {
     /// The ids of that line from `from`, newest first, without those `not` has: `max` at most. Of
     /// `filter`, the paths only.
     async fn trunk_ids(&self, repo: i64, from: &str, not: Option<&str>, filter: &TrunkFilter, max: usize) -> Result<Vec<String>>;
-    /// The files each of these commits changed, a merge against its first parent: (commit, paths).
+    /// The files each of these commits changed, a merge against its first parent: (commit, paths);
+    /// nothing for those the repository does not have.
     async fn files_changed(&self, repo: i64, commits: &[String]) -> Result<Vec<(String, Vec<String>)>>;
     /// The last commit of each entry of the directory `dir` at `commit`, by its
     /// path, or of the entries `only` of it (a few: each slows the walk). Those

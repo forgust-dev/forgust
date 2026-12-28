@@ -713,6 +713,11 @@ async fn the_default_branch_keeps_its_history(pool: sqlx::PgPool) {
         owner.ok_get(&format!("{blocks}={worker}")).await["map_changes"],
         json!([one(&worker, 1, json!({ "core": "core", "worker": "worker" }))])
     );
+    // one the repository no longer has takes nothing from the others
+    let gone = "f".repeat(merge.len());
+    let known = owner.ok_get(&format!("{blocks}={merge},{first}")).await;
+    assert_eq!(owner.ok_get(&format!("{blocks}={gone},{merge},{first}")).await, known);
+    assert_eq!(owner.ok_get(&format!("{blocks}={gone}")).await["changed"], json!([]));
     // merged, its own map gone: what it changed to the map, as the history tells it
     forgust_server::services::smart_view::sweep(&srv.state).await.unwrap();
     let changes = owner.ok_get(&format!("{mr}/blocks")).await["changes"].clone();

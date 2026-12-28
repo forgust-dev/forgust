@@ -1120,7 +1120,8 @@ impl Storage for LocalStorage {
             return Ok(Vec::new());
         }
         let mut c = self.git(repo);
-        c.args(["log", "--no-walk=unsorted", "--stdin", "--first-parent", "--no-renames", "--name-only", "-z", "--format=%x1e%H"]);
+        c.args(["log", "--no-walk=unsorted", "--ignore-missing", "--stdin"]);
+        c.args(["--first-parent", "--no-renames", "--name-only", "-z", "--format=%x1e%H"]);
         let out = cli::run_input(c, (commits.join("\n") + "\n").into_bytes(), 64 << 20, LONG).await?;
         // `\x1e<commit>\0\n<path>\0<path>\0`
         let text = String::from_utf8_lossy(&out.stdout);
