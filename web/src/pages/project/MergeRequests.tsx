@@ -42,7 +42,7 @@ import { SmartLine, StillRead } from "./MrSmartLine";
 import { FileNames, andSome } from "./mapWords";
 import { offered, stillRead } from "./mrSmart";
 import { ReachLine, goesOn, reachQuery } from "./reach";
-import { clashesQuery, useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrLines, useMrSmart } from "./mrQueries";
+import { clashesQuery, mrCommitsQuery, useAskToReview, useLiveUpdates, useMrAct, useMrBlocks, useMrCodeOwners, useMrLines, useMrSmart } from "./mrQueries";
 import { useListAddress } from "../../components/listAddress";
 import { usePageTitle } from "../../shell/title";
 import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
@@ -1745,7 +1745,7 @@ function BlocksFact({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
 }
 
 function MrCommits({ ctx, iid }: { ctx: Ctx; iid: number }) {
-  const q = useQuery({ queryKey: ["mr", ctx.p.id, iid, "commits"], queryFn: () => api.get<S["CommitInfo"][]>(`/projects/${ctx.p.id}/merge_requests/${iid}/commits`) });
+  const q = useQuery(mrCommitsQuery(ctx, iid));
   const signatures = useSignatures(ctx, q.data?.map((c) => c.id) ?? []);
   return (
     <Q q={q}>

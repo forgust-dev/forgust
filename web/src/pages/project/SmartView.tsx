@@ -54,7 +54,7 @@ import "@xyflow/react/dist/base.css";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, qs, refLink, type S } from "../../api/client";
-import { ago, day as dayOf, inLocale, listed as listedAnd } from "../../words";
+import { ago, day as dayOf, inLocale } from "../../words";
 import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, authorOf, awaiting, type Tone } from "../../components/ui";
 import { Segmented, Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
@@ -74,7 +74,7 @@ import { useTags } from "./Code";
 import { StatusIcon, duration, statusWord } from "./ci/Status";
 import { Failure } from "./ci/Tests";
 import { SeverityBadge } from "./severity";
-import { NoMap } from "./mapWords";
+import { NoMap, changeLines } from "./mapWords";
 import { MrDoes, MrSays } from "./MrSmartMap";
 import { mrMap, useLiveUpdates, useMrBlocks, useMrSmart } from "./mrQueries";
 import { PartsKey, PartsView, fits, useBlocksNow, type BlocksNow } from "./parts";
@@ -2092,38 +2092,6 @@ function BlockHistory({
   );
 }
 
-/** Names in a line: `a, b and c`; past `max`, `a, b, c and 9 more`. */
-const names = (list: string[], max = 6) => (list.length > max ? say("history.names_more", { names: list.slice(0, max - 1).join(", "), count: list.length - max + 1 }) : listedAnd(list));
-
-/** What a chapter changed, in words: the blocks that came or went together in a line, and the
- *  links of a block that came or went alike (an image built from the whole repository's). */
-function chapterLines(c: Chapter, name: (id: string) => string): string[] {
-  const ch = c.changes;
-  // a block it added, as the map has it; one it removed, as the chapter knew it
-  const blocks = (did: "adds" | "removes", list: S["ChapterBlock"][], call: (b: S["ChapterBlock"]) => string) =>
-    list.length === 1
-      ? [say(`history.${did}`, { name: call(list[0]), kind: kindWord(list[0].kind) })]
-      : list.length
-        ? [say(`history.${did}_many`, { count: list.length, names: names(list.map(call)) })]
-        : [];
-  const out = [
-    ...blocks("adds", ch.blocks_added, (b) => name(b.id)),
-    ...blocks("removes", ch.blocks_removed, chapterTitle),
-    ...ch.blocks_renamed.map((r) => say("history.renames", { from: chapterTitle(r.from), to: chapterTitle(r.to) })),
-    ...ch.kinds_changed.map((k) => say("history.kind", { name: name(k.id), from: kindWord(k.from), to: kindWord(k.to) })),
-  ];
-  const links = (list: S["MapLink"][], now: boolean) => {
-    const alike = new Map<string, S["MapLink"][]>();
-    for (const l of list) alike.set(`${l.from} ${l.kind}`, [...(alike.get(`${l.from} ${l.kind}`) ?? []), l]);
-    for (const [first, ...more] of alike.values()) {
-      out.push(say("tip.link", { from: name(first.from), verb: linkVerb(first.kind, now ? "now" : "gone"), to: names([first, ...more].map((l) => name(l.to))) }));
-    }
-  };
-  links(ch.links_added, true);
-  links(ch.links_removed, false);
-  return out;
-}
-
 /** The lines of a chapter told at first. */
 const SHOWN_LINES = 10;
 const NO_JOBS: Jobs = new Map();
@@ -2174,7 +2142,7 @@ function useLastVisit(projectId: number, h: S["MapHistory"] | undefined): Chapte
 
 /** The first changes of a few chapters, in words. */
 function visitWords(chapters: Chapter[], name: (id: string) => string) {
-  const lines = chapters.flatMap((c) => chapterLines(c, name));
+  const lines = chapters.flatMap((c) => changeLines(c.changes, name));
   return `${lines.length > 1 ? say("visit.two", { a: lines[0], b: lines[1] }) : (lines[0] ?? "")}${lines.length > 2 ? "…" : "."}`;
 }
 
@@ -2307,7 +2275,7 @@ function HistoryView({ ctx, map, history, told: of, at, setAt, room, measure, ch
   const gone = new Map([...c.changes.blocks_removed.map((b): [string, string] => [b.id, chapterTitle(b)]), ...c.changes.blocks_renamed.map((r): [string, string] => [r.from.id, chapterTitle(r.from)])]);
   const then = new Map([...before.blocks, ...step.blocks].map(([, b]) => [b.id, b]));
   const name = (id: string) => (then.get(id) ? title(then.get(id)!) : (gone.get(id) ?? id));
-  const lines = chapterLines(c, name);
+  const lines = changeLines(c.changes, name);
   const first = index === 0 && !history.start;
   const when = longDate(c.at);
   const mr = c.merge_request;

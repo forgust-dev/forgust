@@ -207,6 +207,21 @@ function mark(b: Block): { brand: Brand } | { icon: LucideIcon } {
   }
 }
 
+/** Which mark a block has: two crates have the same. */
+export function markOf(b: Block): string {
+  const m = mark(b);
+  return "brand" in m ? m.brand : (m.icon.displayName ?? b.kind);
+}
+
+const CODE: ReadonlySet<S["MapKind"]> = new Set<S["MapKind"]>(["rust", "node", "python", "go", "code"]);
+/** The project's code (or, without any, all it holds) is several blocks of one technology, as a workspace
+ *  of crates: one logo for all of them would tell nothing apart, their names do. */
+export function sameLogos(all: S["BlockChoice"][]): boolean {
+  const code = all.filter((b) => CODE.has(b.kind));
+  const made = (code.length ? code : all).map((b) => (b.language ?? b.kind).toLowerCase());
+  return made.length > 1 && new Set(made).size === 1;
+}
+
 /** What a block's code is written in (`Go`, `TypeScript`); of one that is no code, its kind. */
 export function madeIn(b: Block): string {
   if (b.kind === "rust") return "Rust"; // not words: a language

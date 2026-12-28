@@ -1664,23 +1664,16 @@ pub async fn history(State(state): State<AppState>, Viewer(v): Viewer, Path(id):
     let Some(h) = db::history(&state.db, p.id).await?.filter(|h| p.default_branch.as_deref() == Some(h.git_ref.as_str())) else {
         return Ok(none());
     };
-    // a chapter a newer assay wrote, which this server does not read, is left out; so is one
-    // that changed only contracts, which the map does not draw (a merged merge request tells them)
-    let read: Vec<(db::Chapter, forgust_assay::Changes)> = db::chapters(&state.db, p.id)
-        .await?
-        .into_iter()
-        .filter_map(|c| forgust_assay::Changes::deserialize(&c.changes).ok().map(|ch| (c, ch)))
-        .filter(|(_, ch)| ch.changes_the_map())
-        .collect();
-    let mut mr_ids: Vec<i64> = read.iter().filter_map(|(c, _)| c.mr_id).collect();
+    let told = told(db::chapters(&state.db, p.id).await?, |c| (&c.title, &c.changes));
+    let mut mr_ids: Vec<i64> = told.iter().filter_map(|(c, _)| c.mr_id).collect();
     mr_ids.sort_unstable();
     mr_ids.dedup();
     let comments: HashMap<i64, i64> = mrdb::user_notes_counts(&state.db, &mr_ids).await?.into_iter().collect();
-    let mut emails: Vec<String> = read.iter().map(|(c, _)| c.author_email.to_lowercase()).collect();
+    let mut emails: Vec<String> = told.iter().map(|(c, _)| c.author_email.to_lowercase()).collect();
     emails.sort();
     emails.dedup();
     let accounts: HashMap<String, String> = usernames(&state, &emails).await.into_iter().collect();
-    let chapters = fold_reverts(read, |c| &c.title)
+    let chapters = told
         .into_iter()
         .map(|(c, ch)| MapChapter {
             author: ChapterAuthor { username: accounts.get(&c.author_email.to_lowercase()).cloned(), name: c.author_name },
@@ -1702,6 +1695,14 @@ pub async fn history(State(state): State<AppState>, Viewer(v): Viewer, Path(id):
         start: h.start_sha.zip(h.start_at).map(|(commit, at)| HistoryStart { commit, at }),
         chapters,
     }))
+}
+
+/// The chapters the history tells, each with what it changed (`of`: its title and its changes). One a
+/// newer assay wrote, which this server does not read, is left out; so are one that changed only
+/// contracts, which the map does not draw (a merged merge request tells them), and what was reverted.
+pub(super) fn told<T>(chapters: Vec<T>, of: impl Fn(&T) -> (&str, &serde_json::Value)) -> Vec<(T, forgust_assay::Changes)> {
+    let read = chapters.into_iter().filter_map(|c| forgust_assay::Changes::deserialize(of(&c).1).ok().map(|ch| (c, ch)));
+    fold_reverts(read.filter(|(_, ch)| ch.changes_the_map()).collect(), |c| of(c).0)
 }
 
 /// Leaves out each revert (a commit named so) and what it undid: a change that came and went
@@ -1759,7 +1760,7 @@ fn chapter_rename(r: forgust_assay::Renamed) -> ChapterRename {
     ChapterRename { from: chapter_block(r.from), to: chapter_block(r.to) }
 }
 
-fn chapter_changes(c: forgust_assay::Changes) -> ChapterChanges {
+pub(super) fn chapter_changes(c: forgust_assay::Changes) -> ChapterChanges {
     let block = chapter_block;
     ChapterChanges {
         blocks_added: c.blocks_added.into_iter().map(block).collect(),

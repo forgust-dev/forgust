@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, qs, type S } from "../../../api/client";
-import { keepPreviousData, useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "../../../api/query";
+import { keepPreviousData, queryOptions, useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "../../../api/query";
 import { keys } from "../../../prefetch";
 import { useProjectEvents } from "../../../shell/live";
 import { readPref, usePref, writePref } from "../../../shell/theme";
-import { withLogos } from "../blockMark";
+import { sameLogos, withLogos } from "../blockMark";
 import type { Ctx } from "../Project";
 import { commitStatusesQuery } from "../History";
-import { mrLinesQuery } from "../mrQueries";
+import { mrCommitsQuery, mrLinesQuery } from "../mrQueries";
 import { signaturesQuery } from "../Signatures";
-import type { Landing } from "./Flow";
+import type { Landing, OnMap } from "./Flow";
 import type { Coming, Line, RowOf } from "./rows";
 
 // What the commits page asks for. By the branch's name, not by its commit: it moves, and the pages
@@ -125,9 +125,10 @@ export const useStatuses = (ctx: Ctx, pages: string[][], on: string | undefined)
 
 export const useSignaturesOf = (ctx: Ctx, pages: string[][]) => useOfCommits(pages, (shas) => signaturesQuery(ctx, shas), (all) => Object.entries(all));
 
-/** The blocks each commit changes, and those the branch can be read for. */
+/** The blocks each commit changes, what it changed to their map, those the branch can be read for, and
+ *  whether the rows name them (`sameLogos`). */
 export function useBlocks(ctx: Ctx, pages: string[][]) {
-  const all = useRef<S["BlockChoice"][]>([]);
+  const all = useRef<S["BlockChoice"][]>(undefined);
   const of = useOfCommits(
     pages,
     (shas) => ({
@@ -140,12 +141,19 @@ export function useBlocks(ctx: Ctx, pages: string[][]) {
     }),
     (a, shas) => {
       all.current = a.all;
-      const by = new Map<string, S["MrBlock"][]>(shas.map((sha) => [sha, []]));
-      for (const { block, commits } of a.changed) for (const c of commits) by.get(c.sha)?.push({ block, files: c.files });
+      const by = new Map(shas.map((sha): [string, OnMap] => [sha, { blocks: [], changes: [] }]));
+      for (const { block, commits } of a.changed) for (const c of commits) by.get(c.sha)?.blocks.push({ block, files: c.files });
+      for (const c of a.map_changes) by.get(c.commit)?.changes.unshift(c);
       return by;
     },
   );
-  return { of, all: all.current };
+  const key = `commits.named.${ctx.p.id}`;
+  const same = all.current && sameLogos(all.current);
+  useEffect(() => {
+    if (same !== undefined && same !== readPref(key, false)) writePref(key, same);
+  }, [same, key]);
+  // until they come, as this browser last knew it: names take more room than logos, and would cut titles as they come
+  return { of, all: all.current ?? [], byName: same ?? readPref(key, false) };
 }
 
 /** The blocks each open merge request changes: as their list asks. One that goes in keeps its own. */
@@ -161,8 +169,8 @@ export function useMrBlocksOf(ctx: Ctx, iids: number[]) {
   }, [data, isPlaceholderData]);
 }
 
-/** The rows unfolded, and what each merge among them brought. */
-export function useUnfolding(ctx: Ctx, commits: S["GraphCommit"][] = []) {
+/** The rows unfolded, and the commits beside the branch of each: what a merge brought, or was squashed. */
+export function useUnfolding(ctx: Ctx, line?: Pick<Line, "commits" | "merged">) {
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   const onFold = useCallback((row: RowOf<"came">) => {
     setUnfolded((had) => {
@@ -171,26 +179,25 @@ export function useUnfolding(ctx: Ctx, commits: S["GraphCommit"][] = []) {
       return next;
     });
   }, []);
-  const brought = useBrought(ctx, commits.filter((c) => c.brought && unfolded.has(c.id)));
+  const open = (line?.commits ?? []).filter((c) => unfolded.has(c.id));
+  const asked = open.flatMap((c) => {
+    const mr = c.merge_request == null ? undefined : line!.merged.get(c.merge_request);
+    return mr?.commits_count ? [{ id: c.id, query: mrCommitsQuery(ctx, mr.iid) }] : c.brought ? [{ id: c.id, query: broughtQuery(ctx, c) }] : [];
+  });
+  // they were merged: neither changes any more
+  const had = useQueries({ queries: asked.map(({ query }) => ({ ...query, staleTime: Infinity, meta: { later: true } })) });
+  const at = `${asked.map((a) => a.id).join()} ${had.map((q) => q.dataUpdatedAt).join()}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `at` says of which, and when one of them was read
+  const brought = useMemo(() => new Map(asked.flatMap(({ id }, i): [string, S["CommitInfo"][]][] => (had[i].data ? [[id, had[i].data]] : []))), [at]);
   return { unfolded, onFold, brought };
 }
 
-/** What each merge unfolded brought to the branch, by the merge; not the merges in it, which its count
- *  leaves out. */
-function useBrought(ctx: Ctx, merges: { id: string; parents: string[] }[]): ReadonlyMap<string, S["CommitInfo"][]> {
-  const asked = useQueries({
-    queries: merges.map(({ id, parents: [base, tip] }) => ({
-      queryKey: ["graph-brought", ctx.p.id, id],
-      queryFn: async () => (await api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: tip, not: base, per_page: 100 })}`)).filter((c) => c.parents.length < 2),
-      staleTime: Infinity,
-      meta: { later: true },
-    })),
+/** What a merge brought to the branch; not the merges in it, which its count leaves out. */
+const broughtQuery = (ctx: Ctx, { id, parents: [base, tip] }: { id: string; parents: string[] }) =>
+  queryOptions({
+    queryKey: ["graph-brought", ctx.p.id, id],
+    queryFn: async () => (await api.get<S["CommitInfo"][]>(`${ctx.base}/commits${qs({ ref: tip, not: base, per_page: 100 })}`)).filter((c) => c.parents.length < 2),
   });
-  const at = asked.map((q) => q.dataUpdatedAt).join();
-  const key = merges.map((m) => m.id).join();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a merge's commits do not change
-  return useMemo(() => new Map(merges.flatMap((m, i) => (asked[i].data ? [[m.id, asked[i].data as S["CommitInfo"][]]] : []))), [at, key]);
-}
 
 // ------------------------------------------------------------------ the last visit
 

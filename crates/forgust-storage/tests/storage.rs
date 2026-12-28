@@ -343,6 +343,10 @@ async fn own_line_of_commits(format: RefFormat, object: ObjectFormat) {
     let paths = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let expected = [(&ids[1], paths(&["a/[deep]/x", "a/one"])), (&ids[4], paths(&["a/one"])), (&ids[0], paths(&["b/x"]))];
     assert_eq!(files, expected.map(|(id, p)| (id.clone(), p)));
+    // one that is not there takes nothing from the others
+    let unknown = "f".repeat(ids[0].len());
+    assert_eq!(st.files_changed(1, &[unknown.clone(), ids[0].clone()]).await.unwrap(), files[2..]);
+    assert!(st.files_changed(1, &[unknown]).await.unwrap().is_empty());
 
     for bad in ["../x", "", "/a"] {
         let refused = st.trunk(1, "main", &filter(&[bad], &[], None), 10, long).await;

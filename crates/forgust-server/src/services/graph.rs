@@ -55,6 +55,8 @@ pub struct Line {
     /// Of each commit, its merge request's place in `merged`.
     pub by: Vec<Option<usize>>,
     pub merged: Vec<Merged>,
+    /// The places in `merged` of those squashed: one commit here, made of several the branch does not have.
+    pub squashed: HashSet<usize>,
     /// The commit to go on from.
     pub next: Option<String>,
 }
@@ -105,6 +107,7 @@ impl Line {
         self.by.truncate(end);
         // they are in the order of their commits
         self.merged.truncate(self.by.iter().flatten().max().map_or(0, |last| last + 1));
+        self.squashed.retain(|m| *m < self.merged.len());
         self.next = self.next.take().filter(|id| newest.contains(id));
     }
 }
@@ -214,6 +217,18 @@ fn may_follow(m: &Merged, tip: &CommitInfo) -> bool {
     m.head_sha.as_ref() == Some(&m.merge_commit_sha) || tip.parents.len() == 1
 }
 
+/// Whether the commit a merge request of several was merged as may stand for them all, squashed: it was
+/// made for that, and is no merge. It does when none of its own is under it.
+fn may_be_squash(m: &Merged, tip: &CommitInfo) -> bool {
+    m.commits_count > 1 && tip.parents.len() == 1 && m.head_sha.as_ref() != Some(&m.merge_commit_sha)
+}
+
+/// The same of a merge that brought one commit: GitLab squashes beside the branch, then merges (a project
+/// imported from there). That one is none of its own.
+pub fn squashed_beside(m: &Merged, merge: &CommitInfo) -> bool {
+    m.commits_count > 1 && merge.parents.get(1).is_some_and(|brought| m.head_sha.as_ref() != Some(brought))
+}
+
 /// How many of the commits `below` came with the merge request whose last one is `tip`: a rebase
 /// or a fast-forward puts them all on the branch, one under the other, in their order. Then how many
 /// more of its own could follow, when all of `below` did. A squash has its own title: none.
@@ -293,8 +308,10 @@ impl Branch<'_> {
             });
             line.by.push(m);
         }
-        // the merge requests that may have more than their last commit here: the one under it is nobody's
         let end = line.commits.len();
+        // squashed, unless one of their own turns out to be under it
+        line.squashed = (0..end).filter_map(|i| line.by[i].filter(|m| may_be_squash(&line.merged[*m], &line.commits[i]))).collect();
+        // the merge requests that may have more than their last commit here: the one under it is nobody's
         let several = (0..end).filter_map(|i| {
             let m = &line.merged[line.by[i]?];
             let under = if i + 1 == end { line.next.is_some() } else { line.by[i + 1].is_none() };
@@ -309,6 +326,9 @@ impl Branch<'_> {
             let (came, left) = came_with(&own, &line.commits[tip], &line.commits[below..until]);
             let by = line.by[tip];
             line.by[below..below + came].fill(by);
+            if came > 0 || own.is_empty() {
+                line.squashed.retain(|m| Some(*m) != by);
+            }
             if below + came == end && left > 0 {
                 unfinished = Some((tip, own, left));
             }
@@ -320,6 +340,9 @@ impl Branch<'_> {
             let below: Vec<CommitInfo> =
                 line.commits[tip + 1..].iter().chain(more.commits.iter().take_while(|c| !others.contains_key(&c.id))).cloned().collect();
             let rest = came_with(&own, &line.commits[tip], &below).0.saturating_sub(here);
+            if rest > 0 {
+                line.squashed.retain(|m| Some(*m) != line.by[tip]);
+            }
             line.next = more.commits.get(rest).map(|c| c.id.clone()).or(more.next);
             line.commits.extend(more.commits.into_iter().take(rest));
             line.by.resize(line.commits.len(), line.by[tip]);
@@ -377,7 +400,38 @@ impl Branch<'_> {
             }
             line.by.push(places.get(&tip).copied());
         }
+        line.squashed = self.squashed(&line).await?;
         Ok(line)
+    }
+
+    /// The merge requests squashed among those of commits taken here and there: of one whose last commit
+    /// is here alone, the commit under it on the line says whether a rebase left its others out of these.
+    async fn squashed(&self, line: &Line) -> ApiResult<HashSet<usize>> {
+        let mut alone: Vec<(usize, &CommitInfo)> = Vec::new();
+        for (c, by) in line.commits.iter().zip(&line.by) {
+            let Some(m) = *by else { continue };
+            let last = line.merged[m].merge_commit_sha == c.id && may_be_squash(&line.merged[m], c);
+            if last && line.by.iter().filter(|other| **other == *by).count() == 1 {
+                alone.push((m, c));
+            }
+        }
+        if alone.is_empty() {
+            return Ok(HashSet::new());
+        }
+        // the last one of another merge request is under it: none of its own, and nothing to read
+        let others = self.merged_as(&alone.iter().map(|(_, c)| c.parents[0].clone()).collect::<Vec<_>>()).await?;
+        let (sure, unsure): (Vec<_>, Vec<_>) = alone.into_iter().partition(|(_, c)| others.contains_key(&c.parents[0]));
+        let under: Vec<String> = unsure.iter().map(|(_, c)| c.parents[0].clone()).collect();
+        let under = self.state.storage.commits_named(self.project, &under).await.unwrap_or_default();
+        let under: HashMap<&String, &CommitInfo> = under.iter().map(|c| (&c.id, c)).collect();
+        let reads =
+            unsure.into_iter().filter_map(|(m, tip)| Some((m, tip, *under.get(&tip.parents[0])?))).map(|(m, tip, below)| async move {
+                let own = self.own(&line.merged[m]).await;
+                (!own.is_empty() && came_with(&own, tip, std::slice::from_ref(below)).0 == 0).then_some(m)
+            });
+        let reads: Vec<_> = reads.collect();
+        let read: Vec<Option<usize>> = stream::iter(reads).buffered(AT_ONCE).collect().await;
+        Ok(sure.into_iter().map(|(m, _)| m).chain(read.into_iter().flatten()).collect())
     }
 
     /// How many of the `down` commits right under the one `m` was merged as came with it; none when git

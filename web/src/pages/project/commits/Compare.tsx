@@ -207,8 +207,8 @@ function Its({ ctx, from, to, linkTo, line, read }: Sides & { line: ReturnType<t
   useMapLive(ctx.p.id);
   const statuses = useStatuses(ctx, pages, read.branch ? to : undefined);
   const signatures = useSignaturesOf(ctx, pages);
-  const blocks = useBlocks(ctx, pages).of;
-  const unfolding = useUnfolding(ctx, read.commits);
+  const blocks = useBlocks(ctx, pages);
+  const unfolding = useUnfolding(ctx, read);
   const now = useMinute();
   return (
     <Flow
@@ -219,7 +219,8 @@ function Its({ ctx, from, to, linkTo, line, read }: Sides & { line: ReturnType<t
       line={read}
       statuses={statuses}
       signatures={signatures}
-      blocks={blocks}
+      blocks={blocks.of}
+      byName={blocks.byName}
       {...unfolding}
       compared={{ name: from, swap: linkTo(to, from) }}
       older={line.hasNextPage && <Older q={line} />}

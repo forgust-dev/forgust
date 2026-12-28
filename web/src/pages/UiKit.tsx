@@ -30,7 +30,7 @@ import { SmartLine, StillRead } from "./project/MrSmartLine";
 import { PushedLine } from "./project/MrStack";
 import { MrSays } from "./project/MrSmartMap";
 import { readSmart } from "./project/mrSmart";
-import { Flow, Fold, type FlowProps } from "./project/commits/Flow";
+import { Flow, Fold, type FlowProps, type OnMap } from "./project/commits/Flow";
 import { CardBody } from "./project/commits/OpenCard";
 import { ReachLine, ReachSaid } from "./project/reach";
 import type { Commit, Coming, Line } from "./project/commits/rows";
@@ -247,7 +247,7 @@ const FLOW = (() => {
   // what came, the newest first: each with its merge request, but for one that was pushed
   const merged = [
     { iid: 37, sha: ["5d0c91e2"], title: "fix: the total on a phone", by: "carol", at: on(0, 15, 21), from: "phone-total" },
-    { iid: 31, sha: ["b83fa706"], title: "fix: refunds of half a cent", by: "alice", at: on(0, 14, 52), from: "half-a-cent" },
+    { iid: 31, sha: ["b83fa706"], title: "fix: refunds of half a cent", by: "alice", at: on(0, 14, 52), from: "half-a-cent", squashed: 12 },
     { iid: 30, sha: ["e19c4d57", "7c1e04ab", "f5a8f310"], title: "feat!: refunds by the API", by: "bob", at: on(0, 14, 20), from: "refunds" },
     { sha: ["c2f0c6a1"], title: "docs: how to ask for a refund", by: "dave", at: on(0, 11, 5) },
     { iid: 29, sha: ["00e687a3"], title: "chore(deps): bump vite to 8.1", by: "renovate", at: on(0, 9, 12), from: "renovate/vite" },
@@ -269,7 +269,7 @@ const FLOW = (() => {
     head: head.id,
     branch: true,
     commits,
-    merged: new Map(merged.flatMap(({ iid, title, by, at, from }) => (iid ? [[iid, { iid, title, author_name: names[by], author_username: by, breaking: /^\w+!:/.test(title), merged_at: iso(at), source_branch: from!, update: from!.startsWith("renovate/") }]] : []))),
+    merged: new Map(merged.flatMap(({ iid, title, by, at, from, squashed }) => (iid ? [[iid, { iid, title, author_name: names[by], author_username: by, breaking: /^\w+!:/.test(title), merged_at: iso(at), source_branch: from!, update: from!.startsWith("renovate/"), commits_count: squashed }]] : []))),
     released: new Map([[release.id, [{ commit: release.id, tag: "v1.4.0", name: "1.4.0", released_at: iso(on(1, 10, 5)) }]]]),
     environments: [live, env(2, "staging", head.id, on(0, 15, 24))],
     ahead: { environment: live, since: release.id, commits: 9, breaking: 1 },
@@ -306,6 +306,22 @@ const FLOW = (() => {
   const branch = { name: "dark-mail", commits: [commit("a7caedf6", "Try the mail in the dark", "alice", on(0, 15, 2))], base: broke.id, base_at: iso(on(0, 14, 20)) };
   const ran = (c: Commit, status: string, pipeline_iid: number): [string, S["CommitStatus"]] => [c.id, { sha: c.id, status, pipeline_iid, pipelines: [], on_ref: { status, pipeline_iid } }];
   const its = (...blocks: S["MapBlock"][]) => blocks.map((block, i) => ({ block, files: 9 - i }));
+  const onMap = (c: Commit, blocks: S["MrBlock"][], ...changes: S["GraphMapChange"][]): [string, OnMap] => [c.id, { blocks, changes }];
+  // the refunds brought the worker, which the API then needs
+  const worker = {
+    commit: broke.id,
+    chapter: broke.id,
+    names: { [SHOP_API.id]: SHOP_API.name, [SHOP_WORKER.id]: SHOP_WORKER.name },
+    changes: {
+      blocks_added: [{ id: SHOP_WORKER.id, name: SHOP_WORKER.name, kind: SHOP_WORKER.kind, role: SHOP_WORKER.role }],
+      blocks_removed: [],
+      blocks_renamed: [],
+      kinds_changed: [],
+      links_added: [{ from: SHOP_API.id, to: SHOP_WORKER.id, kind: "calls" as const, inferred: false, via: "" }],
+      links_removed: [],
+    },
+  };
+  const own = (n: number, by: string, at: number, subjects: string[]) => subjects.map((subject, i) => ({ ...commit(`${n}${i.toString(16)}b4bab6`, subject, by, at - i * 60_000), body: "" }));
   return {
     web: "#ui",
     branch: "main",
@@ -314,10 +330,20 @@ const FLOW = (() => {
     open: { head: head.id, total: 8, merge_requests: mrs, branches: [branch] },
     conflicts: [{ iids: [32, 33], files: ["web/src/Cart.tsx"] }],
     statuses: new Map([ran(head, "running", 62), ran(commits[1], "success", 61), ran(broke, "failed", 60), ran(commits[5], "success", 58), ran(commits[8], "success", 57)]),
-    blocks: new Map([[head.id, its(SHOP_WEB)], [commits[1].id, its(SHOP_API)], [broke.id, its(SHOP_API, SHOP_WORKER)], [commits[5].id, its(SHOP_API)], [commits[8].id, its(SHOP_WEB, SHOP_API, SHOP_DB)]]),
+    blocks: new Map([
+      onMap(head, its(SHOP_WEB)),
+      onMap(commits[1], its(SHOP_API)),
+      onMap(broke, its(SHOP_API, SHOP_WORKER), worker),
+      onMap(commits[5], its(SHOP_API)),
+      onMap(commits[8], its(SHOP_WEB, SHOP_API, SHOP_DB)),
+    ]),
     mrBlocks: new Map([[35, its(SHOP_WORKER, SHOP_API)], [36, its(SHOP_WORKER)], [32, its(SHOP_WEB)], [33, its(SHOP_WEB, SHOP_API)], [34, its(SHOP_WEB)]]),
     seen: { at: on(0, 9, 45) },
-    brought: new Map([[commits[8].id, ["gift cards: the mail", "gift cards: a balance", "gift cards: the code"].map((subject, i) => ({ ...commit(`${i}b4bab63`, subject, "carol", on(2, 10, i)), body: "" }))]]),
+    // squashed, those the branch does not have; and what a merge brought
+    brought: new Map([
+      [commits[1].id, own(1, "alice", on(0, 14, 40), ["As Bob says", "A test for each country", "Half a cent, both ways", "Round once", "Undo the last one", "Keep the cents apart", "A table of cases", "What a refund adds up to", "Fix the build", "Try with Decimal", "A failing test", "Start"])],
+      [commits[8].id, own(2, "carol", on(2, 10, 3), ["gift cards: the mail", "gift cards: a balance", "gift cards: the code"])],
+    ]),
   } satisfies Partial<FlowProps>;
 })();
 
@@ -927,7 +953,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="A branch's commits" description="Where a branch stands, a row each merge request (pages/project/commits: Flow, rows of text and one drawing behind them, lines.ts). Tree has what is coming over now, the next one to get in the closest to it, and below what came; List has what came alone, said the same way. An open branch has one of six tones to tell it from the others, never a state; what is merged is neutral. A dashed line goes to where it will get in; one without a merge request starts at now; a layer of a stack leaves the one it is on; two that cannot both land are tied, in amber. On the branch: a dot each, longer for several (a rebase, updates that follow one another, a past day), a face for what was pushed without a merge request, a tag for a release, red from the commit that broke it to the one that fixed it, a dot that turns while its pipeline runs, grey for what production has. Compared with another one (Compare), its line goes down to it, or, when that one went on, to where the two split. A row says only what is out of the ordinary: neither a pipeline that passed nor a signature that holds.">
+      <Section title="A branch's commits" description="Where a branch stands, a row each merge request (pages/project/commits: Flow, rows of text and one drawing behind them, lines.ts). Tree has what is coming over now, the next one to get in the closest to it, and below what came; List has what came alone, said the same way. An open branch has one of six tones to tell it from the others, never a state; what is merged is neutral. A dashed line goes to where it will get in; one without a merge request starts at now; a layer of a stack leaves the one it is on; two that cannot both land are tied, in amber. On the branch: a dot each, longer for several (a rebase, updates that follow one another), a tag for a release, red from the commit that broke it to the one that fixed it, a dot that turns while its pipeline runs, grey for what production has. What a row holds is on a button, in one place on every row, which unfolds it; beside the branch then, what a merge brought, on a line that leaves it and comes back, or what was squashed, on a dotted one that never touches it: the branch does not have those. Compared with another one (Compare), its line goes down to it, or, when that one went on, to where the two split. A row says only what is out of the ordinary: neither a pipeline that passed nor a signature that holds; what it touches is a logo each technology, the most changed first, its blocks in the tip (their names, where one technology makes them all: byName); one that changed the Smart View's map itself has its icon, which says what and leads to the map of that day.">
         <CommitsDemo />
       </Section>
 

@@ -4888,8 +4888,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The blocks of the Smart View these commits change (a merge as one change), and those there are
-         *     to choose from. By the default branch's map; nothing while the Smart View is off or has no map.
+         * The blocks of the Smart View these commits change (a merge as one change), what they changed to its
+         *     map, and the blocks there are to choose from. By the default branch's map; nothing while the Smart
+         *     View is off or has no map.
          */
         get: operations["blocks"];
         put?: never;
@@ -7664,6 +7665,9 @@ export interface components {
         };
         BlockChoice: {
             id: string;
+            kind: components["schemas"]["MapKind"];
+            /** @description Of code no manifest tells, its language. */
+            language?: string | null;
             name: string;
         };
         BlockCommit: {
@@ -9313,6 +9317,11 @@ export interface components {
             all: components["schemas"]["BlockChoice"][];
             /** @description Those the commits asked about change. */
             changed: components["schemas"]["ChangedBlock"][];
+            /**
+             * @description What those commits changed to the map itself, oldest first: a block or a link that came, went or
+             *     was renamed. A merge has one for each commit it brought that did.
+             */
+            map_changes: components["schemas"]["GraphMapChange"][];
         };
         /** @description A merge request, or a commit pushed without one. */
         GraphChange: {
@@ -9378,12 +9387,33 @@ export interface components {
             /** @description production, staging, testing, development or other */
             tier: string;
         };
+        /** @description What a commit changed to the map, as the default branch's history tells it (`map/history`). */
+        GraphMapChange: {
+            changes: components["schemas"]["ChapterChanges"];
+            /** @description The commit that changed the map: `commit` of its chapter in that history. */
+            chapter: string;
+            /** @description The commit asked about: this one, or the merge that brought it. */
+            commit: string;
+            /**
+             * @description What the blocks those changes name by their id are called: as the map has them now, else as the
+             *     history last knew them.
+             */
+            names: {
+                [key: string]: string;
+            };
+        };
         /** @description A merged merge request, as the history names it. */
         GraphMergeRequest: {
             author_name?: string | null;
             author_username?: string | null;
             /** @description Its title says that what uses it must change. */
             breaking: boolean;
+            /**
+             * Format: int32
+             * @description Of one that was squashed: how many commits it had, more than one. The branch does not have them,
+             *     `merge_requests/{iid}/commits` does. None when they are on the branch, one by one or by a merge.
+             */
+            commits_count?: number | null;
             /** Format: int64 */
             iid: number;
             /** Format: date-time */

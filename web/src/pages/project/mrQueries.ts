@@ -37,6 +37,10 @@ export function useMrAct(ctx: Ctx, iid: number) {
   });
 }
 
+/** Its commits: its tab lists them, and the commits page those of one that was squashed. */
+export const mrCommitsQuery = (ctx: Ctx, iid: number) =>
+  queryOptions({ queryKey: ["mr", ctx.p.id, iid, "commits"], queryFn: () => api.get<S["CommitInfo"][]>(`/projects/${ctx.p.id}/merge_requests/${iid}/commits`) });
+
 /** The open ones its merge would put in conflict, each fine with their target until then: for whoever
  *  can merge it. */
 export const clashesQuery = (ctx: Ctx, iid: number) =>

@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.sha, c.merge_sha, c.title, c.changes\n           FROM smart_view_chapters c\n           JOIN smart_view_history h ON h.project_id = c.project_id AND h.git_ref = $2\n          WHERE c.project_id = $1\n            AND EXISTS (SELECT 1 FROM smart_view_chapters x\n                         WHERE x.project_id = $1 AND (x.sha = ANY($3) OR x.merge_sha = ANY($3)))\n          ORDER BY c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "smart_view_chapters",
+            "name": "sha"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "merge_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "smart_view_chapters",
+            "name": "merge_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "smart_view_chapters",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "changes",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "smart_view_chapters",
+            "name": "changes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "f67943955d0f46887089aabb8df2c235e5c149222954da865c12a9d40220c40a"
+}

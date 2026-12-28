@@ -3,7 +3,7 @@
  * go to where it will get in. */
 import { leaves, type Clash, type Health, type Lane, type Place, type Row, type RowOf } from "./rows";
 
-/** Where the lines go: the branch at `x0`, what a merge brought at `twig`, the open ones from `lane` on,
+/** Where the lines go: the branch at `x0`, what came beside it at `twig`, the open ones from `lane` on,
  *  `step` apart, the text at `text`; how far under its node a line turns, and how round. Then where a
  *  row's node is, from the row's top. */
 export type Geometry = { small: boolean; x0: number; twig: number; lane: number; step: number; text: number; turn: number; round: number; node: number; at: Record<Row["kind"], number> };
@@ -43,6 +43,8 @@ export type Drawn = {
   /** The commits whose pipeline runs. */
   turning: { x: number; y: number; r: number }[];
   twig: string;
+  /** Of one that was squashed: what the branch does not have. */
+  apart: string;
   buds: string;
   clash: string;
   lanes: LaneDrawn[];
@@ -55,8 +57,8 @@ const bean = (x: number, y: number, r: number, l: number) => `M${x - r},${y - l}
 /** Where an open branch goes down. */
 export const laneAt = (place: Place | undefined, g: Geometry) => g.lane + (place?.at ?? 0) * g.step;
 
-/** How far a face, or a release's tag, goes around the branch. */
-const FACE = 14;
+/** How far a release's tag goes around the branch. */
+const TAG = 14;
 
 export type Placed = {
   rows: Row[];
@@ -83,7 +85,7 @@ export function linesOf({ rows, lanes, places, geometry: g, health, tree, whole,
   const of = <K extends Row["kind"]>(kind: K) => rows.filter((r): r is RowOf<K> => r.kind === kind);
   const came = of("came");
   const now = y(of("now")[0]);
-  const drawn: Drawn = { soon: "", trunk: "", old: "", red: "", dots: "", was: "", sick: "", turning: [], twig: "", buds: "", clash: "", lanes: [] };
+  const drawn: Drawn = { soon: "", trunk: "", old: "", red: "", dots: "", was: "", sick: "", turning: [], twig: "", apart: "", buds: "", clash: "", lanes: [] };
 
   // ---- the branch
   // each commit there is a dot for, a row that stands for several having one of its own
@@ -107,21 +109,23 @@ export function linesOf({ rows, lanes, places, geometry: g, health, tree, whole,
     const at = y(r);
     const sick = health.red.has(top.id);
     if (sick && !looked) drawn.red += `M${x0},${at}V${dotted[i - 1] ? y(dotted[i - 1]) : now}`;
-    const faced = r.kind === "came" && hasFace(r, !tree && !g.small);
+    const tagged = r.kind === "came" && isRelease(r);
     const small = r.kind === "sub";
-    if (its.some((c) => health.runs.has(c.id))) drawn.turning.push({ x: x0, y: at, r: faced ? FACE : small ? 3.5 : 4.5 });
-    if (faced) return;
+    if (its.some((c) => health.runs.has(c.id))) drawn.turning.push({ x: x0, y: at, r: tagged ? TAG : small ? 3.5 : 4.5 });
+    if (tagged) return;
     const dot = small ? ring(x0, at, 3.5) : its.length > 1 ? bean(x0, at, 4.5, Math.min(9, 2 + its.length)) : ring(x0, at, 4.5);
     drawn[sick ? "sick" : at > cut ? "was" : "dots"] += dot;
   });
-  // ---- what a merge brought, beside it
+  // ---- beside it, what a merge brought, which leaves it and comes back; what was squashed never touches it
   for (const r of came) {
     const own = rows.filter((s): s is RowOf<"sub"> => s.kind === "sub" && s.of === r.key && !!s.beside);
     if (!own.length) continue;
     const side = g.twig - x0;
-    const end = y(own[own.length - 1]) + 11;
+    const last = y(own[own.length - 1]);
+    const end = last + 11;
     const q = Math.min(round, side / 2);
-    drawn.twig += `M${x0},${y(r)}h${side - q}a${q},${q} 0 0 1 ${q},${q}V${end - q}a${q},${q} 0 0 1 ${-q},${q}h${-(side - 2 * q)}a${q},${q} 0 0 0 ${-q},${q}`;
+    if (own[0].squashed) drawn.apart += `M${g.twig},${y(own[0])}V${last}`;
+    else drawn.twig += `M${x0},${y(r)}h${side - q}a${q},${q} 0 0 1 ${q},${q}V${end - q}a${q},${q} 0 0 1 ${-q},${q}h${-(side - 2 * q)}a${q},${q} 0 0 0 ${-q},${q}`;
     for (const s of own) if (s.commit) drawn.buds += ring(g.twig, y(s), 3.5);
   }
 
@@ -173,9 +177,8 @@ const isOld = (r: RowOf<"came">) => {
   return live ?? r.its.some((l) => l.releases.length > 0);
 };
 
-/** Whoever pushed to the branch itself stands on it, unless faces have a column of theirs; a release has
- *  its tag there. */
-export const hasFace = (r: RowOf<"came">, column: boolean) => r.as === "one" && (r.its[0].releases.length > 0 || (!column && !r.its[0].mr));
+/** A release has its tag on the branch, in place of a dot. */
+export const isRelease = (r: RowOf<"came">) => r.as === "one" && r.its[0].releases.length > 0;
 
 /** Where a branch left: just over its commit, or over the next one down when that one is not among those
  *  shown. None: further down than what was read. */
