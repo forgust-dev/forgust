@@ -74,6 +74,18 @@
   },
   "outline": "Sommaire",
   "bad_diagram": "Diagramme non valide : {{error}}",
+  "diagram": {
+    "tools": "Commandes du diagramme",
+    "view": "Diagramme : glissez ou utilisez les flèches pour déplacer, + et − pour zoomer",
+    "zoom_in": "Zoom avant",
+    "zoom_out": "Zoom arrière",
+    "reset": "Réinitialiser la vue",
+    "fullscreen": "Plein écran",
+    "up": "Déplacer vers le haut",
+    "down": "Déplacer vers le bas",
+    "left": "Déplacer vers la gauche",
+    "right": "Déplacer vers la droite"
+  },
   "editor": {
     "write": "Écrire",
     "preview": "Aperçu",

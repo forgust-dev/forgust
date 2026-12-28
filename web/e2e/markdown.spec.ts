@@ -37,6 +37,22 @@ test("alerts, math and diagrams in Markdown", async ({ page }) => {
     await expect(md.locator(".mermaid-diagram svg")).toBeVisible();
     await expect(md.locator(".mermaid-diagram")).toContainText("pipeline");
     await expect(md.locator("pre.mermaid-error")).toContainText("this is not a diagram");
+    // zoom, pan and copy controls
+    const diagram = md.locator(".mermaid-diagram").first();
+    const svg = diagram.locator(".mermaid-view > svg");
+    await diagram.hover();
+    await diagram.getByRole("button", { name: "Zoom in" }).click();
+    await expect(svg).toHaveAttribute("style", /scale\(1\.25\)/);
+    await diagram.getByRole("button", { name: "Reset the view" }).click();
+    await expect(svg).not.toHaveAttribute("style", /scale/);
+    await diagram.locator(".mermaid-view").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(svg).toHaveAttribute("style", /translate\(-40px, 0px\)/);
+    await diagram.getByRole("button", { name: "Move left" }).click();
+    await expect(svg).not.toHaveAttribute("style", /translate/);
+    await diagram.getByRole("button", { name: "Move down" }).click();
+    await expect(svg).toHaveAttribute("style", /translate\(0px, -40px\)/);
+    await expect(diagram.getByRole("button", { name: "Copy the code" })).toBeVisible();
   } finally {
     await remove();
   }

@@ -74,6 +74,18 @@
   },
   "outline": "Outline",
   "bad_diagram": "Not a valid diagram: {{error}}",
+  "diagram": {
+    "tools": "Diagram controls",
+    "view": "Diagram: drag or use the arrow keys to move, + and − to zoom",
+    "zoom_in": "Zoom in",
+    "zoom_out": "Zoom out",
+    "reset": "Reset the view",
+    "fullscreen": "Full screen",
+    "up": "Move up",
+    "down": "Move down",
+    "left": "Move left",
+    "right": "Move right"
+  },
   "editor": {
     "write": "Write",
     "preview": "Preview",
