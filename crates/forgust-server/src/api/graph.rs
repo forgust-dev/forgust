@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 
 use super::folder_block::{of_file, stand_for};
 use super::repo::{commit_of, readable};
-use super::smart_view::{ChapterChanges, MapBlock, RepoMap, ShownMap, chapter_changes, kept_if_on, told as told_by_history};
+use super::smart_view::{ChapterChanges, MapBlock, MapKind, RepoMap, ShownMap, chapter_changes, kept_if_on, told as told_by_history};
 use crate::auth::{ClientIp, Principal, Viewer, heavy_read_allowed};
 use crate::error::{ApiError, ApiResult};
 use crate::services::bot::labels::is_breaking;
@@ -418,6 +418,9 @@ pub struct GraphBlocks {
 pub struct BlockChoice {
     pub id: String,
     pub name: String,
+    pub kind: MapKind,
+    /// Of code no manifest tells, its language.
+    pub language: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -460,8 +463,8 @@ pub async fn blocks(
     heavy_read_allowed(&state, &v, ip)?;
     let p = readable(&state, &v, &id).await?;
     let Some(shown) = kept_if_on(&state, &p, None).await? else { return Ok(Json(GraphBlocks::default())) };
-    let mut all: Vec<BlockChoice> =
-        shown.map.blocks.iter().filter(|b| !b.roots.is_empty()).map(|b| BlockChoice { id: b.id.clone(), name: called(b) }).collect();
+    let choice = |b: &MapBlock| BlockChoice { id: b.id.clone(), name: called(b), kind: b.kind, language: b.language.clone() };
+    let mut all: Vec<BlockChoice> = shown.map.blocks.iter().filter(|b| !b.roots.is_empty()).map(choice).collect();
     let commits: Vec<String> = q.commits.split(',').filter(|c| forgust_storage::is_valid_oid(c)).take(200).map(str::to_string).collect();
     let map_changes = map_changes(&state, &p, &shown.map, &commits);
     // one block alone: every commit changes it, which says nothing; what changed the map still does

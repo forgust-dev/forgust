@@ -13,7 +13,6 @@ const HOUR = 60 * MINUTE;
 
 /** The day a moment is in: its midnight. */
 export const dayOf = (at: number) => new Date(at).setHours(0, 0, 0, 0);
-export const dayBefore = (day: number) => dayOf(day - 1);
 
 // ------------------------------------------------------------------ what was read
 
@@ -276,11 +275,8 @@ export function healthOf(landed: Landed[], statuses: ReadonlyMap<string, S["Comm
 
 // ------------------------------------------------------------------ its rows
 
-/** What the column of times says of a row: its time, or its day. */
-export type When = { at: number; day?: boolean };
-
-/** What one row stands for: one thing, updates of dependencies that follow one another, a day's merges. */
-export type As = "one" | "updates" | "day";
+/** What one row stands for: one change, or the updates of dependencies that follow one another. */
+export type As = "one" | "updates";
 
 export type Row =
   | { kind: "more"; key: string; count: number }
@@ -291,8 +287,9 @@ export type Row =
   | { kind: "day"; key: string; day: number }
   | { kind: "seen"; key: string }
   | { kind: "live"; key: string }
-  | { kind: "push"; key: string; push: Push; when?: When }
-  | { kind: "came"; key: string; its: Landed[]; as: As; at: number; when?: When; open: boolean }
+  /** `when`: what the column of times says of it, nothing where that repeats the row above. */
+  | { kind: "push"; key: string; push: Push; when?: number }
+  | { kind: "came"; key: string; its: Landed[]; as: As; at: number; when?: number; open: boolean }
   /** The one it is compared with; or the last commit both have, when that one went on. */
   | { kind: "base" | "split"; key: string }
   /** One of those a row stands for, once unfolded: `beside` the branch, what a merge brought, or what a
@@ -311,8 +308,6 @@ export type Shown = {
   clashes: Clash[];
   /** The open merge requests that are not shown. */
   more: number;
-  /** A search: what is found is told whole, however old. */
-  found: boolean;
   /** The first commit the last visit had already seen. */
   seen?: string;
   /** The newest commit in production; `under`: none of those shown is. */
@@ -356,7 +351,7 @@ function happened({ tree, landed, whole, lanes, seen, live, now }: Shown): Item[
 const isUpdate = (l: Landed) => !l.releases.length && !!l.mr?.update;
 
 export function rowsOf(shown: Shown): Row[] {
-  const { tree, lanes, clashes, more, found, unfolded, brought } = shown;
+  const { tree, lanes, clashes, more, unfolded, brought } = shown;
   const rows: Row[] = [];
   if (tree) {
     const next = lanes.filter((l) => l.mr).reverse();
@@ -370,55 +365,34 @@ export function rowsOf(shown: Shown): Row[] {
   }
   rows.push({ kind: "now", key: "now" });
 
-  const today = dayOf(shown.now);
-  const yesterday = dayBefore(today);
-  // the further back, the less the tree says: before yesterday, a day's merges take one row
-  const far = (at: number) => tree && !found && dayOf(at) < yesterday;
   const items = happened(shown);
-  // of such a day, what was pushed to the open ones first, so that its merges follow one another
-  for (let i = 0; i < items.length; i++) {
-    const same = (x: Item | undefined) => !!x && far(x.at) && !x.mark && !x.landed?.releases.length && dayOf(x.at) === dayOf(items[i].at);
-    if (!same(items[i])) continue;
-    let end = i + 1;
-    while (same(items[end])) end++;
-    const run = items.slice(i, end);
-    items.splice(i, run.length, ...run.filter((x) => x.push), ...run.filter((x) => x.landed));
-    i = end - 1;
-  }
-
-  let day = tree ? today : 0;
+  // the tree starts at now, which says today
+  let day = tree ? dayOf(shown.now) : 0;
   let told = -1;
-  let groups = 0;
   for (let i = 0; i < items.length; i++) {
     const { at, landed, push, mark } = items[i];
     if (mark) {
       rows.push({ kind: mark, key: mark });
       continue;
     }
-    const turned = dayOf(at) !== day;
-    if (turned) {
+    if (dayOf(at) !== day) {
       day = dayOf(at);
       told = -1;
-      groups = 0;
-      if (!tree || day === yesterday) rows.push({ kind: "day", key: `day${day}`, day });
+      rows.push({ kind: "day", key: `day${day}`, day });
     }
-    const its = landed ? [landed] : [];
-    const whole = far(at);
-    if (landed && !landed.releases.length) {
-      const alike = (x: Item | undefined) => !!x?.landed && dayOf(x.at) === day && !x.landed.releases.length && (whole || (isUpdate(landed) && isUpdate(x.landed)));
-      while (alike(items[i + 1])) its.push(items[++i].landed!);
-    }
-    const as: As = its.length < 2 ? "one" : whole ? "day" : "updates";
     const minute = Math.floor(at / MINUTE);
-    // a day the tree has no title for is said by its first row, and a time that repeats is left out
-    const when = turned && tree && day < yesterday ? { at, day: true } : as === "day" || minute === told ? undefined : { at };
+    const when = minute === told ? undefined : at;
     told = minute;
     if (push) {
       rows.push({ kind: "push", key: `push${push.lane.id}/${push.commits.at(-1)!.id}`, push, when });
       continue;
     }
+    const its = [landed!];
+    const alike = (x: Item | undefined) => !!x?.landed && dayOf(x.at) === day && isUpdate(x.landed);
+    if (isUpdate(landed!)) while (alike(items[i + 1])) its.push(items[++i].landed!);
+    const as: As = its.length < 2 ? "one" : "updates";
     // the same while more of it comes in
-    const key = as === "one" ? its[0].commits[0].id : as === "day" ? `merged${day}/${groups++}` : `updates${its.at(-1)!.commits.at(-1)!.id}`;
+    const key = as === "one" ? its[0].commits[0].id : `updates${its.at(-1)!.commits.at(-1)!.id}`;
     const subs: RowOf<"sub">[] = [];
     if (unfolded.has(key)) {
       const [one] = its;

@@ -9,6 +9,7 @@ import { usePref } from "../../../shell/theme";
 import { RefPicker } from "../Code";
 import { CompareButton } from "../History";
 import { useLiveUpdates } from "../mrQueries";
+import { sameLogos } from "../blockMark";
 import type { Ctx } from "../Project";
 import { Flow, Older } from "./Flow";
 import { askCard, OpenCard } from "./OpenCard";
@@ -108,6 +109,7 @@ export function BranchCommits({ ctx, gitRef }: { ctx: Ctx; gitRef: string }) {
                 statuses,
                 signatures,
                 blocks: blocks.of,
+                byName: sameLogos(blocks.all),
                 mrBlocks,
                 seen,
                 ...unfolding,

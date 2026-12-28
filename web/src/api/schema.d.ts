@@ -7665,6 +7665,9 @@ export interface components {
         };
         BlockChoice: {
             id: string;
+            kind: components["schemas"]["MapKind"];
+            /** @description Of code no manifest tells, its language. */
+            language?: string | null;
             name: string;
         };
         BlockCommit: {

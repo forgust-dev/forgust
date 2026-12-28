@@ -9698,14 +9698,14 @@ a.row-title:hover,
 }
 /* the dot in the part's padding, out of its flow: a part on two lines has both under its first
    word, and a link's underline leaves the dot out */
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge) {
   position: relative;
   min-width: 0;
   margin-left: calc(-1 * var(--sep));
   padding-left: var(--sep);
   overflow-wrap: anywhere;
 }
-:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
+:is(.row-meta, .mr-status) > :not(svg, .sha, .ref-chip, .flow-branch, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)::before {
   content: "·";
   position: absolute;
   left: 0;
@@ -9714,7 +9714,7 @@ a.row-title:hover,
   font-weight: 400;
   text-align: center;
 }
-:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)) {
+:is(.row-meta, .mr-status) > :has(+ :is(.sha, .ref-chip, .flow-fold, .flow-ci, .milestone-chip, .registry-named, .pill, .badge, .state, .mr-state, .status-badge)) {
   margin-right: calc(8px - var(--sep));
 }
 /* what only a phone shows: on a wider screen it stands elsewhere in the row; a badge among the
@@ -10112,6 +10112,8 @@ a.row-title:hover,
 }
 .flow-at {
   position: absolute;
+  /* over what leads where the title does: its own tip says the whole date */
+  z-index: 3;
   top: 0;
   left: 0;
   width: 74px;
@@ -10204,7 +10206,8 @@ span.flow-name {
   clip-path: inset(-2px -8px -2px -3px);
   pointer-events: none;
 }
-.flow-row .row-meta :is(a, button, [title]) {
+/* a tip takes its element's title away while it shows (HoverCards.tsx) */
+.flow-row .row-meta :is(a, button, [title], [data-title]) {
   pointer-events: auto;
 }
 /* the branch's chip says whose they are: no dot after it */
@@ -10237,24 +10240,18 @@ span.flow-name {
   white-space: nowrap;
   font-variant-ligatures: none;
 }
+/* what a row holds, which a click unfolds under it: a button as the others, its words quieter than a title */
 .flow-fold {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.flow-fold:hover {
-  color: var(--accent);
-}
-.flow-title > .flow-fold {
+  flex: none;
+  gap: 4px;
+  padding-right: 6px;
   color: var(--text-muted);
-  font-size: 12.5px;
+}
+.flow-fold:is(:hover, [aria-expanded="true"]) {
+  color: var(--text);
+}
+.flow-fold[aria-expanded="true"] {
+  background: var(--bg-hover);
 }
 :is(.flow-fold, .flow-next .icon-btn) > svg {
   flex: none;
@@ -10264,9 +10261,10 @@ span.flow-name {
   transform: rotate(180deg);
 }
 .flow-block {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
+  height: 18px;
   max-width: 100%;
   min-width: 0;
   color: var(--text-muted);
@@ -10283,6 +10281,22 @@ a.flow-block:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* what it touches: a logo each technology */
+.flow-logos {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 18px;
+}
+.flow-logos > [role="img"] {
+  display: flex;
+}
+.flow-logos .smart-mark {
+  width: 15px;
+  height: 15px;
+  /* the tip is its group's, not the logo's own */
+  pointer-events: none;
 }
 .flow-ci {
   display: inline-flex;
@@ -10303,19 +10317,14 @@ a.flow-block:hover {
   color: var(--accent);
   text-decoration: none;
 }
-.flow-changes {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
 .pill.ill {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--bg));
 }
 .pill.ill svg {
   color: var(--danger);
 }
-/* in the list, on a line: who, what, then where and which commit, each in its column */
+/* in the list, on a line: who, what, then what it touches, what it holds and which commit, each in its
+   column */
 .flow-face {
   position: relative;
   z-index: 3;
@@ -10329,14 +10338,25 @@ a.flow-block:hover {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  width: 158px;
+  width: 82px;
   /* apart from what ends the title's line, which is not theirs */
   margin-left: 9px;
 }
-/* one under the other, however long the name beside them */
-.flow-where > .flow-map {
-  margin-left: auto;
+.flow-where.named {
+  width: 158px;
+}
+.flow-holds {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+}
+.flow-holds:empty {
+  display: none;
+}
+/* as soon as a row holds something, so that the logos stand under each other */
+.flow.holds .flow-where + .flow-holds {
+  display: flex;
+  min-width: 113px;
 }
 .flow-sha {
   display: flex;
@@ -10360,7 +10380,7 @@ a.flow-block:hover {
     opacity: 1;
   }
 }
-/* whoever pushed stands on the line it was pushed to; a release has its tag there */
+/* whoever pushed to an open branch stands on its line; a release has its tag on the branch */
 .flow-spot {
   position: absolute;
   top: 9px;
@@ -10370,10 +10390,6 @@ a.flow-block:hover {
   padding: 3px;
   border-radius: 50%;
   background: var(--bg);
-}
-.flow-spot.trunk {
-  --c: var(--text);
-  left: var(--x0);
 }
 .flat .flow-spot {
   top: 7px;
@@ -10408,7 +10424,6 @@ a.flow-block:hover {
   flex: none;
   align-items: center;
   gap: 8px;
-  width: 84px;
   color: var(--text-muted);
   font-size: 12.5px;
 }
@@ -10626,7 +10641,8 @@ a.flow-block:hover {
   grid-template-rows: 1fr;
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
-  padding-right: 14px;
+  /* its button ends where those of the other rows do */
+  padding-right: 9px;
 }
 .flow-card {
   min-width: 0;
@@ -10844,7 +10860,7 @@ a.flow-block:hover {
 .flow.hot .flow-lane:not(.lit) {
   opacity: 0.28;
 }
-.flow.hot .flow-row:not(.own) > .flow-spot:not(.trunk) > * {
+.flow.hot .flow-row:not(.own) > .flow-spot > * {
   opacity: 0.35;
 }
 .flow.focus .flow-lane:not(.lit) {
@@ -10977,6 +10993,21 @@ a.flow-block:hover {
   --sep: 15px;
   height: auto;
   clip-path: inset(-8px -8px -8px -3px);
+}
+/* the button beside them, at its place of every row, however many lines they take */
+.flow.small .flow-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 1px;
+}
+.flow.small .flow-foot > .row-meta {
+  flex: 1 1 0;
+}
+/* over what leads where the title does */
+.flow.small .flow-foot > .flow-holds {
+  z-index: 1;
+  margin-top: 3px;
 }
 .flow.small .flow-spot {
   top: 9px;
@@ -11164,7 +11195,6 @@ a.flow-block:hover {
 }
 @media (pointer: coarse) {
   /* a finger takes 32 px, whatever shows; among the facts, never the words of what is beside or above */
-  .flow-fold::before,
   .flow-row .row-meta a::after,
   .flow-title > a:not(.flow-name)::after,
   .flow-rows .flow-row .flow-map::after {
@@ -11172,11 +11202,9 @@ a.flow-block:hover {
     position: absolute;
     inset: -8px -4px;
   }
-  .flow-fold,
   .flow-row .row-meta a {
     position: relative;
   }
-  .flow-row .row-meta .flow-fold::before,
   .flow-row .row-meta a::after {
     z-index: -1;
   }

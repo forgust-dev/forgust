@@ -1621,7 +1621,8 @@ async fn a_branch_is_read_for_a_block(pool: sqlx::PgPool) {
     let ids: Vec<Value> = owner.ok_get(&graph).await["commits"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
     let asked: Vec<&str> = ids.iter().map(|i| i.as_str().unwrap()).collect();
     let blocks = owner.ok_get(&format!("{graph}/blocks?commits={}", asked.join(","))).await;
-    assert_eq!(blocks["all"], json!([{ "id": api, "name": "api" }, { "id": web, "name": "web" }]));
+    let choice = |b: &str, name: &str, kind: &str| json!({ "id": b, "name": name, "kind": kind, "language": null });
+    assert_eq!(blocks["all"], json!([choice(&api, "api", "rust"), choice(&web, "web", "node")]));
     let of = |block: &str| {
         let b = blocks["changed"].as_array().unwrap().iter().find(|b| b["block"]["id"] == block).unwrap();
         b["commits"].as_array().unwrap().iter().map(|c| (c["sha"].clone(), c["files"].as_i64().unwrap())).collect::<Vec<_>>()

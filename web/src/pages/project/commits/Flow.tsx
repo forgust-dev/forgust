@@ -9,18 +9,16 @@ import { span } from "../../../components/numbers";
 import { isReady, readinessChecks, readinessScore } from "../../../components/readiness";
 import { Avatar, MoreFailed, ShaCopy, UserLink } from "../../../components/ui";
 import { ago, clock, dayName, dayTime, listed, moment } from "../../../words";
-import { BlockName } from "../blockMark";
+import { BlockMark, BlockName, madeIn, markOf } from "../blockMark";
 import { blockTitle, blockTo, isWhole } from "../blocks";
 import { StackChip } from "../MrStack";
 import { FileNames, changeLines } from "../mapWords";
 import { SignatureBadge } from "../Signatures";
 import { StatusIcon, isActive, statusWord } from "../ci/Status";
-import { clashAt, geometryOf, hasFace, laneAt, linesOf, type Drawn, type Geometry } from "./lines";
+import { clashAt, geometryOf, isRelease, laneAt, linesOf, type Drawn, type Geometry } from "./lines";
 import {
   breaks,
   clashesOf,
-  dayBefore,
-  dayOf,
   findIn,
   foldsOf,
   healthOf,
@@ -77,6 +75,8 @@ export type FlowProps = {
   signatures?: ReadonlyMap<string, S["Verification"]>;
   blocks?: ReadonlyMap<string, OnMap>;
   mrBlocks?: ReadonlyMap<number, BlockFiles[]>;
+  /** Its blocks would all have the same logo (`sameLogos`): the rows name them. */
+  byName?: boolean;
   /** When it was looked at last: the commits say which came since. */
   seen?: { at: number };
   unfolded: ReadonlySet<string>;
@@ -148,7 +148,6 @@ export function Flow(props: FlowProps) {
         lanes,
         clashes,
         more: tree && open ? open.total - open.merge_requests.length : 0,
-        found: !!search,
         seen: seenAt > 0 ? commits[seenAt].id : undefined,
         live: liveAt > 0 ? (commits[liveAt]?.id ?? "under") : undefined,
         unfolded,
@@ -156,7 +155,7 @@ export function Flow(props: FlowProps) {
         now,
         foot: line.foot,
       }),
-    [tree, landed, line.whole, line.foot, lanes, clashes, open, search, commits, seenAt, liveAt, unfolded, brought, now],
+    [tree, landed, line.whole, line.foot, lanes, clashes, open, commits, seenAt, liveAt, unfolded, brought, now],
   );
   const extras = useExtras(useMemo(() => extrasOf(rows, props, health), [rows, health, statuses, props.signatures, blocks, mrBlocks, block?.id, line]));
 
@@ -178,8 +177,9 @@ export function Flow(props: FlowProps) {
 
   const geometry = useMemo(() => geometryOf(tree, small, Math.max(0, ...[...places.values()].map((p) => p.at + 1))), [tree, small, places]);
   const against = props.compared && line.against;
-  const common = { web, branch: shortName(branch), tree, small, tight, now, compared: !!against };
+  const common = { web, branch: shortName(branch), tree, small, tight, now, compared: !!against, byName: props.byName };
   const chip = <Chip web={web} name={branch} branch={line.branch} commit={head} />;
+  const holds = rows.some((r) => r.kind === "came" && foldsOf(r) > 0);
   const at = (r: Row) => {
     const extra = extras.get(r.key);
     switch (r.kind) {
@@ -285,7 +285,7 @@ export function Flow(props: FlowProps) {
   };
   return (
     <div
-      className={["flow", tree ? "tree" : "flat", room, older && "more", card ? "focus" : lit && "hot"].filter(Boolean).join(" ")}
+      className={["flow", tree ? "tree" : "flat", room, holds && "holds", older && "more", card ? "focus" : lit && "hot"].filter(Boolean).join(" ")}
       style={{ "--x0": `${geometry.x0}px`, "--tx": `${geometry.text}px` } as CSSProperties}
     >
       <div className="flow-rows" ref={box} onPointerOver={tree ? point : undefined} onPointerLeave={() => setOver(undefined)} onFocus={tree ? point : undefined} onBlur={() => setOver(undefined)}>
@@ -559,14 +559,39 @@ const Others = ({ of }: { of: string[] }) =>
     </span>
   );
 
+/** What it changes, at a glance: the logo of each technology its blocks are made with, the most changed
+ *  first, those blocks in its tip. */
+function Touches({ of, byName, to }: { of: BlockFiles[]; byName?: boolean; to?: (id: string) => string }) {
+  const { t } = useTranslation(["commits", "blocks"]);
+  if (byName) return <Block of={of} to={to} />;
+  const by = new Map<string, BlockFiles[]>();
+  for (const b of of) by.set(markOf(b.block), [...(by.get(markOf(b.block)) ?? []), b]);
+  const files = (its: BlockFiles[]) => its.reduce((n, b) => n + b.files, 0);
+  const marks = [...by].sort(([, a], [, b]) => files(b) - files(a));
+  return (
+    <span className="flow-logos">
+      {marks.slice(0, LOGOS).map(([key, its]) => {
+        const says = t("blocks.in", { what: madeIn(its[0].block), blocks: listed(its.map((b) => blockTitle(b.block))) });
+        return (
+          <span key={key} role="img" aria-label={says} title={says}>
+            <BlockMark b={its[0].block} />
+          </span>
+        );
+      })}
+      <Others of={marks.slice(LOGOS).flatMap(([, its]) => its.map((b) => blockTitle(b.block)))} />
+    </span>
+  );
+}
+/** More than this many say no more at a glance. */
+const LOGOS = 4;
+
 /** The one block a row names, the most changed; the others in its tip. It chooses it, as a label does in a
  *  list; from a comparison, which has no such choice, it leads `to` it. */
-function Block({ of, to = withBlock }: { of?: BlockFiles[]; to?: (id: string) => string }) {
+function Block({ of, to = withBlock }: { of: BlockFiles[]; to?: (id: string) => string }) {
   const { t } = useTranslation("commits");
-  const [top, ...others] = of ?? [];
-  if (!top) return null;
+  const [top, ...others] = of;
   return (
-    <Link className="flow-block" to={to(top.block.id)} title={others.length ? t("blocks.tip", { blocks: listed(of!.map((b) => blockTitle(b.block))) }) : undefined}>
+    <Link className="flow-block" to={to(top.block.id)} title={others.length ? t("blocks.tip", { blocks: listed(of.map((b) => blockTitle(b.block))) }) : undefined}>
       <BlockName b={top.block} />
       {others.length > 0 && <span className="more-count">+{others.length}</span>}
     </Link>
@@ -585,9 +610,8 @@ const TOLD = 6;
 /** It changed the map itself, not only what is in its blocks: its tip says what came, went or was renamed,
  *  and it leads to the map as it was then, after the last of its changes when it has several. A finger has
  *  no tip: `said`, the page it leads to is named beside it, where the facts' line has the room. */
-function OnTheMap({ web, of = [], said }: { web: string; of?: OnMap["changes"]; said?: boolean }) {
+function OnTheMap({ web, of, said }: { web: string; of: OnMap["changes"]; said?: boolean }) {
   const { t } = useTranslation(["commits", "smartView"]);
-  if (!of.length) return null;
   const lines = of.flatMap((c) => changeLines(c.changes, (id) => c.names[id] ?? id));
   const more = lines.length > TOLD ? [t("smartView:history.more", { count: lines.length - TOLD + 1 })] : [];
   const tip = [t("row.map"), ...lines.slice(0, TOLD - more.length), ...more].join("\n");
@@ -645,68 +669,64 @@ const landedLink = (web: string, l: Landed) => (l.mr ? mrLink(web, l.mr.iid) : c
 
 // ------------------------------------------------------------------ the rows
 
-type Common = { web: string; branch: string; tree: boolean; small: boolean; tight: boolean; now: number; compared: boolean };
+type Common = { web: string; branch: string; tree: boolean; small: boolean; tight: boolean; now: number; compared: boolean; byName?: boolean };
 
 /** When it was, left of the branch. */
-function At({ when, now }: { when?: { at: number; day?: boolean }; now: number }) {
+function At({ when }: { when?: number }) {
   useTranslation();
-  if (!when) return null;
+  if (when === undefined) return null;
   return (
-    <time className="flow-at" dateTime={new Date(when.at).toISOString()} title={moment(new Date(when.at).toISOString())}>
-      {when.day ? dayName(when.at, now) : clock(when.at)}
+    <time className="flow-at" dateTime={new Date(when).toISOString()} title={moment(new Date(when).toISOString())}>
+      {clock(when)}
     </time>
   );
 }
 
-/** The same among its facts, where there is no room left of the branch: its day too, unless a title says it. */
-function Moment({ at, tree, now }: { at: number; tree: boolean; now: number }) {
+/** The same among its facts, where there is no room left of the branch. */
+function Moment({ at }: { at: number }) {
   useTranslation();
-  const older = tree && dayOf(at) < dayBefore(dayOf(now));
-  return <span title={moment(new Date(at).toISOString())}>{older ? dayName(at, now) : clock(at)}</span>;
+  return <span title={moment(new Date(at).toISOString())}>{clock(at)}</span>;
 }
 
-/** Unfolds the commits a row stands for: on the branch, or beside it. */
+/** What a row holds, and the button that unfolds it: its commits, on the branch or beside it, or the
+ *  updates it stands for. */
 function Folder({ row, onFold }: { row: RowOf<"came">; onFold: (row: RowOf<"came">) => void }) {
   const { t } = useTranslation("commits");
-  const count = foldsOf(row);
-  if (!count) return null;
   return (
-    <button type="button" className="flow-fold" aria-expanded={row.open} onClick={() => onFold(row)}>
-      {row.as === "one" ? t(row.its[0].mr?.commits_count ? "row.squashed" : "row.commits", { count }) : row.as === "updates" ? numbersOf(row.its) : row.open ? t("row.hide") : t("row.show")}
+    <button type="button" className="btn small flow-fold" aria-expanded={row.open} onClick={() => onFold(row)}>
+      {t(row.as === "updates" ? "row.updates" : row.its[0].mr?.commits_count ? "row.squashed" : "row.commits", { count: foldsOf(row) })}
       <ChevronDown size={12} aria-hidden />
     </button>
   );
 }
 
-/** "!315 !310 !312 +4". */
-const numbersOf = (its: Landed[]) => its.slice(0, its.length > 5 ? 3 : 5).map((l) => `!${l.mr!.iid}`).join(" ") + (its.length > 5 ? ` +${its.length - 3}` : "");
+/** "!301"; of several, "!315 !310 !312 +4". */
+const numbersOf = (its: Landed[]) => its.slice(0, its.length > 5 ? 3 : 5).flatMap((l) => (l.mr ? `!${l.mr.iid}` : [])).join(" ") + (its.length > 5 ? ` +${its.length - 3}` : "");
 
-/** What came to the branch: a merge request, a commit pushed to it, or several on one row. */
-const Came = memo(function Came({ web, branch, tree, small, tight, now, compared, row, extra, fresh, onFold }: Common & { row: RowOf<"came">; extra?: Extra; fresh: boolean; onFold: (row: RowOf<"came">) => void }) {
+/** What came to the branch: a merge request, a commit pushed to it, or several updates on one row. What it
+ *  is, then who, then what it touches; what it holds is unfolded from the same place on every row. */
+const Came = memo(function Came({ web, branch, tree, small, tight, compared, byName, row, extra, fresh, onFold }: Common & { row: RowOf<"came">; extra?: Extra; fresh: boolean; onFold: (row: RowOf<"came">) => void }) {
   const { t } = useTranslation(["commits", "common"]);
   const [one] = row.its;
   const alone = row.as === "one";
   const people = [...new Map(row.its.map(personOf).map((p) => [p.username ?? p.name, p])).values()];
   const breaking = row.its.filter(breaks).length;
-  const merged = row.its.filter((l) => l.mr).length;
-  const title = alone ? (one.mr?.title ?? subjectOf(one.commits[0])) : row.as === "updates" ? t("common:changes.updates", { count: row.its.length }) : t(merged === row.its.length ? "row.merged" : merged ? "row.changes" : "row.pushed", { count: row.its.length });
+  const title = alone ? (one.mr?.title ?? subjectOf(one.commits[0])) : t("row.dependencies");
   const marks = <Marks row={row} web={web} branch={branch} breaking={breaking} extra={extra} />;
   const facts = tree || small;
   const sha = one.commits[0].id;
-  const toBlock = compared ? (id: string) => blockTo(web, id) : undefined;
+  const numbers = numbersOf(row.its);
+  // none of these is mounted while it has nothing to show: most rows of a long page have nothing
+  const touches = !!extra?.blocks?.length && <Touches of={extra.blocks} byName={byName} to={compared ? (id: string) => blockTo(web, id) : undefined} />;
+  const onTheMap = !!extra?.map?.length && <OnTheMap web={web} of={extra.map} said={small} />;
+  const holds = <span className="flow-holds">{foldsOf(row) > 0 && <Folder row={row} onFold={onFold} />}</span>;
   return (
     <div className={`flow-row flow-came${alone ? " leads" : ""}${fresh && alone ? " fresh" : ""}`} data-row={row.key}>
-      {!small && <At when={row.when} now={now} />}
-      {alone && one.releases.length > 0 ? (
+      {!small && <At when={row.when} />}
+      {isRelease(row) && (
         <span className="flow-tag" aria-hidden="true">
           <Tag size={13} />
         </span>
-      ) : (
-        hasFace(row, !facts) && (
-          <span className="flow-spot trunk" aria-hidden="true">
-            <Face p={personOf(one)} />
-          </span>
-        )
       )}
       {!facts && (
         <>
@@ -718,7 +738,6 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, compared
       )}
       <div className="flow-text">
         <div className="flow-title">
-          {!facts && alone && one.mr && <span className="flow-num">!{one.mr.iid}</span>}
           <Releases web={web} of={one.releases} />
           {alone ? (
             <Link className="flow-name" to={landedLink(web, one)}>
@@ -727,56 +746,41 @@ const Came = memo(function Came({ web, branch, tree, small, tight, now, compared
           ) : (
             <span className="flow-name">{title}</span>
           )}
+          {!facts && numbers && <span className="flow-num">{numbers}</span>}
           {!small && marks}
           {!small && <Environments web={web} of={extra?.environments} />}
-          {!facts && <Folder row={row} onFold={onFold} />}
-          {!facts && tight && <OnTheMap web={web} of={extra?.map} />}
+          {!small && onTheMap}
         </div>
         {facts && (
-          <div className="row-meta">
-            {alone && one.mr && <span>!{one.mr.iid}</span>}
-            {people.length === 1 ? <Who p={people[0]} /> : <People all={people} />}
-            {foldsOf(row) > 0 && (
-              <span>
-                <Folder row={row} onFold={onFold} />
-              </span>
-            )}
-            {!small && !!(extra?.blocks?.length || extra?.map?.length) && (
-              <span className="flow-changes">
-                <Block of={extra.blocks} to={toBlock} />
-                <OnTheMap web={web} of={extra.map} />
-              </span>
-            )}
-            {small && <Moment at={row.at} tree={tree} now={now} />}
-            {small && marks}
-            {small && <Environments web={web} of={extra?.environments} />}
-            {small && <OnTheMap web={web} of={extra?.map} said />}
+          <div className="flow-foot">
+            <div className="row-meta">
+              {numbers && <span>{numbers}</span>}
+              {people.length === 1 ? <Who p={people[0]} /> : <People all={people} />}
+              {!small && touches && <span>{touches}</span>}
+              {small && <Moment at={row.at} />}
+              {small && marks}
+              {small && <Environments web={web} of={extra?.environments} />}
+              {small && onTheMap}
+            </div>
+            {small && holds}
           </div>
         )}
       </div>
-      {!facts && (
-        <>
-          {!tight && (
-            <span className="flow-where">
-              <Block of={extra?.blocks} to={toBlock} />
-              <OnTheMap web={web} of={extra?.map} />
-            </span>
-          )}
-          <span className="flow-sha">{alone && <ShaCopy sha={sha} to={commitLink(web, sha)} />}</span>
-        </>
-      )}
+      {!facts && !tight && <span className={`flow-where${byName ? " named" : ""}`}>{touches}</span>}
+      {!small && holds}
+      {!facts && <span className="flow-sha">{alone && <ShaCopy sha={sha} to={commitLink(web, sha)} />}</span>}
     </div>
   );
 });
 
 /** One of those a row stands for. */
-const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & { row: RowOf<"sub">; extra?: Extra }) {
+const Sub = memo(function Sub({ web, branch, small, row, extra }: Common & { row: RowOf<"sub">; extra?: Extra }) {
   const { t } = useTranslation("commits");
   const { landed, commit, rest, squashed } = row;
   const id = landed?.commits[0].id ?? commit?.id;
   return (
     <div className="flow-row flow-sub" data-row={row.key}>
-      {!small && landed && <At when={{ at: landed.at }} now={now} />}
+      {!small && landed && <At when={landed.at} />}
       <div className="flow-text">
         <div className="flow-title">
           {landed?.mr && <span className="flow-num">!{landed.mr.iid}</span>}
@@ -790,7 +794,7 @@ const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & 
             </Link>
           )}
           <Marks web={web} branch={branch} breaking={Number(landed ? breaks(landed) : !!commit?.breaking)} extra={extra} />
-          {!small && <OnTheMap web={web} of={extra?.map} />}
+          {!small && !!extra?.map?.length && <OnTheMap web={web} of={extra.map} />}
         </div>
       </div>
       {!small && id && (
@@ -803,7 +807,7 @@ const Sub = memo(function Sub({ web, branch, small, now, row, extra }: Common & 
 });
 
 /** What was pushed to an open branch: whoever did it stands on its line. */
-const Pushed = memo(function Pushed({ web, tree, small, tight, now, row, at, tone, own }: Common & { row: RowOf<"push">; at: number; tone: number; own: boolean }) {
+const Pushed = memo(function Pushed({ web, small, tight, row, at, tone, own }: Common & { row: RowOf<"push">; at: number; tone: number; own: boolean }) {
   const { t } = useTranslation("commits");
   const { lane, commits, opened } = row.push;
   const p = gitPerson(commits[0]);
@@ -811,7 +815,7 @@ const Pushed = memo(function Pushed({ web, tree, small, tight, now, row, at, ton
   const Verb = opened ? Plus : ArrowUp;
   return (
     <div className={`flow-row flow-push leads branch-${tone}${own ? " own" : ""}${lane.gone ? " gone" : ""}`} data-row={row.key} data-lane={lane.id}>
-      {!small && <At when={row.when} now={now} />}
+      {!small && <At when={row.when} />}
       <span className="flow-spot" style={{ left: at }} aria-hidden="true">
         <Face p={p} />
       </span>
@@ -825,7 +829,7 @@ const Pushed = memo(function Pushed({ web, tree, small, tight, now, row, at, ton
           <Branch lane={lane} short={tight} />
           <Who p={p} />
           <span>{t("row.commits", { count: commits.length })}</span>
-          {small && <Moment at={row.push.at} tree={tree} now={now} />}
+          {small && <Moment at={row.push.at} />}
         </div>
       </div>
       {!small && (
@@ -859,6 +863,7 @@ const Next = memo(function Next({
   branch,
   small,
   tight,
+  byName,
   row,
   tone,
   extra,
@@ -902,9 +907,9 @@ const Next = memo(function Next({
               <Who p={p} />
               <span>{t("row.commits", { count: lane.commits.length })}</span>
               {small && <Marks web={web} branch={branch} breaking={Number(mr.breaking)} />}
-              {!small && extra?.blocks && extra.blocks.length > 0 && (
+              {!small && !!extra?.blocks?.length && (
                 <span>
-                  <Block of={extra.blocks} />
+                  <Touches of={extra.blocks} byName={byName} />
                 </span>
               )}
             </div>

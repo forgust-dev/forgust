@@ -57,8 +57,8 @@ const bean = (x: number, y: number, r: number, l: number) => `M${x - r},${y - l}
 /** Where an open branch goes down. */
 export const laneAt = (place: Place | undefined, g: Geometry) => g.lane + (place?.at ?? 0) * g.step;
 
-/** How far a face, or a release's tag, goes around the branch. */
-const FACE = 14;
+/** How far a release's tag goes around the branch. */
+const TAG = 14;
 
 export type Placed = {
   rows: Row[];
@@ -109,10 +109,10 @@ export function linesOf({ rows, lanes, places, geometry: g, health, tree, whole,
     const at = y(r);
     const sick = health.red.has(top.id);
     if (sick && !looked) drawn.red += `M${x0},${at}V${dotted[i - 1] ? y(dotted[i - 1]) : now}`;
-    const faced = r.kind === "came" && hasFace(r, !tree && !g.small);
+    const tagged = r.kind === "came" && isRelease(r);
     const small = r.kind === "sub";
-    if (its.some((c) => health.runs.has(c.id))) drawn.turning.push({ x: x0, y: at, r: faced ? FACE : small ? 3.5 : 4.5 });
-    if (faced) return;
+    if (its.some((c) => health.runs.has(c.id))) drawn.turning.push({ x: x0, y: at, r: tagged ? TAG : small ? 3.5 : 4.5 });
+    if (tagged) return;
     const dot = small ? ring(x0, at, 3.5) : its.length > 1 ? bean(x0, at, 4.5, Math.min(9, 2 + its.length)) : ring(x0, at, 4.5);
     drawn[sick ? "sick" : at > cut ? "was" : "dots"] += dot;
   });
@@ -177,9 +177,8 @@ const isOld = (r: RowOf<"came">) => {
   return live ?? r.its.some((l) => l.releases.length > 0);
 };
 
-/** Whoever pushed to the branch itself stands on it, unless faces have a column of theirs; a release has
- *  its tag there. */
-export const hasFace = (r: RowOf<"came">, column: boolean) => r.as === "one" && (r.its[0].releases.length > 0 || (!column && !r.its[0].mr));
+/** A release has its tag on the branch, in place of a dot. */
+export const isRelease = (r: RowOf<"came">) => r.as === "one" && r.its[0].releases.length > 0;
 
 /** Where a branch left: just over its commit, or over the next one down when that one is not among those
  *  shown. None: further down than what was read. */

@@ -121,6 +121,17 @@ test("each way into a branch has its row, which unfolds what it put there", asyn
     // a link says which one it shows, whatever is kept
     await page.goto(`${web}/-/commits/main?view=list`);
     await expect(page.locator(".flow.flat")).toBeVisible();
+    // read days later, each has its row still, under its day, and what it holds unfolds from one place
+    await page.clock.setFixedTime(Date.now() + 5 * 86_400_000);
+    for (const view of ["list", "tree"]) {
+      await page.goto(`${web}/-/commits/main?view=${view}`);
+      await expect(titles(page, ".flow-came")).toHaveText(all);
+      await expect(page.locator(".flow-day").first()).toBeVisible();
+      const folds = page.locator(".flow-came").getByRole("button", { name: /commit|squash/ });
+      await expect(folds).toHaveCount(5);
+      expect(new Set(await folds.evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().right)))).size).toBe(1);
+    }
+    await unfolds("Came by squash", "12 squashed", ten, ["twig apart"]);
 
     // a file's history is a commit a line
     await page.goto(`${web}/-/commits/main/README.md`);
@@ -384,6 +395,22 @@ test("without a production it counts from the last release; a filter and a block
     await expect(row(page, "fix: read twice").getByRole("link", { name: "store" })).toHaveCount(isMobile(page) ? 0 : 1);
     await expect(named).toHaveCount(isMobile(page) ? 0 : 1);
     await expect(page.getByRole("button", { name: "Older" })).toHaveCount(0);
+
+    // made with several technologies, their logos say it at a glance, the blocks in their tip
+    onMain(on, () => {
+      commit("feat: the shop's page", { "shop/package.json": '{ "name": "shop" }\n', "shop/index.ts": "export {};\n", "store/src/lib.rs": "pub fn get() {}\n" });
+    });
+    const logos = row(page, "feat: the shop's page").locator(".flow-logos").getByRole("img");
+    await expect(logos).toHaveCount(isMobile(page) ? 0 : 2, { timeout: 30_000 });
+    await expect(named).toHaveCount(0);
+    if (!isMobile(page)) {
+      await expect(logos.nth(0)).toHaveAccessibleName("TypeScript: shop");
+      await expect(logos.nth(1)).toHaveAccessibleName("Rust: store");
+      // in view first: to scroll closes a tip
+      await row(page, "feat: the shop's page").hover();
+      await logos.nth(1).hover();
+      await expect(page.getByRole("tooltip")).toHaveText("Rust: store");
+    }
   } finally {
     await remove();
   }
@@ -391,7 +418,7 @@ test("without a production it counts from the last release; a filter and a block
 
 test("on a phone a finger reaches each fact of a row, and the map's icon makes none taller", async ({ page }) => {
   test.skip(!isMobile(page), "what a finger takes");
-  // the kit's: its pill stands right under "3 commits"
+  // the kit's: "3 commits" stands right under its pills
   await page.goto("/-/ui");
   const broke = page.locator(".flow").first().locator(".flow-came", { hasText: "refunds by the API" });
   const fold = broke.getByRole("button", { name: "3 commits" });

@@ -13921,11 +13921,22 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "kind"
         ],
         "properties": {
           "id": {
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MapKind"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Of code no manifest tells, its language."
           },
           "name": {
             "type": "string"

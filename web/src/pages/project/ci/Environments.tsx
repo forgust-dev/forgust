@@ -472,7 +472,7 @@ function DeploymentRow({ ctx, d, live, before }: { ctx: Ctx; d: Deployed; live: 
           </Link>
           <DeploymentOrigin ctx={ctx} d={d} alone={!!several} />
           {several && (
-            <button type="button" className="flow-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <button type="button" className="btn small flow-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
               {t(several.back ? "env.went_back" : "env.brought", { count: several.commits })} <ChevronDown size={13} aria-hidden />
             </button>
           )}
