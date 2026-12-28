@@ -1109,6 +1109,7 @@ impl Inner {
                 .and(self.node.as_ref())
                 .map(|n| agent::AgentNode { dir: agent::NODE_PATH.into(), version: n.version.clone() }),
             github_dir: at.github.as_ref().map(|_| agent::GITHUB_DIR.into()),
+            checkout_helper: true,
             ..agent_job(job, agent::WORKSPACE.into(), seeded)
         };
         let output: AgentOutput = Box::pin(output.filter_map(|chunk| async move {
@@ -1181,6 +1182,13 @@ impl Inner {
                 let tag = format!("forgust-action-{}:{commit}-{hash}", self.runner_id);
                 Ok(Want::Build { commit: commit.clone(), context: repo.join(folder), dockerfile: file, tag })
             }
+            // the runner's choice, not the job's: not counted against its allowed sources
+            ContainerImage::Git => Ok(Want::Pull {
+                image: Image::new(
+                    self.cfg.git_image.clone().unwrap_or_else(|| format!("ghcr.io/forgust-dev/forgust-runner:{}", crate::VERSION)),
+                ),
+                report: None,
+            }),
             ContainerImage::BuildLocal { dockerfile } => {
                 if let Some(tag) = lock(state).local.get(dockerfile) {
                     return Ok(Want::Built(tag.clone()));
@@ -1215,6 +1223,7 @@ impl Inner {
         let mut mounts = vec![volume_mount(&at.workspace, agent::CONTAINER_WORKSPACE, false)];
         mounts.extend(at.github.as_deref().map(|g| volume_mount(g, agent::CONTAINER_GITHUB, false)));
         let id = run.id;
+        let checkout = run.image == ContainerImage::Git;
         let mut body = ContainerCreateBody {
             entrypoint: run.entrypoint.map(|e| vec![e]),
             // none: the image's own command
@@ -1248,7 +1257,11 @@ impl Inner {
             let ran: Result<Option<i32>, Option<String>> = async {
                 let image = match want? {
                     Want::Pull { image, report } => {
-                        let local = unless_stopped(&mut stopped, images.pull(&image, &log)).await.ok_or(None)?.map_err(|f| f.message)?;
+                        let local =
+                            unless_stopped(&mut stopped, images.pull(&image, &log)).await.ok_or(None)?.map_err(|f| match checkout {
+                                true => format!("set `[docker] git_image` to one the runner can pull: {}", f.message),
+                                false => f.message,
+                            })?;
                         if let Some(reference) = report
                             && let Some(digest) = repo_digest(&docker, &with_tag(&image.name), &local.id).await
                         {
@@ -1318,7 +1331,9 @@ impl Inner {
                 Ok(code) => code,
                 Err(why) => {
                     if let Some(why) = why {
-                        say.line(&format!("\x1b[31;1mThe Docker action can't run: {why}\x1b[0m")).await;
+                        let what =
+                            if checkout { "The checkout can't run in the runner's git image" } else { "The Docker action can't run" };
+                        say.line(&format!("\x1b[31;1m{what}: {why}\x1b[0m")).await;
                     }
                     None
                 }

@@ -88,6 +88,7 @@ pull_policy = "if-not-present"   # or "always", "never"; jobs may choose their o
 # cpus = "2"                # per job container
 # memory_mb = 4096          # per job container
 # warm_idle_secs = 600      # containers started ahead for images used this recently; 0 turns that off
+# git_image = "ghcr.io/forgust-dev/forgust-runner:0.17.0"   # checkouts in images without git; else the runner's own image at its version
 
 [shell]                     # jobs without an image, on this host; off by default
 # slots = 2                 # jobs at once; 0 (the default) turns it off
@@ -220,8 +221,10 @@ URL. An https URL covers them all.
 - **Network:** one per job. Services are reachable by their name in
   `services:`, after their `health:` check passes.
 - **Workspace:** a volume at `/workspace`, the steps' working directory.
-  Checkout uses the image's `git`: use an image with git, or
-  `checkout: false`.
+  Checkout uses the image's `git`. In an image without it, the runner runs
+  the checkout in a container of `git_image` (its own image by default) on
+  the job's workspace and network: submodules and LFS files too, but the
+  steps still can't run git.
 - **Git mirror:** the runner keeps a mirror of each project's repository it
   checks out, a bare repository in `[cache] dir`'s `.mirrors`, fetched into
   with the job's token and the host's `git` (the runner's image has it;

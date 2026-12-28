@@ -177,6 +177,10 @@ pub struct AgentJob {
     /// checkout, at its depth.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seeded: bool,
+    /// The runner runs a checkout in its git image ([`ContainerImage::Git`])
+    /// when the job's image has no git: the Docker executor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checkout_helper: bool,
     /// Where an outgoing transfer's tar is written for the runner to read,
     /// when not [`OUT_DIR`] (a host executor: the job's own directory).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +232,9 @@ pub enum ContainerImage {
     /// A local action's Dockerfile, a path in the workspace: built from the
     /// job's checkout, for the job alone.
     BuildLocal { dockerfile: String },
+    /// The runner's git image (`[docker] git_image`): a checkout's git
+    /// commands, for an image without git.
+    Git,
 }
 
 /// The runner's Node in the job: a folder with `glibc/bin/node` and
@@ -464,6 +471,7 @@ mod tests {
                 "args":["-c"],"env":[["A","1"]]})
         );
         assert_eq!(serde_json::to_string(&FromAgent::StopContainer { id: 2 }).unwrap(), r#"{"type":"stop_container","id":2}"#);
+        assert_eq!(serde_json::to_value(ContainerImage::Git).unwrap(), serde_json::json!({"from":"git"}));
     }
 
     #[test]
