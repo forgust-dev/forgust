@@ -16,6 +16,7 @@ Euler: $e^{i\\pi} + 1 = 0$
 \`\`\`mermaid
 graph LR
   push --> pipeline --> deploy
+  click deploy href "https://docs.example.test/deploy"
 \`\`\`
 
 \`\`\`mermaid
@@ -37,6 +38,35 @@ test("alerts, math and diagrams in Markdown", async ({ page }) => {
     await expect(md.locator(".mermaid-diagram svg")).toBeVisible();
     await expect(md.locator(".mermaid-diagram")).toContainText("pipeline");
     await expect(md.locator("pre.mermaid-error")).toContainText("this is not a diagram");
+    // zoom, pan and copy controls
+    const diagram = md.locator(".mermaid-diagram").first();
+    const svg = diagram.locator(".mermaid-view > svg");
+    await diagram.hover();
+    await diagram.getByRole("button", { name: "Zoom in" }).click();
+    await expect(svg).toHaveAttribute("style", /scale\(1\.25\)/);
+    await diagram.getByRole("button", { name: "Reset the view" }).click();
+    await expect(svg).not.toHaveAttribute("style", /scale/);
+    await diagram.locator(".mermaid-view").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(svg).toHaveAttribute("style", /translate\(-40px, 0px\)/);
+    await diagram.getByRole("button", { name: "Move left" }).click();
+    await expect(svg).not.toHaveAttribute("style", /translate/);
+    await diagram.getByRole("button", { name: "Move down" }).click();
+    await expect(svg).toHaveAttribute("style", /translate\(0px, -40px\)/);
+    await expect(diagram.getByRole("button", { name: "Copy the code" })).toBeVisible();
+    // dragging pans, and a click on a diagram's link still follows it
+    await diagram.getByRole("button", { name: "Reset the view" }).click();
+    const box = (await diagram.locator(".mermaid-view").boundingBox())!;
+    await page.mouse.move(box.x + 4, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 34, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await expect(svg).toHaveAttribute("style", /translate\(30px, 0px\)/);
+    await diagram.getByRole("button", { name: "Reset the view" }).click();
+    await page.route("https://docs.example.test/**", (route) => route.fulfill({ body: "docs" }));
+    const link = page.waitForRequest("https://docs.example.test/deploy");
+    await svg.locator("a").click();
+    await link;
   } finally {
     await remove();
   }

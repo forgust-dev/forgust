@@ -44,6 +44,19 @@ export function Markdown({ html, className }: { html: string; className?: string
     if (!root) return;
     const onClick = (e: MouseEvent) => {
       const t = e.target as Element;
+      const tool = t.closest<HTMLButtonElement>(".mermaid-tool");
+      const d = tool?.closest<HTMLElement>(".mermaid-diagram");
+      if (tool && d) {
+        const act = tool.dataset.act;
+        if (act === "in") zoom(d, ZOOM.step);
+        else if (act === "out") zoom(d, 1 / ZOOM.step);
+        else if (act === "reset") place(d, 1, 0, 0);
+        else if (act && PANS[act]) {
+          const [z, x, y] = at(d);
+          place(d, z, x + PANS[act][0], y + PANS[act][1]);
+        } else if (act === "full") void (document.fullscreenElement === d ? document.exitFullscreen() : d.requestFullscreen());
+        return;
+      }
       const copy = t.closest<HTMLButtonElement>("button.code-copy");
       if (copy) return void copyCode(copy);
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -67,10 +80,64 @@ export function Markdown({ html, className }: { html: string; className?: string
       const el = sectionOf(root, frag);
       if (el && el === sectionOf(document, frag)) el.scrollIntoView();
     };
+    // the pointer on a diagram: `on` once it moved enough to be a drag
+    type Drag = { d: HTMLElement; view: HTMLElement; id: number; sx: number; sy: number; x: number; y: number; on: boolean };
+    let drag: Drag | null = null;
+    const onDown = (e: PointerEvent) => {
+      const view = (e.target as Element).closest<HTMLElement>(".mermaid-view");
+      const d = view?.parentElement;
+      if (!view || !d || e.button !== 0) return;
+      if (e.pointerType === "touch" && !d.hasAttribute("data-moved") && document.fullscreenElement !== d) return;
+      const [, x, y] = at(d);
+      drag = { d, view, id: e.pointerId, sx: e.clientX, sy: e.clientY, x, y, on: false };
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.sx;
+      const dy = e.clientY - drag.sy;
+      // a drag only once the pointer moved: a click stays one, on a diagram's link too
+      if (!drag.on) {
+        if (!e.buttons) return void (drag = null);
+        // a finger moves more than a mouse during a tap
+        if (Math.hypot(dx, dy) < (e.pointerType === "touch" ? 10 : 4)) return;
+        drag.on = true;
+        drag.view.setPointerCapture(e.pointerId);
+        drag.d.toggleAttribute("data-dragging", true);
+      }
+      place(drag.d, at(drag.d)[0], drag.x + dx, drag.y + dy);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag.d.removeAttribute("data-dragging");
+      drag = null;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const view = e.target as Element;
+      const d = view.matches(".mermaid-view") ? view.parentElement : null;
+      if (!d || e.metaKey || e.ctrlKey || e.altKey) return;
+      const [z, x, y] = at(d);
+      const m = e.key.startsWith("Arrow") ? PANS[e.key.slice(5).toLowerCase()] : undefined;
+      if (m) place(d, z, x + m[0], y + m[1]);
+      else if (e.key === "+" || e.key === "=") zoom(d, ZOOM.step);
+      else if (e.key === "-") zoom(d, 1 / ZOOM.step);
+      else if (e.key === "0") place(d, 1, 0, 0);
+      else return;
+      e.preventDefault();
+    };
     root.addEventListener("click", onClick);
+    root.addEventListener("pointerdown", onDown);
+    root.addEventListener("pointermove", onMove);
+    root.addEventListener("pointerup", onUp);
+    root.addEventListener("pointercancel", onUp);
+    root.addEventListener("keydown", onKey);
     window.addEventListener("hashchange", onHash);
     return () => {
       root.removeEventListener("click", onClick);
+      root.removeEventListener("pointerdown", onDown);
+      root.removeEventListener("pointermove", onMove);
+      root.removeEventListener("pointerup", onUp);
+      root.removeEventListener("pointercancel", onUp);
+      root.removeEventListener("keydown", onKey);
       window.removeEventListener("hashchange", onHash);
     };
   }, [goToSection, ok]);
@@ -147,6 +214,38 @@ function revealHash(root: HTMLElement): (() => void) | undefined {
   return stop;
 }
 
+const ZOOM = { step: 1.25, min: 0.25, max: 4 };
+const PAN = 40; // px per arrow key or button
+/** How much the content moves for each way to look (the view goes the other way). */
+const PANS: Record<string, [number, number]> = { left: [PAN, 0], right: [-PAN, 0], up: [0, PAN], down: [0, -PAN] };
+
+/** Show a diagram at zoom `z`, moved by x,y px (a CSS transform on its svg). */
+function place(d: HTMLElement, z: number, x: number, y: number) {
+  const svg = d.querySelector<SVGElement>(".mermaid-view > svg")!;
+  // a diagram in a strip (its controls above, so they stay put) grows as it is zoomed
+  const grows = z > 1 && d.hasAttribute("data-compact");
+  const tall = grows ? Math.min(svg.clientHeight * z, window.innerHeight * 0.7) : 0;
+  svg.parentElement!.style.height = tall ? `${tall}px` : ""; // not words: a CSS length
+  d.dataset.zoom = String(z);
+  d.dataset.x = String(x);
+  d.dataset.y = String(y);
+  const moved = z !== 1 || x !== 0 || y !== 0;
+  d.toggleAttribute("data-moved", moved);
+  svg.style.transform = moved ? `translate(${x}px, ${y}px) scale(${z})` : ""; // not words: a CSS transform
+}
+function at(d: HTMLElement) {
+  return [Number(d.dataset.zoom ?? 1), Number(d.dataset.x ?? 0), Number(d.dataset.y ?? 0)] as const;
+}
+function zoom(d: HTMLElement, by: number) {
+  const [z, x, y] = at(d);
+  // a wide diagram, shrunk to the column, can still be read: to twice its own size
+  const svg = d.querySelector<SVGSVGElement>(".mermaid-view > svg")!;
+  const max = Math.max(ZOOM.max, (2 * svg.viewBox.baseVal.width) / svg.clientWidth || 0);
+  // never below the current zoom: the limit drops as the drawing is shown larger
+  const n = Math.min(Math.max(max, z), Math.max(ZOOM.min, z * by));
+  place(d, n, (x * n) / z, (y * n) / z);
+}
+
 /** A button to copy each code block (not a diagram, math, or a suggested change, which have their
  * own). */
 function copyButtons(root: HTMLElement) {
@@ -168,11 +267,12 @@ function copyButtons(root: HTMLElement) {
 }
 
 async function copyCode(b: HTMLButtonElement) {
-  const pre = b.parentElement?.querySelector("pre");
+  const d = b.closest<HTMLElement>(".mermaid-diagram");
+  const pre = d ? null : b.parentElement?.querySelector("pre");
   // without the block's last line break: a pasted command waits for Enter
-  const copied = await copyText((pre?.textContent ?? "").replace(/\n$/, ""));
+  const copied = await copyText((d ? (d.dataset.source ?? "") : (pre?.textContent ?? "")).replace(/\n$/, ""));
   // refused: the code is selected, to copy by hand
-  if (!copied) selectText(pre?.querySelector("code") ?? null);
+  if (!copied && pre) selectText(pre.querySelector("code"));
   const word = copied ? i18next.t("copy.copied") : i18next.t("copy.code_failed");
   // the states `.copy-swap` takes too (`Copied`)
   b.dataset.copied = copied ? "copied" : "failed";
@@ -283,10 +383,66 @@ export async function enhance(root: HTMLElement) {
       if (!pre.isConnected) continue;
       try {
         const { svg } = await mermaid.render(`mermaid-${++diagrams}`, code.textContent ?? "");
+        const box = document.createElement("div");
+        box.className = "mermaid-diagram";
+        box.dataset.source = code.textContent ?? "";
         const div = document.createElement("div");
-        div.className = "mermaid-diagram";
+        div.className = "mermaid-view";
+        div.tabIndex = 0;
+        div.setAttribute("role", "group");
+        div.setAttribute("aria-label", i18next.t("diagram.view"));
         div.innerHTML = svg;
-        pre.replaceWith(div);
+        // the browser's own drag of a link would take the pointer from a pan
+        div.addEventListener("dragstart", (e) => e.preventDefault());
+        const label = {
+          in: i18next.t("diagram.zoom_in"),
+          out: i18next.t("diagram.zoom_out"),
+          reset: i18next.t("diagram.reset"),
+          full: i18next.t("diagram.fullscreen"),
+          up: i18next.t("diagram.up"),
+          down: i18next.t("diagram.down"),
+          left: i18next.t("diagram.left"),
+          right: i18next.t("diagram.right"),
+        };
+        const tool = (act: keyof typeof label) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "icon-btn small-icon mermaid-tool";
+          b.dataset.act = act;
+          b.title = label[act];
+          b.setAttribute("aria-label", label[act]);
+          return b;
+        };
+        // as on GitHub: full screen and copy at the top right, the zoom and move pad at the bottom right
+        const tools = document.createElement("div");
+        tools.className = "mermaid-tools";
+        if (document.fullscreenEnabled) tools.append(tool("full"));
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "icon-btn small-icon code-copy";
+        copy.title = i18next.t("copy.copy");
+        copy.setAttribute("aria-label", i18next.t("copy.code"));
+        tools.append(copy);
+        const pad = document.createElement("div");
+        pad.className = "mermaid-pad";
+        pad.setAttribute("role", "toolbar");
+        pad.setAttribute("aria-label", i18next.t("diagram.tools"));
+        pad.append(tool("in"), tool("up"), tool("out"), tool("left"), tool("reset"), tool("right"), tool("down"));
+        const controls = document.createElement("div");
+        controls.className = "mermaid-controls";
+        controls.append(tools, pad);
+        box.append(div, controls);
+        // a diagram too short for both groups one above the other has them in one row, and
+        // so does a touch screen's, where they would stay over the drawing
+        const drawing = div.querySelector("svg")!;
+        const touch = window.matchMedia("(hover: none)").matches;
+        const fit = () => {
+          box.toggleAttribute("data-compact", touch || drawing.clientHeight < 150);
+          // the view's height follows the drawing's new size (a resize, full screen)
+          place(box, ...at(box));
+        };
+        new ResizeObserver(fit).observe(drawing);
+        pre.replaceWith(box);
       } catch (e) {
         pre.classList.add("mermaid-error");
         pre.title = i18next.t("bad_diagram", { error: e instanceof Error ? e.message : String(e) });
