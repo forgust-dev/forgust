@@ -21,7 +21,7 @@ use super::smart_view::{ChapterChanges, MapBlock, RepoMap, ShownMap, chapter_cha
 use crate::auth::{ClientIp, Principal, Viewer, heavy_read_allowed};
 use crate::error::{ApiError, ApiResult};
 use crate::services::bot::labels::is_breaking;
-use crate::services::graph::{AT_ONCE, Ahead, Branch, Change, Line, MANY, Named, is_update, kept};
+use crate::services::graph::{AT_ONCE, Ahead, Branch, Change, Line, MANY, Named, is_update, kept, squashed_beside};
 use crate::services::mr::{MergeStatus, conflicts_between, merge_status};
 use crate::services::reach::{self, ReachNext, Standing};
 use crate::state::{AppState, ResponseCache};
@@ -294,7 +294,7 @@ pub async fn show(
         }
         None => None,
     };
-    let Line { mut commits, by, merged, squashed, next } = line;
+    let Line { mut commits, by, merged, mut squashed, next } = line;
     let ids: Vec<String> = commits.iter().map(|c| c.id.clone()).collect();
     let merges = commits.iter().filter(|c| c.parents.len() > 1).map(|c| (c.id.clone(), c.parents.clone())).collect();
     let (releases, running, brought, ()) = tokio::join!(
@@ -312,6 +312,7 @@ pub async fn show(
     for (c, by) in commits.into_iter().zip(by) {
         let (brought, in_production) = (brought.get(&c.id).copied(), missing.as_ref().map(|m| !m.contains(&c.id)));
         let unseen = unseen.as_ref().map(|u| u.contains(&c.id));
+        squashed.extend(by.filter(|m| brought == Some(1) && squashed_beside(&merged[*m], &c)));
         out.push(GraphCommit { merge_request: by.map(|m| merged[m].iid), brought, in_production, unseen, ..GraphCommit::new(c) });
     }
     let here: HashSet<&String> = ids.iter().collect();

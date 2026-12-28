@@ -223,6 +223,12 @@ fn may_be_squash(m: &Merged, tip: &CommitInfo) -> bool {
     m.commits_count > 1 && tip.parents.len() == 1 && m.head_sha.as_ref() != Some(&m.merge_commit_sha)
 }
 
+/// The same of a merge that brought one commit: GitLab squashes beside the branch, then merges (a project
+/// imported from there). That one is none of its own.
+pub fn squashed_beside(m: &Merged, merge: &CommitInfo) -> bool {
+    m.commits_count > 1 && merge.parents.get(1).is_some_and(|brought| m.head_sha.as_ref() != Some(brought))
+}
+
 /// How many of the commits `below` came with the merge request whose last one is `tip`: a rebase
 /// or a fast-forward puts them all on the branch, one under the other, in their order. Then how many
 /// more of its own could follow, when all of `below` did. A squash has its own title: none.

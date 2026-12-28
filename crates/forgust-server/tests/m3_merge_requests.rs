@@ -1353,6 +1353,36 @@ async fn a_branch_tells_how_each_commit_came_and_where_production_is(pool: sqlx:
     let six = opened(&srv, &owner, proj, &work, "six", "main", &["six"], "main").await;
     merge(six, "squash").await;
     assert_eq!(squashed_of(&owner.ok_get(&graph).await), [(five, 2)]);
+    // GitLab squashes beside the branch, then merges: that merge brought one commit, none of its own (an import)
+    let seven = opened(&srv, &owner, proj, &work, "seven", "main", &["seven a", "seven b"], "main").await;
+    push_main(&srv, &work, async || {
+        must(git(&work, &["checkout", "-q", "-b", "beside"]).await);
+        must(git(&work, &["merge", "-q", "--squash", "seven"]).await);
+        must(git(&work, &["commit", "-q", "-m", "Title of seven"]).await);
+        must(git(&work, &["checkout", "-q", "main"]).await);
+        must(git(&work, &["merge", "-q", "--no-ff", "beside", "-m", "Merge seven"]).await);
+    })
+    .await;
+    let sha = must(git(&work, &["rev-parse", "main"]).await);
+    sqlx::query("UPDATE merge_requests SET state = 'merged', merge_commit_sha = $1, merged_at = now() WHERE project_id = $2 AND iid = $3")
+        .bind(&sha)
+        .bind(proj)
+        .bind(seven)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let g = owner.ok_get(&graph).await;
+    assert_eq!((&rows(&g)[0], squashed_of(&g)), (&row("Merge seven", Some(seven), Some(1)), vec![(seven, 2), (five, 2)]));
+    assert_eq!(squashed_in("Merge%20seven").await, [(seven, 2)]);
+    // one whose first commit was on the branch already: the merge brought the other, which is its own
+    let eight = opened(&srv, &owner, proj, &work, "eight", "main", &["eight a", "eight b"], "main").await;
+    push_main(&srv, &work, async || {
+        must(git(&work, &["merge", "-q", "--ff-only", "eight~1"]).await);
+    })
+    .await;
+    merge(eight, "merge").await;
+    let g = owner.ok_get(&graph).await;
+    assert_eq!((&rows(&g)[0].1, &rows(&g)[0].2, squashed_of(&g)), (&Some(eight), &Some(1), vec![(seven, 2), (five, 2)]));
 
     // a private project is not there for the others
     let stranger = srv.user("sam", false).await;
