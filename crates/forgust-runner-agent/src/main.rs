@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use forgust_expr::{EvalError, RuntimeRef, Scope, Val};
-use forgust_runner_protocol::agent::{self, AgentJob, FRAME_MAX, FromAgent, KIND_DATA, KIND_LOG, ToAgent};
+use forgust_runner_protocol::agent::{self, AgentJob, ContainerImage, ContainerRun, FRAME_MAX, FromAgent, KIND_DATA, KIND_LOG, ToAgent};
 use forgust_runner_protocol::job::{Cache, Checkout, Paths, Piece, PinKind, Shell, Step, StepKind, Text, Transfer, When};
 use forgust_runner_protocol::message::{FailureReason, Outcome};
 use forgust_runner_protocol::transfer::unscoped_cache_key;
@@ -1035,6 +1035,9 @@ impl Agent {
         for args in setup {
             match self.spawn(git(args, false), left(deadline), section, false) {
                 Ran::Exit(0) => {}
+                Ran::NotFound if self.job.checkout_helper => {
+                    return self.checkout_in_helper(section, c, seeded, ca.as_deref(), env, deadline);
+                }
                 Ran::NotFound => {
                     self.line("\x1b[31;1m`git` isn't in this image: use an image with git, or `checkout: false`\x1b[0m");
                     return Ran::NotFound;
@@ -1097,6 +1100,96 @@ impl Agent {
             other => return other,
         }
         self.spawn(git(&["lfs", "pull"], true), left(deadline), section, false)
+    }
+
+    /// The checkout's git commands, run by the runner in its git image on
+    /// the workspace: for an image without git. The same commands as the
+    /// image's own git would run, as one script.
+    fn checkout_in_helper(
+        &mut self,
+        section: &str,
+        c: &Checkout,
+        seeded: bool,
+        ca: Option<&str>,
+        env: &[(String, String)],
+        deadline: Option<Instant>,
+    ) -> Ran {
+        use forgust_runner_protocol::job::Submodules;
+        self.line("`git` isn't in this image: checking out in the runner's git image (the steps can't run git)");
+        let base = c.base.as_deref().unwrap_or(&c.url);
+        let mut helper: Vec<(String, String)> = vec![
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            ("GIT_DEFAULT_HASH".into(), "sha1".into()),
+            ("GIT_DEFAULT_REF_FORMAT".into(), "files".into()),
+            ("GIT_LFS_SKIP_SMUDGE".into(), "1".into()),
+            ("GIT_CONFIG_KEY_0".into(), format!("http.{base}.extraHeader")),
+            ("GIT_CONFIG_VALUE_0".into(), format!("Authorization: Basic {}", basic_auth(&self.job.token))),
+            // the workspace belongs to the steps' user, the helper runs as root
+            ("GIT_CONFIG_KEY_1".into(), "safe.directory".into()),
+            ("GIT_CONFIG_VALUE_1".into(), "*".into()),
+        ];
+        let mut count = 2;
+        if let Some(ca) = ca {
+            let pem = match std::fs::read_to_string(ca) {
+                Ok(p) => p,
+                Err(e) => return Ran::Invalid(format!("can't read the server's CA file: {e}")),
+            };
+            helper.extend([
+                ("GIT_CONFIG_KEY_2".into(), format!("http.{base}.sslCAInfo")),
+                ("GIT_CONFIG_VALUE_2".into(), "/tmp/forgust-ca.pem".into()),
+                ("FORGUST_CHECKOUT_CA".into(), pem),
+            ]);
+            count = 3;
+        }
+        helper.push(("GIT_CONFIG_COUNT".into(), count.to_string()));
+        const PROXY: [&str; 6] = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"];
+        helper.extend(env.iter().filter(|(k, _)| PROXY.contains(&k.as_str())).cloned());
+
+        let depth = c.depth.map(|d| format!(" --depth={d}")).unwrap_or_default();
+        let (url, sha) = (sh_quote(&c.url), sh_quote(&c.sha));
+        let refspec = sh_quote(&format!("+{}:refs/forgust/checkout", c.git_ref));
+        let checkout = format!("git -c advice.detachedHead=false checkout --quiet --force {sha}");
+        let mut script = vec!["set -e".to_owned()];
+        if ca.is_some() {
+            script.push("printf '%s' \"$FORGUST_CHECKOUT_CA\" > /tmp/forgust-ca.pem".into());
+        }
+        if !seeded {
+            let object_format = if c.sha.len() == 64 { " --object-format=sha256" } else { "" };
+            script.push(format!("git init --quiet{object_format} ."));
+        }
+        script.push(format!("git remote add origin {url}"));
+        if !seeded {
+            script.push(format!("git fetch --no-tags --quiet{depth} origin {refspec} || git fetch --no-tags --quiet{depth} origin {sha}"));
+        }
+        script.push(format!("{checkout} || {{ git fetch --no-tags --quiet{depth} origin {sha} && {checkout}; }}"));
+        if let Some(sub) = c.submodules {
+            let recursive = if sub == Submodules::Recursive { " --recursive" } else { "" };
+            script.push(format!("git submodule sync{recursive}"));
+            script.push(format!("git submodule update --init --force{recursive}"));
+        }
+        if c.lfs {
+            script.push(
+                "git lfs version >/dev/null 2>&1 || { echo '`git lfs` isn'\"'\"'t in the runner'\"'\"'s git image: set [docker] git_image to one with git-lfs'; exit 1; }"
+                    .into(),
+            );
+            script.push("git lfs install --local --skip-smudge".into());
+            script.push("git lfs pull".into());
+        }
+        let run = ContainerRun {
+            entrypoint: Some("sh".into()),
+            args: vec!["-c".into(), script.join("\n")],
+            env: helper,
+            ..ContainerRun::of(ContainerImage::Git)
+        };
+        let ran = self.container(run, section, action::Deadline(deadline));
+        if matches!(ran, Ran::Exit(0))
+            && let Some(u) = &self.user
+            && let Err(e) = chown_tree(Path::new(&self.job.workspace), u.uid, u.gid)
+        {
+            self.line(&format!("\x1b[31;1mThe checkout can't be given to the job's user: {e}\x1b[0m"));
+            return Ran::Exit(1);
+        }
+        ran
     }
 
     /// The repository the runner made from its mirror ([`agent::SEED_DIR`]),
@@ -1378,6 +1471,11 @@ fn chown_tree(path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// `s` as one word of a POSIX shell script.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 /// `gitlab-ci-token:<token>` in base64, as git sends it.

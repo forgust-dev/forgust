@@ -194,7 +194,7 @@ impl Agent {
 
     /// Ask the runner for the container and relay what it prints to the
     /// log, until it ended: its exit code. A timeout or a cancel stops it.
-    fn container(&mut self, mut run: ContainerRun, section: &str, deadline: Deadline) -> Ran {
+    pub(crate) fn container(&mut self, mut run: ContainerRun, section: &str, deadline: Deadline) -> Ran {
         self.containers += 1;
         let id = self.containers;
         run.id = id;

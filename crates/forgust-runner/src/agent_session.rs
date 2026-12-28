@@ -151,6 +151,7 @@ pub(crate) fn agent_job(job: &Job, workspace: String, seeded: bool) -> AgentJob 
         node: None,
         github_dir: None,
         seeded,
+        checkout_helper: false,
         out_dir: None,
     }
 }

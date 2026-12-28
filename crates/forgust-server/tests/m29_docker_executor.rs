@@ -184,6 +184,8 @@ async fn jobs_run_in_docker(pool: sqlx::PgPool) {
     cfg.docker.agent = Some(agent);
     cfg.docker.network_mode = Some(std::env::var("FORGUST_TEST_RUNNER_NETWORK").unwrap_or_else(|_| "host".into()));
     cfg.docker.pull_policy = PullPolicy::IfNotPresent;
+    // checkouts in images without git run in this one
+    cfg.docker.git_image = Some(env("FORGUST_TEST_GIT_IMAGE", "buildpack-deps:trixie-scm"));
     cfg.save(&cfg_path).unwrap();
     let cfg = RunnerConfig::load(&cfg_path).unwrap();
     let executor: Arc<dyn forgust_runner::executor::Executor> =
@@ -1562,6 +1564,38 @@ async fn checkouts_come_from_the_runners_mirror(pool: sqlx::PgPool) {
     // the mirror is the runner's, on its host: never in a job
     let mirrors = dir.path().join("cache/.mirrors");
     assert_eq!(std::fs::read_dir(&mirrors).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".git")).count(), 1);
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();
+}
+
+/// An image without git still gets its checkout: the runner runs it in its
+/// git image, on the job's workspace.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn checkouts_need_no_git_in_the_image(pool: sqlx::PgPool) {
+    if !enabled() {
+        return;
+    }
+    let _engine = ENGINE.lock().await;
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("alice", false).await;
+    let (project, runner_id, token) = project_runner(&owner, "docker").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (stop, runner) = start_runner(&srv, runner_id, &token, dir.path(), None, true).await;
+    let image = env("FORGUST_TEST_NOGIT_IMAGE", "alpine:3.20");
+    let workflow = format!(
+        "on: push\ndefaults: {{ image: \"{image}\" }}\njobs:\n  t:\n    steps:\n      - run: cat README && test -d .git && echo tree-ok\n"
+    );
+    let work = srv.work_dir("app");
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit_file(&work, "README", "app\n", "readme").await;
+    commit_file(&work, ".forgust/workflows/ci.yml", &workflow, "ci").await;
+    let url = srv.http_url("alice", "alice/app");
+    must(git(&work, &["push", "-q", &url, "main"]).await);
+    let builds = pipeline_ended(&srv, project, 1, 1).await;
+    let log = job_log(&owner, project, builds[0].id).await;
+    assert_eq!(builds[0].status, "success", "{log}");
+    assert!(log.contains("tree-ok") && log.contains("checking out in the runner's git image"), "{log}");
 
     stop.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(30), runner).await.unwrap().unwrap().unwrap();

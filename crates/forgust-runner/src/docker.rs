@@ -1109,6 +1109,7 @@ impl Inner {
                 .and(self.node.as_ref())
                 .map(|n| agent::AgentNode { dir: agent::NODE_PATH.into(), version: n.version.clone() }),
             github_dir: at.github.as_ref().map(|_| agent::GITHUB_DIR.into()),
+            checkout_helper: true,
             ..agent_job(job, agent::WORKSPACE.into(), seeded)
         };
         let output: AgentOutput = Box::pin(output.filter_map(|chunk| async move {
@@ -1181,6 +1182,13 @@ impl Inner {
                 let tag = format!("forgust-action-{}:{commit}-{hash}", self.runner_id);
                 Ok(Want::Build { commit: commit.clone(), context: repo.join(folder), dockerfile: file, tag })
             }
+            // the runner's choice, not the job's: not counted against its allowed sources
+            ContainerImage::Git => Ok(Want::Pull {
+                image: Image::new(
+                    self.cfg.git_image.clone().unwrap_or_else(|| format!("ghcr.io/forgust-dev/forgust-runner:{}", crate::VERSION)),
+                ),
+                report: None,
+            }),
             ContainerImage::BuildLocal { dockerfile } => {
                 if let Some(tag) = lock(state).local.get(dockerfile) {
                     return Ok(Want::Built(tag.clone()));

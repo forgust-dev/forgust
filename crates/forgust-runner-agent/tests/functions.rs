@@ -12,7 +12,7 @@ use std::time::Duration;
 use forgust_runner_protocol::agent::{
     AgentFrame, AgentJob, AgentNode, ContainerImage, ContainerRun, Decoder, FetchKind, FromAgent, ToAgent,
 };
-use forgust_runner_protocol::job::{Action, ActionSource, EnvVar, Shell, Step, StepKind, StepVar, Text, When};
+use forgust_runner_protocol::job::{Action, ActionSource, Checkout, EnvVar, Shell, Step, StepKind, StepVar, Submodules, Text, When};
 use forgust_runner_protocol::message::Outcome;
 
 /// What the agent said: its log, its events, and the fetches it asked for.
@@ -189,6 +189,7 @@ fn run_with(dir: &Path, mut setup: Setup<'_>) -> Ran {
         node: setup.node.take().map(|d| AgentNode { dir: d.display().to_string(), version: "24.0.0".into() }),
         github_dir: setup.containers.is_some().then(|| github.display().to_string()),
         seeded: false,
+        checkout_helper: setup.containers.is_some(),
         out_dir: None,
     };
     // one writer, in order: a late answer holds back what comes after it, as one runner's pipe does
@@ -1686,4 +1687,86 @@ runs:
     assert!(ran.log.contains(r#"Some("/main"): ["world"] Some("pre")"#), "{}", ran.log);
     assert!(ran.log.contains(r#"Some("/post"): ["world"] Some("main")"#), "{}", ran.log);
     assert!(ran.log.contains("Step `Post s` exited with code 5") || ran.log.contains("`Post s` exited with code 5"), "{}", ran.log);
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "protocol.file.allow=always"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A repository with `README` and a submodule `sub`; its URL and commit.
+fn origin_with_submodule(dir: &Path) -> (String, String) {
+    let (inner, origin) = (dir.join("inner"), dir.join("origin"));
+    for (repo, file) in [(&inner, "inner-file"), (&origin, "README")] {
+        std::fs::create_dir_all(repo).unwrap();
+        run_git(repo, &["init", "-q", "-b", "main"]);
+        write(&repo.join(file), "x\n");
+        run_git(repo, &["add", "."]);
+        run_git(repo, &["commit", "-q", "-m", "first"]);
+    }
+    run_git(&origin, &["submodule", "add", "-q", &format!("file://{}", inner.display()), "sub"]);
+    run_git(&origin, &["commit", "-q", "-m", "sub"]);
+    (format!("file://{}", origin.display()), run_git(&origin, &["rev-parse", "HEAD"]))
+}
+
+fn checkout_step(url: String, sha: String) -> Step {
+    let c =
+        Checkout { url, sha, git_ref: "refs/heads/main".into(), depth: None, lfs: false, base: None, submodules: Some(Submodules::Normal) };
+    step("co", StepKind::Checkout(c))
+}
+
+/// An image without git: the runner's git image does the checkout, with the
+/// same commands, in the workspace.
+#[test]
+fn a_checkout_without_git_runs_in_the_runners_git_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, sha) = origin_with_submodule(dir.path());
+    let no_git = dir.path().join("empty-path");
+    std::fs::create_dir_all(&no_git).unwrap();
+    let mut setup = Setup::new(vec![checkout_step(url, sha.clone())]);
+    setup.env.push(EnvVar { name: "PATH".into(), value: no_git.display().to_string(), masked: false, file: false });
+    let ws = dir.path().join("ws");
+    setup.containers = Some(Box::new(move |run, _| {
+        assert_eq!(run.image, ContainerImage::Git);
+        let out = Command::new("sh")
+            .args(["-c", &run.args[1]])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .envs(run.env.iter().cloned())
+            .env("GIT_CONFIG_COUNT", "3")
+            .env("GIT_CONFIG_KEY_2", "protocol.file.allow")
+            .env("GIT_CONFIG_VALUE_2", "always")
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        let mut printed = out.stdout;
+        printed.extend(out.stderr);
+        Container::Ends(printed, out.status.code())
+    }));
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("co"), Outcome::Success, "{}", ran.log);
+    assert!(ran.log.contains("checking out in the runner's git image"), "{}", ran.log);
+    let ws = dir.path().join("ws");
+    assert!(ws.join("README").exists() && ws.join("sub/inner-file").exists(), "{}", ran.log);
+    assert_eq!(run_git(&ws, &["rev-parse", "HEAD"]), sha);
+}
+
+/// Without a runner that runs containers (a host's shell), the old error stays.
+#[test]
+fn a_checkout_without_git_fails_without_a_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, sha) = origin_with_submodule(dir.path());
+    let no_git = dir.path().join("empty-path");
+    std::fs::create_dir_all(&no_git).unwrap();
+    let mut setup = Setup::new(vec![checkout_step(url, sha)]);
+    setup.env.push(EnvVar { name: "PATH".into(), value: no_git.display().to_string(), masked: false, file: false });
+    let ran = run_with(dir.path(), setup);
+    assert_eq!(ran.ended("co"), Outcome::Failed, "{}", ran.log);
+    assert!(ran.log.contains("`git` isn't in this image"), "{}", ran.log);
+    assert!(container_runs(&ran).is_empty());
 }

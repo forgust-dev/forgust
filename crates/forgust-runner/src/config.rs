@@ -148,6 +148,11 @@ pub struct Docker {
     /// Podman.
     #[serde(default = "default_warm_idle_secs")]
     pub warm_idle_secs: u64,
+    /// Where a checkout runs when the job's image has no git: an image with
+    /// `sh`, `git` and `git-lfs`, run as root. The runner's own image at its
+    /// version when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_image: Option<String>,
 }
 
 impl Default for Docker {
@@ -161,6 +166,7 @@ impl Default for Docker {
             cpus: None,
             memory_mb: None,
             warm_idle_secs: default_warm_idle_secs(),
+            git_image: None,
         }
     }
 }
