@@ -11102,7 +11102,7 @@ a.flow-block:hover {
   line-height: 20px;
 }
 /* it comes once the rows are there, and moves none: it has what the last line of the facts leaves. Its words
-   show where they fit (else they wrap under it, out of sight), and it does not where there is no room for it */
+   show where they fit (else they wrap under it, out of sight), and nothing does where the icon has no room */
 .flow.small .row-meta > .flow-spare {
   container: spare / inline-size;
   z-index: -1;

@@ -388,3 +388,19 @@ test("without a production it counts from the last release; a filter and a block
     await remove();
   }
 });
+
+test("on a phone a finger reaches each fact of a row, and the map's icon makes none taller", async ({ page }) => {
+  test.skip(!isMobile(page), "what a finger takes");
+  // the kit's: its pill stands right under "3 commits"
+  await page.goto("/-/ui");
+  const broke = page.locator(".flow").first().locator(".flow-came", { hasText: "refunds by the API" });
+  const fold = broke.getByRole("button", { name: "3 commits" });
+  const icon = broke.locator(".flow-spare");
+  await expect(icon).toBeVisible();
+  const height = () => broke.evaluate((e) => e.getBoundingClientRect().height);
+  const had = await height();
+  await icon.evaluate((e: HTMLElement) => e.style.setProperty("display", "none"));
+  expect(await height()).toBe(had);
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+});
