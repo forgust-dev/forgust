@@ -108,14 +108,7 @@ impl Functions {
         log: &Log,
     ) -> Result<(String, PathBuf, bool)> {
         let image = ImageRef::parse(reference)?;
-        let creds = credentials_for(credentials, reference).map(|c| Credentials { username: c.username, password: c.password });
-        let plain = self.plain_http.iter().any(|h| h.eq_ignore_ascii_case(&image.registry));
-        let mut client = match own_registry {
-            Some(own) if own.eq_ignore_ascii_case(&image.registry) => {
-                forgust_oci::Client::new(self.server.clone(), &self.base, &image.repository, creds)
-            }
-            _ => forgust_oci::Client::for_image(self.http.clone(), &image, plain, creds),
-        };
+        let mut client = self.client(&image, credentials_for(credentials, reference), own_registry);
         // a tag: its manifest now, which says the digest it points at
         let (digest, mut fetched) = match digest.or(image.digest.as_deref()) {
             Some(d) => (d.to_owned(), None),
@@ -137,26 +130,11 @@ impl Functions {
             return Ok((digest, dir, false));
         }
         log.line(&format!("Pulling the function {reference} ({})", short(&digest)));
-        let mut manifest = match fetched.take() {
+        let manifest = match fetched.take() {
             Some(m) => m,
             None => client.manifest(&digest).await?,
         };
-        if manifest.is_index() {
-            let arch = forgust_oci::go_arch();
-            let Some(d) = forgust_oci::platform(&manifest, "linux", arch)? else {
-                bail!("{reference} has no linux/{arch} variant");
-            };
-            manifest = client.manifest(&d).await?;
-        }
-        let layers = forgust_oci::layers(&manifest)?;
-        if layers.len() > MAX_LAYERS {
-            bail!("{reference} has {} layers, more than {MAX_LAYERS}", layers.len());
-        }
-        // sizes come from the registry: added without overflowing, each bounded
-        let total = layers.iter().try_fold(0u64, |t, l| t.checked_add(l.size).filter(|t| *t <= MAX_DOWNLOAD));
-        if total.is_none() {
-            bail!("{reference} is larger than a function may be ({} MiB)", MAX_DOWNLOAD >> 20);
-        }
+        let layers = layers_of(&mut client, manifest, MAX_LAYERS, MAX_DOWNLOAD).await.with_context(|| reference.to_owned())?.1;
         let incoming = tempfile::Builder::new().prefix(".incoming-").tempdir_in(&self.dir)?;
         let root = incoming.path().join("fs");
         std::fs::create_dir(&root)?;
@@ -176,6 +154,24 @@ impl Functions {
         mark(&root, MAX_UNPACKED - budget.bytes)?;
         std::fs::rename(&root, &dir).with_context(|| format!("keeping {}", dir.display()))?;
         Ok((digest, dir, true))
+    }
+
+    /// A client for `image`'s repository: the server's own registry at the URL
+    /// the runner is connected to.
+    pub(crate) fn client(
+        &self,
+        image: &ImageRef,
+        credentials: Option<RegistryCredentials>,
+        own_registry: Option<&str>,
+    ) -> forgust_oci::Client {
+        let creds = credentials.map(|c| Credentials { username: c.username, password: c.password });
+        let plain = self.plain_http.iter().any(|h| h.eq_ignore_ascii_case(&image.registry));
+        match own_registry {
+            Some(own) if own.eq_ignore_ascii_case(&image.registry) => {
+                forgust_oci::Client::new(self.server.clone(), &self.base, &image.repository, creds)
+            }
+            _ => forgust_oci::Client::for_image(self.http.clone(), image, plain, creds),
+        }
     }
 
     /// The folder of the git action `reference` at commit `sha`: downloaded
@@ -325,12 +321,34 @@ impl JobPulls {
     }
 }
 
-fn short(digest: &str) -> &str {
+pub(crate) fn short(digest: &str) -> &str {
     &digest[..digest.len().min(19)]
 }
 
+/// An image's manifest for this host, and its layers, within bounds: their
+/// sizes come from its registry.
+pub(crate) async fn layers_of(
+    client: &mut forgust_oci::Client,
+    mut manifest: forgust_oci::Manifest,
+    max_layers: usize,
+    max_bytes: u64,
+) -> Result<(forgust_oci::Manifest, Vec<forgust_oci::Layer>)> {
+    if manifest.is_index() {
+        let arch = forgust_oci::go_arch();
+        let of_arch = forgust_oci::platform(&manifest, "linux", arch)?.with_context(|| format!("it has no linux/{arch} variant"))?;
+        manifest = client.manifest(&of_arch).await?;
+    }
+    let layers = forgust_oci::layers(&manifest)?;
+    // added without overflowing, each bounded
+    let total = layers.iter().try_fold(0u64, |t, l| t.checked_add(l.size).filter(|t| *t <= max_bytes));
+    if layers.len() > max_layers || total.is_none() {
+        bail!("it is larger than it may be ({} MiB, {max_layers} layers)", max_bytes >> 20);
+    }
+    Ok((manifest, layers))
+}
+
 /// Download a blob to `to`, refused if it isn't `digest` of `size` bytes.
-async fn download(client: &mut forgust_oci::Client, digest: &str, size: u64, to: &Path) -> Result<()> {
+pub(crate) async fn download(client: &mut forgust_oci::Client, digest: &str, size: u64, to: &Path) -> Result<()> {
     let r = client.blob(digest).await?;
     let mut file = tokio::fs::File::create(to).await?;
     let mut hash = Sha256::new();
@@ -359,18 +377,22 @@ struct Budget {
     entries: u64,
 }
 
-/// Unpack a layer (a tar, gzipped, zstd or plain) over `root`; with
-/// `whiteouts`, `.wh.` entries remove what earlier layers put (an image's).
-fn apply_layer(blob: &Path, root: &Path, budget: &mut Budget, whiteouts: bool) -> Result<()> {
+/// A layer's tar: gzipped, zstd or plain.
+pub(crate) fn inflated(blob: &Path) -> Result<Box<dyn Read + Send>> {
     let mut f = io::BufReader::new(std::fs::File::open(blob)?);
     let magic = f.fill_buf()?;
     let magic = &magic[..magic.len().min(4)];
-    let input: Box<dyn Read> = match magic {
+    Ok(match magic {
         [0x1f, 0x8b, ..] => Box::new(flate2::read::GzDecoder::new(f)),
         [0x28, 0xb5, 0x2f, 0xfd] => Box::new(zstd::stream::read::Decoder::new(f)?),
         _ => Box::new(f),
-    };
-    let mut a = tar::Archive::new(input);
+    })
+}
+
+/// Unpack a layer (a tar, gzipped, zstd or plain) over `root`; with
+/// `whiteouts`, `.wh.` entries remove what earlier layers put (an image's).
+fn apply_layer(blob: &Path, root: &Path, budget: &mut Budget, whiteouts: bool) -> Result<()> {
+    let mut a = tar::Archive::new(inflated(blob)?);
     // no setuid, setgid or sticky bit, nothing writable but by its owner:
     // these files are on the host, and run in jobs
     a.set_preserve_permissions(false);
@@ -617,6 +639,7 @@ mod tests {
             cache: config::Cache { dir: Some(dir.path().join("cache")), ..config::Cache::default() },
             git: config::Git::default(),
             node_dir: None,
+            microvm: Default::default(),
         };
         let transfers = Transfers::new(&cfg).unwrap();
         let functions = Functions::new(&cfg).unwrap();

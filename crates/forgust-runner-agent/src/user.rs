@@ -15,6 +15,18 @@ pub struct User {
     pub home: String,
 }
 
+impl User {
+    /// Become this user, for good. Only async-signal-safe calls: it may run
+    /// between fork and exec.
+    pub fn assume(&self) -> std::io::Result<()> {
+        // SAFETY: a list that lives for the call, then plain system calls
+        let done = unsafe {
+            libc::setgroups(self.groups.len(), self.groups.as_ptr()) == 0 && libc::setgid(self.gid) == 0 && libc::setuid(self.uid) == 0
+        };
+        if done { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
+}
+
 /// Resolve `spec` (`name`, `uid`, `name:group`, `uid:gid`) in the files under `root`.
 pub fn resolve(spec: &str, root: &Path) -> Result<User, String> {
     let passwd = std::fs::read_to_string(root.join("etc/passwd")).unwrap_or_default();

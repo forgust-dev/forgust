@@ -1,0 +1,11 @@
+What is in this folder, and where its source is. Built by
+crates/forgust-runner/guest/Dockerfile of https://github.com/forgust-dev/forgust
+at the tag of this release, which names the exact versions.
+
+vmlinux             Linux @KERNEL@, unmodified, GPL-2.0
+                    https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-@KERNEL@.tar.xz
+                    its configuration: vmlinux.config
+pasta, pasta.avx2   passt @PASTA_VERSION@, unmodified, GPL-2.0-or-later AND BSD-3-Clause
+                    https://passt.top/passt (commit @PASTA_COMMIT@)
+cloud-hypervisor    Cloud Hypervisor @CLOUD_HYPERVISOR@, the project's own build, Apache-2.0 AND BSD-3-Clause
+                    https://github.com/cloud-hypervisor/cloud-hypervisor

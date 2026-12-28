@@ -158,6 +158,7 @@ pub async fn exec(args: Args, stop: impl Future<Output = ()>) -> Result<i32> {
         cache: Cache { dir: Some(cache_dir), shared: false, ..Cache::default() },
         git: Git { mirror_max_size_mb: 0, ..Git::default() },
         node_dir: None,
+        microvm: Default::default(),
     };
     let shared = Shared::new(&cfg)?;
     let local = shared.local.clone();

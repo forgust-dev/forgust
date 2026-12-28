@@ -29,6 +29,8 @@ pub struct Config {
     pub docker: Docker,
     #[serde(default, skip_serializing_if = "Shell::is_default")]
     pub shell: Shell,
+    #[serde(default, skip_serializing_if = "Microvm::is_default")]
+    pub microvm: Microvm,
     #[serde(default, skip_serializing_if = "Cache::is_default")]
     pub cache: Cache,
     #[serde(default, skip_serializing_if = "Git::is_default")]
@@ -199,6 +201,59 @@ impl Shell {
     }
 }
 
+/// The micro-VM executor: each job with an image runs in a virtual machine of
+/// its own (Cloud Hypervisor, on `/dev/kvm`), instead of a container.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Microvm {
+    /// Jobs at once; 0 (the default) turns it off.
+    pub slots: u32,
+    /// `cloud-hypervisor`, `pasta` and the guest's kernel (`vmlinux`);
+    /// `../lib/forgust-runner-microvm` next to this binary when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin_dir: Option<PathBuf>,
+    /// Where the images' disks and the jobs' go; `microvm` next to the
+    /// config when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+    /// The step agent, static; `forgust-runner-agent` next to this binary
+    /// when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<PathBuf>,
+    /// Of each VM.
+    pub cpus: u32,
+    pub memory_mb: u64,
+    /// The most a job may write.
+    pub disk_gb: u64,
+    /// BuildKit, which builds the images of Docker actions.
+    pub builder_image: String,
+    /// As `[docker] git_image`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_image: Option<String>,
+}
+
+impl Default for Microvm {
+    fn default() -> Self {
+        Self {
+            slots: 0,
+            bin_dir: None,
+            dir: None,
+            agent: None,
+            cpus: 2,
+            memory_mb: 4096,
+            disk_gb: 20,
+            builder_image: "docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c".into(),
+            git_image: None,
+        }
+    }
+}
+
+impl Microvm {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 fn default_warm_idle_secs() -> u64 {
     600
 }
@@ -224,16 +279,11 @@ impl Config {
             if let Some(ca) = cfg.ca_file.as_mut().filter(|c| c.is_relative()) {
                 *ca = dir.join(&*ca);
             }
-            match &cfg.cache.dir {
-                Some(d) if d.is_relative() => cfg.cache.dir = Some(dir.join(d)),
-                Some(_) => {}
-                None => cfg.cache.dir = Some(dir.join("cache")),
-            }
-            match &cfg.shell.dir {
-                Some(d) if d.is_relative() => cfg.shell.dir = Some(dir.join(d)),
-                Some(_) => {}
-                None => cfg.shell.dir = Some(dir.join("builds")),
-            }
+            // an absolute one stays as it is
+            let under = |d: &mut Option<PathBuf>, name: &str| *d = Some(dir.join(d.as_deref().unwrap_or(Path::new(name))));
+            under(&mut cfg.cache.dir, "cache");
+            under(&mut cfg.shell.dir, "builds");
+            under(&mut cfg.microvm.dir, "microvm");
         }
         Ok(cfg)
     }
@@ -261,6 +311,7 @@ mod tests {
             name: "ci-1".into(),
             docker: Docker { slots: 2, ..Docker::default() },
             shell: Shell::default(),
+            microvm: Microvm::default(),
             cache: Cache::default(),
             git: Git::default(),
             node_dir: None,
@@ -270,7 +321,10 @@ mod tests {
         assert_eq!(loaded.key_file, dir.path().join("runner.key"));
         assert_eq!(loaded.cache.dir, Some(dir.path().join("cache")));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("[cache]") && !text.contains("[git]") && !text.contains("[shell]"), "defaults aren't written");
+        assert!(
+            !text.contains("[cache]") && !text.contains("[git]") && !text.contains("[shell]") && !text.contains("[microvm]"),
+            "defaults aren't written"
+        );
         assert_eq!(loaded.shell.dir, Some(dir.path().join("builds")));
         assert_eq!((loaded.git.mirror_max_size_mb, loaded.docker.warm_idle_secs), (10 * 1024, 600));
         assert_eq!((loaded.runner_id, loaded.docker.slots), (4, 2));

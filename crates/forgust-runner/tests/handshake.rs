@@ -44,6 +44,7 @@ async fn setup() -> Setup {
         cache: Default::default(),
         git: Default::default(),
         node_dir: None,
+        microvm: Default::default(),
     };
     Setup { _dir: dir, cfg, public_key, listener }
 }

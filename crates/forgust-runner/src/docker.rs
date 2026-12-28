@@ -49,20 +49,22 @@ use bollard::query_parameters::{
     LogsOptions, RemoveContainerOptions, RemoveImageOptions, RemoveVolumeOptions, StartContainerOptions, StopContainerOptions,
     UploadToContainerOptions, WaitContainerOptions,
 };
-use forgust_runner_protocol::agent::{self, AgentJob, ContainerImage, ContainerRun, ToAgent};
+use forgust_runner_protocol::agent::{self, AgentJob, ContainerRun};
 use forgust_runner_protocol::job::{HealthCheck, Image, Job, JobId, Service, StepKind};
 use forgust_runner_protocol::message::{CacheUsage, DiskUse, ExecutorKind, FailureReason, HostUsage, JobLimits, Phase};
 use futures::{StreamExt, TryFutureExt};
 use tracing::{debug, info, warn};
 
+use crate::actions::{Containers, Say, Want, pinned, stop_asked, unless_stopped, want};
 use crate::agent_session::{
-    AgentOut, AgentOutput, CANCEL_GRACE, Failure, Place, Shared, SharedActions, ToStdin, agent_job, bounded, fail, lock, refused,
+    AgentOut, AgentOutput, CANCEL_GRACE, Failure, Place, Shared, SharedActions, ToStdin, agent_job, bounded, fail, is_root, lock,
     seed_missed, system,
 };
 use crate::config::{self, PullPolicy};
 use crate::context;
 use crate::executor::{Cancel, Executor, JobResult, Log};
 use crate::functions::Functions;
+use crate::health::Waiting;
 use crate::node::NodeRuntime;
 use crate::pool::Pool;
 
@@ -465,9 +467,7 @@ struct DockerPlace<'a> {
     at: &'a JobPlace,
     /// The job's container.
     name: String,
-    /// The Docker action's container running, and how many ran.
-    running: Option<Running>,
-    actions: usize,
+    containers: Containers,
 }
 
 impl Place for DockerPlace<'_> {
@@ -484,26 +484,29 @@ impl Place for DockerPlace<'_> {
         to_agent: &tokio::sync::mpsc::Sender<ToStdin>,
         log: &Log,
     ) {
-        if self.running.as_ref().is_some_and(|r| !r.task.0.is_finished()) {
-            log.line("\x1b[31;1mA container still runs: a job runs one at a time\x1b[0m");
-            let _ = to_agent.send(ToStdin::Line(ToAgent::ContainerEnded { id: run.id, exit_code: None })).await;
-            return;
+        // what the runner says in the step goes through the agent, which masks it
+        let say = Say::of(&run, to_agent);
+        let Some(n) = self.containers.next(&say, log).await else { return };
+        let name = format!("{}-action-{n}", self.at.prefix);
+        let want = want(
+            &self.inner.shared.functions,
+            (self.inner.runner_id, self.inner.cfg.git_image.as_deref()),
+            self.job,
+            &run.image,
+            pulls,
+            actions,
+            n,
+        );
+        if matches!(want, Ok(Want::BuildLocal { .. })) {
+            self.inner.local_images.lock().unwrap_or_else(|e| e.into_inner()).insert(self.job.id.to_string());
         }
-        self.actions += 1;
-        let name = format!("{}-action-{}", self.at.prefix, self.actions);
-        let want = self.inner.want(self.job, &run.image, pulls, actions, self.actions);
-        let (stop, stopped) = tokio::sync::watch::channel(false);
-        let id = run.id;
-        let task =
-            self.inner.action_container(self.job, self.at, name, run, want, (actions.clone(), stopped), to_agent.clone(), log.clone());
-        self.running = Some(Running { id, task: AbortOnDrop(task), stop });
+        self.containers.started(run.id, |stopped| {
+            self.inner.action_container(self.job, self.at, name, run, want, (actions.clone(), stopped), say, log.clone())
+        });
     }
 
     fn stop_container(&mut self, id: u32) {
-        // its task stops it, or doesn't start it
-        if let Some(r) = self.running.as_ref().filter(|r| r.id == id) {
-            let _ = r.stop.send(true);
-        }
+        self.containers.stop(id);
     }
 
     fn finished(&self, result: &JobResult, log: &Log) {
@@ -523,38 +526,6 @@ impl Place for DockerPlace<'_> {
         let code = state.as_ref().and_then(|s| s.exit_code);
         system(format!("the job's container stopped unexpectedly (exit code {})", code.map_or("unknown".into(), |c| c.to_string())))
     }
-}
-
-/// The Docker action's container being run: the agent's id for it, its
-/// task (aborted with the job, however that ends), and what stops it.
-struct Running {
-    id: u32,
-    task: AbortOnDrop,
-    stop: tokio::sync::watch::Sender<bool>,
-}
-
-/// A task aborted when dropped: it never outlives what started it.
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-/// A Docker action's image, as decided before its container's task starts.
-enum Want {
-    /// Pulled (unless the pull policy says it's there): `report`, the
-    /// reference whose digest the server hears of, the first time in the job.
-    Pull { image: Image, report: Option<String> },
-    /// `dockerfile` in `context` (the runner's copy of a repository's
-    /// action) built as `tag`, kept for the runner's later jobs.
-    Build { commit: String, context: PathBuf, dockerfile: String, tag: String },
-    /// `dockerfile` in `folder` of the job's container (in the workspace)
-    /// built as `tag`, for the job; `key`, its path there.
-    BuildLocal { key: String, folder: String, dockerfile: String, tag: String },
-    /// An image built earlier in the job.
-    Built(String),
 }
 
 impl Inner {
@@ -918,45 +889,24 @@ impl Inner {
     /// Run the service's check until it passes; fail the job if it never does.
     async fn wait_healthy(&self, s: &Service, h: &HealthCheck, prefix: &str, log: &Log) -> Result<(), Failure> {
         let name = service_container(prefix, s);
-        let start = tokio::time::Instant::now();
         let timeout = Duration::from_millis(h.timeout_ms.max(100));
-        let mut checks = HealthWait::new(h);
-        log.line(&format!("Waiting for service {} to be healthy", s.name));
+        let mut waiting = Waiting::new(s, h, log);
         loop {
-            let from = start.elapsed();
+            waiting.checking();
             let passed = match tokio::time::timeout(timeout, self.exec_ok(&name, &h.command)).await {
                 Ok(Ok(ok)) => ok,
-                Ok(Err(e)) => {
-                    // the service stopped: no point in waiting
-                    if !self.running(&name).await {
-                        let logs = self.tail(&name).await;
-                        return Err(fail(
-                            FailureReason::ServiceUnhealthy,
-                            format!("service {} stopped before it was healthy ({e}). Its last output:\n{logs}", s.name),
-                        ));
-                    }
-                    false
-                }
-                Err(_) => false,
+                // the service stopped: no point in waiting
+                Ok(Err(e)) if !self.running(&name).await => return Err(waiting.stopped(e, &self.tail(&name).await)),
+                Ok(Err(_)) | Err(_) => false,
             };
             if passed {
-                log.line(&format!("Service {} is healthy", s.name));
+                waiting.healthy();
                 return Ok(());
             }
-            let wait = checks.failed(from, start.elapsed());
-            let failures = checks.failures;
-            if failures > h.retries {
-                let logs = self.tail(&name).await;
-                return Err(fail(
-                    FailureReason::ServiceUnhealthy,
-                    format!(
-                        "service {} never became healthy (`{}` failed {failures} times). Its last output:\n{logs}",
-                        s.name,
-                        h.command.join(" ")
-                    ),
-                ));
+            match waiting.failed() {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => return Err(waiting.gave_up(&self.tail(&name).await)),
             }
-            tokio::time::sleep(wait).await;
         }
     }
 
@@ -1007,7 +957,7 @@ impl Inner {
         log: Option<&Log>,
     ) -> Result<Main, Failure> {
         // the image's user runs the steps; the agent starts as root to hand it the workspace
-        let image_user = image.user.clone().filter(|u| !u.is_empty() && !matches!(u.as_str(), "root" | "0" | "0:0" | "root:root"));
+        let image_user = image.user.clone().filter(|u| !is_root(u));
         let mut mounts = vec![Mount {
             target: Some(agent::WORKSPACE.to_string()),
             source: Some(workspace.to_string()),
@@ -1120,86 +1070,8 @@ impl Inner {
                 Err(e) => Some(Err(e.to_string())),
             }
         }));
-        let mut place = DockerPlace { inner: self, job, at, name, running: None, actions: 0 };
+        let mut place = DockerPlace { inner: self, job, at, name, containers: Containers::default() };
         self.shared.run(job, start, output, input, &mut place, log, cancel).await
-    }
-
-    /// What a Docker action's container is made of, as the agent asked: a
-    /// `uses: docker://` image (at the digest the pipeline pinned, or as
-    /// written and then pinned for the job), counted and from an allowed
-    /// source; an action's own `docker://` image; or the Dockerfile of an
-    /// action the job fetched, or of the workspace. Err: why not.
-    fn want(
-        &self,
-        job: &Job,
-        image: &ContainerImage,
-        pulls: &mut crate::functions::JobPulls,
-        state: &SharedActions,
-        n: usize,
-    ) -> Result<Want, String> {
-        let pull = |image: &str, digest: Option<&str>, reference: String| {
-            let at = match digest {
-                Some(d) => Some(pinned(image, d)),
-                None => lock(state).pins.get(&reference).cloned(),
-            };
-            let credentials = crate::functions::credentials_for(&job.registry_credentials, image);
-            let report = at.is_none().then_some(reference);
-            Want::Pull { image: Image { credentials, ..Image::new(at.unwrap_or_else(|| image.to_owned())) }, report }
-        };
-        match image {
-            ContainerImage::Pull { image, digest } => {
-                let reference = format!("docker://{image}");
-                let source = forgust_oci::ImageRef::parse(image).map_err(|e| format!("{reference}: {e}"))?.canonical();
-                if let Some(why) = refused(job, pulls, &reference, Some(&source), "image") {
-                    return Err(why);
-                }
-                Ok(pull(image, digest.as_deref(), reference))
-            }
-            // the action's choice, as its Dockerfile's `FROM` would be
-            ContainerImage::Image { image } => {
-                let reference = format!("docker://{image}");
-                forgust_oci::ImageRef::parse(image).map_err(|e| format!("{reference}: {e}"))?;
-                Ok(pull(image, None, reference))
-            }
-            ContainerImage::Build { commit, dockerfile } => {
-                if !lock(state).commits.contains(commit) {
-                    return Err(format!("the job fetched no action at {commit}"));
-                }
-                let repo = self
-                    .shared
-                    .functions
-                    .action_dir(commit)
-                    .ok_or_else(|| format!("the action at {commit} is no longer on this runner"))?;
-                // no link on the way: one of a repository's could lead out of
-                // it, and send the runner host's files as the build's context
-                let path = std::path::Path::new(dockerfile);
-                if !crate::functions::inside(&repo, path) || !repo.join(path).is_file() {
-                    return Err(format!("`{dockerfile}` isn't a file of the action"));
-                }
-                let (folder, file) = in_folder(dockerfile)?;
-                use sha2::Digest as _;
-                let hash = hex::encode(&sha2::Sha256::digest(dockerfile.as_bytes())[..8]);
-                let tag = format!("forgust-action-{}:{commit}-{hash}", self.runner_id);
-                Ok(Want::Build { commit: commit.clone(), context: repo.join(folder), dockerfile: file, tag })
-            }
-            // the runner's choice, not the job's: not counted against its allowed sources
-            ContainerImage::Git => Ok(Want::Pull {
-                image: Image::new(
-                    self.cfg.git_image.clone().unwrap_or_else(|| format!("ghcr.io/forgust-dev/forgust-runner:{}", crate::VERSION)),
-                ),
-                report: None,
-            }),
-            ContainerImage::BuildLocal { dockerfile } => {
-                if let Some(tag) = lock(state).local.get(dockerfile) {
-                    return Ok(Want::Built(tag.clone()));
-                }
-                let (folder, file) = in_folder(dockerfile)?;
-                let folder = if folder.is_empty() { agent::WORKSPACE.to_owned() } else { format!("{}/{folder}", agent::WORKSPACE) };
-                let tag = format!("forgust-action-{}:job-{}-{n}", self.runner_id, job.id);
-                self.local_images.lock().unwrap_or_else(|e| e.into_inner()).insert(job.id.to_string());
-                Ok(Want::BuildLocal { key: dockerfile.clone(), folder, dockerfile: file, tag })
-            }
-        }
     }
 
     /// A Docker action's container: its image pulled or built (`want`, or
@@ -1217,13 +1089,11 @@ impl Inner {
         run: ContainerRun,
         want: Result<Want, String>,
         (state, mut stopped): (SharedActions, tokio::sync::watch::Receiver<bool>),
-        to_agent: tokio::sync::mpsc::Sender<ToStdin>,
+        say: Say,
         log: Log,
     ) -> tokio::task::JoinHandle<()> {
         let mut mounts = vec![volume_mount(&at.workspace, agent::CONTAINER_WORKSPACE, false)];
         mounts.extend(at.github.as_deref().map(|g| volume_mount(g, agent::CONTAINER_GITHUB, false)));
-        let id = run.id;
-        let checkout = run.image == ContainerImage::Git;
         let mut body = ContainerCreateBody {
             entrypoint: run.entrypoint.map(|e| vec![e]),
             // none: the image's own command
@@ -1238,8 +1108,6 @@ impl Inner {
             ..Default::default()
         };
         let (docker, images) = (self.docker.clone(), self.images.clone());
-        // what the runner says in the step goes through the agent, which masks it
-        let say = Say { to_agent: to_agent.clone(), id };
         let builder = matches!(want, Ok(Want::Build { .. } | Want::BuildLocal { .. })).then(|| Builder {
             docker: self.docker.clone(),
             functions: self.shared.functions.clone(),
@@ -1257,11 +1125,8 @@ impl Inner {
             let ran: Result<Option<i32>, Option<String>> = async {
                 let image = match want? {
                     Want::Pull { image, report } => {
-                        let local =
-                            unless_stopped(&mut stopped, images.pull(&image, &log)).await.ok_or(None)?.map_err(|f| match checkout {
-                                true => format!("set `[docker] git_image` to one the runner can pull: {}", f.message),
-                                false => f.message,
-                            })?;
+                        let pulled = unless_stopped(&mut stopped, images.pull(&image, &log)).await.ok_or(None)?;
+                        let local = pulled.map_err(|f| say.not_pulled(f.message))?;
                         if let Some(reference) = report
                             && let Some(digest) = repo_digest(&docker, &with_tag(&image.name), &local.id).await
                         {
@@ -1300,7 +1165,7 @@ impl Inner {
                             Some(Ok(LogOutput::StdOut { message } | LogOutput::StdErr { message } | LogOutput::Console { message })) => {
                                 // the agent is gone: the container still ends, or is stopped with the job
                                 if relaying {
-                                    relaying = to_agent.send(ToStdin::Output(id, message)).await.is_ok();
+                                    relaying = say.to_agent.send(ToStdin::Output(say.id, message)).await.is_ok();
                                 }
                             }
                             Some(Ok(_)) => {}
@@ -1327,18 +1192,7 @@ impl Inner {
             }
             .await;
             let _ = docker.remove_container(&name, Some(RemoveContainerOptions { force: true, v: true, ..Default::default() })).await;
-            let exit_code = match ran {
-                Ok(code) => code,
-                Err(why) => {
-                    if let Some(why) = why {
-                        let what =
-                            if checkout { "The checkout can't run in the runner's git image" } else { "The Docker action can't run" };
-                        say.line(&format!("\x1b[31;1m{what}: {why}\x1b[0m")).await;
-                    }
-                    None
-                }
-            };
-            let _ = to_agent.send(ToStdin::Line(ToAgent::ContainerEnded { id, exit_code })).await;
+            say.ended(ran).await;
         })
     }
 
@@ -1544,43 +1398,6 @@ fn by_label(label: &str) -> HashMap<String, Vec<String>> {
     HashMap::from([("label".to_string(), vec![label.to_string()])])
 }
 
-/// The first wait between two checks of a starting service.
-const HEALTH_FIRST_WAIT: Duration = Duration::from_millis(100);
-
-/// When to check a starting service again: soon at first, then less and less
-/// often, up to its `interval`, so a job goes on as its service is ready
-/// rather than at the next interval. A failure counts against `retries` only
-/// when its check began an `interval` after the last that did, as if checked no
-/// more often: the quick checks leave a slow service, even one whose checks
-/// hang until their `timeout`, all the time it's given.
-struct HealthWait {
-    interval: Duration,
-    start_period: Duration,
-    next: Duration,
-    /// When the last failure that counts was, since the start.
-    counted: Option<Duration>,
-    failures: u32,
-}
-
-impl HealthWait {
-    fn new(h: &HealthCheck) -> Self {
-        let interval = Duration::from_millis(h.interval_ms).max(HEALTH_FIRST_WAIT);
-        Self { interval, start_period: Duration::from_millis(h.start_period_ms), next: HEALTH_FIRST_WAIT, counted: None, failures: 0 }
-    }
-
-    /// A check begun `from` after the start failed `at` after it: how long
-    /// until the next one.
-    fn failed(&mut self, from: Duration, at: Duration) -> Duration {
-        if at >= self.start_period && self.counted.is_none_or(|c| from >= c + self.interval) {
-            self.counted = Some(at);
-            self.failures += 1;
-        }
-        let wait = self.next;
-        self.next = (wait * 3 / 2).min(self.interval);
-        wait
-    }
-}
-
 /// An image as the engine has it, pulled for a job. Containers are made of
 /// its id: another job may move its tag (to another platform's build) meanwhile.
 struct LocalImage {
@@ -1742,24 +1559,6 @@ impl Images {
             *settled = other.map(|id| (id, std::time::Instant::now()));
         }
         Ok(self.local(&name, platform, now).await)
-    }
-}
-
-/// What the runner says in a Docker action's step: through the agent, which
-/// masks it, as that container's output.
-#[derive(Clone)]
-struct Say {
-    to_agent: tokio::sync::mpsc::Sender<ToStdin>,
-    id: u32,
-}
-
-impl Say {
-    async fn text(&self, text: String) {
-        let _ = self.to_agent.send(ToStdin::Output(self.id, text.into())).await;
-    }
-
-    async fn line(&self, line: &str) {
-        self.text(format!("{line}\n")).await;
     }
 }
 
@@ -1929,39 +1728,6 @@ fn layer_of(text: &str) -> Option<String> {
     })
 }
 
-/// A Dockerfile's path in its folder: (the folder, the file's name), or why
-/// it isn't one.
-fn in_folder(dockerfile: &str) -> Result<(String, String), String> {
-    let p = std::path::Path::new(dockerfile);
-    let normal = p.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
-    let file = p.file_name().map(|f| f.to_string_lossy().into_owned());
-    match (normal, file) {
-        (true, Some(file)) => Ok((p.parent().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), file)),
-        _ => Err(format!("`{dockerfile}` isn't a path in the action's folder")),
-    }
-}
-
-/// `work`, unless the container is stopped first: None then.
-async fn unless_stopped<T>(stopped: &mut tokio::sync::watch::Receiver<bool>, work: impl Future<Output = T>) -> Option<T> {
-    tokio::select! {
-        done = work => Some(done),
-        () = stop_asked(stopped) => None,
-    }
-}
-
-/// Once the container is to stop (or its job is gone).
-async fn stop_asked(stopped: &mut tokio::sync::watch::Receiver<bool>) {
-    let _ = stopped.wait_for(|s| *s).await;
-}
-
-/// `image` at `digest`, as the engine pulls it.
-fn pinned(image: &str, digest: &str) -> String {
-    match forgust_oci::ImageRef::parse(image) {
-        Ok(i) => format!("{}@{digest}", i.name()),
-        Err(_) => format!("{image}@{digest}"),
-    }
-}
-
 /// The digest the image `id` was pulled at as `name`, from the engine: its
 /// repository's, None for an image no registry gave.
 async fn repo_digest(docker: &Docker, name: &str, id: &str) -> Option<String> {
@@ -1990,8 +1756,6 @@ mod tests {
         assert_eq!(layer_of("Step 2/3 : COPY a /a\n ---> 1a2b3c4d5e6f\n").as_deref(), Some("1a2b3c4d5e6f"));
         assert_eq!(layer_of("--> 0123456789ab\n").as_deref(), Some("0123456789ab"));
         assert_eq!(layer_of(" ---> Running in 1a2b3c4d5e6f\n"), None);
-        assert!(in_folder("../Dockerfile").is_err() && in_folder("/Dockerfile").is_err());
-        assert_eq!(in_folder("docker/Dockerfile").unwrap(), ("docker".into(), "Dockerfile".into()));
     }
 
     #[test]
@@ -2029,48 +1793,6 @@ mod tests {
         assert_eq!(pinned("alpine:3.22", &d), format!("docker.io/library/alpine@{d}"));
         assert_eq!(pinned("localhost:5000/a/b:1", &d), format!("localhost:5000/a/b@{d}"));
         assert_eq!(pinned(&format!("ghcr.io/a/b@{d}"), &d), format!("ghcr.io/a/b@{d}"));
-    }
-
-    #[test]
-    fn a_starting_service_is_checked_often_and_given_as_long() {
-        let ms = Duration::from_millis;
-        let health = |interval_ms, start_period_ms, retries| HealthCheck {
-            command: vec!["true".into()],
-            interval_ms,
-            timeout_ms: 5_000,
-            retries,
-            start_period_ms,
-        };
-        // when it's checked, each check taking `takes`, until it's given up on
-        let checks_of = |h: &HealthCheck, takes: Duration| {
-            let (mut w, mut at, mut all) = (HealthWait::new(h), Duration::ZERO, vec![]);
-            loop {
-                all.push(at);
-                at += takes;
-                let wait = w.failed(at - takes, at);
-                assert!(wait <= w.interval, "{wait:?}");
-                if w.failures > h.retries {
-                    return all;
-                }
-                at += wait;
-            }
-        };
-        let checks = |h: &HealthCheck| checks_of(h, ms(50));
-        let h = health(2_000, 0, 30);
-        let all = checks(&h);
-        // ready after a second or so, as a database: seen within half of that
-        for ready in [ms(300), ms(1_000), ms(2_500)] {
-            let seen = *all.iter().find(|at| **at >= ready).unwrap();
-            assert!(seen - ready <= ready / 2 + ms(50), "ready at {ready:?}, seen at {seen:?}");
-        }
-        // 31 failures an interval apart, as when it was checked only then
-        assert!(*all.last().unwrap() >= ms(30 * 2_050), "{:?}", all.last());
-        // nor sooner when each hangs until its timeout
-        assert!(*checks_of(&health(5_000, 0, 3), ms(5_000)).last().unwrap() >= ms(3 * 10_000));
-        // nothing counts before the start period
-        assert!(*checks(&health(1_000, 20_000, 2)).last().unwrap() >= ms(20_000 + 2 * 1_050));
-        // checked as often as asked when that's more often
-        assert!(checks(&health(100, 0, 5)).windows(2).all(|w| w[1] - w[0] == ms(150)));
     }
 
     #[test]

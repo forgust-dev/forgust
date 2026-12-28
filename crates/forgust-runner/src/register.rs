@@ -83,6 +83,7 @@ pub async fn register_as(config_path: &Path, url: &str, token: &str, name: Optio
         cache: setup.cache,
         git: Default::default(),
         node_dir: None,
+        microvm: Default::default(),
     };
     cfg.save(config_path)
         .with_context(|| registered(&format!("its config was not written (key in {}, `runner_id = {runner_id}`)", key_path.display())))?;

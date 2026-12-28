@@ -178,11 +178,12 @@ pub struct AgentJob {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seeded: bool,
     /// The runner runs a checkout in its git image ([`ContainerImage::Git`])
-    /// when the job's image has no git: the Docker executor.
+    /// when the job's image has no git: every executor but the shell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checkout_helper: bool,
-    /// Where an outgoing transfer's tar is written for the runner to read,
-    /// when not [`OUT_DIR`] (a host executor: the job's own directory).
+    /// Where an outgoing transfer's tar is written for the runner to read:
+    /// [`OUT_DIR`], or the job's own directory on a host. Unset, it comes as
+    /// data frames (a micro-VM, whose disk the runner can't read).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out_dir: Option<String>,
 }
@@ -232,7 +233,7 @@ pub enum ContainerImage {
     /// A local action's Dockerfile, a path in the workspace: built from the
     /// job's checkout, for the job alone.
     BuildLocal { dockerfile: String },
-    /// The runner's git image (`[docker] git_image`): a checkout's git
+    /// The runner's git image (`git_image`): a checkout's git
     /// commands, for an image without git.
     Git,
 }

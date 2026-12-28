@@ -152,8 +152,13 @@ pub(crate) fn agent_job(job: &Job, workspace: String, seeded: bool) -> AgentJob 
         github_dir: None,
         seeded,
         checkout_helper: false,
-        out_dir: None,
+        out_dir: Some(forgust_runner_protocol::agent::OUT_DIR.into()),
     }
+}
+
+/// Whether an image's user is root, by any of its names.
+pub(crate) fn is_root(user: &str) -> bool {
+    matches!(user, "" | "root" | "0" | "0:0" | "root:root")
 }
 
 /// The runner's copy of the repository didn't go into the job: it fetches.
@@ -164,7 +169,10 @@ pub(crate) fn seed_missed(log: &Log, e: impl std::fmt::Display) {
 /// Where a job's agent runs, as far as the session needs to know.
 pub(crate) trait Place: Send {
     /// The agent's out file (a packed transfer), in chunks to `tx`.
-    fn read_out(&self, tx: mpsc::Sender<Bytes>) -> BoxFuture<'static, Result<()>>;
+    /// Not asked for where it has none ([`AgentJob::out_dir`]).
+    fn read_out(&self, _tx: mpsc::Sender<Bytes>) -> BoxFuture<'static, Result<()>> {
+        Box::pin(async { anyhow::bail!("the agent has no out file here") })
+    }
 
     /// The agent asks for a Docker action's container: started (its task
     /// tells the agent when it ends), or refused (`ContainerEnded` without
