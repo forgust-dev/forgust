@@ -1882,11 +1882,18 @@ ul.mcp-calls {
   justify-content: space-between;
   pointer-events: none;
 }
+/* too short to hold the controls over it: they take a strip of their own above it */
+.markdown .mermaid-diagram[data-compact] {
+  display: flex;
+  flex-direction: column-reverse;
+}
 .markdown .mermaid-diagram[data-compact] .mermaid-controls {
+  position: static;
   flex-direction: row-reverse;
   justify-content: flex-start;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
+  padding: 0 0 6px;
 }
 .markdown .mermaid-diagram[data-compact] .mermaid-view {
   min-height: 44px;
