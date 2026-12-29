@@ -11,6 +11,9 @@
     <script>
       // apply the stored theme before first paint (no light flash for dark users)
       try { var t = localStorage.getItem("forgust.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+      // an iPhone or an iPad zooms into a field of less than 16 px as it is focused, and stays there. Told not to go
+      // over 1, it does not, and pinching still zooms; an Android phone would not let one pinch: it is not told
+      if (/iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) document.querySelector("meta[name=viewport]").content += ", maximum-scale=1";
     </script>
     <style>
       /* the page's color (styles.css --bg-page) from the first frame, before the stylesheet

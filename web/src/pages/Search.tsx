@@ -145,7 +145,7 @@ export function SearchPage() {
                     return (
                       <div className="list rows search-results">
                         {(scope === "issues" ? d.issues : d.merge_requests).map((i) => (
-                          <div className="item" key={`${i.project_id}-${i.iid}`}>
+                          <div className="item whole-title" key={`${i.project_id}-${i.iid}`}>
                             {scope === "issues" ? (
                               <StateMark look={issueLook(i.state)} className="row-icon" />
                             ) : (

@@ -5,7 +5,7 @@ import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { AlertTriangle, ArrowRight, CircleX, GitPullRequest, UserRound } from "lucide-react";
 import { api, filesLink, type S } from "../../api/client";
-import { Avatar, UserLink, authorOf, useWaiting } from "../../components/ui";
+import { Avatar, UserLink, calledBy, useWaiting } from "../../components/ui";
 import { BlockFaces, BlockMark, BlockName, BlockTile, withLogos } from "./blockMark";
 import { blockTitle, blockTo, experts, firstName, isWhole } from "./blocks";
 import { Ask, BrokenBand, brokenNow, whatFails, type Broken } from "./broken";
@@ -107,7 +107,7 @@ export function namer(blocks: Block[], me?: string): Who {
   const names = new Map(blocks.flatMap((b) => b.people.flatMap((x) => (x.username ? [[x.username, x.name] as const] : []))));
   return (m) => {
     const name = m.author_username ? names.get(m.author_username) : undefined;
-    return m.author_username && m.author_username === me ? null : name ? firstName(name) : `@${authorOf(m)}`;
+    return m.author_username && m.author_username === me ? null : name ? firstName(name) : calledBy(m);
   };
 }
 

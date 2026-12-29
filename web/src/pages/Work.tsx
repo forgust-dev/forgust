@@ -298,12 +298,14 @@ function Todos({ pending, onDone, quiet, clear }: { pending: S["Todo"][]; onDone
   );
 }
 
-/** How far a merge request is from its merge: the checks of its page, as a small ring. */
-function MrReady({ s, draft }: { s: S["MergeStatus"]; draft: boolean }) {
+/** How far a merge request is from its merge: the checks of its page. A draft says so at once,
+ *  the others once their status came. */
+function MrReady({ s, draft }: { s?: S["MergeStatus"]; draft: boolean }) {
   const { t } = useTranslation("home");
+  if (draft) return <StateOf look={mrLook("opened", true)} />;
+  if (!s) return null;
   const { passed, total } = readinessScore(readinessChecks(s));
   const left = total - passed;
-  if (draft) return <StateOf look={mrLook("opened", true)} />;
   if (s.can_merge) return <StateBadge tone="ok" icon={CircleCheck}>{t("ready.yes")}</StateBadge>;
   return (
     <StateBadge tone="warn" icon={Clock} title={t("ready.passed", { passed, total })}>
@@ -319,12 +321,13 @@ function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: bo
       {list.map((m) => {
         const s = status?.(m);
         return (
-          <div className="item" key={`${m.project_id}-${m.iid}`}>
+          <div className="item whole-title" key={`${m.project_id}-${m.iid}`}>
             <StateMark look={mrLook("opened", m.draft)} className="row-icon" />
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="row-title">
+                {/* with how far it is, that says it is a draft */}
+                {m.draft && !status && <span className="draft-tag">{t("common:state.draft")}</span>}
                 <Link to={mrUrl(m)} className="ellipsis">
-                  {m.draft && <span className="draft-tag">{t("common:state.draft")}</span>}
                   {m.title}
                 </Link>
               </div>
@@ -337,7 +340,7 @@ function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: bo
                 {review && m.review_state && <span className={isWaiting(m) ? "warn-text" : ""}>{t(`reviews.${m.review_state as "unreviewed"}`, { defaultValue: m.review_state })}</span>}
                 {status && <span title={moment(m.updated_at)}>{t("mrs.updated", { when: ago(m.updated_at) })}</span>}
                 {/* on a phone, with the facts: the title keeps the row's width */}
-                {status && s && (
+                {status && (s || m.draft) && (
                   <span className="narrow-only">
                     <MrReady s={s} draft={m.draft} />
                   </span>
@@ -345,7 +348,7 @@ function MrRows({ list, review, status, me }: { list: S["WorkMr"][]; review?: bo
               </div>
             </div>
             {status ? (
-              s && (
+              (s || m.draft) && (
                 <span className="hide-narrow">
                   <MrReady s={s} draft={m.draft} />
                 </span>
@@ -519,7 +522,7 @@ export function Work() {
                     <Section id="issues" title={t("issues.title")} count={d.assigned_issues.length}>
                       <div className="list rows">
                         {d.assigned_issues.map((i) => (
-                          <div className="item" key={`${i.project_id}-${i.iid}`}>
+                          <div className="item whole-title" key={`${i.project_id}-${i.iid}`}>
                             <span className="row-icon ic-ok">
                               <CircleDot size={16} />
                             </span>

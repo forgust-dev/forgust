@@ -34,6 +34,9 @@
     "members": "Miembros",
     "settings": "Ajustes"
   },
+  "bar": {
+    "merge_requests": "MR"
+  },
   "push": {
     "files": "Archivos genéricos",
     "title": "Hacer push a un registro",
