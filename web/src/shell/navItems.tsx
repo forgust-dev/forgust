@@ -74,6 +74,8 @@ export type Item = {
   /** what it is called in English, whatever language `label` is in: which menu is open, and the
    *  names pages give themselves in the frame (their crumbs, their title), go by it */
   name?: string;
+  /** what the phone's bar calls it, one word under its icon, where its label is two ("MR") */
+  short?: string;
   icon?: ReactNode;
   end?: boolean;
   count?: number;
@@ -256,7 +258,7 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
       ],
     },
     ...ifCode([
-      { to: `${web}/-/merge_requests`, ...named("merge_requests"), icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
+      { to: `${web}/-/merge_requests`, ...named("merge_requests"), short: t("bar.merge_requests"), icon: <GitMerge size={16} />, count: mrCount, match: sec("merge_requests"), words: "mr pr pull" },
       {
       to: `${web}/-/pipelines`,
       ...named("pipelines"),

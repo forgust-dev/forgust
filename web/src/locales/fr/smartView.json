@@ -225,9 +225,9 @@
   "risk": {
     "by_many": "Par {{n}} modifications",
     "by_yours": "Par votre modification",
-    "by": "Par la modification de @{{name}}",
+    "by_them": "Par la modification de {{who}}",
     "yours": "Votre modification risque de le casser : <a>{{title}}</a> (!{{iid}}).",
-    "theirs": "La modification de @{{name}} risque de le casser : <a>{{title}}</a> (!{{iid}})."
+    "theirs_may": "La modification de {{who}} risque de le casser : <a>{{title}}</a> (!{{iid}})."
   },
   "ci": {
     "title": "CI",

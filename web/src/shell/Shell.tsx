@@ -453,6 +453,7 @@ function BarLink({ item, onPages, note }: { item: Item; onPages: (item: Item) =>
       {...pf}
       className={`bottom-bar-item${on ? " active" : ""}`}
       aria-current={on ? "page" : undefined}
+      title={item.short && item.label}
       onClick={(e) => {
         // the section you are in, tapped again: its own pages, in the drawer
         if (!here || !hasSubMenu(item)) return;
@@ -464,7 +465,7 @@ function BarLink({ item, onPages, note }: { item: Item; onPages: (item: Item) =>
         {item.icon}
         <BarDot note={note} />
       </span>
-      <span className="bottom-bar-label">{item.label}</span>
+      <span className="bottom-bar-label">{item.short ?? item.label}</span>
       {note && <span className="visually-hidden">: {note.text}</span>}
     </Link>
   );

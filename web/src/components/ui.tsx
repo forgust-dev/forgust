@@ -896,6 +896,12 @@ export function authorOf(x: Authored, fallback = "ghost") {
   return x.author_username ?? x.imported_author ?? fallback;
 }
 
+/** Who wrote something, as one calls them: `@alice`, on the forge it was imported from too (kept there as
+ *  `Alice Martin (@alice)`, or `@alice` alone); else their name. */
+export function calledBy(x: Authored) {
+  return x.author_username ? `@${x.author_username}` : (x.imported_author?.match(/^(?:.*\()?(@[^\s()]+)\)?$/)?.[1] ?? authorOf(x));
+}
+
 /** Display name for comments: name, username, or the imported name. */
 export function noteAuthor(x: Authored) {
   return x.author_name || x.author_username || x.imported_author || "ghost";

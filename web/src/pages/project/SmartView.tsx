@@ -55,7 +55,7 @@ import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { api, qs, refLink, type S } from "../../api/client";
 import { ago, day as dayOf, inLocale } from "../../words";
-import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, authorOf, awaiting, type Tone } from "../../components/ui";
+import { AS_TYPED, Avatar, Empty, ListHead, Q, Spinner, UserLink, awaiting, calledBy, type Tone } from "../../components/ui";
 import { Segmented, Select } from "../../components/controls";
 import { percent } from "../../components/numbers";
 import { fetchers, keys } from "../../prefetch";
@@ -1519,7 +1519,7 @@ function BlockCard({ b, status, waits, chosen, dim, onSelect, links, mark: told,
           </span>
         ) : risk ? (
           <span className="smart-files warn-text" title={risk.map((m) => `!${m.iid} ${m.title}`).join("\n")}>
-            {risk.length > 1 ? t("risk.by_many", { n: risk.length }) : isMine(risk[0], me) ? t("risk.by_yours") : t("risk.by", { name: authorOf(risk[0]) })}
+            {risk.length > 1 ? t("risk.by_many", { n: risk.length }) : isMine(risk[0], me) ? t("risk.by_yours") : t("risk.by_them", { who: calledBy(risk[0]) })}
           </span>
         ) : (
           b.files > 0 && <span className="smart-files">{`${t("count.files", { count: b.files })}${lang ? ` · ${lang.name}` : ""}`}</span>
@@ -1775,8 +1775,8 @@ function Details({ ctx, gitRef, map, lay, b, jobs, checks, broken, risk, waits, 
             <span>
               <Trans
                 t={t}
-                i18nKey={isMine(m, me) ? "risk.yours" : "risk.theirs"}
-                values={{ name: authorOf(m), title: m.title, iid: m.iid }}
+                i18nKey={isMine(m, me) ? "risk.yours" : "risk.theirs_may"}
+                values={{ who: calledBy(m), title: m.title, iid: m.iid }}
                 components={{ a: <Link to={blockTo(ctx.web, b.id, m.iid)} /> }}
               />
             </span>

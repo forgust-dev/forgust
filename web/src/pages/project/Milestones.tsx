@@ -414,7 +414,7 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
                     {[...d.issues]
                       .sort((a, b) => Number(a.state === "closed") - Number(b.state === "closed") || a.iid - b.iid)
                       .map((i) => (
-                        <div className="item" key={i.id}>
+                        <div className="item whole-title" key={i.id}>
                           <StateMark look={issueLook(i.state)} size={15} />
                           <span className="row-title grow">
                             <Link to={`${ctx.web}/-/issues/${i.iid}`} className="ellipsis">
@@ -444,7 +444,7 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
                       {[...list]
                         .sort((a, b) => Number(a.state !== "opened") - Number(b.state !== "opened") || a.iid - b.iid)
                         .map((r) => (
-                          <div className="item" key={r.id}>
+                          <div className="item whole-title" key={r.id}>
                             <StateMark look={mrLook(r.state)} size={15} />
                             <span className="row-title grow">
                               <Link to={`${ctx.web}/-/merge_requests/${r.iid}`} className="ellipsis">

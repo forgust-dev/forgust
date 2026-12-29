@@ -2809,7 +2809,7 @@ details[open] > summary:not(.markdown *)::before {
 }
 .datetime-field > .time-field {
   flex: none;
-  /* HH:MM and the padding, at the field's size: 14 px, 16 px on a touch screen */
+  /* HH:MM and the padding, at the field's size */
   width: calc(4em + 22px);
   font-variant-numeric: tabular-nums;
 }
@@ -2926,11 +2926,17 @@ details[open] > summary:not(.markdown *)::before {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* its picture is as far from the bell as the bell's drawing is from the "+" (18 px, in a button of
+   --control-h), and the whole of that is its button */
 .avatar-btn {
-  padding: 0;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: var(--control-h);
+  padding: 0 0 0 calc((var(--control-h) - 18px) / 2);
   border: 0;
   background: none;
-  border-radius: 50%;
+  border-radius: var(--radius);
   cursor: pointer;
 }
 /* the user's menu and the "+" one, under their buttons */
@@ -3509,6 +3515,12 @@ details[open] > summary:not(.markdown *)::before {
   .breadcrumbs .crumb:not(:last-child),
   .breadcrumbs .crumb:last-child .sep {
     display: none;
+  }
+}
+/* the narrowest phones: the project's name keeps four letters more */
+@media (max-width: 340px) {
+  .topbar {
+    gap: 2px;
   }
 }
 
@@ -5993,6 +6005,10 @@ details[open] > summary:not(.markdown *)::before {
 }
 .merge-box .segmented {
   width: 100%;
+}
+/* the four methods, on a phone of 320 px too: a choice takes its share of the width, not a room of its own */
+.merge-box .segment {
+  padding: 0 4px;
 }
 /* it names the target: a long branch goes on a second line, inside it */
 .btn.block {
@@ -12622,11 +12638,17 @@ a.label-chip:hover {
   .item:is(.issue-row, .mr-row, .pipeline-row) > .grow > .row-title {
     grid-column: 2 / -1;
   }
-  .mr-row .row-title {
+  /* a row of an icon, a title and its facts (Home, the search, a milestone): its title too */
+  .item.whole-title {
     align-items: flex-start;
   }
-  .mr-row .draft-tag {
-    margin-top: 1px;
+  /* the lines after the first start under "Draft", not after it */
+  .item:is(.mr-row, .whole-title) .row-title {
+    display: block;
+  }
+  .item:is(.mr-row, .whole-title) .draft-tag {
+    margin-right: 8px;
+    vertical-align: 1px;
   }
   .item:is(.issue-row, .mr-row) > .grow > .row-meta {
     grid-column: 2;
@@ -12646,7 +12668,7 @@ a.label-chip:hover {
     height: 20px;
     font-size: 9.5px;
   }
-  .item:is(.issue-row, .mr-row, .pipeline-row) .row-title .ellipsis {
+  .item:is(.issue-row, .mr-row, .pipeline-row, .whole-title) .row-title .ellipsis {
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -18051,15 +18073,6 @@ button.block-chip {
 }
 .analytics-facts dd {
   margin: 0;
-}
-
-/* what is typed on a touch screen: an iPhone zooms into a field whose text is under 16 px as it
-   is focused, and stays zoomed. :root's weight and this place, last, put it over each field's
-   own size (the 2FA code is larger already; a read-only field takes no typing) */
-@media (pointer: coarse) {
-  :root :is(input:not([type="checkbox"], [type="radio"], [type="range"], [readonly], .auth-code), textarea:not([readonly]), select) {
-    font-size: 16px;
-  }
 }
 
 /* what a job's `uses:` ran, pinned (Job.tsx): its name, then its digest */

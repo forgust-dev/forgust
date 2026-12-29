@@ -34,6 +34,9 @@
     "members": "Members",
     "settings": "Settings"
   },
+  "bar": {
+    "merge_requests": "MR"
+  },
   "settings": {
     "general": "General",
     "repository": "Repository",
