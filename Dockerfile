@@ -23,7 +23,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM rust:1.100-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS rust
+FROM rust:1.101-trixie@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be AS rust
 
 # Debian's git gets its security fixes late, and is releases behind. The image has
 # the headers of curl, zlib and PCRE2; what Forgust doesn't use is left out.

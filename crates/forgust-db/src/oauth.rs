@@ -35,7 +35,7 @@ pub struct Code {
     pub scopes: Vec<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn create_code(
     e: impl PgExecutor<'_>,
     hash: &[u8],

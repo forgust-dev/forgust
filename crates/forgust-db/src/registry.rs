@@ -84,7 +84,7 @@ pub enum ManifestKind {
 
 /// `1.3`, `v2`, `2026-12-01`; not a long number (`20261201`), which says less than `1.3.0` beside it.
 fn is_version(tag: &str) -> bool {
-    let tag = tag.strip_prefix('v').unwrap_or(tag);
+    let tag = tag.trim_prefix('v');
     let after = tag.trim_start_matches(|c: char| c.is_ascii_digit());
     after.len() < tag.len() && (after.starts_with(['.', '-', '_', '+']) || (after.is_empty() && tag.len() < 7))
 }

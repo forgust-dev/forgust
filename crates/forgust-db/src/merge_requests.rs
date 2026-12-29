@@ -524,7 +524,7 @@ pub struct Position<'a> {
 }
 
 /// A note; an `internal` one is for Reporters and up.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn add_note(
     e: impl PgExecutor<'_>,
     mr_id: i64,
@@ -1035,7 +1035,7 @@ pub async fn auto_merge_needs_pipeline(e: impl PgExecutor<'_>, mr_id: i64) -> Re
 }
 
 /// Turn auto-merge on (with the reviewed head) or off (`by` None).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn set_auto_merge(
     e: impl PgExecutor<'_>,
     mr_id: i64,

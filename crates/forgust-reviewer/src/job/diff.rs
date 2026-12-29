@@ -40,7 +40,7 @@ pub fn git_diff(dir: &Path, base: &str, head: &str) -> anyhow::Result<String> {
     if !out.status.success() {
         bail!("git diff failed: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(String::from_utf8_lossy_owned(out.stdout))
 }
 
 /// A file at `rev`, when it exists, cut at `max` bytes.
@@ -53,7 +53,7 @@ pub fn git_show(dir: &Path, rev: &str, path: &str, max: usize) -> Option<String>
     if !out.status.success() {
         return None;
     }
-    let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut s = String::from_utf8_lossy_owned(out.stdout);
     if s.len() > max {
         let mut cut = max;
         while !s.is_char_boundary(cut) {

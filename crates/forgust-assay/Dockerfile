@@ -4,7 +4,7 @@
 # Alpine, git (the clone's history tells who knows each block), the system's certificate
 # authorities and a shell: a job's steps run through one, so the image has no entrypoint of
 # its own.
-FROM rust:1.100-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
+FROM rust:1.101-alpine@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997 AS build
 ARG BUILDKIT_SBOM_SCAN_STAGE=true
 RUN apk add --no-cache musl-dev
 WORKDIR /src

@@ -97,7 +97,7 @@ fn severity(v: &str) -> String {
 
 /// A path as the repository has it: no `file://`, no leading `./` or `/`.
 fn repo_path(p: &str) -> String {
-    let p = p.strip_prefix("file://").unwrap_or(p);
+    let p = p.trim_prefix("file://");
     let p = p.trim_start_matches("./").trim_start_matches('/');
     percent_encoding::percent_decode_str(p).decode_utf8_lossy().into_owned()
 }

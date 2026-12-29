@@ -933,7 +933,7 @@ pub async fn merge(
 /// transaction `tx` that holds the state lock (a second one would take another
 /// connection for the whole merge): committed, the next state change may look.
 /// Whether its source branch is to be deleted.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 async fn record_merge(
     state: &AppState,
     principal: &Principal,
@@ -1201,7 +1201,7 @@ pub struct NewPosition {
 /// A comment, a reply (`parent_id`) or a comment on a line (`position`); an
 /// `internal` one is for the project's Reporters and up (a reply to an internal
 /// comment is internal too).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub async fn add_note(
     state: &AppState,
     principal: &Principal,

@@ -300,7 +300,7 @@ fn pkg_info(gz: impl Read) -> std::io::Result<Result<Vec<u8>, String>> {
             continue;
         }
         let path = long.take().unwrap_or_else(|| entry.path_bytes().into_owned());
-        let path = path.strip_prefix(b"./").unwrap_or(&path);
+        let path = path.trim_prefix(b"./");
         let wanted = path.strip_suffix(b"/PKG-INFO").is_some_and(|dir| !dir.is_empty() && !dir.contains(&b'/'));
         if !wanted || !kind.is_file() {
             continue;

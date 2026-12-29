@@ -232,7 +232,7 @@ fn line_of(lines: &[&str], line: usize) -> String {
 /// The text of a file of the index, where it is opened (`commit_of`).
 async fn text_of(state: &AppState, project_id: i64, at: &str, path: &str) -> ApiResult<String> {
     Ok(match text_at(state, project_id, at, path).await {
-        Ok(text) => text.map(|t| String::from_utf8_lossy(&t).into_owned()).unwrap_or_default(),
+        Ok(text) => text.map(String::from_utf8_lossy_owned).unwrap_or_default(),
         Err(ApiError::NotFound) => String::new(),
         Err(e) => return Err(e),
     })
@@ -319,7 +319,7 @@ pub async fn references(
     let mut out = References { precision: Precision::Search, references: Vec::new(), partial: false, index: None };
     let _turn = super::lookup::turn().await?;
     let Some(source) = text_at(state, p.id, commit, path).await? else { return Ok(out) };
-    let source = String::from_utf8_lossy(&source).into_owned();
+    let source = String::from_utf8_lossy_owned(source);
     let Some(c) = clicked(state, p, commit, path, &source, line, utf16_column).await? else { return Ok(out) };
     out.precision = Precision::Exact;
     out.index = Some(c.covering.source());

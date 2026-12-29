@@ -248,7 +248,7 @@ impl<'a> Paths<'a> {
 
     /// The indexer's project root (from the index's metadata, before its documents).
     fn root(&mut self, project_root: &str) {
-        let root = project_root.strip_prefix("file://").unwrap_or(project_root);
+        let root = project_root.trim_prefix("file://");
         let dirs: Vec<&str> = root.split('/').filter(|s| !s.is_empty()).collect();
         self.prefixes =
             (1..=MAX_ROOT_DEPTH.min(dirs.len())).rev().map(|depth| format!("{}/", dirs[dirs.len() - depth..].join("/"))).collect();

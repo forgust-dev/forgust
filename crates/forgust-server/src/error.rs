@@ -114,7 +114,7 @@ impl From<StorageError> for ApiError {
             StorageError::Invalid(m) => ApiError::BadRequest(m),
             StorageError::RefInTheWay { name, existing } => {
                 let (kind, prefix) = if name.starts_with("refs/tags/") { ("tag", "refs/tags/") } else { ("branch", "refs/heads/") };
-                let short = |r: &str| r.strip_prefix(prefix).unwrap_or(r).replace('`', "'");
+                let short = |r: &str| r.trim_prefix(prefix).replace('`', "'");
                 ApiError::Conflict(format!(
                     "git cannot have the {kind} `{}` beside `{}`: rename or delete that one first",
                     short(&name),

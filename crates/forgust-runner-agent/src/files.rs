@@ -190,7 +190,7 @@ impl StepFiles {
         (&mut f).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
         let cut = bytes.len() as u64 > MAX_BYTES;
         bytes.truncate(MAX_BYTES as usize);
-        Ok((String::from_utf8_lossy(&bytes).into_owned(), cut))
+        Ok((String::from_utf8_lossy_owned(bytes), cut))
     }
 }
 

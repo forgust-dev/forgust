@@ -76,7 +76,7 @@ struct Version {
 
 impl Version {
     fn parse(tag: &str) -> Option<Self> {
-        let rest = tag.strip_prefix('v').unwrap_or(tag);
+        let rest = tag.trim_prefix('v');
         let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
         let (numbers, suffix) = rest.split_at(end);
         let numbers = numbers.split('.').map(|n| n.parse().ok()).collect::<Option<Vec<u64>>>()?;

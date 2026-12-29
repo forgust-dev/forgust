@@ -63,7 +63,7 @@ fn build_for(dir: &Path, musl: bool, glibc: bool) -> Result<PathBuf, String> {
 impl Agent {
     /// Run a JavaScript action's `main` with the inputs its caller gave: its
     /// outputs, and the variables it set for the next steps.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn javascript(
         &mut self,
         n: usize,

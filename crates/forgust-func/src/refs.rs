@@ -56,7 +56,7 @@ impl ActionRef {
     pub fn is_github_script(&self) -> bool {
         match self {
             Self::GitHub { owner, repo, path: None, .. } => owner == "actions" && repo == "github-script",
-            Self::Git { url, path: None, .. } => url.strip_suffix(".git").unwrap_or(url).ends_with("/actions/github-script"),
+            Self::Git { url, path: None, .. } => url.trim_suffix(".git").ends_with("/actions/github-script"),
             _ => false,
         }
     }
@@ -79,7 +79,7 @@ impl ActionRef {
             return Err(bad());
         }
         if let Some(path) = s.strip_prefix("./") {
-            let path = path.strip_suffix('/').unwrap_or(path);
+            let path = path.trim_suffix('/');
             if path.is_empty() || path.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..") {
                 return Err(format!("`{s}`: a local action is a folder of the repository, without `..` or empty parts"));
             }

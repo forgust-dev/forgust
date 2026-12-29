@@ -1061,7 +1061,7 @@ async fn sha256_merge_requests_merge_and_rebase(pool: sqlx::PgPool) {
 
 /// A branch of `work` from `from` with these commits, each a file of its own, pushed; opened as a
 /// merge request into `into`, its number.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 async fn opened(
     srv: &TestServer,
     who: &Client,

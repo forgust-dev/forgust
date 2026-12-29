@@ -253,7 +253,7 @@ pub async fn search(state: &AppState, principal: &Principal, params: Params) -> 
             continue;
         };
         let texts: Vec<Option<String>> =
-            blobs.into_iter().map(|b| b.and_then(|(size, data)| searchable_text(size, &data, max_bytes))).collect();
+            blobs.into_iter().map(|b| b.and_then(|(size, data)| searchable_text(size, data, max_bytes))).collect();
         let m = matcher.clone();
         let matched =
             tokio::task::spawn_blocking(move || texts.iter().map(|t| t.as_deref().map(|t| match_lines(t, &m))).collect::<Vec<_>>())

@@ -111,7 +111,7 @@ impl Agent {
     /// A `run:` script with its step files (`files`: their number), in
     /// `shell`: how it ended, and what it wrote, to apply (its summary is
     /// shown already).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn run_script(
         &mut self,
         n: usize,
@@ -163,7 +163,7 @@ impl Agent {
 
     /// A `uses:` of step `id`: the action or function `found` (or why
     /// not), called with `given`. What goes wrong names the step (`title`).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn run_uses(
         &mut self,
         n: usize,

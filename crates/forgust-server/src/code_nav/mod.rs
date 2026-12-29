@@ -228,7 +228,7 @@ pub fn defined_names(path: &str, text: &str) -> Vec<String> {
 /// A line of the source, without its line ending.
 fn line_text(source: &[u8], line: usize) -> Option<&str> {
     let raw = source.split(|b| *b == b'\n').nth(line)?;
-    let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+    let raw = raw.trim_suffix(b"\r");
     std::str::from_utf8(raw).ok()
 }
 

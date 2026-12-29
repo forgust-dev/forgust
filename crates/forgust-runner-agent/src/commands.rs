@@ -201,8 +201,8 @@ fn parse(line: &[u8]) -> Option<(&str, &str, &str)> {
         return None;
     }
     let text = std::str::from_utf8(line).ok()?;
-    let text = text.strip_suffix('\n').unwrap_or(text);
-    let text = text.strip_suffix('\r').unwrap_or(text);
+    let text = text.trim_suffix('\n');
+    let text = text.trim_suffix('\r');
     let rest = text.strip_prefix("::")?;
     let end = rest.find("::")?;
     let (head, message) = (&rest[..end], &rest[end + 2..]);
