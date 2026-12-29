@@ -177,6 +177,7 @@ pub async fn build_state(
         smart_view_lines: crate::state::smart_view_lines(),
         secrets,
         repo_locks: RepoLocks::default(),
+        import_asks: Default::default(),
         hooks: HookConfig { hooks_dir, socket: socket_path(&run_dir), secret: crate::crypto::random_urlsafe(32) },
         metrics,
         highlighter: crate::render::Highlighter::new(),
