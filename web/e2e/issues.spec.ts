@@ -1,4 +1,4 @@
-import { test, expect, ADMIN, P, at, isMobile } from "./fixtures";
+import { test, expect, ADMIN, P, at, freshProject, isMobile } from "./fixtures";
 
 test("open an issue, label it, comment and close it", async ({ page }) => {
   const name = `bug-${Date.now() % 100000}`;
@@ -43,7 +43,7 @@ test("milestones: create, plan an issue with a due date, follow progress, close"
   await page.getByRole("textbox", { name: "Due date" }).fill("2031-06-30");
   await page.getByRole("button", { name: "Create milestone" }).click();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
-  await expect(page.getByText("Due Jun 30, 2031")).toBeVisible();
+  await expect(page.getByText("Jun 30, 2031")).toBeVisible();
 
   // an issue on it, with a due date
   await page.goto(`${P}/-/issues/new`);
@@ -76,14 +76,14 @@ test("milestones: create, plan an issue with a due date, follow progress, close"
 
   // its page lists the issue; closing the issue completes it
   await page.locator(".issue-row").first().locator(".milestone-chip").click();
-  await expect(page.getByRole("region", { name: "Issues" }).getByRole("link", { name: issue })).toBeVisible();
-  await expect(page.getByText("0% complete")).toBeVisible();
-  await page.getByRole("region", { name: "Issues" }).getByRole("link", { name: issue }).click();
+  await expect(page.getByText("0 of 1 done")).toBeVisible();
+  await page.getByRole("region", { name: "Left to do" }).getByRole("link", { name: issue }).click();
   await page.getByRole("button", { name: "Close issue" }).last().click();
   await expect(page.locator(".mr-state.closed")).toBeVisible();
   await page.goBack();
   await page.reload();
-  await expect(page.getByText("100% complete")).toBeVisible();
+  await expect(page.getByText("1 of 1 done")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Done", exact: true }).getByRole("link", { name: issue })).toBeVisible();
   await page.getByRole("button", { name: "Close milestone" }).click();
   await expect(page.getByRole("button", { name: "Reopen milestone" })).toBeVisible();
 });
@@ -168,4 +168,40 @@ test("a new issue is created with who does it, its milestone and its date; Cance
   await expect(facts.getByRole("combobox", { name: "Milestone" })).toContainText(title);
   await expect(facts.getByLabel("Due date")).toHaveValue("2031-06-01");
   await expect(page.locator(".markdown strong", { hasText: "one" })).toBeVisible();
+});
+
+test("a project without labels starts with the usual ones; they are listed by what they are about", async ({ page }) => {
+  const { project, web, api, remove } = await freshProject(page, "labels", { "README.md": "# Labels\n" });
+  try {
+    await page.goto(`${web}/-/labels`);
+    // ticked at first, without those one does not want
+    const usual = page.getByRole("checkbox");
+    await expect(usual).toHaveCount(6);
+    await page.getByRole("checkbox", { name: "good first issue" }).uncheck();
+    await page.getByRole("button", { name: "Add these 5 labels" }).click();
+    const group = (name: string) => page.getByRole("region", { name, exact: true }).locator(".label-row");
+    await expect(group("priority").locator(".label-chip")).toHaveText(["priority::high", "priority::low"]);
+    await expect(group("Others").locator(".label-chip")).toHaveText(["bug", "documentation", "feature"]);
+    await expect(usual).toHaveCount(0);
+
+    // those of another forge are named otherwise; one alone has nothing to go with
+    for (const name of ["area/cart", "area/checkout", "size: S"]) await api("post", `/projects/${project.id}/labels`, { name });
+    await api("post", `/projects/${project.id}/issues`, { title: "The cart forgets", labels: ["bug", "area/cart"] });
+    await api("post", `/projects/${project.id}/issues`, { title: "The total is off", labels: ["bug"] });
+    await page.reload();
+    await expect(group("area").locator(".label-chip")).toHaveText(["area/cart", "area/checkout"]);
+    await expect(group("Others").locator(".label-chip")).toHaveText(["bug", "documentation", "feature", "size: S"]);
+    await expect(group("area").last().getByText("Nothing open")).toBeVisible();
+
+    // the filter keeps what is about the same thing together, and is in the address
+    await page.getByPlaceholder("Filter labels").fill("bug");
+    await expect(page.locator(".label-row")).toHaveCount(1);
+    await expect(page).toHaveURL(/search=bug$/);
+    await page.locator(".label-row").getByRole("link", { name: "2 open issues" }).click();
+    await expect(page.locator(".issue-row")).toHaveCount(2);
+    await page.goBack();
+    await expect(page.locator(".label-row")).toHaveCount(1);
+  } finally {
+    await remove();
+  }
 });

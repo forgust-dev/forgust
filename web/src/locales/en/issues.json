@@ -96,7 +96,8 @@
     "filter": "Filter labels",
     "no_match": "No label matches.",
     "none": "No labels yet.",
-    "none_create": "No labels yet. Create one to sort issues and merge requests.",
+    "others": "Others",
+    "nothing_open": "Nothing open",
     "open_issues_one": "{{count}} open issue",
     "open_issues_many": "{{count}} open issues",
     "open_issues_other": "{{count}} open issues",
@@ -110,9 +111,23 @@
     "delete_action": "Delete label",
     "name": "Name",
     "name_example": "bug",
+    "name_hint": "Labels that start the same way are listed together: priority::high, priority::low.",
     "description": "Description",
     "description_example": "Something does not work",
     "color": "Color",
-    "hex": "Hex color"
+    "hex": "Hex color",
+    "usual": {
+      "title": "Start with the usual ones",
+      "sub": "Untick those you do not want. You can change them later.",
+      "bug": "Something does not work as it should",
+      "feature": "Something new",
+      "documentation": "What explains the project",
+      "first": "A small one, to start with",
+      "high": "Before the others",
+      "low": "When there is time",
+      "add_one": "Add this label",
+      "add_many": "Add these {{count}} labels",
+      "add_other": "Add these {{count}} labels"
+    }
   }
 }

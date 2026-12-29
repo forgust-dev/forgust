@@ -6609,7 +6609,7 @@
         "tags": [
           "issues"
         ],
-        "summary": "One milestone of a project, its description rendered too.",
+        "summary": "One milestone of a project, its description rendered too, and who has what is left of it.",
         "operationId": "show",
         "responses": {
           "200": {
@@ -19675,6 +19675,26 @@
           }
         }
       },
+      "Holder": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserBrief"
+          },
+          {
+            "type": "object",
+            "required": [
+              "left"
+            ],
+            "properties": {
+              "left": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ],
+        "description": "Someone with things left to do in a milestone, and how many."
+      },
       "HookBody": {
         "type": "object",
         "required": [
@@ -24411,11 +24431,25 @@
           {
             "type": "object",
             "required": [
-              "description_html"
+              "description_html",
+              "holders",
+              "unassigned"
             ],
             "properties": {
               "description_html": {
                 "type": "string"
+              },
+              "holders": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Holder"
+                },
+                "description": "Who has what is left of it, those with the most first: its open issues by who they are assigned to,\nits open merge requests too, or else by their author."
+              },
+              "unassigned": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How much of what is left nobody has."
               }
             }
           }

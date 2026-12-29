@@ -1,189 +1,46 @@
 import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import i18next from "i18next";
+import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient, keepPreviousData } from "../../api/query";
-import { CalendarClock, CalendarDays, CheckCircle2, CircleDot, GitMerge, Milestone as MilestoneIcon, Plus, RotateCcw } from "lucide-react";
-import { api, qs, type S } from "../../api/client";
-import { day, listed } from "../../words";
-import { closable, daysUntil, localIso, nextDue } from "../../dates";
-import { ConfidentialMark, Empty, Field, FilterTabs, ListHead, Q, StateBadge, useNamed, useListed } from "../../components/ui";
-import { DecideCard, Ring, type DecideRow } from "../../components/decide";
-import { Select } from "../../components/controls";
+import { useQuery, useQueryClient } from "../../api/query";
+import { CalendarDays, CheckCircle2, CircleDashed, Milestone as MilestoneIcon, Plus, RotateCcw } from "lucide-react";
+import { api, type S } from "../../api/client";
+import { day } from "../../words";
+import { Avatar, Empty, Field, FilterTabs, ListHead, Q, StateBadge, UserLink, useNamed } from "../../components/ui";
+import { Segmented, Select } from "../../components/controls";
 import { Choice, CreatePage, MarkdownField } from "../../components/Create";
 import { DateField } from "../../components/DateField";
-import { useToast } from "../../shell/toast";
-import { useConfirm } from "../../shell/dialog";
-import type { Ctx } from "./Project";
-import { Markdown } from "../../components/Markdown";
-import { StateMark, StateOf, issueLook, mrLook } from "../../components/states";
 import { DetailHead } from "../../components/DetailHead";
+import { useListAddress } from "../../components/listAddress";
+import { Markdown } from "../../components/Markdown";
+import { issueLook } from "../../components/states";
+import { useConfirm } from "../../shell/dialog";
+import { useOneColumn } from "../../shell/media";
+import { usePref } from "../../shell/theme";
 import { usePageTitle } from "../../shell/title";
+import { useToast } from "../../shell/toast";
+import { Calendar } from "./milestones/Calendar";
+import { Road } from "./milestones/Road";
+import { canClose, datesOf, doneOf, Items, lateBy, leftOf, overdue, Parts, progressOf, useMilestones, When, type M } from "./milestones/stands";
+import type { Ctx } from "./Project";
 
-type M = S["Milestone"];
+export { canClose, nextMilestone, overdue, progressOf, useMilestones } from "./milestones/stands";
 
-// for what is said outside a component: read as it is said, in the language chosen then
-const say = i18next.getFixedT(null, "milestones");
+type View = "list" | "calendar";
 
-/** `later`: what a list still closed offers, which its page does not wait for. */
-export function useMilestones(projectId: number, state: "active" | "closed" | "all" = "active", { later = false } = {}) {
-  return useQuery({ queryKey: ["milestones", projectId, state], queryFn: () => api.get<M[]>(`/projects/${projectId}/milestones${qs({ state })}`), placeholderData: keepPreviousData, meta: { later } });
-}
-
-/** Past due (and still open). */
-export function overdue(d?: string | null) {
-  if (!d) return false;
-  return d < localIso();
-}
-
-/** How far a milestone is: its issues closed and its merge requests merged, together, as what
- *  is left is said ("2 issues and 1 merge request left"). */
-export function progressOf(m: M) {
-  const issues = m.open_issues + m.closed_issues;
-  const mrs = m.open_merge_requests + m.merged_merge_requests;
-  const title = [issues > 0 && say("issues_closed", { done: m.closed_issues, count: issues }), mrs > 0 && say("mrs_merged", { done: m.merged_merge_requests, count: mrs })].filter(Boolean).join(", ");
-  return { done: m.closed_issues + m.merged_merge_requests, total: issues + mrs, title: title || say("empty") };
-}
-
-/** What is still open in a milestone. */
-const leftOf = (m: M) => m.open_issues + m.open_merge_requests;
-
-/** Nothing left in it, and something done or its date past: it can be closed, it is not late. */
-export const canClose = (m: M) => m.state === "active" && closable(m.due_date, leftOf(m), m.closed_issues + m.merged_merge_requests);
-
-function dueIn(d: string) {
-  const n = daysUntil(d);
-  if (n < 0) return say("late_by", { count: -n });
-  if (n === 0) return say("due_today");
-  if (n === 1) return say("due_tomorrow");
-  return say("due_in", { count: n });
-}
-
-/** What is left in a milestone, in words. */
-function leftText(m: M) {
-  return listed([m.open_issues > 0 && say("issues", { count: m.open_issues }), m.open_merge_requests > 0 && say("mrs", { count: m.open_merge_requests })].filter((x) => x !== false));
-}
-
-/** The open milestone due first that still has work in it (late ones too): what it still needs;
- *  when nothing is left in it, closing it. */
-function NextMilestone({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () => void }) {
-  const { t } = useTranslation("milestones");
-  const issues = useQuery({
-    queryKey: ["issues", ctx.p.id, "milestone", m.id, "opened"],
-    queryFn: () => api.get<S["IssueList"]>(`/projects/${ctx.p.id}/issues${qs({ milestone: m.title, state: "opened", per_page: 4 })}`),
-    enabled: m.open_issues > 0,
-  });
-  const mrs = useQuery({
-    queryKey: ["mrs", ctx.p.id, "milestone", m.id, "opened"],
-    queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ milestone: m.title, state: "opened", per_page: 4 })}`),
-    enabled: m.open_merge_requests > 0 && ctx.p.can_read_code,
-  });
-  const p = progressOf(m);
-  const left = m.open_issues + m.open_merge_requests;
-  // merge requests first: they are the closest to done
-  const rows: DecideRow[] = [
-    ...(mrs.data ?? []).map((r) => ({
-      key: `mr${r.id}`,
-      icon: <GitMerge size={15} className="row-ic" />,
-      text: <Link to={`${ctx.web}/-/merge_requests/${r.iid}`}>{r.title}</Link>,
-      aside: `!${r.iid}`,
-    })),
-    ...(issues.data?.issues ?? []).map((i) => ({
-      key: `i${i.id}`,
-      icon: <CircleDot size={15} className="row-ic" />,
-      text: <Link to={`${ctx.web}/-/issues/${i.iid}`}>{i.title}</Link>,
-      aside: `#${i.iid}`,
-    })),
-  ].slice(0, 4);
-  const close = canClose(m);
-  return (
-    <DecideCard
-      label={t("next.label", { title: m.title })}
-      eyebrow={
-        close && p.done > 0 ? (
-          <>
-            <CheckCircle2 size={14} aria-hidden /> {t("next.done")}
-          </>
-        ) : (
-          <>
-            <CalendarClock size={14} aria-hidden /> {dueIn(m.due_date!)} · {day(m.due_date!)}
-          </>
-        )
-      }
-      // late: past its date with work left; with nothing left it waits to be closed
-      late={left > 0 && daysUntil(m.due_date!) < 0}
-      ring={<Ring done={p.done} total={p.total} title={p.title} />}
-      title={m.title}
-      sub={left > 0 ? t("left", { what: leftText(m) }) : t(p.done > 0 ? "next.done_close" : "next.empty_close")}
-      actions={
-        close ? (
-          ctx.p.can_push && (
-            <button type="button" className="btn run" onClick={onClose}>
-              {t("next.close", { title: m.title })}
-            </button>
-          )
-        ) : (
-          <Link className="btn run" to={`${ctx.web}/-/milestones/${m.id}`}>
-            {t("next.open", { title: m.title })}
-          </Link>
-        )
-      }
-      rowsTitle={rows.length > 0 ? t("next.still") : undefined}
-      rows={rows}
-      foot={left > rows.length && rows.length > 0 ? t("next.more", { count: left - rows.length }) : undefined}
-    />
-  );
-}
-
-function Progress({ m }: { m: M }) {
-  const { t } = useTranslation("milestones");
-  const { done, total, title } = progressOf(m);
-  // an empty one has no progress to draw
-  if (total === 0)
-    return (
-      <div className="ms-progress">
-        <span className="small faint nowrap">{t("empty")}</span>
-      </div>
-    );
-  const pct = Math.round((done / total) * 100);
-  return (
-    <div className="ms-progress" title={title}>
-      <div className="ms-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("progress", { title: m.title })}>
-        <span style={{ width: `${pct}%` }} />
-      </div>
-      <span className="small muted nowrap ms-pct">{t("complete", { pct })}</span>
-    </div>
-  );
-}
-
-function Dates({ m }: { m: M }) {
-  const { t } = useTranslation("milestones");
-  if (!m.start_date && !m.due_date) return <span className="faint">{t("no_dates")}</span>;
-  // late: open, past its date, with work left (with none left, it can be closed)
-  const late = m.state === "active" && overdue(m.due_date) && leftOf(m) > 0;
-  return (
-    <span className={late ? "error-text" : undefined}>
-      {m.start_date && day(m.start_date)}
-      {m.start_date && m.due_date && " – "}
-      {m.due_date && (m.start_date ? day(m.due_date) : t("due", { date: day(m.due_date) }))}
-      {late && ` ${t("late")}`}
-      {canClose(m) && <span className="muted"> · {t("closable")}</span>}
-    </span>
-  );
-}
-
-/** The active milestone due first with work left in it (`nextDue`); none without dates. */
-export const nextMilestone = (list: M[]) => nextDue(list.filter((m) => m.state === "active"), leftOf);
+/** The closed ones that All shows at first: those before are a click away. */
+const RECENT = 5;
 
 export function MilestonesPage({ ctx }: { ctx: Ctx }) {
   const { t } = useTranslation("milestones");
-  const [params, setParams] = useSearchParams();
-  const state = (params.get("state") as "active" | "closed" | "all") || "active";
-  const q = useMilestones(ctx.p.id, state);
-  const shown = useListed(q, state);
-  // the open one due first, whatever the tab shows
-  const open = useMilestones(ctx.p.id, "active");
-  const next = nextMilestone(open.data ?? []);
+  const { params, set } = useListAddress();
+  const asked = params.get("state");
+  const state = asked === "closed" || asked === "all" ? asked : "active";
+  const [last, keep] = usePref<View>("milestones.view", "list");
+  const seen = params.get("view");
+  const view: View = seen === "calendar" || seen === "list" ? seen : last;
+  const [whole, setWhole] = useState(false);
+  // one list for the three tabs, as an issue's filters have it
+  const q = useMilestones(ctx.p.id, "all");
   const qc = useQueryClient();
   const toast = useToast();
   const close = async (m: M) => {
@@ -208,121 +65,63 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
       <ListHead title={t("title")} sub={t("sub")}>
         {!named && newMilestone}
       </ListHead>
-      {next && <NextMilestone ctx={ctx} m={next} onClose={() => close(next)} />}
       <div className="list-toolbar">
         <FilterTabs
           label={t("state")}
           value={state}
-          onChange={(v) => setParams(v === "active" ? {} : { state: v }, { replace: true })}
+          onChange={(v) => set("state", v === "active" ? "" : v)}
           options={[
             { value: "active", label: t("tabs.open") },
             { value: "closed", label: t("tabs.closed") },
             { value: "all", label: t("tabs.all") },
           ]}
         />
-        {named && newMilestone && <div className="toolbar-end">{newMilestone}</div>}
+        <div className="toolbar-end">
+          <Segmented
+            label={t("view.label")}
+            value={view}
+            onChange={(v) => {
+              keep(v);
+              set("view", v);
+            }}
+            options={[
+              { value: "list", label: t("view.list") },
+              { value: "calendar", label: t("view.calendar") },
+            ]}
+          />
+          {named && newMilestone}
+        </div>
       </div>
       <Q q={q}>
-        {(list) =>
-          list.length === 0 ? (
-            <Empty>{t(shown === "active" ? "none_open" : "none")}</Empty>
-          ) : (
-            <div className="list rows">
-              {list.map((m) => (
-                <div className="item ms-row" key={m.id}>
-                  <span className="row-icon faint">
-                    <MilestoneIcon size={16} />
-                  </span>
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div className="row-title">
-                      <Link to={`${ctx.web}/-/milestones/${m.id}`} className="ellipsis">
-                        {m.title}
-                      </Link>
-                      {m.state === "closed" && (
-                        <StateBadge tone="neutral" icon={CheckCircle2}>
-                          {t("closed")}
-                        </StateBadge>
-                      )}
-                    </div>
-                    <div className="row-meta">
-                      <Dates m={m} />
-                      <span>
-                        {t("issues", { count: m.open_issues + m.closed_issues })} · {t("mrs", { count: m.open_merge_requests + m.merged_merge_requests })}
-                      </span>
-                    </div>
-                  </div>
-                  <Progress m={m} />
-                </div>
-              ))}
-            </div>
-          )
-        }
+        {(all) => {
+          const open = all.filter((m) => m.state === "active");
+          // by their date, the last one last
+          const when = (m: M) => m.due_date ?? m.updated_at.slice(0, 10);
+          const closed = all.filter((m) => m.state === "closed").sort((a, b) => when(a).localeCompare(when(b)));
+          if ((state === "active" ? open : state === "closed" ? closed : all).length === 0) return <Empty>{t(state === "active" ? "none_open" : "none")}</Empty>;
+          const past = state === "active" ? closed.slice(-1) : state === "closed" || whole ? closed : closed.slice(-RECENT);
+          const more = closed.length - past.length;
+          const earlier = more > 0 && state === "all" ? { count: more, show: () => setWhole(true) } : undefined;
+          if (view === "calendar") return <Calendar ctx={ctx} list={state === "closed" ? closed : [...past, ...open]} brief={state === "active"} earlier={earlier} />;
+          return (
+            <Road
+              ctx={ctx}
+              closed={state === "closed" ? [...closed].reverse() : past}
+              open={state === "closed" ? [] : open}
+              earlier={state === "active" && more > 0 ? { count: closed.length, to: "?state=closed" } : earlier}
+              brief={state === "active"}
+              onClose={close}
+            />
+          );
+        }}
       </Q>
     </div>
   );
 }
 
-/** Open, with everything in it done: ready to be closed. */
-function complete(m: M) {
-  return m.state === "active" && leftOf(m) === 0 && m.closed_issues + m.merged_merge_requests > 0;
-}
-
-/**
- * A milestone's decision, when it has one: close it once everything in it is
- * done, or move its date once it is past due with work left. Nothing otherwise.
- */
-function MilestoneDecision({ ctx, m, onClose }: { ctx: Ctx; m: M; onClose: () => void }) {
-  const { t } = useTranslation("milestones");
-  if (m.state !== "active") return null;
-  const left = m.open_issues + m.open_merge_requests;
-  const p = progressOf(m);
-  if (complete(m)) {
-    return (
-      <DecideCard
-        label={t("next.done")}
-        eyebrow={
-          <>
-            <CheckCircle2 size={14} aria-hidden /> {t("next.done")}
-          </>
-        }
-        ring={<Ring done={p.done} total={p.total} title={p.title} />}
-        title={t("decide.complete", { title: m.title })}
-        sub={`${[m.closed_issues > 0 && t("decide.issues_closed", { count: m.closed_issues }), m.merged_merge_requests > 0 && t("decide.mrs_merged", { count: m.merged_merge_requests })].filter(Boolean).join(", ")}.`}
-        actions={
-          ctx.p.can_push && (
-            <button type="button" className="btn run" onClick={onClose}>
-              {t("close")}
-            </button>
-          )
-        }
-      />
-    );
-  }
-  if (m.due_date && overdue(m.due_date) && left > 0) {
-    return (
-      <DecideCard
-        label={t("decide.late")}
-        late
-        eyebrow={
-          <>
-            <CalendarClock size={14} aria-hidden /> {dueIn(m.due_date)}
-          </>
-        }
-        ring={<Ring done={p.done} total={p.total} title={p.title} />}
-        title={t("left", { what: leftText(m) })}
-        sub={t("decide.late_text", { title: m.title, date: day(m.due_date) })}
-        actions={
-          ctx.p.can_push && (
-            <Link className="btn run" to={`${ctx.web}/-/milestones/${m.id}/edit`}>
-              {t("decide.change")}
-            </Link>
-          )
-        }
-      />
-    );
-  }
-  return null;
-}
+/** What is listed of a milestone on its own page, left then done: the others are in the project's lists. */
+const LEFT = 50;
+const DONE = 20;
 
 export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
   const { t } = useTranslation(["milestones", "common"]);
@@ -330,19 +129,10 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
+  const narrow = useOneColumn();
   const path = `/projects/${ctx.p.id}/milestones/${id}`;
   const q = useQuery({ queryKey: ["milestone", ctx.p.id, id], queryFn: () => api.get<S["MilestoneDetail"]>(path) });
   usePageTitle(q.data && t("page_title", { title: q.data.title }));
-  const issues = useQuery({
-    queryKey: ["issues", ctx.p.id, "milestone", id, q.data?.title],
-    queryFn: () => api.get<S["IssueList"]>(`/projects/${ctx.p.id}/issues${qs({ milestone: q.data!.title, state: "all", per_page: 100 })}`),
-    enabled: !!q.data,
-  });
-  const mrs = useQuery({
-    queryKey: ["mrs", ctx.p.id, "milestone", id, q.data?.title],
-    queryFn: () => api.get<S["MrListItem"][]>(`/projects/${ctx.p.id}/merge_requests${qs({ milestone: q.data!.title, state: "all", per_page: 100 })}`),
-    enabled: !!q.data && ctx.p.can_read_code,
-  });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["milestone", ctx.p.id, id] });
     qc.invalidateQueries({ queryKey: ["milestones", ctx.p.id] });
@@ -375,20 +165,14 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
   return (
     <Q q={q}>
       {(m) => (
-        <div className="stack list-page">
+        <div className="stack">
           <DetailHead
-            state={
-              <>
-                <StateOf look={issueLook(m.state === "closed" ? "closed" : "opened")} />
-                <Dates m={m} />
-              </>
-            }
+            state={<MilestoneState m={m} />}
             title={m.title}
             words={
-              // once everything is done, closing it is the card's action
-              ctx.p.can_push &&
-              !complete(m) && (
-                <button className="btn" onClick={() => setState(m.state === "active" ? "closed" : "active")}>
+              ctx.p.can_push && (
+                // nothing left: closing it is what the page asks for
+                <button className={canClose(m) ? "btn primary" : "btn"} onClick={() => setState(m.state === "active" ? "closed" : "active")}>
                   {m.state === "active" ? <CheckCircle2 size={14} /> : <RotateCcw size={14} />}
                   {t(m.state === "active" ? "close" : "reopen")}
                 </button>
@@ -397,72 +181,123 @@ export function MilestonePage({ ctx, id }: { ctx: Ctx; id: number }) {
             edit={ctx.p.can_push && { label: t("edit_named", { title: m.title }), title: t("common:actions.edit"), to: `${ctx.web}/-/milestones/${m.id}/edit` }}
             remove={ctx.p.can_push && { label: t("delete_named", { title: m.title }), title: t("common:actions.delete"), onClick: () => remove(m) }}
           />
-          <MilestoneDecision ctx={ctx} m={m} onClose={() => setState("closed")} />
-          <Progress m={m} />
-          {m.description && <Markdown className="markdown" html={m.description_html} />}
-          <section className="stack" style={{ gap: 8 }} aria-label={t("issues_title")}>
-            <h2 className="section-title">
-              {t("issues_title")} <span className="section-count">{m.open_issues + m.closed_issues}</span>
-            </h2>
-            <Q q={issues}>
-              {(d) =>
-                d.issues.length === 0 ? (
-                  <Empty>{t("no_issues")}</Empty>
-                ) : (
-                  <div className="list rows">
-                    {/* the open ones first, as what is left is read first */}
-                    {[...d.issues]
-                      .sort((a, b) => Number(a.state === "closed") - Number(b.state === "closed") || a.iid - b.iid)
-                      .map((i) => (
-                        <div className="item whole-title" key={i.id}>
-                          <StateMark look={issueLook(i.state)} size={15} />
-                          <span className="row-title grow">
-                            <Link to={`${ctx.web}/-/issues/${i.iid}`} className="ellipsis">
-                              {i.title}
-                            </Link>
-                            {i.confidential && <ConfidentialMark />}
-                          </span>
-                          <span className="faint small">#{i.iid}</span>
-                        </div>
-                      ))}
-                  </div>
-                )
-              }
-            </Q>
-          </section>
-          {ctx.p.can_read_code && (
-            <section className="stack" style={{ gap: 8 }} aria-label={t("mrs_title")}>
-              <h2 className="section-title">
-                {t("mrs_title")} <span className="section-count">{m.open_merge_requests + m.merged_merge_requests}</span>
-              </h2>
-              <Q q={mrs}>
-                {(list) =>
-                  list.length === 0 ? (
-                    <Empty>{t("no_mrs")}</Empty>
-                  ) : (
-                    <div className="list rows">
-                      {[...list]
-                        .sort((a, b) => Number(a.state !== "opened") - Number(b.state !== "opened") || a.iid - b.iid)
-                        .map((r) => (
-                          <div className="item whole-title" key={r.id}>
-                            <StateMark look={mrLook(r.state)} size={15} />
-                            <span className="row-title grow">
-                              <Link to={`${ctx.web}/-/merge_requests/${r.iid}`} className="ellipsis">
-                                {r.title}
-                              </Link>
-                            </span>
-                            <span className="faint small">!{r.iid}</span>
-                          </div>
-                        ))}
-                    </div>
-                  )
-                }
-              </Q>
-            </section>
-          )}
+          <div className={narrow ? "mr-layout" : "mr-layout with-panel"}>
+            <div className="mr-main">
+              <div className="stack" style={{ gap: 28 }}>
+                {m.description && <Markdown className="mr-description markdown" html={m.description_html} />}
+                {narrow && <Stands m={m} />}
+                {progressOf(m).total === 0 && <Empty>{t("empty_page")}</Empty>}
+                {leftOf(m) > 0 && (
+                  <section className="stack" style={{ gap: 8 }} aria-label={t("left_title")}>
+                    <h2 className="section-title">
+                      {t("left_title")} <span className="section-count">{leftOf(m)}</span>
+                    </h2>
+                    <Items ctx={ctx} m={m} of="left" max={LEFT} foot={(more) => more > 0 && <Others ctx={ctx} m={m} of="left" />} />
+                  </section>
+                )}
+                {doneOf(m) > 0 && (
+                  <section className="stack" style={{ gap: 8 }} aria-label={t("done_title")}>
+                    <h2 className="section-title">
+                      {t("done_title")} <span className="section-count">{doneOf(m)}</span>
+                    </h2>
+                    <Items ctx={ctx} m={m} of="done" max={DONE} foot={(more) => more > 0 && <Others ctx={ctx} m={m} of="done" />} />
+                  </section>
+                )}
+              </div>
+            </div>
+            {!narrow && <Stands m={m} />}
+          </div>
         </div>
       )}
     </Q>
+  );
+}
+
+/** As an issue's: open or closed. */
+function MilestoneState({ m }: { m: M }) {
+  const { t } = useTranslation("milestones");
+  const look = issueLook(m.state === "closed" ? "closed" : "opened");
+  return (
+    <StateBadge tone={look.tone} icon={look.icon} className={`mr-state ${look.cls}`}>
+      {t(m.state === "closed" ? "closed" : "open")}
+    </StateBadge>
+  );
+}
+
+/** Beside what a milestone holds: what its date asks for, how far it is, and who has what is left. */
+function Stands({ m }: { m: S["MilestoneDetail"] }) {
+  const { t } = useTranslation("milestones");
+  const { done, total } = progressOf(m);
+  const dates = datesOf(m);
+  const closed = m.state === "closed";
+  // a closed one without dates that holds nothing: its head says it all
+  if (closed && !dates && total === 0) return null;
+  return (
+    <aside className="mr-aside" aria-label={t("stands")}>
+      <section className="mr-facts ms-card">
+        {(!closed || dates) && (
+          <div>
+            {!closed && <When m={m} className="big" />}
+            {dates && <p className="muted small">{dates}</p>}
+          </div>
+        )}
+        {total > 0 && (
+          <div>
+            <h3>{t("done_of", { count: done, total })}</h3>
+            <Parts m={m} />
+          </div>
+        )}
+        {m.holders.length > 0 && (
+          <div>
+            <h3>{t("who")}</h3>
+            <ul className="ms-who">
+              {m.holders.map((h) => (
+                <li key={h.id}>
+                  <Avatar name={h.name} username={h.username} />
+                  <UserLink username={h.username} className="ellipsis grow">
+                    {h.name}
+                  </UserLink>
+                  <span className="muted">{h.left}</span>
+                </li>
+              ))}
+              {m.unassigned > 0 && (
+                <li className="muted">
+                  <CircleDashed size={24} aria-hidden /> <span className="grow">{t("nobody")}</span> {m.unassigned}
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+      </section>
+    </aside>
+  );
+}
+
+/** Where the rows that are not shown are: the project's own lists, of this milestone. What one's role does
+ *  not show is only counted. */
+function Others({ ctx, m, of }: { ctx: Ctx; m: M; of: "left" | "done" }) {
+  const { t } = useTranslation("milestones");
+  const left = of === "left";
+  const [issues, mrs] = left ? [m.open_issues, m.open_merge_requests] : [m.closed_issues, m.merged_merge_requests];
+  const on = `milestone=${encodeURIComponent(m.title)}`;
+  const reads = ctx.p.can_read_code;
+  const places = [
+    issues > 0 && (issues > (left ? LEFT : DONE) || reads) && (
+      <Link key="issues" to={`${ctx.web}/-/issues?${on}${left ? "" : "&state=closed"}`}>
+        {t("see_issues", { count: issues })}
+      </Link>
+    ),
+    mrs > 0 && reads && (
+      <Link key="mrs" to={`${ctx.web}/-/merge_requests?${on}${left ? "" : "&state=merged"}`}>
+        {t("see_mrs", { count: mrs })}
+      </Link>
+    ),
+  ];
+  return (
+    <>
+      {places}
+      {mrs > 0 && !reads && <span className="muted">{t("hidden_mrs", { count: mrs })}</span>}
+    </>
   );
 }
 
@@ -549,7 +384,7 @@ export function DueDateFact({ value, open, canEdit, onChange }: { value?: string
           <>
             <DateField label={t("due_date")} value={value ?? ""} onChange={onChange} />
             {/* past, and still open: said in red, as the list does */}
-            {open && value && overdue(value) && <span className="error-text small">{dueIn(value)}</span>}
+            {open && value && overdue(value) && <span className="error-text small">{lateBy(value)}</span>}
           </>
         ) : value ? (
           <span className={open && overdue(value) ? "error-text" : undefined}>

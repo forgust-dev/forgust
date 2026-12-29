@@ -161,6 +161,8 @@ async fn confidential_issues_and_internal_notes(pool: sqlx::PgPool) {
         assert_eq!(labels[0]["open_issues"], w.secret as i64, "{who}: label count");
         let ms = c.ok_get(&format!("{base}/milestones?state=all")).await;
         assert_eq!(ms[0]["open_issues"], w.secret as i64, "{who}: milestone count");
+        let one = c.ok_get(&format!("{base}/milestones/{}", v1["id"])).await;
+        assert_eq!(one["holders"].as_array().unwrap().len(), w.secret as usize, "{who}: who has what is left {one}");
 
         // a reference: the title only for those who see the issue
         let overview = c.ok_get(&format!("{base}/issues/4")).await;

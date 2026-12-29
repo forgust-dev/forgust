@@ -96,7 +96,8 @@
     "filter": "Filtrar etiquetas",
     "no_match": "Ninguna etiqueta coincide.",
     "none": "Aún no hay etiquetas.",
-    "none_create": "Aún no hay etiquetas. Crea una para clasificar las incidencias y las merge requests.",
+    "others": "Otras",
+    "nothing_open": "Nada abierto",
     "open_issues_one": "{{count}} incidencia abierta",
     "open_issues_many": "{{count}} de incidencias abiertas",
     "open_issues_other": "{{count}} incidencias abiertas",
@@ -110,9 +111,23 @@
     "delete_action": "Eliminar etiqueta",
     "name": "Nombre",
     "name_example": "error",
+    "name_hint": "Las etiquetas que empiezan igual aparecen juntas: priority::high, priority::low.",
     "description": "Descripción",
     "description_example": "Algo no funciona",
     "color": "Color",
-    "hex": "Color hexadecimal"
+    "hex": "Color hexadecimal",
+    "usual": {
+      "title": "Empieza por las habituales",
+      "sub": "Desmarca las que no quieras. Podrás cambiarlas después.",
+      "bug": "Algo no funciona como debería",
+      "feature": "Algo nuevo",
+      "documentation": "Lo que explica el proyecto",
+      "first": "Una tarea pequeña, para empezar",
+      "high": "Antes que las demás",
+      "low": "Cuando haya tiempo",
+      "add_one": "Añadir esta etiqueta",
+      "add_many": "Añadir estas {{count}} de etiquetas",
+      "add_other": "Añadir estas {{count}} etiquetas"
+    }
   }
 }

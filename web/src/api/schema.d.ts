@@ -3845,7 +3845,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One milestone of a project, its description rendered too. */
+        /** One milestone of a project, its description rendered too, and who has what is left of it. */
         get: operations["show"];
         /** Edit a milestone's title, description, dates or state (Developers and above). */
         put: operations["update"];
@@ -9631,6 +9631,11 @@ export interface components {
             at: string;
             commit: string;
         };
+        /** @description Someone with things left to do in a milestone, and how many. */
+        Holder: components["schemas"]["UserBrief"] & {
+            /** Format: int64 */
+            left: number;
+        };
         HookBody: {
             /** @description push, merge_request, note, release, pipeline, build */
             events: string[];
@@ -11307,6 +11312,16 @@ export interface components {
         };
         MilestoneDetail: components["schemas"]["Milestone"] & {
             description_html: string;
+            /**
+             * @description Who has what is left of it, those with the most first: its open issues by who they are assigned to,
+             *     its open merge requests too, or else by their author.
+             */
+            holders: components["schemas"]["Holder"][];
+            /**
+             * Format: int64
+             * @description How much of what is left nobody has.
+             */
+            unassigned: number;
         };
         Mirror: {
             /** Format: date-time */

@@ -2,15 +2,15 @@ import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { useAhead, useQuery, useQueryClient, keepPreviousData } from "../../api/query";
-import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Plus, RotateCcw } from "lucide-react";
 import { api, qs, type S } from "../../api/client";
 import { ago, day, moment } from "../../words";
-import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useNamed, useSend, useListed } from "../../components/ui";
+import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useNamed, useSend, useListed } from "../../components/ui";
 import { Select, Switch } from "../../components/controls";
 import { useListAddress } from "../../components/listAddress";
 import { TemplatePicker, templatesOf } from "../../components/templates";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
-import { EditLabelsButton, LabelChip, LabelLine, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
+import { EditLabelsButton, LabelLine, LabelList, LabelPicker, MilestoneChip, SystemText, useLabels } from "../../components/labels";
 import { EditPeopleButton, PeopleAvatars, PeopleList, PeoplePicker } from "../../components/people";
 import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
@@ -25,7 +25,6 @@ import { reactionsOf, ReactionBar } from "../../components/Reactions";
 import { Markdown } from "../../components/Markdown";
 import { StateMark, StateOf, issueLook } from "../../components/states";
 import { DetailHead } from "../../components/DetailHead";
-import { FormDialog, useJustAdded } from "../../components/FormDialog";
 import { Choice, CreatePage, MarkdownField, PeopleChoice } from "../../components/Create";
 import { usePageTitle } from "../../shell/title";
 
@@ -657,161 +656,6 @@ function IssueComment({ ctx, i, n, root, replies, refresh, toast, children }: { 
         )}
       </div>
     </div>
-  );
-}
-
-// ------------------------------------------------------------------ labels page
-
-export function LabelsPage({ ctx }: { ctx: Ctx }) {
-  const { t } = useTranslation(["issues", "common"]);
-  const qc = useQueryClient();
-  const toast = useToast();
-  const confirm = useConfirm();
-  const labels = useLabels(ctx.p.id);
-  const [search, setSearch] = useState("");
-  const [editing, setEditing] = useState<number | "new" | null>(null);
-  const fresh = useJustAdded();
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["labels", ctx.p.id] });
-    qc.invalidateQueries({ queryKey: ["issues", ctx.p.id] });
-    qc.invalidateQueries({ queryKey: ["issue", ctx.p.id] });
-  };
-  const target = typeof editing === "number" ? labels.data?.find((l) => l.id === editing) : undefined;
-  const close = () => setEditing(null);
-  // the menu names the page: the button ends the filter row (useNamed)
-  const named = useNamed(t("labels.title"));
-  const addLabel = ctx.p.can_push && (
-    <button className="btn primary" onClick={() => setEditing("new")}>
-      <Plus size={14} /> {t("labels.add_a")}
-    </button>
-  );
-  return (
-    <div className="stack list-page">
-      <ListHead title={t("labels.title")} sub={t("labels.sub")}>
-        {!named && addLabel}
-      </ListHead>
-      <FormDialog open={editing != null} onClose={close} title={t(editing === "new" ? "labels.add_a" : "labels.edit_title")}>
-        {(editing === "new" || target) && (
-          <LabelForm
-            key={String(editing)}
-            ctx={ctx}
-            label={target}
-            onCancel={close}
-            onSaved={(name) => {
-              fresh.mark(name);
-              close();
-              refresh();
-            }}
-          />
-        )}
-      </FormDialog>
-      <div className="list-toolbar plain">
-        <SearchField value={search} onChange={setSearch} placeholder={t("labels.filter")} />
-        {named && addLabel && <div className="toolbar-end">{addLabel}</div>}
-      </div>
-      <Q q={labels}>
-        {(all) => {
-          const list = all.filter((l) => l.name.toLowerCase().includes(search.toLowerCase()) || l.description.toLowerCase().includes(search.toLowerCase()));
-          if (list.length === 0) return <Empty>{t(search ? "labels.no_match" : ctx.p.can_push ? "labels.none_create" : "labels.none")}</Empty>;
-          return (
-            <div className="list rows">
-              {list.map((l) => (
-                  <div className={"item label-row" + fresh.fresh(l.name)} key={l.id}>
-                    <div className="label-row-name">
-                      <LabelChip label={l} />
-                    </div>
-                    <span className="grow muted small ellipsis">{l.description}</span>
-                    {/* what it is on, in words; the issues it is on are a click away */}
-                    <span className="label-row-counts muted">
-                      {l.open_issues > 0 ? <Link to={`${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`}>{t("labels.open_issues", { count: l.open_issues })}</Link> : <span>{t("labels.open_issues", { count: 0 })}</span>}
-                      <span className="faint">·</span>
-                      <span>{t("labels.open_mrs", { count: l.open_merge_requests })}</span>
-                    </span>
-                    {ctx.p.can_push && (
-                      <>
-                        <button className="icon-btn" aria-label={t("labels.edit", { name: l.name })} title={t("common:actions.edit")} onClick={() => setEditing(l.id)}>
-                          <Pencil size={15} />
-                        </button>
-                        <button
-                          className="icon-btn"
-                          aria-label={t("labels.delete", { name: l.name })}
-                          title={t("common:actions.delete")}
-                          onClick={async () => {
-                            const ok = await confirm({
-                              title: t("labels.delete_title", { name: l.name }),
-                              body: t("labels.delete_body"),
-                              action: t("labels.delete_action"),
-                              danger: true,
-                            });
-                            if (!ok) return;
-                            try {
-                              await api.del(`/projects/${ctx.p.id}/labels/${l.id}`);
-                              refresh();
-                            } catch (e) {
-                              toast.error(e);
-                            }
-                          }}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-              ))}
-            </div>
-          );
-        }}
-      </Q>
-    </div>
-  );
-}
-
-const SWATCHES = ["#6366f1", "#0ea5e9", "#14b8a6", "#22c55e", "#eab308", "#f97316", "#ef4444", "#ec4899", "#a855f7", "#64748b"];
-
-/** A label to add or change, in its window: its chip shows as it is typed. */
-function LabelForm({ ctx, label, onSaved, onCancel }: { ctx: Ctx; label?: S["LabelWithCounts"]; onSaved: (name: string) => void; onCancel: () => void }) {
-  const { t } = useTranslation(["issues", "common"]);
-  const [name, setName] = useState(label?.name ?? "");
-  const [color, setColor] = useState(label?.color ?? SWATCHES[Math.floor(Math.random() * SWATCHES.length)]);
-  const [description, setDescription] = useState(label?.description ?? "");
-  const [error, setError] = useState<unknown>(null);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      if (label) await api.put(`/projects/${ctx.p.id}/labels/${label.id}`, { name, color, description });
-      else await api.post(`/projects/${ctx.p.id}/labels`, { name, color, description });
-      onSaved(name.trim());
-    } catch (err) {
-      setError(err);
-    }
-  };
-  return (
-    <form className="stack" onSubmit={submit}>
-      <ErrorBox error={error} />
-        <Field label={t("labels.name")}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("labels.name_example")} />
-        </Field>
-        <Field label={t("labels.description")}>
-          <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("labels.description_example")} />
-        </Field>
-        <FieldGroup label={t("labels.color")}>
-          <div className="swatches">
-            {SWATCHES.map((s) => (
-              <button key={s} type="button" className={`swatch ${s === color ? "on" : ""}`} style={{ background: s }} aria-label={s} aria-pressed={s === color} onClick={() => setColor(s)} />
-            ))}
-            <input className="swatch-hex" value={color} onChange={(e) => setColor(e.target.value)} aria-label={t("labels.hex")} />
-          </div>
-        </FieldGroup>
-      <div className="modal-actions">
-        <span className="grow">{name.trim() && <LabelChip label={{ name: name.trim(), color: /^#[0-9a-f]{6}$/i.test(color) ? color : "var(--text-faint)", description }} />}</span>
-        <button type="button" className="btn" onClick={onCancel}>
-          {t("common:actions.cancel")}
-        </button>
-        <button className="btn primary" disabled={!name.trim()}>
-          {label ? t("common:actions.save") : t("labels.add")}
-        </button>
-      </div>
-    </form>
   );
 }
 
