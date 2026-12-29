@@ -24,16 +24,16 @@
       "build": "jobs"
     },
     "secret_signs": "Signs each delivery: {{header}}. A generated secret ({{prefix}}…) also signs it as Standard Webhooks says.",
-    "generate_secret": "Generate a secret",
     "off": "Off: its secret was lost. Nothing is sent until it has a new one.",
+    "generate_secret": "Generate a secret",
     "new_secret": "Set a new secret",
     "copy_secret": "Copy this secret to the receiver now. It will not be shown again.",
-    "added": "Webhook added",
     "save_secret": "Save and turn on",
+    "added": "Webhook added",
     "json_signed": "The event's JSON payload, as GitLab sends it. Also signed with this server's own keys (HTTP Message Signatures), published at {{keys}}.",
     "json": "JSON payload (GitLab's shapes)",
-    "check_hook_id": "A receiver that relies on this server's keys must also check {{header}}: every project here is signed with the same keys.",
     "add": "Add a webhook",
+    "check_hook_id": "A receiver that relies on this server's keys must also check {{header}}: every project here is signed with the same keys.",
     "new": "New webhook",
     "add_webhook": "Add webhook",
     "url": "URL",
@@ -47,8 +47,8 @@
     "deliveries": "Deliveries",
     "attempts_one": "{{count}} attempt · {{ms}} ms · {{when}}",
     "no_deliveries": "No deliveries yet.",
-    "attempts_many": "{{count}} attempts · {{ms}} ms · {{when}}",
     "delete_url": "Delete webhook {{url}}",
+    "attempts_many": "{{count}} attempts · {{ms}} ms · {{when}}",
     "delete_title": "Delete the webhook {{url}}?",
     "attempts_other": "{{count}} attempts · {{ms}} ms · {{when}}",
     "delete_body": "Nothing is sent there any more, and the list of its deliveries goes with it.",
@@ -130,11 +130,6 @@
     "unprotect_pattern": "Unprotect the tags {{name}}?",
     "unprotect_body": "Its rule goes: whoever can push to the project can create and delete matching tags."
   },
-  "immutable": {
-    "description": "A release whose tag and files can never change: what people downloaded is what stays there.",
-    "enable": "Make new releases immutable",
-    "existing": "Give every file when creating the release: a tool that adds them afterwards is refused. The title, notes and date can still be edited. Once such a release is deleted, its tag's name can't be used again. Releases already made stay as they are, whether you turn this on or off."
-  },
   "push_rules": {
     "max_size": "Largest file (MB)",
     "signed_hint": "Commits made in the browser pass only when this instance signs them (an administrator sets that up).",
@@ -149,6 +144,11 @@
     "branch": "New branch names must match",
     "regex_example": "A regular expression, e.g. {{example}}",
     "save": "Save push rules"
+  },
+  "immutable": {
+    "description": "A release whose tag and files can never change: what people downloaded is what stays there.",
+    "enable": "Make new releases immutable",
+    "existing": "Give every file when creating the release: a tool that adds them afterwards is refused. The title, notes and date can still be edited. Once such a release is deleted, its tag's name can't be used again. Releases already made stay as they are, whether you turn this on or off."
   },
   "merge_checks": {
     "sub": "What a merge request needs before it can be merged.",

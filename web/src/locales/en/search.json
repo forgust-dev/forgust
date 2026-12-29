@@ -63,8 +63,8 @@
     },
     "issue": "Issue #{{iid}}",
     "merge_request": "Merge request !{{iid}}",
-    "search_for": "Search for “{{term}}”",
     "code_in_folder": "Search the code in {{folder}}/ for “{{term}}”",
+    "search_for": "Search for “{{term}}”",
     "code_in_folder_on": "Search the code in {{folder}}/ on {{branch}} for “{{term}}”",
     "code_in_project": "Search {{project}}'s code for “{{term}}”",
     "code_in_project_on": "Search {{project}}'s code on {{branch}} for “{{term}}”",
@@ -92,9 +92,9 @@
   "page": {
     "title": "Search",
     "field": "Search…",
+    "where": "Where",
     "empty": "Search the titles of the issues, merge requests and projects you can see, and the code of their default branches.",
     "what": "What",
-    "where": "Where",
     "state": "State",
     "about": {
       "issues": {
@@ -124,14 +124,14 @@
       },
       "projects": "No project matches “{{term}}”."
     },
-    "nothing": "Nothing has “{{term}}” in its title. <a>Search the code</a> instead.",
     "nothing_in": "Nothing in {{place}} has “{{term}}” in its title. <a>Search the code</a> instead.",
     "nothing_in_titles": "Nothing in {{place}} has “{{term}}” in its title.",
+    "nothing": "Nothing has “{{term}}” in its title. <a>Search the code</a> instead.",
+    "by": "by {{name}}",
     "gone": {
       "project": "The project this search was for is no longer here, or you cannot see it. <a>Search everywhere</a> instead.",
       "group": "The organization or group this search was for is no longer here, or you cannot see it. <a>Search everywhere</a> instead."
     },
-    "by": "by {{name}}",
     "filter": {
       "issues": {
         "all": "All",
@@ -211,11 +211,11 @@
     "member_since": "Member since {{when}}",
     "commit": "Commit",
     "authored": "{{who}} authored {{when}}",
+    "merge_commit": "merge commit",
     "changed_one": "{{count, number}} file changed +{{added, number}} −{{removed, number}}",
+    "branch_gone": "No longer exists (deleted or merged).",
     "changed_many": "{{count, number}} files changed +{{added, number}} −{{removed, number}}",
     "changed_other": "{{count, number}} files changed +{{added, number}} −{{removed, number}}",
-    "merge_commit": "merge commit",
-    "branch_gone": "No longer exists (deleted or merged).",
     "branch": "Branch<default> · default</default><protected> · <icon/> protected</protected>",
     "committed": "{{who}} committed {{when}}"
   },

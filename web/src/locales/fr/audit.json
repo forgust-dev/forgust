@@ -355,8 +355,6 @@
       "nobody": "<who/> a protégé les tags <ref>{{name}}</ref><in> dans <about/></in> : personne ne peut les créer"
     },
     "tag_unprotected": "<who/> a supprimé la règle des tags <ref>{{name}}</ref><in> dans <about/></in>",
-    "immutable_releases_enabled": "<who/> a rendu les nouvelles versions immuables<in> dans <about/></in>",
-    "immutable_releases_disabled": "<who/> a cessé de rendre les nouvelles versions immuables<in> dans <about/></in>",
     "environment_protected": {
       "roles": "<who/> a protégé l’environnement {{name}}<in> dans <about/></in> : déploiement à partir du rôle {{role}}",
       "nobody": "<who/> a protégé l’environnement {{name}}<in> dans <about/></in> : personne ne peut déployer"
@@ -366,13 +364,12 @@
     "approval_rule_set_many": "<who/> a défini la règle d’approbation « {{name}} »<in> dans <about/></in> : {{count, number}} d’approbations",
     "approval_rule_set_other": "<who/> a défini la règle d’approbation « {{name}} »<in> dans <about/></in> : {{count, number}} approbations",
     "approval_rule_removed": "<who/> a supprimé la règle d’approbation « {{name}} »<in> dans <about/></in>",
+    "immutable_releases_enabled": "<who/> a rendu les nouvelles versions immuables<in> dans <about/></in>",
     "push_rules_changed": "<who/> a modifié les règles de push<in> de <about/></in>",
     "webhook_added": "<who/> a ajouté un webhook vers {{url}}<in> dans <about/></in>",
+    "immutable_releases_disabled": "<who/> a cessé de rendre les nouvelles versions immuables<in> dans <about/></in>",
     "branch_created": "<who/> a créé la branche <ref>{{branch}}</ref><in> dans <about/></in>",
     "branch_deleted": "<who/> a supprimé la branche <ref>{{branch}}</ref><in> dans <about/></in>",
-    "merged_branches_deleted_one": "<who/> a supprimé {{count, number}} branche fusionnée<in> dans <about/></in>",
-    "merged_branches_deleted_many": "<who/> a supprimé {{count, number}} de branches fusionnées<in> dans <about/></in>",
-    "merged_branches_deleted_other": "<who/> a supprimé {{count, number}} branches fusionnées<in> dans <about/></in>",
     "tag_created": "<who/> a créé le tag <ref>{{tag}}</ref><in> dans <about/></in>",
     "tag_deleted": "<who/> a supprimé le tag <ref>{{tag}}</ref><in> dans <about/></in>",
     "web_commit": {
@@ -383,37 +380,40 @@
     },
     "webhook_removed": "<who/> a supprimé le webhook vers {{url}}<in> dans <about/></in>",
     "webhook_secret_changed": "<who/> a donné un autre secret au webhook vers {{url}}<in> dans <about/></in>",
-    "change_reverted": {
-      "commit": "<who/> a annulé le commit <code>{{sha}}</code> sur <ref>{{branch}}</ref><via> avec {{ref}}</via><in> dans <about/></in>",
-      "mr": "<who/> a annulé <mr/> sur <ref>{{branch}}</ref><via> avec {{ref}}</via><in> dans <about/></in>"
-    },
-    "change_cherry_picked": {
-      "commit": "<who/> a fait un cherry-pick du commit <code>{{sha}}</code> vers <ref>{{branch}}</ref><via> avec {{ref}}</via><in> dans <about/></in>"
-    },
     "suggestion_applied": "<who/> a appliqué une suggestion de <mr/><in> dans <about/></in>",
     "ci_variable_set": {
       "added": "<who/> a ajouté la variable CI/CD <code>{{key}}</code><in> dans <about/></in>",
       "changed": "<who/> a modifié la variable CI/CD <code>{{key}}</code><in> dans <about/></in>"
     },
     "lfs_lock_removed": "<who/> a retiré le verrou de <user/> sur <code>{{path}}</code><in> dans <about/></in>",
-    "ci_variable_removed": "<who/> a supprimé la variable CI/CD <code>{{key}}</code><in> dans <about/></in>",
     "merge_request_opened": "<who/> a ouvert <mr/><in> dans <about/></in>",
-    "merge_request_merged": "<who/> a fusionné <mr/><in> dans <about/></in>",
+    "ci_variable_removed": "<who/> a supprimé la variable CI/CD <code>{{key}}</code><in> dans <about/></in>",
     "job_token_access_added": "<who/> a autorisé les jobs CI de {{project}} à lire <about/>",
-    "merge_train_added": "<who/> a ajouté <mr/> au train de fusion<in> dans <about/></in>",
+    "merge_request_merged": "<who/> a fusionné <mr/><in> dans <about/></in>",
+    "merged_branches_deleted_one": "<who/> a supprimé {{count, number}} branche fusionnée<in> dans <about/></in>",
+    "merged_branches_deleted_many": "<who/> a supprimé {{count, number}} de branches fusionnées<in> dans <about/></in>",
     "job_token_access_removed": "<who/> n’autorise plus les jobs CI de {{project}} à lire <about/>",
-    "ci_settings_changed": "<who/> a modifié les paramètres CI/CD<in> de <about/></in>",
+    "merge_train_added": "<who/> a ajouté <mr/> au train de fusion<in> dans <about/></in>",
     "milestone_created": "<who/> a créé le jalon « {{title}} »<in> dans <about/></in>",
+    "ci_settings_changed": "<who/> a modifié les paramètres CI/CD<in> de <about/></in>",
+    "merged_branches_deleted_other": "<who/> a supprimé {{count, number}} branches fusionnées<in> dans <about/></in>",
     "milestone_deleted": "<who/> a supprimé le jalon « {{title}} »<in> dans <about/></in>",
-    "release_updated": "<who/> a modifié la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "release_created": "<who/> a publié la version <ref>{{tag}}</ref><in> dans <about/></in>",
-    "release_link_added": "<who/> a ajouté le lien {{name}} ({{url}}) à la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "release_updated": "<who/> a modifié la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "release_deleted": "<who/> a supprimé la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "release_link_added": "<who/> a ajouté le lien {{name}} ({{url}}) à la version <ref>{{tag}}</ref><in> dans <about/></in>",
+    "change_reverted": {
+      "commit": "<who/> a annulé le commit <code>{{sha}}</code> sur <ref>{{branch}}</ref><via> avec {{ref}}</via><in> dans <about/></in>",
+      "mr": "<who/> a annulé <mr/> sur <ref>{{branch}}</ref><via> avec {{ref}}</via><in> dans <about/></in>"
+    },
     "push_rejected": "<who/> a tenté de pousser<in> vers <about/></in>, sans succès : {{reason}}",
     "release_link_deleted": "<who/> a retiré le lien {{name}} ({{url}}) de la version <ref>{{tag}}</ref><in> dans <about/></in>",
     "repository_read": {
       "archive": "<who/> a téléchargé une archive de <about/>",
       "git": "<who/> a cloné ou récupéré <about/> en {{protocol}}"
+    },
+    "change_cherry_picked": {
+      "commit": "<who/> a fait un cherry-pick du commit <code>{{sha}}</code> vers <ref>{{branch}}</ref><via> avec {{ref}}</via><in> dans <about/></in>"
     },
     "environment_stopped": "<who/> a arrêté l’environnement {{environment}}<in> dans <about/></in>",
     "registry_tag_deleted": "<who/> a supprimé l’image {{repository}}:{{tag}}<in> dans <about/></in>",
@@ -422,11 +422,11 @@
     "renovate_enabled": "<who/> a activé Renovate<in> dans <about/></in>",
     "renovate_disabled": "<who/> a désactivé Renovate<in> dans <about/></in>",
     "registry_chart_deleted": "<who/> a supprimé le chart Helm {{repository}}<in> dans <about/></in>",
+    "registry_manifest_deleted": "<who/> a supprimé l’image {{repository}}@{{digest}}<in> dans <about/></in>",
     "renovate_group_default": {
       "on": "<who/> a activé Renovate pour les projets de <about/>",
       "off": "<who/> a désactivé Renovate pour les projets de <about/>"
     },
-    "registry_manifest_deleted": "<who/> a supprimé l’image {{repository}}@{{digest}}<in> dans <about/></in>",
     "registry_cleanup_one": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} tag supprimé",
     "registry_cleanup_many": "<who/> a lancé le nettoyage du registre<in> de <about/></in> : {{count, number}} de tags supprimés",
     "renovate_run": "<who/> a lancé Renovate<in> dans <about/></in>",
@@ -444,14 +444,14 @@
     "bot_enabled": "<who/> a activé le bot Forgust<in> dans <about/></in>",
     "bot_disabled": "<who/> a désactivé le bot Forgust<in> dans <about/></in>",
     "runner_added": "<who/> a ajouté le runner « {{name}} »<in> dans <about/></in>",
+    "bot_group_default": {
+      "on": "<who/> a activé le bot Forgust pour les projets de <about/>",
+      "off": "<who/> a désactivé le bot Forgust pour les projets de <about/>"
+    },
     "runner_changed": {
       "paused": "<who/> a mis en pause le runner « {{name}} »<in> dans <about/></in>",
       "resumed": "<who/> a relancé le runner « {{name}} »<in> dans <about/></in>",
       "changed": "<who/> a modifié le runner « {{name}} »<in> dans <about/></in>"
-    },
-    "bot_group_default": {
-      "on": "<who/> a activé le bot Forgust pour les projets de <about/>",
-      "off": "<who/> a désactivé le bot Forgust pour les projets de <about/>"
     },
     "bot_command": {
       "ran": "<who/> a exécuté <code>/{{command}}</code><in> dans <about/></in>",
@@ -470,8 +470,8 @@
       "changed": "<who/> a modifié la planification de pipeline « {{name}} »<in> dans <about/></in>"
     },
     "bot_labels": "<who/> a ajouté des labels à <mr/><in> dans <about/></in>",
-    "bot_reviewers": "<who/> a demandé à {{people}} de relire <mr/><in> dans <about/></in>",
     "schedule_removed": "<who/> a supprimé la planification de pipeline « {{name}} »<in> dans <about/></in>",
+    "bot_reviewers": "<who/> a demandé à {{people}} de relire <mr/><in> dans <about/></in>",
     "environment_deleted": "<who/> a supprimé l’environnement {{environment}}<in> dans <about/></in>",
     "ai_review_enabled": "<who/> a activé la relecture par IA<in> dans <about/></in>",
     "ai_review_disabled": "<who/> a désactivé la relecture par IA<in> dans <about/></in>",

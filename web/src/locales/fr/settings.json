@@ -28,12 +28,12 @@
     "off": "Désactivé : son secret a été perdu. Rien n’est envoyé tant qu’il n’en a pas un nouveau.",
     "new_secret": "Définir un nouveau secret",
     "copy_secret": "Copiez ce secret chez le destinataire maintenant. Il ne sera plus affiché.",
-    "added": "Webhook ajouté",
     "save_secret": "Enregistrer et activer",
-    "json": "Contenu JSON (au format de GitLab)",
+    "added": "Webhook ajouté",
     "json_signed": "Le contenu JSON de l’événement, tel que GitLab l’envoie. Aussi signé avec les clés de ce serveur (HTTP Message Signatures), publiées à l’adresse {{keys}}.",
-    "check_hook_id": "Un destinataire qui se fie aux clés de ce serveur doit aussi vérifier {{header}} : tous les projets d’ici sont signés avec les mêmes clés.",
+    "json": "Contenu JSON (au format de GitLab)",
     "add": "Ajouter un webhook",
+    "check_hook_id": "Un destinataire qui se fie aux clés de ce serveur doit aussi vérifier {{header}} : tous les projets d’ici sont signés avec les mêmes clés.",
     "new": "Nouveau webhook",
     "add_webhook": "Ajouter le webhook",
     "url": "URL",
@@ -47,8 +47,8 @@
     "deliveries": "Envois",
     "attempts_one": "{{count}} tentative · {{ms}} ms · {{when}}",
     "no_deliveries": "Aucun envoi pour l’instant.",
-    "delete_url": "Supprimer le webhook {{url}}",
     "attempts_many": "{{count}} de tentatives · {{ms}} ms · {{when}}",
+    "delete_url": "Supprimer le webhook {{url}}",
     "attempts_other": "{{count}} tentatives · {{ms}} ms · {{when}}",
     "delete_title": "Supprimer le webhook {{url}} ?",
     "delete_body": "Plus rien n’y est envoyé, et la liste de ses envois disparaît avec lui.",
@@ -130,11 +130,6 @@
     "unprotect_pattern": "Ne plus protéger les tags {{name}} ?",
     "unprotect_body": "Sa règle disparaît : toute personne qui peut pousser vers le projet pourra créer et supprimer les tags correspondants."
   },
-  "immutable": {
-    "description": "Une version dont le tag et les fichiers ne peuvent plus changer : ce qui a été téléchargé est ce qui reste en ligne.",
-    "enable": "Rendre les nouvelles versions immuables",
-    "existing": "Donnez tous les fichiers à la création de la version : un outil qui les ajoute ensuite est refusé. Le titre, les notes et la date restent modifiables. Une fois une telle version supprimée, le nom de son tag ne peut plus être réutilisé. Les versions déjà créées restent telles quelles, que vous activiez ou désactiviez ce réglage."
-  },
   "push_rules": {
     "max_size": "Taille maximale d’un fichier (Mo)",
     "signed_hint": "Les commits faits dans le navigateur ne passent que si cette instance les signe (un administrateur met cela en place).",
@@ -149,6 +144,11 @@
     "branch": "Les noms des nouvelles branches doivent correspondre à",
     "regex_example": "Une expression régulière, par ex. {{example}}",
     "save": "Enregistrer les règles de push"
+  },
+  "immutable": {
+    "description": "Une version dont le tag et les fichiers ne peuvent plus changer : ce qui a été téléchargé est ce qui reste en ligne.",
+    "enable": "Rendre les nouvelles versions immuables",
+    "existing": "Donnez tous les fichiers à la création de la version : un outil qui les ajoute ensuite est refusé. Le titre, les notes et la date restent modifiables. Une fois une telle version supprimée, le nom de son tag ne peut plus être réutilisé. Les versions déjà créées restent telles quelles, que vous activiez ou désactiviez ce réglage."
   },
   "merge_checks": {
     "sub": "Ce qu’il faut à une merge request pour être fusionnée.",
@@ -445,8 +445,8 @@
       "project_1_settings": "Lit le projet entier et ses paramètres",
       "project_2": "Modifie le projet entier",
       "packages_1": "Installe les paquets",
-      "packages_2": "Installe et publie les paquets",
       "project_3": "Modifie le projet entier et ses paramètres",
+      "packages_2": "Installe et publie les paquets",
       "projects_1": "Lit les projets entiers",
       "projects_1_settings": "Lit les projets entiers et leurs paramètres",
       "projects_2": "Modifie les projets entiers",
