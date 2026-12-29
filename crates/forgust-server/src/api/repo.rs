@@ -91,6 +91,7 @@ pub(crate) async fn commit_of(state: &AppState, p: &Project, rev: Option<&str>) 
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct RefPath {
     /// Branch, tag or commit; the default branch without one.
     #[serde(rename = "ref")]
@@ -109,6 +110,7 @@ pub struct RefResolved {
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ResolveQuery {
     /// `<ref>/<path>` as found in `/-/tree/` and `/-/blob/` URLs; refs may contain
     /// slashes, so the longest prefix that names a ref wins.
@@ -633,6 +635,7 @@ pub(super) async fn readme_html(
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ArchiveQuery {
     /// Branch, tag or commit; the default branch without one.
     #[serde(rename = "ref")]
@@ -785,6 +788,7 @@ pub async fn commit_diff(
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct CompareQuery {
     /// Branch, tag or commit to compare from.
     from: String,

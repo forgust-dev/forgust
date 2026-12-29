@@ -22,6 +22,7 @@ use crate::state::AppState;
 const MAX_DAYS: i64 = 365;
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PeriodQuery {
     /// The period, in days up to now: 7 to 365 (90 by default).
     pub days: Option<i64>,
@@ -70,6 +71,7 @@ pub async fn project_contributors(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct CiQuery {
     /// The period, in days up to now: 7 to 365 (90 by default).
     pub days: Option<i64>,

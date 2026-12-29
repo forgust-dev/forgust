@@ -570,6 +570,7 @@ async fn nameless_if_unseen(state: &AppState, p: &crate::auth::Principal, calls:
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct CallsQuery {
     /// The `next` of the page before: the calls older than it.
     before: Option<i64>,
@@ -1249,7 +1250,8 @@ pub(crate) fn bell_follows(state: &AppState, user_id: i64, d: forgust_db::todos:
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ContributionsQuery {
     /// IANA time zone for day boundaries (the viewer's); UTC by default.
     tz: Option<String>,
@@ -1269,7 +1271,7 @@ pub struct Contributions {
 
 /// A user's contribution calendar and recent activity, counting only projects
 /// the viewer can see.
-#[utoipa::path(get, path = "/api/v1/users/{username}/contributions", responses((status = 200, body = Contributions)), tag = "user")]
+#[utoipa::path(get, path = "/api/v1/users/{username}/contributions", params(ContributionsQuery), responses((status = 200, body = Contributions)), tag = "user")]
 pub async fn contributions(
     State(state): State<AppState>,
     SignedIn(_, v): SignedIn,

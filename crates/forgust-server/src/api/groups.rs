@@ -28,6 +28,7 @@ pub fn parse_level(v: &str) -> ApiResult<i16> {
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListTop {
     /// Only the groups you belong to (yours, not every one you may see).
     #[serde(default)]

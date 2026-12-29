@@ -14965,16 +14965,16 @@ export interface operations {
     };
     audit: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Only events on this kind of target (`user`, `project`, ...). */
-                target_type: string | null;
+                target_type?: string;
                 /** @description Only events on this target. */
-                target_id: number | null;
+                target_id?: number;
                 /** @description Only events older than this event id (the next page). */
-                before: number | null;
+                before?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -15105,16 +15105,16 @@ export interface operations {
     };
     groups: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Only those whose path or name matches. */
-                search: string;
+                search?: string;
                 /** @description projects: size, activity (default) or name */
-                sort: string;
-                page: number;
-                per_page: number;
+                sort?: string;
+                page?: number;
+                per_page?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -15333,16 +15333,16 @@ export interface operations {
     };
     projects: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Only those whose path or name matches. */
-                search: string;
+                search?: string;
                 /** @description projects: size, activity (default) or name */
-                sort: string;
-                page: number;
-                per_page: number;
+                sort?: string;
+                page?: number;
+                per_page?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -15797,15 +15797,15 @@ export interface operations {
     };
     users: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description all (people), admins, blocked, external, unconfirmed, two_factor_off, bots */
-                filter: string;
-                search: string;
-                page: number;
-                per_page: number;
+                filter?: string;
+                search?: string;
+                page?: number;
+                per_page?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -15868,12 +15868,12 @@ export interface operations {
     };
     delete_user: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Delete their personal projects too (else they block the deletion). */
-                delete_projects: boolean;
+                delete_projects?: boolean;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -16305,16 +16305,16 @@ export interface operations {
     };
     oidc_callback: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The authorization code the provider gave. */
-                code: string | null;
+                code?: string;
                 /** @description The state the sign-in was started with. */
-                state: string | null;
+                state?: string;
                 /** @description The provider's error, when it refused or the sign-in was cancelled. */
-                error: string | null;
+                error?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -16553,17 +16553,17 @@ export interface operations {
     };
     list_top: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Only the groups you belong to (yours, not every one you may see). */
-                member: boolean;
+                member?: boolean;
                 /**
                  * @description The groups at any depth whose name or full path has it, the closest first (at most 20):
                  *     a group picker's suggestions.
                  */
-                search: string;
+                search?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -16744,14 +16744,14 @@ export interface operations {
     };
     group_ci: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
-                days: number | null;
+                days?: number;
                 /** @description The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches. */
-                ref_kind: components["schemas"]["RefKind"];
+                ref_kind?: components["schemas"]["RefKind"];
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -16768,12 +16768,12 @@ export interface operations {
     };
     group_contributors: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
-                days: number | null;
+                days?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -16790,12 +16790,12 @@ export interface operations {
     };
     group_health: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
-                days: number | null;
+                days?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -16812,12 +16812,12 @@ export interface operations {
     };
     group_project_summaries: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
-                days: number | null;
+                days?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -17750,12 +17750,12 @@ export interface operations {
     };
     users: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 /** @description Those matched to an account here, or the others. */
                 matched: boolean;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -17772,16 +17772,16 @@ export interface operations {
     };
     authorize_info: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 client_id: string;
                 redirect_uri: string;
-                response_type: string;
-                code_challenge: string;
-                code_challenge_method: string;
-                scope: string;
+                response_type?: string;
+                code_challenge?: string;
+                code_challenge_method?: string;
+                scope?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -18063,14 +18063,14 @@ export interface operations {
     };
     project_ci: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
-                days: number | null;
+                days?: number;
                 /** @description The pipelines of every ref (default), of the default branch, of merge requests, of tags, or of the other branches. */
-                ref_kind: components["schemas"]["RefKind"];
+                ref_kind?: components["schemas"]["RefKind"];
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -18087,12 +18087,12 @@ export interface operations {
     };
     project_contributors: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
-                days: number | null;
+                days?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -18109,12 +18109,12 @@ export interface operations {
     };
     project_coverage: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
-                days: number | null;
+                days?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -18131,12 +18131,12 @@ export interface operations {
     };
     project_health: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description The period, in days up to now: 7 to 365 (90 by default). */
-                days: number | null;
+                days?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -18290,12 +18290,12 @@ export interface operations {
     };
     audit_log: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Only events older than this event id (the next page). */
-                before: number | null;
+                before?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -18490,11 +18490,9 @@ export interface operations {
     };
     definitions: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 /** @description Branch, tag or commit; the default branch without one. */
-                ref: string | null;
+                ref?: string;
                 /** @description The file the name is in. */
                 path: string;
                 /** @description The name's line, from 1. */
@@ -18502,6 +18500,8 @@ export interface operations {
                 /** @description A character of the name in its line, from 0, in UTF-16 units (as a browser counts). */
                 column: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -18518,11 +18518,9 @@ export interface operations {
     };
     references: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 /** @description Branch, tag or commit; the default branch without one. */
-                ref: string | null;
+                ref?: string;
                 /** @description The file the name is in. */
                 path: string;
                 /** @description The name's line, from 1. */
@@ -18530,6 +18528,8 @@ export interface operations {
                 /** @description A character of the name in its line, from 0, in UTF-16 units (as a browser counts). */
                 column: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -19889,12 +19889,12 @@ export interface operations {
     };
     mr_line_coverage: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description A diff version (the latest by default). */
-                version: number | null;
+                version?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -20949,15 +20949,15 @@ export interface operations {
     };
     list_schedules: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /**
                  * @description A time zone (`Europe/Paris`): each then says what it did and is still to do around today
                  *     (`weeks`), in the days of that zone.
                  */
-                tz: string | null;
+                tz?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -21429,12 +21429,12 @@ export interface operations {
     };
     info: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Helm charts alone (true), or everything but them (false); all of it by default. */
-                charts: boolean | null;
+                charts?: boolean;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -21552,12 +21552,12 @@ export interface operations {
     };
     repository: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Helm charts alone (true), or everything but them (false); all of it by default. */
-                charts: boolean | null;
+                charts?: boolean;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -21574,12 +21574,12 @@ export interface operations {
     };
     delete_repository: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Only its Helm charts (true), or all but them (false), where it holds both; all of it by default. */
-                charts: boolean | null;
+                charts?: boolean;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -21594,20 +21594,20 @@ export interface operations {
     };
     images: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Those that have a name (`1.3.0`, `latest`), or those a tag of which says their commit's sha (`e37a083f`, `main-e37a083f`): by default those that have a name, or the others where no image has one. */
-                by: components["schemas"]["ListedBy"] | null;
+                by?: components["schemas"]["ListedBy"];
                 /** @description Part of one of its names, or of its shas, as `by` says; a commit's whole sha finds its image too. */
-                search: string;
+                search?: string;
                 /** @description Page, from 1. */
-                page: number;
+                page?: number;
                 /** @description At most 100; 50 by default. */
-                per_page: number;
+                per_page?: number;
                 /** @description Helm charts alone (true), or everything but them (false); all of it by default. */
-                charts: boolean | null;
+                charts?: boolean;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -21626,16 +21626,16 @@ export interface operations {
     };
     tags: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Part of a tag's name. */
-                search: string;
+                search?: string;
                 /** @description Page, from 1. */
-                page: number;
+                page?: number;
                 /** @description At most 100; 50 by default. */
-                per_page: number;
+                per_page?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -21989,14 +21989,14 @@ export interface operations {
     };
     archive: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Branch, tag or commit; the default branch without one. */
-                ref: string | null;
+                ref?: string;
                 /** @description `tar.gz` (default), `tar` or `zip`. */
-                format: string;
+                format?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -22291,20 +22291,20 @@ export interface operations {
     };
     compare: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 /** @description Branch, tag or commit to compare from. */
                 from: string;
                 /** @description Branch, tag or commit to compare to. */
                 to: string;
                 /** @description `true`: diff `from..to` directly; default compares from the merge base. */
-                straight: boolean;
+                straight?: boolean;
                 /** @description Diff files to skip (paging). */
-                offset: number;
+                offset?: number;
                 /** @description Diff files in this page; at most the instance's limit, which is the default. */
-                limit: number | null;
+                limit?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -22739,14 +22739,14 @@ export interface operations {
     };
     raw: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Branch, tag or commit; the default branch without one. */
-                ref: string | null;
+                ref?: string;
                 /** @description A path in the repository; the top folder without one. */
-                path: string;
+                path?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -22771,14 +22771,14 @@ export interface operations {
     };
     readme: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Branch, tag or commit; the default branch without one. */
-                ref: string | null;
+                ref?: string;
                 /** @description A path in the repository; the top folder without one. */
-                path: string;
+                path?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -22795,15 +22795,15 @@ export interface operations {
     };
     resolve: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 /**
                  * @description `<ref>/<path>` as found in `/-/tree/` and `/-/blob/` URLs; refs may contain
                  *     slashes, so the longest prefix that names a ref wins.
                  */
                 path: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -23496,12 +23496,12 @@ export interface operations {
     };
     resolve_path: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 /** @description A URL path: group/project, a group or a username. */
                 path: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -24212,12 +24212,13 @@ export interface operations {
     };
     mcp_agent: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `next` of the page before: the calls older than it. */
+                before?: number;
+            };
             header?: never;
             path: {
                 id: number;
-                /** @description The `next` of the page before: the calls older than it. */
-                before: number | null;
             };
             cookie?: never;
         };
@@ -24996,7 +24997,10 @@ export interface operations {
     };
     contributions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description IANA time zone for day boundaries (the viewer's); UTC by default. */
+                tz?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

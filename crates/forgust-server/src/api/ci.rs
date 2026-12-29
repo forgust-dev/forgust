@@ -1954,6 +1954,7 @@ async fn schedule_input<'a>(
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SchedulesQuery {
     /// A time zone (`Europe/Paris`): each then says what it did and is still to do around today
     /// (`weeks`), in the days of that zone.

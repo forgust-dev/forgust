@@ -831,6 +831,7 @@ async fn sync_from_provider(
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct OidcCallback {
     /// The authorization code the provider gave.
     code: Option<String>,

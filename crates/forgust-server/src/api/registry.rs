@@ -44,6 +44,7 @@ impl ImageRepository {
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ChartsQuery {
     /// Helm charts alone (true), or everything but them (false); all of it by default.
     charts: Option<bool>,
@@ -101,6 +102,7 @@ pub async fn newest(State(state): State<AppState>, Viewer(v): Viewer, Path(id): 
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ImagesQuery {
     /// Those that have a name (`1.3.0`, `latest`), or those a tag of which says their commit's sha (`e37a083f`, `main-e37a083f`): by default those that have a name, or the others where no image has one.
     by: Option<ListedBy>,
@@ -162,6 +164,7 @@ pub async fn images(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct TagsQuery {
     /// Part of a tag's name.
     #[serde(default)]
@@ -249,6 +252,7 @@ pub async fn delete_tag(
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct DeleteQuery {
     /// Only its Helm charts (true), or all but them (false), where it holds both; all of it by default.
     charts: Option<bool>,
