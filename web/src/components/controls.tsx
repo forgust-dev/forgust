@@ -136,9 +136,11 @@ export function Combobox({
   placeholder,
   filter,
   typed,
+  none,
   style,
   className,
   title,
+  autoFocus,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -148,11 +150,14 @@ export function Combobox({
   placeholder?: string;
   filter?: string;
   typed?: (q: string) => Choice | undefined;
+  /** said by a list without a single option, while nothing is typed */
+  none?: string;
   style?: CSSProperties;
   /** added to the box's own class */
   className?: string;
   /** the box's tooltip */
   title?: string;
+  autoFocus?: boolean;
 }) {
   const { t } = useTranslation();
   const layer = usePositioner();
@@ -185,7 +190,7 @@ export function Combobox({
       autoHighlight
       onOpenChange={font.onOpenChange}
     >
-      <BCombobox.Trigger ref={font.ref} className={className ? `select ${className}` : "select"} aria-label={label} style={style} title={title}>
+      <BCombobox.Trigger ref={font.ref} className={className ? `select ${className}` : "select"} aria-label={label} style={style} title={title} autoFocus={autoFocus}>
         <BCombobox.Value>
           {(o: Choice | null) => (o?.value || !placeholder ? <span className="select-value">{o?.label}</span> : <span className="select-value none">{placeholder}</span>)}
         </BCombobox.Value>
@@ -197,7 +202,7 @@ export function Combobox({
         <BCombobox.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
           <BCombobox.Popup className="select-menu combo" aria-label={label} style={font.style}>
             <BCombobox.Input type="search" placeholder={filter ?? t("select.filter")} aria-label={t("select.filter_label", { name: label })} {...AS_TYPED} />
-            <BCombobox.Empty className="combo-empty">{t("select.empty")}</BCombobox.Empty>
+            <BCombobox.Empty className="combo-empty">{(!q && none) || t("select.empty")}</BCombobox.Empty>
             <BCombobox.List className="combo-list">
               {grouped
                 ? (g: { value: string; items: Choice[] }) => (

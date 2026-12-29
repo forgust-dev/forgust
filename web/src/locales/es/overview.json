@@ -28,7 +28,7 @@
     "more_charts_one": "{{count, number}} chart más",
     "more_charts_many": "{{count, number}} de charts más",
     "more_charts_other": "{{count, number}} charts más",
-    "title": "Cómo va el proyecto",
+    "status": "Cómo va el proyecto",
     "pipeline": "Pipeline #{{iid}} {{status}}, {{when}}",
     "more_broken_one": "Y {{count, number}} parte más que no funciona",
     "more_broken_many": "Y {{count, number}} de partes más que no funcionan",

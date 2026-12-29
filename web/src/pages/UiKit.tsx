@@ -783,8 +783,8 @@ export function UiKit() {
           <div style={{ width: 300 }}>
             <ActivityCard web="#ui" branch="main" c={QUIET} charts={charts} last={LAST_COMMIT} />
           </div>
-          <section className="side-card where-card" style={{ width: 300 }} aria-label="Where it is">
-            <h2>Where it is</h2>
+          <section className="side-card where-card" style={{ width: 300 }} aria-label="Status">
+            <h2>Status</h2>
             <ul>
               <li>
                 <StatusIcon status="success" size={15} />

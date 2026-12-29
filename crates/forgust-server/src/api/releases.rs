@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 
 use super::{Paging, project_for};
 use crate::auth::authz::ProjectAction;
-use crate::auth::{JobOrViewer, Principal, Viewer};
+use crate::auth::{JobOrViewer, Principal, SignedIn, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::services::releases::{self as svc, NewLink, NewRelease, ReleaseChange};
 use crate::services::uploads::{self, Uploaded};
@@ -240,6 +240,43 @@ pub async fn delete_link(
     let p = project_for(&state, &v, &id, ProjectAction::Read).await?;
     svc::delete_link(&state, &v, &p, &tag, link_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct HideReminder {
+    /// For good, rather than until the project's next release.
+    #[serde(default)]
+    pub for_good: bool,
+}
+
+/// Put away the reminder of what the project has not released yet, for yourself alone: until its
+/// next release, or for good (Developer+, not from a CI job).
+#[utoipa::path(put, path = "/api/v1/projects/{id}/release_reminder", request_body = HideReminder, responses((status = 204)), tag = "releases")]
+pub async fn hide_reminder(
+    State(state): State<AppState>,
+    SignedIn(u, v): SignedIn,
+    Path(id): Path<String>,
+    Json(req): Json<HideReminder>,
+) -> ApiResult<StatusCode> {
+    let p = releases_there(&state, &v, &id).await?;
+    forgust_db::releases::hide_reminder(&state.db, u.id, p.id, req.for_good).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Bring that reminder back.
+#[utoipa::path(delete, path = "/api/v1/projects/{id}/release_reminder", responses((status = 204)), tag = "releases")]
+pub async fn show_reminder(State(state): State<AppState>, SignedIn(u, v): SignedIn, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    let p = releases_there(&state, &v, &id).await?;
+    forgust_db::releases::show_reminder(&state.db, u.id, p.id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The project, for a person who may push to it, acting directly: those the reminder is for.
+async fn releases_there(state: &AppState, v: &Principal, id: &str) -> ApiResult<Project> {
+    if v.direct_user().is_none() {
+        return Err(ApiError::Unauthorized);
+    }
+    project_for(state, v, id, ProjectAction::Push).await
 }
 
 /// Upload a file (multipart, part `file`) to show or link in Markdown, or to attach

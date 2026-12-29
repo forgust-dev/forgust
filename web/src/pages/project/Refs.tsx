@@ -10,7 +10,7 @@ import { ago } from "../../words";
 import { AS_TYPED, Empty, ErrorBox, Field, ListHead, Pager, Q, SearchField, useDebounced, useNamed, useListed } from "../../components/ui";
 import { useToast } from "../../shell/toast";
 import type { Ctx } from "./Project";
-import { REFS_PER_PAGE, useBranchPage, useTagPage } from "./Code";
+import { REFS_PER_PAGE, RefField, useBranchPage, useTagPage } from "./Code";
 import { useConfirm } from "../../shell/dialog";
 import { FormActions, FormDialog, useJustAdded } from "../../components/FormDialog";
 
@@ -69,7 +69,7 @@ function NewBranch({ ctx, onCreated, onCancel }: { ctx: Ctx; onCreated: (name: s
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="feature/my-change" {...AS_TYPED} />
       </Field>
       <Field label={t("refs.from")} hint={t("refs.from_hint")}>
-        <input value={from} onChange={(e) => setFrom(e.target.value)} {...AS_TYPED} />
+        <RefField ctx={ctx} label={t("refs.from")} value={from} onChange={setFrom} />
       </Field>
       <FormActions label={t("branches.create")} disabled={!name.trim() || !from.trim()} onCancel={onCancel} />
     </form>
@@ -243,7 +243,7 @@ function NewTag({ ctx, onCreated, onCancel }: { ctx: Ctx; onCreated: (name: stri
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="v1.0.0" {...AS_TYPED} />
       </Field>
       <Field label={t("refs.from")} hint={t("refs.from_hint")}>
-        <input value={from} onChange={(e) => setFrom(e.target.value)} {...AS_TYPED} />
+        <RefField ctx={ctx} label={t("refs.from")} value={from} onChange={setFrom} />
       </Field>
       <Field label={t("tags.message")} hint={t("tags.message_hint")}>
         <textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} />

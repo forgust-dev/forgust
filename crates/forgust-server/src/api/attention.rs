@@ -38,6 +38,8 @@ pub struct ProjectAttention {
     /// The branches the viewer pushed in the last hours that no merge request follows and that
     /// bring something to the default branch, the latest first, two at most (those who may push).
     pub pushed_branches: Vec<PushedBranch>,
+    /// The viewer put away the reminder of what is not released yet (`release_reminder`).
+    pub release_reminder_hidden: bool,
 }
 
 /// How long a pushed branch waits for its merge request to be offered.
@@ -169,7 +171,11 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         }
         Ok::<_, ApiError>(told)
     };
-    let (default_branch_failed, production, findings, milestones, assigned_issues, review_requests, failed_schedules, pushed_branches) = tokio::try_join!(
+    let release_reminder_hidden = async {
+        let Some(uid) = me.filter(|_| may_push) else { return Ok(false) };
+        Ok::<_, ApiError>(forgust_db::releases::reminder_hidden(&state.db, uid, p.id).await?)
+    };
+    let (
         default_branch_failed,
         production,
         findings,
@@ -177,7 +183,18 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         assigned_issues,
         review_requests,
         failed_schedules,
-        pushed_branches
+        pushed_branches,
+        release_reminder_hidden,
+    ) = tokio::try_join!(
+        default_branch_failed,
+        production,
+        findings,
+        milestones,
+        assigned_issues,
+        review_requests,
+        failed_schedules,
+        pushed_branches,
+        release_reminder_hidden
     )?;
 
     Ok(Json(ProjectAttention {
@@ -189,5 +206,6 @@ pub async fn attention(State(state): State<AppState>, Viewer(v): Viewer, Path(id
         review_requests,
         failed_schedules,
         pushed_branches,
+        release_reminder_hidden,
     }))
 }

@@ -1193,6 +1193,43 @@ async fn project_stars(pool: sqlx::PgPool) {
     assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), Vec::<i64>::new());
 }
 
+/// What a project has not released yet is brought up to whoever may push, until each puts it away
+/// for themselves: until the next release, or for good.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_release_reminder_put_away(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, rep, proj, _work) = setup(&srv).await;
+    let url = format!("/api/v1/projects/{proj}/release_reminder");
+    let hidden = async |c: &Client| c.ok_get(&format!("/api/v1/projects/{proj}/attention")).await["release_reminder_hidden"].clone();
+    let release = async |tag: &str| {
+        owner.ok_post(&format!("/api/v1/projects/{proj}/releases"), json!({ "tag_name": tag, "ref": "main" })).await;
+    };
+    release("v1.0").await;
+    assert_eq!(hidden(&dev).await, json!(false));
+
+    // until the next release: for this person alone, and a tag alone does not bring it back
+    assert_eq!(dev.put(&url, json!({})).await.0, 204);
+    assert_eq!((hidden(&dev).await, hidden(&owner).await), (json!(true), json!(false)));
+    owner.ok_post(&format!("/api/v1/projects/{proj}/repository/tags"), json!({ "tag_name": "v1.1-rc1", "ref": "main" })).await;
+    assert_eq!(hidden(&dev).await, json!(true));
+    release("v1.1").await;
+    assert_eq!(hidden(&dev).await, json!(false));
+
+    // for good, whatever is released
+    assert_eq!(dev.put(&url, json!({ "for_good": true })).await.0, 204);
+    release("v1.2").await;
+    assert_eq!(hidden(&dev).await, json!(true));
+    // shown again; asked twice changes nothing
+    for _ in 0..2 {
+        assert_eq!(dev.delete(&url).await.0, 204);
+        assert_eq!(hidden(&dev).await, json!(false));
+    }
+
+    // whoever may not push is never asked to release, nor anyone signed out
+    assert_eq!(rep.put(&url, json!({})).await.0, 403);
+    assert_eq!(Client::new(&srv.base).put(&url, json!({})).await.0, 401);
+}
+
 /// What needs attention, for the menu's notes: each part only for whoever may read its own list
 /// (code and CI: Reporters; findings: Developers; schedules: members who may push, not an
 /// administrator's bypass, which that list audits), the personal counts for the signed-in.

@@ -123,6 +123,12 @@
     "give_notes": "Añade notas y archivos a un tag.",
     "release": "Publicar {{name}}",
     "create": "Crear versión",
+    "dismiss": "Descartar",
+    "dismiss_title": "No recordármelo",
+    "until_release": "Hasta la próxima versión",
+    "for_good": "Nunca más en este proyecto",
+    "dismissed": "Recordatorio descartado",
+    "dismissed_back": "Solo para ti. La página Versiones permite recuperarlo.",
     "in": "En {{name}}"
   },
   "assignee": "Persona asignada",

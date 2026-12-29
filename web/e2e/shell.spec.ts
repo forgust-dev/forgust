@@ -21,7 +21,8 @@ test("dashboard → project through the sidebar and breadcrumbs", async ({ page 
   // at the bottom too; Code's own pages are Code's menu, one level deeper
   const menu = page.locator(".sidebar");
   const sections = page.locator(isMobile(page) ? ".bottom-bar" : ".sidebar");
-  await expect(sections.getByRole("link", { name: "Merge requests" })).toBeVisible();
+  // the bar has a word for each: "MR" there
+  await expect(sections.getByRole("link", isMobile(page) ? { name: "MR", exact: true } : { name: "Merge requests" })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Branches" })).toHaveCount(0);
   // Back comes first, then the sections: no section's heading in the project's menu
   await expect(menu.locator(".side-link.back")).toBeVisible();
@@ -116,7 +117,11 @@ test("command palette jumps to projects and files", async ({ page }) => {
   await page.goto("/dashboard/projects");
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
   await page.keyboard.press("Control+k");
-  await page.getByRole("dialog", { name: "Search" }).locator("input").fill("e2e/shop");
+  const palette = page.getByRole("dialog", { name: "Search" });
+  await palette.locator("input").fill("e2e/shop");
+  // your projects may still be on their way: Enter opens the selected row
+  await expect(palette.getByRole("option", { selected: true })).toContainText("e2e/shop");
+  await expect(palette.getByRole("group", { name: "Projects" })).toBeVisible();
   await page.keyboard.press("Enter");
   await at(page, P);
   await expect(page.locator(".page-head h1")).toBeVisible();

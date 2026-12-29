@@ -188,7 +188,7 @@ export function Overview({ ctx, instead }: { ctx: Ctx; instead: ReactNode }) {
   return withCode(ctx.p) ? <CodeOverview ctx={ctx} /> : <CodelessOverview ctx={ctx} instead={instead} />;
 }
 
-/** Where it is's milestone: the one due next, or one without a date when none has one. */
+/** The Status card's milestone: the one due next, or one without a date when none has one. */
 const shownMilestone = (list: S["Milestone"][] = []) => nextMilestone(list) ?? list[0];
 
 function CodelessOverview({ ctx, instead }: { ctx: Ctx; instead: ReactNode }) {
@@ -1036,7 +1036,7 @@ function deployText(d: S["Deployment"]) {
   return d.tag ? say("deploy.tag_done", { ref: d.ref, when }) : say("deploy.done", { when });
 }
 
-/** The most parts broken now that Where it is names; the others are counted. */
+/** The most parts broken now that the Status card names; the others are counted. */
 const BROKEN_SHOWN = 3;
 
 /**
@@ -1072,8 +1072,8 @@ function WhereItIs({
   const progress = milestone && progressOf(milestone);
   const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   return (
-    <section className="side-card where-card" aria-label={t("where.title")}>
-      <h2>{t("where.title")}</h2>
+    <section className="side-card where-card" aria-label={t("where.status")}>
+      <h2>{t("where.status")}</h2>
       <ul>
         {pipeline && (
           <li>

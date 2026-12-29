@@ -5,11 +5,11 @@ import { keepPreviousData, useQuery, useQueryClient } from "../../api/query";
 import { BookOpen, ExternalLink, FileArchive, Image, Link2, Package, Paperclip, Pencil, Plus, Tag, Trash2, Clock } from "lucide-react";
 import { api, enc, qs, refLink, type S } from "../../api/client";
 import { ago, moment, size } from "../../words";
-import { AS_TYPED, AuthorLink, Badge, Empty, ErrorBox, Field, FieldGroup, ListHead, Pager, Q, StateBadge, useDebounced, useListed } from "../../components/ui";
+import { AS_TYPED, AuthorLink, Badge, Empty, ErrorBox, Field, FieldGroup, ListHead, Pager, Q, StateBadge, useListed } from "../../components/ui";
 import { DateTimeField } from "../../components/DateField";
-import { useTagPage } from "./Code";
+import { RefField, useTagPage, useTags } from "./Code";
 import { DecisionCard, useUnreleasedDecision } from "./decisions";
-import { Select, Suggest } from "../../components/controls";
+import { Combobox, Select } from "../../components/controls";
 import { Choice, CreatePage, MarkdownField } from "../../components/Create";
 import { composing } from "../../shell/platform";
 import { useToast } from "../../shell/toast";
@@ -265,6 +265,14 @@ export function Releases({ ctx }: { ctx: Ctx }) {
         }}
       </Q>
       <Pager q={q} page={page} count={q.data?.length} perPage={PER_PAGE} onPage={setPage} labels={[t("common:pager.newer"), t("common:pager.older")]} />
+      {!unreleased.pending && unreleased.showAgain && (
+        <p className="small muted" style={{ margin: 0 }}>
+          {t("releases.reminder_off")}{" "}
+          <button type="button" className="link-btn" onClick={unreleased.showAgain}>
+            {t("releases.reminder_on")}
+          </button>
+        </p>
+      )}
     </div>
   );
 }
@@ -341,10 +349,11 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
   const toast = useToast();
   const [params] = useSearchParams();
   const [tag, setTag] = useState(r?.tag_name ?? params.get("tag") ?? "");
-  // those that match what is typed, that very one first: a project may have thousands
-  const term = useDebounced(tag.trim(), 200);
-  // (editing a release keeps its tag: no picker)
-  const tags = useTagPage(ctx, term, 1, !r);
+  // the list to choose from, and the tag of that very name: a project may have more of them than its
+  // list holds (editing a release keeps its tag: no picker)
+  const all = useTags(ctx, { enabled: !r, later: true });
+  const named = tag.trim();
+  const tags = useTagPage(ctx, named, 1, !r && !!named);
   const [from, setFrom] = useState(ctx.p.default_branch ?? "main");
   const [tagMessage, setTagMessage] = useState("");
   const [name, setName] = useState(r?.name ?? "");
@@ -356,10 +365,9 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
   const [uploadError, setUploadError] = useState<unknown>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const named = tag.trim();
   const known = tags.data ?? [];
   // said once the tags of that name are there: one that exists is not called new meanwhile
-  const looking = !r && (term !== named || tags.isPlaceholderData || tags.isLoading);
+  const looking = !r && (tags.isPlaceholderData || tags.isLoading);
   const isNew = !r && !!named && !looking && !known.some((x) => x.name === named);
   const taken = r ? undefined : known.find((x) => x.name === named)?.release;
 
@@ -385,7 +393,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
     const base = `/projects/${ctx.p.id}/releases`;
     // a link typed whole goes with it, "Add link" clicked or not
     const last = typedLink(adding);
-    const all = last ? [...links, last] : links;
+    const every = last ? [...links, last] : links;
     if (!r) {
       await api.post(base, {
         tag_name: named,
@@ -394,7 +402,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
         ref: isNew ? from.trim() : undefined,
         tag_message: isNew ? tagMessage.trim() || undefined : undefined,
         released_at,
-        links: all.map(linkBody),
+        links: every.map(linkBody),
       });
     } else {
       const path = `${base}/${enc(named)}`;
@@ -402,7 +410,7 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
       const dateChanged = date !== toLocal(r.released_at);
       await api.put(path, { name: name.trim() || undefined, description: notes, released_at: dateChanged ? (released_at ?? new Date().toISOString()) : undefined });
       for (const old of r.links) if (!links.some((l) => l.id === old.id)) await api.del(`${path}/links/${old.id}`);
-      for (const l of all) if (l.id == null) await api.post(`${path}/links`, linkBody(l));
+      for (const l of every) if (l.id == null) await api.post(`${path}/links`, linkBody(l));
     }
     qc.invalidateQueries({ queryKey: ["releases", ctx.p.id] });
     qc.invalidateQueries({ queryKey: ["tags", ctx.p.id] });
@@ -423,29 +431,32 @@ function Form({ ctx, r }: { ctx: Ctx; r?: S["ReleaseDto"] }) {
           <>
             <span className="create-lead-part">
               <span>{t("release_form.tag")}</span>
-              {/* one of the project's tags without a release, or a new one: the site's menu, not the browser's */}
-              <Suggest
+              {/* one of the project's tags without a release, or a new one, by what is typed there */}
+              <Combobox
+                className="ref-picker"
                 label={t("release_form.tag")}
                 autoFocus
                 value={tag}
                 onChange={setTag}
-                items={known.filter((x) => !x.release && x.can_release && x.name.toLowerCase().includes(named.toLowerCase()))}
-                itemValue={(x) => x.name}
-                render={(x) => x.name}
-                placeholder="v1.0.0"
-                empty={t(known.length ? "release_form.tag_free" : "release_form.tag_new")}
-                loading={tags.isLoading}
+                options={(all.data ?? []).filter((x) => !x.release && x.can_release).map((x) => ({ value: x.name, label: x.name, group: t("release_form.unreleased") }))}
+                typed={(q) => {
+                  const there = all.data?.find((x) => x.name === q);
+                  return { value: q, label: q, group: t(!there ? "release_form.new_tag" : there.release ? "release_form.released" : "release_form.existing") };
+                }}
+                placeholder={t("release_form.choose_tag")}
+                filter={t("release_form.find_tag")}
+                none={t("release_form.type_tag")}
               />
             </span>
             {isNew ? (
               <span className="create-lead-part">
                 <span>{t("release_form.new_from")}</span>
-                <input aria-label={t("release_form.from")} value={from} onChange={(e) => setFrom(e.target.value)} placeholder={t("release_form.from_example")} {...AS_TYPED} />
+                <RefField ctx={ctx} label={t("release_form.from")} value={from} onChange={setFrom} />
               </span>
             ) : taken ? (
               <span className="error-text small">{t("release_form.taken", { name: taken })}</span>
             ) : (
-              <span className="small">{t(named ? "release_form.tag_known" : "release_form.tag_any")}</span>
+              <span className="small">{!looking && t(named ? "release_form.tag_known" : "release_form.tag_any")}</span>
             )}
           </>
         )

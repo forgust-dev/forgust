@@ -348,3 +348,36 @@ pub async fn storage_use(e: impl PgExecutor<'_>, project_id: i64) -> Result<Stor
         packages_bytes: r.packages_bytes,
     })
 }
+
+/// Put away a project's reminder of what it has not released yet, for a person: until its next
+/// release, or for good.
+pub async fn hide_reminder(e: impl PgExecutor<'_>, user_id: i64, project_id: i64, for_good: bool) -> Result<()> {
+    sqlx::query!(
+        "INSERT INTO release_reminders_hidden (user_id, project_id, for_good) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, project_id) DO UPDATE SET for_good = excluded.for_good, hidden_at = now()",
+        user_id,
+        project_id,
+        for_good
+    )
+    .execute(e)
+    .await?;
+    Ok(())
+}
+
+/// Bring that reminder back.
+pub async fn show_reminder(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<()> {
+    sqlx::query!("DELETE FROM release_reminders_hidden WHERE user_id = $1 AND project_id = $2", user_id, project_id).execute(e).await?;
+    Ok(())
+}
+
+/// Whether a person put that reminder away, and it still is.
+pub async fn reminder_hidden(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<bool> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM release_reminders_hidden h WHERE h.user_id = $1 AND h.project_id = $2
+             AND (h.for_good OR NOT EXISTS (SELECT 1 FROM releases r WHERE r.project_id = h.project_id AND r.created_at > h.hidden_at))) AS "hidden!""#,
+        user_id,
+        project_id
+    )
+    .fetch_one(e)
+    .await
+}

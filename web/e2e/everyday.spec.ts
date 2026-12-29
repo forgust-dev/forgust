@@ -127,6 +127,17 @@ test("your work lists your merge requests; projects moved to their own page", as
   await expect(yours.getByRole("link", { name: "Checkout with discounts" })).toBeVisible();
   await yours.getByRole("link", { name: "Checkout with discounts" }).click();
   await expect(page.getByRole("heading", { name: "Checkout with discounts" })).toBeVisible();
+  // a draft says so from the start: how far it is from its merge may come later, or never
+  await page.route("**/merge_status", () => {});
+  await page.route("**/api/v1/user/work", async (route) => {
+    const response = await route.fetch();
+    const work = await response.json();
+    for (const m of work.your_merge_requests) m.draft = m.title === "Checkout with discounts";
+    await route.fulfill({ response, json: work });
+  });
+  await page.goto("/");
+  await expect(yours.locator(".item", { hasText: "Checkout with discounts" }).getByText("Draft").filter({ visible: true })).toHaveCount(1);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.goto("/dashboard/projects");
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
 });
@@ -559,10 +570,20 @@ test("tag, release with a file, download it, edit and delete", async ({ page }) 
     await tagWindow.getByLabel(/^Message/).fill("Annotated");
     await tagWindow.getByRole("button", { name: "Create tag" }).click();
     await expect(page.locator(".toast.ok").last()).toContainText("created");
-    // its release, with notes (and a file attached in them) and a release file
-    await page.getByRole("link", { name: "Create release" }).first().click();
+    // its release: the tag is chosen from those without one, or typed there to make a new one
+    await page.goto(`${P}/-/releases/new`);
     await expect(page.getByRole("heading", { name: "New release" })).toBeVisible();
-    await page.getByLabel(/^Tag/).first().fill(tag);
+    const chosen = page.getByRole("combobox", { name: "Tag", exact: true });
+    await chosen.click();
+    await page.getByRole("combobox", { name: /^Filter/ }).fill(`${tag}-next`);
+    await expect(page.getByRole("group", { name: "New tag" }).getByRole("option")).toHaveText([`${tag}-next`]);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("combobox", { name: "Create the tag from" })).toHaveText("main");
+    await chosen.click();
+    await page.getByRole("option", { name: tag, exact: true }).click();
+    await expect(chosen).toHaveText(tag);
+    await expect(page.getByRole("combobox", { name: "Create the tag from" })).toHaveCount(0);
+    // with notes (and a file attached in them) and a release file
     await page.getByLabel(/^Title/).fill(`Shop ${tag}`);
     await page.getByRole("textbox", { name: "Release notes" }).fill("First cut.\n");
     await page.getByLabel("Files to attach").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("png") });

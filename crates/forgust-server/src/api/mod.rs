@@ -319,6 +319,7 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/milestones", get(milestones::list).post(milestones::create))
         .route("/projects/{id}/milestones/{milestone_id}", get(milestones::show).put(milestones::update).delete(milestones::delete))
         .route("/projects/{id}/releases", get(releases::list).post(releases::create))
+        .route("/projects/{id}/release_reminder", put(releases::hide_reminder).delete(releases::show_reminder))
         .route("/projects/{id}/releases/{tag}", get(releases::show).put(releases::update).delete(releases::delete))
         .route("/projects/{id}/releases/{tag}/links", post(releases::add_link))
         .route("/projects/{id}/releases/{tag}/links/{link_id}", delete(releases::delete_link))
