@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { TableOfContents } from "lucide-react";
 import { useToast } from "../shell/toast";
 import { Menu } from "./controls";
-import { diagramLook } from "./diagrams";
+import { drawDiagram, NARROW, readableWidth, readDiagram, startsInMiddle } from "./diagrams";
+import { DiagramFull } from "./DiagramFull";
 import { COPY_FAILED_MS, copyText, selectText } from "./ui";
 
 /** Markdown the server rendered and sanitized. Math (`$x$`, ```math) and Mermaid
@@ -19,6 +20,8 @@ export function Markdown({ html, className }: { html: string; className?: string
   const { key } = useLocation();
   const keyRef = useRef(key);
   keyRef.current = key;
+  // the diagram open over the page, on a touch screen
+  const [full, setFull] = useState<HTMLElement>();
   // a section gone to on this page is no arrival: nothing brings the reader back to it
   useEffect(() => {
     if (!jumped) return;
@@ -59,6 +62,9 @@ export function Markdown({ html, className }: { html: string; className?: string
       }
       const copy = t.closest<HTMLButtonElement>("button.code-copy");
       if (copy) return void copyCode(copy);
+      // a tap on a drawing (not on a link in it), or on its button
+      const touched = t.closest("a") ? null : t.closest<HTMLElement>(".mermaid-view, .mermaid-full")?.closest<HTMLElement>(".mermaid-diagram[data-touch]");
+      if (touched) return setFull(touched);
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const a = t.closest<HTMLAnchorElement>("a[href^='#']");
       const frag = a?.getAttribute("href")?.slice(1);
@@ -113,7 +119,8 @@ export function Markdown({ html, className }: { html: string; className?: string
     };
     const onKey = (e: KeyboardEvent) => {
       const view = e.target as Element;
-      const d = view.matches(".mermaid-view") ? view.parentElement : null;
+      // (on a touch screen they scroll it by themselves)
+      const d = view.matches(".mermaid-diagram:not([data-touch]) > .mermaid-view") ? view.parentElement : null;
       if (!d || e.metaKey || e.ctrlKey || e.altKey) return;
       const [z, x, y] = at(d);
       const m = e.key.startsWith("Arrow") ? PANS[e.key.slice(5).toLowerCase()] : undefined;
@@ -141,7 +148,12 @@ export function Markdown({ html, className }: { html: string; className?: string
       window.removeEventListener("hashchange", onHash);
     };
   }, [goToSection, ok]);
-  return <div ref={ref} className={className} dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <>
+      <div ref={ref} className={className} dangerouslySetInnerHTML={{ __html: html }} />
+      {html.includes("language-mermaid") && <DiagramFull diagram={full} onClose={() => setFull(undefined)} />}
+    </>
+  );
 }
 
 /** What the server starts a text's ids with (render.rs `USER_CONTENT`). */
@@ -305,12 +317,16 @@ function themePictures(root: ParentNode) {
 }
 
 let watching = false;
-/** Pictures change with the theme picked (theme.tsx sets `data-theme`, or removes it for the
- * system's). */
+/** Pictures and diagrams change with the theme picked (theme.tsx sets `data-theme`, or removes it for the
+ * system's), diagrams with the system's too. */
 function watchTheme() {
   if (watching) return;
   watching = true;
-  new MutationObserver(() => themePictures(document)).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  new MutationObserver(() => {
+    themePictures(document);
+    redrawAll();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redrawAll);
 }
 
 /** A text's sections, to go to one: a menu of its headings (a long README's, as on GitHub),
@@ -350,13 +366,6 @@ export function Outline({ html }: { html: string }) {
   );
 }
 
-let diagrams = 0;
-
-function dark() {
-  const t = document.documentElement.dataset.theme;
-  return t === "dark" || (t !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-}
-
 /** Typeset the math and draw the diagrams under `root` (idempotent). */
 export async function enhance(root: HTMLElement) {
   const math = Array.from(root.querySelectorAll<HTMLElement>("[data-math-style]"));
@@ -373,80 +382,122 @@ export async function enhance(root: HTMLElement) {
       target.replaceWith(out);
     }
   }
-  const blocks = Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"));
-  if (blocks.length) {
-    const { default: mermaid } = await import("mermaid");
-    // strict: no scripts, no click handlers, labels sanitized
-    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", ...diagramLook(dark()) });
-    for (const code of blocks) {
-      const pre = code.parentElement!;
-      if (!pre.isConnected) continue;
-      try {
-        const { svg } = await mermaid.render(`mermaid-${++diagrams}`, code.textContent ?? "");
-        const box = document.createElement("div");
-        box.className = "mermaid-diagram";
-        box.dataset.source = code.textContent ?? "";
-        const div = document.createElement("div");
-        div.className = "mermaid-view";
-        div.tabIndex = 0;
-        div.setAttribute("role", "group");
-        div.setAttribute("aria-label", i18next.t("diagram.view"));
-        div.innerHTML = svg;
-        // the browser's own drag of a link would take the pointer from a pan
-        div.addEventListener("dragstart", (e) => e.preventDefault());
-        const label = {
-          in: i18next.t("diagram.zoom_in"),
-          out: i18next.t("diagram.zoom_out"),
-          reset: i18next.t("diagram.reset"),
-          full: i18next.t("diagram.fullscreen"),
-          up: i18next.t("diagram.up"),
-          down: i18next.t("diagram.down"),
-          left: i18next.t("diagram.left"),
-          right: i18next.t("diagram.right"),
-        };
-        const tool = (act: keyof typeof label) => {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "icon-btn small-icon mermaid-tool";
-          b.dataset.act = act;
-          b.title = label[act];
-          b.setAttribute("aria-label", label[act]);
-          return b;
-        };
-        // as on GitHub: full screen and copy at the top right, the zoom and move pad at the bottom right
-        const tools = document.createElement("div");
-        tools.className = "mermaid-tools";
-        if (document.fullscreenEnabled) tools.append(tool("full"));
-        const copy = document.createElement("button");
-        copy.type = "button";
-        copy.className = "icon-btn small-icon code-copy";
-        copy.title = i18next.t("copy.copy");
-        copy.setAttribute("aria-label", i18next.t("copy.code"));
-        tools.append(copy);
-        const pad = document.createElement("div");
-        pad.className = "mermaid-pad";
-        pad.setAttribute("role", "toolbar");
-        pad.setAttribute("aria-label", i18next.t("diagram.tools"));
-        pad.append(tool("in"), tool("up"), tool("out"), tool("left"), tool("reset"), tool("right"), tool("down"));
-        const controls = document.createElement("div");
-        controls.className = "mermaid-controls";
-        controls.append(tools, pad);
-        box.append(div, controls);
-        // a diagram too short for both groups one above the other has them in one row, and
-        // so does a touch screen's, where they would stay over the drawing
-        const drawing = div.querySelector("svg")!;
-        const touch = window.matchMedia("(hover: none)").matches;
-        const fit = () => {
-          box.toggleAttribute("data-compact", touch || drawing.clientHeight < 150);
-          // the view's height follows the drawing's new size (a resize, full screen)
-          place(box, ...at(box));
-        };
-        new ResizeObserver(fit).observe(drawing);
-        pre.replaceWith(box);
-      } catch (e) {
-        pre.classList.add("mermaid-error");
-        pre.title = i18next.t("bad_diagram", { error: e instanceof Error ? e.message : String(e) });
-      }
+  for (const code of root.querySelectorAll<HTMLElement>("pre > code.language-mermaid")) {
+    const pre = code.parentElement!;
+    const source = code.textContent;
+    try {
+      await readDiagram(source);
+      if (pre.isConnected) putDiagram(pre, source);
+    } catch (e) {
+      pre.classList.add("mermaid-error");
+      pre.title = i18next.t("bad_diagram", { error: e instanceof Error ? e.message : String(e) });
     }
   }
+}
+
+/** What draws each diagram again: its column has another width, the theme changed. */
+const redraws = new WeakMap<Element, () => void>();
+const redrawAll = () => document.querySelectorAll(".mermaid-diagram").forEach((d) => redraws.get(d)?.());
+
+/** A diagram in the place of its code. With a mouse, its controls come over it as it is pointed at; a touch screen
+ *  has the drawing alone, which scrolls sideways when it could not be read in the column, and opens over the whole page. */
+function putDiagram(pre: HTMLElement, source: string) {
+  // (not `hover: none`: some phones with a pen say that they hover)
+  const touch = window.matchMedia("(pointer: coarse)").matches;
+  const box = document.createElement("div");
+  box.className = "mermaid-diagram";
+  box.dataset.source = source;
+  box.toggleAttribute("data-touch", touch);
+  const view = document.createElement("div");
+  view.className = "mermaid-view";
+  view.tabIndex = 0;
+  view.setAttribute("role", "group");
+  view.setAttribute("aria-label", i18next.t(touch ? "diagram.name" : "diagram.view"));
+  // the browser's own drag of a link would take the pointer from a pan
+  view.addEventListener("dragstart", (e) => e.preventDefault());
+  box.append(view, touch ? fullButton() : controls());
+  let room = pre.offsetWidth;
+  let drawing: SVGSVGElement;
+  // the drawing at its place: after it is drawn, and when its column changes
+  const settle = () => {
+    if (touch) {
+      const wide = readableWidth(drawing, room);
+      const scrolled = !!drawing.style.minWidth;
+      drawing.style.minWidth = wide ? `${wide}px` : ""; // not words: a CSS length
+      if (!scrolled && room < NARROW && startsInMiddle(drawing)) view.scrollLeft = (view.scrollWidth - view.clientWidth) / 2;
+    } else {
+      // too short for both groups of controls one above the other: they are in one row, over it
+      box.toggleAttribute("data-compact", drawing.clientHeight < 150);
+      // the view's height follows the drawing's new size (a resize, full screen)
+      place(box, ...at(box));
+    }
+  };
+  const draw = () => {
+    drawing = drawDiagram(view, source, room);
+    settle();
+  };
+  drawing = drawDiagram(view, source, room);
+  pre.replaceWith(box);
+  settle();
+  redraws.set(box, draw);
+  new ResizeObserver(() => {
+    const now = box.clientWidth;
+    // in what is folded, or a tab that does not show
+    if (!now) return;
+    // a narrow column has a drawing of its own, made for its very width
+    const again = now !== room && (now < NARROW || (room > 0 && room < NARROW));
+    room = now;
+    if (again) requestAnimationFrame(draw);
+    else settle();
+  }).observe(box);
+}
+
+function controls() {
+  const label = {
+    in: i18next.t("diagram.zoom_in"),
+    out: i18next.t("diagram.zoom_out"),
+    reset: i18next.t("diagram.reset"),
+    full: i18next.t("diagram.fullscreen"),
+    up: i18next.t("diagram.up"),
+    down: i18next.t("diagram.down"),
+    left: i18next.t("diagram.left"),
+    right: i18next.t("diagram.right"),
+  };
+  const tool = (act: keyof typeof label) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "icon-btn small-icon mermaid-tool";
+    b.dataset.act = act;
+    b.title = label[act];
+    b.setAttribute("aria-label", label[act]);
+    return b;
+  };
+  // as on GitHub: full screen and copy at the top right, the zoom and move pad at the bottom right
+  const tools = document.createElement("div");
+  tools.className = "mermaid-tools";
+  if (document.fullscreenEnabled) tools.append(tool("full"));
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "icon-btn small-icon code-copy";
+  copy.title = i18next.t("copy.copy");
+  copy.setAttribute("aria-label", i18next.t("copy.code"));
+  tools.append(copy);
+  const pad = document.createElement("div");
+  pad.className = "mermaid-pad";
+  pad.setAttribute("role", "toolbar");
+  pad.setAttribute("aria-label", i18next.t("diagram.tools"));
+  pad.append(tool("in"), tool("up"), tool("out"), tool("left"), tool("reset"), tool("right"), tool("down"));
+  const both = document.createElement("div");
+  both.className = "mermaid-controls";
+  both.append(tools, pad);
+  return both;
+}
+
+/** A touch screen's one control: a tap on the drawing does the same, but nothing would say so. */
+function fullButton() {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "link-btn mermaid-full";
+  b.textContent = i18next.t("diagram.fullscreen");
+  return b;
 }

@@ -262,6 +262,8 @@
   "outline": "Índice",
   "bad_diagram": "El diagrama no es válido: {{error}}",
   "diagram": {
+    "name": "Diagrama",
+    "close": "Cerrar el diagrama",
     "tools": "Controles del diagrama",
     "view": "Diagrama: arrastra o usa las flechas para mover, + y − para ampliar",
     "zoom_in": "Acercar",

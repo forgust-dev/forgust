@@ -1,3 +1,4 @@
+import type { Locator, Page } from "@playwright/test";
 import { test, expect, freshProject, isMobile } from "./fixtures";
 
 // Alerts, math and Mermaid diagrams in Markdown (here a README).
@@ -20,9 +21,95 @@ graph LR
 \`\`\`
 
 \`\`\`mermaid
+sequenceDiagram
+  Browser->>API: POST /merge_requests/12/merge
+  API->>Database: lock the merge request
+  API->>Worker: enqueue the merge
+  Worker-->>Browser: event: merged
+\`\`\`
+
+\`\`\`mermaid
 this is not a diagram
 \`\`\`
 `;
+
+/** Where a pointer hovers: the controls over a diagram, the arrow keys, a drag. */
+async function byPointer(page: Page, diagram: Locator) {
+  const svg = diagram.locator(".mermaid-view > svg");
+  await diagram.hover();
+  await diagram.getByRole("button", { name: "Zoom in" }).click();
+  await expect(svg).toHaveAttribute("style", /scale\(1\.25\)/);
+  await diagram.getByRole("button", { name: "Reset the view" }).click();
+  await expect(svg).not.toHaveAttribute("style", /scale/);
+  await diagram.locator(".mermaid-view").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(svg).toHaveAttribute("style", /translate\(-40px, 0px\)/);
+  await diagram.getByRole("button", { name: "Move left" }).click();
+  await expect(svg).not.toHaveAttribute("style", /translate/);
+  await diagram.getByRole("button", { name: "Move down" }).click();
+  await expect(svg).toHaveAttribute("style", /translate\(0px, -40px\)/);
+  await expect(diagram.getByRole("button", { name: "Copy the code" })).toBeVisible();
+  await diagram.getByRole("button", { name: "Reset the view" }).click();
+  const box = (await diagram.locator(".mermaid-view").boundingBox())!;
+  await page.mouse.move(box.x + 4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 34, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(svg).toHaveAttribute("style", /translate\(30px, 0px\)/);
+  await diagram.getByRole("button", { name: "Reset the view" }).click();
+}
+
+/** On a touch screen: laid out for the column, scrolled sideways where it could not be read there, and open over
+ *  the whole page, moved and made larger by the fingers. */
+async function byTouch(page: Page, diagram: Locator, wide: Locator) {
+  await expect(diagram.getByRole("button")).toHaveText(["Full screen"]);
+  // how large its words are, and what waits at its side
+  const read = (d: Locator) =>
+    d.locator(".mermaid-view").evaluate((view) => {
+      const svg = view.querySelector("svg")!;
+      const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+      return { px: parseFloat(getComputedStyle(svg.querySelector("text")!).fontSize) * scale, more: view.scrollWidth - view.clientWidth };
+    });
+  const fits = await read(diagram);
+  expect(fits.px).toBeCloseTo(14, 1);
+  expect(fits.more).toBe(0);
+  const scrolls = await read(wide);
+  expect(scrolls.px).toBeGreaterThan(10);
+  expect(scrolls.more).toBeGreaterThan(50);
+
+  await diagram.getByRole("button", { name: "Full screen" }).tap();
+  const full = page.getByRole("dialog", { name: "Diagram" });
+  const svg = full.locator(".diagram-stage > svg");
+  const across = async () => Number((await svg.getAttribute("viewBox"))!.split(" ")[2]);
+  const whole = await across();
+  const cdp = await page.context().newCDPSession(page);
+  const fingers = (type: "touchStart" | "touchMove" | "touchEnd", ...at: [number, number][]) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
+  await fingers("touchStart", [170, 420], [220, 420]);
+  await fingers("touchMove", [145, 420], [245, 420]);
+  await fingers("touchEnd");
+  await expect.poll(across).toBeCloseTo(whole / 2, 0);
+  const before = await svg.getAttribute("viewBox");
+  await fingers("touchStart", [200, 420]);
+  for (const by of [20, 40]) await fingers("touchMove", [200 - by, 420 - by]);
+  await fingers("touchEnd");
+  await expect(svg).not.toHaveAttribute("viewBox", before!);
+  expect(await across()).toBeCloseTo(whole / 2, 0);
+  // whole again by a double tap
+  await expect(async () => {
+    await page.touchscreen.tap(200, 420);
+    await page.touchscreen.tap(200, 420);
+    expect(await across()).toBeCloseTo(whole, 0);
+  }).toPass();
+  await expect(full.getByRole("button", { name: "Copy the code" })).toBeVisible();
+  await full.getByRole("button", { name: "Close the diagram" }).tap();
+  await expect(full).toBeHidden();
+  // a tap on the drawing opens it too
+  await wide.locator(".mermaid-view").tap();
+  await expect(svg).toContainText("Worker");
+  await page.keyboard.press("Escape");
+  await expect(full).toBeHidden();
+}
 
 test("alerts, math and diagrams in Markdown", async ({ page }) => {
   const { web, remove } = await freshProject(page, "md", { "README.md": README });
@@ -35,37 +122,16 @@ test("alerts, math and diagrams in Markdown", async ({ page }) => {
     await expect(md.locator(".math-inline .katex")).toBeVisible();
     await expect(md.locator(".math-display .katex-display")).toBeVisible();
     // drawn by Mermaid; a broken one stays as code, marked
-    await expect(md.locator(".mermaid-diagram svg")).toBeVisible();
-    await expect(md.locator(".mermaid-diagram")).toContainText("pipeline");
+    const [diagram, wide] = [md.locator(".mermaid-diagram").first(), md.locator(".mermaid-diagram").nth(1)];
+    await expect(diagram.locator(".mermaid-view > svg")).toBeVisible();
+    await expect(diagram).toContainText("pipeline");
     await expect(md.locator("pre.mermaid-error")).toContainText("this is not a diagram");
-    // zoom, pan and copy controls
-    const diagram = md.locator(".mermaid-diagram").first();
-    const svg = diagram.locator(".mermaid-view > svg");
-    await diagram.hover();
-    await diagram.getByRole("button", { name: "Zoom in" }).click();
-    await expect(svg).toHaveAttribute("style", /scale\(1\.25\)/);
-    await diagram.getByRole("button", { name: "Reset the view" }).click();
-    await expect(svg).not.toHaveAttribute("style", /scale/);
-    await diagram.locator(".mermaid-view").focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(svg).toHaveAttribute("style", /translate\(-40px, 0px\)/);
-    await diagram.getByRole("button", { name: "Move left" }).click();
-    await expect(svg).not.toHaveAttribute("style", /translate/);
-    await diagram.getByRole("button", { name: "Move down" }).click();
-    await expect(svg).toHaveAttribute("style", /translate\(0px, -40px\)/);
-    await expect(diagram.getByRole("button", { name: "Copy the code" })).toBeVisible();
-    // dragging pans, and a click on a diagram's link still follows it
-    await diagram.getByRole("button", { name: "Reset the view" }).click();
-    const box = (await diagram.locator(".mermaid-view").boundingBox())!;
-    await page.mouse.move(box.x + 4, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 34, box.y + box.height / 2, { steps: 5 });
-    await page.mouse.up();
-    await expect(svg).toHaveAttribute("style", /translate\(30px, 0px\)/);
-    await diagram.getByRole("button", { name: "Reset the view" }).click();
+    await (isMobile(page) ? byTouch(page, diagram, wide) : byPointer(page, diagram));
+    // its link is followed
     await page.route("https://docs.example.test/**", (route) => route.fulfill({ body: "docs" }));
     const link = page.waitForRequest("https://docs.example.test/deploy");
-    await svg.locator("a").click();
+    const deploy = diagram.locator(".mermaid-view a");
+    await (isMobile(page) ? deploy.tap() : deploy.click());
     await link;
   } finally {
     await remove();
