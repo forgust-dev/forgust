@@ -286,7 +286,7 @@
     "remove": "Quitar",
     "failed": "El pipeline falló: primero haz push de una corrección.",
     "canceled": "El pipeline se canceló: primero haz push de una corrección.",
-    "not_ready": "No está lista: {{why}}.",
+    "checks_first": "Podrá unirse al merge train cuando pasen las comprobaciones de arriba.",
     "added": "Añadida al merge train",
     "hint": "Prueba esta merge request encima de las que tiene delante en la cola y la fusiona cuando llega su turno",
     "add": "Añadir al merge train"

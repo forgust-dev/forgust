@@ -918,9 +918,12 @@ async fn approvals_do_not_cover_commits_they_were_not_given_on(pool: sqlx::PgPoo
     let v1 = must(git(&work, &["rev-parse", "HEAD"]).await);
     must(git(&work, &["push", "-q", &url, "topic"]).await);
     wait_jobs(&srv.state).await;
-    dev.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), json!({ "source_branch": "topic", "title": "Topic" })).await;
+    let olivia = srv.user_id("olivia").await;
+    let asked = json!({ "source_branch": "topic", "title": "Topic", "reviewer_ids": [olivia] });
+    dev.ok_post(&format!("/api/v1/projects/{proj}/merge_requests"), asked).await;
     let path = mr_path(proj, 1);
     owner.ok_post(&format!("{path}/approve"), json!({})).await;
+    assert_eq!(owner.ok_get(&path).await["reviewers"][0]["state"], "approved");
     assert_eq!(owner.ok_get(&format!("{path}/merge_status")).await["can_merge"], true);
 
     // new commits on the branch, before the push worker records them (objects
@@ -940,6 +943,7 @@ async fn approvals_do_not_cover_commits_they_were_not_given_on(pool: sqlx::PgPoo
     assert_eq!(detail["versions"].as_array().unwrap().len(), 2, "{detail}");
     assert_eq!(detail["versions"][0]["head_sha"], v2.as_str());
     assert!(detail["approvals"].as_array().unwrap().is_empty(), "{detail}");
+    assert_eq!(detail["reviewers"][0]["state"], "reviewed", "not still marked as having approved: {detail}");
     owner.ok_post(&format!("{path}/approve"), json!({})).await;
     assert_eq!(owner.ok_post(&format!("{path}/merge"), json!({ "sha": v2 })).await["state"], "merged");
 

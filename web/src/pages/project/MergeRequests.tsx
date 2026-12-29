@@ -1163,13 +1163,9 @@ function Readiness({ ctx, m, card }: { ctx: Ctx; m: S["MrDetail"]; card: ReactNo
                     <Trans t={t} i18nKey="method.delete_after" values={{ branch: m.source_branch }} components={{ code: <code /> }} />
                   </Switch>
                   {(() => {
-                    const blockers = trainBlockers(s);
                     const broken = pstatus === "failed" || pstatus === "canceled";
-                    const why = broken
-                      ? t(pstatus === "failed" ? "train.failed" : "train.canceled")
-                      : blockers.length > 0
-                        ? t("train.not_ready", { why: blockers.join("; ") })
-                        : null;
+                    // what else holds it back is said above, a line each
+                    const why = broken ? t(pstatus === "failed" ? "train.failed" : "train.canceled") : trainBlockers(s).length > 0 ? t("train.checks_first") : null;
                     return (
                       <>
                         <button

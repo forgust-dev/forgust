@@ -204,7 +204,7 @@
     "remove": "Remove",
     "failed": "The pipeline failed: push a fix first.",
     "canceled": "The pipeline canceled: push a fix first.",
-    "not_ready": "Not ready: {{why}}.",
+    "checks_first": "It can join the merge train once the checks above pass.",
     "added": "Added to the merge train",
     "hint": "Tests this merge request on top of the ones queued ahead of it, then merges it in turn",
     "add": "Add to merge train"

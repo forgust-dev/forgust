@@ -736,9 +736,17 @@ pub async fn unapprove(e: impl PgExecutor<'_>, mr_id: i64, user_id: i64) -> Resu
         > 0)
 }
 
-/// Approvals are reset when new commits arrive (documented in the API).
-pub async fn reset_approvals(e: impl PgExecutor<'_>, mr_id: i64) -> Result<u64> {
-    Ok(sqlx::query!("DELETE FROM approvals WHERE merge_request_id = $1", mr_id).execute(e).await?.rows_affected())
+/// Approvals are reset when new commits arrive (documented in the API): a reviewer who had approved
+/// is one who reviewed, as when they take their approval back.
+pub async fn reset_approvals(e: impl PgExecutor<'_>, mr_id: i64) -> Result<()> {
+    sqlx::query!(
+        "WITH gone AS (DELETE FROM approvals WHERE merge_request_id = $1)
+         UPDATE merge_request_reviewers SET state = 'reviewed' WHERE merge_request_id = $1 AND state = 'approved'",
+        mr_id
+    )
+    .execute(e)
+    .await?;
+    Ok(())
 }
 
 // ------------------------------------------------------------------ imports

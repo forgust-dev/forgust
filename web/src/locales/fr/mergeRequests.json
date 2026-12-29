@@ -204,7 +204,7 @@
     "remove": "Retirer",
     "failed": "Le pipeline a échoué : poussez d’abord un correctif.",
     "canceled": "Le pipeline a été annulé : poussez d’abord un correctif.",
-    "not_ready": "Pas prête : {{why}}.",
+    "checks_first": "Elle pourra rejoindre le train de fusion une fois les vérifications ci-dessus passées.",
     "added": "Ajoutée au train de fusion",
     "hint": "Teste cette merge request par-dessus celles qui la précèdent, puis la fusionne à son tour",
     "add": "Ajouter au train de fusion"

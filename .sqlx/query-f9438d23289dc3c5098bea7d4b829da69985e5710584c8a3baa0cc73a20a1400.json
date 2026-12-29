@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (DELETE FROM approvals WHERE merge_request_id = $1)\n         UPDATE merge_request_reviewers SET state = 'reviewed' WHERE merge_request_id = $1 AND state = 'approved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f9438d23289dc3c5098bea7d4b829da69985e5710584c8a3baa0cc73a20a1400"
+}
