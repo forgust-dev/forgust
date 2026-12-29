@@ -209,7 +209,7 @@ export function MilestonesPage({ ctx }: { ctx: Ctx }) {
         {!named && newMilestone}
       </ListHead>
       {next && <NextMilestone ctx={ctx} m={next} onClose={() => close(next)} />}
-      <div className="list-toolbar plain">
+      <div className="list-toolbar">
         <FilterTabs
           label={t("state")}
           value={state}

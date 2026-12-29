@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Container, Copy, GitBranch, GitMerge, HardDrive, KeyRound, LayoutDashboard, Loader2, Milestone, Package, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Code2, Copy, GitBranch, GitMerge, HardDrive, KeyRound, LayoutDashboard, Loader2, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Choice, CreateForm } from "../components/Create";
 import { Avatar, Badge, Card, Commands, CopyCommand, CopyIcon, CopyLabel, Field, FieldGroup, ListHead, Lost, Section, Stat, StateBadge, WaysBack, type Copied, type Tone } from "../components/ui";
@@ -6,6 +6,7 @@ import { DoneMark, EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } fro
 import { FormActions, Steps, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { DetailHead } from "../components/DetailHead";
+import { DockerIcon, RustIcon } from "../components/brands";
 import { LabelChip, LabelLine } from "../components/labels";
 import { Boxes, Choices, Combobox, Menu, RowActions, Segmented, Select, Suggest } from "../components/controls";
 import { TagChips } from "../components/registry";
@@ -726,7 +727,7 @@ export function UiKit() {
             <Menu
               align="start"
               title="Push to a registry"
-              items={[{ label: "Containers", icon: <Container size={15} />, to: "/-/ui" }, "separator", { label: "Cargo", icon: <Package size={15} />, soon: "Soon" }]}
+              items={[{ label: "Containers", icon: <DockerIcon size={15} />, to: "/-/ui" }, "separator", { label: "Cargo", icon: <RustIcon size={15} />, soon: "Soon" }]}
               trigger={
                 <button type="button" className="icon-btn bordered" title="Push to a registry" aria-label="Push to a registry">
                   <Plus size={15} />

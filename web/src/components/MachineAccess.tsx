@@ -1,16 +1,17 @@
 // What lets a server, a script or another service in: one list over deploy tokens, deploy keys and
 // access tokens. Its window is boxes, one for each thing a machine may do: the credential follows.
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "../api/query";
 import { Trans, useTranslation } from "react-i18next";
-import { Ban, Bot, Braces, Clock, Code2, Container, Hourglass, KeyRound, LayoutDashboard, Package, Plus, type LucideIcon } from "lucide-react";
+import { Ban, Bot, Braces, Clock, Code2, Hourglass, KeyRound, LayoutDashboard, Package, Plus } from "lucide-react";
 import { api, type S } from "../api/client";
 import { ago, moment, slug, until } from "../words";
 import { localIso } from "../dates";
 import type { Give } from "../machineAccessLink";
 import { useConfirm } from "../shell/dialog";
 import { composing } from "../shell/platform";
+import { DockerIcon } from "./brands";
 import { Boxes, Segmented, Select, type BoxLine } from "./controls";
 import { DateField } from "./DateField";
 import { FormActions, FormDialog, useJustAdded } from "./FormDialog";
@@ -63,9 +64,9 @@ type Row = {
 
 /** The window's lines, each by the icon of what it is about, in the list too: the code and the registries
  *  by the menu's. */
-const LINES: { line: Line; icon: LucideIcon; boxes: number }[] = [
+const LINES: { line: Line; icon: ComponentType<{ size?: number }>; boxes: number }[] = [
   { line: "code", icon: Code2, boxes: 3 },
-  { line: "images", icon: Container, boxes: 2 },
+  { line: "images", icon: DockerIcon, boxes: 2 },
   { line: "packages", icon: Package, boxes: 2 },
   { line: "project", icon: LayoutDashboard, boxes: 3 },
 ];

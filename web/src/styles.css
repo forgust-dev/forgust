@@ -2368,6 +2368,12 @@ ul.mcp-calls {
   font-weight: 700;
   font-size: 11px;
 }
+/* the capital itself is in the middle, not the line it stands on: a font keeps more room above a capital
+   than under it, which shows in a circle of 20 px */
+.avatar > .letter,
+.tile > .letter {
+  text-box: trim-both cap alphabetic;
+}
 /* ringed inside its place: neither the face beside it nor the column's edge is touched */
 .avatar.ok {
   outline: 2px solid var(--ok);

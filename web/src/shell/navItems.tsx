@@ -11,12 +11,12 @@ import {
   Compass,
   DatabaseBackup,
   FileKey,
+  Files,
   FolderGit2,
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
   Globe,
-  Container,
   Gauge,
   GitMerge,
   HardDrive,
@@ -28,7 +28,6 @@ import {
   ListChecks,
   LockKeyhole,
   MonitorSmartphone,
-  Package,
   Palette,
   Plus,
   RefreshCw,
@@ -58,6 +57,7 @@ import { refLink, type S, filesLink } from "../api/client";
 import type { PrefetchTarget } from "../prefetch";
 import type { Nav } from "./nav";
 import type { MenuItem } from "../components/controls";
+import { DockerIcon, NpmIcon, PythonIcon, RustIcon } from "../components/brands";
 import { registryLink } from "../components/registry";
 import { SETTINGS_PAGES, SETTINGS_SECTIONS, groupSettingsPages, groupSettingsSections, type GroupSettingsSlug, type SettingsSlug } from "../pages/project/settingsPages";
 import { ADMIN_PAGES, type AdminPath } from "../pages/adminPages";
@@ -176,13 +176,15 @@ export const hasSubMenu = (it?: Item) => (it?.children?.length ?? 0) > 1;
 const pushes = (web: string, p: S["ProjectDetail"]): MenuItem[] => [
   ...(p.registry
     ? [
-        { label: t("menu.containers"), icon: <Container size={15} />, to: `${registryLink(web, "containers")}/new` },
+        { label: t("menu.containers"), icon: <DockerIcon size={15} />, to: `${registryLink(web, "containers")}/new` },
         { label: t("menu.helm"), icon: <ShipWheel size={15} />, to: `${registryLink(web, "helm")}/new` },
       ]
     : []),
-  ...(p.packages ? [{ label: t("menu.python"), icon: <Package size={15} />, to: `${registryLink(web, "python")}/new` }] : []),
+  ...(p.packages ? [{ label: t("menu.python"), icon: <PythonIcon size={15} />, to: `${registryLink(web, "python")}/new` }] : []),
   "separator",
-  ...["Cargo", "npm", t("push.files")].map((label) => ({ label, icon: <Package size={15} />, soon: t("push.soon") })), // not words: their own names
+  { label: "Cargo", icon: <RustIcon size={15} />, soon: t("push.soon") }, // not words: its own name
+  { label: "npm", icon: <NpmIcon size={15} />, soon: t("push.soon") }, // not words: its own name
+  { label: t("push.files"), icon: <Files size={15} />, soon: t("push.soon") },
 ];
 
 /** A project's pages, as its sidebar lists them. */
@@ -216,12 +218,12 @@ export function projectItems(p: S["ProjectDetail"], ref: string, mrCount?: numbe
   const registries = [
     ...(p.registry
       ? [
-        { held: p.registry_parts.includes("containers"), to: registryLink(web, "containers"), ...named("containers"), icon: <Container size={16} />, match: sec("container_registry"), group: t("menu.registries"), words: "container registry docker oci images" },
+        { held: p.registry_parts.includes("containers"), to: registryLink(web, "containers"), ...named("containers"), icon: <DockerIcon size={16} />, match: sec("container_registry"), group: t("menu.registries"), words: "container registry docker oci images" },
         { held: p.registry_parts.includes("helm"), to: registryLink(web, "helm"), ...named("helm"), icon: <ShipWheel size={16} />, match: sec("helm_charts"), group: t("menu.registries"), words: "helm registry charts kubernetes" },
         ]
       : []),
     ...(p.packages
-      ? [{ held: p.package_formats.includes("pypi"), to: registryLink(web, "python"), ...named("python"), icon: <Package size={16} />, match: sec("python_packages"), group: t("menu.registries"), words: "python pypi packages registry wheels pip uv" }]
+      ? [{ held: p.package_formats.includes("pypi"), to: registryLink(web, "python"), ...named("python"), icon: <PythonIcon size={16} />, match: sec("python_packages"), group: t("menu.registries"), words: "python pypi packages registry wheels pip uv" }]
       : []),
   ];
   return [
