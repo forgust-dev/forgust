@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM release_reminders_hidden h WHERE h.user_id = $1 AND h.project_id = $2\n             AND (h.for_good OR NOT EXISTS (SELECT 1 FROM releases r WHERE r.project_id = h.project_id AND r.created_at > h.hidden_at))) AS \"hidden!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hidden!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ef48e9fd73af488d9ccd0ba628df6ba7a0775d8585bd7682a56a351ed7371295"
+}

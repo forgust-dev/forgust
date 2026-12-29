@@ -890,7 +890,7 @@ test("what is broken: on its pipeline with who to ask, on the map and the Overvi
 
     // the Overview says it where it says how the branch is, with who to ask
     await page.goto(web);
-    const where = page.getByRole("region", { name: "Where it is" });
+    const where = page.getByRole("region", { name: "Status", exact: true });
     await expect(where).toContainText("1 test failed in pipeline #1, its last run");
     await expect(where.getByRole("link", { name: "worker", exact: true })).toHaveAttribute("href", `${web}/-/smart_view?block=worker`);
     await expect(where.getByRole("link", { name: `Ask ${pat}` })).toBeVisible();

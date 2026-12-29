@@ -3,13 +3,15 @@ import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "../../api/query";
 import type { TFunction } from "i18next";
-import { Clock3, Package, Play, RotateCcw, ShieldAlert, XCircle, type LucideIcon } from "lucide-react";
+import { ChevronDown, Clock3, Package, Play, RotateCcw, ShieldAlert, X, XCircle, type LucideIcon } from "lucide-react";
 import { api, enc, qs, type S } from "../../api/client";
 import { ago } from "../../words";
+import { Menu, type MenuItem } from "../../components/controls";
 import { DecideCard, type DecideRow } from "../../components/decide";
 import { awaiting } from "../../components/ui";
 import { useConfirm } from "../../shell/dialog";
-import { useAct } from "../../shell/toast";
+import { attentionQuery } from "../../prefetch";
+import { useAct, useToast } from "../../shell/toast";
 import { runsAt, useChangeRows, useChanges } from "./changes";
 import { useTags } from "./Code";
 import type { Ctx } from "./Project";
@@ -33,6 +35,8 @@ export type Decision = {
   act: { label: ReactNode; to?: string; run?: () => void };
   /** a second, lighter way, the card's only: open the log, compare */
   more?: ReactNode;
+  /** it may be put away, by the one it asks, for themselves alone: until when, to choose from */
+  dismiss?: MenuItem[];
   rowsTitle?: ReactNode;
   rows?: DecideRow[];
   foot?: ReactNode;
@@ -55,6 +59,7 @@ function Act({ d, className }: { d: Decision; className: string }) {
 
 /** A decision as its page's dark card. */
 export function DecisionCard({ d }: { d: Decision }) {
+  const { t } = useTranslation("mergeRequests");
   const Icon = d.icon;
   return (
     <DecideCard
@@ -71,6 +76,18 @@ export function DecisionCard({ d }: { d: Decision }) {
         <>
           <Act d={d} className="btn run" />
           {d.more}
+          {d.dismiss && (
+            <Menu
+              title={t("decide.dismiss_title")}
+              align="start"
+              items={d.dismiss}
+              trigger={
+                <button type="button" className="link-btn">
+                  {t("decide.dismiss")} <ChevronDown size={14} aria-hidden />
+                </button>
+              }
+            />
+          )}
         </>
       }
       rowsTitle={d.rowsTitle}
@@ -82,6 +99,7 @@ export function DecisionCard({ d }: { d: Decision }) {
 
 /** A decision as a row of a list: what, in a line, and its action. */
 export function DecisionRow({ d }: { d: Decision }) {
+  const { t } = useTranslation("mergeRequests");
   const Icon = d.icon;
   return (
     <div className="item decision-row">
@@ -98,6 +116,17 @@ export function DecisionRow({ d }: { d: Decision }) {
         )}
       </div>
       <Act d={d} className="btn small" />
+      {d.dismiss && (
+        <Menu
+          title={t("decide.dismiss_title")}
+          items={d.dismiss}
+          trigger={
+            <button type="button" className="icon-btn" title={t("decide.dismiss")} aria-label={t("decide.dismiss")}>
+              <X size={14} />
+            </button>
+          }
+        />
+      )}
     </div>
   );
 }
@@ -284,11 +313,34 @@ function whatItBrings(t: TFunction<["mergeRequests", "common"]>, { commits, behi
 }
 
 /**
+ * The reminder of what is not released yet, put away by whoever it asks, for themselves (the server
+ * keeps it: the phone knows what the desktop did): until the next release, or for good.
+ */
+function useReleaseReminder(ctx: Ctx) {
+  const { t } = useTranslation("mergeRequests");
+  const qc = useQueryClient();
+  const toast = useToast();
+  const attention = useQuery({ ...attentionQuery(ctx.p.id), enabled: ctx.p.can_push });
+  const path = `/projects/${ctx.p.id}/release_reminder`;
+  const change = (send: () => Promise<unknown>, done?: () => void) =>
+    send()
+      .then(() => qc.refetchQueries({ queryKey: attentionQuery(ctx.p.id).queryKey }))
+      .then(done, toast.error);
+  const show = () => void change(() => api.del(path));
+  return {
+    pending: awaiting(attention),
+    hidden: !!attention.data?.release_reminder_hidden,
+    show,
+    hide: (for_good: boolean) => void change(() => api.put(path, { for_good }), () => toast.ok(t("decide.dismissed"), { detail: t("decide.dismissed_back"), undo: show })),
+  };
+}
+
+/**
  * For those who release: what is not released yet. The newest tag newer than the latest release
  * that has none, with its own commits since that release; else what the default branch gained
  * since it. None when everything is released, or when nothing ever was.
  */
-export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefined): Asked {
+export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefined): Asked & { showAgain?: () => void } {
   const { t } = useTranslation(["mergeRequests", "common"]);
   const tags = useTags(ctx, { enabled: ctx.p.can_push });
   const changeRows = useChangeRows(ctx.web);
@@ -299,13 +351,15 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
     .filter((x) => !x.release && x.can_release && (!latest || (x.commit?.committed_at ?? 0) > released))
     .sort((a, b) => (b.commit?.committed_at ?? 0) - (a.commit?.committed_at ?? 0));
   const first = fresh[0];
+  const reminder = useReleaseReminder(ctx);
   // what the card is about: that tag, else the default branch
   const to = first?.name ?? ref;
   const since = useChanges(ctx, ctx.p.can_push && tags.data ? to : undefined, latest?.tag_name);
-  const pending = ctx.p.can_push && (awaiting(tags) || (!!latest && awaiting(since)));
+  const pending = ctx.p.can_push && (awaiting(tags) || (!!latest && awaiting(since)) || reminder.pending);
   if (!ctx.p.can_push || !tags.data || (latest && !since.data)) return { decision: null, pending };
   const count = since.data?.commits ?? 0;
   if (fresh.length === 0 && count === 0) return { decision: null, pending };
+  if (reminder.hidden) return { decision: null, pending, showAgain: reminder.show };
   const breaking = since.data?.breaking ? t("common:changes.breaking_n", { count: since.data.breaking }) : undefined;
   const what = latest && { count, ref, name: first?.name, tag: latest.tag_name, when: ago(latest.released_at), breaking };
   return {
@@ -329,6 +383,10 @@ export function useUnreleasedDecision(ctx: Ctx, latest: S["ReleaseDto"] | undefi
           rowsTitle: first ? t("decide.in", { name: first.name }) : t("decide.contents"),
           ...changeRows(since.data, latest.tag_name, to),
         }),
+      dismiss: [
+        { label: t("decide.until_release"), icon: <Clock3 size={15} />, onSelect: () => reminder.hide(false) },
+        { label: t("decide.for_good"), icon: <X size={15} />, onSelect: () => reminder.hide(true) },
+      ],
     },
   };
 }

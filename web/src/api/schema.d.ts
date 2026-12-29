@@ -4526,6 +4526,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/release_reminder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put away the reminder of what the project has not released yet, for yourself alone: until its
+         *     next release, or for good (Developer+, not from a CI job).
+         */
+        put: operations["hide_reminder"];
+        post?: never;
+        /** Bring that reminder back. */
+        delete: operations["show_reminder"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/releases": {
         parameters: {
             query?: never;
@@ -9596,6 +9617,10 @@ export interface components {
             /** @description The package's name. */
             name: string;
         };
+        HideReminder: {
+            /** @description For good, rather than until the project's next release. */
+            for_good?: boolean;
+        };
         HistoryStart: {
             /** Format: date-time */
             at: string;
@@ -12207,6 +12232,8 @@ export interface components {
              *     bring something to the default branch, the latest first, two at most (those who may push).
              */
             pushed_branches: components["schemas"]["PushedBranch"][];
+            /** @description The viewer put away the reminder of what is not released yet (`release_reminder`). */
+            release_reminder_hidden: boolean;
             /**
              * Format: int64
              * @description Open merge requests waiting for the viewer's review (none signed out).
@@ -21255,6 +21282,44 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hide_reminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HideReminder"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    show_reminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

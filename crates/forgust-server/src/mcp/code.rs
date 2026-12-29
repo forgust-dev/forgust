@@ -714,6 +714,8 @@ mod tests {
         ("PUT", "/api/v1/projects/{id}/registry/cleanup_policy"),
         ("DELETE", "/api/v1/projects/{id}/registry/repositories/{repository_id}"),
         ("DELETE", "/api/v1/projects/{id}/registry/repositories/{repository_id}/tags/{tag}"),
+        ("DELETE", "/api/v1/projects/{id}/release_reminder"),
+        ("PUT", "/api/v1/projects/{id}/release_reminder"),
         ("PUT", "/api/v1/projects/{id}/renovate"),
         ("POST", "/api/v1/projects/{id}/renovate/host_rules"),
         ("DELETE", "/api/v1/projects/{id}/renovate/host_rules/{rule_id}"),

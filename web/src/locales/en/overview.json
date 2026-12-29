@@ -115,7 +115,7 @@
     "pypi": "Add this project's address to the [project.urls] in its pyproject.toml."
   },
   "where": {
-    "title": "Where it is",
+    "status": "Status",
     "pipeline": "Pipeline #{{iid}} {{status}}, {{when}}",
     "more_broken_one": "And {{count, number}} more broken part",
     "more_broken_many": "And {{count, number}} more broken parts",

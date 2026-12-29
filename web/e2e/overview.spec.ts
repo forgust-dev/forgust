@@ -48,7 +48,7 @@ test("a project opens on its Overview, and Code holds only its code", async ({ p
 
 test("For you: what waits on whoever can act on it, nothing for a guest or a reporter", async ({ page, browser }) => {
   test.skip(isMobile(page), "the same page; the desktop run covers it");
-  const { project, web, api, remove } = await freshProject(page, "overview", { "README.md": "# Overview\n\nWhat this project is.\n" });
+  const { project, web, api, git, commit, remove } = await freshProject(page, "overview", { "README.md": "# Overview\n\nWhat this project is.\n" });
   const username = `guest${Date.now() % 1_000_000}`;
   const pw = "a-long-test-password";
   const user = await api("post", "/admin/users", { username, email: `${username}@example.com`, password: pw });
@@ -60,6 +60,30 @@ test("For you: what waits on whoever can act on it, nothing for a guest or a rep
     const forYou = page.getByRole("region", { name: "For you" });
     await expect(forYou).toContainText("v0.1.0 has no release");
     await expect(forYou.getByRole("link", { name: "Release v0.1.0" })).toHaveAttribute("href", `${web}/-/releases/new?tag=v0.1.0`);
+    // put away until the next release: another tag does not bring it back; once that release is
+    // out, the first tag after it does
+    const dismiss = async (until: string) => {
+      await forYou.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("menuitem", { name: until }).click();
+      await expect(forYou).toHaveCount(0);
+    };
+    await dismiss("Until the next release");
+    await api("post", `/projects/${project.id}/repository/tags`, { tag_name: "v0.2.0", ref: "main" });
+    await page.reload();
+    await expect(page.locator("#readme")).toContainText("What this project is.");
+    await expect(forYou).toHaveCount(0);
+    await api("post", `/projects/${project.id}/releases`, { tag_name: "v0.2.0" });
+    await new Promise((r) => setTimeout(r, 1100)); // a commit's date is in seconds: later than the release's
+    commit("more", { "more.txt": "more\n" });
+    git("tag", "v0.3.0");
+    git("push", "-q", "origin", "main", "v0.3.0");
+    await page.reload();
+    await expect(forYou).toContainText("v0.3.0 has no release");
+    // for good, unless its page is asked to show it again
+    await dismiss("Never again in this project");
+    await page.goto(`${web}/-/releases`);
+    await page.getByRole("button", { name: "Show it again" }).click();
+    await expect(page.getByRole("region", { name: "Not released yet" })).toContainText("v0.3.0 has no release");
     // a guest has nothing to do here; on a private project it does not read the code either
     const member = (level: string) => api("post", `/projects/${project.id}/members`, { username, access_level: level });
     await member("guest");
@@ -118,7 +142,7 @@ test("the code at a glance: ten entries at most, then how many more Files holds"
   }
 });
 
-test("Where it is: production once a deployment ran there, never for one that waits", async ({ page }) => {
+test("Status: production once a deployment ran there, never for one that waits", async ({ page }) => {
   test.skip(isMobile(page), "the same card; the desktop run covers it");
   // a deploy job on main: no runner here, so its deployment waits, made with the pipeline
   const ci = "on: push\njobs:\n  deploy:\n    image: alpine\n    steps:\n      - run: deploy\n    environment:\n      name: production\n      url: https://shop.example.com\n";
@@ -131,7 +155,7 @@ test("Where it is: production once a deployment ran there, never for one that wa
       })
       .toEqual(["production created"]);
     await page.goto(web);
-    const where = page.getByRole("region", { name: "Where it is" });
+    const where = page.getByRole("region", { name: "Status", exact: true });
     await expect(where).toContainText(/Pipeline #\d+/);
     // nothing runs there yet: no row, not one saying a deployment waits
     await expect(where.getByRole("link", { name: "production" })).toHaveCount(0);
@@ -249,7 +273,7 @@ test("Install: each command its registry verifies, with Copy; a Maintainer hides
   await expect(install.locator(".install-verified").first()).toContainText("verified");
   await expect(install.locator(".install-verified").first()).toHaveAttribute("title", "Verified: crates.io names this project as the package's source");
   await expect(install.locator(".install-verified").last()).toHaveAttribute("title", "Verified: npm names github.com/acme/widget, where this project was imported from");
-  // first of the side cards; on a phone, after For you and before Where it is
+  // first of the side cards; on a phone, after For you and before Status
   if (!isMobile(page)) await expect(page.locator(".overview-side > section").first()).toHaveClass(/install-card/);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await install.getByRole("button", { name: "Copy cargo install tool" }).click();

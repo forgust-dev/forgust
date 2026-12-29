@@ -7943,6 +7943,38 @@
         }
       }
     },
+    "/api/v1/projects/{id}/release_reminder": {
+      "put": {
+        "tags": [
+          "releases"
+        ],
+        "summary": "Put away the reminder of what the project has not released yet, for yourself alone: until its\nnext release, or for good (Developer+, not from a CI job).",
+        "operationId": "hide_reminder",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideReminder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "releases"
+        ],
+        "summary": "Bring that reminder back.",
+        "operationId": "show_reminder",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
     "/api/v1/projects/{id}/releases": {
       "get": {
         "tags": [
@@ -19613,6 +19645,15 @@
           }
         }
       },
+      "HideReminder": {
+        "type": "object",
+        "properties": {
+          "for_good": {
+            "type": "boolean",
+            "description": "For good, rather than until the project's next release."
+          }
+        }
+      },
       "HistoryStart": {
         "type": "object",
         "required": [
@@ -26949,7 +26990,8 @@
           "assigned_issues",
           "review_requests",
           "failed_schedules",
-          "pushed_branches"
+          "pushed_branches",
+          "release_reminder_hidden"
         ],
         "properties": {
           "assigned_issues": {
@@ -27003,6 +27045,10 @@
               "$ref": "#/components/schemas/PushedBranch"
             },
             "description": "The branches the viewer pushed in the last hours that no merge request follows and that\nbring something to the default branch, the latest first, two at most (those who may push)."
+          },
+          "release_reminder_hidden": {
+            "type": "boolean",
+            "description": "The viewer put away the reminder of what is not released yet (`release_reminder`)."
           },
           "review_requests": {
             "type": "integer",

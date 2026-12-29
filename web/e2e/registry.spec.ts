@@ -262,7 +262,7 @@ test("a registry comes in the menu, and its image on the Overview, with its firs
     await expect(page.getByRole("region", { name: `Image ${own}`, exact: true })).toContainText("2 tags");
     await expect(page.getByRole("region", { name: "Push an image" })).toHaveCount(0);
     await inMenu(["Containers"]);
-    const where = overview.getByRole("region", { name: "Where it is" });
+    const where = overview.getByRole("region", { name: "Status", exact: true });
     await expect(where).toContainText(`${own}:1.0.0`);
     await expect(where.getByRole("button", { name: `Copy the command for ${own}:1.0.0` })).toHaveAttribute("title", new RegExp(`^docker pull \\S+/${project.full_path}:1\\.0\\.0$`));
 
