@@ -11,7 +11,7 @@ test("a first schedule: from a time that is ready, then its days, and what stops
     // nothing here could run on its own: why, not a form that cannot be sent
     await page.goto(`${web}/-/pipeline_schedules`);
     await expect(page.getByRole("heading", { name: "Nothing runs on its own yet" })).toBeVisible();
-    await expect(page.getByText("main has none: add manual to the on: of one")).toBeVisible();
+    await expect(page.getByText("main has none: add manual to a workflow's on:")).toBeVisible();
     await expect(page.getByRole("button", { name: "Every Monday" })).toHaveCount(0);
 
     await commit(".forgust/workflows/nightly.yml", byHand);
@@ -57,9 +57,18 @@ test("a first schedule: from a time that is ready, then its days, and what stops
     await expect(topic.getByRole("img", { name: /24 runs to come$/ })).toHaveCount(6);
     await api("delete", `/projects/${project.id}/repository/branches/topic`);
     await page.reload();
-    await expect(topic).toContainText("topic is gone: it runs nothing until you choose another branch.");
+    await expect(topic).toContainText("topic is gone: nothing runs until you choose another branch.");
     await expect(topic.locator(".sched-next")).toHaveText("Not planned");
     await expect(topic.getByRole("img", { name: /to come$/ })).toHaveCount(0);
+    // nothing to run now either; it can be paused, and then only sent to another branch, or deleted
+    const actions = async (...names: string[]) => {
+      await topic.getByRole("button", { name: "Actions for Topic" }).click();
+      await expect(page.getByRole("menuitem")).toHaveText(names);
+    };
+    await actions("Pause", "Edit", "Delete");
+    await page.getByRole("menuitem", { name: "Pause" }).click();
+    await expect(topic).toContainText("Paused");
+    await actions("Edit", "Delete");
   } finally {
     await remove();
   }

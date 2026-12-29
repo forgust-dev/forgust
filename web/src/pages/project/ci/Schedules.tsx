@@ -4,7 +4,7 @@ import i18next from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery, useQueryClient } from "../../../api/query";
 import { CalendarClock, ChevronRight, GitBranch, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
-import { api, ApiError, qs, refLink, type S } from "../../../api/client";
+import { api, ApiError, qs, refLink, serverNow, type S } from "../../../api/client";
 import { clock, dayName, inLocale, listed, moment, nextTime, until } from "../../../words";
 import { useSession } from "../../../session";
 import { ErrorBox, Field, Q, ListHead, Spinner, StateBadge } from "../../../components/ui";
@@ -95,14 +95,15 @@ function cronOf(w: When): string {
   return `${at} ${w.monthday} * *`;
 }
 
-function zones(): string[] {
+/** The zones to choose from, `chosen` among them: a browser's list may leave out UTC, or the zone it is in. */
+function zones(chosen: string): string[] {
+  let list: string[] = [];
   try {
-    const list = (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf("timeZone");
-    // Chrome's list leaves out UTC itself
-    return list.includes("UTC") ? list : ["UTC", ...list];
+    list = (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf("timeZone");
   } catch {
-    return ["UTC"];
+    // an older browser: these two
   }
+  return [...new Set(["UTC", chosen])].filter((z) => !list.includes(z)).concat(list);
 }
 
 /** A zone by one name: "Etc/UTC" is "UTC". */
@@ -190,7 +191,7 @@ function WhenFields({ form, setForm }: { form: Form; setForm: (f: Form) => void 
           </Field>
         )}
         <Field label={t("when.zone")}>
-          <Select value={form.cron_timezone} onChange={(v) => setForm({ ...form, cron_timezone: v })} options={zones().map((z) => ({ value: z, label: z }))} />
+          <Select value={form.cron_timezone} onChange={(v) => setForm({ ...form, cron_timezone: v })} options={zones(form.cron_timezone).map((z) => ({ value: z, label: z }))} />
         </Field>
       </div>
       <p className="sched-summary">
@@ -313,6 +314,17 @@ function ScheduleRow({
   // one that runs seldom: its days say nothing of how it went
   const before = last && !days.some((d) => d.last) ? last : null;
   const file = s.workflow_file ?? s.workflow;
+  const actions: MenuItem[] = [];
+  if (!ref_gone) actions.push({ label: t("run_now"), icon: <Play size={14} />, onSelect: onPlay });
+  // a workflow file's: changed in that file only
+  if (!s.workflow_file)
+    actions.push(
+      // resumed, it would start nothing: another branch first
+      ...(ref_gone && !s.active ? [] : [{ label: t(s.active ? "pause" : "resume"), icon: s.active ? <Pause size={14} /> : <RotateCw size={14} />, onSelect: onToggle }]),
+      { label: t("common:actions.edit"), icon: <Pencil size={14} />, onSelect: onEdit },
+      "separator",
+      { label: t("common:actions.delete"), icon: <Trash2 size={14} />, onSelect: onRemove, danger: true },
+    );
   return (
     <article className={`sched-row${s.active ? "" : " paused"}${fresh}`} aria-label={t("schedules.label", { name })}>
       <div className="sched-main">
@@ -387,21 +399,7 @@ function ScheduleRow({
           <span>{t("schedules.not_planned")}</span>
         )}
       </div>
-      <RowActions
-        name={name}
-        items={[
-          { label: t("run_now"), icon: <Play size={14} />, onSelect: onPlay },
-          // a workflow file's: changed in that file only
-          ...(s.workflow_file
-            ? []
-            : ([
-                { label: t(s.active ? "pause" : "resume"), icon: s.active ? <Pause size={14} /> : <RotateCw size={14} />, onSelect: onToggle },
-                { label: t("common:actions.edit"), icon: <Pencil size={14} />, onSelect: onEdit },
-                "separator",
-                { label: t("common:actions.delete"), icon: <Trash2 size={14} />, onSelect: onRemove, danger: true },
-              ] satisfies MenuItem[])),
-        ]}
-      />
+      {actions.length > 0 && <RowActions name={name} items={actions} />}
     </article>
   );
 }
@@ -438,7 +436,8 @@ const PRESETS = [
 ] as const satisfies { id: string; when: When }[];
 
 /** None yet: a few times to start from, each the form filled. Where no workflow of the default branch runs by
- *  hand, a schedule would have nothing to start: that, and how to have one. */
+ *  hand, a schedule would have nothing to start: that, and how to have one. Whoever may not run pipelines on that
+ *  branch is told so, in place of what the server would refuse. */
 function FirstSchedule({ ctx, onPick }: { ctx: Ctx; onPick: (when: When) => void }) {
   const { t } = useTranslation("ci");
   const branch = ctx.p.default_branch ?? "main";
@@ -446,12 +445,19 @@ function FirstSchedule({ ctx, onPick }: { ctx: Ctx; onPick: (when: When) => void
   if (manual.isPending) return <Spinner />;
   // refused for another reason than a branch that is not there yet, it says nothing of what the branch has
   const none = manual.data ? !manual.data.length : manual.error instanceof ApiError && manual.error.status === 404;
+  const refused = manual.data?.some((w) => !w.can_run);
   return (
     <div className="card sched-first">
       <CalendarClock size={26} aria-hidden />
       <h2>{t("schedules.none")}</h2>
-      <p>{none ? <Trans t={t} i18nKey="schedules.none_manual" values={{ branch }} components={{ code: <code /> }} /> : t("schedules.none_body")}</p>
-      {!none && (
+      <p>
+        {none || refused ? (
+          <Trans t={t} i18nKey={none ? "schedules.none_manual" : "schedules.none_refused"} values={{ branch }} components={{ code: <code /> }} />
+        ) : (
+          t("schedules.none_body")
+        )}
+      </p>
+      {!none && !refused && (
         <>
           <div className="sched-presets">
             {PRESETS.map(({ id, when }) => (
@@ -479,15 +485,18 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
   const confirm = useConfirm();
   const { user } = useSession();
   const base = `/projects/${ctx.p.id}/pipeline_schedules`;
-  // a browser without a configured zone reports one the server does not know
-  // (Etc/Unknown in containers): UTC then
-  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const tz = browserTz && zones().includes(browserTz) ? browserTz : "UTC";
   const now = useMinute();
-  // with the pipelines, which are read again as one starts or ends; and past midnight, its days have moved
+  const read = async (tz: string) => ({ tz, list: await api.get<Listed[]>(`${base}${qs({ tz })}`) });
   const q = useQuery({
-    queryKey: ["pipelines", ctx.p.id, "schedules", tz, new Date(now).toDateString()],
-    queryFn: () => api.get<Listed[]>(`${base}${qs({ tz })}`),
+    // with the pipelines, which are read again as one starts or ends; and past midnight, by the clock of the server,
+    // which says the days
+    queryKey: ["pipelines", ctx.p.id, "schedules", new Date(serverNow()).toDateString()],
+    // a browser without a configured zone reports one the server does not know (Etc/Unknown in containers)
+    queryFn: () =>
+      read(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC").catch((e) => {
+        if (e instanceof ApiError && e.status === 400) return read("UTC");
+        throw e;
+      }),
     placeholderData: keepPreviousData,
   });
   const again = () => qc.invalidateQueries({ queryKey: ["pipelines", ctx.p.id, "schedules"] });
@@ -500,7 +509,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
     setError(null);
   };
   const add = (when: When) =>
-    setForm({ opened: Date.now(), description: "", ref: ctx.p.default_branch ?? "main", cron: cronOf(when), cron_timezone: tz, active: true, custom: false });
+    setForm({ opened: Date.now(), description: "", ref: ctx.p.default_branch ?? "main", cron: cronOf(when), cron_timezone: q.data?.tz ?? "UTC", active: true, custom: false });
   const save = async (runs: Runs) => {
     if (!form) return;
     setError(null);
@@ -546,7 +555,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
     }
   };
   const remove = async (id: number) => {
-    const name = q.data?.find((s) => s.id === id)?.description;
+    const name = q.data?.list.find((s) => s.id === id)?.description;
     const title = name ? t("schedules.delete_named", { name }) : t("schedules.delete_this");
     if (!(await confirm({ title, body: t("schedules.delete_body"), action: t("schedules.delete"), danger: true }))) return;
     try {
@@ -581,7 +590,7 @@ export function Schedules({ ctx }: { ctx: Ctx }) {
         {form && <ScheduleForm key={form.opened} ctx={ctx} form={form} setForm={setForm} error={error} onSave={save} onCancel={close} />}
       </FormDialog>
       <Q q={q}>
-        {(list) =>
+        {({ tz, list }) =>
           list.length === 0 ? (
             <FirstSchedule ctx={ctx} onPick={add} />
           ) : (

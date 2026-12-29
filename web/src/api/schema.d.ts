@@ -10655,6 +10655,8 @@ export interface components {
         ManualInputKind: "string" | "boolean" | "number" | "choice";
         /** @description A workflow that can be run by hand. */
         ManualWorkflow: {
+            /** @description The viewer may run it on this branch or tag. */
+            can_run: boolean;
             /** @description Why the file can't be read: its pipeline would fail. */
             error?: string | null;
             /** @description Its file, e.g. `.forgust/workflows/deploy.yml`. */

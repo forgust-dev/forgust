@@ -2488,26 +2488,32 @@ pub struct DayRun {
 }
 
 /// What a project's schedules did on each of the days that start at `days` (the last one goes on to
-/// now). A run makes a pipeline for each workflow: the first of the day of each are its first run,
-/// and so on; it failed when one of them did. Each day tells the pipelines of its last.
+/// now). A run makes a pipeline for each workflow, at once and in the order of their files: one whose
+/// file does not come after the last one's, or made minutes later, starts another run. It is of the day
+/// its first pipeline is, and failed when one of them did. Each day tells the pipelines of its last.
 pub async fn schedule_days(e: impl PgExecutor<'_>, project_id: i64, days: &[DateTime<Utc>]) -> Result<Vec<DayRun>> {
     sqlx::query_as!(
         DayRun,
         r#"WITH pipelines AS (
-             SELECT p.schedule_id, d.day, p.id, p.iid, p.status, p.created_at,
-                    row_number() OVER (PARTITION BY p.schedule_id, d.day, p.workflow_file ORDER BY p.id) AS run
-               FROM ci_pipelines p
-              CROSS JOIN LATERAL (SELECT width_bucket(p.created_at, $2::timestamptz[]) AS day) d
-              WHERE p.project_id = $1 AND p.schedule_id IS NOT NULL AND p.created_at >= ($2::timestamptz[])[1]
+             SELECT schedule_id, id, iid, status, created_at,
+                    coalesce(workflow_file, '') COLLATE "C" <= lag(coalesce(workflow_file, '')) OVER w
+                      OR created_at > lag(created_at) OVER w + interval '2 minutes' AS starts
+               FROM ci_pipelines
+              WHERE project_id = $1 AND schedule_id IS NOT NULL AND created_at >= ($2::timestamptz[])[1] - interval '2 minutes'
+             WINDOW w AS (PARTITION BY schedule_id ORDER BY id)
+           ), numbered AS (
+             SELECT *, count(*) FILTER (WHERE starts) OVER (PARTITION BY schedule_id ORDER BY id) AS run FROM pipelines
            ), runs AS (
-             SELECT schedule_id, day, run, bool_or(status = 'failed') AS failed FROM pipelines GROUP BY schedule_id, day, run
+             SELECT schedule_id, run, width_bucket(min(created_at), $2::timestamptz[]) AS day, bool_or(status = 'failed') AS failed
+               FROM numbered GROUP BY schedule_id, run
            ), days AS (
-             SELECT schedule_id, day, count(*) AS runs, count(*) FILTER (WHERE failed) AS failed FROM runs GROUP BY schedule_id, day
+             SELECT schedule_id, day, max(run) AS run, count(*) AS runs, count(*) FILTER (WHERE failed) AS failed
+               FROM runs WHERE day > 0 GROUP BY schedule_id, day
            )
-           SELECT p.schedule_id AS "schedule_id!", p.day AS "day!", p.id AS "id!", p.iid AS "iid!", p.status AS "status!",
+           SELECT schedule_id AS "schedule_id!", d.day AS "day!", p.id AS "id!", p.iid AS "iid!", p.status AS "status!",
                   p.created_at AS "created_at!", d.runs AS "runs!", d.failed AS "failed!"
-             FROM pipelines p JOIN days d ON d.schedule_id = p.schedule_id AND d.day = p.day AND d.runs = p.run
-            ORDER BY p.schedule_id, p.day, p.id"#,
+             FROM days d JOIN numbered p USING (schedule_id, run)
+            ORDER BY schedule_id, p.id"#,
         project_id,
         days
     )

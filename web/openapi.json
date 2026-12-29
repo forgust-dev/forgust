@@ -22603,9 +22603,14 @@
         "required": [
           "file",
           "name",
-          "inputs"
+          "inputs",
+          "can_run"
         ],
         "properties": {
+          "can_run": {
+            "type": "boolean",
+            "description": "The viewer may run it on this branch or tag."
+          },
           "error": {
             "type": [
               "string",

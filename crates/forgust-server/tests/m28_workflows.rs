@@ -317,7 +317,14 @@ async fn a_manual_workflow_says_its_inputs_and_runs_alone(pool: sqlx::PgPool) {
     assert_eq!(w[0]["inputs"], json!([target, dry, input("count", "number", false), input("note", "string", false)]));
     assert_eq!(owner.get(&format!("{url}nope")).await.0, 404);
     // a private project's stay its own
-    assert_eq!(srv.user("bob", false).await.get(&format!("{url}main")).await.0, 404);
+    let bob = srv.user("bob", false).await;
+    assert_eq!(bob.get(&format!("{url}main")).await.0, 404);
+    // whoever may not run them there knows it beforehand
+    let protected = json!({ "name": "main", "push_access_level": "maintainer", "merge_access_level": "maintainer" });
+    owner.ok_post(&format!("/api/v1/projects/{project}/protected_branches"), protected).await;
+    owner.ok_post(&format!("/api/v1/projects/{project}/members"), json!({ "username": "bob", "access_level": "developer" })).await;
+    let may = async |c: &Client| c.ok_get(&format!("{url}main")).await[0]["can_run"].clone();
+    assert_eq!((may(&owner).await, may(&bob).await), (json!(true), json!(false)));
 
     let before = pipelines(&srv, project).await.len();
     let run = |workflow: &str| {
@@ -1146,30 +1153,40 @@ async fn a_schedule_around_today(pool: sqlx::PgPool) {
     let topic = owner.ok_post(&base, json!({ "description": "Topic", "ref": "topic", "cron": "0 * * * *" })).await;
 
     let db = &srv.state.db;
-    // two days ago it passed; yesterday it ran at 03:00 (lint failed), then by hand (lint again); canceled since
     let ran = [
-        (0, -2, 3, ["success", "success"]),
-        (1, -1, 3, ["success", "failed"]),
-        (2, -1, 4, ["success", "failed"]),
-        (3, -1, 5, ["canceled", "canceled"]),
+        // begun before midnight, ended after: of the day it began
+        (901, -4, "23:59:59", "build", "success"),
+        (902, -3, "00:00:02", "lint", "failed"),
+        // what it runs changed between one and the next: three runs
+        (911, -3, "10:00:00", "all", "success"),
+        (921, -3, "11:00:00", "build", "success"),
+        (922, -3, "11:00:01", "lint", "success"),
+        (931, -3, "12:00:00", "lint", "success"),
+        (1000, -2, "03:00:00", "build", "success"),
+        (1001, -2, "03:00:00", "lint", "success"),
+        // yesterday, on its own (lint failed), then by hand twice: lint again, then canceled
+        (1010, -1, "03:00:00", "build", "success"),
+        (1011, -1, "03:00:00", "lint", "failed"),
+        (1020, -1, "03:01:00", "build", "success"),
+        (1021, -1, "03:01:00", "lint", "failed"),
+        (1030, -1, "05:00:00", "build", "canceled"),
+        (1031, -1, "05:00:00", "lint", "canceled"),
     ];
-    for (run, day, hour, statuses) in ran {
-        for (n, (workflow, status)) in ["build", "lint"].iter().zip(statuses).enumerate() {
-            sqlx::query(
-                "INSERT INTO ci_pipelines (id, project_id, iid, ref, sha, source, status, workflow, workflow_file, schedule_id, created_at)
-                 VALUES ($1, $2, $1, 'main', 'abc', 'schedule', $3, $4, $4 || '.yml', $5, date_trunc('day', now(), 'UTC') + make_interval(days => $6, hours => $7))",
-            )
-            .bind(1000 + run * 10 + n as i64)
-            .bind(project)
-            .bind(status)
-            .bind(workflow)
-            .bind(nightly["id"].as_i64())
-            .bind(day)
-            .bind(hour)
-            .execute(db)
-            .await
-            .unwrap();
-        }
+    for (id, day, time, workflow, status) in ran {
+        sqlx::query(
+            "INSERT INTO ci_pipelines (id, project_id, iid, ref, sha, source, status, workflow, workflow_file, schedule_id, created_at)
+             VALUES ($1, $2, $1, 'main', 'abc', 'schedule', $3, $4, $4 || '.yml', $5, date_trunc('day', now(), 'UTC') + make_interval(days => $6) + $7::interval)",
+        )
+        .bind(i64::from(id))
+        .bind(project)
+        .bind(status)
+        .bind(workflow)
+        .bind(nightly["id"].as_i64())
+        .bind(day)
+        .bind(time)
+        .execute(db)
+        .await
+        .unwrap();
     }
     sqlx::query("UPDATE ci_pipeline_schedules SET last_pipeline_id = 1030 WHERE id = $1")
         .bind(nightly["id"].as_i64())
@@ -1194,9 +1211,10 @@ async fn a_schedule_around_today(pool: sqlx::PgPool) {
     let today = chrono::Utc::now().date_naive();
     assert_eq!((days.len(), &days[7]["date"]), (14, &json!(today)));
     let count = |day: usize| (days[day]["runs"].as_i64().unwrap(), days[day]["failed"].as_i64().unwrap());
-    assert_eq!((count(4), count(5), count(6)), ((0, 0), (1, 0), (3, 2)), "{days:?}");
+    assert_eq!([2, 3, 4, 5, 6].map(count), [(0, 0), (1, 1), (3, 0), (1, 0), (3, 2)], "{days:?}");
     assert_eq!((&days[5]["last"]["status"], &days[5]["last"]["pipeline_iid"]), (&json!("success"), &json!(1001)));
-    assert_eq!((&days[6]["last"]["status"], &days[4]["last"]), (&json!("canceled"), &json!(null)));
+    assert_eq!((&days[6]["last"]["status"], &days[2]["last"]), (&json!("canceled"), &json!(null)));
+    assert_eq!((&days[3]["last"]["pipeline_iid"], &days[4]["last"]["pipeline_iid"]), (&json!(902), &json!(931)));
     for (day, ahead) in days[8..].iter().zip(1..) {
         let at = (today + chrono::Days::new(ahead)).and_hms_opt(3, 0, 0).unwrap().and_utc();
         assert_eq!((day["planned"].as_i64(), day["next_at"].as_str().unwrap().parse()), (Some(1), Ok(at)));
@@ -1214,6 +1232,13 @@ async fn a_schedule_around_today(pool: sqlx::PgPool) {
     assert_eq!((&list[1]["id"], &gone["ref_gone"], &weeks["ref_gone"]), (&topic["id"], &json!(true), &json!(false)));
     assert!(gone["days"].as_array().unwrap().iter().all(|d| d["planned"] == 0), "{gone}");
     assert_eq!((&gone["last"], &gone["failing"]), (&json!(null), &json!(null)));
+
+    // it can still be paused; neither resumed, nor sent to another one that is not there
+    let becomes = async |git_ref: &str, active: bool| {
+        let body = json!({ "description": "Topic", "ref": git_ref, "cron": "0 * * * *", "active": active });
+        owner.put(&format!("{base}/{}", topic["id"]), body).await.0
+    };
+    assert_eq!((becomes("topic", true).await, becomes("nope", false).await, becomes("topic", false).await), (400, 400, 200));
 
     // passed since: nothing to say; and only a list asked for in a zone says all this
     sqlx::query("UPDATE ci_pipelines SET status = 'success' WHERE id >= 1030").execute(db).await.unwrap();
