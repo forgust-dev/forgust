@@ -7,11 +7,12 @@
 //! from, and the post-receive job (MR versions, pipelines, webhooks).
 
 use base64::Engine;
-use forgust_storage::{FileChange, StorageError, ZERO_OID, validate_path, validate_rev};
+use forgust_storage::{FileChange, RefChange, StorageError, ZERO_OID, validate_path, validate_rev};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
+use super::branches::SeenBranch;
 use super::mr::{committer, conflict_error, identity};
 use crate::auth::Principal;
 use crate::auth::authz::{ProjectAction, require_project};
@@ -129,6 +130,27 @@ pub(crate) async fn after_push(state: &AppState, principal: &Principal, project_
     Ok(())
 }
 
+/// Delete these branches, each at the commit it was seen at, as one push would: all of them, or none when one moved.
+pub(crate) async fn delete_branches(state: &AppState, principal: &Principal, project_id: i64, branches: &[SeenBranch]) -> ApiResult<()> {
+    let gone = |b: &SeenBranch| RefUpdate { old: b.commit.clone(), new: ZERO_OID.into(), name: format!("refs/heads/{}", b.name) };
+    let updates: Vec<RefUpdate> = branches.iter().map(gone).collect();
+    let asked =
+        updates.iter().map(|u| crate::hooks::HookUpdate { old: u.old.clone(), new: u.new.clone(), name: u.name.clone(), force: false });
+    allowed(state, principal, project_id, asked.collect()).await?;
+    {
+        let _lock = state.repo_locks.get(project_id).read_owned().await;
+        let changes: Vec<RefChange> =
+            updates.iter().map(|u| RefChange { name: u.name.clone(), old: Some(u.old.clone()), new: None }).collect();
+        if let Err(e) = state.storage.transact_refs(project_id, &changes).await {
+            let now: std::collections::HashMap<String, String> =
+                state.storage.ref_targets(project_id, &["refs/heads/"]).await?.into_iter().collect();
+            let moved = updates.iter().any(|u| now.get(&u.name) != Some(&u.old));
+            return Err(if moved { ApiError::conflict("one of these branches moved meanwhile; try again") } else { e.into() });
+        }
+    }
+    after_push(state, principal, project_id, updates).await
+}
+
 /// Create `name` at `from` (a branch, tag or commit).
 pub async fn create_branch(state: &AppState, principal: &Principal, p: &Project, name: &str, from: &str) -> ApiResult<String> {
     crate::services::repo_mirrors::require_write(state, principal, p).await?;
@@ -158,7 +180,20 @@ pub async fn create_branch(state: &AppState, principal: &Principal, p: &Project,
             Err(e) => return Err(e.into()),
         }
     }
-    after_push(state, principal, p.id, vec![RefUpdate { old: ZERO_OID.into(), new: sha.clone(), name: refname }]).await?;
+    // theirs from the answer on, as the branches page sorts them: not once a job has run
+    let own = match &p.default_branch {
+        Some(d) => state.storage.count_between(p.id, &format!("refs/heads/{d}"), &sha).await.unwrap_or(0),
+        None => 1,
+    };
+    let mut push =
+        PostReceive::pushed(p.id, vec![RefUpdate { old: ZERO_OID.into(), new: sha.clone(), name: refname.clone() }], principal.encode());
+    let mut tx = state.db.begin().await?;
+    if let Some(u) = principal.direct_user() {
+        forgust_db::contributions::record_push(&mut *tx, u.id, p.id, &refname, own.min(100_000) as i32).await?;
+        push = push.kept();
+    }
+    state.jobs.enqueue(&mut tx, push.request()).await?;
+    tx.commit().await?;
     super::audit(state, principal, "branch_created", Some(("project", p.id)), json!({ "branch": name, "sha": sha }), None).await;
     Ok(sha)
 }

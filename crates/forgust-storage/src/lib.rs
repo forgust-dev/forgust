@@ -139,6 +139,8 @@ pub trait Storage: Send + Sync + 'static {
     async fn tags_on(&self, repo: i64, commits: &[String]) -> Result<Vec<(String, String)>>;
     /// Those of `tags` whose commit `rev` has, or without it all that are there: (tag, commit).
     async fn tags_in(&self, repo: i64, rev: Option<&str>, tags: &[String]) -> Result<Vec<(String, String)>>;
+    /// The branches whose last commit `rev` has.
+    async fn branches_in(&self, repo: i64, rev: &str) -> Result<Vec<String>>;
     async fn is_ancestor(&self, repo: i64, ancestor: &str, descendant: &str) -> Result<bool>;
     /// Those of `among` that have `commit`: itself, and what came after it. One git does not have is left out.
     async fn having(&self, repo: i64, commit: &str, among: &[String]) -> Result<Vec<String>>;

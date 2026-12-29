@@ -4,16 +4,38 @@
 import type { ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { Rocket } from "lucide-react";
+import { Globe, Rocket } from "lucide-react";
 import { api, enc, qs, refLink, type S } from "../../api/client";
 import { queryOptions, useQuery } from "../../api/query";
 import type { Tone } from "../../components/ui";
-import { clock, dayName, dayTime, moment } from "../../words";
+import { clock, dayName, dayTime, listed, moment } from "../../words";
 import { andList } from "./mapWords";
 import type { Ctx } from "./Project";
 
 type Far = S["GraphReach"];
 type Place = S["ReachEnvironment"];
+
+/** The environments a commit is on: the first ones, and how many more. */
+export function Environments({ web, of = [], most = 1 }: { web: string; of?: S["GraphEnvironment"][]; most?: number }) {
+  return (
+    <>
+      {of.slice(0, most).map((e) => (
+        <Link key={e.id} className="pill flow-env" to={`${web}/-/environments/${e.id}`} title={`${e.name} · ${moment(e.deployed_at)}`}>
+          <Globe size={12} aria-hidden /> <span className="ellipsis">{e.name}</span>
+        </Link>
+      ))}
+      <Others of={of.slice(most).map((e) => e.name)} />
+    </>
+  );
+}
+
+/** How many more there are, their names in its tip. */
+export const Others = ({ of }: { of: string[] }) =>
+  of.length > 0 && (
+    <span className="more-count" title={listed(of)}>
+      +{of.length}
+    </span>
+  );
 
 export const reachQuery = (ctx: Ctx, of: { commit: string } | { merge_request: number }) =>
   queryOptions({ queryKey: ["reach", ctx.p.id, of], queryFn: () => api.get<Far | null>(`${ctx.base}/graph/reach${qs(of)}`), enabled: ctx.p.can_read_code });

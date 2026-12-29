@@ -370,6 +370,9 @@
     "webhook_added": "<who/> a ajouté un webhook vers {{url}}<in> dans <about/></in>",
     "branch_created": "<who/> a créé la branche <ref>{{branch}}</ref><in> dans <about/></in>",
     "branch_deleted": "<who/> a supprimé la branche <ref>{{branch}}</ref><in> dans <about/></in>",
+    "merged_branches_deleted_one": "<who/> a supprimé {{count, number}} branche fusionnée<in> dans <about/></in>",
+    "merged_branches_deleted_many": "<who/> a supprimé {{count, number}} de branches fusionnées<in> dans <about/></in>",
+    "merged_branches_deleted_other": "<who/> a supprimé {{count, number}} branches fusionnées<in> dans <about/></in>",
     "tag_created": "<who/> a créé le tag <ref>{{tag}}</ref><in> dans <about/></in>",
     "tag_deleted": "<who/> a supprimé le tag <ref>{{tag}}</ref><in> dans <about/></in>",
     "web_commit": {

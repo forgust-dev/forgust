@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT substr(ref_name, length('refs/heads/') + 1) AS \"name!\", max(created_at) AS \"pushed_at!\"\n             FROM push_events WHERE user_id = $1 AND project_id = $2 AND starts_with(ref_name, 'refs/heads/')\n            GROUP BY ref_name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "pushed_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "52c468c1663b5dc6062ae52baeb3f6fdae361c4a9368925100c0909e69d20d39"
+}

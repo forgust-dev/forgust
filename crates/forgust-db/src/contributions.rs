@@ -69,6 +69,20 @@ pub async fn pushed_branches(
     .await
 }
 
+/// The branches of a project someone pushed to, and when they last did.
+pub async fn branches_of(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<Vec<PushedBranch>> {
+    sqlx::query_as!(
+        PushedBranch,
+        r#"SELECT substr(ref_name, length('refs/heads/') + 1) AS "name!", max(created_at) AS "pushed_at!"
+             FROM push_events WHERE user_id = $1 AND project_id = $2 AND starts_with(ref_name, 'refs/heads/')
+            GROUP BY ref_name"#,
+        user_id,
+        project_id
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Who is looking: `None` for anonymous visitors.
 #[derive(Debug, Clone, Copy)]
 pub struct Viewer {

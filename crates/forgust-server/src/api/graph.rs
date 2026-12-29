@@ -10,20 +10,21 @@ use chrono::{DateTime, Utc};
 use forgust_db::environments::Running;
 use forgust_db::merge_requests::{self as mrdb, MergeRequest};
 use forgust_db::projects::Project;
-use forgust_storage::{CommitInfo, Person, TrunkFilter};
+use forgust_storage::{CommitInfo, Person, RefInfo, TrunkFilter};
 use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::folder_block::{of_file, stand_for};
-use super::repo::{commit_of, readable};
+use super::repo::{RefsQuery, TAGS, commit_of, page_refs, readable, tagged};
 use super::smart_view::{ChapterChanges, MapBlock, MapKind, RepoMap, ShownMap, chapter_changes, kept_if_on, told as told_by_history};
 use crate::auth::{ClientIp, Principal, Viewer, heavy_read_allowed};
 use crate::error::{ApiError, ApiResult};
-use crate::services::bot::labels::is_breaking;
-use crate::services::graph::{AT_ONCE, Ahead, Branch, Change, Line, MANY, Named, is_update, kept, squashed_beside};
+use crate::services::bot::labels::{is_breaking, title_type};
+use crate::services::graph::{AT_ONCE, Ahead, Branch, Change, LINE, Line, MANY, Named, is_update, kept, squashed_beside};
 use crate::services::mr::{MergeStatus, conflicts_between, merge_status};
 use crate::services::reach::{self, ReachNext, Standing};
+use crate::services::versions::{Tagged, Version, Versions};
 use crate::state::{AppState, ResponseCache};
 
 const PER_PAGE: usize = 40;
@@ -592,6 +593,89 @@ pub async fn changes(
         changes: told.into_iter().take(TOLD).map(change).collect(),
         updates: updates.into_iter().filter_map(|c| c.merge_request).collect(),
     }))
+}
+
+// ------------------------------------------------------------------ version after version
+
+/// What a version brought.
+#[derive(Serialize, ToSchema)]
+pub struct GraphVersion {
+    /// The tag; for what no version has yet, the default branch.
+    pub name: String,
+    /// The version it comes after, by its number. None for the first tag of the project, which has all there was.
+    pub since: Option<String>,
+    /// The commits it has and `since` has not (20,000 at most), a merge being one: as comparing the two counts them.
+    pub commits: usize,
+    /// What they change, by what their titles say (`feat: …`), a merge request being one change however many its commits,
+    /// a thousand commits read: the features, the fixes (what makes it faster too), and the others.
+    pub features: usize,
+    pub fixes: usize,
+    pub others: usize,
+    /// How many of these changes are breaking.
+    pub breaking: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GraphVersions {
+    /// The tags of this page that are versions, in its order; none for one that has nothing the version before has not.
+    pub versions: Vec<GraphVersion>,
+    /// What the default branch has and the last version (the `latest` tag) has not, nothing perhaps. Told with the first
+    /// tags, not with a search; none for a repository of several packages, each with its own versions.
+    pub next: Option<GraphVersion>,
+}
+
+/// What each version brought: of the tags `repository/tags` answers to the same question, a hundred at most.
+#[utoipa::path(get, path = "/api/v1/projects/{id}/repository/graph/versions", params(RefsQuery), responses((status = 200, body = GraphVersions)), tag = "repository")]
+pub async fn versions(
+    State(state): State<AppState>,
+    Viewer(v): Viewer,
+    ip: ClientIp,
+    Path(id): Path<String>,
+    Query(q): Query<RefsQuery>,
+) -> ApiResult<Json<GraphVersions>> {
+    heavy_read_allowed(&state, &v, ip)?;
+    let p = readable(&state, &v, &id).await?;
+    let refs = state.storage.refs(p.id, TAGS).await?;
+    let tags = tagged(&refs);
+    let versions = Versions::of(&tags);
+    let oldest = tags.iter().min_by_key(|t| t.at).map(|t| t.commit.as_str());
+    let (page, _) = page_refs(refs, TAGS, &q, true);
+    let (branch, tip) = commit_of(&state, &p, None).await.unwrap_or_default();
+    let brought = async |name: &str, commit: &str, since: Option<&Tagged>| {
+        let here = Branch { state: &state, project: p.id, name: &branch, head: commit };
+        let mut v = GraphVersion { name: name.to_string(), since: None, commits: 0, features: 0, fixes: 0, others: 0, breaking: 0 };
+        let Some(before) = since else {
+            v.commits = here.without(None, &TrunkFilter::default()).await?.len();
+            return Ok::<_, ApiError>((v.commits < LINE).then_some(v));
+        };
+        let found = here.changes(&before.commit).await?;
+        for c in &found.told {
+            match title_type(&c.title).as_deref() {
+                Some("feat") => v.features += 1,
+                Some("fix" | "perf") => v.fixes += 1,
+                _ => v.others += 1,
+            }
+            v.breaking += usize::from(c.breaking);
+        }
+        Ok(Some(GraphVersion { since: Some(before.name.clone()), commits: found.commits, ..v }))
+    };
+    let of_tag = async |r: RefInfo| {
+        let (name, commit) = (r.name.strip_prefix(TAGS)?, r.commit?.id);
+        let since = versions.before(name);
+        if since.is_none() && (Version::of(name).is_none() || oldest != Some(commit.as_str())) {
+            return None;
+        }
+        // one whose commits git no longer has costs its row, not the page; one that goes back, or stays
+        // where it was, brought nothing
+        brought(name, &commit, since).await.ok().flatten().filter(|v| v.commits > 0)
+    };
+    let next = async {
+        let last = versions.newest().filter(|_| q.is_the_top() && !tip.is_empty())?;
+        brought(&branch, &tip, Some(last)).await.ok().flatten()
+    };
+    let told = stream::iter(page.into_iter().map(of_tag)).buffered(AT_ONCE).filter_map(async |v| v).collect();
+    let (versions, next) = tokio::join!(told, next);
+    Ok(Json(GraphVersions { versions, next }))
 }
 
 // ------------------------------------------------------------------ what is coming

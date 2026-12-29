@@ -160,14 +160,22 @@ pub struct RefInfo {
     pub target: String,
     /// For annotated tags: the commit the tag points to.
     pub peeled: Option<String>,
+    /// When it was made, for an annotated tag; when its commit was, for any other ref: git keeps nothing else.
+    pub created_at: i64,
     pub commit: Option<CommitSummary>,
 }
 
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
 pub struct CommitSummary {
     pub id: String,
     pub subject: String,
     pub author_name: String,
+    /// Of a ref's commit alone: for the server to tell who it is.
+    #[serde(skip)]
+    pub author_email: String,
+    /// The account with that (verified) email, filled in by the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_username: Option<String>,
     pub committed_at: i64,
 }
 

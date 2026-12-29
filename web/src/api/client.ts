@@ -56,7 +56,7 @@ let ahead = -Infinity;
 /** The time by the server's clock: what counts up on a page goes by the clock that started it. */
 export const serverNow = () => Date.now() + (Number.isFinite(ahead) ? ahead : 0);
 
-async function request<T>(method: string, path: string, body?: unknown, writes = method !== "GET"): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, writes = method !== "GET", heads?: (h: Headers) => void): Promise<T> {
   const headers: Record<string, string> = {};
   if (Date.now() - lastInput <= ACTIVE_FOR) headers["x-forgust-active"] = "1";
   // a file goes as it is (avatars), a form as multipart (uploads); anything else as JSON
@@ -85,6 +85,7 @@ async function request<T>(method: string, path: string, body?: unknown, writes =
   if (!res.ok) {
     throw new ApiError(res.status, data?.error ?? "error", data?.message ?? (res.status < 500 ? res.statusText : i18next.t("unreachable"))); // not words: a code
   }
+  heads?.(res.headers);
   if (writes && MINE.test(path)) onMineChanged?.();
   const wrote = writes ? PROJECT_WRITE.exec(path) : null;
   if (wrote) onProjectWrite?.(Number(wrote[1]));
@@ -93,6 +94,12 @@ async function request<T>(method: string, path: string, body?: unknown, writes =
 
 export const api = {
   get: <T>(path: string) => request<T>("GET", path),
+  /** A page of a list, and how many there are in all (`x-total`). */
+  list: async <T>(path: string) => {
+    let total = 0;
+    const rows = await request<T[]>("GET", path, undefined, false, (h) => (total = Number(h.get("x-total"))));
+    return { rows, total };
+  },
   post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
   /** A read whose question is too long for an address (many commits, a text): sent as a POST, it changes nothing. */
   ask: <T>(path: string, body: unknown) => request<T>("POST", path, body, false),

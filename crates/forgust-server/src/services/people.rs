@@ -388,24 +388,37 @@ pub async fn request_changes(
     Ok(())
 }
 
+/// The accounts that have these addresses (verified), by the address in lowercase. Best effort.
+async fn accounts(state: &AppState, emails: impl Iterator<Item = &str>) -> std::collections::HashMap<String, String> {
+    let mut emails: Vec<String> = emails.map(str::to_lowercase).collect();
+    emails.sort();
+    emails.dedup();
+    if emails.is_empty() {
+        return Default::default();
+    }
+    match pdb::usernames_by_email(&state.db, &emails).await {
+        Ok(rows) => rows.into_iter().collect(),
+        Err(e) => {
+            tracing::warn!(error = %e, "commit authors not linked");
+            Default::default()
+        }
+    }
+}
+
 /// Link the authors and committers of `commits` to the accounts that have
 /// their email (verified), so pages can show who it is. Best effort.
 pub async fn link_commits<'a>(state: &AppState, commits: impl IntoIterator<Item = &'a mut forgust_storage::CommitInfo>) {
     let people: Vec<&mut forgust_storage::Person> = commits.into_iter().flat_map(|c| [&mut c.author, &mut c.committer]).collect();
-    let mut emails: Vec<String> = people.iter().map(|p| p.email.to_lowercase()).collect();
-    emails.sort();
-    emails.dedup();
-    if emails.is_empty() {
-        return;
-    }
-    let found: std::collections::HashMap<String, String> = match pdb::usernames_by_email(&state.db, &emails).await {
-        Ok(rows) => rows.into_iter().collect(),
-        Err(e) => {
-            tracing::warn!(error = %e, "commit authors not linked");
-            return;
-        }
-    };
+    let found = accounts(state, people.iter().map(|p| p.email.as_str())).await;
     for p in people {
         p.username = found.get(&p.email.to_lowercase()).cloned();
+    }
+}
+
+/// The same for the author of the commit each branch is at.
+pub async fn link_refs(state: &AppState, refs: &mut [forgust_storage::RefInfo]) {
+    let found = accounts(state, refs.iter().filter_map(|r| r.commit.as_ref()).map(|c| c.author_email.as_str())).await;
+    for c in refs.iter_mut().filter_map(|r| r.commit.as_mut()) {
+        c.author_username = found.get(&c.author_email.to_lowercase()).cloned();
     }
 }

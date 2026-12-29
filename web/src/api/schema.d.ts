@@ -4774,6 +4774,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repository/branch_groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The repository's branches in groups, worked out over all of them: the default one, the viewer's, those in progress and those already merged (the first ten of each, the last changed first), and how many are quiet. */
+        get: operations["branch_groups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repository/branches": {
         parameters: {
             query?: never;
@@ -4781,7 +4798,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The repository's branches (default and protected flagged), a page at a time, filtered by name; `x-total` counts matches. */
+        /** The repository's branches (default and protected flagged), the last changed first, a page at a time, filtered by name; `x-total` counts matches. */
         get: operations["branches"];
         put?: never;
         /** Create a branch (Developer+; protected patterns apply as for a push). */
@@ -5073,6 +5090,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repository/graph/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What each version brought: of the tags `repository/tags` answers to the same question, a hundred at most. */
+        get: operations["versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repository/last_commits": {
         parameters: {
             query?: never;
@@ -5243,6 +5277,23 @@ export interface paths {
         get: operations["parts"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repository/merged_branches/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete branches whose work is in another one already (Developer+). Those that are not, or not any more, stay: something was pushed since, a merge request was opened, they are protected. */
+        post: operations["delete_merged_branches"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7889,11 +7940,30 @@ export interface components {
             commit?: components["schemas"]["CommitSummary"] | null;
             default: boolean;
             merge_request?: components["schemas"]["BranchMergeRequest"] | null;
+            merged?: components["schemas"]["BranchMergeRequest"] | null;
             name: string;
             pipeline?: components["schemas"]["BranchPipeline"] | null;
             protected: boolean;
         };
+        /**
+         * @description What a branch is to whoever looks at it.
+         * @enum {string}
+         */
+        BranchGroup: "mine" | "active" | "merged" | "quiet";
+        /** @description A project's branches as its Branches page shows them, each in one place. */
+        BranchGroups: {
+            /** @description The others being worked on. */
+            active: components["schemas"]["BranchesOfGroup"];
+            default?: components["schemas"]["BranchDto"] | null;
+            /** @description Those whose work is in another branch already: deleting them loses nothing (`merged_branches/delete`). */
+            merged: components["schemas"]["BranchesOfGroup"];
+            /** @description The viewer's, by their pushes, their commits and their merge requests. */
+            mine: components["schemas"]["BranchesOfGroup"];
+            /** @description How many had no commit for three months. */
+            quiet: number;
+        };
         BranchMergeRequest: {
+            draft: boolean;
             /** Format: int64 */
             iid: number;
             title: string;
@@ -7902,6 +7972,11 @@ export interface components {
             /** Format: int64 */
             iid: number;
             status: string;
+        };
+        /** @description A group of branches: how many there are, and the first ones. */
+        BranchesOfGroup: {
+            branches: components["schemas"]["BranchDto"][];
+            total: number;
         };
         Breadcrumb: {
             full_path: string;
@@ -8409,6 +8484,8 @@ export interface components {
         };
         CommitSummary: {
             author_name: string;
+            /** @description The account with that (verified) email, filled in by the server. */
+            author_username?: string | null;
             /** Format: int64 */
             committed_at: number;
             id: string;
@@ -8869,6 +8946,19 @@ export interface components {
              *     project is not indexed yet.
              */
             this_file_only: boolean;
+        };
+        DeleteMergedBranches: {
+            /** @description The branches to delete, each at the commit it was seen at. */
+            branches: components["schemas"]["SeenBranch"][];
+        };
+        /** @description Which of the merged branches went, and which stayed. */
+        DeletedBranches: {
+            deleted: string[];
+            /**
+             * @description Those asked for that are not merged any more, or not at the commit they were seen at: something was pushed
+             *     since, or a merge request opened.
+             */
+            kept: string[];
         };
         /** @enum {string} */
         Delimiter: "comma" | "tab";
@@ -9560,6 +9650,29 @@ export interface components {
             /** Format: date-time */
             released_at: string;
             tag: string;
+        };
+        /** @description What a version brought. */
+        GraphVersion: {
+            /** @description How many of these changes are breaking. */
+            breaking: number;
+            /** @description The commits it has and `since` has not (20,000 at most), a merge being one: as comparing the two counts them. */
+            commits: number;
+            /**
+             * @description What they change, by what their titles say (`feat: …`), a merge request being one change however many its commits,
+             *     a thousand commits read: the features, the fixes (what makes it faster too), and the others.
+             */
+            features: number;
+            fixes: number;
+            /** @description The tag; for what no version has yet, the default branch. */
+            name: string;
+            others: number;
+            /** @description The version it comes after, by its number. None for the first tag of the project, which has all there was. */
+            since?: string | null;
+        };
+        GraphVersions: {
+            next?: components["schemas"]["GraphVersion"] | null;
+            /** @description The tags of this page that are versions, in its order; none for one that has nothing the version before has not. */
+            versions: components["schemas"]["GraphVersion"][];
         };
         GroupBot: {
             /** @description The bot is on for the group's projects that never chose, and new ones. */
@@ -13689,6 +13802,11 @@ export interface components {
             /** @default ghcr.io/aquasecurity/trivy-java-db:1 */
             trivy_java_db_source: string;
         };
+        /** @description A branch, and the commit it was seen at. */
+        SeenBranch: {
+            commit: string;
+            name: string;
+        };
         /**
          * @description A personal access token describing itself: what its holder may want to
          *     check (the owner's list says more: archive dates, OAuth refresh).
@@ -14069,9 +14187,23 @@ export interface components {
             /** @description The viewer may give it a release, and change the one it has. */
             can_release: boolean;
             commit?: components["schemas"]["CommitSummary"] | null;
+            /**
+             * Format: date-time
+             * @description When it was made; when its commit was, for one that is not annotated: git keeps nothing else.
+             */
+            created_at: string;
+            /** @description With `details`: the environments that run its commit. */
+            environments?: components["schemas"]["GraphEnvironment"][];
             /** @description Its release is immutable: it can be neither moved nor deleted. */
             immutable: boolean;
+            /** @description With `details`: the last version, by its number. None in a repository of several packages, each with its own. */
+            latest?: boolean;
             name: string;
+            /**
+             * @description With `details`: a version people wait for (`v1.2.0`), and not a patch (`v1.2.1`), what comes before
+             *     a version (`v1.2.0-rc.1`), nor another name.
+             */
+            notable?: boolean;
             /** @description A protected tag rule matches it. */
             protected: boolean;
             /** @description The name of the tag's release, if it has one. */
@@ -21916,7 +22048,7 @@ export interface operations {
             };
         };
     };
-    branches: {
+    branch_groups: {
         parameters: {
             query?: never;
             header?: never;
@@ -21927,6 +22059,42 @@ export interface operations {
         responses: {
             200: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchGroups"];
+                };
+            };
+        };
+    };
+    branches: {
+        parameters: {
+            query?: {
+                /** @description Part of the name (the one of exactly that name comes first). */
+                search?: string;
+                /** @description Page, from 1. */
+                page?: number;
+                /** @description At most 1000 (100 with `details`); 40 by default. */
+                per_page?: number;
+                /**
+                 * @description What the Branches and Tags pages show of each (the pickers do without). A branch: how far it is
+                 *     from the default one, its latest pipeline, its open merge request, the one it was merged by. A
+                 *     tag: whether it is a version people wait for, or the last one, and where it is deployed.
+                 */
+                details?: boolean;
+                /** @description Branches only: those of this group alone (`branch_groups` counts them). */
+                group?: components["schemas"]["BranchGroup"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    /** @description Branches matching */
+                    "x-total"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -22326,6 +22494,40 @@ export interface operations {
             };
         };
     };
+    versions: {
+        parameters: {
+            query?: {
+                /** @description Part of the name (the one of exactly that name comes first). */
+                search?: string;
+                /** @description Page, from 1. */
+                page?: number;
+                /** @description At most 1000 (100 with `details`); 40 by default. */
+                per_page?: number;
+                /**
+                 * @description What the Branches and Tags pages show of each (the pickers do without). A branch: how far it is
+                 *     from the default one, its latest pipeline, its open merge request, the one it was merged by. A
+                 *     tag: whether it is a version people wait for, or the last one, and where it is deployed.
+                 */
+                details?: boolean;
+                /** @description Branches only: those of this group alone (`branch_groups` counts them). */
+                group?: components["schemas"]["BranchGroup"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphVersions"];
+                };
+            };
+        };
+    };
     last_commits: {
         parameters: {
             query?: never;
@@ -22509,6 +22711,29 @@ export interface operations {
             };
         };
     };
+    delete_merged_branches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteMergedBranches"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedBranches"];
+                };
+            };
+        };
+    };
     raw: {
         parameters: {
             query?: never;
@@ -22636,21 +22861,24 @@ export interface operations {
     };
     tags: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Part of the name (the one of exactly that name comes first). */
-                search: string;
+                search?: string;
                 /** @description Page, from 1. */
-                page: number;
+                page?: number;
                 /** @description At most 1000 (100 with `details`); 40 by default. */
-                per_page: number;
+                per_page?: number;
                 /**
-                 * @description Branches only: each one's distance from the default branch, latest pipeline and open
-                 *     merge request (the Branches page; the branch pickers do without).
+                 * @description What the Branches and Tags pages show of each (the pickers do without). A branch: how far it is
+                 *     from the default one, its latest pipeline, its open merge request, the one it was merged by. A
+                 *     tag: whether it is a version people wait for, or the last one, and where it is deployed.
                  */
-                details: boolean;
+                details?: boolean;
+                /** @description Branches only: those of this group alone (`branch_groups` counts them). */
+                group?: components["schemas"]["BranchGroup"];
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

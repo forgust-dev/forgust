@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { flushSync } from "react-dom";
 import { Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { ArrowUp, Boxes, ChevronDown, CircleX, GitBranch, GitCommitHorizontal, Globe, Plus, Tag } from "lucide-react";
+import { ArrowUp, Boxes, ChevronDown, CircleX, GitBranch, GitCommitHorizontal, Plus, Tag } from "lucide-react";
 import { filesLink, qs, refName, type S } from "../../../api/client";
 import { Ring } from "../../../components/decide";
 import { span } from "../../../components/numbers";
@@ -13,6 +13,7 @@ import { BlockMark, BlockName, madeIn, markOf } from "../blockMark";
 import { blockTitle, blockTo, isWhole } from "../blocks";
 import { StackChip } from "../MrStack";
 import { FileNames, changeLines } from "../mapWords";
+import { Environments, Others } from "../reach";
 import { SignatureBadge } from "../Signatures";
 import { StatusIcon, isActive, statusWord } from "../ci/Status";
 import { clashAt, geometryOf, isRelease, laneAt, linesOf, type Drawn, type Geometry } from "./lines";
@@ -523,20 +524,6 @@ function together(all: BlockFiles[]): BlockFiles[] {
   return [...sum.values()].sort((a, b) => b.files - a.files);
 }
 
-/** The environments a commit is on: the first ones, and how many more. */
-function Environments({ web, of = [], most = 1 }: { web: string; of?: S["GraphEnvironment"][]; most?: number }) {
-  return (
-    <>
-      {of.slice(0, most).map((e) => (
-        <Link key={e.id} className="pill flow-env" to={`${web}/-/environments/${e.id}`} title={`${e.name} · ${moment(e.deployed_at)}`}>
-          <Globe size={12} aria-hidden /> <span className="ellipsis">{e.name}</span>
-        </Link>
-      ))}
-      <Others of={of.slice(most).map((e) => e.name)} />
-    </>
-  );
-}
-
 /** A commit's releases: the last one made, and how many more. */
 function Releases({ web, of }: { web: string; of: S["GraphRelease"][] }) {
   const [last, ...others] = [...of].sort((a, b) => b.released_at.localeCompare(a.released_at));
@@ -550,14 +537,6 @@ function Releases({ web, of }: { web: string; of: S["GraphRelease"][] }) {
     </>
   );
 }
-
-/** How many more there are, their names in its tip. */
-const Others = ({ of }: { of: string[] }) =>
-  of.length > 0 && (
-    <span className="more-count" title={listed(of)}>
-      +{of.length}
-    </span>
-  );
 
 /** What it changes, at a glance: the logo of each technology its blocks are made with, the most changed
  *  first, those blocks in its tip. */

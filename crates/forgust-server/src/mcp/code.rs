@@ -239,6 +239,7 @@ const OAUTH_WRITES: &[(&str, &str)] = &[
     ("POST", "/api/v1/projects/{id}/repository/commits"),
     ("POST", "/api/v1/projects/{id}/repository/commits/{sha}/cherry_pick"),
     ("POST", "/api/v1/projects/{id}/repository/commits/{sha}/revert"),
+    ("POST", "/api/v1/projects/{id}/repository/merged_branches/delete"),
     ("POST", "/api/v1/projects/{id}/repository/signatures"),
     ("POST", "/api/v1/projects/{id}/repository/tags"),
     ("DELETE", "/api/v1/projects/{id}/repository/tags/{*tag}"),

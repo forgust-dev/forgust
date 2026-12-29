@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 async fn pushed_project(srv: &TestServer) -> (Client, i64, std::path::PathBuf) {
     let owner = srv.user("olivia", false).await;
@@ -445,4 +445,265 @@ async fn long_lists_are_told_whole(pool: sqlx::PgPool) {
     assert_eq!(c.ok_get(&format!("{base}/tags?per_page=100&page=3")).await.as_array().unwrap().len(), 60);
     // a menu's: whole, in one request
     assert_eq!(c.ok_get(&format!("{base}/tags?per_page=1000")).await.as_array().unwrap().len(), 260);
+}
+
+const REPO: &str = "acme/platform/api";
+
+/// The names of a list of refs, by name.
+fn names(list: &Value) -> Vec<String> {
+    let mut out: Vec<String> = list.as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect();
+    out.sort();
+    out
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn branches_are_sorted_for_whoever_looks(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, rep) = (srv.user("olivia", false).await, srv.user("dana", false).await, srv.user("rita", false).await);
+    let (_org, _sub, proj) = org_project(&owner).await;
+    let api = format!("/api/v1/projects/{proj}");
+    for (user, role) in [("dana", "developer"), ("rita", "reporter")] {
+        owner.ok_post(&format!("{api}/members"), json!({ "username": user, "access_level": role })).await;
+    }
+    let work = srv.work_dir("branches");
+    seed_repo(&work).await;
+    let send = async |who: &str, what: &str| {
+        must(git(&work, &["push", "-q", &srv.http_url(who, REPO), what]).await);
+        wait_jobs(&srv.state).await;
+    };
+    send("olivia", "main").await;
+    // a branch of one commit, by Ada, whom nobody here knows
+    let commit = async |name: &str, from: &str, env: &[(&str, &str)]| {
+        must(git(&work, &["checkout", "-q", "-B", name, from]).await);
+        let file = format!("{}.md", name.replace('/', "-"));
+        let before = std::fs::read_to_string(work.join(&file)).unwrap_or_default();
+        std::fs::write(work.join(&file), format!("{before}{name}\n")).unwrap();
+        must(git(&work, &["add", "."]).await);
+        must(git_env(&work, &["commit", "-q", "-m", name], env).await);
+    };
+    let merged = async |name: &str, into: &str, method: &str| {
+        let m =
+            owner.ok_post(&format!("{api}/merge_requests"), json!({ "source_branch": name, "target_branch": into, "title": name })).await;
+        owner.ok_post(&format!("{api}/merge_requests/{}/merge", m["iid"]), json!({ "method": method })).await;
+        wait_jobs(&srv.state).await;
+    };
+    let long_ago = [("GIT_AUTHOR_DATE", "2024-01-10T10:00:00Z"), ("GIT_COMMITTER_DATE", "2024-01-10T10:00:00Z")];
+    let wrote = [("GIT_AUTHOR_EMAIL", "Olivia@example.com")];
+
+    commit("feat/pushed", "main", &[]).await;
+    send("olivia", "feat/pushed").await;
+    commit("feat/wrote", "main", &wrote).await;
+    send("dana", "feat/wrote").await;
+    for name in ["feat/theirs", "feat/opened", "feat/merged", "feat/squashed", "feat/again", "feat/kept", "epic", "develop", "feat/by-hand"]
+    {
+        commit(name, "main", &[]).await;
+        send("dana", name).await;
+    }
+    commit("old/spike", "main", &long_ago).await;
+    send("dana", "old/spike").await;
+    commit("stacked", "epic", &[]).await;
+    send("dana", "stacked").await;
+    owner.ok_post(&format!("{api}/merge_requests"), json!({ "source_branch": "feat/opened", "title": "Opened" })).await;
+    merged("feat/merged", "main", "merge").await;
+    merged("feat/squashed", "main", "squash").await;
+    merged("feat/again", "main", "squash").await;
+    merged("feat/kept", "main", "merge").await;
+    merged("stacked", "epic", "squash").await;
+    // merged by hand, one of them a branch that goes on by its name
+    must(git(&work, &["fetch", "-q", &srv.http_url("olivia", REPO), "main"]).await);
+    must(git(&work, &["checkout", "-q", "-B", "main", "FETCH_HEAD"]).await);
+    must(git(&work, &["merge", "-q", "--no-ff", "-m", "By hand", "feat/by-hand", "develop"]).await);
+    send("olivia", "main").await;
+    // pushed to since it was merged; protected; made here a moment ago, with nothing yet
+    commit("feat/again", "feat/again", &[]).await;
+    send("dana", "feat/again").await;
+    owner.ok_post(&format!("{api}/protected_branches"), json!({ "name": "feat/kept" })).await;
+    dev.ok_post(&format!("{api}/repository/branches"), json!({ "branch": "feat/new", "ref": "main" })).await;
+
+    let groups = async |c: &Client| {
+        let g = c.ok_get(&format!("{api}/repository/branch_groups")).await;
+        assert_eq!((&g["default"]["name"], &g["default"]["protected"]), (&json!("main"), &json!(true)), "{g}");
+        for of in ["mine", "active", "merged"] {
+            assert_eq!(g[of]["total"].as_u64(), g[of]["branches"].as_array().map(|l| l.len() as u64), "{of}: {g}");
+        }
+        (names(&g["mine"]["branches"]), names(&g["active"]["branches"]), names(&g["merged"]["branches"]), g["quiet"].as_u64().unwrap())
+    };
+    let done = ["feat/by-hand", "feat/merged", "feat/squashed", "stacked"].map(String::from).to_vec();
+    let list = |l: &[&str]| l.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    // the owner pushed one, wrote one, opened the merge request of one
+    assert_eq!(
+        groups(&owner).await,
+        (
+            list(&["feat/opened", "feat/pushed", "feat/wrote"]),
+            list(&["develop", "epic", "feat/again", "feat/kept", "feat/new", "feat/theirs"]),
+            done.clone(),
+            1
+        )
+    );
+    // what one pushed is one's own, however old its commit is; the branches everybody merges into are nobody's
+    assert_eq!(
+        groups(&dev).await,
+        (
+            list(&["feat/again", "feat/new", "feat/opened", "feat/theirs", "feat/wrote", "old/spike"]),
+            list(&["develop", "epic", "feat/kept", "feat/pushed"]),
+            done.clone(),
+            0
+        )
+    );
+    let (mine, active, ..) = groups(&rep).await;
+    assert_eq!((mine.len(), active.len()), (0, 9));
+
+    // a group whole, a page at a time, searched
+    let of = async |c: &Client, which: &str| names(&c.ok_get(&format!("{api}/repository/branches?{which}")).await);
+    assert_eq!(of(&owner, "group=merged").await, done);
+    assert_eq!(of(&owner, "group=quiet").await, ["old/spike"]);
+    assert_eq!(of(&owner, "group=merged&search=feat").await, done[..3]);
+    assert_eq!(of(&owner, "group=merged&per_page=3&page=2").await.len(), 1);
+    let seen = owner.ok_get(&format!("{api}/repository/branches?group=merged&details=true")).await;
+    let by = |name: &str| seen.as_array().unwrap().iter().find(|b| b["name"] == name).unwrap().clone();
+    assert_eq!(
+        (by("feat/squashed")["merged"]["title"].as_str(), by("feat/by-hand")["merged"].clone()),
+        (Some("feat/squashed"), Value::Null)
+    );
+
+    // deleted together, but for what changed since they were seen: one was pushed to, another has a merge
+    // request open; and one that never was merged
+    commit("feat/by-hand", "feat/by-hand", &[]).await;
+    send("dana", "feat/by-hand").await;
+    owner.ok_post(&format!("{api}/merge_requests"), json!({ "source_branch": "stacked", "title": "Stacked, into main" })).await;
+    let theirs = must(git(&work, &["rev-parse", "feat/theirs"]).await);
+    let mut asked: Vec<Value> =
+        seen.as_array().unwrap().iter().map(|b| json!({ "name": b["name"], "commit": b["commit"]["id"] })).collect();
+    asked.push(json!({ "name": "feat/theirs", "commit": theirs }));
+    let delete = format!("{api}/repository/merged_branches/delete");
+    assert_eq!(rep.post(&delete, json!({ "branches": asked })).await.0, 403);
+    let answer = dev.ok_post(&delete, json!({ "branches": asked })).await;
+    let sorted = |l: &Value| {
+        let mut l: Vec<String> = serde_json::from_value(l.clone()).unwrap();
+        l.sort();
+        l
+    };
+    assert_eq!(sorted(&answer["deleted"]), ["feat/merged", "feat/squashed"]);
+    assert_eq!(sorted(&answer["kept"]), ["feat/by-hand", "feat/theirs", "stacked"]);
+    wait_jobs(&srv.state).await;
+    assert_eq!(of(&owner, "group=merged").await, Vec::<String>::new());
+    let left = of(&owner, "per_page=100").await;
+    assert!(!left.contains(&"feat/merged".to_string()) && left.contains(&"stacked".to_string()), "{left:?}");
+    let told = srv.audit_events("merged_branches_deleted").await;
+    assert_eq!((told.len(), told[0].1, &told[0].2["count"]), (1, Some(proj), &json!(2)));
+    assert_eq!(sorted(&told[0].2["branches"]), ["feat/merged", "feat/squashed"]);
+    // nothing left of them: nothing done, nothing said
+    let again = dev.ok_post(&delete, json!({ "branches": asked })).await;
+    assert_eq!(sorted(&again["deleted"]), Vec::<String>::new());
+    assert_eq!(srv.audit_events("merged_branches_deleted").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn a_version_says_what_it_brought(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let owner = srv.user("olivia", false).await;
+    let (_org, _sub, proj) = org_project(&owner).await;
+    let repo = format!("/api/v1/projects/{proj}/repository");
+    let work = srv.work_dir("versions");
+    let day = std::cell::Cell::new(1);
+    // a commit a day
+    let commit = async |title: &str| {
+        let at = format!("2026-03-{:02}T10:00:00Z", day.replace(day.get() + 1));
+        std::fs::write(work.join("log.md"), &at).unwrap();
+        must(git(&work, &["add", "."]).await);
+        must(git_env(&work, &["commit", "-q", "-m", title], &[("GIT_AUTHOR_DATE", &at), ("GIT_COMMITTER_DATE", &at)]).await);
+    };
+    let tag = async |names: &[&str]| {
+        for name in names {
+            must(git(&work, &["tag", name]).await);
+        }
+    };
+    must(git(&work, &["init", "-q", "-b", "main"]).await);
+    commit("start").await;
+    commit("feat: zero").await;
+    tag(&["v0.1.0"]).await;
+    for title in ["feat: one", "fix: two", "docs: three", "feat!: four"] {
+        commit(title).await;
+    }
+    tag(&["v0.2.0"]).await;
+    // a patch, on a branch of its own
+    must(git(&work, &["checkout", "-q", "-b", "release/0.2"]).await);
+    commit("fix: five").await;
+    tag(&["v0.2.1"]).await;
+    must(git(&work, &["checkout", "-q", "main"]).await);
+    commit("feat: six").await;
+    tag(&["v0.3.0-rc.1"]).await;
+    commit("fix: seven").await;
+    // a name for the last version of its number, and one that is no version
+    tag(&["v0.3.0", "v0", "stable"]).await;
+    commit("chore: eight").await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "main", "--tags"]).await);
+    wait_jobs(&srv.state).await;
+
+    let versions = async |which: &str| owner.ok_get(&format!("{repo}/graph/versions{which}")).await;
+    let read = |v: &Value| {
+        let n = |k: &str| v[k].as_u64().unwrap();
+        (
+            v["name"].as_str().unwrap().to_string(),
+            v["since"].as_str().map(String::from),
+            [n("commits"), n("features"), n("fixes"), n("others"), n("breaking")],
+        )
+    };
+    let says = |name: &str, since: Option<&str>, counts: [u64; 5]| (name.to_string(), since.map(String::from), counts);
+    let all = versions("").await;
+    let mut told: Vec<_> = all["versions"].as_array().unwrap().iter().map(read).collect();
+    told.sort();
+    assert_eq!(
+        told,
+        [
+            says("v0", Some("v0.2.1"), [2, 1, 1, 0, 0]),
+            // the first: how many there were, nothing of what they are
+            says("v0.1.0", None, [2, 0, 0, 0, 0]),
+            says("v0.2.0", Some("v0.1.0"), [4, 2, 1, 1, 1]),
+            says("v0.2.1", Some("v0.2.0"), [1, 0, 1, 0, 0]),
+            // what is not out yet is passed over by the version it was for
+            says("v0.3.0", Some("v0.2.1"), [2, 1, 1, 0, 0]),
+            says("v0.3.0-rc.1", Some("v0.2.1"), [1, 1, 0, 0, 0]),
+        ]
+    );
+    assert_eq!(read(&all["next"]), says("main", Some("v0.3.0"), [1, 0, 0, 1, 0]));
+    assert_eq!(versions("?search=v0.2").await["next"], Value::Null);
+    assert_eq!(versions("?page=2&per_page=2").await["next"], Value::Null);
+
+    // which one is the last, which are waited for, and where one runs
+    let sha = must(git(&work, &["rev-parse", "v0.2.0"]).await);
+    let env: i64 = sqlx::query_scalar(
+        "INSERT INTO environments (project_id, name, slug, tier) VALUES ($1, 'live', 'live', 'production') RETURNING id",
+    )
+    .bind(proj)
+    .fetch_one(&srv.state.db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO deployments (project_id, iid, environment_id, ref, tag, sha, status, finished_at) VALUES ($1, 1, $2, 'v0.2.0', true, $3, 'success', now())")
+        .bind(proj)
+        .bind(env)
+        .bind(&sha)
+        .execute(&srv.state.db)
+        .await
+        .unwrap();
+    let tags = owner.ok_get(&format!("{repo}/tags?details=true")).await;
+    let with = |k: &str| names(&tags.as_array().unwrap().iter().filter(|t| t[k] == json!(true)).cloned().collect());
+    assert_eq!(with("latest"), ["v0.3.0"]);
+    assert_eq!(with("notable"), ["v0", "v0.1.0", "v0.2.0", "v0.3.0"]);
+    let live: Vec<_> =
+        tags.as_array().unwrap().iter().filter(|t| t["environments"][0]["name"] == "live").map(|t| t["name"].clone()).collect();
+    assert_eq!(live, ["v0.2.0"]);
+    // the last made first; those made together, by their number
+    let order: Vec<&str> = tags.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(order[..3], ["v0.3.0", "v0", "stable"], "{order:?}");
+    assert_eq!(tags[0]["created_at"], "2026-03-09T10:00:00Z");
+    // a picker's list says none of it
+    let plain = owner.ok_get(&format!("{repo}/tags")).await;
+    assert!(plain.as_array().unwrap().iter().all(|t| t["latest"].is_null() && t["environments"].is_null()), "{plain}");
+
+    // nothing since the last version: said, not left out
+    tag(&["v0.4.0"]).await;
+    must(git(&work, &["push", "-q", &srv.http_url("olivia", REPO), "v0.4.0"]).await);
+    wait_jobs(&srv.state).await;
+    assert_eq!(read(&versions("").await["next"]), says("main", Some("v0.4.0"), [0; 5]));
 }

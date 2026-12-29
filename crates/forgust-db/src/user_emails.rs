@@ -117,6 +117,11 @@ pub async fn reserved_by(e: impl PgExecutor<'_>, email: &str) -> Result<Option<i
     .await
 }
 
+/// The confirmed addresses of an account, lowercase.
+pub async fn confirmed(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<String>> {
+    sqlx::query_scalar!(r#"SELECT email AS "email!" FROM confirmed_emails WHERE user_id = $1"#, user_id).fetch_all(e).await
+}
+
 /// The account that confirmed `email` (its own address or an extra one).
 pub async fn confirmed_owner(e: impl PgExecutor<'_>, email: &str) -> Result<Option<i64>> {
     sqlx::query_scalar!(r#"SELECT user_id AS "user_id!" FROM confirmed_emails WHERE email = lower($1) LIMIT 1"#, email)

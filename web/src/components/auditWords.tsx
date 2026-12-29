@@ -135,6 +135,7 @@ const WAYS: Record<string, (d: Details, self: boolean) => Way> = {
   ci_variable_set: (d) => ({ way: d.previous == null ? "added" : "changed" }),
 
   // code
+  merged_branches_deleted: byCount,
   web_commit: (d) => (d.files != null ? { way: "files", count: n(d.files) } : { way: "plain" }),
   change_reverted: replayed,
   change_cherry_picked: replayed,

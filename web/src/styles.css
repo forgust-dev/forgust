@@ -11110,7 +11110,7 @@ a.flow-block:hover {
   padding: 0 4px;
 }
 /* room for the letters that go under the line */
-.flow :is(.ref-chip, .pill) > .ellipsis {
+:is(.flow, .versions) :is(.ref-chip, .pill) > .ellipsis {
   line-height: 18px;
 }
 .flow-clock {
@@ -11756,60 +11756,25 @@ a.flow-block:hover {
   font-size: 13.5px;
   font-variant-ligatures: none;
 }
-/* a branch or a tag on one line: its name and marks, when it last changed and by whom, its sha;
-   a branch also its distance from the default branch, its pipeline and its merge request */
-.ref-list {
+.branches,
+.versions-box {
   container: refs / inline-size;
 }
-.ref-row {
-  gap: 12px;
-}
-/* its name comes first: its marks go under it before they cut it, and the rest gives way */
+/* a name, whole, on more lines if it must, then its marks */
 .ref-main {
   display: flex;
-  flex: 1 1 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: 4px 7px;
   min-width: 0;
 }
-.ref-main > .ref-name,
-.ref-main > .pill {
-  max-width: 100%;
-}
-.ref-main > .pill > .ellipsis {
+.ref-main > :is(.ref-name, .version-name) {
   min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
-.ref-updated {
-  /* as wide in every row, so the columns line up: the author's whole name where the branch's
-     has its room */
-  flex: none;
-  width: clamp(9.5em, 100cqw - 790px, 22em);
-  color: var(--text-muted);
-  font-size: 12.5px;
-}
-.ref-distance {
-  flex: none;
-  width: 10em;
-  color: var(--text-muted);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.ref-ci {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-}
-.ref-ci > a {
-  display: inline-flex;
-}
-/* the branch or tag icon on the name's line, not above it */
-.ref-row > .row-icon {
-  align-self: center;
-  margin-top: 0;
+.ref-main > a:is(.ref-name, .version-name):hover {
+  color: var(--accent);
 }
 /* the default branch and what is protected, read at a glance: the marks in the text's color,
    the default branch's name in bold (still an attribute's grey outline, no color) */
@@ -11818,96 +11783,428 @@ a.flow-block:hover {
   color: var(--text);
   font-weight: 600;
 }
-.ref-default .ref-name {
+
+/* ---- the branches (pages/project/Branches.tsx): the default one, then a card for each group under its name. A row says
+   whose last commit it has and what that says, how far it is from the default branch, and what it waits for: the same
+   columns in every group, empty where there is nothing to say */
+.branch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+.list.rows > .branch-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 190px 18px 178px var(--control-h);
+  gap: 0 14px;
+  min-height: 62px;
+}
+.branch-row .ref-name {
+  font-weight: 600;
+}
+.branch-row.ref-default .ref-name {
   font-weight: 700;
 }
-.ref-default > .row-icon {
-  color: var(--text);
-}
-/* not .ref-mr: that is a merge request's reference in a text, as the server writes it */
-.ref-request {
-  display: inline-flex;
-  flex: none;
-  width: 8.5em;
-}
-.ref-request-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+/* its commit on one line, cut where it must be: when it was stays whole */
+.branch-says > .row-meta {
+  flex-wrap: nowrap;
   font-size: 13px;
 }
-/* every cell is there in every row, empty or not, so the columns line up; an empty slot
-   keeps a button's height, so a row without Compare or Delete is as tall as the others */
-.ref-cells {
-  display: contents;
-}
-/* what acts on a branch or tag (its merge request or release, archives, Compare, Delete): cells
-   of their own here, one group at the row's end on a phone */
-.ref-acts {
-  display: contents;
-}
-.ref-slot {
-  display: inline-flex;
+.branch-says > .row-meta > .ref-when {
   flex: none;
+}
+.branch-next {
+  display: contents;
+}
+.ref-ci,
+.ref-slot,
+.ref-request {
+  display: inline-flex;
   align-items: center;
+}
+.ref-ci,
+.ref-slot {
   justify-content: center;
-  width: var(--control-h);
-  height: var(--control-h);
 }
-.ref-release {
+.ref-ci > a {
   display: inline-flex;
-  flex: none;
-  justify-content: flex-end;
-  width: 9.5em;
 }
-/* where the columns would leave the name no room (a phone, a small window) it has the line, and
-   what follows stands under it */
+.ref-request > .state:hover {
+  text-decoration: none;
+}
+.ref-nothing {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+/* on a phone, with what it waits for */
+.ref-since {
+  display: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+/* how far it is from the default branch, on both sides of a line */
+.ref-gap {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.ref-gap > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 20px;
+  padding: 0 7px;
+}
+.ref-gap > :first-child {
+  justify-content: flex-end;
+  border-right: 1.5px solid var(--border-strong);
+}
+.ref-gap i {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+.ref-gap > :last-child i {
+  background: var(--text-muted);
+}
+/* over a group: what it is, how many, and, over the first one, what the columns are */
+.branch-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+.branch-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.branch-title > h2,
+.branch-quiet > h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.branch-act {
+  justify-self: end;
+}
+.branch-head > .ref-gap {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.branch-head > .ref-gap > :first-child {
+  border-color: transparent;
+}
+/* the whole of a group; those nobody touches, one line that leads to them; and back */
+.branch-all,
+.branch-quiet,
+.branch-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.list.rows > .branch-all {
+  gap: 4px;
+  padding-block: 9px;
+}
+.branch-quiet {
+  gap: 8px;
+  color: var(--text);
+}
+.branch-back {
+  justify-self: start;
+  margin-bottom: -8px;
+}
+:is(.branch-all, .branch-quiet, .branch-back):hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+/* the branches about to go, by their names */
+.ref-names {
+  /* cut in the middle of a name, when more wait under */
+  max-height: calc(9.5lh + 9px);
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  list-style: none;
+  font: 12.5px/1.7 var(--mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+}
+@container refs (width >= 860px) {
+  /* the names of the columns over them */
+  .branch-head:has(> .ref-gap) {
+    grid-template-columns: minmax(0, 1fr) 190px calc(18px + 178px + var(--control-h) + 28px);
+    padding-right: 17px;
+  }
+  .branch-head > .ref-gap + .branch-act {
+    margin-right: -17px;
+  }
+}
 @container refs (width < 860px) {
-  .list.rows > .ref-row {
-    flex-wrap: wrap;
-    row-gap: 4px;
+  .list.rows > .branch-row {
+    grid-template-columns: 24px minmax(0, 1fr) 18px 178px var(--control-h);
   }
-  /* on the name's line, when its marks take one more */
-  .ref-row > .row-icon {
-    align-self: flex-start;
-    margin-top: 2px;
-  }
-  .ref-main {
-    flex-basis: calc(100% - 40px);
-  }
-  .ref-updated {
-    width: auto;
-  }
-  .ref-acts:not(:has(a, button)) {
+  .ref-gap {
     display: none;
   }
-  .ref-cells {
+}
+/* a phone: what it waits for, and since when, under its name */
+@container refs (width < 560px) {
+  .list.rows > .branch-row {
+    grid-template: "face says slot" auto "face next next" auto / 24px minmax(0, 1fr) var(--control-h);
+    gap: 0 12px;
+  }
+  .branch-row > .avatar {
+    grid-area: face;
+    align-self: start;
+  }
+  .branch-row > .ref-slot {
+    grid-area: slot;
+    align-self: start;
+  }
+  .branch-next {
     display: flex;
-    flex-basis: 100%;
+    grid-area: next;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
-    padding-left: 28px;
+    gap: 6px 10px;
+    margin-top: 8px;
   }
-  /* no column to keep: an empty cell takes no room */
-  .ref-cells > :empty:not(.ref-slot),
-  .ref-acts > :empty:not(.ref-slot) {
+  .branch-next > :empty {
     display: none;
   }
-  /* what acts on the row ends it, together, under the rest where long words take its room */
-  .ref-acts {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    margin-left: auto;
+  .branch-says > .row-meta > :first-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
   }
-  .ref-release,
-  .ref-request {
-    width: auto;
+  .branch-says .ref-when {
+    display: none;
   }
-  .ref-distance {
-    width: auto;
-    text-align: left;
+  .ref-since {
+    display: inline;
+  }
+}
+
+/* ---- the tags (pages/project/Tags.tsx): version after version down a line, the last one first, what each brought at its
+   right, as wide as it is many */
+.versions {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+.version {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px auto;
+  align-items: center;
+  gap: 0 20px;
+  padding: 13px 16px 13px 62px;
+}
+.version::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 27px;
+  border-left: 2px solid var(--border-strong);
+  content: "";
+}
+.version:first-child::before {
+  top: 26px;
+}
+.version:last-child::before {
+  bottom: auto;
+  height: 26px;
+}
+/* it is not there yet */
+.version.next::before {
+  border-left-style: dashed;
+}
+.version-node {
+  position: absolute;
+  top: 21px;
+  left: 21px;
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--bg);
+  border-radius: 50%;
+  background: var(--text-muted);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.version.minor > .version-node {
+  top: 23px;
+  left: 23px;
+  width: 10px;
+  height: 10px;
+  border-width: 2px;
+}
+.version.latest > .version-node {
+  top: 19px;
+  left: 19px;
+  width: 18px;
+  height: 18px;
+  border-width: 3px;
+  background: var(--text);
+}
+.version.next > .version-node {
+  top: 20px;
+  left: 22px;
+  width: 12px;
+  height: 12px;
+  border: 0;
+  background: var(--bg);
+  box-shadow: 0 0 0 2px var(--border-strong);
+}
+.version-says {
+  min-width: 0;
+}
+.version .ref-main {
+  gap: 4px 10px;
+}
+.version-name {
+  font-size: 16.5px;
+  font-weight: 700;
+}
+.version.minor .version-name {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+/* what it brought comes after the rows: the room for it is there */
+.version-came {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 9em;
+  min-height: 1lh;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.version-came > a,
+.version-release {
+  color: inherit;
+}
+.version-came > a:hover {
+  color: var(--accent);
+}
+.version-breaks {
+  color: var(--warn);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.version-release > svg {
+  margin-right: 3px;
+  vertical-align: -2px;
+}
+.version-bar {
+  display: flex;
+  gap: 2px;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 9px;
+}
+.version-bar > i {
+  min-width: 3px;
+  background: var(--border-strong);
+}
+.version-bar > .features {
+  background: var(--ok);
+}
+.version-bar > .fixes {
+  background: var(--info);
+}
+.version-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.version-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.version-key .dot {
+  color: var(--border-strong);
+}
+.version-key .features {
+  color: var(--ok);
+}
+.version-key .fixes {
+  color: var(--info);
+}
+.version.next > .version-key {
+  grid-column: 2 / -1;
+}
+.version-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px 12px;
+}
+.version-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+@container refs (width < 860px) {
+  .version {
+    grid-template-columns: minmax(0, 1fr) 130px auto;
+    gap: 0 16px;
+  }
+}
+/* a phone: what it brought under what is said of it, and its source an icon */
+@container refs (width < 560px) {
+  .version {
+    grid-template: "name acts" auto "facts facts" auto "room room" auto / minmax(0, 1fr) auto;
+    gap: 0 8px;
+    padding: 11px 12px 11px 51px;
+  }
+  .version-says {
+    display: contents;
+  }
+  .version .ref-main {
+    grid-area: name;
+  }
+  .version .row-meta {
+    grid-area: facts;
+  }
+  .version-acts {
+    grid-area: acts;
+    align-self: start;
+  }
+  .version-room {
+    grid-area: room;
+    min-height: 7px;
+    margin-top: 9px;
+  }
+  .version.next > .version-key {
+    grid-area: room;
+    margin-top: 6px;
+  }
+  .version-foot {
+    justify-content: flex-start;
+    padding-left: 51px;
+  }
+  .btn.version-source {
+    width: var(--control-h);
+    height: var(--control-h);
+    padding: 0;
+    justify-content: center;
+  }
+  .version-source > :not(svg:first-child) {
+    display: none;
   }
 }
 .row-title .pill {

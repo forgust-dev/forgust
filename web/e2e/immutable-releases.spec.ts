@@ -34,9 +34,16 @@ test("a release made while the setting is on keeps its files and its tag", async
     await expect(page.getByRole("link", { name: "handbook" })).toBeVisible();
 
     // its tag has no Delete, the other's has
-    await page.goto(`${web}/-/tags`);
-    await expect(page.getByRole("button", { name: "Delete tag v0" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Delete tag v1" })).toHaveCount(0);
+    const actions = async (tag: string) => {
+      await page.goto(`${web}/-/tags`);
+      await page.getByRole("button", { name: `Actions for ${tag}`, exact: true }).click();
+      await expect(page.getByRole("menuitem", { name: "See the commit" })).toBeVisible();
+    };
+    const del = page.getByRole("menuitem", { name: "Delete" });
+    await actions("v0");
+    await expect(del).toBeVisible();
+    await actions("v1");
+    await expect(del).toHaveCount(0);
 
     // deleted, its tag's name is not used again, which is said first
     await page.goto(`${web}/-/releases/v1`);
@@ -45,8 +52,9 @@ test("a release made while the setting is on keeps its files and its tag", async
     await expect(asked).toContainText("can't be used again");
     await asked.getByRole("button", { name: "Delete release" }).click();
     await expect(page).toHaveURL(new RegExp(`${web}/-/releases$`));
-    await page.goto(`${web}/-/tags`);
-    await expect(page.getByRole("button", { name: "Delete tag v1" })).toBeVisible();
+    await actions("v1");
+    await expect(del).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Create release" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Create release" })).toHaveCount(0);
   } finally {
     await remove();
