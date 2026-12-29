@@ -133,9 +133,9 @@ export function useSideNotes(p: S["ProjectDetail"] | null, ref: string, sections
   else if (next && days <= 14) note(`${web}/-/milestones`, { text: days === 0 ? t("notes.today", { name: next.title }) : days === 1 ? t("notes.tomorrow", { name: next.title }) : t("notes.in_days", { name: next.title, count: days }) });
   if (a && a.assigned_issues > 0) note(`${web}/-/issues`, { text: t("notes.assigned", { count: a.assigned_issues }) });
   if (a && a.review_requests > 0) note(`${web}/-/merge_requests`, { text: t("notes.to_review", { count: a.review_requests }), tone: "warn" });
-  // a schedule still on, whose last run failed: nobody watches it run
+  // a schedule still on, whose last run failed: nobody watches it run (one may have no name)
   const broken = a?.failed_schedules ?? [];
-  if (broken.length) note(`${web}/-/pipeline_schedules`, { text: broken.length > 1 ? t("notes.failed_count", { count: broken.length }) : t("notes.failed", { name: broken[0] }), tone: "danger" });
+  if (broken.length) note(`${web}/-/pipeline_schedules`, { text: broken.length > 1 || !broken[0] ? t("notes.failed_count", { count: broken.length }) : t("notes.failed", { name: broken[0] }), tone: "danger" });
   const files = drafts.data ? Object.keys(drafts.data.drafts).length : 0;
   if (files > 0) note(filesTo, { text: t("notes.not_committed", { count: files }), tone: "warn" });
   held.current = { id, notes };
