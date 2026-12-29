@@ -129,7 +129,7 @@
     "nothing_in_titles": "Nothing in {{place}} has “{{term}}” in its title.",
     "gone": {
       "project": "The project this search was for is no longer here, or you cannot see it. <a>Search everywhere</a> instead.",
-      "group": "The group this search was for is no longer here, or you cannot see it. <a>Search everywhere</a> instead."
+      "group": "The organization or group this search was for is no longer here, or you cannot see it. <a>Search everywhere</a> instead."
     },
     "by": "by {{name}}",
     "filter": {

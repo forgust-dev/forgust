@@ -129,7 +129,7 @@
     "nothing_in_titles": "Dans {{place}}, aucun titre ne contient « {{term}} ».",
     "gone": {
       "project": "Le projet de cette recherche n’existe plus, ou vous ne pouvez pas le voir. <a>Cherchez plutôt partout</a>.",
-      "group": "Le groupe de cette recherche n’existe plus, ou vous ne pouvez pas le voir. <a>Cherchez plutôt partout</a>."
+      "group": "L’organisation ou le groupe de cette recherche n’existe plus, ou vous ne pouvez pas y accéder. <a>Cherchez plutôt partout</a>."
     },
     "by": "par {{name}}",
     "filter": {

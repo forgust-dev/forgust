@@ -129,7 +129,7 @@
     "nothing_in_titles": "En {{place}} nada tiene «{{term}}» en el título.",
     "gone": {
       "project": "El proyecto de esta búsqueda ya no existe o no puedes verlo. <a>Busca en todas partes</a>.",
-      "group": "El grupo de esta búsqueda ya no existe o no puedes verlo. <a>Busca en todas partes</a>."
+      "group": "La organización o el grupo de esta búsqueda ya no existe o no tienes acceso. <a>Busca en todas partes</a>."
     },
     "by": "por {{name}}",
     "filter": {
