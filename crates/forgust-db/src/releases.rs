@@ -19,6 +19,8 @@ pub struct Release {
     pub released_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Its tag and its links can't change.
+    pub immutable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -38,7 +40,8 @@ pub async fn list(e: impl PgExecutor<'_>, project_id: i64, limit: i64, offset: i
     sqlx::query_as!(
         Release,
         r#"SELECT r.id, r.project_id, r.tag_name, r.name, r.description, r.author_id, u.username AS "author_username?",
-                u.name AS "author_name?", r.released_at, r.created_at, r.updated_at
+                u.name AS "author_name?", r.released_at, r.created_at, r.updated_at,
+                EXISTS (SELECT 1 FROM immutable_release_tags k WHERE k.project_id = r.project_id AND k.tag_name = r.tag_name) AS "immutable!"
            FROM releases r LEFT JOIN users u ON u.id = r.author_id
           WHERE r.project_id = $1 ORDER BY r.released_at DESC, r.id DESC LIMIT $2 OFFSET $3"#,
         project_id,
@@ -78,7 +81,8 @@ pub async fn find(e: impl PgExecutor<'_>, project_id: i64, tag_name: &str) -> Re
     sqlx::query_as!(
         Release,
         r#"SELECT r.id, r.project_id, r.tag_name, r.name, r.description, r.author_id, u.username AS "author_username?",
-                u.name AS "author_name?", r.released_at, r.created_at, r.updated_at
+                u.name AS "author_name?", r.released_at, r.created_at, r.updated_at,
+                EXISTS (SELECT 1 FROM immutable_release_tags k WHERE k.project_id = r.project_id AND k.tag_name = r.tag_name) AS "immutable!"
            FROM releases r LEFT JOIN users u ON u.id = r.author_id
           WHERE r.project_id = $1 AND r.tag_name = $2"#,
         project_id,
@@ -93,7 +97,8 @@ pub async fn for_tags(e: impl PgExecutor<'_>, project_id: i64, tags: &[String]) 
     sqlx::query_as!(
         Release,
         r#"SELECT r.id, r.project_id, r.tag_name, r.name, r.description, r.author_id, u.username AS "author_username?",
-                u.name AS "author_name?", r.released_at, r.created_at, r.updated_at
+                u.name AS "author_name?", r.released_at, r.created_at, r.updated_at,
+                EXISTS (SELECT 1 FROM immutable_release_tags k WHERE k.project_id = r.project_id AND k.tag_name = r.tag_name) AS "immutable!"
            FROM releases r LEFT JOIN users u ON u.id = r.author_id
           WHERE r.project_id = $1 AND r.tag_name = ANY($2)"#,
         project_id,
@@ -103,14 +108,13 @@ pub async fn for_tags(e: impl PgExecutor<'_>, project_id: i64, tags: &[String]) 
     .await
 }
 
-/// Delete the releases of deleted tags; returns them (for webhooks).
-pub async fn delete_for_tags(e: impl PgExecutor<'_>, project_id: i64, tags: &[String]) -> Result<Vec<String>> {
-    sqlx::query_scalar!("DELETE FROM releases WHERE project_id = $1 AND tag_name = ANY($2) RETURNING tag_name", project_id, tags)
-        .fetch_all(e)
-        .await
+pub async fn delete_many(e: impl PgExecutor<'_>, ids: &[i64]) -> Result<()> {
+    sqlx::query!("DELETE FROM releases WHERE id = ANY($1)", ids).execute(e).await?;
+    Ok(())
 }
 
-/// `None` when the tag already has a release.
+/// `None` when the tag already has a release, or had an immutable one.
+#[allow(clippy::too_many_arguments)]
 pub async fn create(
     e: impl PgExecutor<'_>,
     project_id: i64,
@@ -119,17 +123,23 @@ pub async fn create(
     description: &str,
     author_id: Option<i64>,
     released_at: Option<DateTime<Utc>>,
+    immutable: bool,
 ) -> Result<Option<i64>> {
     sqlx::query_scalar!(
-        "INSERT INTO releases (project_id, tag_name, name, description, author_id, released_at)
-         VALUES ($1, $2, $3, $4, $5, coalesce($6, now()))
-         ON CONFLICT (project_id, tag_name) DO NOTHING RETURNING id",
+        r#"WITH made AS (
+               INSERT INTO releases (project_id, tag_name, name, description, author_id, released_at)
+               SELECT $1, $2, $3, $4, $5, coalesce($6, now())
+                WHERE NOT EXISTS (SELECT 1 FROM immutable_release_tags WHERE project_id = $1 AND tag_name = $2)
+               ON CONFLICT (project_id, tag_name) DO NOTHING RETURNING id),
+           kept AS (INSERT INTO immutable_release_tags (project_id, tag_name) SELECT $1, $2 FROM made WHERE $7)
+           SELECT id AS "id!" FROM made"#,
         project_id,
         tag_name,
         name,
         description,
         author_id,
-        released_at
+        released_at,
+        immutable
     )
     .fetch_optional(e)
     .await
@@ -209,6 +219,41 @@ pub async fn delete_link(e: impl PgExecutor<'_>, release_id: i64, link_id: i64) 
         link_id
     )
     .fetch_optional(e)
+    .await
+}
+
+// ---------------------------------------------------------------- immutable releases
+
+/// Whether the releases made in a project from now on are immutable.
+pub async fn immutable(e: impl PgExecutor<'_>, project_id: i64) -> Result<bool> {
+    Ok(sqlx::query_scalar!("SELECT immutable_releases FROM projects WHERE id = $1", project_id).fetch_optional(e).await?.unwrap_or(false))
+}
+
+/// Returns whether it changed. The releases already made stay as they are.
+pub async fn set_immutable(e: impl PgExecutor<'_>, project_id: i64, on: bool) -> Result<bool> {
+    let done = sqlx::query!("UPDATE projects SET immutable_releases = $2 WHERE id = $1 AND immutable_releases <> $2", project_id, on);
+    Ok(done.execute(e).await?.rows_affected() > 0)
+}
+
+/// A tag an immutable release has, or had.
+#[derive(Debug, Clone)]
+pub struct KeptTag {
+    pub tag_name: String,
+    /// The release is still there.
+    pub released: bool,
+}
+
+/// Those of `tags` that immutable releases keep.
+pub async fn kept_tags(e: impl PgExecutor<'_>, project_id: i64, tags: &[String]) -> Result<Vec<KeptTag>> {
+    sqlx::query_as!(
+        KeptTag,
+        r#"SELECT k.tag_name,
+                  EXISTS (SELECT 1 FROM releases r WHERE r.project_id = k.project_id AND r.tag_name = k.tag_name) AS "released!"
+             FROM immutable_release_tags k WHERE k.project_id = $1 AND k.tag_name = ANY($2)"#,
+        project_id,
+        tags
+    )
+    .fetch_all(e)
     .await
 }
 

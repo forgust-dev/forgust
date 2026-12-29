@@ -8,12 +8,16 @@
 //! rule lets create it, as in GitLab, and only from a protected pipeline. Files stay when their links go (a
 //! link may point at any upload of the project, a comment's image included):
 //! they are deleted with the project.
+//!
+//! A project's releases may be immutable (a setting): those made while it is on keep their tag and
+//! their links for good. Their name, notes and date may change, and they may be deleted, but
+//! their tag's name is never used again ([`refusal`]). Only Forgust adds to one: the tag's SBOM.
 
 use chrono::{DateTime, Utc};
 use forgust_db::access::DEVELOPER;
 use forgust_db::projects::Project;
 use forgust_db::protected_branches::{ProtectedTag, tag_refusal};
-use forgust_db::releases::{Release, ReleaseLink};
+use forgust_db::releases::{KeptTag, Release, ReleaseLink};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -54,6 +58,50 @@ pub struct ReleaseChange<'a> {
     pub name: Option<&'a str>,
     pub description: Option<&'a str>,
     pub released_at: Option<DateTime<Utc>>,
+}
+
+/// The tags immutable releases keep, among refs about to change: whatever writes a tag asks it.
+pub struct KeptTags(Vec<KeptTag>);
+
+impl KeptTags {
+    /// `refs` by their full names; those that are no tags are nobody's.
+    pub async fn among(state: &AppState, project_id: i64, refs: &[&str]) -> sqlx::Result<Self> {
+        let tags: Vec<String> = refs.iter().filter_map(|r| r.strip_prefix("refs/tags/")).map(str::to_string).collect();
+        if tags.is_empty() {
+            return Ok(Self(Vec::new()));
+        }
+        Ok(Self(forgust_db::releases::kept_tags(&state.db, project_id, &tags).await?))
+    }
+
+    /// Why this ref cannot be deleted, or else made or moved: None when it can. A tag whose
+    /// release is gone may go too, but not come back.
+    pub fn refusal(&self, ref_name: &str, delete: bool) -> Option<String> {
+        let tag = ref_name.strip_prefix("refs/tags/")?;
+        let k = self.0.iter().find(|k| k.tag_name == tag)?;
+        match (k.released, delete) {
+            (true, true) => Some(format!("The tag {tag} cannot be deleted: its release is immutable.")),
+            (true, false) => Some(format!("The tag {tag} cannot be changed: its release is immutable.")),
+            (false, true) => None,
+            (false, false) => Some(format!("The tag name {tag} cannot be used again: it was an immutable release's.")),
+        }
+    }
+}
+
+fn require_mutable(r: &Release) -> ApiResult<()> {
+    if r.immutable {
+        return Err(ApiError::forbidden(format!("the release of {} is immutable: its links cannot change", r.tag_name)));
+    }
+    Ok(())
+}
+
+/// Make the releases to come immutable, or not (Maintainers). Those made stay as they are.
+pub async fn set_immutable(state: &AppState, principal: &Principal, p: &Project, on: bool) -> ApiResult<()> {
+    require_project(state, principal, ProjectAction::Admin, p).await?;
+    if forgust_db::releases::set_immutable(&state.db, p.id, on).await? {
+        let action = if on { "immutable_releases_enabled" } else { "immutable_releases_disabled" };
+        super::audit(state, principal, action, Some(("project", p.id)), json!({}), None).await;
+    }
+    Ok(())
 }
 
 /// Which of a project's releases one may create, change and delete: to show it (nothing is audited).
@@ -210,12 +258,32 @@ fn check_link(l: &NewLink) -> ApiResult<(String, Option<String>, String)> {
     Ok((name.to_string(), path, kind.to_string()))
 }
 
-async fn insert_link(state: &AppState, p: &Project, release_id: i64, l: &NewLink) -> ApiResult<ReleaseLink> {
+async fn insert_link(state: &AppState, e: impl sqlx::PgExecutor<'_>, p: &Project, release_id: i64, l: &NewLink) -> ApiResult<ReleaseLink> {
     let (name, path, kind) = check_link(l)?;
     let url = normalize_url(state, p, &l.url)?;
-    forgust_db::releases::add_link(&state.db, release_id, &name, &url, path.as_deref(), &kind)
+    forgust_db::releases::add_link(e, release_id, &name, &url, path.as_deref(), &kind)
         .await?
         .ok_or_else(|| ApiError::conflict(format!("this release already has a link named `{name}` or at that path")))
+}
+
+/// Holds the pushes to a project off, `tag` being there still.
+async fn no_push(state: &AppState, p: &Project, tag: &str) -> ApiResult<tokio::sync::OwnedRwLockWriteGuard<()>> {
+    // tried again and again, never waited for: the lock is fair, and one who waits to write holds
+    // off every push that comes after, for as long as the one under way lasts
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let lock = loop {
+        if let Ok(lock) = state.repo_locks.get(p.id).try_write_owned() {
+            break lock;
+        }
+        if tokio::time::Instant::now() >= until {
+            return Err(ApiError::conflict("a push to this project is still under way: try again once it is done"));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    if state.storage.resolve(p.id, &format!("refs/tags/{tag}")).await?.is_none() {
+        return Err(ApiError::conflict(format!("tag `{tag}` was just deleted")));
+    }
+    Ok(lock)
 }
 
 pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: NewRelease<'_>) -> ApiResult<Release> {
@@ -229,7 +297,7 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: N
     if req.links.len() > MAX_LINKS {
         return Err(ApiError::bad(format!("at most {MAX_LINKS} links")));
     }
-    // all links checked first: a release is not left half made
+    // all links checked first: no tag is made for a release that is then refused
     let mut seen = std::collections::HashSet::new();
     for l in req.links {
         let (name, path, _) = check_link(l)?;
@@ -241,7 +309,11 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: N
     if forgust_db::releases::find(&state.db, p.id, &tag).await?.is_some() {
         return Err(ApiError::conflict(format!("release for `{tag}` already exists")));
     }
-    if state.storage.resolve(p.id, &format!("refs/tags/{tag}")).await?.is_none() {
+    let refname = format!("refs/tags/{tag}");
+    if let Some(why) = KeptTags::among(state, p.id, &[&refname]).await?.refusal(&refname, false) {
+        return Err(ApiError::conflict(why));
+    }
+    if state.storage.resolve(p.id, &refname).await?.is_none() {
         let from = req
             .git_ref
             .map(str::trim)
@@ -251,12 +323,19 @@ pub async fn create(state: &AppState, principal: &Principal, p: &Project, req: N
     }
     let name = req.name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&tag);
     let author = principal.user().map(|u| u.id);
-    let id = forgust_db::releases::create(&state.db, p.id, &tag, name, description, author, req.released_at)
+    let immutable = forgust_db::releases::immutable(&state.db, p.id).await?;
+    // a push let through before the release is there may still move its tag: those under way end first
+    let alone = if immutable { Some(no_push(state, p, &tag).await?) } else { None };
+    // with all its links, or not at all: an immutable one could not be mended
+    let mut tx = state.db.begin().await?;
+    let id = forgust_db::releases::create(&mut *tx, p.id, &tag, name, description, author, req.released_at, immutable)
         .await?
         .ok_or_else(|| ApiError::conflict(format!("release for `{tag}` already exists")))?;
     for l in req.links {
-        insert_link(state, p, id, l).await?;
+        insert_link(state, &mut *tx, p, id, l).await?;
     }
+    tx.commit().await?;
+    drop(alone);
     // an SBOM of the tag made before the release
     if let Err(e) = super::sbom::attach(state, p, &tag).await {
         tracing::warn!(project_id = p.id, tag, error = %e, "SBOM not attached to the release");
@@ -316,10 +395,11 @@ pub async fn delete(state: &AppState, principal: &Principal, p: &Project, tag: &
 pub async fn add_link(state: &AppState, principal: &Principal, p: &Project, tag: &str, l: &NewLink) -> ApiResult<ReleaseLink> {
     require_release(state, principal, p, tag).await?;
     let r = forgust_db::releases::find(&state.db, p.id, tag).await?.ok_or(ApiError::NotFound)?;
+    require_mutable(&r)?;
     if forgust_db::releases::links(&state.db, &[r.id]).await?.len() >= MAX_LINKS {
         return Err(ApiError::bad(format!("at most {MAX_LINKS} links")));
     }
-    let link = insert_link(state, p, r.id, l).await?;
+    let link = insert_link(state, &state.db, p, r.id, l).await?;
     audit_link(state, principal, p, tag, "release_link_added", &link).await;
     Ok(link)
 }
@@ -349,6 +429,7 @@ async fn audit_link(state: &AppState, principal: &Principal, p: &Project, tag: &
 pub async fn delete_link(state: &AppState, principal: &Principal, p: &Project, tag: &str, link_id: i64) -> ApiResult<ReleaseLink> {
     require_release(state, principal, p, tag).await?;
     let r = forgust_db::releases::find(&state.db, p.id, tag).await?.ok_or(ApiError::NotFound)?;
+    require_mutable(&r)?;
     let link = forgust_db::releases::delete_link(&state.db, r.id, link_id).await?.ok_or(ApiError::NotFound)?;
     audit_link(state, principal, p, tag, "release_link_deleted", &link).await;
     Ok(link)
@@ -366,16 +447,19 @@ pub async fn download_url(state: &AppState, principal: &Principal, p: &Project, 
     Ok(absolute_url(state, &l.url))
 }
 
-/// Tags deleted by a push (or the API): their releases go too, as in GitLab.
+/// Tags deleted by a push (or the API): their releases go too, as in GitLab. Not an immutable one:
+/// its tag cannot go, so it was made since, on a new tag of that name.
 pub async fn on_tags_deleted(state: &AppState, p: &Project, tags: &[String]) -> anyhow::Result<()> {
-    let found = forgust_db::releases::for_tags(&state.db, p.id, tags).await?;
+    let mut found = forgust_db::releases::for_tags(&state.db, p.id, tags).await?;
+    found.retain(|r| !r.immutable);
     if found.is_empty() {
         return Ok(());
     }
     for r in &found {
         emit(state, p, r, "delete").await;
     }
-    forgust_db::releases::delete_for_tags(&state.db, p.id, tags).await?;
+    let ids: Vec<i64> = found.iter().map(|r| r.id).collect();
+    forgust_db::releases::delete_many(&state.db, &ids).await?;
     Ok(())
 }
 

@@ -68,6 +68,7 @@ export const SETTINGS_SECTIONS = named<{ slug: SettingsSlug; id: SectionId; word
   { slug: "", id: "danger-zone", words: "archive unarchive delete remove", own: true },
   { slug: "repository", id: "protected-branches", words: "protect push force" },
   { slug: "repository", id: "protected-tags", words: "protect release" },
+  { slug: "repository", id: "immutable-releases", words: "release lock freeze tag assets supply chain" },
   { slug: "repository", id: "push-rules", words: "commit messages regex secrets signed signatures file size" },
   { slug: "repository", id: "locked-files", words: "lfs lock" },
   { slug: "repository", id: "mirroring", words: "mirrors push pull sync github gitlab" },

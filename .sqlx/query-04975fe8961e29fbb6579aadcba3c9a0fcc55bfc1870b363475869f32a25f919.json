@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE projects SET immutable_releases = $2 WHERE id = $1 AND immutable_releases <> $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "04975fe8961e29fbb6579aadcba3c9a0fcc55bfc1870b363475869f32a25f919"
+}

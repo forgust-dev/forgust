@@ -4801,6 +4801,54 @@
         }
       }
     },
+    "/api/v1/projects/{id}/immutable_releases": {
+      "get": {
+        "tags": [
+          "releases"
+        ],
+        "summary": "Whether the releases made in the project from now on are immutable.",
+        "operationId": "immutable",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImmutableReleases"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "releases"
+        ],
+        "summary": "Make the project's releases immutable from now on, or not (Maintainers). An immutable release keeps its tag and its links, all given as it is created: a tool that adds them after is refused. Its name, notes and date may change. Once it is deleted, its tag's name can't be used again. The releases already made stay as they are.",
+        "operationId": "set_immutable",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImmutableReleases"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImmutableReleases"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/install": {
       "get": {
         "tags": [
@@ -20349,6 +20397,17 @@
           }
         }
       },
+      "ImmutableReleases": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
       "Import": {
         "type": "object",
         "required": [
@@ -28550,7 +28609,8 @@
           "description",
           "released_at",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "immutable"
         ],
         "properties": {
           "author_id": {
@@ -28582,6 +28642,10 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "immutable": {
+            "type": "boolean",
+            "description": "Its tag and its links can't change."
           },
           "name": {
             "type": "string"
@@ -31653,7 +31717,8 @@
           "target",
           "annotated",
           "protected",
-          "can_release"
+          "can_release",
+          "immutable"
         ],
         "properties": {
           "annotated": {
@@ -31672,6 +31737,10 @@
                 "type": "null"
               }
             ]
+          },
+          "immutable": {
+            "type": "boolean",
+            "description": "Its release is immutable: it can be neither moved nor deleted."
           },
           "name": {
             "type": "string"

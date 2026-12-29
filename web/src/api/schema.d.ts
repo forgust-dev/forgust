@@ -2676,6 +2676,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/immutable_releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the releases made in the project from now on are immutable. */
+        get: operations["immutable"];
+        /** Make the project's releases immutable from now on, or not (Maintainers). An immutable release keeps its tag and its links, all given as it is created: a tool that adds them after is refused. Its name, notes and date may change. Once it is deleted, its tag's name can't be used again. The releases already made stay as they are. */
+        put: operations["set_immutable"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/install": {
         parameters: {
             query?: never;
@@ -9882,6 +9900,9 @@ export interface components {
              */
             shas_count: number;
         };
+        ImmutableReleases: {
+            enabled: boolean;
+        };
         Import: {
             base_url: string;
             /** Format: date-time */
@@ -12826,6 +12847,8 @@ export interface components {
             description: string;
             /** Format: int64 */
             id: number;
+            /** @description Its tag and its links can't change. */
+            immutable: boolean;
             name: string;
             /** Format: int64 */
             project_id: number;
@@ -13973,6 +13996,8 @@ export interface components {
             /** @description The viewer may give it a release, and change the one it has. */
             can_release: boolean;
             commit?: components["schemas"]["CommitSummary"] | null;
+            /** @description Its release is immutable: it can be neither moved nor deleted. */
+            immutable: boolean;
             name: string;
             /** @description A protected tag rule matches it. */
             protected: boolean;
@@ -18574,6 +18599,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Environment"];
+                };
+            };
+        };
+    };
+    immutable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImmutableReleases"];
+                };
+            };
+        };
+    };
+    set_immutable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImmutableReleases"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImmutableReleases"];
                 };
             };
         };

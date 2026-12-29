@@ -133,6 +133,29 @@ async fn a_pull_mirror_follows_its_source_and_is_read_only(pool: sqlx::PgPool) {
     let issue = dev.ok_post(&format!("{base}/issues"), json!({ "title": "Found a bug" })).await;
     dev.ok_post(&format!("{base}/issues/{}/notes", issue["iid"]), json!({ "body": "here" })).await;
 
+    // an immutable release keeps its tag, wherever the source puts its own: the rest follows, and the update says so
+    owner.ok_put(&format!("{base}/immutable_releases"), json!({ "enabled": true })).await;
+    owner.ok_post(&format!("{base}/releases"), json!({ "tag_name": "v1" })).await;
+    let v1 = srv.state.storage.resolve(copy, "refs/tags/v1").await.unwrap();
+    for (pushed, came) in [(vec!["+main:refs/tags/v1", "main:refs/tags/v7"], "v7"), (vec![":refs/tags/v1", "main:refs/tags/v8"], "v8")] {
+        must(git(&work, &[&["push", "-q", up.as_str()], pushed.as_slice()].concat()).await);
+        wait_jobs(&srv.state).await;
+        owner.ok_post(&format!("{base}/mirrors/{}/update", m["id"]), json!({})).await;
+        wait_jobs(&srv.state).await;
+        assert_eq!(srv.state.storage.resolve(copy, "refs/tags/v1").await.unwrap(), v1);
+        assert!(srv.state.storage.resolve(copy, &format!("refs/tags/{came}")).await.unwrap().is_some(), "{came}");
+        let said = mirror(&owner, copy).await["last_error"].to_string();
+        assert!(said.contains("immutable releases keep: v1 stayed"), "{said}");
+    }
+    assert_eq!(owner.ok_get(&format!("{base}/releases/v1")).await["immutable"], true);
+    // nor does one of the source's stand where git can't have both
+    must(git(&work, &["push", "-q", &up, "main:refs/tags/v1/x", "main:refs/tags/v9"]).await);
+    wait_jobs(&srv.state).await;
+    owner.ok_post(&format!("{base}/mirrors/{}/update", m["id"]), json!({})).await;
+    wait_jobs(&srv.state).await;
+    assert_eq!(srv.state.storage.resolve(copy, "refs/tags/v1").await.unwrap(), v1);
+    assert!(srv.state.storage.resolve(copy, "refs/tags/v9").await.unwrap().is_some());
+
     // removed: the repository is writable again
     let (s, _) = owner.delete(&format!("{base}/mirrors/{}", m["id"])).await;
     assert_eq!(s, 200);

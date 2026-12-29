@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.project_id, r.tag_name, r.name, r.description, r.author_id, u.username AS \"author_username?\",\n                u.name AS \"author_name?\", r.released_at, r.created_at, r.updated_at\n           FROM releases r LEFT JOIN users u ON u.id = r.author_id\n          WHERE r.project_id = $1 AND r.tag_name = ANY($2)",
+  "query": "SELECT r.id, r.project_id, r.tag_name, r.name, r.description, r.author_id, u.username AS \"author_username?\",\n                u.name AS \"author_name?\", r.released_at, r.created_at, r.updated_at,\n                EXISTS (SELECT 1 FROM immutable_release_tags k WHERE k.project_id = r.project_id AND k.tag_name = r.tag_name) AS \"immutable!\"\n           FROM releases r LEFT JOIN users u ON u.id = r.author_id\n          WHERE r.project_id = $1 AND r.tag_name = ANY($2)",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,12 @@
             "name": "updated_at"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "immutable!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -142,8 +148,9 @@
       true,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "80f8682080b4e40e1591bef89ef6434256df5eef192b619e97b9872a24cc6504"
+  "hash": "5e9297542a5861cc36e2f6f5393dd10a9d89d8b2c33ce034310fbce4e5b234a4"
 }

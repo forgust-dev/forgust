@@ -292,6 +292,10 @@ pub async fn delete_tag(state: &AppState, principal: &Principal, p: &Project, na
     }
     {
         let _lock = state.repo_locks.get(p.id).read_owned().await;
+        // whoever asks, and under the lock: no immutable release is made meanwhile
+        if let Some(why) = super::releases::KeptTags::among(state, p.id, &[&refname]).await?.refusal(&refname, true) {
+            return Err(ApiError::forbidden(why));
+        }
         state.storage.delete_ref(p.id, &refname, Some(&old)).await.map_err(conflict_error)?;
     }
     after_push(state, principal, p.id, vec![RefUpdate { old, new: ZERO_OID.into(), name: refname }]).await?;

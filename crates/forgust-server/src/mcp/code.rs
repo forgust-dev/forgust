@@ -709,6 +709,7 @@ mod tests {
         ("DELETE", "/api/v1/projects/{id}/protected_branches/{pb_id}"),
         ("POST", "/api/v1/projects/{id}/protected_environments"),
         ("DELETE", "/api/v1/projects/{id}/protected_environments/{pe_id}"),
+        ("PUT", "/api/v1/projects/{id}/immutable_releases"),
         ("POST", "/api/v1/projects/{id}/protected_tags"),
         ("DELETE", "/api/v1/projects/{id}/protected_tags/{pt_id}"),
         ("PUT", "/api/v1/projects/{id}/push_rule"),

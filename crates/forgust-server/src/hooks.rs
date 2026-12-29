@@ -302,6 +302,8 @@ pub async fn check_push(
     }
     let rules = forgust_db::protected_branches::list(&state.db, project_id).await?;
     let tag_rules = forgust_db::protected_branches::tags(&state.db, project_id).await?;
+    let pushed: Vec<&str> = updates.iter().map(|u| u.name.as_str()).collect();
+    let kept = crate::services::releases::KeptTags::among(state, project_id, &pushed).await?;
     let level = push_level(state, principal, project_id).await?;
     // the least role that may push all of them
     let mut needed = DEVELOPER;
@@ -328,6 +330,9 @@ pub async fn check_push(
             }
         }
         if let Some(tag) = u.name.strip_prefix("refs/tags/") {
+            if let Some(message) = kept.refusal(&u.name, u.is_delete()) {
+                return Ok(HookResponse { allowed: false, message });
+            }
             if !tag_rules.iter().any(|r| r.matches(tag)) {
                 continue;
             }

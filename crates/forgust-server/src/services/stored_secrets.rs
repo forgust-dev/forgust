@@ -23,7 +23,7 @@ pub enum Owner {
 }
 
 /// Whether `path` is under the folder `under`.
-fn is_under(path: &str, under: &str) -> bool {
+pub(crate) fn is_under(path: &str, under: &str) -> bool {
     path.strip_prefix(under).is_some_and(|rest| rest.starts_with('/'))
 }
 

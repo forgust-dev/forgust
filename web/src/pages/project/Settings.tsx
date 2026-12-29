@@ -15,6 +15,7 @@ import { ApprovalRules, Webhooks } from "../../components/Webhooks";
 import type { Ctx } from "./Project";
 import { HostRules } from "../../components/HostRules";
 import { useBranches } from "./Code";
+import { immutableReleasesQuery } from "./immutableReleases";
 import { fetchers } from "../../prefetch";
 import { PlaceField } from "../../components/Members";
 import { useSession } from "../../session";
@@ -73,6 +74,9 @@ function RepositorySettings({ ctx }: { ctx: Ctx }) {
       <ListHead title={settingsTitle("repository")} sub={t("repository.about")} />
       <ProtectedBranches ctx={ctx} />
       <ProtectedTags ctx={ctx} />
+      <Section id="immutable-releases" title={t("nav:settings_sections.immutable_releases")} description={t("immutable.description")}>
+        <ImmutableReleases ctx={ctx} />
+      </Section>
       <Section id="push-rules" title={t("nav:settings_sections.push_rules")} description={t("push_rules.description")}>
         <PushRules ctx={ctx} />
       </Section>
@@ -1291,6 +1295,32 @@ function ProtectedTags({ ctx }: { ctx: Ctx }) {
         )}
       </Q>
     </ListSection>
+  );
+}
+
+function ImmutableReleases({ ctx }: { ctx: Ctx }) {
+  const { t } = useTranslation("settings");
+  const qc = useQueryClient();
+  const q = useQuery(immutableReleasesQuery(ctx.p.id));
+  return (
+    <Q q={q}>
+      {(s) => (
+        <div className="stack">
+          <SettingSwitch
+            checked={s.enabled}
+            onSave={async (enabled) => {
+              const saved = await api.put<S["ImmutableReleases"]>(`/projects/${ctx.p.id}/immutable_releases`, { enabled });
+              qc.setQueryData(immutableReleasesQuery(ctx.p.id).queryKey, saved);
+            }}
+          >
+            {t("immutable.enable")}
+          </SettingSwitch>
+          <p className="small muted" style={{ margin: 0 }}>
+            {t("immutable.existing")}
+          </p>
+        </div>
+      )}
+    </Q>
   );
 }
 

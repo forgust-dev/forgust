@@ -331,6 +331,8 @@
       "nobody": "<who/> protegió los tags <ref>{{name}}</ref><in> en <about/></in>: nadie puede crearlos"
     },
     "tag_unprotected": "<who/> quitó la regla de los tags <ref>{{name}}</ref><in> en <about/></in>",
+    "immutable_releases_enabled": "<who/> hizo inmutables las nuevas versiones<in> en <about/></in>",
+    "immutable_releases_disabled": "<who/> dejó de hacer inmutables las nuevas versiones<in> en <about/></in>",
     "environment_protected": {
       "roles": "<who/> protegió el entorno {{name}}<in> en <about/></in>: despliegue a partir del rol {{role}}",
       "nobody": "<who/> protegió el entorno {{name}}<in> en <about/></in>: nadie puede desplegar"
